@@ -37,10 +37,11 @@ export default function ExpensesReport() {
   const [tab, setTab] = useState<Tab>("category");
   const me = trpc.auth.me.useQuery();
   const branches = trpc.branches.list.useQuery();
+  const effectiveBranch = resolveScopedBranchFilter(me.data, branchId);
   const q = trpc.reports.expensesReport.useQuery({
     from: period.from,
     to: period.to,
-    branchId: resolveScopedBranchFilter(me.data, branchId),
+    branchId: effectiveBranch,
     payeeLimit: PAYEE_LIMIT,
   });
   const er: ER | undefined = q.data;
@@ -100,6 +101,16 @@ export default function ExpensesReport() {
       summary: [{ label: "إجمالي المصروفات", value: formatIqd(er.total), large: true, bold: true }],
     });
   }
+  const buildExpensesHref = (rowQuery?: string) => {
+    const sp = new URLSearchParams();
+    if (effectiveBranch != null) sp.set("branch", String(effectiveBranch));
+    if (period.from) sp.set("from", period.from);
+    if (period.to) sp.set("to", period.to);
+    if (rowQuery && rowQuery !== "—") sp.set("q", rowQuery);
+    const qs = sp.toString();
+    return qs ? `/expenses?${qs}` : "/expenses";
+  };
+
   /**
    * أعمدة تقرير المصروفات + ذيل الإجماليات.
    * الرأس الأوّل يتبدّل مع التبويب (فئة / جهة صرف) — لذلك الأعمدة تعتمد على `tab`.
@@ -108,6 +119,14 @@ export default function ExpensesReport() {
     {
       id: "label", header: tab === "category" ? "الفئة" : "جهة الصرف",
       accessorFn: (r) => r.label,
+      cell: ({ row }) => (
+        <Link
+          href={buildExpensesHref(row.original.label)}
+          className="font-medium text-primary hover:underline"
+        >
+          {row.original.label}
+        </Link>
+      ),
       footer: () => (er ? "الإجمالي" : null),
       meta: { kind: "text", wrap: true },
     },
@@ -125,7 +144,7 @@ export default function ExpensesReport() {
       footer: () => (er ? fmtAr(activeRows.reduce((s, r) => s + Number(r.count || 0), 0)) : null),
       meta: { kind: "number" },
     },
-  ], [tab, er, activeRows]);
+      ], [tab, er, activeRows, effectiveBranch, period.from, period.to]);
 
   return (
     <ReportShell
@@ -138,9 +157,7 @@ export default function ExpensesReport() {
       exportDisabled={!er}
       printDisabled={!er}
       actions={
-        // شاشة سجلّ المصروفات لا تقرأ فلاتر من الرابط (لا q/from/to في URL) — رابطٌ بسيط بلا
-        // تمرير معاملات بدل ادّعاء «فتح مفلتَر» لا يعمل فعلياً.
-        <Link href="/expenses">
+        <Link href={buildExpensesHref()}>
           <Button variant="outline" size="sm" className="gap-1.5">
             <ExternalLink aria-hidden className="size-3.5" />
             فتح سجلّ المصروفات

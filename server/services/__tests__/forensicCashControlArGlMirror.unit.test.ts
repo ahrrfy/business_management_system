@@ -1032,6 +1032,31 @@ describe("Forensic Cash Control, Shifts/Treasury, AR/GL Mirror, Profitability & 
         (ownerListRow as { blindCountProtected?: boolean }).blindCountProtected,
       ).not.toBe(true);
       expect(ownerListRow?.expectedCash).toBe("60000.00");
+
+      // D) Open shift with hideOpenShiftCash: true redacts live expectedCash and provenance for blind count
+      mockState.db = buildShiftMockDb();
+      const [blindOpenListRow] = await enrichShiftListProvenance(
+        [
+          {
+            id: 33,
+            userId: 12,
+            branchId: 1,
+            shiftType: "RECEPTION",
+            status: "OPEN",
+            openingBalance: "25000.00",
+            expectedCash: null,
+            countedCash: null,
+            variance: null,
+          },
+        ],
+        {
+          actor: { userId: 12, role: "cashier", branchId: 1 },
+          hideOpenShiftCash: true,
+        },
+      );
+      expect(blindOpenListRow?.blindCountProtected).toBe(true);
+      expect(blindOpenListRow?.expectedCash).toBeNull();
+      expect(blindOpenListRow?.provenance).toBeUndefined();
     });
 
     it("OP-07 & LM-06 (reportsTreasuryService): exposes shift vs shiftless Card terminal reconciliation and redacts uncounted CH-*/CD-* shifts", async () => {

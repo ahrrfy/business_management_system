@@ -54,7 +54,7 @@ export interface SilentPushSyncDeps {
     activeCount: number;
     endpointOwnedByAnotherUser?: boolean;
   }>;
-  resubscribeBrowser: (vapidPublicKey: string) => Promise<SubscriptionKeys | null>;
+  resubscribeBrowser: (publicKey: string) => Promise<SubscriptionKeys | null>;
   registerOnServer: (sub: SubscriptionKeys) => Promise<unknown>;
   onSynced?: () => Promise<void> | void;
 }
@@ -71,7 +71,7 @@ export type SilentPushSyncOutcome =
  * على نفس الحاسوب، فتتخطّى التسجيل بصمت تامّ دون رمي `CONFLICT` في `auditLogs` أو إظهار تنبيه خطأ.
  */
 export async function syncGrantedBrowserPushSubscription(
-  vapidPublicKey: string,
+  publicKey: string,
   deps: SilentPushSyncDeps,
 ): Promise<SilentPushSyncOutcome> {
   try {
@@ -82,7 +82,7 @@ export async function syncGrantedBrowserPushSubscription(
         return "skipped_foreign_endpoint";
       }
     }
-    const sub = await deps.resubscribeBrowser(vapidPublicKey);
+    const sub = await deps.resubscribeBrowser(publicKey);
     if (!sub) return "skipped_no_subscription";
     if (sub.endpoint !== existingEndpoint) {
       const postcheck = await deps.checkEndpointStatus(sub.endpoint);

@@ -317,37 +317,12 @@ export default function AssetDetail() {
       </Card>
 
       {settlement.liabilityOutstanding && (
-        <div role="status" className="rounded-md border badge-status-pending p-3 text-sm space-y-2">
-          <div className="font-bold">{settlement.detail}</div>
+        <div role="status" className="rounded-md border badge-status-pending px-3 py-2.5 text-xs space-y-1">
+          <div className="font-bold text-sm">{settlement.detail}</div>
           <p>
-            الأصل مُثبت تشغيلياً، وتسوية الالتزام معلّقة. الحيازة وقيمة الأصل مثبتتان ويستمر التشغيل والإهلاك وفق حالته.
+            الأصل مُثبت تشغيلياً، وتسوية الالتزام معلّقة.
             {isPaymentPending ? " لم يخرج نقد بعد." : ""}
           </p>
-          {canReclassifyToOpening && (
-            <div className="pt-2 border-t border-border flex items-center justify-between flex-wrap gap-2 text-xs">
-              <span className="text-muted-foreground">
-                إذا كان هذا الأصل مُقتنى ومُسدداً بالكامل في وقت سابق قبل بناء النظام:
-              </span>
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-7 text-xs border-primary/40 text-primary hover:bg-primary/5"
-                disabled={!can("assets.reclassifyToOpening") || (reclassifyToOpening.isPending)}
-                onClick={async () => {
-                  const ok = await confirm({
-                    variant: "warning",
-                    title: "تحويل الأصل إلى رصيد افتتاحي سابق للنظام",
-                    description: `هل هذا الأصل «${a.name}» (${a.code}) تم شراؤه وسداده قبل بدء العمل بالنظام؟ تحويله سيلغي سند الصرف المعلق فوراً ويعكس قيد الاستحقاق ويثبت الأصل مقابل حقوق الملكية الافتتاحية دون سحب أي نقد من الخزينة.`,
-                    confirmText: "تحويل وإلغاء طلب الصرف",
-                  });
-                  if (!ok) return;
-                  reclassifyToOpening.mutate({ assetId: id });
-                }}
-              >
-                تحويل لرصيد افتتاحي وإلغاء طلب الصرف
-              </Button>
-            </div>
-          )}
         </div>
       )}
 
@@ -403,8 +378,8 @@ export default function AssetDetail() {
       {Number((a as any).openingDepreciation || 0) > 0 && (
         <div className="rounded-lg border bg-muted/40 px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <span className="font-semibold text-foreground">تفصيل مجمع الإهلاك (IAS 16):</span>
-            <span className="text-muted-foreground">أصل ذو إهلاك افتتاحي سابق لبدء النظام</span>
+            <span className="font-semibold text-foreground">تفصيل مجمع الإهلاك:</span>
+            <span className="text-muted-foreground">يشمل رصيداً افتتاحياً سابقاً للنظام</span>
           </div>
           <div className="flex items-center gap-4 tabular-nums" dir="ltr">
             <div>
@@ -476,10 +451,10 @@ export default function AssetDetail() {
             <CardHeader><CardTitle className="text-base">جدول الإهلاك السنوي — {depreciationMethodLabel(a.depreciationMethod)}</CardTitle></CardHeader>
             <CardContent className={a.category === "land" ? "p-6" : "p-0"}>
               {a.category === "land" ? (
-                <div className="rounded-md border border-sky-500/20 bg-sky-50/50 dark:bg-sky-950/20 p-4 text-sm text-sky-800 dark:text-sky-300">
-                  <p className="font-semibold mb-1">أصل غير خاضع للاستهلاك (الأراضي)</p>
-                  <p className="text-xs text-muted-foreground">
-                    وفقاً للمعيار المحاسبي الدولي IAS 16 والنظام المحاسبي الموحد، تتميز الأراضي بعمر إنتاجي غير محدد ولا تخضع لأقساط إهلاك سنوية، وتظل قيمتها الدفترية مساوية لتكلفة الاقتناء.
+                <div className="rounded-md border border-sky-500/25 dark:border-sky-400/30 bg-sky-500/10 dark:bg-sky-400/10 p-3.5 text-sm text-sky-900 dark:text-sky-200">
+                  <p className="font-semibold mb-0.5">أصل غير خاضع للاستهلاك (الأراضي)</p>
+                  <p className="text-xs text-sky-800/85 dark:text-sky-200/80">
+                    الأراضي غير قابلة للإهلاك؛ تبقى قيمتها الدفترية مساوية لتكلفة الاقتناء.
                   </p>
                 </div>
               ) : (
@@ -498,9 +473,8 @@ export default function AssetDetail() {
 
         <TabsContent value="maintenance">
           <Card>
-            <CardHeader className="flex flex-row items-center justify-between">
+            <CardHeader>
               <CardTitle className="text-base">سجلّ الصيانة — الإجمالي {iqd(a.maintTotal)} د.ع</CardTitle>
-              {isLive && can("assets.addMaintenance") && <Button size="sm" variant="outline" onClick={() => setOpenMaint(true)}>+ تسجيل صيانة</Button>}
             </CardHeader>
             <CardContent className="p-0">
               <DataTable<MaintenanceRow>
@@ -515,27 +489,8 @@ export default function AssetDetail() {
 
         <TabsContent value="custody">
           <Card>
-            <CardHeader className="flex flex-row items-center justify-between gap-2">
+            <CardHeader>
               <CardTitle className="text-base">سلسلة العهدة</CardTitle>
-              {isLive && a.custodianId != null && can("assets.returnCustody") && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={returnCustody.isPending}
-                  onClick={async () => {
-                    const ok = await confirm({
-                      variant: "warning",
-                      title: "ارجاع العهدة للفرع",
-                      description: `اعادة الاصل «${a.name}» (${a.code}) من الموظف الحالي الى عهدة الفرع؟`,
-                      confirmText: "ارجاع العهدة",
-                    });
-                    if (!ok) return;
-                    returnCustody.mutate({ assetId: id });
-                  }}
-                >
-                  إرجاع العهدة للفرع
-                </Button>
-              )}
             </CardHeader>
             <CardContent className="space-y-3">
               {a.custody.length === 0 && <p className="text-sm text-muted-foreground">لا سجلّ عهدة لهذا الأصل.</p>}
@@ -806,7 +761,7 @@ export default function AssetDetail() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpenDispose(false)}>إلغاء</Button>
-            <Button className="bg-destructive text-white hover:bg-destructive/90" disabled={!can("assets.dispose") || (dispose.isPending || (dKind === "disposed" && !dValue.trim()))} onClick={async () => { if (!(await confirm({ variant: "danger", title: dKind === "disposed" ? "استبعاد الأصل" : "إخراج الأصل من الخدمة", description: `الإخراج/الاستبعاد لا رجعة فيه — يُحذف الأصل «${a.name}» (${a.code}) من السجلّ النشط ويؤثّر على الدفتر. اكتب اسم الأصل للتأكيد.`, confirmText: dKind === "disposed" ? "استبعاد" : "إخراج", requireText: a.name }))) return; dispose.mutate({ assetId: id, kind: dKind, date: dDate, reason: dReason.trim() || undefined, value: dKind === "disposed" ? dValue.trim() : undefined }); }}>{dispose.isPending ? "جارٍ…" : "تأكيد"}</Button>
+            <Button variant="destructive" disabled={!can("assets.dispose") || (dispose.isPending || (dKind === "disposed" && !dValue.trim()))} onClick={async () => { if (!(await confirm({ variant: "danger", title: dKind === "disposed" ? "استبعاد الأصل" : "إخراج الأصل من الخدمة", description: `الإخراج/الاستبعاد لا رجعة فيه — يُحذف الأصل «${a.name}» (${a.code}) من السجلّ النشط ويؤثّر على الدفتر. اكتب اسم الأصل للتأكيد.`, confirmText: dKind === "disposed" ? "استبعاد" : "إخراج", requireText: a.name }))) return; dispose.mutate({ assetId: id, kind: dKind, date: dDate, reason: dReason.trim() || undefined, value: dKind === "disposed" ? dValue.trim() : undefined }); }}>{dispose.isPending ? "جارٍ…" : "تأكيد"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

@@ -59,9 +59,9 @@ export default function AbcAnalysis() {
   const kpis: KpiItem[] = totals
     ? [
         { label: "إجمالي الإيراد", value: fmtAr(totals.revenue), tone: "info" },
-        { label: "منتجات فئة A", value: totals.aCount, tone: "positive" },
-        { label: "منتجات فئة B", value: totals.bCount, tone: "warning" },
-        { label: "منتجات فئة C", value: totals.cCount },
+        { label: "منتجات فئة أ", value: totals.aCount, tone: "positive" },
+        { label: "منتجات فئة ب", value: totals.bCount, tone: "warning" },
+        { label: "منتجات فئة ج", value: totals.cCount },
       ]
     : [];
 
@@ -115,12 +115,12 @@ export default function AbcAnalysis() {
   function onExport() {
     if (!rows.length) return;
     exportRows(rows, {
-      filename: `تحليل-ABC-${period.from}-${period.to}`,
+      filename: `تحليل-مساهمة-الأصناف-${period.from}-${period.to}`,
       columns: [
         { key: "productName", header: "المنتج" },
         { key: "revenue", header: "الإيراد", map: (r) => Number(r.revenue) },
         { key: "cumulativePct", header: "النسبة التراكمية %", map: (r) => Number(r.cumulativePct) },
-        { key: "class", header: "الفئة" },
+        { key: "class", header: "الفئة", map: (r) => CLASS_LABEL[r.class] ?? r.class },
       ],
     });
   }
@@ -128,7 +128,7 @@ export default function AbcAnalysis() {
   function onPrint() {
     if (!rows.length) return;
     printReportDoc({
-      title: "تحليل ABC",
+      title: "تحليل مساهمة الأصناف (أ / ب / ج)",
       headerExtra: [
         { label: "الفترة", value: periodLabel },
         { label: "الفرع", value: branchLabel },
@@ -143,12 +143,12 @@ export default function AbcAnalysis() {
         product: r.productName,
         revenue: fmtAr(r.revenue),
         cum: `${r.cumulativePct}%`,
-        cls: r.class,
+        cls: CLASS_LABEL[r.class] ?? r.class,
       })),
       summary: totals
         ? [
             { label: "إجمالي الإيراد", value: fmtAr(totals.revenue), large: true, bold: true },
-            { label: "منتجات A / B / C", value: `${totals.aCount} / ${totals.bCount} / ${totals.cCount}` },
+            { label: "منتجات أ / ب / ج", value: `${totals.aCount} / ${totals.bCount} / ${totals.cCount}` },
           ]
         : undefined,
     });
@@ -156,8 +156,8 @@ export default function AbcAnalysis() {
 
   return (
     <ReportShell
-      title="تحليل ABC"
-      description="تصنيف المنتجات حسب مساهمتها في الإيراد (باريتو): A ≤ 80٪ تراكمي، B ≤ 95٪، C الباقي."
+      title="تحليل مساهمة الأصناف (أ / ب / ج)"
+      description="تصنيف الأصناف حسب مساهمتها في الإيراد: فئة أ حتى 80٪، فئة ب حتى 95٪، وفئة ج للباقي."
       kpis={kpis}
       onExport={onExport}
       onPrint={onPrint}

@@ -3,7 +3,7 @@ import { CustomerDossierTimeline } from "./CustomerDossierTimeline";
 import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAccess";
 import { priceTierLabel } from "@shared/terms";
 /**
- * الملف الشامل للعميل 360° (Customer 360° Dossier Drawer)
+ * ملف الزبون (Customer Dossier Drawer)
  * يعرض بطاقة الاتصال، المؤشرات المالية، مؤشرات الجودة والرضا،
  * والتغذية العكسية، والكوبونات، والخط الزمني للمعاملات، مع إرشادات الذكاء التشغيلي.
  *
@@ -95,7 +95,7 @@ function CustomerDossierSession({
               <div>
                 <SheetTitle className="text-xl font-bold flex items-center gap-2">
                   <Building2 aria-hidden className="size-5 text-primary" />
-                  <span>{customer?.name || "الملف الشامل 360°"}</span>
+                  <span>{customer?.name || "ملف الزبون"}</span>
                 </SheetTitle>
                 <SheetDescription className="text-xs text-muted-foreground mt-0.5">
                   رقم الزبون: #{customerId} · {customer?.customerType || "عميل"}{" "}
@@ -184,7 +184,7 @@ function CustomerDossierSession({
                 className="size-8 animate-spin text-primary"
               />
               <span className="text-sm">
-                جاري تحميل بيانات الملف الشامل 360°...
+                جاري تحميل بيانات ملف الزبون...
               </span>
             </div>
           )}

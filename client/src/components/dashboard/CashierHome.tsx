@@ -12,6 +12,7 @@ import {
   type CashierActionIcon,
 } from "@/lib/cashierWorkspace";
 import { visibleReceptionOperationTabs } from "@/lib/receptionOperationsHub";
+import { canLifecycleOperation } from "@/lib/lifecycleOperationAccess";
 import {
   hasModuleAccess,
   type PermissionMap,
@@ -20,30 +21,27 @@ import {
 import { useRealtimeEvent } from "@/lib/realtime";
 import { REALTIME_EVENT_TYPES } from "@shared/realtimeEvents";
 import {
+  ArrowLeft,
   BadgeDollarSign,
-  Barcode,
   CalendarClock,
+  CalendarDays,
   CheckCircle2,
   Clock,
   MapPinOff,
   MessageSquare,
   Package,
-  Printer,
-  ReceiptText,
-  RotateCcw,
   ShoppingBag,
-  Store,
   Truck,
 } from "lucide-react";
 
 /* ═══════════ THEME — CSS variables in tokens.css ═══════════ */
-function cashierActionIcon(icon: CashierActionIcon): Tile["icon"] {
+function cashierActionIconSrc(icon: CashierActionIcon): string {
   switch (icon) {
-    case "station": return Store;
-    case "invoice": return ReceiptText;
-    case "returns": return RotateCcw;
-    case "workorders": return Printer;
-    case "price": return Barcode;
+    case "station": return "/icons/home/pos.webp";
+    case "invoice": return "/icons/home/sales.webp";
+    case "returns": return "/icons/home/returns.webp";
+    case "workorders": return "/icons/home/workOrders.webp";
+    case "price": return "/icons/home/priceChecker.webp";
   }
 }
 
@@ -68,8 +66,12 @@ export function CashierHome({
     Boolean(role && hasModuleAccess(role, override, mod, lvl));
   const isReception = station === "RECEPTION";
   const isPrintServices = station === "PRINT_SERVICES";
-  const canViewShift = can("treasury", "READ");
-  const canViewStore = can("store", "READ");
+  const canViewShift =
+    can("treasury", "READ") &&
+    Boolean(me.data && canLifecycleOperation(me.data, "shifts.current", true));
+  const canViewStore =
+    can("store", "READ") &&
+    Boolean(me.data && canLifecycleOperation(me.data, "storeAdmin.orders.counts", true));
   const visibleReceptionTabs = new Set(visibleReceptionOperationTabs({
     hasBranch: branchId != null,
     role,
@@ -84,12 +86,26 @@ export function CashierHome({
     : isPrintServices
       ? "كاشير خدمات الطباعة"
       : "نقطة البيع";
-  const stationDescription = isReception
-    ? "افتح الوردية واستقبل الطلب — السلّة والعميل وتسعير وتخصيص الطباعة والدفع في شاشة واحدة، وعند نهاية عملك أغلقها وسلّم المبلغ من الشاشة نفسها."
+  const stationBadge = isReception
+    ? "الاستقبال والأوامر"
     : isPrintServices
-      ? "افتح وردية خدمات الطباعة وابدأ تسعير الطلبات وتحصيلها من المحطة المخصّصة."
-      : "افتح الوردية وابدأ البيع المباشر — وعند نهاية عملك أغلقها وسلّم المبلغ من الشاشة نفسها.";
+      ? "النسخ والطباعة الفورية"
+      : "كاشير التجزئة والقرطاسية";
+  const stationSubtitle = isReception
+    ? "استلام طلبات العملاء، التسليم بالباركود، وتحصيل العرابين والمستحقات"
+    : isPrintServices
+      ? "تنفيذ خدمات النسخ والتجليد والطباعة السريعة بدرج نقدي مستقل"
+      : "البيع المباشر بالباركود، إدارة السلة المتعددة، وطباعة الإيصالات الفورية";
+  const stationHeroIcon = isPrintServices
+    ? "/icons/home/workOrders.webp"
+    : "/icons/home/pos.webp";
   const stationHref = station === "RETAIL" ? "/pos" : defaultAction.href;
+  const dateLabel = new Intl.DateTimeFormat("ar-IQ-u-nu-latn", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    timeZone: "Asia/Baghdad",
+  }).format(new Date());
 
   // عدّادات التشغيل الحيّة
   const woCounts = trpc.workOrders.counts.useQuery(
@@ -123,7 +139,7 @@ export function CashierHome({
 
   // الوردية الحالية
   const shiftQ = trpc.shifts.current.useQuery(
-    branchId != null ? { branchId, shiftType: station } : undefined as any,
+    { branchId: branchId ?? 0, shiftType: station },
     { enabled: canViewShift && branchId != null, staleTime: 30_000 },
   );
   const shift = shiftQ.data ?? null;
@@ -138,10 +154,10 @@ export function CashierHome({
             ? [{
                 href: "/reception/handover",
                 name: "تسليم للعميل",
-                desc: "فرز الطلبات الجاهزة / تسليم (كامل/جزئي/نقدي) للعملاء في الفرع",
                 badge: woCounts.data?.ready ?? 0,
                 badgeHint: "أمر عمل جاهز للتسليم الآن",
                 badgeVariant: "success" as const,
+                iconSrc: "/icons/home/myDeliveries.webp",
                 icon: CheckCircle2,
               }]
             : []),
@@ -149,10 +165,10 @@ export function CashierHome({
             ? [{
                 href: "/reception/workflow",
                 name: "التوصيل والإسناد",
-                desc: "إسناد الطلبات الجاهزة لمندوب / تحصيل ذمم المندوبين وتعديلها",
                 badge: deliveryReadyCountQ.data ?? 0,
                 badgeHint: "طرد جاهز للإسناد لمندوب",
                 badgeVariant: "info" as const,
+                iconSrc: "/icons/home/delivery.webp",
                 icon: Truck,
               }]
             : []),
@@ -160,7 +176,7 @@ export function CashierHome({
             ? [{
                 href: "/reception/orders",
                 name: "سجل الطلبات",
-                desc: "سجل طلبات الفرع / متابعة حالة التصميم والإنتاج والمرفقات",
+                iconSrc: "/icons/home/workOrders.webp",
                 icon: Package,
               }]
             : []),
@@ -168,7 +184,7 @@ export function CashierHome({
             ? [{
                 href: "/reception/invoices",
                 name: "فواتير المبيعات",
-                desc: "فواتير الفرع: تحصيل / مرتجع / إلغاء / تعديل",
+                iconSrc: "/icons/home/sales.webp",
                 icon: BadgeDollarSign,
               }]
             : []),
@@ -176,7 +192,7 @@ export function CashierHome({
             ? [{
                 href: "/reception/drafts",
                 name: "الطلبات المحفوظة والمسودات",
-                desc: "مراجعة المسودات المعلقة والممولة واستئنافها في الكاشير",
+                iconSrc: "/icons/home/contentDrafts.webp",
                 icon: Package,
               }]
             : []),
@@ -193,10 +209,10 @@ export function CashierHome({
           ? [{
               href: "/crm?tab=inbox",
               name: "رسائل العملاء",
-              desc: "واتساب والاتصالات — محادثات وفتح طلبات مباشرة للعميل",
               badge: unread,
               badgeHint: "رسالة لم تُقرأ",
               badgeVariant: "warn" as const,
+              iconSrc: "/icons/home/crm.webp",
               icon: MessageSquare,
             }]
           : []),
@@ -204,7 +220,7 @@ export function CashierHome({
           ? [{
               href: "/reservations",
               name: "الحجوزات",
-              desc: "حجز صنف أو ملف لعميل حتى موعد الاستلام",
+              iconSrc: "/icons/home/reservations.webp",
               icon: CalendarClock,
             }]
           : []),
@@ -212,10 +228,10 @@ export function CashierHome({
           ? [{
               href: "/store-admin?tab=orders",
               name: "طلبات الموقع",
-              desc: "طلبات المتجر الإلكتروني — تثبيتها وإسنادها للمحطة",
               badge: pendingStoreOrders > 0 ? pendingStoreOrders : undefined,
               badgeHint: "طلبات متجر بانتظار التجهيز",
               badgeVariant: "warn" as const,
+              iconSrc: "/icons/home/store.webp",
               icon: ShoppingBag,
             }]
           : []),
@@ -231,8 +247,7 @@ export function CashierHome({
   ).map((item) => ({
     href: item.href,
     name: item.name,
-    desc: item.description,
-    icon: cashierActionIcon(item.icon),
+    iconSrc: cashierActionIconSrc(item.icon),
   }));
 
   // المستخدم التشغيلي بلا فرع لا يستطيع عبور branchScopedProcedure. نوقف المحطة وكل
@@ -292,12 +307,11 @@ export function CashierHome({
   return (
     <div
       style={{
-        minHeight: "100vh",
+        minHeight: "100%",
         background: T.bg,
         direction: "rtl",
         fontFamily: "'Cairo', sans-serif",
-        margin: "-24px",
-        padding: "0 0 16px",
+        padding: "clamp(16px, 2.5vw, 28px) clamp(16px, 3vw, 32px) 32px",
         display: "flex",
         flexDirection: "column",
         alignItems: "center",
@@ -305,15 +319,30 @@ export function CashierHome({
       }}
     >
       <div style={{ width: "100%", maxWidth: 1180, display: "flex", flexDirection: "column", gap: 20 }}>
-        {/* الترويسة الترحيبية */}
-        <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
-          <div>
-            <h1 style={{ fontSize: "clamp(18px, 2vw, 24px)", fontWeight: 800, color: T.text, margin: 0, letterSpacing: "-0.01em" }}>
+        {/* الترويسة الترحيبية المتناغمة مع الشاشة الرئيسية */}
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+          <div style={{ display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
+            <h1 style={{ fontSize: "clamp(18px, 1.8vw, 22px)", fontWeight: 900, color: T.text, margin: 0, letterSpacing: "-0.01em" }}>
               أهلاً {me.data?.name ?? ""}
             </h1>
-            <p style={{ fontSize: "0.8125rem", color: T.sub, margin: "4px 0 0", lineHeight: 1.5 }}>
-              {roleLabel} · محطة عملك: افتح ورديتك، استقبل طلبات عملائك، سلّم بالباركود، أغلق وسلّم الصندوق.
-            </p>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: "0.75rem", fontWeight: 700, color: T.sub }}>
+              <CalendarDays aria-hidden size={13} />
+              {dateLabel}
+            </span>
+            <span aria-hidden style={{ color: T.cardBord }}>•</span>
+            <span
+              style={{
+                fontSize: "0.75rem",
+                fontWeight: 800,
+                color: "#0A6B53",
+                background: "color-mix(in oklch, #0A6B53 11%, var(--dash-card-bg))",
+                border: "1px solid color-mix(in oklch, #0A6B53 26%, transparent)",
+                borderRadius: 999,
+                padding: "2px 10px",
+              }}
+            >
+              {roleLabel}
+            </span>
           </div>
 
           {/* مؤشر الوردية المباشر في الرأس */}
@@ -325,17 +354,18 @@ export function CashierHome({
                   style={{
                     display: "inline-flex",
                     alignItems: "center",
-                    gap: 6,
-                    padding: "5px 12px",
+                    gap: 7,
+                    padding: "6px 13px",
                     borderRadius: 999,
                     background: "var(--sem-pos-bg)",
-                    border: "1px solid var(--sem-pos)",
+                    border: "1px solid color-mix(in oklch, var(--sem-pos) 45%, transparent)",
                     color: "var(--sem-pos)",
                     fontSize: "0.75rem",
                     fontWeight: 800,
+                    boxShadow: "0 2px 8px -2px color-mix(in oklch, var(--sem-pos) 25%, transparent)",
                   }}
                 >
-                  <span style={{ width: 7, height: 7, borderRadius: "50%", background: "var(--sem-pos)", display: "inline-block" }} />
+                  <span className="animate-pulse motion-reduce:animate-none" style={{ width: 7, height: 7, borderRadius: "50%", background: "var(--sem-pos)", display: "inline-block" }} />
                   <span>الوردية مفتوحة #{shift.id}</span>
                 </div>
               </FinancialCellProvenanceHover>
@@ -345,10 +375,10 @@ export function CashierHome({
                   display: "inline-flex",
                   alignItems: "center",
                   gap: 6,
-                  padding: "5px 12px",
+                  padding: "6px 13px",
                   borderRadius: 999,
                   background: "var(--sem-warn-bg)",
-                  border: "1px solid var(--sem-warn)",
+                  border: "1px solid color-mix(in oklch, var(--sem-warn) 45%, transparent)",
                   color: "var(--sem-warn)",
                   fontSize: "0.75rem",
                   fontWeight: 800,
@@ -370,14 +400,14 @@ export function CashierHome({
               alignItems: "center",
               justifyContent: "space-between",
               gap: 10,
-              padding: "9px 14px",
-              borderRadius: 10,
+              padding: "10px 16px",
+              borderRadius: 14,
               background: "var(--sem-warn-bg)",
-              border: "1px solid var(--sem-warn)",
+              border: "1px solid color-mix(in oklch, var(--sem-warn) 50%, transparent)",
               color: "var(--sem-warn)",
               textDecoration: "none",
               fontSize: "0.8125rem",
-              fontWeight: 700,
+              fontWeight: 800,
             }}
           >
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -392,83 +422,101 @@ export function CashierHome({
           </Link>
         )}
 
-        {/* بطاقة المحطة الرئيسية (Hero Card) */}
+        {/* بطاقة المحطة الرئيسية بنمط macOS (Hero Station Card) */}
         <Link
           href={stationHref}
+          className="group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0A6B53]/40 hover:-translate-y-0.5 hover:shadow-[0_18px_38px_-12px_rgba(10,107,83,0.22)] active:scale-[0.995]"
           style={{
+            position: "relative",
+            overflow: "hidden",
             display: "block",
-            background: T.featuredBg,
-            border: `2px solid ${T.featuredBd}`,
-            borderRadius: 14,
-            padding: "clamp(16px, 2vw, 22px) clamp(16px, 2.2vw, 24px)",
+            background:
+              "linear-gradient(135deg, color-mix(in oklch, #0A6B53 10%, var(--dash-card-bg)) 0%, var(--dash-featured-bg) 55%, color-mix(in oklch, #C8940A 6%, var(--dash-card-bg)) 100%)",
+            border: "1.5px solid color-mix(in oklch, #0A6B53 32%, var(--dash-featured-bd))",
+            borderRadius: 20,
+            padding: "clamp(18px, 2.2vw, 24px) clamp(18px, 2.5vw, 28px)",
             textDecoration: "none",
-            transition: "all 0.15s ease",
+            boxShadow:
+              "0 8px 24px -8px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.55)",
+            transition: "transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease, border-color 0.18s ease",
           }}
         >
-          <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 14, flexWrap: "wrap" }}>
-            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <span
+          <span
+            aria-hidden
+            style={{
+              position: "absolute",
+              top: 0,
+              left: 0,
+              right: 0,
+              height: 3.5,
+              background: "linear-gradient(90deg, #0A6B53 0%, #0E8A6B 65%, #C8940A 100%)",
+            }}
+          />
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 18, flexWrap: "wrap" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 16, minWidth: 0 }}>
+              <span
+                aria-hidden
+                className="grid size-16 shrink-0 place-items-center rounded-2xl border border-white/60 dark:border-white/10 bg-gradient-to-b from-background/95 to-muted/60 shadow-[0_8px_20px_-6px_rgba(10,107,83,0.22),inset_0_1px_0_rgba(255,255,255,0.85)] transition-transform duration-200 group-hover:scale-105"
+              >
+                <img
+                  src={stationHeroIcon}
+                  alt=""
                   aria-hidden
+                  draggable={false}
                   style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    width: 34,
-                    height: 34,
-                    borderRadius: 10,
-                    background: "var(--dash-card-bg)",
-                    border: "1px solid var(--dash-card-bord)",
-                    color: "var(--dash-text)",
+                    width: 48,
+                    height: 48,
+                    objectFit: "contain",
+                    filter: "drop-shadow(0 5px 10px rgba(15, 23, 42, 0.16))",
                   }}
-                >
-                  <Store style={{ width: 18, height: 18 }} />
-                </span>
-                <div style={{ fontSize: "clamp(18px, 2vw, 24px)", fontWeight: 800, color: T.text, letterSpacing: "-0.01em" }}>
+                />
+              </span>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 4 }}>
+                  <span
+                    style={{
+                      fontSize: "0.6875rem",
+                      fontWeight: 800,
+                      color: "#0A6B53",
+                      background: "color-mix(in oklch, #0A6B53 13%, var(--dash-card-bg))",
+                      border: "1px solid color-mix(in oklch, #0A6B53 28%, transparent)",
+                      borderRadius: 999,
+                      padding: "2px 9px",
+                    }}
+                  >
+                    {stationBadge}
+                  </span>
+                </div>
+                <div style={{ fontSize: "clamp(19px, 2vw, 24px)", fontWeight: 900, color: T.text, letterSpacing: "-0.01em", lineHeight: 1.25 }}>
                   {stationTitle}
                 </div>
-              </div>
-              <div style={{ fontSize: "0.8125rem", color: T.sub, lineHeight: 1.55, maxWidth: "68ch" }}>
-                {stationDescription}
+                <div style={{ fontSize: "0.8125rem", color: T.sub, marginTop: 3, lineHeight: 1.5 }}>
+                  {stationSubtitle}
+                </div>
               </div>
             </div>
 
             <div style={{ alignSelf: "center" }}>
-              {canViewShift && shift ? (
-                <span
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 6,
-                    padding: "6px 14px",
-                    borderRadius: 10,
-                    background: "var(--dash-card-bg)",
-                    border: "1px solid var(--dash-card-bord)",
-                    color: T.text,
-                    fontSize: "0.75rem",
-                    fontWeight: 800,
-                  }}
-                >
-                  دخول المحطة ←
+              <span
+                className="transition-all duration-200 group-hover:brightness-105"
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 8,
+                  padding: "10px 18px",
+                  borderRadius: 12,
+                  background: "#0A6B53",
+                  color: "#FFFFFF",
+                  fontSize: "0.8125rem",
+                  fontWeight: 800,
+                  boxShadow: "0 6px 16px -4px rgba(10, 107, 83, 0.42)",
+                }}
+              >
+                <span>
+                  {canViewShift && !shift ? "فتح وردية جديدة" : "دخول المحطة"}
                 </span>
-              ) : (
-                <span
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 6,
-                    padding: "6px 14px",
-                    borderRadius: 10,
-                    background: "var(--dash-card-bg)",
-                    border: "1px solid var(--dash-card-bord)",
-                    color: T.text,
-                    fontSize: "0.75rem",
-                    fontWeight: 800,
-                  }}
-                >
-                  {canViewShift ? "فتح وردية جديدة ←" : "دخول المحطة ←"}
-                </span>
-              )}
+                <ArrowLeft aria-hidden style={{ width: 15, height: 15 }} />
+              </span>
             </div>
           </div>
         </Link>
@@ -477,7 +525,6 @@ export function CashierHome({
         {counterTiles.length > 0 && (
           <TileGroup
             label="عمليات المنضدة والتسليم"
-            hint="إجراءات الاستقبال المباشر والتسليم بالباركود"
             tiles={counterTiles}
           />
         )}
@@ -486,15 +533,13 @@ export function CashierHome({
         {channelTiles.length > 0 && (
           <TileGroup
             label="قنوات وخدمة العملاء"
-            hint="المحادثات والحجوزات والمتجر الإلكتروني"
             tiles={channelTiles}
           />
         )}
 
         {/* المجموعة 3: بقية إجراءات profile المصرح بها (المحطة الافتراضية ممثلة بالبطاقة الكبرى). */}
         <TileGroup
-          label="مسارات عملي"
-          hint="المداخل اليومية المصرح بها لهذا الحساب"
+          label="مسارات العمل"
           tiles={profileTiles}
         />
       </div>

@@ -32,14 +32,14 @@ export default function WIPReportPage() {
   const kpis: KpiItem[] = wip.data
     ? [
         { label: "إجمالي الأوامر", value: wip.data.totalCount },
-        { label: "قيمة WIP الإجمالية", value: formatIqd(wip.data.totalMaterialsCost), tone: "warning" },
+        { label: "قيمة أوامر قيد التشغيل", value: formatIqd(wip.data.totalMaterialsCost), tone: "warning" },
       ]
     : [];
 
   function onExport() {
     exportRows(rows, {
-      filename: "الإنتاج-تحت-التنفيذ-WIP",
-      title: "الإنتاج تحت التنفيذ (WIP)",
+      filename: "أوامر-قيد-التشغيل",
+      title: "أوامر قيد التشغيل",
       meta: [{ label: "الفرع", value: branchLabel }],
       columns: [
         { key: "orderNumber", header: "رقم الأمر" },
@@ -53,7 +53,7 @@ export default function WIPReportPage() {
 
   function onPrint() {
     printReportDoc({
-      title: "الإنتاج تحت التنفيذ (WIP)",
+      title: "أوامر قيد التشغيل",
       headerExtra: [{ label: "الفرع", value: branchLabel }],
       columns: [
         { key: "orderNumber", label: "رقم الأمر" },
@@ -70,7 +70,7 @@ export default function WIPReportPage() {
         createdAt: fmtDate(r.createdAt),
       })),
       summary: wip.data
-        ? [{ label: "قيمة WIP الإجمالية", value: formatIqd(wip.data.totalMaterialsCost), large: true, bold: true }]
+        ? [{ label: "قيمة أوامر قيد التشغيل", value: formatIqd(wip.data.totalMaterialsCost), large: true, bold: true }]
         : undefined,
     });
   }
@@ -99,8 +99,8 @@ export default function WIPReportPage() {
 
   return (
     <ReportShell
-      title="الإنتاج تحت التنفيذ (WIP)"
-      description="المواد المُستهلَكة في طلبات خدمة لم تُسلَّم بعد — قيمة معلَّقة بين «المخزون» و«تكلفة المبيع» (تدخل ضمن تكلفة المبيعات عند التسليم)."
+      title="أوامر قيد التشغيل"
+      description="قيمة المواد المستهلكة في أوامر الشغل قيد التنفيذ قبل تسليمها للزبون."
       kpis={kpis}
       onExport={onExport}
       onPrint={onPrint}

@@ -660,7 +660,7 @@ export default function StorePromotionsManager() {
               <div>
                 <CardTitle className="text-sm font-bold">عتبات التوصيل المجاني للطلبات الإلكترونية</CardTitle>
                 <p className="text-[11px] text-muted-foreground">
-                  تحكم كامل ومستقل في حد الفاتورة الذي يعفي الطلب من أجور الشحن داخل بغداد ولكافة المحافظات.
+                  تحديد حد الفاتورة للإعفاء من أجور التوصيل في بغداد والمحافظات.
                 </p>
               </div>
             </div>

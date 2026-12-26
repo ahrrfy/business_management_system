@@ -41,7 +41,7 @@ export function RecipeMaterialsTable({
                   المادة الخام / المكوّن
                 </th>
                 <th className="py-2 px-3 text-start font-medium">
-                  الرمز (SKU)
+                  رمز الصنف
                 </th>
                 <th className="py-2 px-3 text-start font-medium">الوحدة</th>
                 <th className="py-2 px-3 text-center font-medium">

@@ -82,7 +82,7 @@ export function useCollectMutations(p: UseCollectMutationsParams) {
 
   const reconcileLegacyMut = trpc.delivery.reconcileLegacyCodCharges.useMutation({
     onSuccess: () => {
-      notify.ok("تمت إعادة تصنيف الأجور الإضافية وإدراجها في مبلغ التحصيل (COD)");
+      notify.ok("تمت إعادة تصنيف الأجور الإضافية وإدراجها في مبلغ الدفع عند الاستلام");
       p.refetchAll();
       void utils.delivery.invalidate();
     },

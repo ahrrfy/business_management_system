@@ -251,8 +251,8 @@ export default function Quotations() {
                 size="icon-sm"
                 className="size-6 text-primary hover:bg-primary/10"
                 onClick={() => setSelectedDossierCustomerId(qr.customerId)}
-                title="الملف الشامل 360°"
-                aria-label={`الملف الشامل 360° للعميل ${qr.customerName ?? ""}`}
+                title="ملف العميل"
+                aria-label={`ملف العميل ${qr.customerName ?? ""}`}
               >
                 <User className="size-3.5" aria-hidden />
               </Button>
@@ -358,7 +358,7 @@ export default function Quotations() {
                 key: "dossier360",
                 kind: "view",
                 icon: User,
-                label: "الملف الشامل 360°",
+                label: "ملف العميل",
                 hidden: !qr.customerId,
                 onSelect: () => setSelectedDossierCustomerId(qr.customerId),
                 gate: { module: "crm", level: "READ" },
@@ -511,6 +511,7 @@ export default function Quotations() {
           <DataTable
             columns={quotationColumns}
             data={items}
+            pageSize={Math.max(50, items.length)}
             loading={rows.isLoading}
             searchable={false}
             resourceKey="quotations"

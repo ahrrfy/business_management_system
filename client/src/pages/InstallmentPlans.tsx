@@ -419,7 +419,7 @@ export default function InstallmentPlans() {
         />
       )}
 
-      {/* ملف العميل الشامل 360 */}
+      {/* ملف الزبون الموحّد */}
       <CustomerDossierDrawer
         customerId={dossierCustomerId}
         open={dossierCustomerId != null}

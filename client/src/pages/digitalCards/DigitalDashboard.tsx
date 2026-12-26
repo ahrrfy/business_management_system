@@ -14,7 +14,7 @@ import { RowActions } from "@/components/list/RowActions";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { digitalSaleIntentStatusLabel } from "@shared/digitalSaleIntentStatus";
 import { AlertTriangle, CreditCard, TrendingUp, Wallet } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useLocation } from "wouter";
 
 const selectCls = "flex h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm shadow-sm";
@@ -70,6 +70,7 @@ type ModeColumn = ColumnDef<NonNullable<RouterOutputs["digitalCards"]["dashboard
 export default function DigitalDashboard() {
   const digitalAccess = useDigitalGiftOperationAccess();
   const [, navigate] = useLocation();
+  const readinessCardRef = useRef<HTMLDivElement>(null);
   const me = trpc.auth.me.useQuery();
   // عزل مدير الفرع (قرار المالك ١٢/٨): المالك/الأدمن فقط يختاران فرعاً (owner مُطبَّع ⇒ admin).
   const canPickBranch = me.data?.role === "admin";
@@ -112,7 +113,7 @@ export default function DigitalDashboard() {
     <div className="space-y-4">
       <PageHeader
         title="جاهزية بيع البطاقات والاشتراكات"
-        description="ابدأ بما يمنع البيع، ثم راقب المبيعات والأرصدة. كل بطاقة تُعدّ جاهزة فقط عندما يكون سعرها صالحاً وربط المزوّد ومحفظته ورصيده سليماً."
+        description="متابعة جاهزية البطاقات للبيع والمبيعات اليومية وأرصدة الأجهزة."
         actions={
           <div className="flex flex-wrap items-end gap-2">
             {canPickBranch && (
@@ -177,27 +178,43 @@ export default function DigitalDashboard() {
         تتضمن الفترة تسوية ردود تاريخية بقيمة {fmtAr(s.legacyAdjustment.sales)} د.ع. دخلت في الصافي بتاريخ الحركة؛ تعذّر توزيعها الموثوق على عدد الكروت وأنماط التمويل، فتظهر منفصلة عن جداول التفصيل.
       </p>}
 
-      {/* تنبيهات تشغيلية */}
-      {((pending.data?.needsReview ?? 0) > 0 || (health.data?.needsAttention.length ?? 0) > 0) && (
+      {/* تنبيهات تشغيلية قابلة للنقر الفعلي */}
+      {((pending.data?.needsReview ?? 0) > 0 ||
+        (health.data?.needsAttention.length ?? 0) > 0 ||
+        ((validRange ? recon.data : undefined)?.open ?? 0) > 0) && (
         <Card>
           <CardHeader className="flex flex-row items-center gap-2 text-sm font-medium">
-            <AlertTriangle aria-hidden className="size-4" /> يحتاج تدخّلاً
+            <AlertTriangle aria-hidden className="size-4 text-[var(--sem-warn)]" /> يحتاج تدخّلاً
           </CardHeader>
           <CardContent className="flex flex-wrap gap-2 pb-4 text-sm">
             {(pending.data?.needsReview ?? 0) > 0 && (
-              <span className="rounded-md border px-3 py-1.5">
+              <button
+                type="button"
+                onClick={() => navigate("/digital-cards?tab=review")}
+                className="rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)]/30 px-3 py-1.5 text-start font-medium transition-colors hover:bg-[var(--sem-warn-bg)]"
+              >
                 {pending.data?.needsReview} عملية كروت لم تكتمل — افتح «عمليات تحتاج معالجة»
-              </span>
+              </button>
             )}
             {(health.data?.needsAttention.length ?? 0) > 0 && (
-              <span className="rounded-md border px-3 py-1.5">
-                {health.data?.needsAttention.length} بطاقة غير جاهزة للبيع — افتح جدول الجاهزية لمعرفة السبب والإجراء
-              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  readinessCardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+                }
+                className="rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)]/30 px-3 py-1.5 text-start font-medium transition-colors hover:bg-[var(--sem-warn-bg)]"
+              >
+                {health.data?.needsAttention.length} بطاقة غير جاهزة للبيع — انتقل لجدول الجاهزية
+              </button>
             )}
             {((validRange ? recon.data : undefined)?.open ?? 0) > 0 && (
-              <span className="rounded-md border px-3 py-1.5">
+              <button
+                type="button"
+                onClick={() => navigate("/digital-cards?tab=review")}
+                className="rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)]/30 px-3 py-1.5 text-start font-medium transition-colors hover:bg-[var(--sem-warn-bg)]"
+              >
                 {(validRange ? recon.data : undefined)?.open} اختلاف في رصيد جهاز يحتاج معالجة ({fmtAr((validRange ? recon.data : undefined)?.openVarianceTotal ?? "0")})
-              </span>
+              </button>
             )}
           </CardContent>
         </Card>
@@ -307,7 +324,7 @@ export default function DigitalDashboard() {
 
       {/* جاهزية البيع + تفصيل طريقة سداد المزوّد */}
       <div className="grid gap-4 lg:grid-cols-2">
-        <Card>
+        <Card ref={readinessCardRef}>
           <CardHeader className="text-sm font-medium">
             جاهزية البيع — {health.data?.ready ?? 0} من {health.data?.total ?? 0} جاهزة
           </CardHeader>

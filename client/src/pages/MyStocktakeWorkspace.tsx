@@ -882,7 +882,7 @@ export default function MyStocktakeWorkspace() {
                   onSubmit={() => {
                     tryOpenByQuery();
                   }}
-                  placeholder="بحث بالاسم أو SKU أو رقم الباركود…"
+                  placeholder="بحث بالاسم أو رمز الصنف أو رقم الباركود…"
                   barcode={true}
                   size="lg"
                   className="w-full h-11"

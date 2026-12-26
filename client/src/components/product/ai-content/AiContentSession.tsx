@@ -1,4 +1,4 @@
-import { AlertTriangle, Loader2, Sparkles } from "lucide-react";
+import { AlertTriangle, Loader2, SlidersHorizontal } from "lucide-react";
 import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAccess";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -35,7 +35,7 @@ export function AiContentSession(props: ProductContentAssistantProps) {
       <CardHeader className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <CardTitle className="flex items-center gap-2 text-base">
-            <Sparkles aria-hidden className="size-4 text-violet-600" />
+            <SlidersHorizontal aria-hidden className="size-4 text-primary" />
             مساعد محتوى المنتج
           </CardTitle>
           <p className="mt-1 text-xs text-muted-foreground">
@@ -53,7 +53,7 @@ export function AiContentSession(props: ProductContentAssistantProps) {
           {pending.generate ? (
             <Loader2 aria-hidden className="size-4 animate-spin" />
           ) : (
-            <Sparkles aria-hidden className="size-4" />
+            <SlidersHorizontal aria-hidden className="size-4" />
           )}
           {pending.generate
             ? pending.save

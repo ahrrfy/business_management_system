@@ -20,7 +20,7 @@ const selectCls =
   "h-9 rounded-md border border-input bg-transparent px-3 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
 
 const NOTE =
-  "لقطة حالةٍ راهنة للإرساليات المفتوحة (بالطريق/حُصِّل جزئياً): القيمة = متبقّي COD، والعمر من تاريخ الإرسال. الأقدم أولاً — كل ما زاد العمر زادت أولوية التوريد أو الإرجاع أو الشطب الموجَّه.";
+  "لقطة للإرساليات المفتوحة مرتّبة من الأقدم للأحدث حسب متبقّي الدفع عند الاستلام لتحديد أولوية التوريد أو التسوية.";
 
 const PARTY_TYPE_LABEL: Record<string, string> = DELIVERY_PARTY_TYPE_LABELS;
 

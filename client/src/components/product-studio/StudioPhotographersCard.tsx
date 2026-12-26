@@ -165,7 +165,7 @@ export function StudioPhotographersCard() {
         : "https://erp.alarabiya.online";
     const loginUrl = typeof window !== "undefined" ? `${baseOrigin}/catalog/image-studio` : "";
     return [
-      `مرحباً ${creds.name}، بيانات دخولك إلى استوديو صور المنتجات في الرؤية العربية:`,
+      `بيانات الدخول إلى استوديو صور المنتجات — مكتبة ومطبعة العربية (${creds.name}):`,
       creds.subtitle,
       ...(loginUrl ? [`رابط الاستوديو: ${loginUrl}`] : []),
       ...(companyCode ? [`رمز الشركة: ${companyCode}`] : []),

@@ -24,7 +24,7 @@ export const COST_WAVE_ITEM_COLUMNS: ColumnDef<Item, unknown>[] = [
         <div className="font-semibold">{row.original.productNameSnapshot}</div>
         <div className="text-xs text-muted-foreground">
           {row.original.variantLabelSnapshot || "—"} ·{" "}
-          {row.original.skuSnapshot || "بلا SKU"}
+          {row.original.skuSnapshot || "بلا رمز صنف"}
         </div>
       </div>
     ),
@@ -173,7 +173,7 @@ export const COST_WAVE_EVENT_COLUMNS: ColumnDef<Event, unknown>[] = [
 export const COST_WAVE_SKIPPED_COLUMNS: ColumnDef<SkippedItem, unknown>[] = [
   { accessorKey: "productName", header: "المنتج" },
   { accessorKey: "variantLabel", header: "المتغيّر" },
-  { accessorKey: "sku", header: "SKU" },
+  { accessorKey: "sku", header: "رمز الصنف" },
   {
     accessorKey: "oldCost",
     header: "التكلفة الحالية",

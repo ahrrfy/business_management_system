@@ -61,8 +61,8 @@ export function DoubleEntryStatus({
     activation.mode === "OFF"
       ? "متوقف"
       : activation.mode === "SHADOW"
-        ? "ظل"
-        : "فعّال";
+        ? "مطابقة موازية"
+        : "فعّال رسمي";
   const modeClass =
     activation.mode === "ACTIVE"
       ? activation.blockers.length === 0
@@ -78,7 +78,7 @@ export function DoubleEntryStatus({
         <CardTitle className="flex flex-wrap items-center justify-between gap-2 text-base">
           <span className="inline-flex items-center gap-2">
             <ShieldCheck aria-hidden className="size-4" />
-            حالة الدفتر المزدوج وبوابة ACTIVE
+            حالة الدفتر المزدوج وبوابة التفعيل الرسمي
           </span>
           <span className={`rounded-full px-3 py-1 text-xs ${modeClass}`}>
             الوضع: {modeLabel}
@@ -88,12 +88,12 @@ export function DoubleEntryStatus({
       <CardContent className="space-y-4">
         <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
           <GateMetric
-            label="مدة الظل"
+            label="مدة المطابقة الموازية"
             value={`${activation.shadowDays}/${activation.requiredShadowDays} يوم`}
             ok={activation.shadowDays >= activation.requiredShadowDays}
           />
           <GateMetric
-            label="خرائط القيود"
+            label="خرائط الربط المحاسبي"
             value={`${activation.mappedTypes}/${activation.requiredMappedTypes}`}
             ok={
               activation.mappedTypes === activation.requiredMappedTypes &&
@@ -101,7 +101,7 @@ export function DoubleEntryStatus({
             }
           />
           <GateMetric
-            label="فجوات نافذة الظل"
+            label="فجوات المطابقة الموازية"
             value={String(
               activation.gapCount +
                 activation.missingCount +
@@ -121,7 +121,7 @@ export function DoubleEntryStatus({
             }
           />
           <GateMetric
-            label="انحراف نافذة الظل"
+            label="انحراف المطابقة الموازية"
             value={fmt(activation.drift)}
             ok={
               activation.drift === "0.00" &&
@@ -171,8 +171,7 @@ export function DoubleEntryStatus({
         {activation.mode === "ACTIVE" && activation.blockers.length === 0 ? (
           <div className="badge-status-active flex items-center gap-2 rounded-md p-3 text-sm font-semibold">
             <CircleCheck aria-hidden className="size-4" />
-            تم اعتماد ACTIVE بعد اجتياز البوابة. يستمر التقرير في عرض أي فجوات
-            أو انحرافات لاحقة.
+            تم اعتماد الدفتر المزدوج بالوضع الفعّال الرسمي بعد اجتياز البوابة. يستمر التقرير في عرض أي فجوات أو انحرافات لاحقة.
           </div>
         ) : activation.blockers.length > 0 ? (
           <div className="space-y-2 rounded-md border p-3">
@@ -234,7 +233,7 @@ export function DoubleEntryStatus({
         <div className="flex flex-wrap items-center gap-2 border-t pt-3">
           {activation.mode === "OFF" && (
             <span className="text-xs text-muted-foreground">
-              يبدأ وضع الظل من زر تأكيد لقطة القطع أعلاه.
+              تبدأ المطابقة الموازية من زر تأكيد لقطة القطع أعلاه.
             </span>
           )}
           {activation.mode === "SHADOW" && (
@@ -249,11 +248,11 @@ export function DoubleEntryStatus({
                 }
               >
                 <ShieldCheck aria-hidden className="size-4" />
-                اعتماد ACTIVE عبر البوابة
+                اعتماد التفعيل الرسمي عبر البوابة
               </Button>
               <Button variant="destructive" disabled={busy} onClick={onStop}>
                 <Power aria-hidden className="size-4" />
-                إيقاف إلى OFF
+                إيقاف الدفتر المزدوج
               </Button>
             </>
           )}
@@ -261,11 +260,11 @@ export function DoubleEntryStatus({
             <>
               <span className="inline-flex items-center gap-2 text-sm font-semibold">
                 <Check aria-hidden className="size-4" />
-                الدفتر المزدوج مُعتمد.
+                الدفتر المزدوج مُعتمد بالوضع الفعّال.
               </span>
               <Button variant="destructive" disabled={busy} onClick={onStop}>
                 <Power aria-hidden className="size-4" />
-                إيقاف إلى OFF
+                إيقاف الدفتر المزدوج
               </Button>
             </>
           )}

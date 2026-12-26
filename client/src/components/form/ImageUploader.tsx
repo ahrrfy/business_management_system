@@ -4,7 +4,7 @@ export type { ImageItem } from "./imageUploaderModel";
 export { COMPRESSION_TARGET_KB, COMPRESSION_LADDER, dataUrlSizeKB, fitDimensions, webpSupported, __resetEncoderCache, encodeSmallest, compressCanvas, compressImageDataUrl } from "./imageCompression";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { Camera, ImagePlus, Trash2, WandSparkles } from "lucide-react";
+import { Camera, ImagePlus, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 /**
@@ -215,7 +215,7 @@ export function ImageUploader({
               className={cn(
                 "@container min-w-0 overflow-hidden rounded-md border bg-card",
                 activeEditIds?.has(img.id)
-                  ? "ring-2 ring-violet-500"
+                  ? "ring-2 ring-[#007AFF] dark:ring-[#0A84FF]"
                   : img.isPrimary && singlePrimary && "ring-2 ring-primary"
               )}
             >
@@ -227,7 +227,7 @@ export function ImageUploader({
                   </div>
                 )}
                 {activeEditIds?.has(img.id) && (
-                  <div className="absolute top-1 left-1 rounded bg-violet-600 px-1.5 py-0.5 text-[10px] font-medium text-white">
+                  <div className="absolute top-1 left-1 rounded bg-[#007AFF] dark:bg-[#0A84FF] px-1.5 py-0.5 text-[10px] font-medium text-white">
                     قيد التعديل
                   </div>
                 )}
@@ -246,7 +246,7 @@ export function ImageUploader({
                       onEditImage(img.id);
                     }}
                   >
-                  <WandSparkles aria-hidden className="size-3.5" /> معالجة بالذكاء الاصطناعي
+                  <SlidersHorizontal aria-hidden className="size-3.5" /> تعديل وتحسين الصورة
                   </Button>
                 )}
                 <Button type="button" variant="outline" className="min-h-11 min-w-0 whitespace-normal rounded-none border-0 bg-card px-2 text-xs leading-tight" onClick={() => openRearCamera(img.id)}>

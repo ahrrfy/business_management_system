@@ -6,8 +6,8 @@ import { DeliverySourceLink } from "@/components/delivery/DeliverySourceLink";
  * والتحصيل» فتُسدَّد الفاتورة (ذمّة العميل↓) ويرتفع النقد بذمّته (عهدة) حتى يُورّده للمتجر.
  * عزل ذاتي خادمي: كل نقطة تحلّ المندوب من الجلسة (courier.myDeliveries/confirmDelivery).
  */
-import { useEffect, useRef, useState } from "react";
-import { AlertCircle, Banknote, CheckCircle2, Info, KeyRound, Loader2, MapPin, MessageCircle, PackageCheck, Phone, Truck, XCircle } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AlertCircle, Banknote, CheckCircle2, Info, KeyRound, Loader2, MapPin, MessageCircle, PackageCheck, Phone, RotateCcw, Search, Truck, X, XCircle } from "lucide-react";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { D, fmtInt } from "@/lib/money";
 import { MoneyInput } from "@/components/form/MoneyInput";
@@ -17,8 +17,6 @@ import { notify } from "@/lib/notify";
 import { confirm } from "@/lib/confirm";
 import { openWhatsApp } from "@/lib/whatsapp";
 import { PageHeader } from "@/components/PageHeader";
-import { StatCard } from "@/components/StatCard";
-import { EmptyState } from "@/components/EmptyState";
 import { ErrorState } from "@/components/PageState";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -105,6 +103,7 @@ export default function MyDeliveries() {
   const [partialTarget, setPartialTarget] = useState<DeliveryRow | null>(null);
   const [onlineDeliveryTarget, setOnlineDeliveryTarget] = useState<DeliveryRow | null>(null);
   const [toDeliverFilter, setToDeliverFilter] = useState<"ALL" | "UNRECEIVED" | "IN_TRANSIT">("ALL");
+  const [searchQuery, setSearchQuery] = useState("");
 
   // طلب متجر: يُحصّل COD ويرفع العهدة (confirmDelivery).
   const confirmM = trpc.courier.confirmDelivery.useMutation({
@@ -235,8 +234,6 @@ export default function MyDeliveries() {
     confirmCnM.mutate({ ...payload, clientRequestId: requestKey("actualCollection", payload) });
   }
 
-  if (q.isError) return <div className="p-6"><ErrorState onRetry={() => q.refetch()} /></div>;
-
   const data = q.data;
   const linked = data?.linked ?? false;
   const readOnly = data?.memberRole === "ACCOUNTANT";
@@ -244,37 +241,109 @@ export default function MyDeliveries() {
 
   const unreceivedRows = (data?.toDeliver ?? []).filter((r) => r.status === "ASSIGNED");
   const inTransitRows = (data?.toDeliver ?? []).filter((r) => r.status !== "ASSIGNED");
-  const displayedToDeliver = toDeliverFilter === "UNRECEIVED"
+  const statusFilteredToDeliver = toDeliverFilter === "UNRECEIVED"
     ? unreceivedRows
     : toDeliverFilter === "IN_TRANSIT"
     ? inTransitRows
     : (data?.toDeliver ?? []);
 
+  const normalizedNeedle = searchQuery.trim().toLowerCase();
+  const matchesCourierQuery = useCallback(
+    (row: DeliveryRow) => {
+      if (!normalizedNeedle) return true;
+      const haystack = [
+        row.orderNumber,
+        row.customerName,
+        row.customerPhone,
+        row.externalTrackingRef,
+        row.governorate,
+        row.address,
+        ...(row.invoiceReferences ?? []),
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(normalizedNeedle);
+    },
+    [normalizedNeedle],
+  );
+
+  const displayedToDeliver = useMemo(
+    () => statusFilteredToDeliver.filter(matchesCourierQuery),
+    [statusFilteredToDeliver, matchesCourierQuery],
+  );
+  const displayedDelivered = useMemo(
+    () => (data?.delivered ?? []).filter(matchesCourierQuery),
+    [data?.delivered, matchesCourierQuery],
+  );
+
+  if (q.isError) return <div className="p-6"><ErrorState onRetry={() => q.refetch()} /></div>;
+
   return (
-    <div className="space-y-2.5" dir="rtl">
+    <div className="space-y-3" dir="rtl">
       <PageHeader
         title="توصيلاتي"
-        description="طلباتك المُسنَدة للتوصيل — أكّد التسليم وحصّل المبلغ."
-        icon={<Truck aria-hidden className="size-6 text-teal-600" />}
+        description="طلباتك المُسنَدة للتوصيل — أكّد التسليم وسجّل التحصيل النقدي."
+        icon={
+          <img
+            src="/icons/home/myDeliveries.webp"
+            alt=""
+            aria-hidden
+            draggable={false}
+            className="h-6 w-6 object-contain"
+          />
+        }
       />
 
       {q.isLoading ? (
-        <div className="py-16 text-center text-muted-foreground"><Loader2 aria-hidden className="mx-auto size-7 animate-spin" /></div>
+        <div className="py-16 text-center text-muted-foreground"><Loader2 aria-hidden className="mx-auto size-7 animate-spin text-[#0A6B53]" /></div>
       ) : !linked ? (
-        <EmptyState
-          icon={Truck}
+        <CourierEmptyCard
           title="حسابك غير مرتبط بمندوب توصيل"
-          description="راجع المدير لربط حسابك بجهة توصيل حتى تظهر طلباتك هنا."
+          description="راجع المدير لربط حسابك بجهة توصيل حتى تظهر طلباتك ومسارات التسليم هنا."
         />
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
-            <StatCard label={ownScope ? "نقد محصل بذمتي" : "نقد محصل بذمة الجهة"} value={`${money(data!.financialSummary?.cashInCustody ?? data!.custodyBalance)} د.ع`} icon={Banknote} tone={Number(data!.custodyBalance) > 0 ? "warning" : "positive"} />
-            <StatCard label="مطلوب تحصيله" value={`${money(data!.financialSummary?.codOutstanding)} د.ع`} icon={Banknote} tone="info" />
-            <StatCard label="أجرة مكتسبة" value={`${money(data!.financialSummary?.feeEarned)} د.ع`} icon={Banknote} tone="positive" />
-            <StatCard label={ownScope ? "أجرة مستحقة لي" : "أجرة مستحقة للجهة"} value={`${money(data!.financialSummary?.feeDue)} د.ع`} icon={Banknote} tone={Number(data!.financialSummary?.feeDue ?? 0) > 0 ? "warning" : "positive"} />
-            <StatCard label="قيد التوصيل" value={data!.toDeliver.length} icon={Truck} tone="info" />
-            <StatCard label="سُلّمت (بانتظار التحاسب)" value={data!.delivered.length} icon={PackageCheck} tone={data!.delivered.length > 0 ? "warning" : "positive"} />
+          {/* شريط مالي وتشغيلي علوي مدمج واحد */}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-border/80 bg-card/95 px-3.5 py-2.5 text-xs shadow-2xs">
+            <div className="flex items-center gap-1.5">
+              <Banknote aria-hidden className={cn("size-4 shrink-0", Number(data!.custodyBalance) > 0 ? "text-[var(--sem-warn)]" : "text-[var(--sem-pos)]")} />
+              <span className="text-muted-foreground">{ownScope ? "تحصيل نقدي بذمتي:" : "تحصيل نقدي بذمة الجهة:"}</span>
+              <span dir="ltr" className={cn("font-extrabold tabular-nums text-sm", Number(data!.custodyBalance) > 0 ? "text-[var(--sem-warn)]" : "text-foreground")}>
+                {money(data!.financialSummary?.cashInCustody ?? data!.custodyBalance)} د.ع
+              </span>
+            </div>
+            <span className="hidden h-4 w-px bg-border sm:inline-block" aria-hidden />
+            <div className="flex items-center gap-1.5">
+              <span className="text-muted-foreground">مطلوب تحصيل نقدي:</span>
+              <span dir="ltr" className="font-bold tabular-nums text-foreground">
+                {money(data!.financialSummary?.codOutstanding)} د.ع
+              </span>
+            </div>
+            <span className="hidden h-4 w-px bg-border sm:inline-block" aria-hidden />
+            <div className="flex items-center gap-1.5">
+              <span className="text-muted-foreground">أجرة مكتسبة:</span>
+              <span dir="ltr" className="font-bold tabular-nums text-[var(--sem-pos)]">
+                {money(data!.financialSummary?.feeEarned)} د.ع
+              </span>
+            </div>
+            <span className="hidden h-4 w-px bg-border sm:inline-block" aria-hidden />
+            <div className="flex items-center gap-1.5">
+              <span className="text-muted-foreground">{ownScope ? "أجرة مستحقة لي:" : "أجرة مستحقة للجهة:"}</span>
+              <span dir="ltr" className="font-bold tabular-nums text-foreground">
+                {money(data!.financialSummary?.feeDue)} د.ع
+              </span>
+            </div>
+            <div className="ms-auto flex items-center gap-2">
+              <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2.5 py-0.5 font-semibold text-foreground">
+                <Truck aria-hidden className="size-3.5 text-primary" />
+                قيد التوصيل: {data!.toDeliver.length}
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2.5 py-0.5 font-semibold text-foreground">
+                <PackageCheck aria-hidden className="size-3.5 text-[var(--sem-pos)]" />
+                بانتظار التحاسب: {data!.delivered.length}
+              </span>
+            </div>
           </div>
 
           {data!.financialSummary?.hasFinancialAnomaly && (
@@ -283,24 +352,40 @@ export default function MyDeliveries() {
             </p>
           )}
 
-          {Number(data!.custodyBalance) > 0 && (
-            <p className="rounded-xl border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] p-3 text-xs font-medium text-[var(--sem-warn)]">
-              توجد عهدة COD مسجّلة بقيمة <b>{money(data!.custodyBalance)} د.ع</b> — راجع الطلبات وسلّم النقد المحصّل إلى المتجر لتسويتها.
-            </p>
-          )}
+          {/* حقل البحث الفوري للمندوب — مريح للمس باليد الواحدة */}
+          <div className="relative">
+            <Search aria-hidden className="pointer-events-none absolute start-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="ابحث فوراً بالاسم أو رقم الهاتف أو رقم الطلب…"
+              aria-label="بحث في توصيلاتي بالاسم أو الهاتف أو رقم الطلب"
+              className="h-11 rounded-xl ps-10 pe-10 text-sm shadow-2xs"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                aria-label="مسح البحث"
+                className="absolute end-1.5 top-1/2 grid size-8 -translate-y-1/2 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <X aria-hidden className="size-4" />
+              </button>
+            )}
+          </div>
 
           {/* قيد التوصيل */}
           <section className="space-y-2.5">
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-sm font-bold text-muted-foreground">قيد التوصيل ({data!.toDeliver.length})</h2>
+              <h2 className="text-sm font-extrabold text-foreground">قيد التوصيل ({data!.toDeliver.length})</h2>
               {data!.toDeliver.length > 0 && unreceivedRows.length > 0 && (
-                <div className="flex items-center gap-1 rounded-lg border border-border bg-muted/40 p-0.5 text-xs">
+                <div className="inline-flex items-center gap-1 rounded-xl border border-border/75 bg-muted/55 p-1 text-xs">
                   <button
                     type="button"
                     onClick={() => setToDeliverFilter("ALL")}
                     className={cn(
-                      "rounded-md px-2.5 py-1 font-semibold transition",
-                      toDeliverFilter === "ALL" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+                      "min-h-8 rounded-lg px-3 py-1 font-bold transition touch-manipulation",
+                      toDeliverFilter === "ALL" ? "bg-background text-foreground shadow-xs ring-1 ring-border/60" : "text-muted-foreground hover:text-foreground"
                     )}
                   >
                     الكل ({data!.toDeliver.length})
@@ -309,8 +394,8 @@ export default function MyDeliveries() {
                     type="button"
                     onClick={() => setToDeliverFilter("UNRECEIVED")}
                     className={cn(
-                      "rounded-md px-2.5 py-1 font-semibold transition",
-                      toDeliverFilter === "UNRECEIVED" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+                      "min-h-8 rounded-lg px-3 py-1 font-bold transition touch-manipulation",
+                      toDeliverFilter === "UNRECEIVED" ? "bg-background text-foreground shadow-xs ring-1 ring-border/60" : "text-muted-foreground hover:text-foreground"
                     )}
                   >
                     غير مستلم ({unreceivedRows.length})
@@ -319,8 +404,8 @@ export default function MyDeliveries() {
                     type="button"
                     onClick={() => setToDeliverFilter("IN_TRANSIT")}
                     className={cn(
-                      "rounded-md px-2.5 py-1 font-semibold transition",
-                      toDeliverFilter === "IN_TRANSIT" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+                      "min-h-8 rounded-lg px-3 py-1 font-bold transition touch-manipulation",
+                      toDeliverFilter === "IN_TRANSIT" ? "bg-background text-foreground shadow-xs ring-1 ring-border/60" : "text-muted-foreground hover:text-foreground"
                     )}
                   >
                     مستلم / بالطريق ({inTransitRows.length})
@@ -329,9 +414,19 @@ export default function MyDeliveries() {
               )}
             </div>
             {data!.toDeliver.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">لا طلبات قيد التوصيل حالياً.</div>
+              <CourierEmptyCard
+                title="لا طلبات قيد التوصيل حالياً"
+                description="ستظهر هنا الشحنات والطلبات فور إسنادها إليك مع إشعار لحظي."
+              />
             ) : displayedToDeliver.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">لا طلبات تطابق الفلتر المحدد.</div>
+              <CourierEmptyCard
+                title="لا طلبات تطابق البحث أو الفلتر"
+                description="أزِل كلمات البحث أو اعرض جميع الطلبات المسندة إليك."
+                onReset={() => {
+                  setSearchQuery("");
+                  setToDeliverFilter("ALL");
+                }}
+              />
             ) : (
               displayedToDeliver.map((row) => (
                 <DeliveryCard
@@ -350,15 +445,15 @@ export default function MyDeliveries() {
           </section>
 
           {/* سُلّمت — بانتظار التحاسب */}
-          {data!.delivered.length > 0 && (
+          {displayedDelivered.length > 0 && (
             <section className="space-y-2">
               <h2 className="flex items-center gap-1.5 text-sm font-bold text-muted-foreground">
-                سُلّمت — بانتظار التحاسب ({data!.delivered.length})
+                سُلّمت — بانتظار التحاسب ({displayedDelivered.length})
                 <span title="الطلبات المُسلَّمة للزبائن والتي لم يتم التحاسب عليها أو توريد نقدها للمتجر بعد. تختفي تلقائياً بمجرد إثبات التوريد.">
                   <Info aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
                 </span>
               </h2>
-              {data!.delivered.map((row) => {
+              {displayedDelivered.map((row) => {
                 const isPartial = row.moneyStatus === "PARTIAL" || (Number(row.collectedAmount ?? 0) > 0 && Number(row.codDue) > 0);
                 return (
                   <div
@@ -467,6 +562,47 @@ export default function MyDeliveries() {
   );
 }
 
+/** بطاقة حالة فارغة أو غير مربوطة بأيقونة ثلاثية الأبعاد واضحة داخل كبسولة macOS أنيقة */
+function CourierEmptyCard({
+  title,
+  description,
+  onReset,
+}: {
+  title: string;
+  description: string;
+  onReset?: () => void;
+}) {
+  return (
+    <div className="flex flex-col items-center justify-center rounded-2xl border border-border/80 bg-gradient-to-b from-card to-muted/25 px-5 py-10 text-center shadow-2xs">
+      <div className="mb-4 grid size-24 place-items-center rounded-[24px] border border-border/75 bg-gradient-to-b from-background to-muted/55 shadow-[0_12px_28px_-10px_rgba(10,107,83,0.18),inset_0_1px_0_rgba(255,255,255,0.8)]">
+        <img
+          src="/icons/home/myDeliveries.webp"
+          alt=""
+          aria-hidden
+          draggable={false}
+          className="h-16 w-16 object-contain drop-shadow-sm"
+        />
+      </div>
+      <h3 className="text-base font-extrabold text-foreground">{title}</h3>
+      <p className="mt-1.5 max-w-md text-xs leading-relaxed text-muted-foreground">
+        {description}
+      </p>
+      {onReset && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={onReset}
+          className="mt-4 min-h-10 rounded-xl px-4 text-xs font-bold touch-manipulation"
+        >
+          <RotateCcw aria-hidden className="me-1.5 size-3.5" />
+          عرض كل الطلبات
+        </Button>
+      )}
+    </div>
+  );
+}
+
 /** وسم المصدر: طلب متجر (onlineOrders) أو إرسالية استقبال (deliveryConsignments). */
 function SourceTag({ kind }: { kind: DeliveryRow["kind"] }) {
   const isStore = kind === "online";
@@ -502,7 +638,7 @@ function courierParcelBadge(parcelStatus: string | null | undefined) {
 function DeliveryCard({ row, busy, onConfirm, onPartial, onFail, onAcknowledge, onTransition, readOnly }: { row: DeliveryRow; busy: boolean; onConfirm: () => void; onPartial: () => void; onFail: () => void; onAcknowledge: () => void; onTransition: (toStatus: "ACCEPTED" | "PICKED_UP" | "OUT_FOR_DELIVERY") => void; readOnly: boolean }) {
   const needsClaimAck = row.kind === "consignment" && row.codClaimVersion != null && row.codClaimVersion > 1 && row.codClaimVersion > (row.courierAckClaimVersion ?? 0) && Number(row.codDue) > 0;
   const phone = row.customerPhone;
-  const waMsg = `مرحباً${row.customerName ? " " + row.customerName : ""}، أنا مندوب توصيل الرؤية العربية بخصوص طلبك ${row.orderNumber}. أنا في الطريق إليك.`;
+  const waMsg = `مرحباً${row.customerName ? " " + row.customerName : ""}، أنا مندوب توصيل مكتبة ومطبعة العربية بخصوص طلبك ${row.orderNumber}. أنا في الطريق إليك.`;
   return (
     <div className="rounded-2xl border border-border bg-card p-4 shadow-sm">
       <div className="mb-2 flex items-start justify-between gap-2">
@@ -525,8 +661,8 @@ function DeliveryCard({ row, busy, onConfirm, onPartial, onFail, onAcknowledge, 
           {(row.shipmentMemberCount ?? 1) > 1 && <div className="mt-1 text-xs text-muted-foreground">شحنة واحدة · {row.shipmentMemberCount} فواتير: {row.invoiceReferences?.join("، ")}</div>}
         </div>
         <div className="shrink-0 text-left">
-          <div className="text-[11px] text-muted-foreground">المطلوب تحصيله</div>
-          <div className="text-lg font-extrabold tabular-nums text-teal-700 dark:text-teal-400" dir="ltr">{claimMoney(row.codDue)} د.ع</div>
+          <div className="text-[11px] text-muted-foreground">تحصيل نقدي مطلوب</div>
+          <div className="text-lg font-extrabold tabular-nums text-money-positive" dir="ltr">{claimMoney(row.codDue)} د.ع</div>
           {/* توصيل مجاني: الزبون لا يدفع أجرة — الأجرة مستحقة للمندوب على المتجر */}
           {row.deliveryFree || row.feeCollection === "SHOP" ? (
             <div
@@ -587,21 +723,21 @@ function DeliveryCard({ row, busy, onConfirm, onPartial, onFail, onAcknowledge, 
         </div>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2.5">
-        {/* أزرار التواصل (اتصال + واتساب) */}
-        <div className="flex items-center gap-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
+        {/* أزرار التواصل (اتصال + واتساب) — بارتفاع مريح للمس باليد الواحدة */}
+        <div className="flex items-center gap-2">
           {phone && (
             <>
               <a
                 href={`tel:${phone}`}
-                className="flex items-center gap-1 rounded-lg border border-border px-2.5 py-1.5 text-xs font-bold transition hover:bg-accent"
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-border bg-muted/25 px-3.5 py-2 text-xs font-extrabold transition touch-manipulation hover:bg-accent active:scale-[0.98]"
               >
                 <Phone aria-hidden className="size-3.5" /> اتّصال
               </a>
               <button
                 type="button"
                 onClick={() => openWhatsApp(phone, waMsg)}
-                className="flex items-center gap-1 rounded-lg border border-[var(--brand-whatsapp)]/40 bg-[var(--brand-whatsapp)]/10 px-2.5 py-1.5 text-xs font-bold text-[var(--brand-whatsapp)] transition hover:bg-[var(--brand-whatsapp)]/20"
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[var(--brand-whatsapp)]/40 bg-[var(--brand-whatsapp)]/10 px-3.5 py-2 text-xs font-extrabold text-[var(--brand-whatsapp)] transition touch-manipulation hover:bg-[var(--brand-whatsapp)]/20 active:scale-[0.98]"
               >
                 <MessageCircle aria-hidden className="size-3.5" /> واتساب
               </button>
@@ -609,15 +745,15 @@ function DeliveryCard({ row, busy, onConfirm, onPartial, onFail, onAcknowledge, 
           )}
         </div>
 
-        {/* أزرار الإجراء المباشرة الصريحة */}
+        {/* أزرار الإجراء المباشرة الصريحة — مريحة للإبهام باليد الواحدة */}
         {!readOnly && (
-          <div className="ms-auto flex flex-wrap items-center gap-1.5">
+          <div className="ms-auto flex flex-wrap items-center gap-2">
             {row.kind === "consignment" && row.status === "ASSIGNED" && (
               <button
                 type="button"
                 onClick={() => onTransition("ACCEPTED")}
                 disabled={busy}
-                className="flex items-center gap-1 rounded-lg border border-[var(--sem-info)]/40 bg-[var(--sem-info-bg)] px-2.5 py-1.5 text-xs font-bold text-[var(--sem-info)] transition hover:opacity-90 disabled:opacity-50"
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[var(--sem-info)]/40 bg-[var(--sem-info-bg)] px-3.5 py-2 text-xs font-extrabold text-[var(--sem-info)] transition touch-manipulation hover:opacity-90 active:scale-[0.98] disabled:opacity-50"
               >
                 <Truck aria-hidden className="size-3.5" /> قبول المهمة
               </button>
@@ -627,7 +763,7 @@ function DeliveryCard({ row, busy, onConfirm, onPartial, onFail, onAcknowledge, 
                 type="button"
                 onClick={() => onTransition("PICKED_UP")}
                 disabled={busy}
-                className="flex items-center gap-1 rounded-lg border border-[var(--sem-info)]/40 bg-[var(--sem-info-bg)] px-2.5 py-1.5 text-xs font-bold text-[var(--sem-info)] transition hover:opacity-90 disabled:opacity-50"
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[var(--sem-info)]/40 bg-[var(--sem-info-bg)] px-3.5 py-2 text-xs font-extrabold text-[var(--sem-info)] transition touch-manipulation hover:opacity-90 active:scale-[0.98] disabled:opacity-50"
               >
                 <PackageCheck aria-hidden className="size-3.5" /> استلمت الطرد
               </button>
@@ -637,7 +773,7 @@ function DeliveryCard({ row, busy, onConfirm, onPartial, onFail, onAcknowledge, 
                 type="button"
                 onClick={() => onTransition("OUT_FOR_DELIVERY")}
                 disabled={busy}
-                className="flex items-center gap-1 rounded-lg border border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] px-2.5 py-1.5 text-xs font-bold text-[var(--sem-pos)] transition hover:opacity-90 disabled:opacity-50"
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] px-3.5 py-2 text-xs font-extrabold text-[var(--sem-pos)] transition touch-manipulation hover:opacity-90 active:scale-[0.98] disabled:opacity-50"
               >
                 <Truck aria-hidden className="size-3.5" /> خرجت للتوصيل
               </button>
@@ -649,7 +785,7 @@ function DeliveryCard({ row, busy, onConfirm, onPartial, onFail, onAcknowledge, 
                 type="button"
                 onClick={onFail}
                 disabled={busy}
-                className="flex items-center gap-1 rounded-lg border border-[var(--sem-neg)]/40 px-2.5 py-1.5 text-xs font-bold text-[var(--sem-neg)] transition hover:bg-[var(--sem-neg-bg)] disabled:opacity-50"
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[var(--sem-neg)]/40 px-3 py-2 text-xs font-extrabold text-[var(--sem-neg)] transition touch-manipulation hover:bg-[var(--sem-neg-bg)] active:scale-[0.98] disabled:opacity-50"
               >
                 <XCircle aria-hidden className="size-3.5" /> تعذّر التسليم
               </button>
@@ -661,7 +797,7 @@ function DeliveryCard({ row, busy, onConfirm, onPartial, onFail, onAcknowledge, 
                 type="button"
                 disabled={busy}
                 onClick={onPartial}
-                className="flex items-center gap-1.5 rounded-lg border border-[var(--sem-warn)]/50 bg-[var(--sem-warn-bg)] px-3 py-1.5 text-xs font-bold text-[var(--sem-warn)] transition hover:bg-[var(--sem-warn)]/20 disabled:opacity-50"
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[var(--sem-warn)]/50 bg-[var(--sem-warn-bg)] px-3.5 py-2 text-xs font-extrabold text-[var(--sem-warn)] transition touch-manipulation hover:bg-[var(--sem-warn)]/20 active:scale-[0.98] disabled:opacity-50"
               >
                 <AlertCircle aria-hidden className="size-3.5" /> {row.fulfillmentRequestId != null || row.sourceType === "FULFILLMENT_REQUEST" ? "سجّل المقبوض الفعلي" : "تسليم جزئي"}
               </button>
@@ -672,7 +808,7 @@ function DeliveryCard({ row, busy, onConfirm, onPartial, onFail, onAcknowledge, 
               type="button"
               onClick={onConfirm}
               disabled={busy || needsClaimAck}
-              className="flex items-center gap-1.5 rounded-lg bg-teal-600 px-3.5 py-1.5 text-xs font-bold text-white transition hover:bg-teal-700 disabled:opacity-50"
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[#0A6B53] px-4 py-2 text-xs font-extrabold text-white shadow-xs transition touch-manipulation hover:bg-[#085743] active:scale-[0.98] disabled:opacity-50"
             >
               {busy ? <Loader2 aria-hidden className="size-3.5 animate-spin" /> : <CheckCircle2 aria-hidden className="size-3.5" />}
               تم التسليم
@@ -938,7 +1074,7 @@ function OnlineDeliveryModal({
         className="w-full max-w-md rounded-2xl bg-card p-5 shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="mb-2 flex items-center gap-2 text-base font-bold text-teal-700 dark:text-teal-400">
+        <div className="mb-2 flex items-center gap-2 text-base font-bold text-[#0A6B53] dark:text-[#34D399]">
           <PackageCheck aria-hidden className="size-5" />
           تأكيد تسليم الطلب <span dir="ltr" className="tracking-wider">{row.orderNumber}</span>
         </div>
@@ -952,7 +1088,7 @@ function OnlineDeliveryModal({
           )}
           {due > 0 ? (
             <div>
-              المطلوب تحصيله نقداً: <span className="font-extrabold tabular-nums text-teal-700 dark:text-teal-400">{claimMoney(row.codDue)} د.ع</span>
+              المطلوب تحصيله نقداً: <span className="font-extrabold tabular-nums text-money-positive">{claimMoney(row.codDue)} د.ع</span>
               {!isOnlineFree && fee > 0 && <span className="text-muted-foreground"> (+ أجرتك {money(row.courierFee)} د.ع تقبضها من الزبون)</span>}
               . سيُضاف مبلغ التوريد إلى عهدتك حتى تُورّده للمتجر.
             </div>
@@ -990,7 +1126,7 @@ function OnlineDeliveryModal({
             type="button"
             onClick={onCancel}
             disabled={pending}
-            className="rounded-lg px-3 py-2 text-sm font-medium text-muted-foreground transition hover:bg-accent disabled:opacity-50"
+            className="min-h-11 rounded-xl px-4 py-2 text-sm font-bold text-muted-foreground transition touch-manipulation hover:bg-accent disabled:opacity-50"
           >
             تراجع
           </button>
@@ -998,7 +1134,7 @@ function OnlineDeliveryModal({
             type="button"
             onClick={() => isValidOtp && onConfirm(cleanOtp || undefined)}
             disabled={pending || !isValidOtp}
-            className="flex items-center gap-1.5 rounded-lg bg-teal-600 px-4 py-2 text-sm font-bold text-white transition hover:bg-teal-700 disabled:opacity-50"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-[#0A6B53] px-4 py-2 text-sm font-extrabold text-white shadow-xs transition touch-manipulation hover:bg-[#085743] disabled:opacity-50"
           >
             {pending ? (
               <Loader2 aria-hidden className="size-4 animate-spin" />

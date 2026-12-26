@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Clock, Gift, Plus, Save, SlidersHorizontal, Star } from "lucide-react";
+import { Clock, Plus, Save, SlidersHorizontal, Star } from "lucide-react";
 
 import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
@@ -280,7 +280,7 @@ export default function LoyaltyManager() {
     <div className="max-w-7xl mx-auto space-y-4 pb-8">
       <PageHeader
         title="الولاء والنقاط"
-        description="تحكم مركزي في قواعد كسب النقاط وتحويلها إلى خصم. لا يظهر أو يُصرف أي رصيد خارج قواعد الخادم."
+        description="ضبط قواعد كسب النقاط واستبدالها بخصومات في المتجر."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -297,31 +297,21 @@ export default function LoyaltyManager() {
           </div>
         }
       />
-      <div className="grid gap-4 md:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-2">
         <Card>
-          <CardContent className="pt-5">
+          <CardContent className="py-4">
             <div className="text-sm text-muted-foreground">برامج الولاء</div>
-            <div className="mt-1 text-3xl font-bold tabular-nums">
-              {(programs.data?.length ?? 0).toLocaleString("en-US")}
+            <div className="mt-1 text-2xl font-bold tabular-nums">
+              {(programs.data?.length ?? 0).toLocaleString("ar-IQ-u-nu-latn")}
             </div>
           </CardContent>
         </Card>
         <Card>
-          <CardContent className="pt-5">
+          <CardContent className="py-4">
             <div className="text-sm text-muted-foreground">رصيد النقاط الكلي</div>
-            <div className="mt-1 text-3xl font-bold tabular-nums">
-              {Number(overview.data?.totalPoints ?? 0).toLocaleString("en-US")}
+            <div className="mt-1 text-2xl font-bold tabular-nums">
+              {Number(overview.data?.totalPoints ?? 0).toLocaleString("ar-IQ-u-nu-latn")}
             </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="pt-5 flex items-center gap-3">
-            <div className="rounded-xl bg-primary/10 p-3">
-              <Gift className="size-6 text-primary" />
-            </div>
-            <p className="text-sm text-muted-foreground">
-              تمنح النقاط فقط عند تسليم الطلب على صافي البضاعة، وتُعكس تناسبياً عند المرتجعات، وبسجل لا يقبل التعديل.
-            </p>
           </CardContent>
         </Card>
       </div>

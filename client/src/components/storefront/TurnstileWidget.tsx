@@ -28,7 +28,7 @@ interface TurnstileApi {
     options: {
       sitekey: string;
       action: string;
-      theme: "light";
+      theme: "light" | "dark" | "auto";
       language: "ar";
       size: "flexible";
       callback: (token: string) => void;
@@ -107,7 +107,7 @@ export function TurnstileWidget({ siteKey, resetKey, onTokenChange, autoRetry = 
         widgetIdRef.current = window.turnstile.render(containerRef.current, {
           sitekey: siteKey,
           action: STOREFRONT_TURNSTILE_ACTION,
-          theme: "light",
+          theme: "auto",
           language: "ar",
           size: "flexible",
           callback: (token) => {
@@ -183,18 +183,25 @@ export function TurnstileWidget({ siteKey, resetKey, onTokenChange, autoRetry = 
       dir="rtl"
       role="group"
       aria-label="تحقق أمان الطلب"
-      className="w-full overflow-hidden rounded-2xl bg-white p-3 ring-1 ring-slate-200"
+      className="w-full overflow-hidden rounded-2xl bg-white dark:bg-[#0B0F15] p-3 ring-1 ring-slate-200 dark:ring-[#2A3341]"
     >
-      <p className="mb-2 text-xs font-bold text-slate-600">
+      <p className="mb-2 text-xs font-bold text-slate-600 dark:text-slate-300">
         التحقق من أن الطلب صادر من شخص حقيقي
       </p>
       <div ref={containerRef} className="min-h-16 w-full" />
-      <p
-        aria-live="polite"
-        className={`mt-2 text-xs ${status === "error" || status === "expired" ? "text-[var(--sem-neg)]" : "text-slate-500"}`}
-      >
-        {message}
-      </p>
+      {(status === "verified" || status === "expired" || status === "error") && (
+        <p
+          aria-live="polite"
+          className={`mt-2 text-xs ${status === "error" || status === "expired" ? "text-[var(--sem-neg)]" : "text-slate-500 dark:text-slate-400"}`}
+        >
+          {message}
+        </p>
+      )}
+      {status !== "verified" && status !== "expired" && status !== "error" && (
+        <span aria-live="polite" className="sr-only">
+          {message}
+        </span>
+      )}
       {turnstileStatusAllowsRetry(status) && (
         <button
           type="button"

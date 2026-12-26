@@ -146,13 +146,13 @@ export default function ExchangeSettle() {
   };
 
   return (
-    <div className="space-y-4" dir="rtl">
+    <div className="space-y-2.5" dir="rtl">
       <PageHeader
         icon={<HandCoins className="size-5 text-primary" />}
         title="تسديد مورد عبر الصيرفة"
-        description="أدخل دفعة واحدة. يوزّعها النظام على أقدم المستحقات ويحدّث رصيد حساب المورد."
+        description="تسجيل دفعة لمورد من محفظة الصيرفة وتوزيعها على أقدم المستحقات."
       />
-      <Card className="p-4">
+      <Card className="p-3.5">
         <form
           className="space-y-4"
           onSubmit={(e) => {

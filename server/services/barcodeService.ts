@@ -18,6 +18,7 @@ import { logger } from "../logger";
 import { getDb } from "../db";
 import { eq, or } from "drizzle-orm";
 import {
+  branches,
   onlineOrders,
   invoices,
   workOrders,
@@ -96,7 +97,7 @@ export function verifyOnlineOrderLabelToken(orderNumber: string, token: string):
 /**
  * يستخرج رمز التحقق من أي مدخل:
  * 1. معرّف مباشر: ORD-100009، INV-10023، 100009
- * 2. رابط كامل: https://srv1548487.hstgr.cloud/verify?ref=ORD-100009
+ * 2. رابط كامل: https://alarabiya.online/verify?payload=...
  * 3. رابط بمسار: /verify/ORD-100009
  * 4. وسيط استعلام: ?payload=...، ?p=...، ?ref=...، ?id=...، ?number=...
  */
@@ -664,5 +665,21 @@ export function onlineOrderBarcodeSet(order: OnlineOrderPayloadFields): BarcodeS
       `${toDisplayDate(isoDate)} — ${formatAmount(order.total || "0")}`,
     ].join("\n"),
   };
+}
+
+export async function resolveBranchDisplayName(branchId: number | undefined): Promise<string | undefined> {
+  if (branchId == null || branchId <= 0) return undefined;
+  try {
+    const db = getDb();
+    if (!db) return undefined;
+    const [row] = await db
+      .select({ name: branches.name })
+      .from(branches)
+      .where(eq(branches.id, branchId))
+      .limit(1);
+    return row?.name?.trim() || undefined;
+  } catch {
+    return undefined;
+  }
 }
 

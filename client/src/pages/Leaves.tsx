@@ -88,6 +88,7 @@ export default function Leaves() {
   const [toDate, setToDate] = useState(today());
   const [reason, setReason] = useState("");
 
+  const trimmedQuery = query.trim();
   const input = useMemo(
     () => ({
       status: (status || undefined) as never,
@@ -95,10 +96,11 @@ export default function Leaves() {
       employeeId: empFilter ? Number(empFilter) : undefined,
       from: filterFrom || undefined,
       to: filterTo || undefined,
+      q: trimmedQuery || undefined,
       limit: PAGE_SIZE,
       offset,
     }),
-    [status, type, empFilter, filterFrom, filterTo, offset],
+    [status, type, empFilter, filterFrom, filterTo, trimmedQuery, offset],
   );
   const list = trpc.leaves.list.useQuery(input);
   const balances = trpc.leaves.balances.useQuery();
@@ -147,14 +149,14 @@ export default function Leaves() {
     [fromDate, toDate, selectedEmpSchedule],
   );
 
-  // أي تغيير فلترٍ يعيد الترقيم إلى الصفحة الأولى — وإلا قد يفتح على صفحة خارج نطاق النتائج الجديدة.
-  useEffect(() => setOffset(0), [status, type, empFilter, filterFrom, filterTo]);
+  // أي تغيير بحث أو فلترٍ يعيد الترقيم إلى الصفحة الأولى — وإلا قد يفتح على صفحة خارج نطاق النتائج الجديدة.
+  useEffect(() => setOffset(0), [status, type, empFilter, filterFrom, filterTo, trimmedQuery]);
 
   const rows = list.data?.rows ?? [];
-  const visibleRows = useMemo(() => {
-    const q = query.trim().toLocaleLowerCase("ar");
-    return q ? rows.filter((l) => [l.employeeName, l.leaveType, l.reason, leaveStatusLabel(l.status)].some((v) => String(v ?? "").toLocaleLowerCase("ar").includes(q))) : rows;
-  }, [rows, query]);
+  const visibleRows = rows;
+  const externalFiltersActive = Boolean(
+    trimmedQuery || status || type || empFilter || filterFrom || filterTo,
+  );
   type LeaveRow = (typeof visibleRows)[number];
   type BalanceRow = NonNullable<(typeof balances)["data"]>[number];
 
@@ -512,9 +514,16 @@ export default function Leaves() {
                 title="طلبات الإجازة"
                 count={list.data?.total ?? visibleRows.length}
                 loading={list.isLoading}
-                search={{ value: query, onChange: setQuery, placeholder: "الموظف، النوع، السبب أو الحالة… (ضمن الصفحة الحالية)" }}
+                search={{
+                  value: query,
+                  onChange: (next) => {
+                    setQuery(next);
+                    setOffset(0);
+                  },
+                  placeholder: "الموظف، النوع، السبب أو الحالة…",
+                }}
                 activeFilterCount={(status ? 1 : 0) + (type ? 1 : 0) + (empFilter ? 1 : 0) + (filterFrom ? 1 : 0) + (filterTo ? 1 : 0)}
-                onResetFilters={() => { setQuery(""); setStatus(""); setType(""); setEmpFilter(""); setFilterFrom(""); setFilterTo(""); }}
+                onResetFilters={() => { setQuery(""); setStatus(""); setType(""); setEmpFilter(""); setFilterFrom(""); setFilterTo(""); setOffset(0); }}
                 onRefresh={() => void refresh()}
                 refreshing={list.isFetching || balances.isFetching}
                 onPrint={printLeaveRequests}
@@ -528,35 +537,30 @@ export default function Leaves() {
                     { key: "days", header: "الأيام" }, { key: "reason", header: "السبب" },
                     { key: "status", header: "الحالة", map: (l) => leaveStatusLabel(l.status) },
                   ],
-                  // البحث النصّي محلّيٌّ (ضمن الصفحة المحمَّلة فقط) — تعذّر تعميمه خادمياً على كل
-                  // الصفحات بلا مسّ leaveService.ts (خارج ملكية هذه الشريحة)؛ فحين يكون فارغاً
-                  // نُصدِّر كل الصفحات المطابقة لبقية الفلاتر عبر fetchAllPaged.
-                  fetchAll: query.trim()
-                    ? undefined
-                    : () =>
-                        fetchAllPaged(
-                          (off, lim) =>
-                            utils.leaves.list
-                              .fetch({ ...input, offset: off, limit: lim })
-                              .then((r) => ({ rows: r.rows, total: r.total })),
-                          { pageSize: 200 },
-                        ),
+                  fetchAll: () =>
+                    fetchAllPaged(
+                      (off, lim) =>
+                        utils.leaves.list
+                          .fetch({ ...input, offset: off, limit: lim })
+                          .then((r) => ({ rows: r.rows, total: r.total })),
+                      { pageSize: 200 },
+                    ),
                 }}
                 filters={<div className="flex items-end gap-2 flex-wrap">
                   <FilterField label="النوع">
-                    <AppSelect className="h-9" value={type} onValueChange={(next) => setType(next)} aria-label="النوع">
+                    <AppSelect className="h-9" value={type} onValueChange={(next) => { setType(next); setOffset(0); }} aria-label="النوع">
                       <option value="">كل الأنواع</option>
                       {LEAVE_TYPES.map((t) => <option key={t.key} value={t.key}>{t.key}</option>)}
                     </AppSelect>
                   </FilterField>
                   <FilterField label="الحالة">
-                    <AppSelect className="h-9" value={status} onValueChange={(next) => setStatus(next)} aria-label="الحالة">
+                    <AppSelect className="h-9" value={status} onValueChange={(next) => { setStatus(next); setOffset(0); }} aria-label="الحالة">
                       <option value="">كل الحالات</option>
                       {LEAVE_STATUSES.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
                     </AppSelect>
                   </FilterField>
                   <FilterField label="الموظف">
-                    <AppSelect className="h-9" value={empFilter} onValueChange={(next) => setEmpFilter(next)} aria-label="الموظف">
+                    <AppSelect className="h-9" value={empFilter} onValueChange={(next) => { setEmpFilter(next); setOffset(0); }} aria-label="الموظف">
                       <option value="">كل الموظفين</option>
                       {leaveEmployees.map((m) => (
                         <option key={m.id} value={String(m.id)}>
@@ -566,10 +570,10 @@ export default function Leaves() {
                     </AppSelect>
                   </FilterField>
                   <FilterField label="من تاريخ">
-                    <Input type="date" dir="ltr" value={filterFrom} onChange={(e) => setFilterFrom(e.target.value)} className="h-8 w-36" aria-label="من تاريخ" />
+                    <Input type="date" dir="ltr" value={filterFrom} onChange={(e) => { setFilterFrom(e.target.value); setOffset(0); }} className="h-8 w-36" aria-label="من تاريخ" />
                   </FilterField>
                   <FilterField label="إلى تاريخ">
-                    <Input type="date" dir="ltr" value={filterTo} onChange={(e) => setFilterTo(e.target.value)} className="h-8 w-36" aria-label="إلى تاريخ" />
+                    <Input type="date" dir="ltr" value={filterTo} onChange={(e) => { setFilterTo(e.target.value); setOffset(0); }} className="h-8 w-36" aria-label="إلى تاريخ" />
                   </FilterField>
                 </div>}
               />
@@ -580,8 +584,10 @@ export default function Leaves() {
                 data={visibleRows}
                 loading={list.isLoading}
                 searchable={false}
+                externalFiltersActive={externalFiltersActive}
+                emptyFilteredState="لا طلبات إجازة مطابقة للبحث أو الفلاتر."
                 errorState={{ isError: list.isError, message: "تعذّر تحميل الطلبات.", onRetry: () => void list.refetch() }}
-                emptyText="لا طلبات مطابقة. غيّر الفلاتر أو أضف طلباً جديداً."
+                emptyText="لا طلبات إجازة مسجلة بعد. أضف طلباً جديداً للبدء."
                 /*
                  * الترقيم خادميّ (offset/limit) ⇒ يجب إعلامُ DataTable.
                  * بدونه يظنّ الصفحةَ الحاضرة كاملَ البيانات فيُفعّل فرزاً يرتّب ٢٥ صفّاً فقط،

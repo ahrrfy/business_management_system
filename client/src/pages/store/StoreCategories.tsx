@@ -91,7 +91,7 @@ export default function StoreCategories() {
       ) : cats.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-border py-16 text-center text-sm text-muted-foreground">
           <FolderPlus aria-hidden className="mx-auto mb-2 size-8 opacity-40" />
-          لا توجد أقسام بعد — أضف قسمك الأول ثم أسنِد إليه منتجاتك، فتظهر بطاقات «تسوّق حسب القسم» في المتجر.
+          لا توجد أقسام بعد — أضف قسماً وأسنِد إليه المنتجات ليظهر في المتجر.
         </div>
       ) : (
         <div className="space-y-2">

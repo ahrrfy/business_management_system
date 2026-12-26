@@ -3,7 +3,7 @@ import { buildCredentialsMessage, whatsappLink } from "../credentialsMessage";
 
 const BASE = {
   name: "علي محمد",
-  email: "ali.mohamed@alroya.local",
+  email: "ali.mohamed@alarabiya.local",
   password: "Xy9#k2Pq7m",
   appUrl: "https://srv1548487.hstgr.cloud",
   roleLabel: "كاشير",

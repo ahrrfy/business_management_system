@@ -3,10 +3,23 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PageHeader, EmbeddedPageHeaderProvider } from "./PageHeader";
+import { EmptyState as PageEmptyState } from "./PageState";
+import { EmptyState as CardEmptyState } from "./EmptyState";
 import { PageTabs, type HubTab } from "./PageTabs";
+import { APPLICATION_MODULES, resolveModuleIconSrc } from "@/lib/moduleRegistry";
+import { Button } from "@/components/ui/button";
+import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
+import { ScrollTableShell } from "@/components/table/ScrollTableShell";
 
-const state = vi.hoisted(() => ({ search: "", role: "manager", navigate: vi.fn() }));
-vi.mock("wouter", () => ({ useLocation: () => ["/delivery", state.navigate], useSearch: () => state.search }));
+const state = vi.hoisted(() => ({ path: "/delivery", search: "", role: "manager", navigate: vi.fn() }));
+vi.mock("wouter", () => ({
+  useLocation: () => [state.path, state.navigate],
+  useSearch: () => state.search,
+  Link: ({ href, children, className }: { href: string; children: React.ReactNode; className?: string }) => (
+    <a href={href} className={className}>{children}</a>
+  ),
+}));
 vi.mock("@/lib/trpc", () => ({ trpc: { auth: { me: { useQuery: () => ({ data: { role: state.role, permissionsOverride: null } }) } } } }));
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -20,14 +33,15 @@ describe("PageTabs nested deep-link compatibility", () => {
   let host: HTMLDivElement;
   let root: Root;
   beforeEach(() => {
-    state.search = ""; state.role = "manager"; state.navigate.mockClear();
+    state.path = "/delivery"; state.search = ""; state.role = "manager"; state.navigate.mockClear();
     vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { callback(0); return 1; });
     vi.stubGlobal("cancelAnimationFrame", vi.fn());
     HTMLElement.prototype.scrollIntoView = vi.fn();
     host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host);
   });
   afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
-  const render = (tabAliases?: Record<string, string>) => act(() => root.render(<PageTabs tabs={tabs} tabAliases={tabAliases} />));
+  const render = (tabAliases?: Record<string, string>, header?: React.ReactNode, customTabs = tabs) =>
+    act(() => root.render(<PageTabs tabs={customTabs} tabAliases={tabAliases} header={header} />));
   const active = () => host.querySelector('[role="tab"][data-state="active"]')?.textContent;
 
   it("keeps canonical tab selection unchanged without aliases", () => {
@@ -83,7 +97,97 @@ describe("PageTabs nested deep-link compatibility", () => {
     for (const alias of ["dispatch", "transit", "board"])
       expect(source).toMatch(new RegExp(`${alias}:\\s*"followup"`));
     expect(source).toMatch(/settle:\s*"settlement"/);
-    for (const alias of ["parties", "pricing", "performance", "aging"])
+    expect(source).toMatch(/parties:\s*"parties-hub"/);
+    expect(source).toMatch(/pricing:\s*"pricing-zones"/);
+    for (const alias of ["performance", "aging"])
       expect(source).toMatch(new RegExp(`${alias}:\\s*"more"`));
+  });
+
+  it("renders the matching 3D Nano Banana module icon in PageTabs when custom header is omitted", () => {
+    state.path = "/inventory";
+    render();
+    const img = host.querySelector('img[src="/icons/home/inventory.webp"]');
+    expect(img).not.toBeNull();
+
+    render(undefined, <span data-testid="custom-header">مخصص</span>);
+    expect(host.querySelector('[data-testid="custom-header"]')).not.toBeNull();
+    expect(host.querySelector('img[src="/icons/home/inventory.webp"]')).toBeNull();
+  });
+
+  it("renders accessible macOS shimmer skeleton fallback while a lazy tab suspends", () => {
+    const never = new Promise<never>(() => {});
+    const PendingTab: React.FC = () => {
+      throw never;
+    };
+    render(undefined, undefined, [{ value: "lazy", label: "تبويب", Component: PendingTab }]);
+    const status = host.querySelector('[role="status"]');
+    expect(status).not.toBeNull();
+    expect(status?.textContent).toContain("جارٍ التحميل…");
+    expect(host.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThanOrEqual(6);
+  });
+
+  it("resolves 3D module icons across all 31 modules, subroutes, PageHeader, and Nano Banana empty states", () => {
+    for (const mod of APPLICATION_MODULES) {
+      expect(resolveModuleIconSrc(mod.href)).toBe(`/icons/home/${mod.id}.webp`);
+    }
+    expect(resolveModuleIconSrc("/sales/new")).toBe("/icons/home/sales.webp");
+    expect(resolveModuleIconSrc("/account")).toBe("/icons/home/settings.webp");
+    expect(resolveModuleIconSrc("/catalog/image-studio")).toBe("/icons/home/productStudio.webp");
+    expect(resolveModuleIconSrc("/store")).toBeNull();
+
+    state.path = "/treasury";
+    act(() => root.render(<PageHeader title="الخزينة" />));
+    expect(host.querySelector('h1 img[src="/icons/home/treasury.webp"]')).not.toBeNull();
+
+    act(() =>
+      root.render(
+        <EmbeddedPageHeaderProvider>
+          <PageHeader title="الخزينة" />
+        </EmbeddedPageHeaderProvider>,
+      ),
+    );
+    expect(host.querySelector('img[src="/icons/home/treasury.webp"]')).toBeNull();
+
+    act(() =>
+      root.render(
+        <div>
+          <PageEmptyState resourceKey="invoices" reason="NO_MATCH_FILTER" />
+          <PageEmptyState resourceKey="invoices" reason="NO_ROWS_YET" />
+          <CardEmptyState title="لا مهام معلقة" description="كل السجلات مكتملة." />
+        </div>,
+      ),
+    );
+    expect(host.querySelector('img[src="/visuals/route-compass.webp"]')).not.toBeNull();
+    expect(host.querySelector('img[src="/visuals/empty-cart.webp"]')).not.toBeNull();
+    expect(host.querySelector('img[src="/visuals/all-clear.webp"]')).not.toBeNull();
+  });
+
+  it("enforces geometric harmony: concentric radii, unified control heights, and zero-CLS intrinsic 3D icon dimensions", () => {
+    state.path = "/inventory";
+    act(() =>
+      root.render(
+        <div>
+          <PageHeader title="المخزون" />
+          <UnifiedSearchInput value="" onChange={() => {}} aria-label="بحث موحد" />
+          <Button type="button">إجراء</Button>
+          <ScrollTableShell showColumnVisibility={false}>
+            <table><tbody><tr><td>1</td></tr></tbody></table>
+          </ScrollTableShell>
+        </div>,
+      ),
+    );
+    const headerImg = host.querySelector<HTMLImageElement>('h1 img[src="/icons/home/inventory.webp"]');
+    expect(headerImg?.getAttribute("width")).toBe("24");
+    expect(headerImg?.getAttribute("height")).toBe("24");
+
+    const searchInput = host.querySelector<HTMLInputElement>('input[aria-label="بحث موحد"]');
+    const actionBtn = host.querySelector<HTMLButtonElement>('[data-slot="button"]');
+    const tableShell = host.querySelector<HTMLElement>(".print-table-shell");
+
+    expect(searchInput?.className).toContain("h-[var(--ui-control)]");
+    expect(searchInput?.className).toContain("rounded-[var(--ui-radius-control)]");
+    expect(actionBtn?.className).toContain("h-[var(--ui-control)]");
+    expect(actionBtn?.className).toContain("rounded-[var(--ui-radius-control)]");
+    expect(tableShell?.className).toContain("rounded-xl");
   });
 });

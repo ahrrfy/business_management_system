@@ -1,8 +1,8 @@
 import type { LucideIcon } from "lucide-react";
 import {
   BarChart3, Boxes, Briefcase, Building2, CalendarClock, ClipboardCheck, CreditCard, DollarSign,
-  FileCheck2, Gift, HeartHandshake, Images, Landmark, ListChecks, Lock, Package, PackageCheck, Printer,
-  Receipt, RotateCcw, ScanLine, Server, Settings, ShoppingCart, Sparkles, Store, Truck, Users, Wallet,
+  FileCheck2, FileEdit, Gift, HeartHandshake, Images, Landmark, ListChecks, Lock, Package, PackageCheck, Printer,
+  Receipt, RotateCcw, ScanLine, Server, Settings, ShoppingCart, Store, Truck, Users, Wallet,
   WalletCards, BellRing,
 } from "lucide-react";
 import { ADMIN_SETTINGS_HUB_GATE, AUDIT_LOGS_GATE, CASHIER_NAV_PATHS, CLOSING_ENTRY_GATE, CONTENT_DRAFTS_GATE, INVOICE_LIST_GATE, RETURNS_WORKSPACE_GATE, WORK_ORDERS_HUB_GATE, canSeeGate, type RoleGate } from "@/lib/navVisibility";
@@ -59,7 +59,7 @@ export const APPLICATION_MODULES: readonly ApplicationModule[] = [
   { id: "myDeliveries", href: "/my-deliveries", label: "توصيلاتي", description: "طلبات المندوب ومسار التسليم", section: 4, icon: PackageCheck, roles: ["courier"], module: "courier" },
   { id: "store", href: "/store-admin", label: "طلبات المتجر", description: "طلبات وبنرات وإعدادات", section: 4, icon: Store, roles: ["admin", "manager", "cashier", "sales_rep", "accountant", "auditor"], module: "store" },
   { id: "productStudio", href: "/catalog/image-studio", label: "استوديو المنتجات", description: "صور المنتجات والكتالوج", section: 4, icon: Images, roles: STUDIO_ACCESS_ROLES, module: "productStudio" },
-  { id: "contentDrafts", href: "/products/content-drafts", label: "مسودّات المحتوى", description: "مراجعة المحتوى المولّد للمنتجات", section: 4, icon: Sparkles, ...CONTENT_DRAFTS_GATE },
+  { id: "contentDrafts", href: "/products/content-drafts", label: "مسودّات المحتوى", description: "مراجعة المحتوى المقترح للمنتجات", section: 4, icon: FileEdit, ...CONTENT_DRAFTS_GATE },
   { id: "inventory", href: "/inventory", label: "المخزون والبضاعة", description: "الأرصدة والتسويات", section: 2, icon: Boxes, module: "inventory" },
   { id: "purchases", href: "/purchases", label: "المشتريات", description: "الفواتير والاعتمادات والترحيل التلقائي", section: 2, icon: Package, module: "purchases" },
   { id: "suppliers", href: "/suppliers", label: "الموردون", description: "إدارة الموردين وذممهم", section: 2, icon: Building2, module: "suppliers" },
@@ -68,10 +68,10 @@ export const APPLICATION_MODULES: readonly ApplicationModule[] = [
   { id: "reports", href: "/reports", label: "التقارير والكشوفات", description: "مالية وتشغيلية ورقابية", section: 3, icon: BarChart3, module: "reports" },
   { id: "chartOfAccounts", href: "/chart-of-accounts", label: "شجرة الحسابات", description: "دليل الحسابات والهيكل المالي", section: 3, icon: Landmark, operations: ["accounts.tree"], roles: ["admin", "manager", "accountant", "auditor"], module: "reports" },
   { id: "statutoryAccounting", href: "/statutory-accounting", label: "الدليل المحاسبي النظامي", description: "تقارير وخرائط الامتثال المحاسبي", section: 3, icon: FileCheck2, operations: ["statutoryAccounting.profiles", "statutoryAccounting.readiness"], roles: ["admin", "manager", "accountant", "auditor"], module: "reports" },
-  { id: "zakatSadaqah", href: "/zakat-sadaqah", label: "الزكاة والصدقة", description: "صندوق الصدقة المحمي بالربح وزكاة رأس المال", section: 3, icon: HeartHandshake, operations: ["zakatSadaqah.overview"], roles: ["admin", "manager", "accountant", "auditor"], module: "reports" },
+  { id: "zakatSadaqah", href: "/zakat-sadaqah", label: "الزكاة والصدقة", description: "صندوق الصدقة المحمي بالربح وزكاة رأس المال", section: 3, icon: HeartHandshake, operations: ["zakatSadaqah.overview"], roles: ["admin", "manager", "accountant"], module: "reports" },
   { id: "exchange", href: "/exchange", label: "الصيرفة", description: "صرف وتسوية العملات", section: 3, icon: DollarSign, operations: ["exchange.list"], roles: ["admin", "manager", "accountant"], module: "treasury" },
   { id: "assets", href: "/assets", label: "الأصول الثابتة", description: "سجلّ وإهلاك وعهدة", section: 5, icon: Server, managerOnly: true, module: "assets" },
-  { id: "announcements", href: "/announcements", label: "إعلانات وتوجيهات الشركة", description: "شريط التبليغات العاجلة وتوجيهات الكادر والإقرارات", section: 5, icon: BellRing, roles: ["admin", "manager"], module: "announcements" },
+  { id: "announcements", href: "/announcements", label: "إعلانات وتوجيهات الشركة", description: "شريط التبليغات العاجلة وتوجيهات الكادر والإقرارات", section: 5, icon: BellRing, roles: ["admin", "manager", "auditor"], module: "announcements" },
   { id: "hr", href: "/hr", label: "الموارد البشرية", description: "موظفون وحضور ورواتب", section: 5, icon: Briefcase, roles: ["admin", "manager", "accountant", "auditor"], module: "hr" },
   { id: "closing", href: "/closing", label: "الإقفال والرَقابة", description: "فترات واعتمادات وتوافق", section: 5, icon: Lock, ...CLOSING_ENTRY_GATE },
   { id: "audit", href: "/audit", label: "سجل التدقيق", description: "الحركات والتغييرات وهوية منفّذها", section: 5, icon: ListChecks, ...AUDIT_LOGS_GATE },
@@ -79,6 +79,91 @@ export const APPLICATION_MODULES: readonly ApplicationModule[] = [
 ] as const;
 
 export const APPLICATION_MODULE_IDS = new Set(APPLICATION_MODULES.map((module) => module.id));
+
+const SUBROUTE_MODULE_OVERRIDES: readonly (readonly [prefix: string, moduleId: string])[] = [
+  ["/inventory/studio", "productStudio"],
+  ["/products/content-drafts", "contentDrafts"],
+  ["/products", "inventory"],
+  ["/stocktakes", "inventory"],
+  ["/my-stocktake", "inventory"],
+  ["/transfers", "inventory"],
+  ["/inventory-movements", "inventory"],
+  ["/categories", "inventory"],
+  ["/barcode-labels", "inventory"],
+  ["/labels", "inventory"],
+  ["/price-waves", "inventory"],
+  ["/sales-report", "reports"],
+  ["/sales-returns", "returns"],
+  ["/sales-pipeline", "crm"],
+  ["/sales", "sales"],
+  ["/quotations", "crm"],
+  ["/customers-statement", "crm"],
+  ["/customers", "crm"],
+  ["/offers", "crm"],
+  ["/inbox", "crm"],
+  ["/ar-aging", "crm"],
+  ["/purchase-returns", "returns"],
+  ["/purchase-requisitions", "purchases"],
+  ["/ap-aging", "suppliers"],
+  ["/suppliers-statement", "suppliers"],
+  ["/production-recipes", "workOrders"],
+  ["/production", "workOrders"],
+  ["/print-pos", "workOrders"],
+  ["/print-studio", "workOrders"],
+  ["/reception", "workOrders"],
+  ["/expenses", "treasury"],
+  ["/expense-categories", "treasury"],
+  ["/vouchers", "treasury"],
+  ["/voucher-categories", "treasury"],
+  ["/shifts", "treasury"],
+  ["/journal", "chartOfAccounts"],
+  ["/ar-reminders", "reports"],
+  ["/ap-reminders", "reports"],
+  ["/period-lock", "closing"],
+  ["/credit-approvals", "closing"],
+  ["/year-end", "closing"],
+  ["/wip-report", "closing"],
+  ["/reconcile", "closing"],
+  ["/users", "settings"],
+  ["/roles", "settings"],
+  ["/company-profile", "settings"],
+  ["/kiosk-devices", "settings"],
+  ["/shelf-qr", "settings"],
+  ["/account", "settings"],
+  ["/commissions", "hr"],
+  ["/employees", "hr"],
+];
+
+const MODULES_BY_HREF_SPECIFICITY = [...APPLICATION_MODULES].sort(
+  (left, right) => right.href.length - left.href.length,
+);
+
+function matchesRoutePrefix(pathname: string, prefix: string): boolean {
+  return pathname === prefix || pathname.startsWith(`${prefix}/`);
+}
+
+/** يحل المسار الحالي (pathname) إلى معرّف إحدى الوحدات الـ 31 المعتمدة إن طابقها أو طابق مساراً فرعياً تابعاً لها. */
+export function resolveModuleIdForPath(pathname: string | null | undefined): string | null {
+  if (!pathname) return null;
+  const cleanPath = (pathname.split(/[?#]/, 1)[0] || "/").replace(/\/+$/, "") || "/";
+  if (cleanPath === "/") return null;
+
+  for (const [prefix, moduleId] of SUBROUTE_MODULE_OVERRIDES) {
+    if (matchesRoutePrefix(cleanPath, prefix)) return moduleId;
+  }
+
+  for (const module of MODULES_BY_HREF_SPECIFICITY) {
+    if (matchesRoutePrefix(cleanPath, module.href)) return module.id;
+  }
+
+  return null;
+}
+
+/** يعيد مسار أيقونة Nano Banana 3D (`/icons/home/<moduleId>.webp`) الموافقة للمسار الحالي، أو `null` خارج صفحات الوحدات. */
+export function resolveModuleIconSrc(pathname: string | null | undefined): string | null {
+  const moduleId = resolveModuleIdForPath(pathname);
+  return moduleId ? `/icons/home/${moduleId}.webp` : null;
+}
 
 /** Canonical delegation chooses visible modules; focused legacy menus retain their historical shortcuts. */
 export function visibleApplicationModules(

@@ -238,7 +238,7 @@ export function ProductFormFields({
             <Field
               label="اسم المنتج"
               required
-              hint="يظهر في البيع والفواتير والتقارير. اكتبه مباشرةً أو ركّبه من النوع/الماركة/الموديل."
+              hint="يظهر في البيع والفواتير والتقارير."
               className="md:col-span-3"
             >
               <div className="flex items-center gap-2">
@@ -271,7 +271,7 @@ export function ProductFormFields({
                 {categoryOptionElements(categories)}
               </AppSelect>
             </Field>
-            <Field label="رمز المنتج (SKU الأساس)" hint="تُشتقّ منه أكواد المتغيّرات الجديدة تلقائياً." className="md:col-span-2">
+            <Field label="رمز الصنف الأساس" hint="تُشتقّ منه رموز المتغيّرات الجديدة تلقائياً." className="md:col-span-2">
               <Input value={model.baseSku} onChange={(e) => set({ baseSku: e.target.value.toUpperCase() })} dir="ltr" placeholder="PG-G2" />
             </Field>
           </CardContent>
@@ -330,7 +330,7 @@ export function ProductFormFields({
             />
             {isEdit && hasNonOverrideDbStock && !model.consignment.isConsignment && !facts?.isConsignment && !facts?.isBundle && !model.isBundle && (
               <p className="mt-1 text-[11px] font-medium leading-normal text-[var(--sem-warn)]">
-                مقفل لوجود رصيد فعلي؛ للمتغيّرات الجديدة أو الصفرية يمكنك إدخال تكلفتها من «استثناء بسعر خاص» داخل صف اللون، وللمخزون القائم استعمل إعادة تقييم التكلفة.
+                مقفل لوجود رصيد فعلي؛ للمتغيّرات الصفرية استعمل «استثناء بسعر خاص»، وللمخزون القائم استعمل إعادة تقييم التكلفة.
               </p>
             )}
             {isEdit &&
@@ -433,7 +433,7 @@ export function ProductFormFields({
               backorderBlocked
                 ? "غير متاح: يخصّ السلع المخزنية وحدها (لا خدمة ولا بكج ولا أمانة)."
                 : model.allowBackorder
-                  ? "يُباع ولو كان الرصيد صفراً أو سالباً؛ السالب = عدد الأعمال المُباعة ولم تُورَّد، ويعود صفراً بفاتورة شراء من مورّد أو بإنتاجٍ داخليّ."
+                  ? "يُسمح بالبيع عند نفاد الرصيد ويُسوّى بشراء أو إنتاج."
                   : "البيع يتوقّف عند نفاد الرصيد (السلوك المعتاد)."
             }
           >

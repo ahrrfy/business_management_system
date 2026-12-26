@@ -1013,7 +1013,7 @@ describe("HR Advances, Payroll, Termination & Remediation UI E2E (Layer 1)", () 
 
     await act(async () => root.render(<HrRemediation />));
     const text = host.textContent ?? "";
-    expect(text).toContain("DRY-RUN");
+    expect(text).toContain("معاينة تجريبية بلا حفظ");
     expect(text).toContain("1. السلف غير المصروفة والمنتهية");
     expect(text).toContain("2. بنود رواتب بعد الإنهاء");
     expect(text).toContain("3. معفى حضور دون دوام");

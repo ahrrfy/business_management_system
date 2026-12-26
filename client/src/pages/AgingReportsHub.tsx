@@ -23,7 +23,7 @@ export default function AgingReportsHub() {
     <div className="p-3 max-w-7xl space-y-2.5">
       <PageHeader
         title="أعمار الذمم"
-        description="توزيع الذمم المستحقّة حسب الفترة الزمنية — مدينة (عملاء يدينون لك) أو دائنة (موردون تدين لهم)."
+        description="توزيع المستحقات حسب العمر الزمني للذمم المدينة والدائنة."
         actions={
           <div className="flex gap-1 rounded-lg border p-0.5 bg-muted/30">
             <button

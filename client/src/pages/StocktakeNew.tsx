@@ -571,7 +571,7 @@ export default function StocktakeNew() {
                     value={pickQ}
                     onChange={(v) => { setPickQ(v); setPickPage(0); }}
                     debounceMs={0}
-                    placeholder="بحث بالاسم أو SKU أو أي باركود…"
+                    placeholder="بحث بالاسم أو رمز الصنف أو أي باركود…"
                     className="max-w-sm"
                   />
                   <Button

@@ -29,6 +29,7 @@ import { resolveProductBarcodeItem, resolveProductBarcodeMatch, type ProductBarc
 import type { CountEntryMethod } from "@shared/stocktakeCountMethod";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { CameraScanner } from "@/components/scan/CameraScanner";
+import { CountPortalPinScreen } from "@/components/stocktake/CountPortalPinScreen";
 import { CountPortalQtySheet } from "@/components/stocktake/CountPortalQtySheet";
 import { cn } from "@/lib/utils";
 import {
@@ -40,11 +41,12 @@ import {
   Send,
   Camera,
   RefreshCw,
-  PartyPopper,
   ChevronUp,
   ChevronDown,
   Hand,
+  KeyRound,
   ScanLine,
+  ShieldCheck,
   ListPlus,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -91,8 +93,9 @@ function CenterScreen({ children }: { children: ReactNode }) {
 
 function BrandMark() {
   return (
-    <div className="grid size-16 place-items-center rounded-2xl bg-primary text-2xl font-bold text-primary-foreground">
-      ر
+    <div className="flex flex-col items-center gap-1.5">
+      <img src="/logo.png" alt="مكتبة ومطبعة العربية" className="h-12 w-auto object-contain" />
+      <span className="text-xs font-bold text-muted-foreground">مكتبة ومطبعة العربية</span>
     </div>
   );
 }
@@ -138,7 +141,7 @@ export default function CountPortal() {
 
   useEffect(() => {
     const prev = document.title;
-    document.title = "بوابة عدّ الجرد — الرؤية العربية";
+    document.title = "بوابة عدّ الجرد — مكتبة ومطبعة العربية";
     return () => {
       document.title = prev;
     };
@@ -685,52 +688,20 @@ export default function CountPortal() {
     );
   }
 
-  /* ── شاشة PIN ── */
+  /* ── شاشة PIN بهوية مكتبة ومطبعة العربية ── */
   if (phase === "pin") {
     return frame(
-      <CenterScreen>
-        <BrandMark />
-        <div>
-          <p className="text-lg font-bold">جرد المخزون</p>
-          <p className="mt-0.5 text-sm text-muted-foreground">
-            جلسة <span className="font-mono font-bold text-foreground" dir="ltr">{code}</span>
-          </p>
-          <p className="mt-2 text-sm text-muted-foreground">أدخل رمز الدخول (PIN) الذي زوّدك به المسؤول</p>
-        </div>
-        <div dir="ltr">
-          <InputOTP
-            maxLength={4}
-            value={pin}
-            onChange={(v) => {
-              setPin(v);
-              setAuthErr(null);
-            }}
-            onComplete={(v: string) => doAuth(v)}
-            pattern={REGEXP_ONLY_DIGITS}
-            inputMode="numeric"
-            autoFocus
-            disabled={authMut.isPending}
-            containerClassName="justify-center"
-          >
-            <InputOTPGroup className="gap-2">
-              {[0, 1, 2, 3].map((idx) => (
-                <InputOTPSlot
-                  key={idx}
-                  index={idx}
-                  className="h-14 w-14 rounded-xl border text-2xl font-bold first:rounded-l-xl last:rounded-r-xl"
-                />
-              ))}
-            </InputOTPGroup>
-          </InputOTP>
-        </div>
-        {authErr && <p className="text-xs font-semibold text-destructive">{authErr}</p>}
-        <Button size="lg" className="h-12 w-44 text-base font-bold" disabled={pin.length !== 4 || authMut.isPending} onClick={() => doAuth(pin)}>
-          {authMut.isPending ? "جارٍ الدخول…" : "دخول"}
-        </Button>
-        <p className="text-[11px] leading-relaxed text-muted-foreground">
-          الرابط مؤقت ومقيّد بهذه الجلسة ومنطقتك فقط — كل إدخال يُسجَّل باسمك ووقته.
-        </p>
-      </CenterScreen>,
+      <CountPortalPinScreen
+        code={code}
+        pin={pin}
+        authErr={authErr}
+        isPending={authMut.isPending}
+        onPinChange={(v) => {
+          setPin(v);
+          setAuthErr(null);
+        }}
+        onSubmitPin={doAuth}
+      />,
     );
   }
 
@@ -795,10 +766,19 @@ export default function CountPortal() {
   if (sessionStatus === "APPROVED") {
     return frame(
       <CenterScreen>
-        <div className="grid size-16 place-items-center rounded-full bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]">
-          <Check aria-hidden className="size-8" />
+        <div className="relative grid size-24 place-items-center rounded-[24px] border border-[#0A6B53]/20 bg-gradient-to-b from-background to-[#0A6B53]/10 shadow-[0_12px_28px_-10px_rgba(10,107,83,0.24)]">
+          <img
+            src="/icons/home/inventory.webp"
+            alt=""
+            aria-hidden
+            draggable={false}
+            className="h-16 w-16 object-contain drop-shadow-sm"
+          />
+          <span className="absolute -bottom-1.5 -left-1.5 grid size-7 place-items-center rounded-full border-2 border-background bg-[#0A6B53] text-white shadow-xs">
+            <Check aria-hidden className="size-4" strokeWidth={3} />
+          </span>
         </div>
-        <p className="text-lg font-bold">اعتُمدت نتائج الجرد</p>
+        <p className="text-lg font-extrabold">اعتُمدت نتائج الجرد</p>
         <p className="text-sm leading-relaxed text-muted-foreground">
           أُغلقت جلسة «{st.session.name}» واعتُمدت نتائجها — شكراً لمشاركتك {st.assignment.name}.
         </p>
@@ -806,8 +786,9 @@ export default function CountPortal() {
     );
   }
 
-  /* ── تكليف مسلَّم: شاشة شكر (ثم قائمة للقراءة فقط عند الطلب) ── */
+  /* ── تكليف مسلَّم: شاشة شكر أنيقة ثلاثية الأبعاد (ثم قائمة للقراءة فقط عند الطلب) ── */
   const movedToReview = finished?.sessionMovedToReview === true || sessionStatus === "REVIEW";
+  void movedToReview;
   if (submittedAssignment && !showListAfterSubmit) {
     const waNotify = Boolean(st.session.waNotify);
     const sessionProgress = st.progress.session;
@@ -821,22 +802,39 @@ export default function CountPortal() {
       .join("\n");
     return frame(
       <CenterScreen>
-        <div className="grid size-20 place-items-center rounded-full bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]">
-          <Check aria-hidden className="size-10" />
+        <div className="relative grid size-24 place-items-center rounded-[24px] border border-[#0A6B53]/25 bg-gradient-to-b from-background to-[#0A6B53]/10 shadow-[0_14px_32px_-10px_rgba(10,107,83,0.26)]">
+          <img
+            src="/icons/home/inventory.webp"
+            alt=""
+            aria-hidden
+            draggable={false}
+            className="h-16 w-16 object-contain drop-shadow-sm"
+          />
+          <span className="absolute -bottom-1.5 -left-1.5 grid size-7 place-items-center rounded-full border-2 border-background bg-[#0A6B53] text-white shadow-xs">
+            <Check aria-hidden className="size-4" strokeWidth={3} />
+          </span>
         </div>
-        <p className="flex items-center justify-center gap-2 text-xl font-bold">
+        <p className="text-xl font-black text-foreground">
           سلّمت عدّك — شكراً {st.assignment.name.split(" ")[0]}
-          <PartyPopper aria-hidden className="size-5" />
         </p>
         <p className="text-sm leading-relaxed text-muted-foreground">
-          اكتمل العد من جميع العمال — الجلسة الان قيد مراجعة المسؤول.
+          اكتمل العد من جميع العمال — الجلسة الآن قيد مراجعة المسؤول.
         </p>
         {waNotify && (
-          <Button variant="outline" size="lg" className="h-12 w-60 text-base font-bold" onClick={() => openWhatsApp(null, waMsg)}>
+          <Button
+            variant="outline"
+            size="lg"
+            className="h-12 w-64 rounded-xl text-base font-bold"
+            onClick={() => openWhatsApp(null, waMsg)}
+          >
             <Send aria-hidden className="size-4" /> إبلاغ المسؤول عبر واتساب
           </Button>
         )}
-        <button type="button" className="py-2 text-sm font-bold text-primary" onClick={() => setShowListAfterSubmit(true)}>
+        <button
+          type="button"
+          className="min-h-11 rounded-xl px-4 py-2 text-sm font-extrabold text-[#0A6B53] transition-colors hover:bg-[#0A6B53]/8 dark:text-[#34D399]"
+          onClick={() => setShowListAfterSubmit(true)}
+        >
           عرض منتجاتي (للقراءة فقط)
         </button>
       </CenterScreen>,
@@ -968,7 +966,7 @@ export default function CountPortal() {
             onSubmit={() => {
               tryOpenByQuery();
             }}
-            placeholder="بحث بالاسم أو SKU أو رقم الباركود…"
+            placeholder="بحث بالاسم أو رمز الصنف أو رقم الباركود…"
             barcode={true}
             size="lg"
             className="w-full"

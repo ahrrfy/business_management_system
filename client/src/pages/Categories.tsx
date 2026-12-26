@@ -316,14 +316,7 @@ export default function Categories() {
     <div className="space-y-4">
       <PageHeader
         title="الفئات والتصنيفات"
-        description={
-          <>
-            نظّم منتجاتك في فئات، وقسّم كل فئة إلى أقسام فرعية عند الحاجة (مستوى واحد إضافي — مثال:
-            «الملازم المدرسية» ← «ملازم الصف السادس»). تستطيع إضافة فئة، تعديلها، دمج عدّة فئات من
-            نفس المستوى في واحدة، أو حذفها مع نقل منتجاتها. لنقل منتجات محدّدة بين الفئات: افتح{" "}
-            <span className="font-medium">المنتجات</span>، حدّدها، ثم «نقل إلى فئة».
-          </>
-        }
+        description="تنظيم فئات المنتجات والأقسام الفرعية، مع إمكانية الدمج أو الحذف ونقل المنتجات."
         actions={canWrite ? <Button size="sm" onClick={() => openAdd()}><Plus className="size-4" /> إضافة فئة</Button> : undefined}
       />
 

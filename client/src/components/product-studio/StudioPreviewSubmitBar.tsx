@@ -6,7 +6,7 @@ import {
   RotateCcw,
   Scissors,
   Send,
-  Sparkles,
+  SlidersHorizontal,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -105,8 +105,8 @@ export function StudioPreviewSubmitBar({
               : "text-muted-foreground hover:text-foreground"
           }`}
         >
-          <Sparkles aria-hidden className="size-4 shrink-0 text-primary" />
-          <span>تحسين بالذكاء الاصطناعي</span>
+          <SlidersHorizontal aria-hidden className="size-4 shrink-0 text-primary" />
+          <span>معالجة الاستوديو التلقائية</span>
         </button>
 
         {proAvailable && (
@@ -164,8 +164,8 @@ export function StudioPreviewSubmitBar({
             <span className="text-xs sm:text-sm font-bold text-foreground flex items-center gap-1.5">
               {isAiActive ? (
                 <>
-                  <Sparkles aria-hidden className="size-4 text-primary" />
-                  <span>معاينة استوديو الذكاء الاصطناعي</span>
+                  <SlidersHorizontal aria-hidden className="size-4 text-primary" />
+                  <span>معاينة الصورة المعالجة</span>
                 </>
               ) : (
                 <>
@@ -177,7 +177,7 @@ export function StudioPreviewSubmitBar({
             <div className="flex items-center gap-1.5">
               {isAiActive && (
                 <Badge variant="outline" className="text-[11px] text-primary border-primary/30">
-                  استوديو ذكي
+                  معالجة الاستوديو
                 </Badge>
               )}
               {sizeKB != null && sizeKB > 0 && (
@@ -191,14 +191,13 @@ export function StudioPreviewSubmitBar({
           <div className="relative mx-auto flex min-h-[260px] max-h-[360px] sm:max-h-[420px] items-center justify-center rounded-lg bg-muted/40 p-2 overflow-hidden">
             <img
               src={previewUrl}
-              alt={isAiActive ? "معاينة استوديو الذكاء الاصطناعي" : "معاينة الصورة الأصلية"}
+              alt={isAiActive ? "معاينة الصورة المعالجة" : "معاينة الصورة الأصلية"}
               data-testid="preview-captured-image"
               className={`max-h-[340px] sm:max-h-[400px] w-auto max-w-full object-contain rounded-md shadow-sm transition-opacity duration-200 ${
                 isAiEnhancing ? "opacity-30 blur-[1px]" : "opacity-100"
               }`}
             />
 
-            {/* مؤشر المعالجة الذكية الأنيق (جاري المعالجة بذكاء الاستوديو...) */}
             {isAiEnhancing && (
               <div
                 data-testid="ai-enhancing-loading-indicator"
@@ -206,14 +205,14 @@ export function StudioPreviewSubmitBar({
               >
                 <div className="relative flex items-center justify-center">
                   <div className="size-12 rounded-full border-2 border-primary/20 border-t-primary animate-spin" />
-                  <Sparkles aria-hidden className="size-5 text-primary absolute animate-pulse" />
+                  <SlidersHorizontal aria-hidden className="size-5 text-primary absolute" />
                 </div>
                 <div className="space-y-1">
                   <p className="text-sm font-bold text-foreground">
-                    جاري المعالجة بذكاء الاستوديو...
+                    جارٍ معالجة وتجهيز الصورة...
                   </p>
                   <p className="text-xs text-muted-foreground max-w-xs">
-                    تنظيف الخلفية، موازنة الإضاءة والظلال، وحفظ نصوص الأغلفة والملامح تلقائياً
+                    تنظيف الخلفية وموازنة الإضاءة مع حفظ نصوص الأغلفة والتفاصيل
                   </p>
                 </div>
               </div>
@@ -279,7 +278,7 @@ export function StudioPreviewSubmitBar({
             ) : isAiEnhancing ? (
               <>
                 <Loader2 aria-hidden className="size-5 animate-spin shrink-0 text-primary" />
-                <span>جاري المعالجة بذكاء الاستوديو...</span>
+                <span>جارٍ معالجة وتجهيز الصورة...</span>
               </>
             ) : (
               <>

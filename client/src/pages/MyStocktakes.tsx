@@ -38,7 +38,7 @@ export default function MyStocktakes() {
           قناة العمل (حاسوب/هاتف) وعدّاد المهام المفتوحة — بنصّيهما حرفياً. */}
       <PageHeader
         title="جردي"
-        description="افتح مهمتك من هنا بحسابك. لا تحتاج إلى رابط خارجي أو رمز PIN — ومن الهاتف يمكنك المسح بكاميرا الجهاز مباشرةً."
+        description="مهام الجرد المسندة لحسابك مع دعم المسح المباشر من الحاسوب أو الهاتف."
       />
 
       <section className="flex flex-col justify-between gap-4 rounded-2xl border bg-card p-6 shadow-sm md:flex-row md:items-center">

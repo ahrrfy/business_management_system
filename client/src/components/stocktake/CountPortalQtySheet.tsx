@@ -198,7 +198,7 @@ export function CountPortalQtySheet({
           "mt-4 h-12 w-full rounded-xl text-base font-bold text-white transition-colors",
           valid && !saving
             ? isVerify
-              ? "bg-violet-600 active:bg-violet-700"
+              ? "bg-[#007AFF] active:bg-[#0062CC] dark:bg-[#0A84FF] dark:active:bg-[#0070E0]"
               : "bg-primary active:bg-primary/90"
             : "cursor-not-allowed bg-muted text-muted-foreground",
         )}

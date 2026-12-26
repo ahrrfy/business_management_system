@@ -109,8 +109,8 @@ export function WalletMoveDialog({
           <DialogTitle>{isDep ? "إيداع رصيد" : "سحب رصيد"} — {wallet?.name}</DialogTitle>
           <DialogDescription>
             {isDep
-              ? "النقد يخرج من الخزينة إلى جهاز المزوّد. حركة أصل لا مشتريات — لا تدخل الإيراد ولا المصروف."
-              : "الرصيد يعود من جهاز المزوّد إلى الخزينة. لا يمكن السحب تحت الرصيد المحجوز لعمليات بيع جارية."}
+              ? "تحويل رصيد من الخزينة إلى جهاز المزوّد كحركة أصل."
+              : "إعادة رصيد من جهاز المزوّد إلى الخزينة ضمن الرصيد غير المحجوز."}
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
@@ -186,7 +186,7 @@ export function WalletAdjustDialog({ wallet, onClose }: { wallet: WalletRow | nu
         <DialogHeader>
           <DialogTitle>طلب تعديل رصيد — {wallet?.name}</DialogTitle>
           <DialogDescription>
-            هذا الطلب لا يغيّر الرصيد. ينفّذه مدير آخر بعد المراجعة؛ مالك النظام يستطيع اعتماد طلبه بصفته المرجع النهائي.
+            لا يتغيّر الرصيد إلا بعد مراجعة واعتماد مدير آخر (أو المالك مباشرةً).
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
@@ -251,7 +251,7 @@ export function WalletReconcileDialog({ wallet, onClose }: { wallet: WalletRow |
         <DialogHeader>
           <DialogTitle>مطابقة يومية — {wallet?.name}</DialogTitle>
           <DialogDescription>
-            أدخِل الرصيد الظاهر فعلاً على جهاز المزوّد. المطابقة تُسجّل الفرق فقط ولا تُعدّل رصيد النظام.
+            أدخِل الرصيد الفعلي الظاهر على جهاز المزوّد لتسجيل الفرق دون تعديل رصيد النظام.
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
@@ -377,7 +377,7 @@ export function WalletStatementDialog({ wallet, onClose }: { wallet: WalletRow |
       id: "actions",
       header: "إجراء",
       enableSorting: false,
-      meta: { kind: "actions" },
+      meta: { kind: "actions", stickyActions: false },
       cell: ({ row }) => {
         const r = row.original;
         if (r.status !== "PENDING_APPROVAL") return "—";
@@ -423,7 +423,7 @@ export function WalletStatementDialog({ wallet, onClose }: { wallet: WalletRow |
         <DialogHeader>
           <DialogTitle>كشف حساب — {wallet?.name}</DialogTitle>
           <DialogDescription>
-            كل حركة تحمل الرصيد بعدها؛ الرصيد الحاليّ هو حاصل جمع الحركات النافذة.
+            سجل حركات المحفظة والرصيد بعد كل حركة نافذة.
           </DialogDescription>
         </DialogHeader>
         {/*

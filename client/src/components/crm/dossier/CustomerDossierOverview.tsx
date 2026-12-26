@@ -14,7 +14,6 @@ import {
   Star,
   FileText,
   Receipt,
-  Sparkles,
   MapPin,
   AlertCircle,
 } from "lucide-react";
@@ -41,15 +40,15 @@ export function CustomerDossierOverview({
   const metrics = dossier.metrics;
   return (
     <>
-      {/* شريط الإرشاد الذكي من Gemini / المحرك التشغيلي */}
+      {/* شريط توصية المتابعة */}
       {dossier?.smartGuidance && (
         <div className="rounded-lg border border-primary/20 bg-primary/5 p-3.5 flex items-start gap-3">
           <div className="p-1.5 rounded-md bg-primary/10 text-primary shrink-0 mt-0.5">
-            <Sparkles aria-hidden className="size-4" />
+            <AlertCircle aria-hidden className="size-4" />
           </div>
           <div className="space-y-1 text-xs leading-relaxed">
             <div className="font-semibold text-primary">
-              إرشاد الذكاء التشغيلي الموصى به:
+              توصية المتابعة:
             </div>
             <div className="text-foreground/90">{dossier.smartGuidance}</div>
           </div>

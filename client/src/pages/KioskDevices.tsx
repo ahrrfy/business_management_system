@@ -274,13 +274,7 @@ export default function KioskDevices() {
     <div className="space-y-2.5">
       <PageHeader
         title="شاشات قارئ الأسعار (الأجهزة الخارجية)"
-        description={
-          <>
-            أجهزة مستقلّة تعرض الأسعار للزبون عبر المتصفّح بوضع كشك. كل جهاز يُصادَق برمز
-            <b> للقراءة فقط</b> مربوط بفرع — لا يرى التكلفة ولا المخزون، وقابل للإلغاء فوراً.
-            {" "}نزّل مُشغّل الكشك مرّةً واحدة، انسخه على جهاز الشاشة، الصق رمز الجهاز واضغط Enter ليفعّل ملء الشاشة والإقلاع التلقائي.
-          </>
-        }
+        description="شاشات عرض الأسعار للزبائن بوضع الكشك (قراءة فقط بلا تكلفة أو مخزون، مربوطة بالفرع وقابلة للإلغاء فوراً)."
         actions={
           <div className="flex flex-wrap items-center gap-1.5">
             <Link href="/settings?tab=shelf-qr">
@@ -336,9 +330,9 @@ export default function KioskDevices() {
       )}
 
       {/* إنشاء جهاز */}
-      <Card>
-        <CardHeader><CardTitle className="text-base">إضافة جهاز جديد</CardTitle></CardHeader>
-        <CardContent className="flex flex-wrap items-end gap-3">
+      <Card className="py-3 gap-2">
+        <CardHeader className="px-4 py-0"><CardTitle className="text-sm font-semibold">إضافة جهاز جديد</CardTitle></CardHeader>
+        <CardContent className="px-4 py-0 flex flex-wrap items-end gap-3">
           <div className="space-y-1">
             <Label className="text-xs">الفرع</Label>
             <AppSelect

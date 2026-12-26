@@ -350,11 +350,11 @@ export default function StocktakeReview() {
     {
       id: "matchedCodeKind",
       header: "مصدر المطابقة",
-      accessorFn: (r) => (r.matchedCodeKind === "ALIAS" ? "باركود بديل" : r.matchedCodeKind === "SKU" ? "رمز SKU" : "باركود وحدة"),
+      accessorFn: (r) => (r.matchedCodeKind === "ALIAS" ? "باركود بديل" : r.matchedCodeKind === "SKU" ? "رمز الصنف" : "باركود وحدة"),
       meta: { kind: "status" },
       cell: ({ row }) => (
         <Pill tone="rose">
-          {row.original.matchedCodeKind === "ALIAS" ? "باركود بديل" : row.original.matchedCodeKind === "SKU" ? "رمز SKU" : "باركود وحدة"}
+          {row.original.matchedCodeKind === "ALIAS" ? "باركود بديل" : row.original.matchedCodeKind === "SKU" ? "رمز الصنف" : "باركود وحدة"}
         </Pill>
       ),
     },
@@ -643,7 +643,7 @@ export default function StocktakeReview() {
           header: "المتغيّر",
           map: (r) => r.variantName ?? "",
         },
-        { key: "sku", header: "SKU" },
+        { key: "sku", header: "رمز الصنف" },
         { key: "baseUnit", header: "الوحدة", map: (r) => r.baseUnit ?? "" },
         {
           key: "unitCost",
@@ -1112,7 +1112,7 @@ export default function StocktakeReview() {
               الزائفة)
             </span>
           </label>
-          <UnifiedSearchInput barcode={false} debounceMs={0} value={q} onChange={(v) => { setQ(v); setVisible(PAGE); }} placeholder="بحث: اسم / SKU…" className="w-44" inputClassName="h-8 text-xs" />
+          <UnifiedSearchInput barcode={false} debounceMs={0} value={q} onChange={(v) => { setQ(v); setVisible(PAGE); }} placeholder="بحث: اسم / رمز الصنف…" className="w-44" inputClassName="h-8 text-xs" />
           <span className="me-auto text-xs text-muted-foreground">
             {nf(filtered.length)} منتجاً{review.isFetching ? " · يُحدَّث…" : ""}
           </span>

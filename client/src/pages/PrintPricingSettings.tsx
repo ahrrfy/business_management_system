@@ -50,7 +50,7 @@ export default function PrintPricingSettings() {
       <PageHeader
         title="إعدادات تسعير الطباعة"
         icon={<SlidersHorizontal aria-hidden className="size-4 text-primary" />}
-        description="اضبط أسعار الوجه والوسائط والتشطيب — الحاسبة تستعملها مباشرةً. المطبعة ديجيتال: سعر الوجه يشمل الورق."
+        description="ضبط أسعار الأوجه والوسائط العريضة وخيارات التشطيب المعتمدة في الحاسبة."
         actions={
           <div className="flex items-center gap-2">
             <Link href="/print-studio">

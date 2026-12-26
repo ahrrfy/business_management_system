@@ -1,10 +1,9 @@
 /**
  * client/src/components/offers/OfferKpiSummary.tsx
  *
- * Top KPI metrics, order of promotion application rules, and operational alerts.
+ * Compact macOS KPI indicator strip and single-line operational alert bar.
  */
 
-import { Card, CardContent } from "@/components/ui/card";
 import { TriangleAlert } from "lucide-react";
 import { formatIqd } from "@/lib/money";
 import type { OfferOperationalSignals, OfferPerformanceSummary } from "./offersTypes";
@@ -16,97 +15,61 @@ export interface OfferKpiSummaryProps {
   isLoading?: boolean;
 }
 
-function Kpi({ label, value, note }: { label: string; value: string | number; note?: string }) {
-  return (
-    <Card>
-      <CardContent className="p-4">
-        <div className="text-xs text-muted-foreground">{label}</div>
-        <div className="mt-1 text-xl font-bold tabular-nums">{value}</div>
-        {note && <div className="mt-1 text-xs text-muted-foreground">{note}</div>}
-      </CardContent>
-    </Card>
-  );
-}
-
 export function OfferKpiSummary({ summary, signals, canSeeCost = false }: OfferKpiSummaryProps) {
   const showProfit = canSeeCost && summary?.grossProfit !== null;
-  const hasAlerts =
-    (showProfit && signals.negative.length > 0) ||
-    signals.unusedActive.length > 0 ||
-    signals.expiredActive.length > 0;
+  const alertItems: string[] = [];
+  if (showProfit && signals.negative.length > 0) {
+    alertItems.push(`${signals.negative.length} عروض تبيع بخسارة (أقل من الكلفة)`);
+  }
+  if (signals.unusedActive.length > 0) {
+    alertItems.push(`${signals.unusedActive.length} عروض فعّالة بلا فواتير بعد`);
+  }
+  if (signals.expiredActive.length > 0) {
+    alertItems.push(`${signals.expiredActive.length} عروض انتهت مدتها وبقيت مفعّلة`);
+  }
 
   return (
-    <div className="space-y-4">
-      {/* 1. Core KPI Metric Cards */}
-      <div className={`grid gap-3 sm:grid-cols-2 ${showProfit ? "xl:grid-cols-5" : "xl:grid-cols-4"}`}>
-        <Kpi
-          label="العروض الفعّالة الآن"
-          value={signals.activeNow.length}
-          note={`${signals.scheduled.length} تبدأ قريباً`}
-        />
-        <Kpi
-          label="فواتير شملتها العروض"
-          value={summary?.invoiceCount ?? 0}
-        />
-        <Kpi
-          label="مبيعات العروض الصافية"
-          value={formatIqd(summary?.netSales ?? "0")}
-        />
-        <Kpi
-          label="مجموع الخصومات الممنوحة"
-          value={formatIqd(summary?.discount ?? "0")}
-        />
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-xl border border-border/80 bg-muted/25 px-3.5 py-2 text-xs">
+        <div className="flex items-center gap-1.5">
+          <span className="text-muted-foreground">العروض الفعّالة الآن:</span>
+          <span className="font-extrabold tabular-nums text-[var(--sem-pos)]">{signals.activeNow.length}</span>
+          {signals.scheduled.length > 0 && (
+            <span className="text-[11px] text-muted-foreground">({signals.scheduled.length} تبدأ قريباً)</span>
+          )}
+        </div>
+        <span className="text-border" aria-hidden>|</span>
+        <div className="flex items-center gap-1.5">
+          <span className="text-muted-foreground">فواتير شملتها العروض:</span>
+          <span className="font-extrabold tabular-nums">{summary?.invoiceCount ?? 0}</span>
+        </div>
+        <span className="text-border" aria-hidden>|</span>
+        <div className="flex items-center gap-1.5">
+          <span className="text-muted-foreground">مبيعات العروض الصافية:</span>
+          <span className="font-extrabold tabular-nums">{formatIqd(summary?.netSales ?? "0")}</span>
+        </div>
+        <span className="text-border" aria-hidden>|</span>
+        <div className="flex items-center gap-1.5">
+          <span className="text-muted-foreground">مجموع الخصومات الممنوحة:</span>
+          <span className="font-extrabold tabular-nums">{formatIqd(summary?.discount ?? "0")}</span>
+        </div>
         {showProfit && (
-          <Kpi
-            label="صافي الربح من العروض"
-            value={formatIqd(summary?.grossProfit ?? "0")}
-            note="بعد الكلفة والراجع"
-          />
+          <>
+            <span className="text-border" aria-hidden>|</span>
+            <div className="flex items-center gap-1.5" title="بعد الكلفة والراجع">
+              <span className="text-muted-foreground">صافي الربح من العروض:</span>
+              <span className="font-extrabold tabular-nums">{formatIqd(summary?.grossProfit ?? "0")}</span>
+            </div>
+          </>
         )}
       </div>
 
-      {/* 2. Order of Application Rule Guide */}
-      <Card>
-        <CardContent className="p-4 text-sm">
-          <div className="font-medium">كيف يطبّق النظام العروض على الفاتورة؟</div>
-          <ol className="mt-2 grid gap-1 text-muted-foreground md:grid-cols-2">
-            <li>
-              <span className="font-medium text-foreground">1.</span> السعر الخاص المتفق عليه مع الزبون يتقدم دائماً ولا يدخل عليه خصم إضافي.
-            </li>
-            <li>
-              <span className="font-medium text-foreground">2.</span> يشتغل العرض تلقائياً إذا كان مفعّلاً وضمن تاريخه ومكانه والحد الأدنى للفاتورة.
-            </li>
-            <li>
-              <span className="font-medium text-foreground">3.</span> العروض التلقائية تنزل مباشرة بالسلة، وعروض الكوبونات تشتغل عند إدخال كود الكوبون.
-            </li>
-            <li>
-              <span className="font-medium text-foreground">4.</span> إذا اجتمع عرضان على نفس المادة: يتقدم الأعلى أولوية، ثم الأوفر للزبون تلقائياً.
-            </li>
-          </ol>
-        </CardContent>
-      </Card>
-
-      {/* 3. Operational Alerts Requiring Action */}
-      {hasAlerts && (
-        <Card className="border-[var(--sem-warn)]/40">
-          <CardContent className="flex items-start gap-3 p-4 text-sm">
-            <TriangleAlert className="mt-0.5 size-5 shrink-0 text-[var(--sem-warn)]" />
-            <div>
-              <div className="font-medium">ملاحظات تحتاج متابعة</div>
-              <div className="mt-1 text-muted-foreground">
-                {showProfit && signals.negative.length > 0 && (
-                  <span>{signals.negative.length} عروض تبيع بخسارة (أقل من الكلفة). </span>
-                )}
-                {signals.unusedActive.length > 0 && (
-                  <span>{signals.unusedActive.length} عروض فعّالة لم تُستخدم بأي فاتورة بعد. </span>
-                )}
-                {signals.expiredActive.length > 0 && (
-                  <span>{signals.expiredActive.length} عروض انتهت مدتها وبقيت مفعّلة.</span>
-                )}
-              </div>
-            </div>
-          </CardContent>
-        </Card>
+      {alertItems.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-3 py-1.5 text-xs">
+          <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-[var(--sem-warn)]" />
+          <span className="font-semibold text-[var(--sem-warn)]">ملاحظات تحتاج متابعة:</span>
+          <span className="text-foreground/90">{alertItems.join(" · ")}</span>
+        </div>
       )}
     </div>
   );

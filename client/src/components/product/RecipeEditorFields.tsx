@@ -126,7 +126,7 @@ export function RecipeEditorFields({
                   const first = (materialsQ.data ?? [])[0];
                   if (first) handleAddMaterial({ ...first, costPrice: first.costPrice ?? "0.00" });
                 }}
-                placeholder="ابحث عن مادة خام لإضافتها للوصفة (اسم الصنف أو SKU)..."
+                placeholder="ابحث عن مادة خام لإضافتها للوصفة (اسم الصنف أو رمز الصنف)..."
                 className="h-9 text-xs"
               />
             </div>

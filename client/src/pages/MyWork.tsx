@@ -20,22 +20,21 @@ import {
   AlertCircle,
   Bell,
   CheckCircle2,
-  ClipboardList,
   ExternalLink,
-  Inbox as InboxIcon,
   Megaphone,
   RefreshCw,
+  RotateCcw,
   ShoppingBag,
 } from "lucide-react";
 import { Link, useLocation, useSearch } from "wouter";
 import { DecisionRow } from "@/components/decision/DecisionRow";
 import { PageHeader } from "@/components/PageHeader";
 import { AppSelect } from "@/components/ui/AppSelect";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { fmtDateTime } from "@/lib/date";
 import { fmtInt } from "@/lib/money";
+import { errMsg } from "@/lib/notify";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { useRealtimeEvent } from "@/lib/realtime";
 import { REALTIME_EVENT_TYPES } from "@shared/realtimeEvents";
@@ -63,9 +62,9 @@ const AGE_OPTIONS: Array<{ value: string; label: string }> = [
 
 /** شريحةُ فرزٍ سريعة (نوعٌ أو «الكل») — نمطٌ موحَّد مع حالة التفعيل. */
 const CHIP_BASE =
-  "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-2xs font-bold transition-colors";
+  "inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 text-2xs font-bold transition-all";
 const chipCls = (active: boolean) =>
-  `${CHIP_BASE} ${active ? "border-transparent bg-primary text-primary-foreground" : "hover:bg-muted"}`;
+  `${CHIP_BASE} ${active ? "border-[#0A6B53] bg-[#0A6B53] text-white shadow-2xs" : "border-border/70 bg-background/80 text-muted-foreground hover:bg-muted hover:text-foreground"}`;
 
 export type MyWorkTab = "decisions" | "updates";
 
@@ -73,7 +72,7 @@ const MY_WORK_TABS: ReadonlyArray<{
   value: MyWorkTab;
   label: string;
   description: string;
-  icon: typeof ClipboardList;
+  icon: typeof CheckCircle2;
 }> = [
   {
     value: "decisions",
@@ -201,6 +200,7 @@ export default function MyWork() {
   const [breachedOnly, setBreachedOnly] = useState(false);
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [decided, setDecided] = useState<DecidedRow[]>([]);
+  const [allClearImgFallback, setAllClearImgFallback] = useState(false);
   function resetPages() { setPageCursor(undefined); setPageHistory([]); setPageNumber(1); }
   useEffect(() => { resetPages(); setSourceCursor(undefined); }, [kind, branchId, minAge]);
 
@@ -369,12 +369,28 @@ export default function MyWork() {
     void Promise.all([notifications.refetch(), announcements.refetch()]);
   }
 
+  const totalUnreadUpdates = unread + unreadAnnouncements;
+
+  function clearDecisionFilters() {
+    setKind("");
+    setBranchId("");
+    setMinAge("0");
+    setBreachedOnly(false);
+  }
+
   return (
-    <div className="mx-auto w-full max-w-[1180px] px-3 py-3">
+    <div className="mx-auto w-full max-w-[1180px] space-y-2.5 px-3 py-2.5">
       <PageHeader
         title="مطلوب منّي الآن"
-        description="مساحة عمل واحدة تجمع قراراتك ومهامك وتحديثاتك، من دون التنقل بين شاشات متفرقة."
-        icon={<ClipboardList aria-hidden className="size-5" />}
+        icon={
+          <img
+            src="/icons/home/myWork.webp"
+            alt=""
+            aria-hidden
+            draggable={false}
+            className="h-6 w-6 object-contain"
+          />
+        }
         actions={
           <Button
             size="sm"
@@ -391,15 +407,18 @@ export default function MyWork() {
         }
       />
 
-      <div
-        className="mb-3 border-b"
-        role="tablist"
-        aria-label="أقسام مطلوب مني الآن"
-      >
-        <div className="flex min-w-0 gap-1 overflow-x-auto">
+      {/* شريط التحكم الأفقي الموحد بنمط macOS Segmented Control + الفلاتر المدمجة في صف واحد */}
+      <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-border/75 bg-card/90 p-1.5 shadow-2xs backdrop-blur-sm">
+        <div
+          className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-border/75 bg-muted/55 p-1"
+          role="tablist"
+          aria-label="أقسام مطلوب مني الآن"
+        >
           {MY_WORK_TABS.map((tab) => {
             const Icon = tab.icon;
             const selected = tab.value === activeTab;
+            const tabCount =
+              tab.value === "decisions" ? total : totalUnreadUpdates;
             return (
               <button
                 key={tab.value}
@@ -409,23 +428,172 @@ export default function MyWork() {
                 aria-selected={selected}
                 aria-controls={`my-work-panel-${tab.value}`}
                 onClick={() => selectTab(tab.value)}
-                className={`inline-flex min-h-9 shrink-0 items-center gap-2 border-b-2 px-3 py-1.5 text-start transition-colors ${
+                title={tab.description}
+                className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-extrabold transition-all ${
                   selected
-                    ? "border-primary text-foreground"
-                    : "border-transparent text-muted-foreground hover:border-border hover:text-foreground"
+                    ? "bg-background text-foreground shadow-xs ring-1 ring-border/70"
+                    : "text-muted-foreground hover:bg-background/50 hover:text-foreground"
                 }`}
               >
-                <span className="flex items-center gap-1.5 text-xs font-extrabold">
-                  <Icon aria-hidden className="size-3.5" />
-                  {tab.label}
-                </span>
-                <span className="hidden text-2xs font-normal text-muted-foreground sm:inline">
-                  {tab.description}
-                </span>
+                <Icon
+                  aria-hidden
+                  className={`size-3.5 ${selected ? "text-[#0A6B53]" : ""}`}
+                />
+                <span>{tab.label}</span>
+                {tabCount > 0 && (
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-black tabular-nums leading-none ${
+                      selected
+                        ? tab.value === "decisions"
+                          ? "bg-[var(--sem-warn-bg)] text-[var(--sem-warn)]"
+                          : "bg-[var(--sem-info-bg)] text-[var(--sem-info)]"
+                        : "bg-muted text-muted-foreground"
+                    }`}
+                  >
+                    {tab.value === "decisions" && !totalIsExact
+                      ? `+${tabCount}`
+                      : tabCount}
+                  </span>
+                )}
               </button>
             );
           })}
         </div>
+
+        {decisionsActive && (
+          <>
+            {/* شرائح التصفية السريعة (الكل / متأخر / حسب النوع) على نفس المحور الأفقي */}
+            <div
+              className="flex flex-wrap items-center gap-1.5"
+              role="group"
+              aria-label="فرز سريع"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setKind("");
+                  setBreachedOnly(false);
+                }}
+                aria-pressed={kind === "" && !breachedOnly}
+                className={chipCls(kind === "" && !breachedOnly)}
+              >
+                الكل{" "}
+                <span className="tabular-nums opacity-90">
+                  {allPending.length}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setBreachedOnly((v) => !v);
+                  setKind("");
+                }}
+                aria-pressed={breachedOnly}
+                title="القرارات المتجاوزة لسقف الوقت"
+                className={`${CHIP_BASE} ${
+                  breachedOnly
+                    ? "border-[var(--sem-danger)] bg-[var(--sem-danger)] text-background shadow-2xs"
+                    : breached > 0
+                      ? "border-[var(--sem-danger)]/35 bg-[var(--sem-danger-bg)] text-[var(--sem-danger)] hover:brightness-95"
+                      : "border-border/70 bg-background/80 text-muted-foreground hover:bg-muted hover:text-foreground"
+                }`}
+              >
+                <AlertCircle aria-hidden className="size-3" />
+                <span>متأخر</span>
+                <span className="tabular-nums">{breached}</span>
+              </button>
+              {kindCounts.map((k) => (
+                <button
+                  key={k.kind}
+                  type="button"
+                  onClick={() => {
+                    setKind((cur) => (cur === k.kind ? "" : k.kind));
+                    setBreachedOnly(false);
+                  }}
+                  aria-pressed={kind === k.kind}
+                  className={chipCls(kind === k.kind)}
+                >
+                  <span>{k.title}</span>
+                  <span className="tabular-nums opacity-90">{k.count}</span>
+                </button>
+              ))}
+            </div>
+
+            {/* قوائم النوع والفرع والعمر بعرض أفقي مدمج بجانب التبويبات دون تكديس عمودي */}
+            <div className="ms-auto flex flex-wrap items-center gap-1.5">
+              <div className="w-44 shrink-0">
+                <AppSelect
+                  size="sm"
+                  className="h-8 rounded-lg border-border/75 bg-background/90 text-xs font-semibold"
+                  value={kind}
+                  onValueChange={setKind}
+                  aria-label="نوع القرار"
+                >
+                  <option value="">كل الأنواع</option>
+                  {inbox.data?.kinds
+                    .filter((value) => !value.endsWith(".reject"))
+                    .map((value) => (
+                      <option key={value} value={value}>
+                        {decisionSpec(value)?.title ?? value}
+                      </option>
+                    ))}
+                </AppSelect>
+              </div>
+              {(branches.data?.length ?? 0) > 1 && (
+                <div className="w-40 shrink-0">
+                  <AppSelect
+                    size="sm"
+                    className="h-8 rounded-lg border-border/75 bg-background/90 text-xs font-semibold"
+                    value={branchId}
+                    onValueChange={setBranchId}
+                    aria-label="الفرع"
+                  >
+                    <option value="">كل الفروع</option>
+                    {branches.data?.map((b) => (
+                      <option key={b.id} value={String(b.id)}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </AppSelect>
+                </div>
+              )}
+              <div className="w-40 shrink-0">
+                <AppSelect
+                  size="sm"
+                  className="h-8 rounded-lg border-border/75 bg-background/90 text-xs font-semibold"
+                  value={minAge}
+                  onValueChange={setMinAge}
+                  aria-label="العمر"
+                >
+                  {AGE_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </AppSelect>
+              </div>
+              {hasFilters && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={clearDecisionFilters}
+                  className="h-8 px-2 text-2xs font-bold text-muted-foreground hover:text-foreground"
+                  title="إلغاء جميع الفلاتر"
+                >
+                  <RotateCcw aria-hidden className="me-1 size-3" />
+                  مسح
+                </Button>
+              )}
+            </div>
+          </>
+        )}
+
+        {updatesActive && (
+          <span className="px-1.5 text-2xs font-semibold text-muted-foreground">
+            الإعلانات الإدارية وسجل الإشعارات الواردة لحسابك
+          </span>
+        )}
       </div>
 
       {tabState.invalidTab && (
@@ -477,7 +645,7 @@ export default function MyWork() {
                     </div>
                   </div>
                   <Link
-                    href={`/store-admin?tab=orders&search=${encodeURIComponent(ord.orderNumber)}`}
+                    href={`/store-admin?tab=orders&orderId=${ord.id}&search=${encodeURIComponent(ord.orderNumber)}`}
                     className="shrink-0 rounded-md border border-primary/30 bg-primary/10 px-2 py-1 text-[11px] font-bold text-primary hover:bg-primary/20"
                   >
                     تجهيز
@@ -494,102 +662,8 @@ export default function MyWork() {
           id="my-work-panel-decisions"
           role="tabpanel"
           aria-labelledby="my-work-tab-decisions"
-          className="space-y-3"
+          className="space-y-2.5"
         >
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="flex items-center gap-2 text-sm font-extrabold">
-              <CheckCircle2 aria-hidden className="size-4" />
-              قرارات تنتظرني
-              {total > 0 && (
-                <span className="rounded-full bg-[var(--sem-warn-bg)] px-2 py-0.5 text-2xs font-extrabold text-[var(--sem-warn)]">
-                  {inbox.data?.scanPage ? `${total} في دفعة المصدر` : totalIsExact ? total : `على الأقل ${total}`}
-                </span>
-              )}
-            </h2>
-            <div className="ms-auto flex flex-wrap items-center gap-2">
-              <AppSelect className="h-8 min-w-28 text-xs" value={kind} onValueChange={setKind} aria-label="نوع القرار">
-                <option value="">كل الأنواع</option>
-                {inbox.data?.kinds.filter(value => !value.endsWith(".reject")).map(value => <option key={value} value={value}>{decisionSpec(value)?.title ?? value}</option>)}
-              </AppSelect>
-              {(branches.data?.length ?? 0) > 1 && (
-                <AppSelect
-                  className="h-8 min-w-28 text-xs"
-                  value={branchId}
-                  onValueChange={setBranchId}
-                  aria-label="الفرع"
-                >
-                  <option value="">كل الفروع</option>
-                  {branches.data?.map((b) => (
-                    <option key={b.id} value={String(b.id)}>
-                      {b.name}
-                    </option>
-                  ))}
-                </AppSelect>
-              )}
-              <AppSelect
-                className="h-8 min-w-28 text-xs"
-                value={minAge}
-                onValueChange={setMinAge}
-                aria-label="العمر"
-              >
-                {AGE_OPTIONS.map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {o.label}
-                  </option>
-                ))}
-              </AppSelect>
-            </div>
-          </div>
-
-          {/* ─── شريط الفرز السريع: عدّاد كل نوعٍ معلَّق + المتأخّر (تصفية محلّية فوريّة) ─── */}
-          {allPending.length > 0 && (
-            <div
-              className="flex flex-wrap items-center gap-1.5"
-              role="group"
-              aria-label="فرز سريع"
-            >
-              <button
-                type="button"
-                onClick={() => {
-                  setKind("");
-                  setBreachedOnly(false);
-                }}
-                aria-pressed={kind === "" && !breachedOnly}
-                className={chipCls(kind === "" && !breachedOnly)}
-              >
-                الكل <span className="tabular-nums">{allPending.length}</span>
-              </button>
-              {breached > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setBreachedOnly((v) => !v);
-                    setKind("");
-                  }}
-                  aria-pressed={breachedOnly}
-                  title="تجاوزت سقف القرار"
-                  className={`${CHIP_BASE} border-[var(--sem-danger-bg)] bg-[var(--sem-danger-bg)] text-[var(--sem-danger)] ${breachedOnly ? "ring-2 ring-[var(--sem-danger)]" : "hover:brightness-95"}`}
-                >
-                  <AlertCircle aria-hidden className="size-3" /> متأخّر{" "}
-                  <span className="tabular-nums">{breached}</span>
-                </button>
-              )}
-              {kindCounts.map((k) => (
-                <button
-                  key={k.kind}
-                  type="button"
-                  onClick={() => {
-                    setKind((cur) => (cur === k.kind ? "" : k.kind));
-                    setBreachedOnly(false);
-                  }}
-                  aria-pressed={kind === k.kind}
-                  className={chipCls(kind === k.kind)}
-                >
-                  {k.title} <span className="tabular-nums">{k.count}</span>
-                </button>
-              ))}
-            </div>
-          )}
 
           {failed.length > 0 && (
             <Card>
@@ -602,7 +676,7 @@ export default function MyWork() {
                   <ul className="mt-1 list-disc ps-4">
                     {failed.map((f) => (
                       <li key={f.key}>
-                        {f.key}: {f.message}
+                        {f.key}: {errMsg(f.message)}
                       </li>
                     ))}
                   </ul>
@@ -635,7 +709,7 @@ export default function MyWork() {
           {inbox.isError && (
             <Card>
               <CardContent className="py-8 text-center text-sm text-[var(--sem-danger)]">
-                تعذّر تحميل القرارات: {inbox.error.message}
+                تعذّر تحميل القرارات: {errMsg(inbox.error)}
                 <Button
                   size="sm"
                   variant="outline"
@@ -648,22 +722,56 @@ export default function MyWork() {
             </Card>
           )}
           {!inbox.isLoading && !inbox.isError && rows.length === 0 && (
-            <Card>
-              <CardContent className="py-10 text-center">
-                <CheckCircle2
-                  aria-hidden
-                  className="mx-auto mb-2 size-8 text-[var(--sem-pos)]"
-                />
-                <p className="text-sm font-bold">
-                  {!totalIsExact ? "لا صفوف في الدفعة المحملة" : hasFilters ? "لا قرارات مطابقة للفلاتر" : "لا قرارات معلّقة"}
+            <Card className="border-border/75 bg-gradient-to-b from-card to-muted/25 shadow-2xs">
+              <CardContent className="flex flex-col items-center py-10 text-center">
+                <div className="mb-3.5 grid size-20 place-items-center rounded-2xl border border-border/75 bg-gradient-to-b from-background to-muted/55 shadow-[0_8px_22px_-8px_rgba(10,107,83,0.18),inset_0_1px_0_rgba(255,255,255,0.8)]">
+                  <img
+                    src={
+                      allClearImgFallback
+                        ? "/icons/home/myWork.webp"
+                        : "/visuals/all-clear.webp"
+                    }
+                    onError={() => {
+                      if (!allClearImgFallback) setAllClearImgFallback(true);
+                    }}
+                    alt=""
+                    aria-hidden
+                    draggable={false}
+                    className="h-14 w-14 object-contain drop-shadow-sm"
+                  />
+                </div>
+                <p className="text-sm font-extrabold text-foreground">
+                  {!totalIsExact
+                    ? "لا صفوف في الدفعة المحملة"
+                    : hasFilters
+                      ? "لا قرارات مطابقة للفلاتر"
+                      : "لا قرارات معلّقة"}
                 </p>
-                <p className="mt-1 text-2xs text-muted-foreground">
-                  {inbox.data?.scanPage && !inbox.data.hasMore && !inbox.data.failedSources.length ? "انتهت قراءة هذا المصدر. ارجع إلى بداية الصندوق لتحديث جميع الطلبات." : !totalIsExact ? "تابع المصادر الموضحة أعلاه أو غيّر الفرع والنوع للوصول إلى الطلبات الأخرى." : hasFilters
-                    ? "أزِل فلتراً أو وسّعه لترى الباقي."
-                    : gatedKinds === 0
-                      ? "دورك لا يملك بوّابة اعتمادٍ على أيّ نوعٍ موصول بالصندوق."
-                      : "لا شيء ينتظر قرارك الآن في الأنواع التي تملك بوّابتها."}
+                <p className="mt-1 max-w-md text-xs leading-relaxed text-muted-foreground">
+                  {inbox.data?.scanPage &&
+                  !inbox.data.hasMore &&
+                  !inbox.data.failedSources.length
+                    ? "انتهت قراءة هذا المصدر. ارجع إلى بداية الصندوق لتحديث جميع الطلبات."
+                    : !totalIsExact
+                      ? "تابع المصادر الموضحة أعلاه أو غيّر الفرع والنوع للوصول إلى الطلبات الأخرى."
+                      : hasFilters
+                        ? "أزِل فلتراً أو وسّعه لترى بقية القرارات المتاحة."
+                        : gatedKinds === 0
+                          ? "دورك لا يملك بوّابة اعتمادٍ على أيّ نوعٍ موصول بالصندوق."
+                          : "لا شيء ينتظر قرارك الآن في الأنواع التي تملك بوّابتها."}
                 </p>
+                {hasFilters && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={clearDecisionFilters}
+                    className="mt-3.5 h-8 rounded-lg text-xs font-bold"
+                  >
+                    <RotateCcw aria-hidden className="me-1.5 size-3.5" />
+                    عرض كل القرارات
+                  </Button>
+                )}
               </CardContent>
             </Card>
           )}
@@ -738,7 +846,7 @@ export default function MyWork() {
               )}
               {announcementState === "error" && (
                 <div className="py-6 text-center text-2xs text-[var(--sem-danger)]">
-                  <p>تعذّر تحميل الإعلانات: {announcements.error?.message}</p>
+                  <p>تعذّر تحميل الإعلانات: {errMsg(announcements.error)}</p>
                   <Button
                     size="sm"
                     variant="outline"
@@ -844,7 +952,7 @@ export default function MyWork() {
               )}
               {notificationState === "error" && (
                 <div className="py-6 text-center text-2xs text-[var(--sem-danger)]">
-                  <p>تعذّر تحميل الإشعارات: {notifications.error?.message}</p>
+                  <p>تعذّر تحميل الإشعارات: {errMsg(notifications.error)}</p>
                   <Button
                     size="sm"
                     variant="outline"

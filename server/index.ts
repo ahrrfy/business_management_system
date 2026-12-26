@@ -1280,7 +1280,7 @@ async function startServer() {
   });
   app.use(sitemapRouter);
 
-  if (process.env.NODE_ENV === "development") {
+  if (process.env.NODE_ENV === "development" && process.env.SANDBOX_STATIC !== "1") {
     await setupVite(app, server);
     logger.info("Vite middleware attached (dev)");
   } else {

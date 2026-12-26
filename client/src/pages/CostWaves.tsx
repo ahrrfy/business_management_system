@@ -101,7 +101,7 @@ export default function CostWaves() {
       <PageHeader
         title="موجات التكلفة"
         icon={<ShieldCheck aria-hidden className="size-5" />}
-        description="تغيير جماعي محكوم لتكلفة المخزون: معاينة موقعة، اعتمادان من شخصين مختلفين عن المنشئ، ثم تطبيق ذري مع قيد محاسبي ولقطة لكل مرحلة."
+        description="تعديل جماعي محكوم لتكلفة المخزون باعتماد مزدوج وقيد محاسبي موثّق."
       />
 
       <div className="flex gap-2 rounded-md border border-[var(--sem-warn)]/35 bg-[var(--sem-warn-bg)] p-3 text-sm">
@@ -411,7 +411,7 @@ function CreateCostWave({
     () => [
       { accessorKey: "productName", header: "المنتج" },
       { accessorKey: "variantLabel", header: "المتغيّر" },
-      { accessorKey: "sku", header: "SKU" },
+      { accessorKey: "sku", header: "رمز الصنف" },
       {
         accessorKey: "oldCost",
         header: "التكلفة الحالية",
@@ -492,13 +492,13 @@ function CreateCostWave({
                     {categoryOptionElements(categoriesData ?? [])}
                   </AppSelect>
                 </Field>
-                <Field label="بحث المنتج / SKU / الباركود">
+                <Field label="بحث المنتج / رمز الصنف / الباركود">
                   <UnifiedSearchInput
                     barcode={false}
                     debounceMs={0}
                     value={productSearch}
                     onChange={setProductSearch}
-                    placeholder="مثال: أقلام أزرق أو SKU"
+                    placeholder="مثال: أقلام أزرق أو رمز الصنف"
                   />
                 </Field>
               </>
@@ -562,13 +562,13 @@ function CreateCostWave({
             <div className="space-y-3 rounded-md border p-3">
               <Field
                 label="ابحث عن صنف وأضفه"
-                hint={`الاختيار على مستوى المتغيّر/SKU، حتى ${COST_WAVE_MAX_SELECTED_ITEMS} صنف`}
+                hint={`الاختيار على مستوى المتغيّر أو رمز الصنف، حتى ${COST_WAVE_MAX_SELECTED_ITEMS} صنف`}
               >
                 <UnifiedSearchInput
                   debounceMs={0}
                   value={pickerSearch}
                   onChange={setPickerSearch}
-                  placeholder="اسم المنتج أو SKU أو الباركود"
+                  placeholder="اسم المنتج أو رمز الصنف أو الباركود"
                 />
               </Field>
               {pickerRows.length > 0 && (

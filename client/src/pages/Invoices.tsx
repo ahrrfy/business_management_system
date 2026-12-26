@@ -115,7 +115,7 @@ const deliveryCell = (r: Row) =>
 const codInTransit = isInvoiceCodInTransit;
 const paymentLabel = (r: Pick<Row, "consignmentStatus" | "consignmentCodAmount" | "paymentMode" | "collectCreditOnDelivery" | "paymentMethod" | "paidAmount" | "status">) =>
   r.paymentMode === "CREDIT" && !r.collectCreditOnDelivery ? `آجل — على حساب العميل${D(r.paidAmount).gt(0) ? ` · دفعة ${paymentMethodLabel(r.paymentMethod)}` : ""}`
-    : codInTransit(r) ? (D(r.paidAmount).gt(0) ? `عند الاستلام (COD) — عربون ${paymentMethodLabel(r.paymentMethod)}` : "عند الاستلام (COD)") : paymentMethodLabel(r.paymentMethod);
+    : codInTransit(r) ? (D(r.paidAmount).gt(0) ? `الدفع عند الاستلام — عربون ${paymentMethodLabel(r.paymentMethod)}` : "الدفع عند الاستلام") : paymentMethodLabel(r.paymentMethod);
 
 const INVOICE_EXPORT_COLUMNS: ExportColumn<Row>[] = [
   { key: "invoiceNumber", header: "رقم الفاتورة" },
@@ -454,6 +454,79 @@ export default function Invoices() {
         meta: { kind: "date" },
         cell: (c) => fmtDate(c.getValue() as string),
       },
+      {
+        id: "financialSummary",
+        header: "المبالغ (الإجمالي / المتبقي)",
+        accessorFn: (r) => `${fmt(r.total)} (مدفوع: ${fmt(r.paidAmount)})`,
+        meta: { kind: "money" },
+        sortDescFirst: true,
+        sortingFn: (a, b) => D(a.original.total || 0).cmp(D(b.original.total || 0)),
+        cell: ({ row }) => {
+          const r = row.original;
+          const total = D(r.total ?? 0);
+          const paid = D(r.paidAmount ?? 0);
+          const returned = D(r.returnedTotal ?? 0);
+          const payState = resolveInvoiceListPayState(r);
+          const remaining = D(payState.remainingAmount);
+          const isSettled = payState.settled && total.gt(0);
+          return (
+            <div className="flex flex-col items-end gap-0.5 whitespace-nowrap">
+              <span className="font-semibold tabular-nums whitespace-nowrap" dir="ltr">{fmt(total.toFixed(2))}</span>
+              {returned.gt(0) && <span className="text-[11px] text-muted-foreground whitespace-nowrap">مرتجع: {fmt(returned.toFixed(2))} · الصافي: {fmt(total.minus(returned).toFixed(2))}</span>}
+              <div className="flex items-center gap-1.5 text-[11px] tabular-nums whitespace-nowrap">
+                {remaining.gt(0) && paid.gt(0) && (
+                  <span className="text-muted-foreground whitespace-nowrap" title="المدفوع">مدفوع: {fmt(paid.toFixed(2))}</span>
+                )}
+                {remaining.gt(0) ? (
+                  <span className="font-medium text-money-negative whitespace-nowrap" title="المتبقي للتحصيل">متبقٍ: {fmt(remaining.toFixed(2))}</span>
+                ) : isSettled ? (
+                  <span className="font-medium text-money-positive whitespace-nowrap" title="مسدد بالكامل">مسدد</span>
+                ) : null}
+              </div>
+            </div>
+          );
+        },
+      },
+      {
+        id: "paymentAndCollection",
+        header: "طريقة الدفع والتحصيل",
+        accessorFn: (r) => paymentLabel(r),
+        cell: ({ row }) => {
+          const r = row.original;
+          const depositDue = isDepositDue(r);
+          return (
+            <div className="flex flex-col items-start gap-1">
+              {r.paymentMode === "CREDIT" && !r.collectCreditOnDelivery ? (
+                <span className="inline-block rounded-full px-2 py-0.5 text-xs font-semibold badge-stock-low">آجل — على حساب العميل</span>
+              ) : codInTransit(r) ? (
+                <span className="inline-block rounded-full px-2 py-0.5 text-xs font-semibold badge-stock-low">الدفع عند الاستلام</span>
+              ) : r.paymentMethod ? (
+                <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold ${paymentMethodClass(r.paymentMethod)}`}>{r.paymentMethod === "CARD" && <CardBrandLogos size="xs" />}{paymentMethodLabel(r.paymentMethod)}</span>
+              ) : (
+                <span className="text-muted-foreground text-xs">—</span>
+              )}
+              {depositDue && <span className="inline-block rounded-full px-1.5 py-0.5 text-[10px] font-bold badge-stock-low">{r.paymentMode === "CREDIT" && !r.collectCreditOnDelivery ? "دفعة مسبقة — متبقٍ آجل" : "عربون — متبقٍ للتحصيل"}</span>}
+              {r.paymentMode === "CREDIT" && D(r.paidAmount).gt(0) && r.paymentMethod && <span className="text-[10px] text-muted-foreground">الدفعة: {paymentMethodLabel(r.paymentMethod)}</span>}
+              {codInTransit(r) && D(r.paidAmount).gt(0) && r.paymentMethod && (
+                <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground">عربون: {r.paymentMethod === "CARD" && <CardBrandLogos size="xs" />}{paymentMethodLabel(r.paymentMethod)}</span>
+              )}
+            </div>
+          );
+        },
+      },
+      {
+        accessorKey: "status",
+        header: "الحالة",
+        meta: { kind: "status" },
+        cell: (c) => {
+          const s = c.getValue() as string;
+          return (
+            <span className={`inline-block rounded-full px-2 py-0.5 text-xs ${STATUS_CLS[s] ?? "bg-muted"}`}>
+              {invoiceStatusLabel(s)}
+            </span>
+          );
+        },
+      },
       // عمود «الفرع» — للمرتفعين حين الفلتر «كل الفروع» فقط (سطر واحد لكل فرع لا معنى لتمييزه).
       ...(showBranchCol
         ? [{
@@ -514,80 +587,21 @@ export default function Invoices() {
         header: "الوردية / المحطة",
         accessorFn: (r) => [r.shiftId ? `#${r.shiftId}` : "", r.deviceId ?? ""].filter(Boolean).join(" "),
         meta: { kind: "code" },
-        cell: ({ row }) => (
-          <span className="text-xs">
-            {row.original.shiftId ? (canUserReadModule(me.data, "treasury") ? <Link href={`/treasury?tab=shifts&shiftId=${row.original.shiftId}`} className="text-primary hover:underline">#{row.original.shiftId}</Link> : `#${row.original.shiftId}`) : "—"}
-            {row.original.deviceId ? <span className="block text-muted-foreground font-mono" dir="ltr">{row.original.deviceId}</span> : null}
-          </span>
-        ),
-      },
-      {
-        id: "financialSummary",
-        header: "المبالغ (الإجمالي / المتبقي)",
-        accessorFn: (r) => `${fmt(r.total)} (مدفوع: ${fmt(r.paidAmount)})`,
-        meta: { kind: "money" },
-        sortDescFirst: true,
-        sortingFn: (a, b) => D(a.original.total || 0).cmp(D(b.original.total || 0)),
         cell: ({ row }) => {
-          const r = row.original;
-          const total = D(r.total ?? 0);
-          const paid = D(r.paidAmount ?? 0);
-          const returned = D(r.returnedTotal ?? 0);
-          const payState = resolveInvoiceListPayState(r);
-          const remaining = D(payState.remainingAmount);
-          const isSettled = payState.settled && total.gt(0);
+          const stationTip = row.original.deviceId ? `المحطة: ${row.original.deviceId}` : undefined;
           return (
-            <div className="flex flex-col items-end gap-0.5">
-              <span className="font-semibold tabular-nums" dir="ltr">{fmt(total.toFixed(2))}</span>
-              {returned.gt(0) && <span className="text-[11px] text-muted-foreground">مرتجع: {fmt(returned.toFixed(2))} · الصافي: {fmt(total.minus(returned).toFixed(2))}</span>}
-              <div className="flex items-center gap-1.5 text-[11px] tabular-nums">
-                <span className="text-muted-foreground" title="المدفوع">مدفوع: {fmt(paid.toFixed(2))}</span>
-                {remaining.gt(0) ? (
-                  <span className="font-medium text-money-negative" title="المتبقي للتحصيل">متبقٍ: {fmt(remaining.toFixed(2))}</span>
-                ) : isSettled ? (
-                  <span className="font-medium text-money-positive" title="مسدد بالكامل">مسدد</span>
-                ) : null}
-              </div>
-            </div>
-          );
-        },
-      },
-      {
-        id: "paymentAndCollection",
-        header: "طريقة الدفع والتحصيل",
-        accessorFn: (r) => paymentLabel(r),
-        cell: ({ row }) => {
-          const r = row.original;
-          const depositDue = isDepositDue(r);
-          return (
-            <div className="flex flex-col items-start gap-1">
-              {r.paymentMode === "CREDIT" && !r.collectCreditOnDelivery ? (
-                <span className="inline-block rounded-full px-2 py-0.5 text-xs font-semibold badge-stock-low">آجل — على حساب العميل</span>
-              ) : codInTransit(r) ? (
-                <span className="inline-block rounded-full px-2 py-0.5 text-xs font-semibold badge-stock-low">عند الاستلام (COD)</span>
-              ) : r.paymentMethod ? (
-                <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold ${paymentMethodClass(r.paymentMethod)}`}>{r.paymentMethod === "CARD" && <CardBrandLogos size="xs" />}{paymentMethodLabel(r.paymentMethod)}</span>
+            <span className="inline-block whitespace-nowrap text-xs" title={stationTip}>
+              {row.original.shiftId ? (
+                canUserReadModule(me.data, "treasury") ? (
+                  <Link href={`/treasury?tab=shifts&shiftId=${row.original.shiftId}`} className="font-mono text-primary hover:underline" title={stationTip}>
+                    #{row.original.shiftId}
+                  </Link>
+                ) : (
+                  <span className="font-mono">#{row.original.shiftId}</span>
+                )
               ) : (
-                <span className="text-muted-foreground text-xs">—</span>
+                "—"
               )}
-              {depositDue && <span className="inline-block rounded-full px-1.5 py-0.5 text-[10px] font-bold badge-stock-low">{r.paymentMode === "CREDIT" && !r.collectCreditOnDelivery ? "دفعة مسبقة — متبقٍ آجل" : "عربون — متبقٍ للتحصيل"}</span>}
-              {r.paymentMode === "CREDIT" && D(r.paidAmount).gt(0) && r.paymentMethod && <span className="text-[10px] text-muted-foreground">الدفعة: {paymentMethodLabel(r.paymentMethod)}</span>}
-              {codInTransit(r) && D(r.paidAmount).gt(0) && r.paymentMethod && (
-                <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground">عربون: {r.paymentMethod === "CARD" && <CardBrandLogos size="xs" />}{paymentMethodLabel(r.paymentMethod)}</span>
-              )}
-            </div>
-          );
-        },
-      },
-      {
-        accessorKey: "status",
-        header: "الحالة",
-        meta: { kind: "status" },
-        cell: (c) => {
-          const s = c.getValue() as string;
-          return (
-            <span className={`inline-block rounded-full px-2 py-0.5 text-xs ${STATUS_CLS[s] ?? "bg-muted"}`}>
-              {invoiceStatusLabel(s)}
             </span>
           );
         },
@@ -845,7 +859,7 @@ export default function Invoices() {
         search={{
           value: f.q,
           onChange: (value) => setF({ q: value }),
-          placeholder: "بحث برقم الفاتورة أو أمر الشغل أو اسم العميل…",
+          placeholder: "رقم الفاتورة أو العميل…",
           barcode: true,
           autoFocus: true,
         }}

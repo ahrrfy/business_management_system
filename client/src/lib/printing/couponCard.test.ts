@@ -60,7 +60,7 @@ describe("coupon card printing", () => {
   });
 
   it("renders full terms with adaptive sizing without fixed height clipping", async () => {
-    const longTerms = "هذا الكوبون يخضع لجميع شروط وضوابط الحملة الترويجية لشركة الرؤية العربية. يُستخدم لمرة واحدة فقط لكل عميل ولا يمكن دمجه مع أي عروض أخرى أو فواتير تعاقدية خاصة.";
+    const longTerms = "هذا الكوبون يخضع لجميع شروط وضوابط الحملة الترويجية لدى مكتبة ومطبعة العربية. يُستخدم لمرة واحدة فقط لكل عميل ولا يمكن دمجه مع أي عروض أخرى أو فواتير تعاقدية خاصة.";
     const htmlWithTerms = await couponCardsHtml([{
       code: "TERMS-1",
       terms: longTerms,

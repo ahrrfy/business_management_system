@@ -27,6 +27,8 @@ export function TodaySalesBreakdown({
   const d = q.data;
   // بندٌ غير صفريّ: وجودُ رقمٍ غير صفر (فحصُ عرضٍ، بلا حسابٍ على المال).
   const hasVal = (v: string) => /[1-9]/.test(v);
+  const hasAnySales = [d.total, d.cash, d.treasuryCash, d.nonCash, d.credit, d.pendingRefund].some(hasVal);
+  if (!hasAnySales) return null;
   const cells: { label: string; value: string; color: string }[] = [
     { label: "نقداً — يدخل الدرج", value: d.cash, color: "var(--sem-pos)" },
   ];

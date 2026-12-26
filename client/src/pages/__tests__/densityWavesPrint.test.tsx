@@ -10,7 +10,10 @@ const state = vi.hoisted(() => ({
 vi.mock("@/lib/printing/shippingLabel", () => ({
   shippingLabelHtml: state.build,
 }));
-vi.mock("@/lib/printing/brand", () => ({ openPrintWindow: state.print }));
+vi.mock("@/lib/printing/brand", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/printing/brand")>()),
+  openPrintWindow: state.print,
+}));
 vi.mock("@/lib/printing/render", () => ({
   docToHtml: async () => "<p>online</p>",
 }));
@@ -76,7 +79,7 @@ describe("print studio preview and popup contract", () => {
     await act(async () => finish("<p>updated preview</p>"));
     act(() => printButton().click());
     expect(state.print).toHaveBeenCalledWith(
-      "<p>updated preview</p>",
+      expect.stringContaining("<p>updated preview</p>"),
       "width=900,height=1100",
     );
   });

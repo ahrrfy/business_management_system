@@ -517,7 +517,7 @@ export default function WorkOrderDetail() {
       // تسمية الذيل تظهر فقط مع أعمدة الكلفة — بلا كلفةٍ لا إجماليَّ يُذيَّل به الجدول.
       footer: showCost ? () => "إجمالي كلفة المواد" : undefined,
     },
-    { id: "sku", header: "SKU", accessorFn: (m) => m.sku ?? "", meta: { kind: "code" }, cell: ({ row }) => row.original.sku },
+    { id: "sku", header: "رمز الصنف", accessorFn: (m) => m.sku ?? "", meta: { kind: "code" }, cell: ({ row }) => row.original.sku },
     {
       id: "baseQuantity",
       header: "كمية (أساس)",
@@ -651,29 +651,6 @@ export default function WorkOrderDetail() {
               <Field label="الكمية">{formatQuantity(data.quantity)}</Field>
               <Field label="الاستحقاق">{data.dueDate ? String(data.dueDate).slice(0, 10) : "—"}</Field>
               <Field label="قناة الاستلام"><ChannelBadge channel={data.receptionChannel} handle={data.channelHandle} /></Field>
-              <Field label="عداد الوقت / المدة">
-                {(() => {
-                  const timing = computeOrderLifecycleTiming(data);
-                  if (timing.state === "UNKNOWN") return "—";
-                  return (
-                    <span
-                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums ${
-                        timing.state === "RUNNING"
-                          ? "bg-[var(--sem-warn-bg)] text-[var(--sem-warn)]"
-                          : "bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]"
-                      }`}
-                      title={timing.tooltip}
-                    >
-                      {timing.state === "RUNNING" ? (
-                        <Clock aria-hidden className="size-3 animate-pulse" />
-                      ) : (
-                        <CheckCircle2 aria-hidden className="size-3" />
-                      )}
-                      {timing.badgeLabel}
-                    </span>
-                  );
-                })()}
-              </Field>
               {/* ش٥ (0220): الزبون يرى **طلباً واحداً** — والأمرُ كان لا يعرف إخوته، فيُشحَن
                   نصفُ الطلب صامتاً بينما نصفُه الآخر لم يبدأ. */}
               {data.siblings && data.siblings.total > 1 && (
@@ -1048,7 +1025,7 @@ export default function WorkOrderDetail() {
               {dispatchMut.isPending ? "جارٍ الإسناد…" : "إسناد لمندوب التوصيل"}
             </Button>
             <Button asChild variant="ghost">
-              <Link href="/delivery">لوحة التوصيل</Link>
+              <Link href={`/delivery?q=${encodeURIComponent(data.orderNumber)}`}>لوحة التوصيل</Link>
             </Button>
           </>
         )}

@@ -785,12 +785,12 @@ export default function ReceptionHandoverPage() {
       <div className="shrink-0 border-b bg-card px-4 py-3">
         <PageHeader
           title="التسليم المباشر للزبون"
-          icon={<CheckCircle2 aria-hidden className="size-5 text-green-600" />}
+          icon={<CheckCircle2 aria-hidden className="size-5 text-[var(--sem-pos)]" />}
           backHref="/pos?mode=RECEPTION"
           backLabel="الاستقبال"
           actions={
             shift ? (
-              <span className="rounded-full bg-green-100 px-3 py-1 text-xs font-bold text-green-700">
+              <span className="rounded-full bg-[var(--sem-pos-bg)] px-3 py-1 text-xs font-bold text-[var(--sem-pos)]">
                 وردية #{shift.id}
               </span>
             ) : (
@@ -844,15 +844,15 @@ export default function ReceptionHandoverPage() {
             <Card className="overflow-hidden gap-0 py-0 shadow-md">
 
               {/* رأس البطاقة */}
-              <div className="border-b bg-green-50 p-5 flex items-center justify-between">
+              <div className="border-b bg-[var(--sem-pos-bg)] p-5 flex items-center justify-between">
                 <div className="flex items-center gap-3">
-                  <Package aria-hidden className="size-6 text-green-600" />
+                  <Package aria-hidden className="size-6 text-[var(--sem-pos)]" />
                   <div>
                     <div className="flex items-center gap-2">
                       <span className="text-xl font-extrabold">#{scanned.orderNumber}</span>
                       <Badge
                         variant="outline"
-                        className="border-green-500 bg-green-50 text-green-700"
+                        className="border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]"
                       >
                         {scanned.alreadyCompleted ? "مُسلَّم ومسدّد" : scanned.nonReadyStatus ? workOrderStatusLabel(scanned.nonReadyStatus) : scanned.kind === "invoice" ? "فاتورة جاهزة للتسليم" : "جاهز للتسليم"}
                       </Badge>
@@ -902,7 +902,7 @@ export default function ReceptionHandoverPage() {
                     <div className="flex items-center justify-between">
                       <p className="text-base font-bold">{fmt(scanned.salePrice)} د.ع إجمالاً</p>
                       {D(scanned.deposit ?? "0").gt(0) && (
-                        <span className="rounded-full bg-green-50 px-2 py-0.5 text-xs font-bold text-green-600">
+                        <span className="rounded-full bg-[var(--sem-pos-bg)] px-2 py-0.5 text-xs font-bold text-[var(--sem-pos)]">
                           مدفوع {fmt(scanned.deposit ?? "0")} د.ع
                         </span>
                       )}
@@ -1075,8 +1075,8 @@ export default function ReceptionHandoverPage() {
                 <div
                   className={
                     remainingDue
-                      ? "rounded-xl border-2 border-amber-300 bg-amber-50 p-4"
-                      : "rounded-xl border-2 border-green-300 bg-green-50 p-4"
+                      ? "rounded-xl border-2 border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] p-4"
+                      : "rounded-xl border-2 border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] p-4"
                   }
                 >
                   <div className="flex items-center justify-between">
@@ -1086,7 +1086,7 @@ export default function ReceptionHandoverPage() {
                         : "مدفوع بالكامل مسبقاً"}
                     </span>
                     {!scanned.alreadyCompleted && !scanned.nonReadyStatus && remainingDue && (
-                      <span className="text-2xl font-extrabold tabular-nums text-amber-700">
+                      <span className="text-2xl font-extrabold tabular-nums text-[var(--sem-warn)]">
                         {fmt(remainingDue.toFixed(2))} د.ع
                       </span>
                     )}
@@ -1095,7 +1095,8 @@ export default function ReceptionHandoverPage() {
 
                 {/* زر التسليم */}
                 <Button
-                  className="w-full py-7 text-lg font-extrabold bg-green-600 hover:bg-green-700 text-white"
+                  variant="success"
+                  className="w-full py-7 text-lg font-extrabold"
                   onClick={() => void handleHandover()}
                   disabled={
                     deliverMut.isPending ||

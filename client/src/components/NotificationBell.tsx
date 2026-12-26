@@ -153,7 +153,7 @@ export function NotificationBell({ enabled, identity }: { enabled: boolean; iden
         >
           <Bell className="size-5" aria-hidden />
           {unreadCount > 0 && (
-            <span className="absolute -end-1 -top-1 inline-flex min-w-5 items-center justify-center rounded-full bg-[var(--sem-danger)] px-1 text-[10px] font-black leading-5 text-background tabular-nums">
+            <span className="absolute end-0 top-0 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--sem-danger)] px-1 text-[9px] font-black leading-none text-background tabular-nums">
               {notificationBadgeLabel(unreadCount)}
             </span>
           )}

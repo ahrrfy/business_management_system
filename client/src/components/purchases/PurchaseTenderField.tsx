@@ -33,13 +33,13 @@ export function PurchaseTenderField({
 }) {
   if (paymentTerms !== "CASH")
     return (
-      <p className="text-xs text-muted-foreground">
+      <p className="px-1 text-xs leading-relaxed text-muted-foreground">
         آجلة: تثبت ذمة المورد عند الترحيل، ويُسجل السداد الفعلي بسند صرف معتمد.
       </p>
     );
   if (currency !== "IQD")
     return (
-      <p className="text-xs text-[var(--sem-warn)]">
+      <p className="px-1 text-xs leading-relaxed text-[var(--sem-warn)]">
         الفاتورة الدولارية تسدد من مسار الصيرفة؛ اختر آجلة ثم سجل التسديد الفعلي
         بعد الاستلام.
       </p>
@@ -47,11 +47,11 @@ export function PurchaseTenderField({
   const { draft, change, amounts } = state;
   return (
     <section
-      className="space-y-2 rounded-md border bg-card px-3 py-2"
+      className="space-y-1.5 rounded-md border bg-card px-3 py-1.5"
       aria-label="سداد فاتورة المورد"
     >
       <div className="grid grid-cols-1 items-end gap-2 sm:grid-cols-2 lg:grid-cols-3">
-        <div className="space-y-1">
+        <div className="space-y-0.5">
           <Label htmlFor={`${idPrefix}-tender-mode`} className="text-xs">
             مصدر السداد
           </Label>
@@ -167,7 +167,7 @@ export function PurchaseTenderField({
           </>
         ) : null}
         {!state.preservingLegacy ? (
-          <div className="space-y-1">
+          <div className="space-y-0.5">
             <Label htmlFor={`${idPrefix}-prior-payment`} className="text-xs">
               دفعة سابقة معتمدة (اختياري)
             </Label>
@@ -189,7 +189,7 @@ export function PurchaseTenderField({
         ) : null}
       </div>
       <div
-        className="flex flex-wrap gap-x-5 gap-y-1 border-t pt-2 text-xs"
+        className="flex flex-wrap items-center gap-x-4 gap-y-0.5 border-t pt-1.5 text-[11px] leading-relaxed"
         aria-label="معاينة السداد"
       >
         <span>قيمة البضاعة: {fmtAr(amounts.amount.toFixed(2))} د.ع</span>
@@ -210,19 +210,16 @@ export function PurchaseTenderField({
             د.ع
           </span>
         ) : null}
-        <span>المتبقي على الفاتورة بعد الاعتماد والسداد: 0.00 د.ع</span>
+        <span className="text-muted-foreground">المتبقي بعد السداد: 0.00 د.ع (الفحص والصرف عند الاعتماد)</span>
       </div>
       {state.hasShortage ? (
         <div
           role="status"
-          className="rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2.5 py-1.5 text-xs text-[var(--sem-warn)]"
+          className="rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2.5 py-1 text-xs leading-relaxed text-[var(--sem-warn)]"
         >
-          العجز النقدي في مصدر السداد: {fmtAr(state.shortageAmount.toFixed(2))} د.ع — يُسمح بإرسال الأمر للاعتماد مع التنبيه، وسيُعاد فحص الرصيد ذرياً داخل المعاملة عند الاعتماد.
+          العجز النقدي في مصدر السداد: {fmtAr(state.shortageAmount.toFixed(2))} د.ع — يُسمح بالإرسال للاعتماد مع إعادة فحص الرصيد عند الاعتماد.
         </div>
       ) : null}
-      <p className="text-[10px] text-muted-foreground">
-        نية سداد البضاعة مستقلة عن مصدر أجور الشحن والكمرك؛ لا تتحرك الأموال قبل الاعتماد، ويُعاد التحقق من الرصيد ذرياً عند الاعتماد.
-      </p>
       {state.validationError ? (
         <div
           className="flex items-center gap-2 text-xs text-[var(--sem-warn)]"

@@ -154,7 +154,7 @@ const PRICE_TIER_OPTIONS = [
 ] as const;
 const RFM_PRESET_OPTIONS = [
   { v: "", l: "بلا رتبة جاهزة" },
-  { v: "VIP", l: "VIP — نشاط/إنفاق عالٍ" },
+  { v: "VIP", l: "زبائن مميزون — نشاط وإنفاق عالٍ" },
   { v: "AT_RISK", l: "معرَّضون للفقد" },
   { v: "DORMANT", l: "خاملون" },
   { v: "NEW", l: "عملاء جدد" },
@@ -248,7 +248,7 @@ function SegmentBuilder({
         <CardTitle className="text-sm flex items-center gap-1.5">
           <Filter aria-hidden className="size-4" /> باني الشريحة
         </CardTitle>
-        <CardDescription>كل الفلاتر تُجمَع بعملية AND — شريحة أضيق كلما أضفت معياراً.</CardDescription>
+        <CardDescription>تُطبَّق جميع الفلاتر معاً لتضييق شريحة الجمهور المستهدف.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
         <div className="space-y-1.5">
@@ -295,7 +295,7 @@ function SegmentBuilder({
 
         {isAdmin ? (
           <div className="space-y-1.5">
-            <label className="text-xs text-muted-foreground">الفرع (يحدّد أيضاً نشاط الشراء المقاس لـRFM)</label>
+            <label className="text-xs text-muted-foreground">الفرع (يحدّد أيضاً نطاق نشاط الشراء المقاس)</label>
             <AppSelect className={`${selectCls} w-full sm:w-64`} value={value.branchId} onValueChange={(next) => set("branchId", next)}>
               <option value="">كل الفروع</option>
               {branches.map((b) => (
@@ -319,7 +319,7 @@ function SegmentBuilder({
         </div>
 
         <div className="rounded-lg border bg-muted/20 p-3 space-y-2.5">
-          <label className="text-xs font-bold text-muted-foreground">RFM (الحداثة/التكرار/الإنفاق)</label>
+          <label className="text-xs font-bold text-muted-foreground">تصنيف نشاط الشراء (الحداثة والتكرار والإنفاق)</label>
           <AppSelect className={`${selectCls} w-full sm:w-64`} value={value.rfmPreset} onValueChange={(next) => set("rfmPreset", next as SegmentFormState["rfmPreset"])}>
             {RFM_PRESET_OPTIONS.map((o) => (
               <option key={o.v} value={o.v}>{o.l}</option>
@@ -339,13 +339,13 @@ function SegmentBuilder({
               <MoneyInput value={value.minSpend} onChange={(v) => set("minSpend", v)} placeholder="—" />
             </div>
           </div>
-          <p className="text-[11px] text-muted-foreground">الرتبة الجاهزة والمعايير اليدوية تُجمَع معاً (AND) إن مُلئت كلتاهما.</p>
+          <p className="text-[11px] text-muted-foreground">تُطبَّق الرتبة الجاهزة والمعايير اليدوية معاً عند تعبئة كلتيهما.</p>
         </div>
 
         <div className="flex items-center gap-2.5 pt-1">
           <Switch id="strictPreview" checked={value.strictPreview} onCheckedChange={(v) => set("strictPreview", v)} />
           <label htmlFor="strictPreview" className="text-xs text-muted-foreground">
-            احسب المعاينة بمعيار الإرسال الفعلي (موافقون على التسويق OPTED_IN فقط)
+            حساب المعاينة بمعيار الإرسال الفعلي (الموافقون على الرسائل التسويقية فقط)
           </label>
         </div>
       </CardContent>
@@ -363,7 +363,7 @@ function LivePreviewCard({ criteria }: { criteria: SegmentCriteriaInput }) {
         <div className="flex items-center gap-1.5">
           <Users aria-hidden className="size-4 text-muted-foreground" />
           <span className="text-lg font-bold tabular-nums">{previewQ.isFetching ? "…" : fmtCount(previewQ.data?.audienceCount)}</span>
-          <span className="text-xs text-muted-foreground">مستلم مؤهل للإرسال (OPTED_IN)</span>
+          <span className="text-xs text-muted-foreground">مستلم مؤهل للإرسال</span>
         </div>
         <div className="flex items-center gap-1.5">
           <Coins aria-hidden className="size-4 text-muted-foreground" />
@@ -372,14 +372,14 @@ function LivePreviewCard({ criteria }: { criteria: SegmentCriteriaInput }) {
         </div>
         {!previewQ.isFetching && excludedUnverified > 0 && (
           <span className="text-xs text-[var(--sem-warn)] tabular-nums">
-            استبعد {fmtCount(excludedUnverified)} عميل غير موثق الموافقة (UNKNOWN)
+            استُبعد {fmtCount(excludedUnverified)} عميل غير موثق الموافقة
           </span>
         )}
         {previewQ.isError && <span className="text-xs text-destructive">تعذر حساب المعاينة.</span>}
       </CardContent>
       <div className="px-3 pb-3 flex items-start gap-1.5 text-[11px] text-muted-foreground">
         <Info aria-hidden className="size-3.5 shrink-0 mt-0.5" />
-        <span>يحسب الجمهور والكلفة التقديرية حصرا للعملاء الموثقين بالموافقة التسويقية (OPTED_IN) مطابقا للارسال الفعلي.</span>
+        <span>يُحسب الجمهور والكلفة التقديرية حصراً للعملاء الموثقين بالموافقة التسويقية مطابقاً للإرسال الفعلي.</span>
       </div>
     </Card>
   );
@@ -509,7 +509,7 @@ function NewBroadcastDialog({
               <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={160} placeholder="مثال: عرض القرطاسية — بداية العام الدراسي" autoFocus />
             </div>
             <div className="space-y-1">
-              <label className="text-xs text-muted-foreground">ربط بحملة CRM (اختياري — للعزو)</label>
+              <label className="text-xs text-muted-foreground">ربط بحملة إعلانية (اختياري — لقياس الأثر)</label>
               <AppSelect className={`${selectCls} w-full`} value={crmCampaignId} onValueChange={(next) => setCrmCampaignId(next)}>
                 <option value="">بلا ربط</option>
                 {(campaignsQ.data ?? []).map((c) => (
@@ -1114,7 +1114,7 @@ export default function WaBroadcasts() {
     <div className="space-y-4">
       <PageHeader
         title="رسائل الواتساب الجماعية"
-        description="ابنِ شريحة جمهور (نوع عميل/فئة سعر/RFM)، اختر قالباً معتمَداً، واحسب الكلفة قبل الإطلاق — الإرسال الفعلي للموافقين على التسويق فقط."
+        description="تحديد شريحة الجمهور واختيار القالب المعتمد وحساب الكلفة قبل الإرسال للموافقين تسويقياً."
         actions={canManage ? <Button onClick={() => setShowNew(true)}><Plus aria-hidden className="size-4" /> حملة جديدة</Button> : undefined}
       />
 

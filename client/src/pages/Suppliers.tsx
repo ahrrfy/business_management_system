@@ -266,19 +266,6 @@ export default function Suppliers() {
         const isActive = !!s.isActive;
         return (
           <div className="flex items-center justify-end gap-1">
-            {canOpenStatement && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                className="size-7 text-primary hover:bg-primary/10"
-                onClick={() => setDossierSupplierId(id)}
-                title="ملف المورد 360°"
-                aria-label={`ملف المورد 360° للمورد ${s.name}`}
-              >
-                <User className="size-3.5" aria-hidden />
-              </Button>
-            )}
             <RowActions
               contact={{
                 phone: s.phone,
@@ -297,9 +284,9 @@ export default function Suppliers() {
               }}
               actions={[
                 {
-                  key: "dossier360",
+                  key: "dossier",
                   kind: "view",
-                  label: "ملف المورد 360°",
+                  label: "ملف المورد",
                   icon: User,
                   hidden: !canOpenStatement,
                   onSelect: () => setDossierSupplierId(id),

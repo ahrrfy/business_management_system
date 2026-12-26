@@ -9,6 +9,7 @@
 import { D, fmt } from "@/lib/money";
 import { fmtQty } from "@shared/quantityFormat";
 import { fmtDate, fmtTime, type DateInput } from "@/lib/date";
+import { notify } from "@/lib/notify";
 import { printDoc } from "@/lib/printing/print";
 import type { PrintDoc } from "@/lib/printing/render";
 
@@ -80,6 +81,7 @@ export function reservationToTicketDoc(res: ReservationTicketSource): PrintDoc {
 
   return {
     kind: "receipt",
+    includeBrandHeader: true,
     title: "تذكرة حجز",
     subtitle: res.reservationNumber,
     meta,
@@ -89,15 +91,19 @@ export function reservationToTicketDoc(res: ReservationTicketSource): PrintDoc {
     footer:
       "احتفظ بهذه التذكرة للاستلام. الأسعار مرجعيّة قد تتغيّر عند التنفيذ." +
       (res.expiresAt ? " الحجز صالح حتى تاريخ الانتهاء أعلاه." : ""),
-    // QR + Code128 بالرقم — يمسحه الكاشير في محطّة الاستقبال لاستدعاء الحجز مباشرةً.
+    // Code128 بالرقم فقط للمسح الداخلي (بلا QR خام غير موقّع كي لا يُظهر تحذير فشل تحقق للزبون).
     barcodeSet: {
       barcode128: res.reservationNumber,
-      qrPayload: res.reservationNumber,
+      qrPayload: "",
       displayLabel: res.reservationNumber,
     },
   };
 }
 
 export function printReservationTicket(res: ReservationTicketSource): void {
-  void printDoc(reservationToTicketDoc(res));
+  void printDoc(reservationToTicketDoc(res)).then((result) => {
+    if (result && !result.ok && result.reason === "popup-blocked") {
+      notify.err("حجب المتصفّح نافذة طباعة تذكرة الحجز — اسمح بالنوافذ المنبثقة ثم أعد المحاولة.");
+    }
+  });
 }

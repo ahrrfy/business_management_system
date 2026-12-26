@@ -348,7 +348,7 @@ export function WaveHistory({
                   <thead className="sticky top-0 bg-muted/95 text-xs text-muted-foreground backdrop-blur">
                     <tr>
                       <th className={th}>المنتج</th>
-                      <th className={th}>SKU</th>
+                      <th className={th}>رمز الصنف</th>
                       <th className={th}>الوحدة</th>
                       <th className={th}>فئة السعر</th>
                       <th className={th}>السعر القديم</th>

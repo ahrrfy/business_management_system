@@ -95,7 +95,7 @@ export function DeliveryReadyForDispatchTab() {
       const canSendWhatsapp = !!courierPhone && !!dispatchedOrder;
       notify.ok(
         "أُرسل عبر المندوب",
-        `إرسالية ${r.consignmentNumber} — COD ${fmt(r.codAmount)} د.ع`,
+        `إرسالية ${r.consignmentNumber} — الدفع عند الاستلام ${fmt(r.codAmount)} د.ع`,
         canSendWhatsapp
           ? {
               label: "أرسل تفاصيل واتساب",
@@ -225,7 +225,7 @@ export function DeliveryReadyForDispatchTab() {
       },
       {
         id: "cod",
-        header: "مبلغ التحصيل (COD)",
+        header: "مبلغ التحصيل (الدفع عند الاستلام)",
         accessorFn: (o) => fmt(positiveDiff(o.salePrice, o.deposit).toFixed(2)),
         meta: { kind: "money" },
         cell: ({ row }) => <span className="font-bold">{fmt(positiveDiff(row.original.salePrice, row.original.deposit).toFixed(2))}</span>,
@@ -413,7 +413,7 @@ export function DeliveryReadyForDispatchTab() {
                 const effectiveFeeCol = res.feeCollection ?? ord.deliveryFeeCollection ?? "COURIER";
                 notify.ok(
                   "ارسل عبر المندوب",
-                  `ارسالية ${res.consignmentNumber} — COD ${fmt(res.codAmount)} د.ع`,
+                  `ارسالية ${res.consignmentNumber} — الدفع عند الاستلام ${fmt(res.codAmount)} د.ع`,
                   courierPhone
                     ? {
                         label: "ارسل تفاصيل واتساب",

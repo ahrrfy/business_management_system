@@ -289,7 +289,7 @@ function ImageDialog({ target, onClose, onDone }: { target: { productId: number;
         <div className="rounded-lg border bg-muted/30 p-3 text-sm">
           <p className="font-medium">إضافة الصورة أو استبدالها تحتاج مهمة مراجعة.</p>
           <p className="mt-1 text-xs text-muted-foreground">استخدم استوديو صور المنتجات؛ لا تُنشَر بايتات مباشرة من كتالوج المتجر.</p>
-          <Link href="/catalog/image-studio" className="mt-3 inline-flex min-h-9 w-full items-center justify-center gap-2 rounded-md border bg-background px-3 text-sm font-medium hover:bg-accent">
+          <Link href={`/catalog/image-studio?productId=${target.productId}`} className="mt-3 inline-flex min-h-9 w-full items-center justify-center gap-2 rounded-md border bg-background px-3 text-sm font-medium hover:bg-accent">
             <Images aria-hidden className="size-4" /> فتح استوديو الصور
           </Link>
         </div>

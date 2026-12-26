@@ -309,7 +309,7 @@ export default function BackorderShortfall() {
               debounceMs={0}
               value={search}
               onChange={setSearch}
-              placeholder="ابحث بالاسم أو SKU…"
+              placeholder="ابحث بالاسم أو رمز الصنف…"
               className="h-9"
               wrapperClassName="w-52"
             />
@@ -324,7 +324,7 @@ export default function BackorderShortfall() {
                   title: "المُسنَد المطلوب توريده",
                   columns: [
                     { key: "productName", header: "الصنف", map: (r) => itemLabel(r) },
-                    { key: "sku", header: "SKU" },
+                    { key: "sku", header: "رمز الصنف" },
                     { key: "branchName", header: "الفرع" },
                     { key: "baseUnitName", header: "الوحدة" },
                     { key: "shortfallBase", header: "مُباع لم يُورَّد", map: (r) => r.shortfallBase },

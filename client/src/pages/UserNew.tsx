@@ -175,17 +175,16 @@ export default function UserNew() {
           {/* ما تملكه شاشة التعديل ولا تملكه هذه — يُسمّى في درج مدمج بدل بطاقة ضخمة دائمة. */}
           <details className="text-xs text-muted-foreground">
             <summary className="cursor-pointer select-none rounded-md border border-border bg-muted/30 px-2.5 py-1 font-medium text-foreground hover:bg-muted/60">
-              ⓘ ما يتاح بعد الإنشاء (من شاشة التعديل)
+              ما يتاح بعد الإنشاء (من شاشة التعديل)
             </summary>
-            <Card className="mt-2 max-w-xl">
-              <CardContent className="p-3 space-y-1.5 text-xs text-muted-foreground">
-                <p>يمكنك ضبط الصلاحيات والسقوف المالية الفردية أعلاه عند الإنشاء، ويدار ما يلي من شاشة تعديل المستخدم بعد الحفظ:</p>
-                <ul className="list-disc ps-4 space-y-1">
-                  <li><span className="text-foreground font-medium">صفة «مالك النظام»:</span> يمنحها مالكٌ قائم وحده من شاشة التعديل.</li>
-                  <li><span className="text-foreground font-medium">إصدار رمز استعادة كلمة المرور:</span> كلمة المرور هنا تُسلَّم مباشرةً في بطاقة المشاركة بعد الحفظ؛ الرمز لاحقاً لمن نسيها.</li>
-                  <li><span className="text-foreground font-medium">إبطال الجلسات وتصفير المصادقة الثنائية:</span> بعد أول دخول للحساب.</li>
-                  <li><span className="text-foreground font-medium">تعطيل الحساب أو حذفه نهائياً:</span> يُنشأ الحساب مفعّلاً، والحذف مشروطٌ بخلوّه من أي نشاط.</li>
-                  <li><span className="text-foreground font-medium">لوحة «الأثر الفعليّ» لهذا الحساب:</span> تُقرأ من الحساب المحفوظ.</li>
+            <Card className="mt-2 max-w-xl py-2.5 gap-0">
+              <CardContent className="px-3 py-0 space-y-1 text-xs text-muted-foreground">
+                <p>يُدار من شاشة تعديل المستخدم بعد حفظ الحساب:</p>
+                <ul className="list-disc ps-4 space-y-0.5">
+                  <li><span className="text-foreground font-medium">صفة «مالك النظام»:</span> يمنحها مالك قائم من شاشة التعديل.</li>
+                  <li><span className="text-foreground font-medium">إصدار رمز استعادة كلمة المرور</span> عند نسيانها لاحقاً.</li>
+                  <li><span className="text-foreground font-medium">إبطال الجلسات وتصفير المصادقة الثنائية</span> بعد تفعيل الحساب.</li>
+                  <li><span className="text-foreground font-medium">تعطيل الحساب أو حذفه نهائياً</span> (الحذف مشروط بخلوّه من النشاط).</li>
                 </ul>
               </CardContent>
             </Card>

@@ -170,10 +170,10 @@ function currentBaghdadMonth(now = new Date()): string {
  * وتُكشف بيانات كل الفروع (ثغرة عزل أمسكتها المراجعة العدائية). مرآةٌ لحارس dashboardMetrics/branchScopedProcedure.
  */
 function scopedBranchId(
-  ctx: { user: { role: string; branchId?: number | null } },
+  ctx: { user: { role: string; isOwner?: boolean | null; branchId?: number | null } },
   inputBranchId?: number,
 ): number | undefined {
-  if (ctx.user.role === "admin") return inputBranchId;
+  if (canCrossBranches(ctx.user)) return inputBranchId;
   if (ctx.user.branchId == null) {
     throw new TRPCError({
       code: "FORBIDDEN",

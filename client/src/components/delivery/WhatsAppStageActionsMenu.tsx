@@ -5,7 +5,7 @@ import {
   Check,
   ChevronDown,
   MessageSquare,
-  Sparkles,
+  Truck,
   MapPin,
   Clock,
   AlertTriangle,
@@ -104,7 +104,7 @@ export function WhatsAppStageActionsMenu({
         id: "cust-dispatch",
         title: "مع المندوب في الطريق",
         category: "customer",
-        icon: Sparkles,
+        icon: Truck,
         buildMessage: () =>
           buildCustomerDispatchMessage({
             orderNumber: data.orderNumber || data.consignmentNumber || "",
@@ -230,7 +230,7 @@ export function WhatsAppStageActionsMenu({
         id: "cour-remittance",
         title: "تذكير بتوريد المبالغ والعهد",
         category: "courier",
-        icon: Sparkles,
+        icon: Clock,
         buildMessage: () =>
           buildCourierSettlementReminderMessage({
             courierName: data.courierName || "المندوب",

@@ -1,4 +1,3 @@
-# robots.txt for alarabiya.online (Al-Roya Al-Arabiya - Al-Maktaba Al-Arabiya)
 User-agent: *
 Allow: /
 Allow: /store
@@ -9,23 +8,7 @@ Allow: /llms.txt
 Allow: /feeds/
 Allow: /feeds/*
 Disallow: /api/
-Disallow: /pos
-Disallow: /print-pos
-Disallow: /reception
-Disallow: /inventory
-Disallow: /reports
-Disallow: /store-admin
-Disallow: /crm
-Disallow: /settings
-Disallow: /invoices
-Disallow: /closing
-Disallow: /audit
-Disallow: /users
-Disallow: /roles
-Disallow: /account
-Disallow: /my-deliveries
 
-# AI Assistants & LLM Crawlers (Google Gemini, OpenAI ChatGPT, Perplexity, Claude)
 User-agent: Google-Extended
 Allow: /
 Allow: /store

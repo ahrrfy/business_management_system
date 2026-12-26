@@ -1,8 +1,8 @@
 /**
- * CustomerSearchPicker — منتقي البحث السريع عن الزبائن للوصول المباشر للملف الشامل 360°
+ * CustomerSearchPicker — منتقي البحث السريع عن الزبائن للوصول المباشر للملف الشامل
  *
  * يوفر شريط بحث سريع يدعم الاسم المطبع عربياً، ورقم الهاتف (07xx)، وقارئ الباركود الفيزيائي،
- * ويعرض قائمة بالنتائج المطابقة مع شارات الحالة والرصيد، ويفتح درج الملف الشامل 360° بنقرة واحدة.
+ * ويعرض قائمة بالنتائج المطابقة مع شارات الحالة والرصيد، ويفتح درج الملف الشامل بنقرة واحدة.
  *
  * خاضع لحراس المستودع: صفر إيموجي (lucide-react حصراً)، توكنز دلالية، وتنسيق الأرقام عبر fmtAr.
  */
@@ -28,7 +28,7 @@ export interface CustomerSearchPickerProps {
 export function CustomerSearchPicker({
   onSelectCustomer,
   className,
-  placeholder = "ابحث عن زبون بالاسم، الهاتف (07xx)، أو امسح الباركود لفتح الملف 360°...",
+  placeholder = "ابحث عن زبون بالاسم، الهاتف (07xx)، أو امسح الباركود لفتح الملف الشامل...",
 }: CustomerSearchPickerProps) {
   const [query, setQuery] = useState("");
   const [isOpen, setIsOpen] = useState(false);
@@ -126,7 +126,7 @@ export function CustomerSearchPicker({
                     )}
                     <Badge variant="secondary" className="gap-1 text-[10px] hidden sm:inline-flex">
                       <User className="size-3" aria-hidden />
-                      <span>الملف الشامل 360°</span>
+                      <span>الملف الشامل</span>
                     </Badge>
                   </div>
                 </button>

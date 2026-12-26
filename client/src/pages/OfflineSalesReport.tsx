@@ -330,8 +330,8 @@ export default function OfflineSalesReport() {
     <>
     {recoveryPanel}
     <ReportShell
-      title="المبيعات الأوفلاين"
-      description="الفواتير الملتقطة دون اتصال وترحيلها — عين الإدارة على تجربة العمل ثنائي الاتجاه"
+      title="المبيعات دون اتصال"
+      description="الفواتير الملتقطة دون اتصال وحالة ترحيلها إلى الدفاتر والورديات."
       kpis={kpis}
       onExport={onExport}
       onPrint={onPrint}

@@ -146,8 +146,6 @@ export default function SupplierInvoiceApprovalGovernance() {
         title="اعتماد فواتير الموردين"
         description="ادارة دورة فواتير الموردين: عكس الفواتير المرحلة، وتعديل المسودات البديلة ومطابقتها الثلاثية وترحيلها او الغاؤها."
         icon={<FileWarning aria-hidden className="size-6" />}
-        backHref="/purchases"
-        backLabel="المشتريات"
         actions={
           canCrossBranches || me.data?.branchId == null ? (
             <AppSelect

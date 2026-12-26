@@ -105,7 +105,7 @@ export function TreasuryKpiCard({
 
       <div className="text-xs text-muted-foreground mb-1">{label}</div>
       <div className="flex items-baseline gap-1.5">
-        <div className="text-2xl md:text-3xl font-bold tabular-nums tracking-tight" dir="ltr">
+        <div className="text-xl xl:text-2xl font-bold tabular-nums tracking-tight" dir="ltr">
           <LiveValue value={formatted} />
         </div>
         {suffix && <div className="text-xs text-muted-foreground">{suffix}</div>}

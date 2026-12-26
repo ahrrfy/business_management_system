@@ -13,6 +13,7 @@ export interface DrawerBalanceRow {
   openShiftsCount: number;
   expectedCash: string; // openingBalance + cashIn - cashOut (مجموع الورديات المفتوحة)
   totalOpening: string;
+  blindCountProtected?: boolean;
 }
 
 export interface TreasuryBalanceRow {
@@ -40,14 +41,16 @@ export interface DashboardOutput {
   pendingIncomingTransfers: number;
   // علم بصري: هل يجب إخفاء TREASURY في الواجهة (الكاشير).
   hideTreasury: boolean;
+  blindCountProtected?: boolean;
   generatedAt: string; // ISO timestamp للـ"آخر تحديث".
 }
 
 export async function getDashboard(
   input: { branchId?: number },
-  scope: { scopedBranchId: number | null; role: string; userId: number },
+  scope: { scopedBranchId: number | null; role: string; userId: number; hideOpenShiftCash?: boolean },
 ): Promise<DashboardOutput> {
   const db = getDb();
+  const hideOpenCash = scope.hideOpenShiftCash === true;
   const base: DashboardOutput = {
     drawerBalances: [],
     treasuryBalances: [],
@@ -56,6 +59,7 @@ export async function getDashboard(
     todayExpensesTotal: "0",
     pendingIncomingTransfers: 0,
     hideTreasury: isCashier(scope.role),
+    ...(hideOpenCash ? { blindCountProtected: true } : {}),
     generatedAt: new Date().toISOString(),
   };
   if (!db) return base;
@@ -119,13 +123,24 @@ export async function getDashboard(
   );
 
   const drawerBalances: DrawerBalanceRow[] = drawerRows.map((r) => {
+    const openCount = Number(r.openShiftsCount ?? 0);
+    if (hideOpenCash) {
+      return {
+        branchId: Number(r.branchId),
+        branchName: String(r.branchName ?? ""),
+        openShiftsCount: openCount,
+        totalOpening: "0.00",
+        expectedCash: "0.00",
+        blindCountProtected: true,
+      };
+    }
     const opening = money(r.totalOpening ?? 0);
     const cIn = money(r.cashIn ?? 0);
     const cOut = money(r.cashOut ?? 0);
     return {
       branchId: Number(r.branchId),
       branchName: String(r.branchName ?? ""),
-      openShiftsCount: Number(r.openShiftsCount ?? 0),
+      openShiftsCount: openCount,
       totalOpening: toDbMoney(opening),
       expectedCash: toDbMoney(opening.plus(cIn).minus(cOut)),
     };
@@ -169,6 +184,12 @@ export async function getDashboard(
     : sql``;
   const cashierExpenseFilter = cashierOwn
     ? sql`AND (expenses.shiftId IN (SELECT s3.id FROM shifts s3 WHERE s3.userId = ${scope.userId}) OR (expenses.shiftId IS NULL AND expenses.createdBy = ${scope.userId}))`
+    : sql``;
+  const blindOpenReceiptFilter = hideOpenCash
+    ? sql`AND NOT (COALESCE(receipts.cashBucket, '') = 'DRAWER' AND EXISTS (SELECT 1 FROM shifts s_blind WHERE s_blind.id = receipts.shiftId AND s_blind.shiftStatus = 'OPEN'))`
+    : sql``;
+  const blindOpenExpenseFilter = hideOpenCash
+    ? sql`AND NOT EXISTS (SELECT 1 FROM shifts s_blind WHERE s_blind.id = expenses.shiftId AND s_blind.shiftStatus = 'OPEN')`
     : sql``;
   // العهدة الوسيطة (imprest): استبعاد إيصالات الحركة الداخلية من «مقبوضات اليوم» — CH- (تسليم/إرجاع
   // درج→خزينة)، CD- (سحب)، SF-/STF- (عهدة خزينة→درج)، CT- (تحويل بين فروع)، TF- (تمويل رأس مال)،
@@ -214,6 +235,7 @@ export async function getDashboard(
         )
         ${branchFilterRaw}
         ${cashierReceiptFilter}
+        ${blindOpenReceiptFilter}
     `),
   );
   const todayExpenses = rowsOf(
@@ -224,6 +246,7 @@ export async function getDashboard(
         AND expenseDate = CURDATE()
         ${branchFilterRaw}
         ${cashierExpenseFilter}
+        ${blindOpenExpenseFilter}
     `),
   );
 
@@ -252,6 +275,7 @@ export async function getDashboard(
         )
         ${branchFilterRaw}
         ${cashierReceiptFilter}
+        ${blindOpenReceiptFilter}
     `),
   );
 
@@ -300,6 +324,7 @@ export async function getDashboard(
     todayHrMovements,
     pendingIncomingTransfers: 0,
     hideTreasury: isCashier(scope.role),
+    ...(hideOpenCash ? { blindCountProtected: true } : {}),
     generatedAt: new Date().toISOString(),
   };
 }

@@ -9,6 +9,7 @@ import { StackedEntityCell } from "@/components/data-table/StackedEntityCell";
 import type { ColumnDef } from "@tanstack/react-table";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { FilterField } from "@/components/list";
+import { useOperationPermission } from "@/hooks/useOperationPermission";
 import { useUrlFilters } from "@/hooks/useUrlFilters";
 import { exportRows } from "@/lib/export";
 import { AR_AGING_LEGACY_BASIS, buildAgingOutput, AGING_OUTPUT_BUCKETS as BUCKETS } from "@/lib/agingOutput";
@@ -56,10 +57,11 @@ function moneyCol(id: string, header: string, get: (r: Row) => string | null, cl
 
 export default function ARAging() {
   const me = trpc.auth.me.useQuery();
-  const canCrossBranches = me.data?.role === "admin";
+  const canCrossBranches = me.data?.role === "admin" || me.data?.isOwner === true;
+  const canAutoSettleAll = useOperationPermission("customers.autoSettleAll").allowed;
   const branches = trpc.branches.list.useQuery(undefined, { enabled: canCrossBranches });
   // القائمة كاملة محمَّلة من الخادم ⇒ كل الفلاتر أدناه عميلية (بحث/شريحة/فئة/فرز/ترقيم).
-  const [f, setF, resetF] = useUrlFilters({ branch: "", q: "", bucket: "", ctype: "" });
+  const [f, setF, resetF] = useUrlFilters({ branch: "", q: "", bucket: "", ctype: "", customerId: "" });
   const aging = trpc.reports.arAging.useQuery({
     branchId: canCrossBranches && f.branch ? Number(f.branch) : undefined,
   });
@@ -79,7 +81,7 @@ export default function ARAging() {
 
   useEffect(() => {
     sel.clear();
-  }, [f.branch, f.q, f.bucket, f.ctype, sel.clear]);
+  }, [f.branch, f.q, f.bucket, f.ctype, f.customerId, sel.clear]);
   // الفرز والترقيم صارا داخل `DataTable` (نقرُ الترويسة + شريط الحالة) — بلا حالةٍ محلّية.
 
   // عقد import-integration §٦: «رصيد غير مفوتر/افتتاحي» = الرصيد الجاري − غير المدفوع،
@@ -91,13 +93,14 @@ export default function ARAging() {
   const filtered = useMemo(() => {
     const q = f.q;
     const out = (aging.data ?? []).filter((r) => {
+      if (f.customerId && String(r.customerId) !== f.customerId) return false;
       if (q && !(r.customerName.includes(q) || (r.phone ?? "").includes(q))) return false;
       if (f.bucket && !D((r as Record<MoneyKey, string | null>)[f.bucket as MoneyKey] || 0).gt(0)) return false;
       if (f.ctype && (r.customerType ?? "") !== f.ctype) return false;
       return true;
     });
     return out;
-  }, [aging.data, f.q, f.bucket, f.ctype]);
+  }, [aging.data, f.q, f.bucket, f.ctype, f.customerId]);
 
   // §٥: نجمع بدقّة Decimal (لا Number()) ⇒ لا انجراف float عبر مئات الصفوف.
   // المجاميع تتبع الصفوف المعروضة (filtered) لتتطابق البطاقات السبع مع الجدول والتصدير والطباعة.
@@ -137,7 +140,7 @@ export default function ARAging() {
     query: f.q, bucket: f.bucket, customerType: f.ctype,
   }), [filtered, branches.data, f.branch, f.q, f.bucket, f.ctype, canCrossBranches]);
 
-  const activeCount = [f.q, f.bucket, f.ctype].filter(Boolean).length;
+  const activeCount = [f.q, f.bucket, f.ctype, f.customerId].filter(Boolean).length;
 
   // الصفوف المحدَّدة فقط — للتصدير الجزئي ولنسخ ملخّص واتساب (التحديد يعبر الصفحات).
   const selectedRows = useMemo(
@@ -253,8 +256,8 @@ export default function ARAging() {
                 size="icon-sm"
                 onClick={() => setDossierCustomerId(r.customerId)}
                 className="text-primary hover:bg-primary/10 h-7 w-7 p-0"
-                title={`الملف الشامل 360° — ${r.customerName}`}
-                aria-label={`الملف الشامل 360° — ${r.customerName}`}
+                title={`الملف الشامل للزبون — ${r.customerName}`}
+                aria-label={`الملف الشامل للزبون — ${r.customerName}`}
               >
                 <UserCheck className="size-3.5" aria-hidden />
               </Button>
@@ -283,7 +286,7 @@ export default function ARAging() {
                   {
                     key: "dossier",
                     kind: "view",
-                    label: "الملف الشامل 360°",
+                    label: "الملف الشامل للزبون",
                     onSelect: () => setDossierCustomerId(r.customerId),
                     gate: { module: "crm", level: "READ" },
                   },
@@ -343,25 +346,27 @@ export default function ARAging() {
               تصدير CSV
             </Button>
             <Button variant="outline" size="sm" disabled={!filtered.length} onClick={() => printARAging({ date: fmtDate(new Date()), ...output.print })}>طباعة PDF</Button>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={autoSettleAllM.isPending}
-              onClick={async () => {
-                const ok = await confirm({
-                  title: "تسوية ومطابقة الذمم الشاملة",
-                  description: "هل أنت متأكد من تشغيل المطابقة الشاملة لكافة فواتير العملاء المسددة بنظام الأقدم فالأقدم؟ سيتم تسوية الفواتير المفتوحة تلقائياً.",
-                  confirmText: "بدء التسوية والمطابقة",
-                  variant: "warning",
-                });
-                if (ok) autoSettleAllM.mutate();
-              }}
-              title="تسوية ومطابقة شاملة لكافة فواتير العملاء المسددة"
-              className="gap-1.5"
-            >
-              <RefreshCw className={`size-3.5 ${autoSettleAllM.isPending ? "animate-spin" : ""}`} />
-              تسوية ومطابقة الذمم
-            </Button>
+            {canAutoSettleAll && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={autoSettleAllM.isPending}
+                onClick={async () => {
+                  const ok = await confirm({
+                    title: "تسوية ومطابقة الذمم الشاملة",
+                    description: "هل أنت متأكد من تشغيل المطابقة الشاملة لكافة فواتير العملاء المسددة بنظام الأقدم فالأقدم؟ سيتم تسوية الفواتير المفتوحة تلقائياً.",
+                    confirmText: "بدء التسوية والمطابقة",
+                    variant: "warning",
+                  });
+                  if (ok) autoSettleAllM.mutate();
+                }}
+                title="تسوية ومطابقة شاملة لكافة فواتير العملاء المسددة"
+                className="gap-1.5"
+              >
+                <RefreshCw className={`size-3.5 ${autoSettleAllM.isPending ? "animate-spin" : ""}`} />
+                تسوية ومطابقة الذمم
+              </Button>
+            )}
             <Link href="/customers-statement"><Button variant="outline">كشف حساب عميل</Button></Link>
           </>
         }

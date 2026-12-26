@@ -11,6 +11,7 @@ import { ScrollTableShell } from "@/components/table/ScrollTableShell";
 import { exportRows } from "@/lib/export";
 import { fmtDateTime } from "@/lib/date";
 import { fmtAr } from "@/lib/money";
+import { paymentMethodLabel } from "@/lib/paymentMethod";
 import { notify } from "@/lib/notify";
 import { printReportDoc, type ReportDocInput } from "@/lib/printing/reportDoc";
 import { trpc } from "@/lib/trpc";
@@ -132,7 +133,7 @@ export function buildCashRemediationPrintInput(
     docDate: fmtDateTime(report.generatedAt),
     headerExtra: [
       { label: "الفترة", value: `${report.filters.from} — ${report.filters.to}` },
-      { label: "الوضع", value: "DRY-RUN للقراءة فقط" },
+      { label: "الوضع", value: "محاكاة للقراءة فقط" },
     ],
     note:
       "مسودة تشخيصية غير محاسبية: لا تثبت قبضاً أو صرفاً، ولا تنشئ إيصالاً أو قيداً أو حركة درج/خزينة، ولا تصلح سند اعتماد.",
@@ -169,7 +170,7 @@ export function buildCashRemediationPrintInput(
     summary: [
       { label: "الورديات", value: String(report.summary.shiftCount) },
       { label: "بلغت السالب", value: String(report.summary.negativeShiftCount) },
-      { label: "حركات OUT", value: String(report.summary.outflowCount) },
+      { label: "حركات الصرف النقدي", value: String(report.summary.outflowCount) },
       { label: "قبل المحاكاة", value: `${fmtAr(report.summary.beforeExpectedCash)} د.ع` },
       { label: "بعد المحاكاة", value: `${fmtAr(report.summary.afterExpectedCash)} د.ع`, bold: true },
     ],
@@ -265,7 +266,7 @@ export default function CashRemediation() {
       title: "مسودة تشخيص الأرصدة السالبة — بلا ترحيل",
       meta: [
         { label: "الفترة", value: `${report.filters.from} — ${report.filters.to}` },
-        { label: "الوضع", value: "DRY_RUN_READ_ONLY" },
+        { label: "الوضع", value: "محاكاة للقراءة فقط" },
       ],
       columns: [
         { key: "shift", header: "الوردية" },
@@ -397,7 +398,7 @@ export default function CashRemediation() {
                         <tr key={row.receiptId} className="border-t align-top">
                           <td className="p-2"><div className="font-mono">#{row.receiptId}</div><div className="text-xs text-muted-foreground">{fmtDateTime(row.createdAt)}</div></td>
                           <td className="p-2"><div>{sourceLabel(row)}</div><div className="text-xs text-muted-foreground">{row.counterpartyName ?? "طرف غير موثق"} · {row.actorName ?? "فاعل غير موثق"}</div></td>
-                          <td className="p-2 font-semibold">{fmtAr(row.amount)} د.ع<div className="text-xs font-normal text-muted-foreground">{row.paymentMethod} / {row.cashBucket ?? "بلا دلو"}</div></td>
+                          <td className="p-2 font-semibold">{fmtAr(row.amount)} د.ع<div className="text-xs font-normal text-muted-foreground">{paymentMethodLabel(row.paymentMethod)} / {row.cashBucket === "DRAWER" ? "درج الكاشير" : row.cashBucket === "TREASURY" ? "خزينة الفرع" : "خارج النقد"}</div></td>
                           <td className="p-2" dir="ltr">{fmtAr(row.runningBalanceBefore)} ← <span className={row.runningBalanceAfter.startsWith("-") ? "text-destructive font-bold" : ""}>{fmtAr(row.runningBalanceAfter)}</span></td>
                           <td className="p-2"><div className="font-medium">{CLASSIFICATION_LABEL[row.suggestedClassification]}</div><div className="text-xs text-muted-foreground">الثقة: {CONFIDENCE_LABEL[row.confidence]}</div><div className="mt-1 max-w-80 text-xs">{row.rationale}</div></td>
                           <td className="p-2 text-xs">{row.evidenceMissing.length ? row.evidenceMissing.map((item) => EVIDENCE_LABEL[item]).join("، ") : "مكتملة بنيوياً"}</td>
@@ -424,7 +425,7 @@ export default function CashRemediation() {
                           </td>
                         </tr>
                       ))}
-                      {!shift.outflows.length && <tr><td colSpan={7} className="p-6 text-center text-muted-foreground">لا توجد حركات OUT في الوردية.</td></tr>}
+                      {!shift.outflows.length && <tr><td colSpan={7} className="p-6 text-center text-muted-foreground">لا توجد حركات صرف نقدي في الوردية.</td></tr>}
                     </tbody>
                   </table>
                 </ScrollTableShell>

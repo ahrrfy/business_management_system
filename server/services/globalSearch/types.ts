@@ -26,6 +26,8 @@ export type SearchResult = {
   title: string;
   subtitle: string | null;
   meta: string | null;
+  /** باركود الوحدة الفعلي المحلول خادمياً للبيع المباشر في كاشير التجزئة (null عند مطابقة SKU فقط أو البحث النصي). */
+  barcode?: string | null;
   route: string;
   /** 0 = تطابق تامّ (باركود/رقم وثيقة)، 1+ = جزئي. أصغر = أقرب للبداية. */
   rank: number;

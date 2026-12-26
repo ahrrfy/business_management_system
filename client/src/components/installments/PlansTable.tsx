@@ -71,8 +71,8 @@ export function PlansTable({
                   size="icon-sm"
                   onClick={() => onOpenDossier(p.customerId)}
                   className="text-primary hover:bg-primary/10 h-6 w-6 p-0"
-                  title={`الملف الشامل 360° — ${p.customerName}`}
-                  aria-label={`الملف الشامل 360° — ${p.customerName}`}
+                  title={`الملف الشامل — ${p.customerName}`}
+                  aria-label={`الملف الشامل — ${p.customerName}`}
                 >
                   <UserCheck className="size-3.5" aria-hidden />
                 </Button>
@@ -205,7 +205,7 @@ export function PlansTable({
                 {
                   key: "dossier",
                   kind: "view",
-                  label: "الملف الشامل 360°",
+                  label: "الملف الشامل",
                   onSelect: () => onOpenDossier(p.customerId),
                   gate: { module: "crm", level: "READ" },
                 },

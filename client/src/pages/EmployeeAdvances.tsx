@@ -680,7 +680,7 @@ export default function EmployeeAdvances() {
   ];
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-2.5">
       <PendingAdvanceRequestsQueue
         branchId={effectiveBranchId}
         isOwner={isOwner}
@@ -693,7 +693,7 @@ export default function EmployeeAdvances() {
       />
 
       <Card>
-        <CardHeader>
+        <CardHeader className="px-3.5 py-2.5">
           <ListToolbar
             title={
               <span className="flex items-center gap-2 text-base font-semibold">
@@ -847,44 +847,48 @@ export default function EmployeeAdvances() {
             </p>
           )}
           {!listQ.isLoading && (
-            <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-5">
-              {[
-                {
-                  key: "requestedUndisbursed",
-                  label: "طلبات لم تُصرف",
-                  hint: "معلّقة أو معتمدة بلا أثر مالي",
-                },
-                {
-                  key: "disbursed",
-                  label: "مصروف فعلياً",
-                  hint: "غير الملغى وغير التاريخي",
-                },
-                {
-                  key: "settled",
-                  label: "مُسوّى من المصروف",
-                  hint: "يشمل السداد الجزئي",
-                },
-                {
-                  key: "outstanding",
-                  label: "رصيد قائم",
-                  hint: "المتبقّي واجب الاستيفاء",
-                },
-                {
-                  key: "legacyReview",
-                  label: "تاريخي يحتاج مراجعة",
-                  hint: "معزول عن الأرقام المؤكدة",
-                },
-              ].map((item) => {
-                const bucket = summary[item.key as keyof EmployeeAdvanceSummary];
+            <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-xl border border-border/80 bg-muted/25 px-3 py-1.5 text-xs">
+              {(
+                [
+                  {
+                    key: "requestedUndisbursed",
+                    label: "طلبات لم تُصرف",
+                    hint: "معلّقة أو معتمدة بلا أثر مالي",
+                  },
+                  {
+                    key: "disbursed",
+                    label: "مصروف فعلياً",
+                    hint: "غير الملغى وغير التاريخي",
+                  },
+                  {
+                    key: "settled",
+                    label: "مُسوّى من المصروف",
+                    hint: "يشمل السداد الجزئي",
+                  },
+                  {
+                    key: "outstanding",
+                    label: "رصيد قائم",
+                    hint: "المتبقّي واجب الاستيفاء",
+                  },
+                  {
+                    key: "legacyReview",
+                    label: "تاريخي للمراجعة",
+                    hint: "معزول عن الأرقام المؤكدة",
+                  },
+                ] as const
+              ).map((item, idx) => {
+                const bucket = summary[item.key];
                 return (
-                  <div key={item.key} className="rounded-md border bg-muted/20 p-3">
-                    <div className="text-xs font-medium">{item.label}</div>
-                    <div className="mt-1 text-base font-bold tabular-nums" dir="ltr">
-                      {iqd(bucket.amount)} د.ع
-                    </div>
-                    <div className="mt-1 text-[11px] text-muted-foreground">
-                      عدد السجلات: {bucket.count} — {item.hint}
-                    </div>
+                  <div key={item.key} className="flex items-center gap-1.5" title={item.hint}>
+                    {idx > 0 && <span className="text-border me-1" aria-hidden>|</span>}
+                    <span className="text-muted-foreground">{item.label}:</span>
+                    <bdi dir="ltr" className="font-extrabold tabular-nums text-foreground">
+                      {iqd(bucket.amount)}
+                    </bdi>
+                    <span className="text-muted-foreground">د.ع</span>
+                    <span className="rounded bg-background/80 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-muted-foreground border border-border/60">
+                      {bucket.count}
+                    </span>
                   </div>
                 );
               })}

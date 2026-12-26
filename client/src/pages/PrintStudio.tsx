@@ -14,8 +14,11 @@ import { getSavedShippingLabelSize, saveShippingLabelSize } from "@/lib/printing
 import { buildShiftOpenHtml, buildShiftCloseHtml, buildBrowserReceiptHtml, type ShiftOpenData, type ShiftCloseData, type ReceiptBrowserData } from "@/lib/printing/printTemplates";
 import { useSearch } from "wouter";
 import { openPrintWindow } from "@/lib/printing/brand";
+import { subscribePrintDesign } from "@/lib/printing/printDesignStore";
+import { PrintCanvasEditor } from "@/components/print-studio/PrintCanvasEditor";
 
 type DocType = "online_order" | "shipping_label" | "shift_open" | "shift_close" | "pos_receipt";
+type StudioMode = "canvas" | "preview";
 
 export default function PrintStudio() {
   const searchStr = useSearch();
@@ -30,7 +33,17 @@ export default function PrintStudio() {
     }
   }, [searchStr]);
 
+  const hasDocParam = useMemo(() => {
+    try {
+      return new URLSearchParams(searchStr).has("doc");
+    } catch {
+      return false;
+    }
+  }, [searchStr]);
   const [activeDoc, setActiveDoc] = useState<DocType>(searchDoc || "shipping_label");
+  const [studioMode, setStudioMode] = useState<StudioMode>(hasDocParam ? "preview" : "canvas");
+  const [designRev, setDesignRev] = useState(0);
+  useEffect(() => subscribePrintDesign(() => setDesignRev((r) => r + 1)), []);
 
   useEffect(() => {
     if (searchDoc && searchDoc !== activeDoc) {
@@ -279,7 +292,13 @@ export default function PrintStudio() {
         }
 
         if (active) {
-          const previewHtml = html.replace(/<body\b/i, '<body data-preview-only="1"');
+          const baseTag = typeof window !== "undefined" ? `<base href="${window.location.origin}/">` : "";
+          const withBase = html.includes("<head>")
+            ? html.replace("<head>", `<head>${baseTag}`)
+            : `${baseTag}${html}`;
+          const previewHtml = withBase
+            .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
+            .replace(/<body\b/i, '<body data-preview-only="1"');
           setGeneratedHtml(previewHtml);
           setIsBuilding(false);
         }
@@ -304,6 +323,7 @@ export default function PrintStudio() {
     sampleShiftOpen,
     sampleShiftClose,
     samplePosReceipt,
+    designRev,
   ]);
 
   // دالة الطباعة التجريبية
@@ -318,51 +338,90 @@ export default function PrintStudio() {
     <div className="min-w-0 space-y-3 p-3 sm:p-4">
       <PageHeader
         title="استوديو المطبوعات والهوية البصرية"
-        description="معاينة وفحص كافة مطبوعات النظام (حرارية 80مم، بوالص شحن 80×120مم، تقارير الورديات) بدقة 100% بتصميم أحادي اللون أسود وأبيض عالي التباين، جداول كاملة الحدود، باركود وكيو آر وتفقيط مالي."
+        description="معاينة وفحص الإيصالات الحرارية وبوالص الشحن وتقارير الورديات قبل الطباعة."
         actions={
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            {/* تحكم الزوم */}
-            <div className="flex items-center border rounded-lg p-1 bg-background shadow-xs">
-              <Button
-                size="icon"
-                variant="ghost"
-                className="size-7"
-                onClick={() => setZoomLevel((z) => Math.max(z - 10, 50))}
-                title="تصغير المعاينة"
-              >
-                <ZoomOut className="size-3.5" />
-              </Button>
-              <span className="text-xs font-mono px-2 min-w-[42px] text-center font-bold">
-                {zoomLevel}%
-              </span>
-              <Button
-                size="icon"
-                variant="ghost"
-                className="size-7"
-                onClick={() => setZoomLevel((z) => Math.min(z + 10, 150))}
-                title="تكبير المعاينة"
-              >
-                <ZoomIn className="size-3.5" />
-              </Button>
-              <Button
-                size="icon"
-                variant="ghost"
-                className="size-7 text-muted-foreground"
-                onClick={() => setZoomLevel(100)}
-                title="إعادة ضبط الحجم الطبيعي 100%"
-              >
-                <RotateCcw className="size-3" />
+          studioMode === "preview" ? (
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              {/* تحكم الزوم */}
+              <div className="flex items-center border rounded-lg p-1 bg-background shadow-xs">
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  className="size-7"
+                  onClick={() => setZoomLevel((z) => Math.max(z - 10, 50))}
+                  aria-label="تصغير المعاينة"
+                  title="تصغير المعاينة"
+                >
+                  <ZoomOut className="size-3.5" />
+                </Button>
+                <span className="text-xs font-mono px-2 min-w-[42px] text-center font-bold">
+                  {zoomLevel}%
+                </span>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  className="size-7"
+                  onClick={() => setZoomLevel((z) => Math.min(z + 10, 150))}
+                  aria-label="تكبير المعاينة"
+                  title="تكبير المعاينة"
+                >
+                  <ZoomIn className="size-3.5" />
+                </Button>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  className="size-7 text-muted-foreground"
+                  onClick={() => setZoomLevel(100)}
+                  aria-label="إعادة ضبط الحجم الطبيعي 100%"
+                  title="إعادة ضبط الحجم الطبيعي 100%"
+                >
+                  <RotateCcw className="size-3" />
+                </Button>
+              </div>
+
+              <Button disabled={isBuilding || !generatedHtml} onClick={handlePrint} className="gap-2 font-bold shadow-md">
+                <Printer className="size-4" />
+                طباعة تجريبية الآن
               </Button>
             </div>
-
-            <Button disabled={isBuilding || !generatedHtml} onClick={handlePrint} className="gap-2 font-bold shadow-md">
-              <Printer className="size-4" />
-              طباعة تجريبية الآن
-            </Button>
-          </div>
+          ) : undefined
         }
       />
 
+      {/* تبديل الوضع الرئيسي: كانفاس التحرير التفاعلي مقابل معاينة السيناريوهات */}
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="inline-flex rounded-xl border border-border/80 bg-muted/60 p-1">
+          <button
+            type="button"
+            onClick={() => setStudioMode("canvas")}
+            className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3.5 text-xs font-extrabold transition ${
+              studioMode === "canvas"
+                ? "bg-card text-foreground shadow-xs"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            <Layers className="size-3.5" aria-hidden />
+            كانفاس تصميم الفواتير التفاعلي
+          </button>
+          <button
+            type="button"
+            onClick={() => setStudioMode("preview")}
+            className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3.5 text-xs font-extrabold transition ${
+              studioMode === "preview"
+                ? "bg-card text-foreground shadow-xs"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            <Eye className="size-3.5" aria-hidden />
+            معاينة المستندات والملصقات
+          </button>
+        </div>
+      </div>
+
+      {studioMode === "canvas" ? (
+        <PrintCanvasEditor />
+      ) : (
+        <>
       {/* شريط اختيار المستند المطلوب فحصه */}
       <Tabs
         value={activeDoc}
@@ -372,11 +431,11 @@ export default function PrintStudio() {
         <TabsList className="grid grid-cols-2 md:grid-cols-5 w-full h-auto p-1.5 gap-1.5 bg-muted/60">
           <TabsTrigger value="pos_receipt" className="gap-2 py-2 text-xs font-bold">
             <Receipt className="size-4" />
-            إيصال التجزئة POS
+            إيصال البيع الحراري
           </TabsTrigger>
           <TabsTrigger value="shift_close" className="gap-2 py-2 text-xs font-bold">
             <FileText className="size-4" />
-            Z-Report إغلاق الوردية
+            تقرير إغلاق الوردية
           </TabsTrigger>
           <TabsTrigger value="shift_open" className="gap-2 py-2 text-xs font-bold">
             <DollarSign className="size-4" />
@@ -412,7 +471,7 @@ export default function PrintStudio() {
               {(activeDoc === "online_order" || activeDoc === "shipping_label") && (
                 <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg border bg-muted/30">
                   <div>
-                    <div className="font-semibold text-foreground">حالة المستند (Audit)</div>
+                    <div className="font-semibold text-foreground">حالة المستند</div>
                     <div className="text-[11px] text-muted-foreground">
                       {isReprint ? "إعادة استخراج رسمية مع ختم التدقيق" : "نسخة أصلية أولى"}
                     </div>
@@ -434,7 +493,7 @@ export default function PrintStudio() {
                   <div>
                     <div className="font-semibold text-foreground">طريقة الدفع</div>
                     <div className="text-[11px] text-muted-foreground">
-                      {isPrepaid ? "مدفوع مسبقاً (إلغاء التحصيل)" : "دفع عند الاستلام (COD 50,000 د.ع)"}
+                      {isPrepaid ? "مدفوع مسبقاً (إلغاء التحصيل)" : "الدفع عند الاستلام (50,000 د.ع)"}
                     </div>
                   </div>
                   <Button
@@ -503,7 +562,7 @@ export default function PrintStudio() {
               <div className="flex items-start gap-2">
                 <div className="size-1.5 rounded-full bg-primary mt-1.5 shrink-0" />
                 <div>
-                  <strong className="text-foreground">طباعة أحادية اللون (Black & White):</strong> تباين فائق 100% بدون تدرجات رمادية أو ألوان مشوشة لضمان أقصى وضوح على الرؤوس الحرارية.
+                  <strong className="text-foreground">طباعة أحادية اللون:</strong> تباين واضح على الرؤوس الحرارية بدون تدرجات رمادية.
                 </div>
               </div>
               <div className="flex items-start gap-2">
@@ -539,17 +598,17 @@ export default function PrintStudio() {
           <div className="w-full mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground px-2">
             <span className="flex items-center gap-1.5 font-medium">
               <Eye className="size-4 text-primary" />
-              معاينة مطابقة تماماً للمخرجات الفعلية (Scale: {zoomLevel}%)
+              معاينة مطابقة للمخرجات الفعلية (التكبير: {zoomLevel}%)
             </span>
             <div className="flex items-center gap-3">
-              <Badge variant="outline" className="text-[11px] font-mono">
+              <Badge variant="outline" className="text-[11px] font-bold">
                 {activeDoc === "shipping_label"
                   ? shippingSize === "80x120"
-                    ? "80mm × 120mm Label (Portrait)"
+                    ? "ملصق شحن 80×120مم (عمودي)"
                     : shippingSize === "120x80"
-                      ? "120mm × 80mm Label (Landscape)"
-                      : "80mm × 50mm Label (Compact)"
-                  : "80mm Thermal Receipt (72mm Print Area)"}
+                      ? "ملصق شحن 120×80مم (أفقي)"
+                      : "ملصق شحن 80×50مم (مضغوط)"
+                  : "إيصال حراري 80مم (عرض طباعة 72مم)"}
               </Badge>
               {isBuilding && <span className="text-primary font-semibold">{L.refreshing}</span>}
             </div>
@@ -581,10 +640,10 @@ export default function PrintStudio() {
 
               {/* الـ iframe الذي يحوي كود HTML الحقيقي المعزول تماماً */}
               <iframe
-                title="Print Document Live Preview"
+                title="معاينة المطبوع"
                 data-preview-only="1"
                 srcDoc={generatedHtml}
-                sandbox=""
+                sandbox="allow-same-origin"
                 className="w-full border-0 block"
                 style={{
                   height:
@@ -602,6 +661,8 @@ export default function PrintStudio() {
           </div>
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 }

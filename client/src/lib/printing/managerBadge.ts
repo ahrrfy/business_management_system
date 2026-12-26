@@ -7,7 +7,7 @@
 
 import { code128Svg } from "./barcode";
 import { qrCodeSvgSync } from "./qr";
-import { CAIRO_FONT, FONT_ORIGIN, openPrintWindow, esc } from "./brand";
+import { CAIRO_FONT, FONT_ORIGIN, logoUrl, openPrintWindow, esc } from "./brand";
 
 export interface ManagerBadgeData {
   userName: string;
@@ -170,7 +170,7 @@ export function buildManagerBadgeCardHtml(data: ManagerBadgeData): string {
   </div>
   <div class="badge-card">
     <div class="card-header">
-      <div class="org-title">نظام إدارة أعمال الرؤية العربية</div>
+      <div class="org-title" style="display:flex;align-items:center;gap:5px"><img src="${esc(logoUrl())}" alt="شعار مكتبة ومطبعة العربية" style="height:18px;width:auto;object-fit:contain;display:block" /><span>مكتبة ومطبعة العربية</span></div>
       <div class="badge-tag">شارة اعتماد المدير</div>
     </div>
     <div class="card-body">
@@ -324,7 +324,8 @@ export function buildManagerBadgeThermalHtml(
     <button id="doc-btn-close" type="button" class="btn">إغلاق</button>
   </div>
   <div class="thermal-slip">
-    <div class="org-name">نظام إدارة أعمال الرؤية العربية</div>
+    <img src="${esc(logoUrl())}" alt="شعار مكتبة ومطبعة العربية" style="height:26px;width:auto;object-fit:contain;margin:0 auto 4px;display:block" />
+    <div class="org-name">مكتبة ومطبعة العربية</div>
     <div class="doc-type">شارة اعتماد المدير (POS / الاستقبال)</div>
     <div class="mgr-name">${esc(data.userName)}</div>
     <div class="mgr-role">${esc(data.userRole)}</div>

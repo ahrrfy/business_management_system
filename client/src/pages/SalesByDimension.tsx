@@ -273,7 +273,7 @@ export default function SalesByDimension() {
   return (
     <ReportShell
       title="المبيعات حسب بُعد"
-      description="أداء موظفي المبيعات أو أي محور آخر: الفواتير والخصومات والمرتجعات وصافي المبيعات والتكلفة والربح."
+      description="تحليل الفواتير والخصومات والمرتجعات وصافي المبيعات والربح حسب الموظف أو الفرع."
       note={`${reportBasis} المحصّل والمتبقي يخصان إجمالي الفاتورة.`}
       kpis={kpis}
       onExport={onExport}

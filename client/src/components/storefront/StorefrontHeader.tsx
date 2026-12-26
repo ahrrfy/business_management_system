@@ -4,10 +4,10 @@ import {
   type Panel,
   type PriceFilter,
 } from "@/components/storefront/storefrontCatalogModel";
-import { Heart, ShoppingBag, ShoppingCart } from "lucide-react";
+import { Heart, MessageCircle, ShoppingCart } from "lucide-react";
 import React from "react";
 import { Link } from "wouter";
-import { STORE_NAME } from "./storefrontCatalogModel";
+import { STORE_NAME, toIraqiWhatsAppDigits } from "./storefrontCatalogModel";
 
 interface Props {
   categoryId: number | null;
@@ -47,6 +47,7 @@ interface Props {
   setPanel: React.Dispatch<React.SetStateAction<Panel>>;
   cartCount: number;
   onSelectDeals?: () => void;
+  whatsappNumber?: string | null;
 }
 
 export function StorefrontHeader({
@@ -68,6 +69,7 @@ export function StorefrontHeader({
   setPanel,
   cartCount,
   onSelectDeals,
+  whatsappNumber,
 }: Props) {
   return (
     <header
@@ -85,9 +87,11 @@ export function StorefrontHeader({
           }}
           className="order-1 flex min-w-0 flex-1 items-center gap-2.5 text-right sm:order-none sm:flex-none"
         >
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-[#1d1d1f] text-white shadow-2xs dark:bg-white dark:text-[#1d1d1f]">
-            <ShoppingBag aria-hidden className="size-4.5" />
-          </span>
+          <img
+            src="/logo.png"
+            alt="مكتبة ومطبعة العربية"
+            className="h-8 w-auto shrink-0 object-contain"
+          />
           <span className="truncate text-[15px] font-black tracking-tight text-[#1d1d1f] dark:text-slate-100">
             {STORE_NAME}
           </span>
@@ -153,6 +157,19 @@ export function StorefrontHeader({
           {...searchScope}
         />
 
+        {whatsappNumber && (
+          <a
+            href={`https://wa.me/${toIraqiWhatsAppDigits(whatsappNumber)}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="تواصل مع مكتبة ومطبعة العربية عبر واتساب"
+            title={`تواصل عبر واتساب (${whatsappNumber})`}
+            className="order-1 sm:hidden relative flex size-10 shrink-0 touch-manipulation items-center justify-center rounded-xl border border-[#0A6B53]/25 bg-[#0A6B53]/10 text-[#0A6B53] transition active:scale-[0.95] dark:border-[#34D399]/30 dark:bg-[#118264]/20 dark:text-[#34D399]"
+          >
+            <MessageCircle aria-hidden className="size-4.5" />
+          </a>
+        )}
+
         <button
           type="button"
           onClick={() => {
@@ -173,7 +190,7 @@ export function StorefrontHeader({
             className={`size-4.5 ${showWishlist ? "fill-current" : ""}`}
           />
           {wishlistIds.size > 0 && (
-            <span className="absolute -right-1.5 -top-1.5 flex min-w-4.5 items-center justify-center rounded-full bg-[var(--store-accent)] px-1 text-[10px] font-black text-white shadow-2xs tabular-nums">
+            <span className="absolute -right-1.5 -top-1.5 flex min-w-4.5 items-center justify-center rounded-full bg-[var(--store-accent)] px-1 text-[10px] font-black text-[#1d1d1f] shadow-2xs tabular-nums">
               {wishlistIds.size}
             </span>
           )}

@@ -30,6 +30,8 @@ describe("تحقيق جنائي للمسارات وإعادات التوجيه (
     expect(appContent).toContain('to="/crm?tab=aging"');
     expect(appContent).toContain('to="/suppliers?tab=aging"');
     expect(appContent).toContain('to="/closing?tab=period"');
+    expect(appContent).toContain('<Route path="/commissions"><RedirectKeepQuery to="/hr?tab=commissions" /></Route>');
+    expect(appContent).toContain('<Route path="/employees/new"><RedirectKeepQuery to="/hr/employees/new" /></Route>');
   });
 
   describe("سلوك دمج معلمات الاستعلام في RedirectKeepQuery", () => {

@@ -208,7 +208,7 @@ export function StorefrontTrackingPanel({
             role="alert"
             className="rounded-xl bg-[var(--sem-neg-bg)] p-4 text-center text-sm font-bold text-[var(--sem-neg)] ring-1 ring-[var(--sem-neg)]/40"
           >
-            تعذر جلب الحالة الان — حاول مرة اخرى.
+            تعذّر جلب الحالة الآن — حاول مرة أخرى.
           </div>
         )}
 

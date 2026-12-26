@@ -2,7 +2,8 @@
  * StoreDashboard — لوحة المتجر (hPanel، تبويب افتراضي): نظرة موحّدة (Single Pane of Glass)
  * على حالة الطلبات + أحدث الطلبات + مؤشّرات سريعة. يغذّيها نفس نقاط storeAdmin القائمة.
  */
-import { ClipboardList, Image as ImageIcon, PackageCheck, ShoppingBag, Truck } from "lucide-react";
+import { ChevronLeft, ClipboardList, Image as ImageIcon, PackageCheck, ShoppingBag, Truck } from "lucide-react";
+import { Link } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { fmtInt } from "@/lib/money";
 import { StatCard } from "@/components/StatCard";
@@ -22,7 +23,7 @@ export default function StoreDashboard() {
 
   return (
     <div className="space-y-4">
-      <PageHeader title="لوحة المتجر" description="نظرة موحّدة على الطلبات والعروض" icon={<ShoppingBag aria-hidden className="size-5" />} />
+      <PageHeader title="لوحة المتجر" description="ملخص الطلبات وحالة التنفيذ وأحدث العمليات." icon={<ShoppingBag aria-hidden className="size-5" />} />
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-5">
         <StatCard label="إجمالي الطلبات" value={totalOrders} icon={ShoppingBag} />
@@ -39,7 +40,11 @@ export default function StoreDashboard() {
         ) : (
           <div className="divide-y divide-border">
             {recent.map((o) => (
-              <div key={o.id} className="flex items-center justify-between py-2.5 text-sm">
+              <Link
+                key={o.id}
+                href={`/store-admin?tab=orders&search=${encodeURIComponent(o.orderNumber)}`}
+                className="flex items-center justify-between gap-3 rounded-lg px-2 py-2.5 text-sm transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
                 <div className="min-w-0">
                   <span className="font-bold tracking-wider" dir="ltr">{o.orderNumber}</span>
                   <span className="mr-2 text-muted-foreground">{o.customerName ?? "—"}</span>
@@ -47,8 +52,9 @@ export default function StoreDashboard() {
                 <div className="flex items-center gap-3">
                   <span className="tabular-nums font-bold" dir="ltr">{fmtInt(o.total)} د.ع</span>
                   <OrderLifecycleStatus status={o.status} lifecycle={o.lifecycle} showLatestMovement />
+                  <ChevronLeft aria-hidden className="size-4 shrink-0 text-muted-foreground" />
                 </div>
-              </div>
+              </Link>
             ))}
           </div>
         )}

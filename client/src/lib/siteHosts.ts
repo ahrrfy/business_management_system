@@ -110,7 +110,7 @@ const isLanOrLegacyInternalHost = (hostname: string): boolean => {
   const h = hostname.trim().toLowerCase();
   if (!h) return false;
   return (
-    h === "srv1548487.hstgr.cloud" ||
+    h.endsWith(".hstgr.cloud") ||
     h.endsWith(".local") ||
     /^192\.168\.\d{1,3}\.\d{1,3}$/.test(h) ||
     /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h) ||

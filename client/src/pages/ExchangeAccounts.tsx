@@ -12,6 +12,8 @@ import { StatCard } from "@/components/StatCard";
 import { useOperationPermission } from "@/hooks/useOperationPermission";
 import { canSeeGate } from "@/lib/navVisibility";
 import { trpc } from "@/lib/trpc";
+import type { OperationPolicy } from "@shared/operationPermissions";
+import type { PermissionMap, RoleKey } from "@shared/permissions";
 import { notify } from "@/lib/notify";
 import { D, fmtAr } from "@/lib/money";
 import { BalanceTag, netExposureIqd, NetExposureTag, type ExchangeRow } from "@/components/exchange/shared";
@@ -25,14 +27,23 @@ export default function ExchangeAccounts() {
   const utils = trpc.useUtils();
   const me = trpc.auth.me.useQuery();
   const createPerm = useOperationPermission("exchange.create");
+  const effectiveRole = (me.data?.isOwner ? "admin" : me.data?.role) as RoleKey | undefined;
+  const effectiveOverride = (
+    me.data?.isOwner ? null : (me.data?.permissionsOverride ?? null)
+  ) as PermissionMap | null;
+  const effectiveOperationPolicy =
+    !me.data?.isOwner &&
+    (me.data as { operationPolicyEnabled?: boolean } | undefined)?.operationPolicyEnabled
+      ? (me.data as { resolvedOperationPolicy?: OperationPolicy } | undefined)?.resolvedOperationPolicy ?? null
+      : null;
   const canCreateExchange =
-    !!me.data &&
+    Boolean(effectiveRole) &&
     createPerm.allowed &&
     canSeeGate(
       { operations: ["exchange.create"], roles: ["manager", "accountant"], module: "treasury", level: "FULL" },
-      me.data.role,
-      (me.data.permissionsOverride ?? null) as never,
-      (me.data as { operationPolicy?: never }).operationPolicy ?? null,
+      effectiveRole,
+      effectiveOverride,
+      effectiveOperationPolicy,
     );
   const list = trpc.exchange.list.useQuery({ limit: 200, offset: 0 });
   const [editing, setEditing] = useState<ExchangeRow | null>(null);

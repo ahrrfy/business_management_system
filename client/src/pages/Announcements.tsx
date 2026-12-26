@@ -22,7 +22,7 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { trpc } from "@/lib/trpc";
-import { notify } from "@/lib/notify";
+import { errMsg, notify } from "@/lib/notify";
 import { fmtDate } from "@/lib/date";
 import { printReportDoc } from "@/lib/printing/reportDoc";
 import { playAnnouncementChime } from "@/lib/notifyBeep";
@@ -579,7 +579,7 @@ export default function Announcements() {
     <div className="space-y-2.5" dir="rtl">
       <PageHeader
         title="إدارة ونشر إعلانات الشركة"
-        description="بث التوجيهات الإدارية، إعلانات الفروع، وتتبع إقرارات وقراءات الكوادر"
+        description="نشر التعميمات الإدارية وإعلانات الفروع ومتابعة الاطلاع والإقرارات."
         breadcrumbs={[
           { label: "الرئيسية", href: "/" },
           { label: "الإعلانات والتوجيهات" },
@@ -633,77 +633,76 @@ export default function Announcements() {
         </div>
       </div>
 
-      {/* شريط البحث والتصفية */}
-      <Card>
-        <CardContent className="p-2.5">
-          <div className="flex flex-col md:flex-row items-center gap-3">
-            <UnifiedSearchInput
-              debounceMs={0}
-              placeholder="البحث في عناوين ونصوص الإعلانات…"
-              value={searchQuery}
-              onChange={setSearchQuery}
-              wrapperClassName="flex-1 w-full"
-              barcode={false}
-            />
+      {/* شريط البحث والتصفية الأفقي الرشيق */}
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border/75 bg-muted/35 px-2.5 py-1.5">
+        <UnifiedSearchInput
+          debounceMs={0}
+          placeholder="بحث في عناوين ونصوص الإعلانات…"
+          value={searchQuery}
+          onChange={setSearchQuery}
+          wrapperClassName="flex-1 min-w-[200px]"
+          className="h-8 text-xs"
+          barcode={false}
+        />
 
-            <div className="flex items-center gap-2 w-full md:w-auto">
-              <div className="w-40">
-                <AppSelect
-                  value={priorityFilter}
-                  onValueChange={setPriorityFilter}
-                  placeholder="كل الأولويات"
-                >
-                  <option value="ALL">كل الأولويات</option>
-                  <option value="CRITICAL">عاجل وطارئ</option>
-                  <option value="IMPORTANT">توجيه إداري</option>
-                  <option value="NORMAL">إعلان داخلي</option>
-                </AppSelect>
-              </div>
+        <div className="w-36">
+          <AppSelect
+            size="sm"
+            className="h-8 text-xs"
+            value={priorityFilter}
+            onValueChange={setPriorityFilter}
+            placeholder="كل الأولويات"
+          >
+            <option value="ALL">كل الأولويات</option>
+            <option value="CRITICAL">عاجل وطارئ</option>
+            <option value="IMPORTANT">توجيه إداري</option>
+            <option value="NORMAL">إعلان داخلي</option>
+          </AppSelect>
+        </div>
 
-              <div className="w-44">
-                <AppSelect
-                  value={audienceFilter}
-                  onValueChange={setAudienceFilter}
-                  placeholder="كل الجماهير"
-                >
-                  <option value="ALL_AUDIENCES">كل المستهدفين</option>
-                  <option value="ALL">كافة الفروع والموظفين</option>
-                  <option value="BRANCH">فروع محددة</option>
-                  <option value="ROLE">أدوار وظيفية</option>
-                </AppSelect>
-              </div>
+        <div className="w-40">
+          <AppSelect
+            size="sm"
+            className="h-8 text-xs"
+            value={audienceFilter}
+            onValueChange={setAudienceFilter}
+            placeholder="كل المستهدفين"
+          >
+            <option value="ALL_AUDIENCES">كل المستهدفين</option>
+            <option value="ALL">كافة الفروع والموظفين</option>
+            <option value="BRANCH">فروع محددة</option>
+            <option value="ROLE">أدوار وظيفية</option>
+          </AppSelect>
+        </div>
 
-              <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium whitespace-nowrap bg-muted/30">
-                <Switch
-                  id="includeInactiveSwitch"
-                  checked={includeInactive}
-                  onCheckedChange={setIncludeInactive}
-                />
-                <Label htmlFor="includeInactiveSwitch" className="cursor-pointer text-xs">
-                  عرض المؤرشف
-                </Label>
-              </div>
+        <div className="flex items-center gap-1.5 h-8 px-2.5 rounded-md border text-xs font-medium whitespace-nowrap bg-muted/30">
+          <Switch
+            id="includeInactiveSwitch"
+            checked={includeInactive}
+            onCheckedChange={setIncludeInactive}
+          />
+          <Label htmlFor="includeInactiveSwitch" className="cursor-pointer text-xs">
+            عرض المؤرشف
+          </Label>
+        </div>
 
-              {(searchQuery || priorityFilter !== "ALL" || audienceFilter !== "ALL_AUDIENCES") && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    setSearchQuery("");
-                    setPriorityFilter("ALL");
-                    setAudienceFilter("ALL_AUDIENCES");
-                  }}
-                  className="h-9 px-2 text-xs"
-                >
-                  <RotateCcw className="size-3.5 me-1" aria-hidden />
-                  إعادة تعيين
-                </Button>
-              )}
-            </div>
-          </div>
-        </CardContent>
-      </Card>
+        {(searchQuery || priorityFilter !== "ALL" || audienceFilter !== "ALL_AUDIENCES") && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setSearchQuery("");
+              setPriorityFilter("ALL");
+              setAudienceFilter("ALL_AUDIENCES");
+            }}
+            className="h-8 px-2 text-xs"
+          >
+            <RotateCcw className="size-3.5 me-1" aria-hidden />
+            إعادة تعيين
+          </Button>
+        )}
+      </div>
 
       {/* جدول الإعلانات */}
       <Card>
@@ -715,7 +714,7 @@ export default function Announcements() {
             loading={announcementsQuery.isLoading}
             errorState={{
               isError: announcementsQuery.isError,
-              message: announcementsQuery.error?.message,
+              message: announcementsQuery.error ? errMsg(announcementsQuery.error) : undefined,
               onRetry: () => void announcementsQuery.refetch(),
             }}
             emptyText="لا توجد إعلانات إدارية مسجلة بعد — يمكنك نشر أول إعلان عبر الزر أعلاه."
@@ -729,7 +728,7 @@ export default function Announcements() {
           <DialogHeader>
             <DialogTitle>نشر إعلان وتوجيه إداري جديد</DialogTitle>
             <DialogDescription>
-              يتم بث هذا الإعلان في شريط السبتلايت الإخباري وفي لوحة الموظفين المستهدفين فوراً.
+              يتم بث هذا الإعلان في شريط التبليغات الإدارية وفي لوحة الموظفين المستهدفين فوراً.
             </DialogDescription>
           </DialogHeader>
 
@@ -742,7 +741,7 @@ export default function Announcements() {
                 id="announcementTitle"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="مثال: تنبيه بخصوص موعد الجرد الدوري وجاهزية الفروع"
+                placeholder="مثال: تعميم مواعيد دوام مكتبة ومطبعة العربية وجاهزية الفروع"
                 required
                 dir="auto"
               />
@@ -887,7 +886,7 @@ export default function Announcements() {
           if (!open) setReadersModalId(null);
         }}
       >
-        <DialogContent className="sm:max-w-md sm:max-w-lg" dir="rtl">
+        <DialogContent className="sm:max-w-lg" dir="rtl">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Eye className="size-5 text-primary" aria-hidden />
@@ -905,7 +904,7 @@ export default function Announcements() {
               </div>
             ) : readersQuery.isError ? (
               <div className="text-center py-6 text-xs text-destructive space-y-2">
-                <div>تعذّر تحميل سجل القراء ({readersQuery.error?.message || "حدث خطأ أثناء جلب البيانات"})</div>
+                <div>تعذّر تحميل سجل القراء ({readersQuery.error ? errMsg(readersQuery.error) : "حدث خطأ أثناء جلب البيانات"})</div>
                 <Button
                   type="button"
                   variant="outline"

@@ -127,7 +127,7 @@ export default function CommissionTargets() {
     <div className="space-y-2.5">
       <PageHeader
         title="الأهداف الشهرية"
-        description="حدّد لكل موظف مبلغ المبيعات المطلوب منه هذا الشهر. تُقاس عليه مستويات الخطط التي تحتسب «حسب نسبة تحقيق الهدف» — أمّا خطط «مبلغ المبيعات» فلا تحتاج هدفاً. اترك الحقل فارغاً لإلغاء هدف الموظف."
+        description="تحديد مبيعات الهدف الشهري لكل موظف (اترك الحقل فارغاً لإلغاء الهدف)."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <MonthPicker value={period} onChange={changePeriod} ariaLabel="شهر الأهداف" />

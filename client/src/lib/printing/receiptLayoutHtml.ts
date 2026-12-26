@@ -11,8 +11,28 @@ import { formatPaymentMethodPrintHtml } from "./cardBrandLogos";
 import { buildDigitalBlocks } from "./digitalReceiptLines";
 import { wrapReceiptDoc } from "./docHtml";
 import type { ReceiptBrowserData } from "./printTemplates";
-import { receiptHeaderHtml } from "./receiptLayoutHtmlHeader";
-import { receiptFooterHtml } from "./receiptLayoutHtmlFooter";
+import {
+  receiptBarcodeHtml,
+  receiptBrandHeaderHtml,
+  receiptMetaGridHtml,
+  receiptStyleTag,
+} from "./receiptLayoutHtmlHeader";
+import {
+  receiptContactsFooterHtml,
+  receiptFooterStyleTag,
+  receiptQrBlockHtml,
+} from "./receiptLayoutHtmlFooter";
+import { getActivePrintDesign } from "./printDesignStore";
+import { renderFloatingElementsHtml } from "./floatingElementsHtml";
+import { RICH_FLOW_BLOCK_KINDS, renderRichFlowBlockHtml } from "./customPrintBlocksHtml";
+import {
+  evaluatePrintCondition,
+  resolvePrintTemplateVars,
+  sanitizeCustomPrintCss,
+  type PrintCanvasBlock,
+  type PrintDividerStyle,
+  type PrintTemplateContext,
+} from "@shared/printDesignConfig";
 import { renderReceiptPromoBoxHtml } from "./promoPrintSummary";
 
 function cleanCodArabicHtml(raw: string): string {
@@ -66,26 +86,84 @@ export function buildBrowserReceiptHtml(d: ReceiptBrowserData): string {
     /* ignore */
   }
 
+  const design = getActivePrintDesign().thermal80;
+  const is58 = design.paperWidthMm === 58;
+  const cellPad =
+    design.density === "compact"
+      ? "0.45mm 0.8mm"
+      : design.density === "relaxed"
+        ? "1.2mm 1.2mm"
+        : "0.75mm 1mm";
+  const bw = `${design.borderWidthPx ?? 1}px`;
+  const borderCss = design.borderStyle === "none" ? `${bw} solid #000` : `${bw} ${design.borderStyle} #000`;
+  const colLabels = design.tableColLabels;
+  const rawOrder = design.tableColOrder?.length
+    ? design.tableColOrder
+    : (["index", "name", "unit", "qty", "price", "total"] as const);
+  const activeCols = rawOrder.filter((k) => {
+    if (k === "barcode") return false;
+    if (k === "index") return design.showIndexCol;
+    if (k === "unit") return design.showUnitCol;
+    if (k === "price") return design.showPriceCol;
+    return true;
+  });
+  const colSpanCount = activeCols.length;
   const itemsSummaryRow =
-    d.items.length > 0
+    design.showItemsSummaryRow && d.items.length > 0
       ? `<tr style="background:#f5f5f5;">
-      <td colspan="4" style="padding:1mm 1.5mm;text-align:center;font-weight:900;font-size:10.5px;color:#000;border:1px solid #000;">
+      <td colspan="${colSpanCount}" style="padding:1mm 1.5mm;text-align:center;font-weight:900;font-size:10.5px;color:#000;border:${borderCss};">
         ${esc(printedItemSummary(d.items))}
       </td>
     </tr>`
       : "";
+  const bodyFs = is58 ? Math.max(9, design.tableBodyFontSize - 1) : design.tableBodyFontSize;
+  const headFs = is58 ? Math.max(9, design.tableHeaderFontSize - 1) : design.tableHeaderFontSize;
+  const cw = design.tableColWidths;
+  const renderThermalTh = (k: string): string => {
+    switch (k) {
+      case "index":
+        return `<th style="text-align:center;padding:${cellPad};font-weight:900;font-size:${headFs}px;border:1px solid #000;width:6mm;">${esc(colLabels.index)}</th>`;
+      case "name":
+        return `<th style="text-align:right;padding:${cellPad};font-weight:900;font-size:${headFs}px;border:1px solid #000;width:${cw.name}%;">${esc(colLabels.name)}</th>`;
+      case "unit":
+        return `<th style="text-align:center;padding:${cellPad};font-weight:900;font-size:${headFs - 0.5}px;border:1px solid #000;width:${cw.unit}%;">${esc(colLabels.unit)}</th>`;
+      case "qty":
+        return `<th style="text-align:center;padding:${cellPad};font-weight:900;font-size:${headFs}px;border:1px solid #000;width:${cw.qty}%;">${esc(colLabels.qty)}</th>`;
+      case "price":
+        return `<th style="text-align:left;padding:${cellPad};font-weight:900;font-size:${headFs}px;border:1px solid #000;width:${cw.price}%;">${esc(colLabels.price)}</th>`;
+      case "total":
+        return `<th style="text-align:left;padding:${cellPad};font-weight:900;font-size:${headFs}px;border:1px solid #000;width:${cw.total}%;">${esc(colLabels.total)}</th>`;
+      default:
+        return "";
+    }
+  };
+  const renderThermalTd = (k: string, it: ReceiptBrowserData["items"][number], idx: number): string => {
+    switch (k) {
+      case "index":
+        return `<td style="text-align:center;padding:${cellPad};font-weight:800;font-size:${bodyFs - 0.5}px;color:#000;border:${borderCss};">${idx + 1}</td>`;
+      case "name":
+        return `<td style="padding:${cellPad};font-weight:900;font-size:${bodyFs}px;color:#000;line-height:1.25;border:${borderCss};">
+        <div>${esc(it.name)}</div>
+        ${it.specText ? `<div style="font-size:9.5px;font-weight:700;color:#222;margin-top:0.5mm;white-space:pre-wrap;">${esc(it.specText)}</div>` : ""}
+      </td>`;
+      case "unit":
+        return `<td style="text-align:center;padding:${cellPad};font-weight:800;font-size:${bodyFs - 1}px;color:#000;border:${borderCss};">${esc(it.unitName || "قطعة")}</td>`;
+      case "qty":
+        return `<td style="text-align:center;padding:${cellPad};font-weight:900;font-size:${bodyFs}px;color:#000;white-space:nowrap;font-variant-numeric:tabular-nums;border:${borderCss};direction:ltr;">${fmtQty(it.quantity)}</td>`;
+      case "price":
+        return `<td style="text-align:left;padding:${cellPad};font-weight:800;font-size:${bodyFs - 0.5}px;color:#000;direction:ltr;white-space:nowrap;font-variant-numeric:tabular-nums;border:${borderCss};">${fmt(it.price)}</td>`;
+      case "total":
+        return `<td style="text-align:left;padding:${cellPad};font-weight:900;font-size:${bodyFs}px;color:#000;direction:ltr;white-space:nowrap;font-variant-numeric:tabular-nums;border:${borderCss};">${fmt(it.total)}</td>`;
+      default:
+        return "";
+    }
+  };
   const itemRows =
     d.items
       .map(
-        (it) => `
-    <tr>
-      <td style="padding:0.75mm 1mm;font-weight:900;font-size:11.5px;color:#000;line-height:1.25;border:1px solid #000;">
-        <div>${esc(it.name)}</div>
-        ${it.specText ? `<div style="font-size:9.5px;font-weight:700;color:#222;margin-top:0.5mm;white-space:pre-wrap;">${esc(it.specText)}</div>` : ""}
-      </td>
-      <td style="text-align:center;padding:0.75mm 1mm;font-weight:900;font-size:12px;color:#000;white-space:nowrap;font-variant-numeric:tabular-nums;border:1px solid #000;direction:ltr;">${fmtQty(it.quantity)}</td>
-      <td style="text-align:left;padding:0.75mm 1mm;font-weight:800;font-size:11.5px;color:#000;direction:ltr;white-space:nowrap;font-variant-numeric:tabular-nums;border:1px solid #000;">${fmt(it.price)}</td>
-      <td style="text-align:left;padding:0.75mm 1mm;font-weight:900;font-size:12px;color:#000;direction:ltr;white-space:nowrap;font-variant-numeric:tabular-nums;border:1px solid #000;">${fmt(it.total)}</td>
+        (it, idx) => `
+    <tr${design.tableZebra && idx % 2 === 1 ? ' style="background:#f5f5f5;"' : ""}>
+      ${activeCols.map((k) => renderThermalTd(k, it, idx)).join("")}
     </tr>
   `,
       )
@@ -183,7 +261,9 @@ export function buildBrowserReceiptHtml(d: ReceiptBrowserData): string {
           customerDueRow += `<tr><td colspan="2" style="border:1px solid #000;padding:1mm 1.5mm;text-align:center;font-weight:800;font-size:10px;">رصيد البضاعة آجل؛ لا يحصله المندوب</td></tr>`;
         }
 
-        const deliveryAddr = dl.address?.trim() || d.customerAddress?.trim();
+        const deliveryAddr =
+          dl.address?.trim() ||
+          (design.showCustomerAddress !== false ? d.customerAddress?.trim() : "");
         return `
     <table style="width:100%;font-size:11px;border-collapse:collapse;border:1.5px solid #000;margin:2mm 0;color:#000;break-inside:avoid;page-break-inside:avoid;">
       <thead><tr style="background:#000;color:#fff;"><th colspan="2" style="padding:1.2mm;font-weight:900;border:1px solid #000;">بيانات التوصيل</th></tr></thead>
@@ -229,15 +309,45 @@ export function buildBrowserReceiptHtml(d: ReceiptBrowserData): string {
       ? D(extra.combinedPaid ?? 0).plus(heldOrCounterFeeD)
       : null;
 
-  const body = `<div class="compact-receipt" style="width:100%;max-width:74mm;margin:0 auto;overflow-wrap:anywhere">
+  const tplCtx: PrintTemplateContext = {
+    invoiceNumber: d.receiptNumber,
+    date: d.date,
+    time: d.time,
+    customerName: d.customerName,
+    customerPhone: d.customerPhone,
+    cashierName: d.cashierName,
+    shiftId: d.shiftId,
+    total: `${fmt(extra.combinedTotal)} د.ع`,
+    itemCount: d.items.length,
+    hasDiscount: moneyInput(d.discount).gt(0),
+    hasDelivery: Boolean(d.delivery),
+    isCredit: D(extra.combinedRemaining).gt(0),
+    numericTotal: Number(D(extra.combinedTotal).toFixed(0)),
+  };
 
-  ${receiptHeaderHtml(d, barSvg)}
-  ${d.workOrderNumber ? `<div style="border:1.5px solid #000;padding:0.8mm 1.5mm;margin:1.2mm 0;text-align:center;font-size:10.5px;font-weight:900;">أمر الشغل: #${esc(d.workOrderNumber)}</div>` : ""}
+  const divCss = (st: PrintDividerStyle | undefined): string =>
+    !st || st === "none" ? "" : `${st === "double" ? "3px" : bw} ${st} #000`;
+  const fwMap = { normal: 400, medium: 600, bold: 700, extrabold: 900 } as const;
+
+  const wrapBlock = (blk: PrintCanvasBlock, inner: string): string => {
+    if (!inner.trim()) return "";
+    const pt = blk.paddingTop ?? 3;
+    const pb = blk.paddingBottom ?? 3;
+    const px = blk.paddingX ?? 0;
+    const mt = blk.marginTop ?? 0;
+    const mb = blk.marginBottom ?? 0;
+    const bt = divCss(blk.dividerTop);
+    const bb = divCss(blk.dividerBottom);
+    const extraBorder = blk.borderWidth ? `border:${blk.borderWidth}px solid #000;border-radius:${blk.borderRadius ?? 3}px;` : "";
+    const typo = `${blk.italic ? "font-style:italic;" : ""}${blk.underline ? "text-decoration:underline;" : ""}`;
+    return `<div data-print-block="${esc(blk.kind)}" style="margin-top:${mt}px;margin-bottom:${mb}px;padding:${pt}px ${px}px ${pb}px;text-align:${blk.align};${bt ? `border-top:${bt};` : ""}${bb ? `border-bottom:${bb};` : ""}${extraBorder}${typo}">${inner}</div>`;
+  };
+
+  const itemsTableHtml = `${d.workOrderNumber ? `<div style="border:1.5px solid #000;padding:0.8mm 1.5mm;margin:1.2mm 0;text-align:center;font-size:10.5px;font-weight:900;">أمر الشغل: #${esc(d.workOrderNumber)}</div>` : ""}
   ${d.copyLabel ? `<div style="border:2px solid #000;padding:1mm 1.5mm;margin:1.5mm 0;text-align:center;font-size:10.5px;font-weight:900;">${esc(d.copyLabel)}</div>` : ""}
   ${
     d.revision
-      ? `
-  <table style="width:100%;border-collapse:collapse;border:2px solid #000;margin:2mm 0;font-size:10.5px;color:#000;">
+      ? `<table style="width:100%;border-collapse:collapse;border:2px solid #000;margin:2mm 0;font-size:10.5px;color:#000;">
     <thead><tr style="background:#000;color:#fff;"><th colspan="2" style="padding:1mm;font-weight:900;">فاتورة معدلة — بديلة عن: ${esc(d.revision.originalReceiptNumber)}</th></tr></thead>
     <tbody>
       <tr><td style="width:35%;font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">طلب التعديل</td><td style="font-weight:800;border:1px solid #000;padding:1mm 1.5mm;">${esc(d.revision.revisedByName)} — ${esc(d.revision.revisedAt)}</td></tr>
@@ -246,61 +356,114 @@ export function buildBrowserReceiptHtml(d: ReceiptBrowserData): string {
   </table>`
       : ""
   }
-
-  <table style="width:100%;font-size:11px;border-collapse:collapse;color:#000;table-layout:fixed;border:1.5px solid #000;margin:2mm 0;">
-    <thead><tr style="background:#000;color:#fff;">
-      <th style="text-align:right;padding:0.75mm 1mm;font-weight:900;font-size:11.5px;border:1px solid #000;">المنتج</th>
-      <th style="text-align:center;padding:0.75mm 1mm;font-weight:900;font-size:11.5px;border:1px solid #000;width:9mm;">عدد</th>
-      <th style="text-align:left;padding:0.75mm 1mm;font-weight:900;font-size:11.5px;border:1px solid #000;width:16mm;">السعر</th>
-      <th style="text-align:left;padding:0.75mm 1mm;font-weight:900;font-size:11.5px;border:1px solid #000;width:18mm;">المبلغ</th>
+  <table style="width:100%;font-size:${bodyFs}px;border-collapse:collapse;color:#000;table-layout:fixed;border:1.5px solid #000;margin:1mm 0;">
+    <thead><tr style="background:${design.tableHeaderBg || "#000"};color:${design.tableHeaderText || "#fff"};">
+      ${activeCols.map((k) => renderThermalTh(k)).join("")}
     </tr></thead>
     <tbody>${itemRows}</tbody>
   </table>
-
   ${digitalHtml}
-  ${d.notes ? `<div style="border:1px solid #000;padding:1mm 1.5mm;margin:1.5mm 0;font-size:10px;font-weight:800;white-space:pre-wrap;">ملاحظات: ${esc(d.notes)}</div>` : ""}
+  ${d.notes ? `<div style="border:1px solid #000;padding:1mm 1.5mm;margin:1.5mm 0;font-size:10px;font-weight:800;white-space:pre-wrap;">ملاحظات: ${esc(d.notes)}</div>` : ""}`;
 
-  ${facts.dead ? `<div style="font-weight:900">الحالة: ${esc(facts.statusLabel)}</div>` : ""}
-  <!-- جدول الإجماليات والتفقيط -->
-  <table style="width:100%;font-size:11px;border-collapse:collapse;border:1.5px solid #000;margin:2mm 0;color:#000;break-inside:avoid;page-break-inside:avoid;">
+  const grandStyle =
+    design.totalsBoxStyle === "outlined"
+      ? "background:#fff;color:#000;border:2.5px double #000;font-weight:900;"
+      : design.totalsBoxStyle === "minimal"
+        ? "background:#f5f5f5;color:#000;border-top:2px solid #000;border-bottom:2px solid #000;font-weight:900;"
+        : "background:#000;color:#fff;font-weight:900;";
+  const grandFs = is58 ? Math.max(13, design.totalsGrandFontSize - 3) : design.totalsGrandFontSize;
+
+  const totalsBoxHtml = `${facts.dead ? `<div style="font-weight:900">الحالة: ${esc(facts.statusLabel)}</div>` : ""}
+  <table style="width:100%;font-size:${is58 ? 10 : 11}px;border-collapse:collapse;border:1.5px solid #000;margin:1mm 0;color:#000;break-inside:avoid;page-break-inside:avoid;">
     <tbody>
-      ${hasSubtotalModifiers ? `<tr><td style="width:55%;font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">${extra.hasExtraCharges ? "مجموع الأصناف" : "المجموع"}</td><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(d.subtotal)}</td></tr>` : ""}
-      ${moneyInput(d.discount).gt(0) ? `<tr><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">الخصم</td><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">-${fmt(d.discount)}</td></tr>` : ""}
-      ${moneyInput(d.tax).gt(0) ? `<tr><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">الضريبة</td><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(d.tax)}</td></tr>` : ""}
-      ${cashRoundingVal && !cashRoundingVal.isZero() ? `<tr><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">تقريب نقدي</td><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${cashRoundingVal.gt(0) ? "+" : ""}${fmt(d.cashRounding)}</td></tr>` : ""}
-      ${extra.hasExtraCharges && d.extraCharges ? `${d.extraCharges.lines.map((l) => `<tr><td style="font-weight:800;border:1px solid #000;padding:0.8mm 1.5mm;font-size:10.5px;">• ${esc(l.description)}</td><td style="font-weight:900;border:1px solid #000;padding:0.8mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;font-size:10.5px;">${fmt(l.amount)}</td></tr>`).join("")}<tr><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">إجمالي الأجور الإضافية</td><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(extra.extraTotal)} د.ع</td></tr>` : ""}
-      ${D(facts.returnedTotal).gt(0) ? `<tr><td style="border:1px solid #000;padding:1mm 1.5mm;">المرتجع</td><td dir="ltr" style="border:1px solid #000;padding:1mm 1.5mm;">${fmt(facts.returnedTotal)}</td></tr>` : ""}
-      ${D(extra.extraRefunded).gt(0) ? `<tr><td style="border:1px solid #000;padding:1mm 1.5mm;">مسترد الأجور</td><td dir="ltr" style="border:1px solid #000;padding:1mm 1.5mm;">${fmt(extra.extraRefunded)}</td></tr>` : ""}
-      ${revised ? `<tr><td style="border:1px solid #000;padding:1mm 1.5mm;">القيمة الحالية للفاتورة</td><td dir="ltr" style="border:1px solid #000;padding:1mm 1.5mm;">${fmt(extra.combinedCurrentTotal)}</td></tr>` : ""}
-      <tr style="background:#000;color:#fff;font-weight:900;">
-        <td style="border:1px solid #000;padding: 2.2mm 1.8mm; font-size: 14px; line-height: 1.35;">${revised ? "الإجمالي الأصلي" : "الإجمالي النهائي"}</td>
-        <td style="border:1px solid #000;padding: 2.2mm 1.8mm; font-size: 18.5px; font-weight: 900; line-height: 1.35;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;white-space:nowrap;">${fmt(extra.combinedTotal)} د.ع</td>
+      ${design.showSubtotalRow && hasSubtotalModifiers ? `<tr><td style="width:55%;font-weight:900;border:${borderCss};padding:1mm 1.5mm;">${extra.hasExtraCharges ? "مجموع الأصناف" : "المجموع"}</td><td style="font-weight:900;border:${borderCss};padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(d.subtotal)}</td></tr>` : ""}
+      ${design.showDiscountRow && moneyInput(d.discount).gt(0) ? `<tr><td style="font-weight:900;border:${borderCss};padding:1mm 1.5mm;">الخصم</td><td style="font-weight:900;border:${borderCss};padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">-${fmt(d.discount)}</td></tr>` : ""}
+      ${moneyInput(d.tax).gt(0) ? `<tr><td style="font-weight:900;border:${borderCss};padding:1mm 1.5mm;">الضريبة</td><td style="font-weight:900;border:${borderCss};padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(d.tax)}</td></tr>` : ""}
+      ${cashRoundingVal && !cashRoundingVal.isZero() ? `<tr><td style="font-weight:900;border:${borderCss};padding:1mm 1.5mm;">تقريب نقدي</td><td style="font-weight:900;border:${borderCss};padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${cashRoundingVal.gt(0) ? "+" : ""}${fmt(d.cashRounding)}</td></tr>` : ""}
+      ${extra.hasExtraCharges && d.extraCharges ? `${d.extraCharges.lines.map((l) => `<tr><td style="font-weight:800;border:${borderCss};padding:0.8mm 1.5mm;font-size:10.5px;">• ${esc(l.description)}</td><td style="font-weight:900;border:${borderCss};padding:0.8mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;font-size:10.5px;">${fmt(l.amount)}</td></tr>`).join("")}<tr><td style="font-weight:900;border:${borderCss};padding:1mm 1.5mm;">إجمالي الأجور الإضافية</td><td style="font-weight:900;border:${borderCss};padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(extra.extraTotal)} د.ع</td></tr>` : ""}
+      ${D(facts.returnedTotal).gt(0) ? `<tr><td style="border:${borderCss};padding:1mm 1.5mm;">المرتجع</td><td dir="ltr" style="border:${borderCss};padding:1mm 1.5mm;">${fmt(facts.returnedTotal)}</td></tr>` : ""}
+      ${D(extra.extraRefunded).gt(0) ? `<tr><td style="border:${borderCss};padding:1mm 1.5mm;">مسترد الأجور</td><td dir="ltr" style="border:${borderCss};padding:1mm 1.5mm;">${fmt(extra.extraRefunded)}</td></tr>` : ""}
+      ${revised ? `<tr><td style="border:${borderCss};padding:1mm 1.5mm;">القيمة الحالية للفاتورة</td><td dir="ltr" style="border:${borderCss};padding:1mm 1.5mm;">${fmt(extra.combinedCurrentTotal)}</td></tr>` : ""}
+      <tr style="${grandStyle}">
+        <td style="border:1px solid #000;padding: 2.2mm 1.8mm; font-size: ${Math.max(11, grandFs - 4)}px; line-height: 1.35;">${revised ? "الإجمالي الأصلي" : "الإجمالي النهائي"}</td>
+        <td style="border:1px solid #000;padding: 2.2mm 1.8mm; font-size: ${grandFs}px; font-weight: 900; line-height: 1.35;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;white-space:nowrap;">${fmt(extra.combinedTotal)} د.ع</td>
       </tr>
       ${
-        facts.dead || D(tafqitTarget).lte(0)
+        !design.showTafqeet || facts.dead || D(tafqitTarget).lte(0)
           ? ""
           : `<tr>
-        <td colspan="2" style="text-align:center;font-weight:900;font-size:10px;line-height:1.45;padding:1.6mm 1.2mm;border:1px solid #000;">
+        <td colspan="2" style="text-align:center;font-weight:900;font-size:10px;line-height:1.45;padding:1.4mm 1.2mm;border:${borderCss};">
           ${formatArabicMoneyWords(tafqitTarget)}
         </td>
       </tr>`
       }
-      ${effectiveCombinedMethod ? `<tr><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">طريقة الدفع</td><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">${formatPaymentMethodPrintHtml(cleanCodArabicHtml(effectiveCombinedMethod), esc, { heightPx: 14 })}</td></tr>` : ""}
-      ${!isZeroUpfrontCod && extra.combinedPaymentLegs && extra.combinedPaymentLegs.length > 1 ? extra.combinedPaymentLegs.map((leg) => `<tr><td style="font-weight:800;border:1px solid #000;padding:0.8mm 1.5mm;font-size:10.5px;">• ${formatPaymentMethodPrintHtml(`${cleanCodArabicHtml(leg.method)}${leg.reference ? ` (${leg.reference})` : ""}`, esc, { heightPx: 12 })}</td><td style="font-weight:900;border:1px solid #000;padding:0.8mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;font-size:10.5px;">${fmt(leg.amount)}</td></tr>`).join("") : ""}
-      ${extra.combinedPaid != null && (d.paid != null || extra.hasExtraCharges) ? `<tr><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">المبلغ المدفوع</td><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(extra.combinedPaid)}</td></tr>` : ""}
-      ${heldOrCounterFeeD.gt(0) ? `<tr><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">أجرة التوصيل (مدفوعة الآن للمندوب)</td><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(heldOrCounterFeeD.toFixed(2))} د.ع</td></tr>` : ""}
-      ${totalCollectedWithDeliveryD ? `<tr><td style="font-weight:900;border:1px solid #000;padding:1.1mm 1.5mm;">إجمالي المقبوض من العميل (شاملاً التوصيل)</td><td style="font-weight:900;border:1px solid #000;padding:1.1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(totalCollectedWithDeliveryD.toFixed(2))} د.ع</td></tr><tr><td colspan="2" style="font-weight:700;font-size:9.5px;color:#333;border:1px solid #000;padding:0.8mm 1.5mm;">ملاحظة: أجرة التوصيل تمرير للمندوب وليست ضمن مبيعات المكتبة</td></tr>` : ""}
-      ${d.change != null ? `<tr><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">المبلغ المتبقي (الفكة)</td><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(d.change)}</td></tr>` : ""}
-      ${moneyInput(d.heldDeposits).gt(0) ? `<tr><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">عربون محتجز</td><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(d.heldDeposits)}</td></tr>` : ""}
-      ${D(extra.combinedRemaining).gt(0) ? (isCodMode && hasActiveDelivery ? `<tr><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">متبقي الفاتورة (قبل التوصيل)</td><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(extra.combinedRemaining)} د.ع</td></tr>` : `<tr style="border:2px solid #000;"><td style="font-weight:900;border:1px solid #000;padding:1.2mm 1.5mm;">${isCodMode ? "المطلوب عند الاستلام" : "متبقٍّ (حساب آجل)"}</td><td style="font-weight:900;border:1px solid #000;padding:1.2mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(extra.combinedRemaining)} د.ع</td></tr>`) : ""}
+      ${design.showPaymentMethodRow && effectiveCombinedMethod ? `<tr><td style="font-weight:900;border:${borderCss};padding:1mm 1.5mm;">طريقة الدفع</td><td style="font-weight:900;border:${borderCss};padding:1mm 1.5mm;">${formatPaymentMethodPrintHtml(cleanCodArabicHtml(effectiveCombinedMethod), esc, { heightPx: 14 })}</td></tr>` : ""}
+      ${design.showPaymentMethodRow && !isZeroUpfrontCod && extra.combinedPaymentLegs && extra.combinedPaymentLegs.length > 1 ? extra.combinedPaymentLegs.map((leg) => `<tr><td style="font-weight:800;border:${borderCss};padding:0.8mm 1.5mm;font-size:10.5px;">• ${formatPaymentMethodPrintHtml(`${cleanCodArabicHtml(leg.method)}${leg.reference ? ` (${leg.reference})` : ""}`, esc, { heightPx: 12 })}</td><td style="font-weight:900;border:${borderCss};padding:0.8mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;font-size:10.5px;">${fmt(leg.amount)}</td></tr>`).join("") : ""}
+      ${design.showPaidRow && extra.combinedPaid != null && (d.paid != null || extra.hasExtraCharges) ? `<tr><td style="font-weight:900;border:${borderCss};padding:1mm 1.5mm;">المبلغ المدفوع</td><td style="font-weight:900;border:${borderCss};padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(extra.combinedPaid)}</td></tr>` : ""}
+      ${heldOrCounterFeeD.gt(0) ? `<tr><td style="font-weight:900;border:${borderCss};padding:1mm 1.5mm;">أجرة التوصيل (مدفوعة الآن للمندوب)</td><td style="font-weight:900;border:${borderCss};padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(heldOrCounterFeeD.toFixed(2))} د.ع</td></tr>` : ""}
+      ${totalCollectedWithDeliveryD ? `<tr><td style="font-weight:900;border:${borderCss};padding:1.1mm 1.5mm;">إجمالي المقبوض من العميل (شاملاً التوصيل)</td><td style="font-weight:900;border:${borderCss};padding:1.1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(totalCollectedWithDeliveryD.toFixed(2))} د.ع</td></tr><tr><td colspan="2" style="font-weight:700;font-size:9.5px;color:#333;border:${borderCss};padding:0.8mm 1.5mm;">ملاحظة: أجرة التوصيل تمرير للمندوب وليست ضمن مبيعات المكتبة</td></tr>` : ""}
+      ${d.change != null ? `<tr><td style="font-weight:900;border:${borderCss};padding:1mm 1.5mm;">المبلغ المتبقي (الفكة)</td><td style="font-weight:900;border:${borderCss};padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(d.change)}</td></tr>` : ""}
+      ${moneyInput(d.heldDeposits).gt(0) ? `<tr><td style="font-weight:900;border:${borderCss};padding:1mm 1.5mm;">عربون محتجز</td><td style="font-weight:900;border:${borderCss};padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(d.heldDeposits)}</td></tr>` : ""}
+      ${D(extra.combinedRemaining).gt(0) ? (isCodMode && hasActiveDelivery ? `<tr><td style="font-weight:900;border:${borderCss};padding:1mm 1.5mm;">متبقي الفاتورة (قبل التوصيل)</td><td style="font-weight:900;border:${borderCss};padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(extra.combinedRemaining)} د.ع</td></tr>` : `<tr style="border:2px solid #000;"><td style="font-weight:900;border:${borderCss};padding:1.2mm 1.5mm;">${isCodMode ? "المطلوب عند الاستلام" : "متبقٍّ (حساب آجل)"}</td><td style="font-weight:900;border:${borderCss};padding:1.2mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(extra.combinedRemaining)} د.ع</td></tr>`) : ""}
     </tbody>
   </table>
-
   ${renderReceiptPromoBoxHtml(d.promoSummary, facts.dead)}
+  ${deliveryHtml}`;
 
-  ${deliveryHtml}
+  const renderedBlocks = design.blocks
+    .filter((b) => b.visible && evaluatePrintCondition(b.condition, tplCtx))
+    .map((blk) => {
+      switch (blk.kind) {
+        case "brand_header":
+          return wrapBlock(blk, receiptBrandHeaderHtml(design, tplCtx));
+        case "doc_barcode":
+          return wrapBlock(blk, receiptBarcodeHtml(barSvg, design, d.receiptNumber));
+        case "meta_grid":
+          return wrapBlock(blk, receiptMetaGridHtml(d, design));
+        case "items_table":
+          return wrapBlock(blk, itemsTableHtml);
+        case "totals_box":
+          return wrapBlock(blk, totalsBoxHtml);
+        case "qr_verify":
+          return wrapBlock(blk, receiptQrBlockHtml(design, tplCtx));
+        case "footer_contacts":
+          return wrapBlock(blk, receiptContactsFooterHtml(d, design, tplCtx));
+        default:
+          if (RICH_FLOW_BLOCK_KINDS.has(blk.kind)) {
+            return wrapBlock(blk, renderRichFlowBlockHtml(blk, design, tplCtx, "thermal80"));
+          }
+          return "";
+      }
+    })
+    .join("");
 
-  ${receiptFooterHtml(d)}</div>`;
+  const maxWidthMm = is58 ? 52 : 74;
+  const frameStyle = design.showPageFrame ? `border:${bw} solid #000;padding:2mm;` : "";
+  const safeCustomCss = sanitizeCustomPrintCss(design.customCss);
+  const autoStatusBanner =
+    design.autoStatusWatermark
+      ? facts.dead
+        ? `<div style="border:2px double #000;padding:1mm;margin:1mm 0;text-align:center;font-size:11px;font-weight:900;letter-spacing:0.04em">*** ${esc(facts.statusLabel)} ***</div>`
+        : D(extra.combinedRemaining).gt(0) && !(isCodMode && heldOrCounterFeeD.gt(0))
+          ? `<div style="border:1.5px dashed #000;padding:0.8mm;margin:1mm 0;text-align:center;font-size:10px;font-weight:900">${isCodMode ? "الدفع عند الاستلام" : "فاتورة آجلة — يوجد متبقٍّ"}</div>`
+          : ""
+      : "";
+  const floatingHtml = renderFloatingElementsHtml(design.floatingElements, {
+    surface: "thermal80",
+    ctx: tplCtx,
+  });
+  const body = `<div class="compact-receipt" style="position:relative;width:100%;max-width:${maxWidthMm}mm;margin:0 auto;overflow-wrap:anywhere;${frameStyle}">
+  ${receiptStyleTag(design)}
+  ${receiptFooterStyleTag(design)}
+  ${safeCustomCss ? `<style>${safeCustomCss}</style>` : ""}
+  ${floatingHtml}
+  ${autoStatusBanner}
+  ${renderedBlocks}
+  </div>`;
 
-  return wrapReceiptDoc(`إيصال ${d.receiptNumber}`, body);
+  return wrapReceiptDoc(
+    `إيصال ${d.receiptNumber}`,
+    body,
+    design.paperWidthMm === 58 ? 58 : 80,
+  );
 }

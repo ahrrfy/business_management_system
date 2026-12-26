@@ -246,7 +246,7 @@ export default function ProductEdit() {
         { key: "name", header: "الاسم الكامل", map: (v) => [model.productName, v.color, v.size].filter(Boolean).join(" ") },
         { key: "color", header: "اللون", map: (v) => v.color },
         { key: "size", header: "القياس", map: (v) => v.size },
-        { key: "sku", header: "SKU", map: (v) => v.sku },
+        { key: "sku", header: "رمز الصنف", map: (v) => v.sku },
       ],
     });
   }

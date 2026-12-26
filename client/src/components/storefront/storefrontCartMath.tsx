@@ -451,10 +451,12 @@ export function resolveStorefrontProductQuantityDelta(
 export function summarizeSingleStorefrontProductCartQuantity(
   cart: ReadonlyMap<string, CartLine>,
   productId: number,
+  productUnitId?: number | null,
 ): StorefrontProductCartSummary | undefined {
   let summary: StorefrontProductCartSummary | undefined;
   cart.forEach((line, key) => {
     if (line.productId !== productId) return;
+    if (productUnitId != null && line.productUnitId !== productUnitId) return;
     if (line.isCustomizable || line.customization) return;
     if (!summary) {
       summary = {
@@ -483,8 +485,13 @@ export function applyStorefrontProductQuantityDelta(
     openProduct: (productId: number) => void;
     openCart: (productId: number) => void;
   },
+  productUnitId?: number | null,
 ): StorefrontProductQuantityDeltaAction {
-  const liveSummary = summarizeSingleStorefrontProductCartQuantity(cart, productId);
+  const liveSummary = summarizeSingleStorefrontProductCartQuantity(
+    cart,
+    productId,
+    productUnitId,
+  );
   const liveMap = liveSummary
     ? new Map<number, StorefrontProductCartSummary>([[productId, liveSummary]])
     : new Map<number, StorefrontProductCartSummary>();

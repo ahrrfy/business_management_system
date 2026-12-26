@@ -18,6 +18,29 @@ import { wrapReceiptDoc } from "../docHtml";
 import type { PromoPrintSummary } from "../promoPrintSummary";
 import { buildBrowserReceiptHtml } from "../receiptLayoutHtml";
 import type { WorkOrderReceiptData } from "../workOrderRaster";
+import { getActivePrintDesign } from "../printDesignStore";
+import { renderFloatingElementsHtml } from "../floatingElementsHtml";
+import { RICH_FLOW_BLOCK_KINDS, renderRichFlowBlockHtml } from "../customPrintBlocksHtml";
+import {
+  evaluatePrintCondition,
+  resolvePrintTemplateVars,
+  sanitizeCustomPrintCss,
+  type PrintTemplateContext,
+} from "@shared/printDesignConfig";
+
+function formatArabicReceiptDate(raw: string): string {
+  const s = raw.trim();
+  if (!s) return "";
+  if (/^\d{1,2}\/\d{1,2}\/\d{4}/.test(s) || /^\d{4}-\d{2}-\d{2}/.test(s)) return s;
+  const parsed = new Date(s);
+  if (Number.isNaN(parsed.getTime())) return s;
+  return parsed.toLocaleDateString("ar-IQ-u-nu-latn", {
+    timeZone: "Asia/Baghdad",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  });
+}
 
 export interface ReceiptBrowserData {
   invoiceId?: number;
@@ -118,12 +141,25 @@ export function printBrowserReceipt(
     : openPrintWindow(buildBrowserReceiptHtml(d), "width=380,height=700");
 }
 
-export function printBrowserWorkOrderReceipt(
-  d: WorkOrderReceiptData,
-  options?: PrintWindowOptions,
-): void {
+export function buildWorkOrderReceiptHtml(d: WorkOrderReceiptData): string {
+  const woDesign = getActivePrintDesign().workOrder80;
   const logo = logoUrl();
   const machineBarcode = docBarcode("WO", d.orderNumber);
+  const hideFin = Boolean(d.hideFinancials);
+  const woCtx: PrintTemplateContext = {
+    invoiceNumber: d.orderNumber,
+    date: d.orderDate ? formatArabicReceiptDate(d.orderDate) : "",
+    customerName: d.customerName,
+    customerPhone: d.customerPhone,
+    cashierName: d.employeeName,
+    total: hideFin ? "—" : fmtC(d.total),
+    itemCount: 1,
+    hasDiscount: false,
+    hasDelivery: Boolean(d.hasDelivery),
+    isCredit: hideFin ? false : moneyInput(d.balanceDue ?? 0).gt(0),
+    numericTotal: hideFin ? 0 : Number(moneyInput(d.total).toFixed(0)),
+    hideFinancials: hideFin,
+  };
 
   let barSvg = "";
   try {
@@ -137,8 +173,8 @@ export function printBrowserWorkOrderReceipt(
 
   const infoRows = [
     ["رقم الأمر", esc(d.orderNumber)],
-    d.orderDate ? ["تاريخ الاستلام", esc(d.orderDate)] : null,
-    d.dueDate ? ["موعد التسليم", esc(d.dueDate)] : null,
+    d.orderDate ? ["تاريخ الاستلام", esc(formatArabicReceiptDate(d.orderDate))] : null,
+    d.dueDate ? ["موعد التسليم", esc(formatArabicReceiptDate(d.dueDate))] : null,
     d.customerName ? ["العميل", esc(d.customerName)] : null,
     d.customerPhone ? ["الهاتف", esc(d.customerPhone)] : null,
     d.employeeName ? ["الموظف", esc(d.employeeName)] : null,
@@ -174,17 +210,41 @@ export function printBrowserWorkOrderReceipt(
     )
     .join("");
 
-  const body = `
+  const sigLabels = woDesign.signatureLabels.length >= 2
+    ? woDesign.signatureLabels
+    : ["توقيع المسؤول", "توقيع العميل"];
+  const richBlocksHtml = woDesign.blocks
+    .filter((b) => b.visible && RICH_FLOW_BLOCK_KINDS.has(b.kind) && evaluatePrintCondition(b.condition, woCtx))
+    .map((b) => `<div style="margin:1.5mm 0;">${renderRichFlowBlockHtml(b, woDesign, woCtx, "thermal80")}</div>`)
+    .join("");
+  const floatingHtml = renderFloatingElementsHtml(woDesign.floatingElements, {
+    surface: "thermal80",
+    ctx: woCtx,
+  });
+  const safeCustomCss = sanitizeCustomPrintCss(woDesign.customCss);
+  const frameStyle = woDesign.showPageFrame ? `border:${woDesign.borderWidthPx ?? 1}px solid #000;padding:2mm;` : "";
+  const titleText = resolvePrintTemplateVars(woDesign.primaryTitle || "مكتبة العربية", woCtx);
+  const subtitleText = resolvePrintTemplateVars(woDesign.subtitleText || CO.subtitle, woCtx);
+  const footerText = resolvePrintTemplateVars(woDesign.footerNote || CO.footer, woCtx);
+  const addressText = resolvePrintTemplateVars(
+    woDesign.customAddressText || "بغداد — العامرية / شارع العمل الشعبي",
+    woCtx,
+  );
+
+  const body = `<div style="position:relative;${frameStyle}">
   <style>
   table.receipt-grid{width:100%;border-collapse:collapse;border:1.5px solid #000;margin:3px 0;table-layout:fixed}
-  table.receipt-grid th{border:1px solid #000;font-size:11.5px;font-weight:900;padding:3px 2px;background:#000;color:#fff}
+  table.receipt-grid th{border:1px solid #000;font-size:11.5px;font-weight:900;padding:3px 2px;background:${woDesign.tableHeaderBg || "#000"};color:${woDesign.tableHeaderText || "#fff"}}
   table.receipt-grid td{padding:3px 2px;font-size:11px;font-weight:800;vertical-align:top;border:1px solid #000}
   </style>
+  ${safeCustomCss ? `<style>${safeCustomCss}</style>` : ""}
+  ${floatingHtml}
 
   <div style="text-align:center;margin-bottom:3mm;">
-    ${logo ? `<img src="${esc(logo)}" style="height:40px;margin-bottom:1.5mm;" onerror="this.style.display='none'">` : ""}
-    <div style="font-size:14px;font-weight:900;">${esc(CO.short || CO.sub)}</div>
-    <div style="font-size:11px;font-weight:800;">${esc(CO.subtitle)}</div>
+    ${woDesign.showLogo && logo ? `<img src="${esc(logo)}" style="height:${woDesign.logoSize || 40}px;width:auto;object-fit:contain;margin-bottom:1.5mm;" onerror="this.style.display='none'">` : ""}
+    <div style="font-size:${woDesign.primaryTitleSize || 17}px;font-weight:900;">${esc(titleText)}</div>
+    ${woDesign.showLegalCompany && String(CO.name || "") && String(CO.name || "") !== "مكتبة العربية" ? `<div style="font-size:10.5px;font-weight:700;">${esc(CO.name)}</div>` : ""}
+    ${subtitleText ? `<div style="font-size:10px;font-weight:700;">${esc(subtitleText)}</div>` : ""}
   </div>
 
   ${barSvg ? `<div style="text-align:center;margin:2mm 0;">${barSvg}</div>` : ""}
@@ -199,10 +259,10 @@ export function printBrowserWorkOrderReceipt(
 
   <table class="receipt-grid" style="width:100%;font-size:11px;border-collapse:collapse;color:#000;table-layout:fixed;border:1.5px solid #000;margin:2mm 0;">
     <thead>
-      <tr style="background:#000;color:#fff;">
-        <th style="text-align:right;padding:1.5mm 1mm;font-weight:900;font-size:11.5px;border:1px solid #000;width:${d.hideFinancials ? "74%" : "52%"};">الخدمة / البند</th>
-        <th style="text-align:center;padding:1.5mm 1mm;font-weight:900;font-size:11.5px;border:1px solid #000;width:${d.hideFinancials ? "26%" : "18%"};">الكمية</th>
-        ${d.hideFinancials ? "" : `<th style="text-align:left;padding:1.5mm 1mm;font-weight:900;font-size:11.5px;border:1px solid #000;width:30%;">المبلغ</th>`}
+      <tr style="background:${woDesign.tableHeaderBg || "#000"};color:${woDesign.tableHeaderText || "#fff"};">
+        <th style="text-align:right;padding:1.5mm 1mm;font-weight:900;font-size:11.5px;border:1px solid #000;width:${d.hideFinancials ? "74%" : "52%"};">${esc(woDesign.tableColLabels.name || "الخدمة / البند")}</th>
+        <th style="text-align:center;padding:1.5mm 1mm;font-weight:900;font-size:11.5px;border:1px solid #000;width:${d.hideFinancials ? "26%" : "18%"};">${esc(woDesign.tableColLabels.qty || "الكمية")}</th>
+        ${d.hideFinancials ? "" : `<th style="text-align:left;padding:1.5mm 1mm;font-weight:900;font-size:11.5px;border:1px solid #000;width:30%;">${esc(woDesign.tableColLabels.total || "المبلغ")}</th>`}
       </tr>
     </thead>
     <tbody>
@@ -254,24 +314,41 @@ export function printBrowserWorkOrderReceipt(
   </table>`}
 
   ${notesHtml}
+  ${richBlocksHtml}
 
   <div style="border-bottom:1px dashed #999;margin:2mm 0;"></div>
 
-  <div style="display:grid;grid-template-columns:1fr 1fr;gap:6mm;margin:3mm 0 2mm;">
-    <div style="text-align:center;border-top:1px solid #000;padding-top:1mm;font-size:8.5px;color:#555;">توقيع المسؤول</div>
-    <div style="text-align:center;border-top:1px solid #000;padding-top:1mm;font-size:8.5px;color:#555;">توقيع العميل</div>
+  <div style="display:grid;grid-template-columns:repeat(${Math.min(3, sigLabels.length)},1fr);gap:6mm;margin:3mm 0 2mm;">
+    ${sigLabels.map((lbl) => `<div style="text-align:center;border-top:1px solid #000;padding-top:1mm;font-size:8.5px;color:#555;">${esc(lbl)}</div>`).join("")}
   </div>
 
   <div style="border-bottom:1px dashed #999;margin:2mm 0;"></div>
-  <div style="text-align:center;font-size:10px;font-weight:700;margin:1.5mm 0;">${esc(CO.footer)}</div>
-  <table style="width:100%;font-size:9px;border-collapse:collapse;margin:1mm 0;">
-    <tbody>${contactRows}</tbody>
-  </table>
-  <div style="text-align:center;font-size:8.5px;color:#555;margin-top:1.5mm;">بغداد — العامرية / شارع العمل الشعبي</div>`;
+  <div style="text-align:center;font-size:10px;font-weight:700;margin:1.5mm 0;">${esc(footerText)}</div>
+  ${
+    woDesign.showPhones
+      ? woDesign.customPhonesText?.trim()
+        ? `<div style="text-align:center;font-size:9px;font-weight:700;margin:1mm 0;" dir="ltr">${esc(resolvePrintTemplateVars(woDesign.customPhonesText, woCtx))}</div>`
+        : `<table style="width:100%;font-size:9px;border-collapse:collapse;margin:1mm 0;"><tbody>${contactRows}</tbody></table>`
+      : ""
+  }
+  ${woDesign.showAddress ? `<div style="text-align:center;font-size:8.5px;color:#555;margin-top:1.5mm;">${esc(addressText)}</div>` : ""}
+  </div>`;
 
+  return wrapReceiptDoc(
+    `طلب خدمة ${d.orderNumber}`,
+    body,
+    woDesign.paperWidthMm === 58 ? 58 : 80,
+  );
+}
+
+export function printBrowserWorkOrderReceipt(
+  d: WorkOrderReceiptData,
+  options?: PrintWindowOptions,
+): void {
+  const html = buildWorkOrderReceiptHtml(d);
   if (options) {
-    openPrintWindow(wrapReceiptDoc(`طلب خدمة ${d.orderNumber}`, body), "width=380,height=750", options);
+    openPrintWindow(html, "width=380,height=750", options);
   } else {
-    openPrintWindow(wrapReceiptDoc(`طلب خدمة ${d.orderNumber}`, body), "width=380,height=750");
+    openPrintWindow(html, "width=380,height=750");
   }
 }

@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { CalendarClock, CheckCircle2, RefreshCw } from "lucide-react";
 import { DataTable } from "@/components/data-table/DataTable";
+import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -49,6 +50,7 @@ export function SadaqahMonthlyPoolView({
 }: SadaqahMonthlyPoolViewProps) {
   const utils = trpc.useUtils();
   const [statusFilter, setStatusFilter] = useState<string>("");
+  const [searchQuery, setSearchQuery] = useState<string>("");
 
   const monthOptions = useMemo(() => buildValidSadaqahMonths(month), [month]);
   const dueDateStr = useMemo(() => monthDisbursementDueDate(month), [month]);
@@ -238,100 +240,103 @@ export function SadaqahMonthlyPoolView({
     [approveMutation, canApproveRun, canDisburseRun, onRequestDisburse],
   );
 
+  const filteredAllocations = useMemo(() => {
+    const all = (allocationsQuery.data ?? []) as EnrichedAllocationRow[];
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return all;
+    return all.filter(
+      (row) =>
+        row.invoiceNumber.toLowerCase().includes(q) ||
+        (row.workOrderNumber ?? "").toLowerCase().includes(q) ||
+        (row.reasonSnapshot ?? "").toLowerCase().includes(q),
+    );
+  }, [allocationsQuery.data, searchQuery]);
+
   return (
-    <div className="space-y-4">
-      <Card>
-        <CardContent className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 lg:max-w-xl flex-1">
-            <AppSelect
-              value={month}
-              onValueChange={onMonthChange}
-              aria-label="شهر الاستحقاق"
-            >
-              {monthOptions.map((m) => (
-                <option key={m.value} value={m.value}>
-                  {m.label}
-                </option>
-              ))}
-            </AppSelect>
+    <div className="space-y-2.5">
+      <div className="flex flex-wrap lg:flex-nowrap items-center gap-2 rounded-xl border border-border/75 bg-muted/35 px-2.5 py-1.5">
+        <AppSelect
+          value={month}
+          onValueChange={onMonthChange}
+          aria-label="شهر الاستحقاق"
+          className="h-8 w-40 text-xs shrink-0"
+        >
+          {monthOptions.map((m) => (
+            <option key={m.value} value={m.value}>
+              {m.label}
+            </option>
+          ))}
+        </AppSelect>
 
-            <AppSelect
-              value={statusFilter}
-              onValueChange={setStatusFilter}
-              aria-label="تصفية حسب حالة الاستقطاع"
-            >
-              <option value="">كل حالات الفواتير</option>
-              {SADAQAH_ALLOCATION_STATUSES.map((st) => (
-                <option key={st} value={st}>
-                  {sadaqahAllocationStatusCompact(st)}
-                </option>
-              ))}
-            </AppSelect>
-          </div>
+        <AppSelect
+          value={statusFilter}
+          onValueChange={setStatusFilter}
+          aria-label="تصفية حسب حالة الاستقطاع"
+          className="h-8 w-44 text-xs shrink-0"
+        >
+          <option value="">كل حالات الفواتير</option>
+          {SADAQAH_ALLOCATION_STATUSES.map((st) => (
+            <option key={st} value={st}>
+              {sadaqahAllocationStatusCompact(st)}
+            </option>
+          ))}
+        </AppSelect>
 
-          <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2">
-            <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground px-2 py-1 rounded-md bg-muted/40">
-              <CalendarClock className="size-3.5 text-primary shrink-0" />
-              <span>موعد الصرف نهاية الشهر: {dueDateStr}</span>
-            </span>
+        <div className="min-w-48 flex-1">
+          <UnifiedSearchInput
+            barcode={false}
+            debounceMs={0}
+            value={searchQuery}
+            onChange={setSearchQuery}
+            placeholder="بحث برقم الفاتورة أو أمر الشغل أو التفسير..."
+            className="h-8 text-xs"
+          />
+        </div>
 
-            {(canPrepareRun ||
-              (canDisburseRun &&
-                currentRun &&
-                D(currentRun.remainingUnpaid).gt(0))) && (
-              <div className="flex flex-wrap items-center gap-2">
-                {canPrepareRun && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={prepareMutation.isPending}
-                    onClick={() => prepareMutation.mutate({ month })}
-                  >
-                    <RefreshCw className="size-3.5 me-1.5" />
-                    تحديث وتجهيز المسيّر
-                  </Button>
-                )}
-                {canDisburseRun &&
-                  currentRun &&
-                  D(currentRun.remainingUnpaid).gt(0) && (
-                    <Button
-                      size="sm"
-                      onClick={() =>
-                        onRequestDisburse({
-                          kind: "SADAQAH_RUN",
-                          month,
-                          runId: currentRun.id,
-                          suggestedAmount: currentRun.remainingUnpaid,
-                          title: `صرف مسيّر صدقة ${formatSadaqahMonthAr(month)}`,
-                        })
-                      }
-                    >
-                      صرف المتبقي ({fmtAr(currentRun.remainingUnpaid)})
-                    </Button>
-                  )}
-              </div>
-            )}
-          </div>
-        </CardContent>
-      </Card>
+        <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground px-2 py-1 rounded-md bg-background/80 border border-border/60 shrink-0">
+          <CalendarClock className="size-3 text-primary shrink-0" aria-hidden />
+          <span>استحقاق: {dueDateStr}</span>
+        </span>
 
-      <Card>
-        <CardContent className="p-4 space-y-2">
-          <h2 className="text-sm font-bold">
+        {canPrepareRun && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-8 text-xs shrink-0"
+            disabled={prepareMutation.isPending}
+            onClick={() => prepareMutation.mutate({ month })}
+          >
+            <RefreshCw className="size-3.5 me-1" aria-hidden />
+            تحديث وتجهيز المسيّر
+          </Button>
+        )}
+      </div>
+
+      <Card className="overflow-hidden py-0 gap-0">
+        <div className="flex items-center justify-between gap-2 border-b bg-muted/20 px-3 py-1.5">
+          <h2 className="text-xs font-bold">
             تفصيل فواتير {formatSadaqahMonthAr(month)} وصمام حماية الربح
           </h2>
+          <span className="text-[11px] text-muted-foreground tabular-nums">
+            {filteredAllocations.length} فاتورة
+          </span>
+        </div>
+        <CardContent className="p-0">
           <SadaqahAllocationsTable
-            rows={(allocationsQuery.data ?? []) as EnrichedAllocationRow[]}
+            rows={filteredAllocations}
             loading={allocationsQuery.isLoading}
-            externalFiltersActive={Boolean(statusFilter)}
+            externalFiltersActive={Boolean(statusFilter || searchQuery.trim())}
           />
         </CardContent>
       </Card>
 
-      <Card>
-        <CardContent className="p-4 space-y-2">
-          <h2 className="text-sm font-bold">سجل المسيّرات الشهرية المعتمدة</h2>
+      <Card className="overflow-hidden py-0 gap-0">
+        <div className="flex items-center justify-between gap-2 border-b bg-muted/20 px-3 py-1.5">
+          <h2 className="text-xs font-bold">سجل المسيّرات الشهرية المعتمدة</h2>
+        </div>
+        <CardContent className="p-0">
           <DataTable
+            embedded
             columns={runColumns}
             data={runsQuery.data ?? []}
             loading={runsQuery.isLoading}

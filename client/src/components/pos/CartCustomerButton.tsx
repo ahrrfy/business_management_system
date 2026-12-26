@@ -2,7 +2,7 @@ import { useState } from "react";
 import { CustomerSelectionDialog } from "./CustomerSelectionDialog";
 import { CustomerDossierDrawer } from "@/components/crm/CustomerDossierDrawer";
 import type { RouterOutputs } from "@/lib/trpc";
-import { User, ChevronDown, Truck, Phone, Sparkles } from "lucide-react";
+import { User, ChevronDown, Truck, Phone } from "lucide-react";
 import { priceTierLabel } from "@/lib/labels";
 import { type Tier, type PosColors as C } from "./posShared";
 
@@ -166,7 +166,7 @@ export function CartCustomerButton({
             <button
               type="button"
               onClick={() => setShowDossier(true)}
-              title="الملف الشامل للزبون 360°"
+              title="ملف الزبون"
               style={{
                 height: 34,
                 padding: "0 8px",
@@ -183,8 +183,8 @@ export function CartCustomerButton({
                 whiteSpace: "nowrap",
               }}
             >
-              <Sparkles size={13} aria-hidden />
-              <span>360°</span>
+              <User size={13} aria-hidden />
+              <span>ملف الزبون</span>
             </button>
           )}
 

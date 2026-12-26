@@ -1,7 +1,10 @@
 import { BannerCarousel } from "@/components/store-admin/BannerCarousel";
 import { useOptionalStorefrontConsent } from "@/components/storefront/ConsentChoice";
 import { StorefrontCategories } from "@/components/storefront/StorefrontCategories";
-import { type BannerItem } from "@/components/storefront/StorefrontInlineStrip";
+import {
+  StorefrontFallbackBanner,
+  type BannerItem,
+} from "@/components/storefront/StorefrontInlineStrip";
 import { type StorefrontProductForCartAction } from "@/components/storefront/StorefrontRecommendations";
 import { StorefrontSearchAlternatives } from "@/components/storefront/StorefrontSearch";
 import {
@@ -16,6 +19,7 @@ import {
   type ShareFeedbackTone,
   STOREFRONT_SOURCE_LABELS,
   type StorefrontSource,
+  polishStorefrontArabicCopy,
   storefrontCategoryCount,
 } from "@/components/storefront/storefrontCatalogModel";
 import { type RouterOutputs, trpc } from "@/lib/trpc";
@@ -94,11 +98,12 @@ export interface StorefrontCatalogSurfaceProps {
   addCatalogProduct: (
     p: StorefrontProductForCartAction,
     event: React.MouseEvent<HTMLButtonElement>,
+    selectedProductUnitId?: number | null,
   ) => boolean;
   toggleWishlist: (productId: number, target?: string) => void;
   shareProduct: (productId: number, productName: string) => void;
-  getProductCartQty: (id: number) => number;
-  handleProductQuantityDelta: (id: number, delta: number) => void;
+  getProductCartQty: (id: number, productUnitId?: number | null) => number;
+  handleProductQuantityDelta: (id: number, delta: number, productUnitId?: number | null) => void;
   feedStrips: BannerItem[];
   inlineBanners: BannerItem[];
   catalogLoadMoreRef: React.RefObject<HTMLDivElement | null>;
@@ -176,10 +181,22 @@ export function StorefrontCatalogSurface({
     );
   }, [categoryId, inlineBanners, search, showWishlist, topBanners]);
 
-  const visibleHeroBanners =
-    !search && categoryId == null && !showWishlist
-      ? topBanners
-      : contextualCategoryBanners;
+  const visibleHeroBanners = React.useMemo(() => {
+    const raw =
+      !search && categoryId == null && !showWishlist
+        ? topBanners
+        : contextualCategoryBanners;
+    return raw.map((b) => ({
+      ...b,
+      title: polishStorefrontArabicCopy(b.title),
+      subtitle: b.subtitle ? polishStorefrontArabicCopy(b.subtitle) : b.subtitle,
+      ctaLabel: b.ctaLabel ? polishStorefrontArabicCopy(b.ctaLabel) : b.ctaLabel,
+    }));
+  }, [categoryId, contextualCategoryBanners, search, showWishlist, topBanners]);
+
+  const heroUsesTextFallbackOnly =
+    visibleHeroBanners.length > 0 &&
+    visibleHeroBanners.every((b) => !b.imageUrl);
 
   const isSearching = Boolean(search.trim());
   const closestFallbackQ = trpc.storefront.catalog.useQuery(
@@ -214,14 +231,14 @@ export function StorefrontCatalogSurface({
     <main
       id="store-main"
       tabIndex={-1}
-      className="mx-auto w-full max-w-[1360px] overflow-x-clip px-2.5 py-3 pb-24 outline-none sm:px-4 sm:py-4 lg:px-6"
+      className="mx-auto w-full max-w-[1360px] overflow-x-clip px-2.5 py-3 pb-8 outline-none sm:px-4 sm:py-4 lg:px-6"
     >
-      <h1 className="sr-only">مكتبة العربية للتسوق والتوصيل في العراق</h1>
+      <h1 className="sr-only">مكتبة ومطبعة العربية للتسوق والتوصيل في العراق</h1>
 
       {announcement && (
-        <div className="mb-3.5 flex items-center gap-2 rounded-xl border border-slate-200/90 bg-white px-3.5 py-2.5 text-xs font-bold text-slate-800 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100">
+        <div className="mb-3.5 flex items-center gap-2 rounded-xl border border-[#0A6B53]/20 bg-white px-3.5 py-2.5 text-xs font-bold text-slate-800 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100">
           <BadgePercent aria-hidden className="size-4 shrink-0 text-[var(--store-brand)]" />
-          <span>{announcement}</span>
+          <span>{polishStorefrontArabicCopy(announcement)}</span>
         </div>
       )}
 
@@ -242,9 +259,9 @@ export function StorefrontCatalogSurface({
           <span className="flex items-center gap-2">
             <AlertTriangle aria-hidden className="size-4 shrink-0" />
             <span>
-              تعذر تحميل {supportingFailures.map((s) => STOREFRONT_SOURCE_LABELS[s]).join("، ")}
+              تعذّر تحميل {supportingFailures.map((s) => STOREFRONT_SOURCE_LABELS[s]).join("، ")}
               {supportingFailures.includes("settings")
-                ? " — يتوقف إتمام الطلب مؤقتا حتى استعادة إعدادات المتجر."
+                ? " — يتوقف إتمام الطلب مؤقتاً حتى استعادة إعدادات المتجر."
                 : " — يمكنك متابعة التصفح أو إعادة المحاولة."}
             </span>
           </span>
@@ -262,22 +279,31 @@ export function StorefrontCatalogSurface({
 
       {settingsQ.isSuccess && !storeOpen && (
         <div className="mb-3.5 rounded-xl border border-[var(--sem-neg)]/30 bg-[var(--sem-neg-bg)] px-4 py-2.5 text-center text-xs font-bold text-[var(--sem-neg)]">
-          المتجر مغلق مؤقتا — يمكنك تصفح المنتجات والعودة لاحقا لإتمام الطلب.
+          المتجر مغلق مؤقتاً — يمكنك تصفح المنتجات والعودة لاحقاً لإتمام الطلب.
         </div>
       )}
 
       {!isSearching && visibleHeroBanners.length > 0 && (
         <div className="mb-3.5 w-full min-w-0 sm:mb-4">
-          <BannerCarousel
-            banners={visibleHeroBanners}
-            slot={
-              categoryId != null
-                ? visibleHeroBanners[0]?.placement === "INLINE"
-                  ? "INLINE"
-                  : "HERO"
-                : topBannerSlot
-            }
-          />
+          {heroUsesTextFallbackOnly ? (
+            <div className="min-h-[132px] overflow-hidden rounded-2xl border border-[#0A6B53]/20 shadow-sm sm:min-h-[168px]">
+              <StorefrontFallbackBanner
+                banner={visibleHeroBanners[0]!}
+                slot="HERO"
+              />
+            </div>
+          ) : (
+            <BannerCarousel
+              banners={visibleHeroBanners}
+              slot={
+                categoryId != null
+                  ? visibleHeroBanners[0]?.placement === "INLINE"
+                    ? "INLINE"
+                    : "HERO"
+                  : topBannerSlot
+              }
+            />
+          )}
         </div>
       )}
 
@@ -335,7 +361,7 @@ export function StorefrontCatalogSurface({
               aria-hidden
               className="size-7 animate-spin text-[var(--store-brand)]"
             />
-            <p className="mt-2.5 text-xs font-bold">جار تحميل المنتجات...</p>
+            <p className="mt-2.5 text-xs font-bold">جارٍ تحميل المنتجات...</p>
           </div>
         ) : catalogInitialError ? (
           <div
@@ -361,7 +387,7 @@ export function StorefrontCatalogSurface({
                 aria-hidden
                 className="size-6 animate-spin text-[var(--store-brand)]"
               />
-              <p className="mt-2.5 text-xs font-bold">جار البحث...</p>
+              <p className="mt-2.5 text-xs font-bold">جارٍ البحث...</p>
             </div>
           ) : isSearching && closestItems.length > 0 ? (
             <div className="space-y-3.5">

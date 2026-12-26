@@ -22,6 +22,13 @@ import * as maint from "../services/maintenanceService";
 import { getTaxSettings, updateTaxSettings } from "../services/taxSettingsService";
 import { getOpeningMode, getOpeningProgress, updateOpeningMode } from "../services/openingModeService";
 import { getCompanyProfile, updateCompanyProfile } from "../services/companyProfileService";
+import {
+  getPrintDesignConfig,
+  getPrintDesignHistory,
+  printDesignConfigZod,
+  rollbackPrintDesignConfig,
+  savePrintDesignConfig,
+} from "../services/printDesignService";
 import { ownerProductionRestoreAvailable, startOwnerProductionRestore } from "../services/ownerRestoreService";
 import { ownerRestoreConfirmation, ownerRestoreName } from "../../shared/ownerRestore";
 
@@ -98,12 +105,12 @@ export const systemRouter = router({
       counts = { branches: b[0].n, users: u[0].n, products: p[0].n, customers: c[0].n, invoices: i[0].n };
     }
     const target = getConfiguredTarget();
-    const [dbName, dbHostVal] = await Promise.all([maint.currentDbName(), maint.currentDbHost()]);
+    const dbName = await maint.currentDbName();
     const onlineMaintenanceBlockReason = maint.getOnlineMaintenanceBlockReason();
     return {
-      db: { name: dbName, host: dbHostVal },
+      db: { name: dbName, connected: db != null },
       counts,
-      backups: { ...(await maint.backupsStats()), dir: process.env.BACKUP_DIR ?? "backups" },
+      backups: await maint.backupsStats(),
       printer: { enabled: target != null, description: describeTarget(target) },
       // Kept for older settings clients. The application does not observe the scheduler.
       schedule: {
@@ -118,7 +125,6 @@ export const systemRouter = router({
 
   /** قائمة آخر النسخ الاحتياطية المحلّية (للمدير). */
   listBackups: adminProcedure.query(async ({ ctx }) => ({
-    dir: process.env.BACKUP_DIR ?? "backups",
     ...(await maint.backupReadiness()),
     ownerProductionRestoreAvailable: ctx.user.isOwner === true && await ownerProductionRestoreAvailable(),
   })),
@@ -344,6 +350,56 @@ export const systemRouter = router({
         newValue: profile,
       });
       return { ok: true as const, profile };
+    }),
+
+  /** تصميم الفواتير والمطبوعات المعتمد من كانفاس استوديو الطباعة (قراءة لجميع المصادقين للطباعة الحية). */
+  getPrintDesign: companyProfileReadProcedure.query(() => getPrintDesignConfig()),
+
+  /** سجل آخر 10 إصدارات محفوظة لتصميم الفواتير للاستعادة السريعة (إداري محمي). */
+  getPrintDesignHistory: settingsAdminProcedure.query(() => getPrintDesignHistory()),
+
+  /** حفظ وتعميم تصميم الفواتير الحي من الكانفاس (admin / settings مع سجل تدقيق). */
+  updatePrintDesign: settingsAdminProcedure
+    .input(printDesignConfigZod)
+    .mutation(async ({ ctx, input }) => {
+      const before = getPrintDesignConfig();
+      const actor = ctx.user?.name || "مدير النظام";
+      const config = savePrintDesignConfig(input, actor);
+      await logAudit(ctx, {
+        action: "system.printDesign.update",
+        entityType: "system",
+        entityId: null,
+        oldValue: before,
+        newValue: config,
+      });
+      return { ok: true as const, config, history: getPrintDesignHistory() };
+    }),
+
+  /** استعادة إصدار سابق معتمد من تصميم الفواتير (استرجاع بضغطة واحدة). */
+  restorePrintDesign: settingsAdminProcedure
+    .input(z.object({ version: z.number().int().min(1) }))
+    .mutation(async ({ ctx, input }) => {
+      const before = getPrintDesignConfig();
+      const actor = ctx.user?.name || "مدير النظام";
+      const restored = rollbackPrintDesignConfig(input.version, actor);
+      if (!restored) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: appErrorMessage({
+            what: "تعذّرت استعادة إصدار تصميم الفواتير",
+            why: `الإصدار رقم v${input.version} غير موجود في سجل النسخ المعتمدة`,
+            doThis: "حدّث قائمة سجل الإصدارات واختر إصداراً متاحاً للاستعادة",
+          }),
+        });
+      }
+      await logAudit(ctx, {
+        action: "system.printDesign.rollback",
+        entityType: "system",
+        entityId: null,
+        oldValue: before,
+        newValue: restored,
+      });
+      return { ok: true as const, config: restored, history: getPrintDesignHistory() };
     }),
   startRestoreDrill: ownerProcedure
     .input(z.object({ name: z.string().max(180) }))

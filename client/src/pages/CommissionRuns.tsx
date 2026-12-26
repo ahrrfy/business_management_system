@@ -13,7 +13,6 @@ import { PageHeader } from "@/components/PageHeader";
 import { ErrorState } from "@/components/PageState";
 import { DataTable } from "@/components/data-table/DataTable";
 import type { ColumnDef } from "@tanstack/react-table";
-import { CommissionGuide } from "@/components/commissions/CommissionGuide";
 import { CommissionDisburseDialog } from "@/components/commissions/CommissionDisburseDialog";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -400,7 +399,7 @@ export default function CommissionRuns() {
       id: "actions",
       header: "إجراء",
       enableSorting: false,
-      meta: { kind: "actions" },
+      meta: { kind: "actions", stickyActions: false },
       cell: ({ row }) => (
         <span className="whitespace-nowrap">
           <button onClick={() => printStatement(row.original)} className="text-xs text-primary font-medium hover:underline inline-flex items-center gap-1">
@@ -418,32 +417,32 @@ export default function CommissionRuns() {
     <div className="space-y-2.5">
       <PageHeader
         title="احتساب العمولات الشهري"
-        description="في نهاية كل شهر يجمع النظام مبيعات كل بائع من الفواتير، يطرح مرتجعاته، ثم يطبّق خطته ويخرج عمولته. يبدأ الكشف «مسوّدة» قابلة للتعديل، ويعتمده شخص غير الذي احتسبه، ثم يُصرَف بنداً في مسيّر رواتب الشهر نفسه."
+        description="احتساب صافي مبيعات الشهر وتطبيق خطط العمولة تمهيداً لاعتمادها وصرفها في مسيّر الرواتب."
         actions={
           <div className="flex items-center gap-2 flex-wrap">
-            <AppSelect
-              className="h-9"
-              value={effectiveId != null ? String(effectiveId) : ""}
-              onValueChange={(next) => setSelectedId(next ? Number(next) : null)}
-              aria-label="كشف الشهر"
-            >
-              {runs.length === 0 && <option value="">لا كشوف بعد</option>}
-              {runs.map((r) => (
-                <option key={r.id} value={String(r.id)}>
-                  عمولات {r.period} — {STATUS_LABEL[r.status]}
-                </option>
-              ))}
-            </AppSelect>
+            <div className="w-60 shrink-0">
+              <AppSelect
+                className="h-8.5"
+                value={effectiveId != null ? String(effectiveId) : ""}
+                onValueChange={(next) => setSelectedId(next ? Number(next) : null)}
+                aria-label="كشف الشهر"
+              >
+                {runs.length === 0 && <option value="">لا كشوف بعد</option>}
+                {runs.map((r) => (
+                  <option key={r.id} value={String(r.id)}>
+                    عمولات {r.period} — {STATUS_LABEL[r.status]}
+                  </option>
+                ))}
+              </AppSelect>
+            </div>
             {canCompute && (
-              <Button onClick={() => setComputeOpen(true)} disabled={busy}>
+              <Button size="sm" onClick={() => setComputeOpen(true)} disabled={busy}>
                 <Calculator className="size-4" /> احتساب شهر
               </Button>
             )}
           </div>
         }
       />
-
-      <CommissionGuide />
 
       {canApproveCompany && (
         <CommissionApprovalQueue
@@ -696,6 +695,9 @@ function CommissionApprovalQueue({ userId, isOwner, onChanged }: { userId: numbe
     onError: (e) => notify.err(e),
   });
   const rows = pending.data ?? [];
+  if (!pending.isLoading && !pending.isError && rows.length === 0) {
+    return null;
+  }
   return (
     <Card>
       <CardHeader className="pb-3">

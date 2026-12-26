@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
-import { CheckCircle2, Sparkles, XCircle } from "lucide-react";
+import { CheckCircle2, FileText, XCircle } from "lucide-react";
+import { Link } from "wouter";
 import { DataTable } from "@/components/data-table/DataTable";
 import { PageHeader } from "@/components/PageHeader";
 import { Badge } from "@/components/ui/badge";
@@ -44,10 +45,9 @@ const dateFmt = new Intl.DateTimeFormat("ar-IQ-u-nu-latn", {
   timeStyle: "short",
 });
 
-function truncate(value: string | null | undefined, max = 90): string {
-  if (!value) return "—";
-  const trimmed = value.trim();
-  return trimmed.length > max ? `${trimmed.slice(0, max)}…` : trimmed;
+function fieldText(value: string | null | undefined): string {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : "—";
 }
 
 export default function ProductContentDrafts() {
@@ -133,12 +133,12 @@ export default function ProductContentDrafts() {
         accessorKey: "productName",
         cell: ({ row }) => (
           <div className="flex flex-col gap-0.5">
-            <a
+            <Link
               href={`/products/${row.original.productId}/edit`}
-              className="font-medium hover:underline"
+              className="font-medium text-primary hover:underline"
             >
               {row.original.productName}
-            </a>
+            </Link>
             <span className="text-[10px] text-muted-foreground">
               #{row.original.productId}
             </span>
@@ -146,22 +146,59 @@ export default function ProductContentDrafts() {
         ),
       },
       {
-        id: "seoTitle",
-        header: "العنوان المقترح",
-        accessorFn: (r) => r.content?.seoTitle ?? "",
-        cell: ({ row }) => (
-          <div className="text-sm">{truncate(row.original.content?.seoTitle, 60)}</div>
-        ),
-      },
-      {
-        id: "description",
-        header: "الوصف",
-        accessorFn: (r) => r.content?.description ?? "",
-        cell: ({ row }) => (
-          <div className="text-xs text-muted-foreground">
-            {truncate(row.original.content?.description, 120)}
-          </div>
-        ),
+        id: "contentFields",
+        header: "حقول المسودة الأربعة (كاملة قبل الاعتماد)",
+        accessorFn: (r) =>
+          [
+            r.content?.seoTitle,
+            r.content?.posLabel,
+            r.content?.description,
+            r.content?.marketingCopy,
+          ]
+            .filter(Boolean)
+            .join(" "),
+        meta: { width: "wide", wrap: true },
+        cell: ({ row }) => {
+          const c = row.original.content;
+          return (
+            <div className="grid gap-1.5 py-1 text-xs">
+              <div className="grid gap-1 sm:grid-cols-2">
+                <div className="rounded-md border border-border/60 bg-muted/20 px-2 py-1">
+                  <span className="block text-[10px] font-semibold text-muted-foreground">
+                    عنوان المتجر (SEO)
+                  </span>
+                  <span className="whitespace-pre-wrap break-words text-foreground font-medium">
+                    {fieldText(c?.seoTitle)}
+                  </span>
+                </div>
+                <div className="rounded-md border border-border/60 bg-muted/20 px-2 py-1">
+                  <span className="block text-[10px] font-semibold text-muted-foreground">
+                    تسمية الكاشير المختصرة
+                  </span>
+                  <span className="whitespace-pre-wrap break-words text-foreground font-medium">
+                    {fieldText(c?.posLabel)}
+                  </span>
+                </div>
+              </div>
+              <div className="rounded-md border border-border/60 bg-muted/20 px-2 py-1">
+                <span className="block text-[10px] font-semibold text-muted-foreground">
+                  الوصف الكامل
+                </span>
+                <p className="whitespace-pre-wrap break-words leading-relaxed text-foreground">
+                  {fieldText(c?.description)}
+                </p>
+              </div>
+              <div className="rounded-md border border-border/60 bg-muted/20 px-2 py-1">
+                <span className="block text-[10px] font-semibold text-muted-foreground">
+                  النص التسويقي
+                </span>
+                <p className="whitespace-pre-wrap break-words leading-relaxed text-foreground">
+                  {fieldText(c?.marketingCopy)}
+                </p>
+              </div>
+            </div>
+          );
+        },
       },
       {
         id: "meta",
@@ -177,8 +214,8 @@ export default function ProductContentDrafts() {
               </Badge>
             </div>
             {row.original.eventsCount > 0 && (
-              <span className="text-[10px] text-muted-foreground">
-                سجل التدقيق: {row.original.eventsCount} حدث{row.original.lastEventNote ? ` — ${truncate(row.original.lastEventNote, 45)}` : ""}
+              <span className="text-[10px] text-muted-foreground whitespace-pre-wrap break-words">
+                سجل التدقيق: {row.original.eventsCount} حدث{row.original.lastEventNote ? ` — ${row.original.lastEventNote}` : ""}
               </span>
             )}
             <span dir="ltr" className="text-[10px] text-muted-foreground tabular-nums">
@@ -224,11 +261,10 @@ export default function ProductContentDrafts() {
   return (
     <div className="space-y-4" dir="rtl">
       <PageHeader
-        title="مسودّات محتوى تنتظر مراجعة"
-        description="محتوى ولّده الذكاء تلقائياً بعد اعتماد صور الاستوديو — راجع واعتمد."
-        icon={<Sparkles aria-hidden className="size-5 text-violet-600" />}
-        backHref="/inventory"
-        backLabel="العودة إلى المخزون"
+        title="مسودات محتوى المنتجات"
+        icon={<FileText aria-hidden className="size-5 text-primary" />}
+        backHref="/inventory?tab=products"
+        backLabel="العودة إلى المنتجات"
       />
 
       <Card>

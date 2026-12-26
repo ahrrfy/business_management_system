@@ -3,6 +3,7 @@ import { trpc } from "@/lib/trpc";
 import { useRealtimeEvent } from "@/lib/realtime";
 import { REALTIME_EVENT_TYPES } from "@shared/realtimeEvents";
 import { playAnnouncementChime } from "@/lib/notifyBeep";
+import { hasModuleAccess, type PermissionMap } from "@shared/permissions";
 import type { AnnouncementItem } from "./AnnouncementDetailModal";
 
 const AnnouncementDetailModal = lazy(() =>
@@ -69,9 +70,15 @@ export function BroadcastTicker() {
   const role = meQuery.data?.role;
   const canManage =
     role === "admin" ||
+    meQuery.data?.isOwner === true ||
     role === "manager" ||
-    role === "auditor" ||
-    meQuery.data?.isOwner === true;
+    (Boolean(role) &&
+      hasModuleAccess(
+        role!,
+        meQuery.data?.permissionsOverride as PermissionMap | null | undefined,
+        "announcements",
+        "FULL",
+      ));
 
   const autoPlayTimerRef = useRef<number | null>(null);
 
@@ -153,9 +160,8 @@ export function BroadcastTicker() {
             onClick={toggleCollapsed}
             className="flex items-center gap-2 text-muted-foreground hover:text-foreground transition font-medium cursor-pointer"
           >
-            <span className="flex size-2 rounded-full bg-primary animate-ping" aria-hidden />
             <BadgeIcon className="size-3.5 text-primary" aria-hidden />
-            <span>يوجد {announcements.length} إعلانات إدارية نشطة — اضغط لإظهار شريط السبتلايت الإخباري</span>
+            <span>يوجد {announcements.length} تبليغات إدارية نشطة — اضغط للعرض</span>
           </button>
           <button
             type="button"
@@ -193,9 +199,8 @@ export function BroadcastTicker() {
                 priorityStyles.pulse
               )}
             >
-              <BadgeIcon className="size-3.5 animate-[spin_4s_linear_infinite]" aria-hidden />
+              <BadgeIcon className="size-3.5" aria-hidden />
               <span>{priorityStyles.badgeText}</span>
-              <span className="inline-block w-1.5 h-1.5 rounded-full bg-white animate-ping ms-0.5" aria-hidden />
             </div>
           </div>
 

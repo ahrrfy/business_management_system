@@ -36,145 +36,179 @@ type OverviewData = RouterOutputs["zakatSadaqah"]["overview"];
 
 interface ExecutiveCharityCockpitProps {
   data: OverviewData;
+  activeTab?: "sadaqah" | "zakat" | "ledger";
   canEditRule: boolean;
   canDisburseSadaqah: boolean;
+  canDisburseZakat?: boolean;
   showZakatCard?: boolean;
   onOpenRuleSheet: () => void;
   onDisburseSadaqah: () => void;
+  onDisburseZakat?: () => void;
   onSwitchTab: (tab: "sadaqah" | "zakat" | "ledger") => void;
 }
 
 export function ExecutiveCharityCockpit({
   data,
+  activeTab,
   canEditRule,
   canDisburseSadaqah,
+  canDisburseZakat = false,
   showZakatCard = true,
   onOpenRuleSheet,
   onDisburseSadaqah,
+  onDisburseZakat,
   onSwitchTab,
 }: ExecutiveCharityCockpitProps) {
   const netPayableD = D(data.sadaqahKpi.monthNetPayable);
   const openCarryD = D(data.sadaqahKpi.openCarryover);
   const zakatRemainingD = D(data.zakatKpi.remainingZakatUnpaid);
+  const canQuickDisburseZakat =
+    canDisburseZakat &&
+    Boolean(onDisburseZakat) &&
+    Boolean(data.zakatKpi.latestAssessmentId) &&
+    (data.zakatKpi.latestStatus === "APPROVED" ||
+      data.zakatKpi.latestStatus === "PARTIALLY_DISBURSED") &&
+    zakatRemainingD.gt(0);
 
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-      <Card>
-        <CardContent className="p-4 space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-muted-foreground">
-              صندوق صدقة {formatSadaqahMonthAr(data.month)}
+    <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+      <Card className="py-2 gap-0 border-border/75 shadow-2xs">
+        <CardContent className="px-3 py-0 flex flex-col justify-between gap-1 h-full">
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground truncate">
+              <HeartHandshake className="size-3.5 text-primary shrink-0" aria-hidden />
+              <span className="truncate">صندوق صدقة {formatSadaqahMonthAr(data.month)}</span>
             </span>
-            <HeartHandshake className="size-4 text-primary shrink-0" />
+            {canDisburseSadaqah && netPayableD.gt(0) && (
+              <Button
+                size="sm"
+                className="h-6 px-2 text-[11px] shrink-0"
+                onClick={onDisburseSadaqah}
+              >
+                تسجيل صدقة
+              </Button>
+            )}
           </div>
-          <div className="text-xl font-extrabold tabular-nums">
-            {fmtAr(data.sadaqahKpi.monthNetPayable)}
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-            <span>{data.sadaqahKpi.qualifiedInvoicesCount} فاتورة مؤهلة</span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-base font-extrabold tabular-nums leading-tight">
+              {fmtAr(data.sadaqahKpi.monthNetPayable)}
+            </span>
             {data.sadaqahKpi.currentRunStatus && (
-              <Badge variant="secondary">
+              <Badge variant="secondary" className="text-[10px] px-1.5 py-0">
                 {sadaqahRunStatusCompact(data.sadaqahKpi.currentRunStatus)}
               </Badge>
             )}
           </div>
-          <div className="text-xs text-muted-foreground space-y-1">
-            <div>
+          <div className="text-[11px] text-muted-foreground leading-tight truncate">
+            <span>{data.sadaqahKpi.qualifiedInvoicesCount} فاتورة مؤهلة</span>
+            <span>
+              {" · "}
               {netPayableD.gt(0)
-                ? `واجب الصرف نهاية الشهر: ${data.disbursementDueDate}`
+                ? `استحقاق ${data.disbursementDueDate}`
                 : data.sadaqahKpi.currentRunStatus === "DISBURSED"
-                  ? "تم صرف مستحق الشهر بالكامل"
-                  : `فواتير ${data.effectiveStartDate} فصاعدا`}
-            </div>
+                  ? "مصروف بالكامل"
+                  : `من ${data.effectiveStartDate}`}
+            </span>
             {data.sadaqahKpi.inFlightDeliveriesCount > 0 && (
-              <div>
-                قيد التحصيل بالتوصيل: {data.sadaqahKpi.inFlightDeliveriesCount}{" "}
-                فاتورة (تحتسب عند التوريد)
-              </div>
+              <span> · بالتوصيل: {data.sadaqahKpi.inFlightDeliveriesCount}</span>
             )}
           </div>
-          {canDisburseSadaqah && netPayableD.gt(0) && (
-            <Button
-              size="sm"
-              className="w-full mt-1"
-              onClick={onDisburseSadaqah}
-            >
-              صرف صدقة الشهر الآن
-            </Button>
-          )}
         </CardContent>
       </Card>
 
-      <Card>
-        <CardContent className="p-4 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
+      <Card className="py-2 gap-0 border-border/75 shadow-2xs">
+        <CardContent className="px-3 py-0 flex flex-col justify-between gap-1 h-full">
+          <div className="flex items-center justify-between gap-1.5">
             <span
-              className="text-xs font-semibold text-muted-foreground"
+              className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground truncate"
               title={ZAKAT_SADAQAH_UI_TERMS.PROFIT_GUARD_BADGE.tooltip}
             >
-              قاعدة الاستقطاع وحماية الربح
+              <ShieldCheck className="size-3.5 text-primary shrink-0" aria-hidden />
+              <span className="truncate">قاعدة الاستقطاع وحماية الربح</span>
             </span>
-            <ShieldCheck className="size-4 text-primary shrink-0" />
+            {canEditRule && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-6 px-2 text-[11px] shrink-0"
+                onClick={onOpenRuleSheet}
+              >
+                ضبط القاعدة
+              </Button>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
-            <Badge variant={data.rule.isActive ? "default" : "outline"}>
+            <Badge
+              variant={data.rule.isActive ? "default" : "outline"}
+              className="text-[10px] px-1.5 py-0"
+            >
               {data.rule.isActive ? "مفعلة تلقائيا" : "متوقفة حاليا"}
             </Badge>
-            <Badge variant="secondary">
+            <Badge variant="secondary" className="text-[10px] px-1.5 py-0">
               {sadaqahModeCompact(data.rule.mode)}
             </Badge>
           </div>
-          <div className="text-xs text-muted-foreground space-y-1">
-            <div>
+          <div className="text-[11px] text-muted-foreground leading-tight truncate">
+            <span>
               فوق {fmtAr(data.rule.minInvoiceAmount)} · محمي:{" "}
-              {data.sadaqahKpi.protectedInvoicesCount} فاتورة
-            </div>
+              {data.sadaqahKpi.protectedInvoicesCount}
+            </span>
             {openCarryD.gt(0) && (
-              <div
+              <span
                 className="font-medium text-foreground"
                 title={ZAKAT_SADAQAH_UI_TERMS.CARRYOVER_BALANCE.tooltip}
               >
-                مرتجع مرحل للمقاصة: {fmtAr(data.sadaqahKpi.openCarryover)}
-              </div>
+                {" "}· مقاصة: {fmtAr(data.sadaqahKpi.openCarryover)}
+              </span>
             )}
           </div>
-          {canEditRule && (
-            <Button
-              variant="outline"
-              size="sm"
-              className="w-full"
-              onClick={onOpenRuleSheet}
-            >
-              ضبط القاعدة والنسبة
-            </Button>
-          )}
         </CardContent>
       </Card>
 
       {showZakatCard && (
-        <Card>
-          <CardContent className="p-4 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-muted-foreground">
-                فريضة الزكاة السنوية (حقوق الملكية)
+        <Card className="py-2 gap-0 border-border/75 shadow-2xs">
+          <CardContent className="px-3 py-0 flex flex-col justify-between gap-1 h-full">
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground truncate">
+                <Scale className="size-3.5 text-primary shrink-0" aria-hidden />
+                <span className="truncate">فريضة الزكاة السنوية</span>
               </span>
-              <Scale className="size-4 text-primary shrink-0" />
+              {canQuickDisburseZakat ? (
+                <Button
+                  size="sm"
+                  className="h-6 px-2 text-[11px] shrink-0"
+                  onClick={onDisburseZakat}
+                >
+                  تسجيل زكاة
+                </Button>
+              ) : activeTab !== "zakat" ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-6 px-2 text-[11px] shrink-0"
+                  onClick={() => onSwitchTab("zakat")}
+                >
+                  ورقة الزكاة
+                  <ArrowUpRight className="size-3 ms-0.5" aria-hidden />
+                </Button>
+              ) : null}
             </div>
-            <div className="text-xl font-extrabold tabular-nums">
-              {data.zakatKpi.latestAssessmentId
-                ? fmtAr(
-                    zakatRemainingD.gt(0)
-                      ? data.zakatKpi.remainingZakatUnpaid
-                      : data.zakatKpi.zakatDueAmount,
-                  )
-                : "لم تحتسب بعد"}
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-base font-extrabold tabular-nums leading-tight">
+                {data.zakatKpi.latestAssessmentId
+                  ? fmtAr(
+                      zakatRemainingD.gt(0)
+                        ? data.zakatKpi.remainingZakatUnpaid
+                        : data.zakatKpi.zakatDueAmount,
+                    )
+                  : "لم تحتسب بعد"}
+              </span>
               {data.zakatKpi.annualSchedule && (
                 <Badge
                   variant={zakatCycleBadgeVariant(
                     data.zakatKpi.annualSchedule.cycleState,
                   )}
+                  className="text-[10px] px-1.5 py-0"
                   title={
                     ZAKAT_CYCLE_STATE_TERMS[
                       data.zakatKpi.annualSchedule.cycleState
@@ -186,61 +220,54 @@ export function ExecutiveCharityCockpit({
                   )}
                 </Badge>
               )}
+            </div>
+            <div className="text-[11px] text-muted-foreground leading-tight truncate">
               {data.zakatKpi.latestAssessmentNumber ? (
-                <>
-                  <span>{data.zakatKpi.latestAssessmentNumber}</span>
-                  <Badge variant="secondary">
-                    {zakatAssessmentStatusCompact(data.zakatKpi.latestStatus)}
-                  </Badge>
-                </>
+                <span>
+                  {data.zakatKpi.latestAssessmentNumber} (
+                  {zakatAssessmentStatusCompact(data.zakatKpi.latestStatus)})
+                </span>
               ) : (
-                <span>احتساب سنوي معتمد (2.5775%)</span>
+                <span>نسبة الحول 2.5775%</span>
+              )}
+              {data.zakatKpi.annualSchedule && (
+                <span>
+                  {" "}· موعد:{" "}
+                  {formatSadaqahMonthAr(
+                    data.zakatKpi.annualSchedule.nextDueMonth,
+                  )}
+                </span>
               )}
             </div>
-            {data.zakatKpi.annualSchedule && (
-              <div className="text-xs text-muted-foreground">
-                موعد الصرف السنوي:{" "}
-                {formatSadaqahMonthAr(
-                  data.zakatKpi.annualSchedule.nextDueMonth,
-                )}
-              </div>
-            )}
-            <Button
-              variant="outline"
-              size="sm"
-              className="w-full"
-              onClick={() => onSwitchTab("zakat")}
-            >
-              فتح ورقة عمل الزكاة
-              <ArrowUpRight className="size-3.5 ms-1" />
-            </Button>
           </CardContent>
         </Card>
       )}
 
-      <Card>
-        <CardContent className="p-4 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-muted-foreground">
-              إجمالي المنصرف الموثق خلال العام
+      <Card className="py-2 gap-0 border-border/75 shadow-2xs">
+        <CardContent className="px-3 py-0 flex flex-col justify-between gap-1 h-full">
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground truncate">
+              <Coins className="size-3.5 text-primary shrink-0" aria-hidden />
+              <span className="truncate">إجمالي المنصرف الموثق للعام</span>
             </span>
-            <Coins className="size-4 text-primary shrink-0" />
+            {activeTab !== "ledger" && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-6 px-2 text-[11px] shrink-0"
+                onClick={() => onSwitchTab("ledger")}
+              >
+                سندات الصرف
+              </Button>
+            )}
           </div>
-          <div className="text-xl font-extrabold tabular-nums text-money-positive">
+          <div className="text-base font-extrabold tabular-nums text-money-positive leading-tight">
             {fmtAr(data.ytdDisbursed.totalCharityPaidYtd)}
           </div>
-          <div className="text-xs text-muted-foreground space-y-0.5">
-            <div>صدقات جارية: {fmtAr(data.ytdDisbursed.sadaqahPaidYtd)}</div>
-            <div>زكاة رأس المال: {fmtAr(data.ytdDisbursed.zakatPaidYtd)}</div>
+          <div className="text-[11px] text-muted-foreground leading-tight truncate">
+            صدقات: {fmtAr(data.ytdDisbursed.sadaqahPaidYtd)} · زكاة:{" "}
+            {fmtAr(data.ytdDisbursed.zakatPaidYtd)}
           </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="w-full"
-            onClick={() => onSwitchTab("ledger")}
-          >
-            سجل الإيصالات والمصارف
-          </Button>
         </CardContent>
       </Card>
     </div>

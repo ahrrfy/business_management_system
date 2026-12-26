@@ -36,8 +36,8 @@ const TYPE_LABEL: Record<string, string> = { MAIN: "رئيسي (كل الخدم�
 // كاشيرَي الطباعة/الاستقبال تعتمد على الدور وصلاحيّة الوحدة والفرع المُسنَد فقط، لا تقرأ
 // `branches.type`. نصفُ الاستعمالَ الشائع لا الحرمانَ التقنيّ.
 const TYPE_TITLE: Record<string, string> = {
-  MAIN: "الفرع الرئيسي — تصنيفٌ إداريّ للفرع الذي تُدار منه كل الخدمات (طباعة/استقبال/تجزئة/تحويلات/شراء)",
-  SALES: "فرع مبيعات — تصنيفٌ إداريّ لفرع بيع تجزئة رئيسي (الوصول للخدمات محكومٌ بأدوار المستخدمين لا بنوع الفرع)",
+  MAIN: "فرع رئيسي تُدار منه كافة الخدمات (تجزئة، طباعة، استقبال، ومخازن).",
+  SALES: "فرع مبيعات تجزئة (الوصول للخدمات محكوم بصلاحيات المستخدمين).",
 };
 
 export default function Branches() {
@@ -132,7 +132,7 @@ export default function Branches() {
       if (!(await confirm({
         variant: "danger",
         title: "تعطيل الفرع",
-        description: `لن يظهر «${b.name}» في منتقيات العمليات الجديدة (بيع/تحويل/شراء). يُرفض التعطيل تلقائياً إن كان آخر فرع نشط أو لا يزال يحمل مخزوناً. متابعة؟`,
+        description: `سيُخفى «${b.name}» من العمليات الجديدة (يُرفض إن كان آخر فرع نشط أو يحوي مخزوناً). متابعة؟`,
         confirmText: "تعطيل",
       }))) return;
     }
@@ -266,7 +266,7 @@ export default function Branches() {
   ];
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-2.5">
       <Card>
         <CardHeader>
           <ListToolbar

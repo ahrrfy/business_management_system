@@ -319,6 +319,15 @@ describe("independent storefront static release", () => {
     ).toBe(erpRoot);
     for (const route of ["/login", "/account", "/account/password"])
       expect((await get(route)).body).toBe(erpRoot);
+    for (const route of [
+      "/assets",
+      "/assets/new",
+      "/assets/register",
+      "/assets/42",
+      "/assets/42/edit",
+    ])
+      expect((await get(route, "srv1548487.hstgr.cloud")).body).toBe(erpRoot);
+    expect((await get("/assets/", "srv1548487.hstgr.cloud")).status).toBe(404);
     expect((await get("/manifest.webmanifest")).body).toBe("manifest-1");
     expect(
       (await get("/manifest.webmanifest", "srv1548487.hstgr.cloud")).body,

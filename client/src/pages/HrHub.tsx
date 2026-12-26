@@ -77,7 +77,7 @@ const TABS: HubTab[] = [
   },
   {
     value: "offboarding",
-    label: "اخلاء الطرف",
+    label: "إخلاء الطرف",
     gate: HR_GATE,
     Component: EmployeeOffboarding,
   },

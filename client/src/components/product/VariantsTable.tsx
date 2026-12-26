@@ -130,7 +130,7 @@ export function VariantsTable({
             <th className="px-3 py-2 w-9">#</th>
             <th className="px-3 py-2">اللون</th>
             <th className="px-3 py-2">القياس</th>
-            <th className="px-3 py-2">SKU</th>
+            <th className="px-3 py-2 whitespace-nowrap">رمز الصنف</th>
             {units.map((u) => (
               <th key={u.id} className="px-2 py-2 whitespace-nowrap">
                 باركود {u.name || "وحدة"}
@@ -251,7 +251,7 @@ function VariantRow({
             value={v.sku}
             onChange={(e) => patch({ sku: e.target.value })}
             dir="ltr"
-            title={skuBad ? "SKU مكرّر داخل المنتج" : ""}
+            title={skuBad ? "رمز الصنف مكرّر داخل المنتج" : ""}
             className={cn("h-8 font-mono text-xs w-32", skuBad && "border-destructive ring-1 ring-destructive")}
           />
         </td>

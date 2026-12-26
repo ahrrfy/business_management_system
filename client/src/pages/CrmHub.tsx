@@ -65,10 +65,10 @@ const PRINTING_STATIONS: Array<{
   stations: readonly string[];
 }> = [
   { id: "ALL", label: "كافة المحطات", stations: [] },
-  { id: "PREPRESS", label: "ما قبل الطباعة (Pre-press)", stations: ["DESIGN"] },
-  { id: "PRINTING", label: "الطباعة (Printing)", stations: ["PRINTING"] },
-  { id: "BINDING_LAMINATION", label: "التجليد والسلفنة (Binding & Lamination)", stations: ["LAMINATION", "CUTTING"] },
-  { id: "DELIVERY", label: "الشحن والتسليم (Shipping & Delivery)", stations: ["DELIVERY"] },
+  { id: "PREPRESS", label: "ما قبل الطباعة والتصميم", stations: ["DESIGN"] },
+  { id: "PRINTING", label: "الطباعة", stations: ["PRINTING"] },
+  { id: "BINDING_LAMINATION", label: "التجليد والسلفنة", stations: ["LAMINATION", "CUTTING"] },
+  { id: "DELIVERY", label: "الشحن والتسليم", stations: ["DELIVERY"] },
   { id: "OTHER", label: "أخرى واستقبال", stations: ["RECEPTION", "OTHER"] },
 ];
 
@@ -76,25 +76,25 @@ function getStationBadgeInfo(station: string | null | undefined): { label: strin
   if (!station) return { label: "محطة غير محددة", className: "bg-muted text-muted-foreground" };
   if (station === "DESIGN") {
     return {
-      label: "ما قبل الطباعة (Pre-press)",
-      className: "bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/20",
+      label: "ما قبل الطباعة والتصميم",
+      className: "bg-primary/10 text-primary border border-primary/20",
     };
   }
   if (station === "PRINTING") {
     return {
-      label: "الطباعة (Printing)",
-      className: "bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20",
+      label: "الطباعة",
+      className: "bg-[var(--sem-info-bg)] text-[var(--sem-info)] border border-[var(--sem-info)]/20",
     };
   }
   if (station === "LAMINATION" || station === "CUTTING") {
     return {
-      label: "التجليد والسلفنة (Binding & Lamination)",
+      label: "التجليد والسلفنة",
       className: "bg-[var(--sem-warn-bg)] text-[var(--sem-warn)] border border-[var(--sem-warn)]/20",
     };
   }
   if (station === "DELIVERY") {
     return {
-      label: "الشحن والتسليم (Shipping & Delivery)",
+      label: "الشحن والتسليم",
       className: "bg-[var(--sem-pos-bg)] text-[var(--sem-pos)] border border-[var(--sem-pos)]/20",
     };
   }
@@ -200,11 +200,10 @@ function CustomerComplaintsView() {
   }
 
   return (
-    <div className="mx-auto max-w-7xl space-y-2.5 pb-4">
+    <div className="mx-auto w-full min-w-0 max-w-7xl space-y-2.5 pb-4">
       <PageHeader
         embedded
         title="الشكاوى ومستوى رضا الزبائن"
-        description="متابعة جودة الخدمة ورضا الزبائن ومعالجة الشكاوى التشغيلية المرتبطة بمحطات العمل والطباعة."
         actions={
           canManageComplaints ? (
             <Button
@@ -226,7 +225,9 @@ function CustomerComplaintsView() {
         <div className="flex items-center gap-1.5">
           <Star className="size-3.5 fill-current text-primary" aria-hidden />
           <span className="text-muted-foreground">متوسط التقييم العام:</span>
-          <span className="font-extrabold tabular-nums">{metrics.avgRating} / 5</span>
+          <span className="font-extrabold tabular-nums">
+            {metrics.total > 0 ? `${metrics.avgRating} / 5` : "بلا تقييمات بعد"}
+          </span>
         </div>
         <span className="text-border">|</span>
         <div className="flex items-center gap-1.5">
@@ -252,47 +253,59 @@ function CustomerComplaintsView() {
       <Card className="border-border/70 shadow-xs">
         <CardContent className="space-y-3 p-3">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2.5">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-semibold text-muted-foreground">محطة الطباعة والعمل:</span>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {PRINTING_STATIONS.map((station) => (
-                  <Button
-                    key={station.id}
-                    type="button"
-                    variant={stationFilter === station.id ? "default" : "outline"}
-                    size="sm"
-                    onClick={() => setStationFilter(station.id)}
-                    className="text-xs h-8"
-                  >
-                    {station.label}
-                  </Button>
-                ))}
+              <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-border/75 bg-muted/55 p-1">
+                {PRINTING_STATIONS.map((station) => {
+                  const isActive = stationFilter === station.id;
+                  return (
+                    <button
+                      key={station.id}
+                      type="button"
+                      onClick={() => setStationFilter(station.id)}
+                      className={cn(
+                        "inline-flex h-7 cursor-pointer select-none items-center rounded-lg border px-2.5 text-xs font-bold transition-all duration-150",
+                        isActive
+                          ? "border-border/80 bg-card text-foreground shadow-xs"
+                          : "border-transparent text-muted-foreground hover:bg-background/60 hover:text-foreground",
+                      )}
+                    >
+                      {station.label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-semibold text-muted-foreground">حالة الشكوى:</span>
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-border/75 bg-muted/55 p-1">
                 {[
                   { id: "ALL", label: "كافة الحالات" },
                   { id: "NEW", label: "جديدة" },
                   { id: "IN_PROGRESS", label: "قيد المعالجة" },
                   { id: "RESOLVED", label: "تم الحل والتعويض" },
                   { id: "CLOSED", label: "مغلقة" },
-                ].map((status) => (
-                  <Button
-                    key={status.id}
-                    type="button"
-                    variant={statusFilter === status.id ? "secondary" : "ghost"}
-                    size="sm"
-                    onClick={() => setStatusFilter(status.id)}
-                    className="text-xs h-7"
-                  >
-                    {status.label}
-                  </Button>
-                ))}
+                ].map((status) => {
+                  const isActive = statusFilter === status.id;
+                  return (
+                    <button
+                      key={status.id}
+                      type="button"
+                      onClick={() => setStatusFilter(status.id)}
+                      className={cn(
+                        "inline-flex h-7 cursor-pointer select-none items-center rounded-lg border px-2.5 text-xs font-bold transition-all duration-150",
+                        isActive
+                          ? "border-border/80 bg-card text-foreground shadow-xs"
+                          : "border-transparent text-muted-foreground hover:bg-background/60 hover:text-foreground",
+                      )}
+                    >
+                      {status.label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
             <div className="text-xs text-muted-foreground">
@@ -434,7 +447,7 @@ function CustomerComplaintsView() {
                       className="h-8 text-xs text-primary"
                     >
                       <User className="size-3.5 me-1" aria-hidden />
-                      <span>الملف الشامل 360°</span>
+                      <span>ملف الزبون</span>
                     </Button>
 
                     {canManageComplaints && (
@@ -617,7 +630,7 @@ const WING_CONFIGS: readonly {
   { id: "sales", label: "المبيعات وعروض الأسعار", defaultTab: "quotations", icon: TrendingUp },
   { id: "marketing", label: "التسويق والكوبونات والولاء", defaultTab: "campaigns", icon: Megaphone },
   { id: "finance", label: "الحسابات والديون والتحصيل", defaultTab: "statement", icon: Wallet },
-  { id: "overview", label: "لوحة المتابعة", defaultTab: "overview", icon: LayoutDashboard },
+  { id: "overview", label: "نظرة عامة", defaultTab: "overview", icon: LayoutDashboard },
 ] as const;
 
 const TAB_TO_WING: Record<string, CrmWingId> = {
@@ -645,13 +658,12 @@ function TabFallback() {
 }
 
 const tabClass = cn(
-  "inline-flex h-[var(--ui-tab-h,34px)] shrink-0 cursor-pointer select-none items-center gap-1.5 rounded-lg border px-2.5",
-  "text-xs font-semibold whitespace-nowrap outline-none transition-all duration-200 ease-out",
-  "border-border bg-card text-muted-foreground shadow-xs",
-  "hover:border-primary/40 hover:bg-accent hover:text-foreground",
-  "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
-  "active:scale-[0.97]",
-  "data-[state=active]:border-primary data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-sm data-[state=active]:hover:bg-primary",
+  "inline-flex h-7.5 shrink-0 cursor-pointer select-none items-center gap-1.5 rounded-lg border border-transparent px-3",
+  "text-xs font-bold whitespace-nowrap outline-none transition-all duration-150 ease-out",
+  "text-muted-foreground hover:bg-background/60 hover:text-foreground",
+  "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
+  "active:scale-[0.98]",
+  "data-[state=active]:border-border/80 data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-xs",
 );
 
 function CrmWingTabs({
@@ -749,12 +761,12 @@ function CrmWingTabs({
       value={active.value}
       onValueChange={onSelectTab}
       dir="rtl"
-      className="min-w-0 max-w-full space-y-2.5 overflow-x-hidden"
+      className="min-w-0 max-w-full space-y-2 overflow-x-hidden"
     >
-      <div className="flex items-start gap-2">
+      <div className="mx-auto w-full min-w-0 max-w-7xl px-2 sm:px-4">
         <TabsPrimitive.List
           aria-label={ariaLabel}
-          className="flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto px-1 pb-1 scroll-px-1 [scrollbar-width:none] md:flex-wrap md:overflow-x-visible [&::-webkit-scrollbar]:hidden"
+          className="inline-flex min-w-0 max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-muted/55 p-1 scroll-px-1 [scrollbar-width:none] md:flex-wrap md:overflow-x-visible [&::-webkit-scrollbar]:hidden"
         >
           {visible.map((t) => (
             <TabsPrimitive.Trigger
@@ -831,11 +843,20 @@ export default function CrmHub() {
     [me.data, role, permsOverride, operationPolicy],
   );
 
+  const canSeeCare = useMemo(
+    () =>
+      !me.data ||
+      CARE_TABS.some((t) =>
+        canSeeGate(t.gate, role, permsOverride, operationPolicy),
+      ),
+    [me.data, role, permsOverride, operationPolicy],
+  );
+
   const queryParams = useMemo(() => new URLSearchParams(search), [search]);
   const rawWing = queryParams.get("wing") as CrmWingId | null;
   const rawTab = queryParams.get("tab");
 
-  // حل الجناح التلقائي: التبويب المحدد يغلب إذا كان ينتمي لجناح معروف، لتصحيح التضارب تلقائياً
+  // حل الجناح التلقائي: عند فتح /crm بدون ?tab= أو ?wing= يُفتح جناح الرعاية وجدول الزبائن مباشرةً
   const activeWing: CrmWingId = useMemo(() => {
     if (rawTab && TAB_TO_WING[rawTab]) {
       return TAB_TO_WING[rawTab];
@@ -843,11 +864,11 @@ export default function CrmHub() {
     if (rawWing && (WING_CONFIGS.some((w) => w.id === rawWing))) {
       return rawWing;
     }
-    if (me.data && !canSeeOverview) {
+    if (me.data && !canSeeCare) {
       return visibleWingConfigs[0]?.id ?? "care";
     }
-    return "overview";
-  }, [rawWing, rawTab, me.data, canSeeOverview, visibleWingConfigs]);
+    return "care";
+  }, [rawWing, rawTab, me.data, canSeeCare, visibleWingConfigs]);
 
   const activeWingConfig =
     WING_CONFIGS.find((w) => w.id === activeWing) ?? WING_CONFIGS[0];
@@ -876,13 +897,13 @@ export default function CrmHub() {
   const activeWingTabs = useMemo(() => wingTabsFor(activeWing), [activeWing]);
 
   return (
-    <div className="space-y-2.5">
+    <div className="space-y-2">
       {/* المستوى الأول: مبدل الأجنحة الوظيفية الأربعة + لوحة المتابعة */}
-      <div className="mx-auto max-w-7xl px-2 sm:px-4">
+      <div className="mx-auto w-full min-w-0 max-w-7xl px-2 sm:px-4">
         <div
           role="tablist"
           aria-label="أجنحة إدارة العملاء والعمليات"
-          className="flex flex-wrap items-center gap-1 rounded-xl border border-border/70 bg-card/60 p-1 shadow-xs backdrop-blur-sm"
+          className="flex flex-nowrap items-center gap-1 overflow-x-auto scrollbar-none rounded-xl border border-border/75 bg-muted/55 p-1"
         >
           {visibleWingConfigs.map((wing) => {
             const WingIcon = wing.icon;
@@ -895,11 +916,11 @@ export default function CrmHub() {
                 aria-selected={isSelected}
                 onClick={() => handleSelectWing(wing.id)}
                 className={cn(
-                  "inline-flex h-8 flex-1 min-w-[115px] sm:min-w-[130px] items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-all duration-200 select-none cursor-pointer outline-none",
+                  "inline-flex h-8 flex-1 shrink-0 min-w-[115px] sm:min-w-[130px] items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-xs font-bold transition-all duration-150 select-none cursor-pointer outline-none",
                   isSelected
-                    ? "border border-primary bg-primary text-primary-foreground shadow-sm"
-                    : "border border-transparent bg-transparent text-muted-foreground hover:bg-accent/70 hover:text-foreground",
-                  "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+                    ? "border-border/80 bg-card text-foreground shadow-xs"
+                    : "border-transparent bg-transparent text-muted-foreground hover:bg-background/60 hover:text-foreground",
+                  "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
                 )}
               >
                 <WingIcon className="size-3.5 shrink-0" aria-hidden />

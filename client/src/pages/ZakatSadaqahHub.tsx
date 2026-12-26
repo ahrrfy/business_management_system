@@ -1,9 +1,8 @@
 import { useMemo, useState } from "react";
 import { useLocation, useSearch } from "wouter";
-import { HeartHandshake, Settings2 } from "lucide-react";
+import { HeartHandshake } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
 import { ErrorState, LoadingState } from "@/components/PageState";
-import { Button } from "@/components/ui/button";
 import { BeneficiariesAndLedgerView } from "@/components/zakatSadaqah/BeneficiariesAndLedgerView";
 import {
   DisburseCharityDialog,
@@ -16,6 +15,7 @@ import { ZakatAnnualWorksheetView } from "@/components/zakatSadaqah/ZakatAnnualW
 import { D } from "@/lib/money";
 import { canSeeGate } from "@/lib/navVisibility";
 import { trpc } from "@/lib/trpc";
+import { cn } from "@/lib/utils";
 import type { OperationPolicy } from "@shared/operationPermissions";
 import type { PermissionMap, RoleKey } from "@shared/permissions";
 import { canCrossBranches } from "@shared/predicates";
@@ -283,6 +283,25 @@ export default function ZakatSadaqahHub() {
     });
   }
 
+  function openQuickZakatDisburse() {
+    const ov = overviewQuery.data;
+    if (!ov) return;
+    if (
+      !ov.zakatKpi.latestAssessmentId ||
+      !ov.zakatKpi.latestAssessmentNumber ||
+      !D(ov.zakatKpi.remainingZakatUnpaid).gt(0)
+    ) {
+      return;
+    }
+    setDisburseTarget({
+      kind: "ZAKAT_ASSESSMENT",
+      assessmentId: ov.zakatKpi.latestAssessmentId,
+      assessmentNumber: ov.zakatKpi.latestAssessmentNumber,
+      suggestedAmount: ov.zakatKpi.remainingZakatUnpaid,
+      title: `صرف شهادة الزكاة ${ov.zakatKpi.latestAssessmentNumber}`,
+    });
+  }
+
   if (overviewQuery.isLoading && !overviewQuery.data) {
     return <LoadingState />;
   }
@@ -295,52 +314,31 @@ export default function ZakatSadaqahHub() {
     );
   }
 
-  const showQuickDisburse =
-    canDisburseRun && D(overviewQuery.data.sadaqahKpi.monthNetPayable).gt(0);
-
   return (
-    <div className="space-y-4">
+    <div className="space-y-2.5">
       <PageHeader
         title={ZAKAT_SADAQAH_UI_TERMS.HUB_TITLE.prose}
-        description={ZAKAT_SADAQAH_UI_TERMS.HUB_TITLE.tooltip}
+        description="متابعة صندوق الصدقة الشهري واحتساب الزكاة السنوية وتوثيق سندات الصرف."
         icon={<HeartHandshake className="size-5 text-primary" />}
-        actions={
-          canEditRule || showQuickDisburse ? (
-            <div className="flex flex-wrap items-center gap-2">
-              {canEditRule && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setRuleSheetOpen(true)}
-                >
-                  <Settings2 className="size-4 me-1.5" />
-                  ضبط قاعدة الصدقة
-                </Button>
-              )}
-              {showQuickDisburse && (
-                <Button size="sm" onClick={openQuickMonthDisburse}>
-                  صرف صدقة الشهر
-                </Button>
-              )}
-            </div>
-          ) : undefined
-        }
       />
 
       <ExecutiveCharityCockpit
         data={overviewQuery.data}
+        activeTab={effectiveTab}
         canEditRule={canEditRule}
         canDisburseSadaqah={canDisburseRun}
+        canDisburseZakat={canDisburseZakat}
         showZakatCard={hasCompanyWideAccess}
         onOpenRuleSheet={() => setRuleSheetOpen(true)}
         onDisburseSadaqah={openQuickMonthDisburse}
+        onDisburseZakat={openQuickZakatDisburse}
         onSwitchTab={setTab}
       />
 
       <div
         role="tablist"
         aria-label="أقسام منظومة الزكاة والصدقة"
-        className="grid grid-cols-3 sm:flex sm:flex-wrap items-center gap-1.5 border-b pb-2"
+        className="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-muted/55 p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {visibleTabs.map((t) => {
           const isSelected = effectiveTab === t.key;
@@ -351,11 +349,12 @@ export default function ZakatSadaqahHub() {
               role="tab"
               aria-selected={isSelected}
               onClick={() => setTab(t.key)}
-              className={`rounded-md px-2 sm:px-3.5 py-2 text-xs sm:text-sm font-bold text-center transition-colors ${
+              className={cn(
+                "inline-flex h-7.5 shrink-0 items-center rounded-lg border border-transparent px-3 text-xs font-bold whitespace-nowrap transition-all duration-150",
                 isSelected
-                  ? "bg-primary text-primary-foreground shadow-xs"
-                  : "text-muted-foreground hover:bg-muted hover:text-foreground"
-              }`}
+                  ? "border-border/80 bg-card text-foreground shadow-xs"
+                  : "text-muted-foreground hover:bg-background/60 hover:text-foreground",
+              )}
             >
               <span className="sm:hidden">{t.shortLabel}</span>
               <span className="hidden sm:inline">{t.label}</span>

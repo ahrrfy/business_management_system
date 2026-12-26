@@ -48,7 +48,7 @@ function ContactSession({
       ? data.customer.name
       : data?.kind === "supplier"
         ? data.supplier.name
-        : "بطاقة 360°";
+        : "البطاقة الموحّدة";
   return (
     <Sheet
       open

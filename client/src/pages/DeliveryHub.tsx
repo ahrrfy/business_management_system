@@ -12,7 +12,6 @@ import {
   Phone,
   Printer,
   RotateCcw,
-  ScanBarcode,
   Send,
   ShieldCheck,
   Truck,
@@ -161,15 +160,6 @@ function DeliveryHub({ section = "followup" }: { section?: "followup" | "settlem
         actions={
           <div className="flex flex-wrap items-center gap-1.5">
             <ShippingLabelSizeSelect />
-            <Button size="sm" variant="outline" asChild className="gap-1.5 font-bold border-primary/40 bg-primary/5 text-primary hover:bg-primary/10">
-              <Link href="/delivery?tab=workflow">
-                <ScanBarcode className="size-3.5" aria-hidden />
-                التنفيذ بالباركود
-              </Link>
-            </Button>
-            <Button size="sm" variant="outline" asChild>
-              <Link href="/delivery?tab=more&section=parties">جهات التوصيل وذممها</Link>
-            </Button>
           </div>
         }
       />
@@ -846,7 +836,7 @@ function InTransitTab() {
                 </>
               )}
               <Button size="sm" variant="ghost" asChild title="فتح جهة التوصيل وتسويتها">
-                <Link href={`/delivery?tab=more&section=parties&detail=${r.partyId}`}><Wallet aria-hidden className="size-3" /></Link>
+                <Link href={`/delivery?tab=parties-hub&detail=${r.partyId}`}><Wallet aria-hidden className="size-3" /></Link>
               </Button>
               <Button size="sm" variant="ghost" title="خط زمن الطرد" onClick={() => setDrawerId(rowId)}>
                 <History aria-hidden className="size-3" />

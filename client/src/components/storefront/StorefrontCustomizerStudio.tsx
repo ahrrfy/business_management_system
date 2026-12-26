@@ -8,7 +8,7 @@ import React, {
 import {
   Image as ImageIcon,
   Download,
-  Sparkles,
+  SlidersHorizontal,
   RefreshCw,
   Eye,
   CheckCircle2,
@@ -72,7 +72,7 @@ interface StorefrontCustomizerStudioProps {
 }
 
 const ARABIC_FONTS = [
-  { id: "cairo", name: "خط الرؤية المعاصر", css: "'Cairo', 'Segoe UI', Tahoma, sans-serif" },
+  { id: "cairo", name: "خط كايرو المعاصر", css: "'Cairo', 'Segoe UI', Tahoma, sans-serif" },
   { id: "tajawal", name: "خط تجوال الأنيق", css: "'Tajawal', 'Segoe UI', Tahoma, sans-serif" },
   { id: "amiri", name: "خط أميري الكلاسيكي", css: "'Amiri', serif" },
   { id: "scheherazade", name: "خط النسخ الشريف", css: "'Scheherazade New', 'Amiri', serif" },
@@ -496,7 +496,7 @@ export function StorefrontCustomizerStudio({
       ctx.textAlign = "right";
       ctx.fillStyle = "rgba(255, 255, 255, 0.5)";
       ctx.fillText(
-        "معاينة حية — استوديو الرؤية العربية",
+        "معاينة حية — مكتبة ومطبعة العربية",
         width - 25,
         height - 20,
       );
@@ -860,7 +860,7 @@ export function StorefrontCustomizerStudio({
       <div className="mb-4 flex flex-col gap-1 border-b border-slate-100 pb-3 sm:flex-row sm:items-center sm:justify-between dark:border-slate-800">
         <div className="flex items-center gap-2">
           <div className="flex size-7 items-center justify-center rounded-lg bg-amber-500/10 text-amber-600 dark:bg-amber-500/20 dark:text-amber-400">
-            <Sparkles className="size-4" />
+            <SlidersHorizontal aria-hidden className="size-4" />
           </div>
           <div>
             <h4 className="text-xs font-black text-slate-900 dark:text-slate-100">
@@ -925,7 +925,7 @@ export function StorefrontCustomizerStudio({
                 setCustomText(e.target.value);
                 invalidatePreviewIfStale();
               }}
-              placeholder="مثال: د. أحمد الهاشمي أو شركة الرؤية"
+              placeholder="مثال: د. أحمد الهاشمي أو مكتبة ومطبعة العربية"
               maxLength={60}
               className="mt-1 text-xs font-bold"
             />
@@ -966,7 +966,7 @@ export function StorefrontCustomizerStudio({
                   }}
                   className={`rounded-lg border px-2 py-1.5 text-right text-[11px] font-black transition ${
                     selectedFont === font.id
-                      ? "border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-500 dark:bg-blue-950/60 dark:text-blue-300"
+                      ? "border-[#0A6B53] bg-[#0A6B53]/10 text-[#0A6B53] dark:border-[#34D399] dark:bg-[#118264]/20 dark:text-[#6EE7B7]"
                       : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
                   }`}
                 >
@@ -993,7 +993,7 @@ export function StorefrontCustomizerStudio({
                   aria-label={color.name}
                   className={`size-7 rounded-full border-2 transition ${
                     selectedColor === color.hex
-                      ? "scale-110 ring-2 ring-blue-600 ring-offset-2"
+                      ? "scale-110 ring-2 ring-[#0A6B53] dark:ring-[#34D399] ring-offset-2"
                       : "hover:scale-105"
                   } ${color.id === "white" ? "border-slate-300" : "border-transparent"}`}
                   style={{ backgroundColor: color.hex }}
@@ -1020,7 +1020,7 @@ export function StorefrontCustomizerStudio({
               </label>
 
               {hasSavedLogoKey && savedLogoStatus === "loading" && (
-                <span className="text-[11px] font-bold text-blue-600 dark:text-blue-400">
+                <span className="text-[11px] font-bold text-[var(--sem-info)]">
                   جارٍ تحميل الشعار المحفوظ...
                 </span>
               )}
@@ -1066,7 +1066,7 @@ export function StorefrontCustomizerStudio({
             {uploadState === "uploading" && (
               <div
                 role="status"
-                className="flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-bold text-blue-800 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-200"
+                className="flex items-center gap-2 rounded-xl border border-[var(--sem-info)]/30 bg-[var(--sem-info-bg)] px-3 py-2 text-xs font-bold text-[var(--sem-info)]"
               >
                 <Loader2 className="size-3.5 shrink-0 animate-spin" />
                 <span>جارٍ رفع وحفظ مرفقات التخصيص بأمان...</span>
@@ -1134,7 +1134,7 @@ export function StorefrontCustomizerStudio({
                 savedLogoStatus === "loading" ||
                 (hasSavedLogoKey && !logoImage)
               }
-              className="w-full gap-2 bg-blue-600 text-xs font-black text-white hover:bg-blue-700"
+              className="w-full gap-2 bg-[#0A6B53] text-xs font-black text-white hover:bg-[#085743] dark:bg-[#118264] dark:hover:bg-[#159A77]"
             >
               {uploadState === "uploading" ? (
                 <>

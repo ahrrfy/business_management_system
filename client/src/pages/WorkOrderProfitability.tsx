@@ -78,7 +78,6 @@ export default function WorkOrderProfitability() {
   const rows = q.data?.rows ?? [];
   const totals = q.data?.totals;
   const totalCount = q.data?.totalCount ?? 0;
-  const pages = Math.max(1, Math.ceil(totalCount / PAGE));
   const hasRate = Boolean(appliedRate);
 
   function changeRange(r: DateRange) {
@@ -263,7 +262,6 @@ export default function WorkOrderProfitability() {
     <div className="space-y-4">
       <PageHeader
         title="ربحية أوامر الشغل"
-        description="إيراد كل أمر مُسلَّم مقابل تكلفة مواده وزمن تنفيذه الفعلي — لمعرفة أي الأعمال تربح فعلاً."
         icon={<Clock3 aria-hidden className="size-6 text-muted-foreground" />}
         actions={
           <Button variant="outline" size="sm" disabled={!rows.length || exporting} onClick={onExport}>
@@ -337,20 +335,6 @@ export default function WorkOrderProfitability() {
         <p className="text-xs text-muted-foreground">
           الربح المعروض = الإيراد − تكلفة المواد. أدخل «كلفة ساعة العمل» أعلاه لاحتساب كلفة الزمن الفعلي أيضاً.
         </p>
-      )}
-
-      {pages > 1 && (
-        <div className="flex items-center justify-center gap-3 text-sm">
-          <Button variant="outline" size="sm" disabled={page === 0} onClick={() => setPage((p) => Math.max(0, p - 1))}>
-            السابق
-          </Button>
-          <span className="text-muted-foreground tabular-nums">
-            صفحة {page + 1} من {pages}
-          </span>
-          <Button variant="outline" size="sm" disabled={page + 1 >= pages} onClick={() => setPage((p) => p + 1)}>
-            التالي
-          </Button>
-        </div>
       )}
     </div>
   );

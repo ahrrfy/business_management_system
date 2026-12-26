@@ -10,10 +10,11 @@
  * ⛔ لا ألوان خامّة ولا إيموجي — التوكنز وأيقونات `lucide-react` وحدها. والاتّجاه منطقيّ
  * (`inline-start/end`) لا يساريّ/يمينيّ، فالواجهة RTL.
  */
-import { ArrowRight, Home } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { Link } from "wouter";
 import type { LucideIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { useContext, type ReactNode } from "react";
+import { EmbeddedPageHeaderContext } from "@/components/PageHeader";
 
 export interface StationPageHeaderProps {
   title: string;
@@ -40,8 +41,28 @@ export default function StationPageHeader({
   countLabel,
   actions,
 }: StationPageHeaderProps) {
+  const isEmbedded = useContext(EmbeddedPageHeaderContext);
+  if (isEmbedded) {
+    return (
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <h1 className="sr-only">{title}</h1>
+          {count != null && count > 0 && (
+            <span
+              title={countLabel}
+              className="rounded-full bg-[var(--sem-warn-bg)] px-2 py-0.5 text-2xs font-extrabold text-[var(--sem-warn)]"
+            >
+              {count}
+            </span>
+          )}
+        </div>
+        {actions && <div className="flex shrink-0 flex-wrap items-center gap-1.5">{actions}</div>}
+      </div>
+    );
+  }
+
   return (
-    <header className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border-b pb-2">
+    <header className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b pb-1.5">
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
         <div className="flex shrink-0 items-center gap-1">
           <Link
@@ -50,14 +71,6 @@ export default function StationPageHeader({
           >
             <ArrowRight aria-hidden className="size-3" />
             {backLabel}
-          </Link>
-          <Link
-            href="/"
-            className="inline-flex size-7 items-center justify-center rounded-md border border-border/60 bg-card text-muted-foreground hover:bg-accent hover:text-foreground"
-            title="الرئيسية"
-            aria-label="الرئيسية"
-          >
-            <Home aria-hidden className="size-3.5" />
           </Link>
         </div>
 

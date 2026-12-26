@@ -496,7 +496,7 @@ export default function SimpleProductForm({
   const validationReason = validate();
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <PostSaveProductBanner saved={lastSaved} onDismiss={() => setLastSaved(null)} />
       <RecordForm
         mode="create"
@@ -532,19 +532,19 @@ export default function SimpleProductForm({
 
       {/* ── بيانات المنتج ── */}
       <Card>
-        <CardHeader>
+        <CardHeader className="pb-2">
           <CardTitle className="text-base flex items-center gap-2">
             <Package aria-hidden className="size-4" /> بيانات المنتج
           </CardTitle>
-          <p className="text-xs text-muted-foreground mt-1">
-            منتج واحد بلا ألوان/قياسات (كتاب، ملزمة، دفتر مفرد…) — بوحدة أو أكثر (قطعة/درزن/كرتون).
+          <p className="text-xs text-muted-foreground mt-0.5">
+            منتج مفرد بلا ألوان أو قياسات، بوحدة بيع واحدة أو أكثر.
           </p>
         </CardHeader>
-        <CardContent className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <CardContent className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
           <Field
             label="اسم المنتج"
             required
-            hint="يظهر في البيع والفواتير والتقارير. اكتبه مباشرةً أو ركّبه من النوع/الماركة/الموديل."
+            hint="يظهر في البيع والفواتير والتقارير."
             className="md:col-span-3"
           >
             <div className="flex items-center gap-2">
@@ -597,7 +597,7 @@ export default function SimpleProductForm({
               {categoryOptionElements(categoriesQ.data ?? [])}
             </AppSelect>
           </Field>
-          <Field label="رمز المنتج (SKU)" hint="يُولَّد تلقائياً وفريداً إن تُرك فارغاً." className="md:col-span-2">
+          <Field label="رمز الصنف" hint="يُولَّد تلقائياً إن تُرك فارغاً." className="md:col-span-2">
             <Input id="simple-sku" value={sku} onChange={(e) => setSku(e.target.value.toUpperCase())} dir="ltr" placeholder="PR-BOOK-ARB" />
           </Field>
         </CardContent>
@@ -611,9 +611,8 @@ export default function SimpleProductForm({
         <CardHeader className="flex flex-row items-center justify-between">
           <div>
             <CardTitle className="text-base">الوحدات والباركود والأسعار</CardTitle>
-            <p className="text-xs text-muted-foreground mt-1">
-              لكل وحدة باركودها المستقل وسعرها. أضِف وحدة أكبر (درزن/كرتون) بمعامل تحويلها.
-              «بدائل» = باركودات إضافية لنفس الوحدة (نفس التكلفة/السعر/المخزون).
+            <p className="text-xs text-muted-foreground mt-0.5">
+              لكل وحدة باركود وسعر مستقل، ويمكن إضافة وحدات أكبر بمعامل تحويل.
             </p>
           </div>
           <Button type="button" variant="outline" size="sm" onClick={addUnit}>+ وحدة</Button>
@@ -771,8 +770,8 @@ export default function SimpleProductForm({
       <Card>
         <CardHeader>
           <CardTitle className="text-base">التكلفة والمخزون الافتتاحي</CardTitle>
-          <p className="text-xs text-muted-foreground mt-1">
-            التكلفة موحّدة للمنتج (بالوحدة الأساس). الرصيد الافتتاحي لكل فرع يُسجَّل حركة OPENING — اتركه صفراً إن لم يتوفّر.
+          <p className="text-xs text-muted-foreground mt-0.5">
+            التكلفة للوحدة الأساس؛ اترك الرصيد صفراً عند عدم توفره.
           </p>
         </CardHeader>
         <CardContent className="space-y-4">

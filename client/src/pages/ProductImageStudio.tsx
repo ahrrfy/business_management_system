@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
+import { useSearch } from "wouter";
 import {
   Camera,
   CheckCircle2,
@@ -58,12 +59,13 @@ export default function ProductImageStudio({
     staleTime: 60_000,
   });
 
+  const urlSearch = useSearch();
   // تحليل معلمات الاستعلام من URL
   const { urlTab, urlBarcode, urlProductId, urlVariantId } = useMemo(() => {
     if (typeof window === "undefined") {
       return { urlTab: null, urlBarcode: null, urlProductId: null, urlVariantId: null };
     }
-    const params = new URLSearchParams(window.location.search);
+    const params = new URLSearchParams(urlSearch || window.location.search);
     const explicitTab = params.get("tab") ?? params.get("view") ?? (params.get("task") ? "review" : null);
     return {
       urlTab: explicitTab,
@@ -71,7 +73,7 @@ export default function ProductImageStudio({
       urlProductId: params.get("productId") ? Number(params.get("productId")) : null,
       urlVariantId: params.get("variantId") ? Number(params.get("variantId")) : null,
     };
-  }, []);
+  }, [urlSearch]);
 
   const barcodeParam = propInitialBarcode ?? urlBarcode ?? null;
   const productIdParam = propInitialProductId ?? urlProductId ?? null;
@@ -195,7 +197,7 @@ export default function ProductImageStudio({
         description={
           autoPublishStatusQ.data?.enabled
             ? "حسابك مخوّل بالنشر الفوري للقطاتك المعتمدة في الكتالوج ونقاط البيع"
-            : "منظومة متكاملة وخفيفة لتصوير وتجهيز واعتماد صور المنتجات بالذكاء الاصطناعي"
+            : "تصوير وتجهيز ومراجعة صور المنتجات للكتالوج ونقاط البيع"
         }
         icon={<Camera aria-hidden className="size-6 text-primary" />}
       />

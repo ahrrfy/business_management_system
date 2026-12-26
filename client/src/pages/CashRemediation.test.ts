@@ -132,7 +132,7 @@ describe("CashRemediation draft output", () => {
     expect(print.note).toMatch(/لا تنشئ إيصالاً أو قيداً/);
     expect(print.columns.map((column) => column.key)).toContain("simulationEffect");
     expect(print.columns.map((column) => column.key)).toContain("rationale");
-    expect(print.headerExtra).toContainEqual({ label: "الوضع", value: "DRY-RUN للقراءة فقط" });
+    expect(print.headerExtra).toContainEqual({ label: "الوضع", value: "محاكاة للقراءة فقط" });
   });
 
   it("يضمّن كل معرّفات المصروفات المتعارضة في التصدير والطباعة", () => {

@@ -103,7 +103,7 @@ function SupplierDossierSession({
               <div>
                 <SheetTitle className="text-lg font-bold flex items-center gap-2">
                   <Building2 aria-hidden className="size-5 text-primary" />
-                  <span>{s?.name ?? "ملف المورد 360°"}</span>
+                  <span>{s?.name ?? "الملف الشامل للمورد"}</span>
                 </SheetTitle>
                 <SheetDescription className="text-xs mt-0.5 flex flex-wrap items-center gap-1.5">
                   <span>رقم المورد: #{supplierId}</span>

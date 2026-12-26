@@ -607,7 +607,7 @@ export default function VoucherCategories() {
             <AlertTriangle aria-hidden className="size-4 mt-0.5 shrink-0" />
             <span>
               توجد {unresolvedCount} فئة بلا تصنيف محاسبي صالح. لا تُستعمل في
-              سندات «أخرى» ولا يسمح الحارس بتحويل الدفتر إلى ACTIVE حتى تُعيّن
+              سندات «أخرى» ولا يسمح الحارس بتفعيل الدفتر الرسمي حتى تُعيّن
               أو تُعطّل.
             </span>
           </CardContent>

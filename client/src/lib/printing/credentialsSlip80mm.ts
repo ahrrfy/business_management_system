@@ -1,5 +1,5 @@
 import { qrCodeSvgSync } from "./qr";
-import { CAIRO_FONT, openPrintWindow, esc } from "./brand";
+import { CAIRO_FONT, logoUrl, openPrintWindow, esc } from "./brand";
 
 export interface CredentialsSlip80mmData {
   companyName?: string | null;
@@ -20,7 +20,11 @@ export interface CredentialsSlip80mmData {
 export function buildCredentialsSlip80mmHtml(data: CredentialsSlip80mmData): string {
   const safeLoginUrl = data.loginUrl.trim() || "https://erp.alarabiya.online";
   const qrSvg = qrCodeSvgSync(safeLoginUrl, { size: 112 });
-  const companyTitle = data.companyName?.trim() || "مكتبة الرؤية العربية";
+  const legalCompany = data.companyName?.trim() || "";
+  const showLegalSubline =
+    Boolean(legalCompany) &&
+    legalCompany !== "مكتبة العربية" &&
+    legalCompany !== "مكتبة ومطبعة العربية";
   const identifier = data.username?.trim() || data.email?.trim() || "";
 
   return `<!DOCTYPE html>
@@ -110,7 +114,9 @@ export function buildCredentialsSlip80mmHtml(data: CredentialsSlip80mmData): str
 </head>
 <body>
   <div class="header">
-    <div class="company">${esc(companyTitle)}</div>
+    <img src="${esc(logoUrl())}" alt="شعار مكتبة ومطبعة العربية" style="height:28px;width:auto;object-fit:contain;margin:0 auto 4px;display:block" />
+    <div class="company">مكتبة العربية</div>
+    ${showLegalSubline ? `<div style="font-size:10px;font-weight:700;color:#374151;margin-top:1px">${esc(legalCompany)}</div>` : ""}
     <div class="doc-title">بطاقة تسليم حساب موظف (سرّية)</div>
   </div>
 

@@ -535,7 +535,7 @@ export function printCountSheets(d: CountSheetsPrintData): void {
       <div style="display:flex;align-items:flex-start;justify-content:space-between;
         border-bottom:2px solid #000;padding-bottom:3mm;">
         <div>
-          <p style="font-size:13px;font-weight:800;margin:0;">الرؤية العربية — قائمة عدّ ميداني</p>
+          <p style="font-size:13px;font-weight:800;margin:0;">مكتبة ومطبعة العربية — قائمة عدّ ميداني</p>
           <p style="font-size:9px;color:#333;margin:1mm 0 0 0;">
             ${esc(d.branchName)} · جلسة <span dir="ltr" style="font-family:monospace;">${esc(d.code)}</span> · ${esc(dateStr)}${d.name ? ` · ${esc(d.name)}` : ""}
           </p>

@@ -76,7 +76,30 @@ const SEV_BORDER: Record<string, string> = {
   info: "border-r-[var(--status-pending)]",
 };
 
-function AlertsPanel({ alerts, loading }: { alerts: Alert[]; loading: boolean }) {
+/** يدمج سياق الفرع والفترة في روابط التقارير الفرعية دون كسر معاملاتها القائمة. */
+function withReportContext(
+  href: string,
+  ctx: { branch?: number; from?: string; to?: string; q?: string },
+): string {
+  const [pathname, rawQuery = ""] = href.split("?");
+  const sp = new URLSearchParams(rawQuery);
+  if (ctx.branch != null && !sp.has("branch")) sp.set("branch", String(ctx.branch));
+  if (ctx.from && !sp.has("from")) sp.set("from", ctx.from);
+  if (ctx.to && !sp.has("to")) sp.set("to", ctx.to);
+  if (ctx.q && !sp.has("q")) sp.set("q", ctx.q);
+  const qs = sp.toString();
+  return qs ? `${pathname}?${qs}` : pathname;
+}
+
+function AlertsPanel({
+  alerts,
+  loading,
+  contextParams,
+}: {
+  alerts: Alert[];
+  loading: boolean;
+  contextParams: { branch?: number; from?: string; to?: string };
+}) {
   if (loading) return <Card><CardContent className="p-6"><LoadingState /></CardContent></Card>;
   if (!alerts.length) {
     return (
@@ -94,7 +117,7 @@ function AlertsPanel({ alerts, loading }: { alerts: Alert[]; loading: boolean })
   return (
     <div className="space-y-2">
       {alerts.map((a) => (
-        <Link key={a.key} href={a.href}>
+        <Link key={a.key} href={withReportContext(a.href, contextParams)}>
           <Card className={`cursor-pointer border-r-4 ${SEV_BORDER[a.severity] ?? ""} transition hover:bg-accent/40`}>
             <CardContent className="flex items-center gap-3 p-3">
               <span className={`size-2.5 shrink-0 rounded-full ${SEV_DOT[a.severity] ?? "bg-muted"}`} aria-hidden />
@@ -124,7 +147,7 @@ function Leaderboard<T>({
   icon: typeof Users;
   rows: T[];
   empty: string;
-  render: (r: T) => { name: string; amount: string; sub: string };
+  render: (r: T) => { name: string; amount: string; sub: string; rowHref?: string };
   href?: string;
   hrefLabel?: string;
 }) {
@@ -152,7 +175,13 @@ function Leaderboard<T>({
                 <li key={i} className="flex items-center justify-between gap-2 text-sm">
                   <span className="flex min-w-0 items-center gap-2">
                     <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-muted text-[10px] tabular-nums text-muted-foreground">{fmtAr(i + 1)}</span>
-                    <span className="truncate">{x.name}</span>
+                    {x.rowHref ? (
+                      <Link href={x.rowHref} className="truncate hover:text-primary hover:underline">
+                        {x.name}
+                      </Link>
+                    ) : (
+                      <span className="truncate">{x.name}</span>
+                    )}
                   </span>
                   <span className="shrink-0 text-left">
                     <span className="block tabular-nums text-money-negative" dir="ltr">{formatIqd(x.amount)}</span>
@@ -293,7 +322,10 @@ export default function ReportsOverview() {
       {/* ② لوحة الإجراءات ذات الأولوية — أين الخطر؟ وماذا أفعل الآن؟ */}
       <section className="space-y-3">
         <OperationalRadarCard
-          alerts={alerts.data?.alerts ?? []}
+          alerts={(alerts.data?.alerts ?? []).map((a) => ({
+            ...a,
+            href: withReportContext(a.href, { branch: branchArg, from: r.from, to: r.to }),
+          }))}
           loading={alerts.isLoading}
           error={alerts.isError}
           sourceErrors={alerts.data?.sourceErrors}
@@ -305,7 +337,11 @@ export default function ReportsOverview() {
               <AlertTriangle className="size-4 text-stock-low" aria-hidden />
               ما يحتاج انتباهك الآن
             </h2>
-            <AlertsPanel alerts={nonRadarAlerts} loading={alerts.isLoading} />
+            <AlertsPanel
+              alerts={nonRadarAlerts}
+              loading={alerts.isLoading}
+              contextParams={{ branch: branchArg, from: r.from, to: r.to }}
+            />
           </div>
         )}
       </section>
@@ -317,18 +353,43 @@ export default function ReportsOverview() {
           icon={Users}
           rows={topAr}
           empty="لا ذمم مدينة متأخّرة."
-          href={canOpenArReminders ? "/reports/ar-reminders" : undefined}
+          href={canOpenArReminders ? withReportContext("/reports/ar-reminders", { branch: branchArg, from: r.from, to: r.to }) : undefined}
           hrefLabel="تذكيرات الذمم"
-          render={(x) => ({ name: x.customerName, amount: x.unpaidTotal, sub: x.oldestInvoiceDate ? `أقدم: ${x.oldestInvoiceDate}` : "" })}
+          render={(x) => ({
+            name: x.customerName,
+            amount: x.unpaidTotal,
+            sub: x.oldestInvoiceDate ? `أقدم: ${x.oldestInvoiceDate}` : "",
+            rowHref: withReportContext("/reports/aging-hub", {
+              branch: branchArg,
+              from: r.from,
+              to: r.to,
+              q: x.customerName,
+            }),
+          })}
         />
         <Leaderboard
           title="أعلى الموردين استحقاقاً (لهم علينا)"
           icon={Truck}
           rows={topAp}
           empty="لا ذمم دائنة قائمة."
-          href={canOpenApReminders ? "/reports/ap-reminders" : undefined}
+          href={canOpenApReminders ? withReportContext("/reports/ap-reminders", { branch: branchArg, from: r.from, to: r.to }) : undefined}
           hrefLabel="تذكيرات الدائنة"
-          render={(x) => ({ name: x.supplierName, amount: x.unpaidTotal, sub: x.oldestPoDate ? `أقدم: ${x.oldestPoDate}` : "" })}
+          render={(x) => ({
+            name: x.supplierName,
+            amount: x.unpaidTotal,
+            sub: x.oldestPoDate ? `أقدم: ${x.oldestPoDate}` : "",
+            rowHref: x.supplierId
+              ? withReportContext(`/suppliers-statement?id=${x.supplierId}`, {
+                  branch: branchArg,
+                  from: r.from,
+                  to: r.to,
+                })
+              : withReportContext("/reports/ap-reminders", {
+                  branch: branchArg,
+                  from: r.from,
+                  to: r.to,
+                }),
+          })}
         />
       </div>
     </div>

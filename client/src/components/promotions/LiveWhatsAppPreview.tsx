@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Check, CheckCheck, Copy, Edit3, MessageSquare, RotateCcw, Send, Sparkles } from "lucide-react";
+import { Check, CheckCheck, Copy, Edit3, MessageSquare, RotateCcw, Send } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -185,11 +185,10 @@ export function LiveWhatsAppPreview({ data }: LiveWhatsAppPreviewProps) {
       <div className="flex items-center justify-between w-full max-w-[340px]">
         <div className="text-xs text-muted-foreground flex items-center gap-1.5">
           <MessageSquare className="size-3.5 text-primary" />
-          <span>رسالة WhatsApp الترويجية الذكية</span>
+          <span>معاينة رسالة واتساب</span>
         </div>
         <div className="text-[10px] text-muted-foreground flex items-center gap-1 font-medium">
-          <Sparkles className="size-3 text-primary" />
-          <span>رابط المتجر الفعلي</span>
+          <span>رابط المتجر الرسمي</span>
         </div>
       </div>
 

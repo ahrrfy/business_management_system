@@ -339,7 +339,7 @@ export default function ARReminders() {
     <div className="space-y-2.5">
       <PageHeader
         title="تذكيرات الذمم الآجلة"
-        description="قائمة العملاء المتأخّرين ≥٧ أيام. راجع، ثم أرسل تذكيراً عبر واتساب أو تخطَّ برأي مُوثَّق."
+        description="متابعة الذمم المتأخرة لسبعة أيام فأكثر وإرسال التذكيرات عبر واتساب أو توثيق سبب التخطي."
       />
 
       {/* منتقي النطاق — للأدمن حصراً: عبور الفروع + كل الفروع + نطاق مدينِي الرصيد الافتتاحي. */}
@@ -588,8 +588,8 @@ function QueueTab({
                 size="icon-sm"
                 onClick={() => onOpenDossier(r.customerId)}
                 className="text-primary hover:bg-primary/10 h-6 w-6 p-0"
-                title={`الملف الشامل 360° — ${r.customerName}`}
-                aria-label={`الملف الشامل 360° — ${r.customerName}`}
+                title={`الملف الموحّد للعميل — ${r.customerName}`}
+                aria-label={`الملف الموحّد للعميل — ${r.customerName}`}
               >
                 <UserCheck className="size-3.5" aria-hidden />
               </Button>
@@ -714,7 +714,7 @@ function QueueTab({
                 {
                   key: "dossier",
                   kind: "view",
-                  label: "الملف الشامل 360°",
+                  label: "الملف الموحّد للعميل",
                   icon: UserCheck,
                   onSelect: () => onOpenDossier(r.customerId),
                   gate: { module: "crm", level: "READ" },
@@ -879,8 +879,8 @@ function HistoryTab({
                 size="icon-sm"
                 onClick={() => onOpenDossier(r.customerId)}
                 className="text-primary hover:bg-primary/10 h-6 w-6 p-0"
-                title={`الملف الشامل 360° — ${r.customerName}`}
-                aria-label={`الملف الشامل 360° — ${r.customerName}`}
+                title={`الملف الموحّد للعميل — ${r.customerName}`}
+                aria-label={`الملف الموحّد للعميل — ${r.customerName}`}
               >
                 <UserCheck className="size-3.5" aria-hidden />
               </Button>

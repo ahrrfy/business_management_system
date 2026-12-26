@@ -232,7 +232,7 @@ export function OfflineSyncChip({
           type="button"
           className={cn(
             placement === "floating"
-              ? "fixed bottom-3 left-3 z-[140] flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-bold shadow-lg"
+              ? "fixed bottom-[calc(4.25rem+env(safe-area-inset-bottom,0px))] lg:bottom-3 left-3 z-40 flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-bold shadow-lg"
               : "inline-flex h-[var(--ui-control)] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-bold",
             chipTone,
           )}

@@ -90,6 +90,11 @@ export function RecordForm({
   useUnsavedGuard(editable && isDirty);
 
   const [outcome, setOutcome] = React.useState<SaveOutcome | null>(null);
+  const [hasEdited, setHasEdited] = React.useState(false);
+  React.useEffect(() => {
+    if (isDirty) setHasEdited(true);
+    else if (outcome?.status === "SAVED") setHasEdited(false);
+  }, [isDirty, outcome]);
   /*
    * نتيجةُ «تم الحفظ» تُخفى حين يعود النموذج متّسخاً: بقاؤها فوق تعديلٍ جديد يوهم أنّ الجديد
    * محفوظ. أمّا الرفض/التعارض/الطلب المعلّق فتبقى حتى المحاولة التالية — سببُ الفشل لا يُخفى بالكتابة.
@@ -123,7 +128,7 @@ export function RecordForm({
     <div
       data-slot="record-form"
       data-mode={mode}
-      className={cn("space-y-4", className)}
+      className={cn("space-y-4", editable && "pb-36", className)}
       onKeyDown={(event) => {
         if (event.key === "Enter" && event.target instanceof HTMLTextAreaElement) {
           event.stopPropagation();
@@ -147,6 +152,7 @@ export function RecordForm({
           isPending={isPending}
           blockedBy={blockedBy}
           disabledReason={disabledReason}
+          deferBlockers={mode === "create" && !isDirty && !hasEdited}
           saveLabel={saveLabel ?? (mode === "edit" ? ACTION_LABELS.saveChanges : ACTION_LABELS.save)}
           outcome={shown}
           hint={barHint}

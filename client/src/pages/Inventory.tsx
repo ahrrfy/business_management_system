@@ -1,7 +1,5 @@
-import { INVENTORY_MOVEMENT_LABEL as MTYPE } from "@shared/inventoryTerms";
 import { isQuantity } from "@shared/quantity";
-import { RowActions } from "@/components/list";
-import { FilterField, FilterShell, SearchField } from "@/components/list";
+import { RowActions, SearchField } from "@/components/list";
 import { PageHeader } from "@/components/PageHeader";
 import { ProductScanIdentityCard } from "@/components/scan/ProductScanIdentityCard";
 import { CameraScanner } from "@/components/scan/CameraScanner";
@@ -14,19 +12,15 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Textarea } from "@/components/ui/textarea";
-import { MoneyInput } from "@/components/form/MoneyInput";
 import { confirm } from "@/lib/confirm";
-import { fmtDate, fmtDateTime } from "@/lib/date";
+import { fmtDate } from "@/lib/date";
 import { exportRows } from "@/lib/export";
 import { fetchAllPaged } from "@/lib/fetchAllRows";
 import { D, fmt, fmtInt, formatQuantity } from "@/lib/money";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { notify } from "@/lib/notify";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { groupCategoriesTree } from "@/lib/categoryTree";
@@ -36,15 +30,12 @@ import { useUrlFilters } from "@/hooks/useUrlFilters";
 import { FILTER_LABELS } from "@shared/uiContracts";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { variantDisplayName, variantDescriptor } from "@shared/variantDisplay";
-import { moduleAccessAllowed, type PermissionMap } from "@shared/permissions";
 import { canLifecycleOperation } from "@/lib/lifecycleOperationAccess";
-import { Camera, CheckCircle2, ExternalLink, Layers3, Scale, XCircle } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "wouter";
+import { Camera, CheckCircle2, RotateCcw, XCircle } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { InventoryModals } from "@/components/inventory/InventoryModals";
 import { LowStockReorderBanner } from "@/components/inventory/LowStockReorderBanner";
 import { MakerPendingWithdrawButton } from "@/components/inventory/MakerPendingWithdrawButton";
-import { MovementSource, movementSourceText } from "@/components/inventory/MovementSource";
 
 
 
@@ -68,16 +59,6 @@ export default function Inventory() {
   const canAdjust = canLifecycleOperation(me.data, "stocktakes.create", role === "admin" || role === "manager" || role === "warehouse");
   // التسوية المضمّنة سطر-بسطر للمدير فقط — المسار المعتمد للجميع صار جلسة جرد موثّقة.
   const canInlineAdjust = canLifecycleOperation(me.data, "inventory.adjust", role === "admin" || role === "manager");
-  const legacyCostWaves = me.data
-    ? moduleAccessAllowed(
-        me.data.role,
-        (me.data.permissionsOverride ?? null) as PermissionMap | null,
-        "inventory",
-        "FULL",
-        ["manager"],
-      )
-    : false;
-  const canCostWaves = canLifecycleOperation(me.data, "inventory.costWaves", legacyCostWaves);
   const myBranch = me.data?.branchId ?? 1;
 
   const branches = trpc.branches.list.useQuery(undefined, { enabled: canPickBranch });
@@ -114,11 +95,6 @@ export default function Inventory() {
   };
   const onHand = trpc.inventory.onHand.useQuery(
     { ...onHandInput, limit: PAGE_SIZE, offset: page * PAGE_SIZE },
-    { enabled: me.data != null },
-  );
-  // «آخر الحركات» بالأسماء (movementsRich) بدل الحركات الخام بأرقام المتغيّرات.
-  const movements = trpc.inventory.movementsRich.useQuery(
-    { branchId, limit: 20 },
     { enabled: me.data != null },
   );
 
@@ -432,18 +408,20 @@ export default function Inventory() {
   // مصفوفة صرفة بلا COUNT — صفحة مكتملة تعني غالباً وجود المزيد (تقريب paginateKeyset في وضع offset).
   const hasMore = rows.length === PAGE_SIZE;
   const lowStockSummary = trpc.inventory.lowStock.useQuery(f.branch ? { branchId: Number(f.branch) } : undefined);
-  const lowCount = lowStockSummary.data?.lowVariantIds.length ?? 0;
   const canManagePurchases = canLifecycleOperation(me.data, "purchases.createOrder", role === "admin" || role === "manager" || role === "purchasing");
-  /**
-   * عدّاد الفلاتر المفعّلة — **بلا حقل البحث** (اصطلاح ListToolbar القائم) كي لا يقفز
-   * العدّاد مع كل حرف يكتبه الموظّف. زرّ التصفير في FilterShell يظهر تبعاً له.
-   */
   const activeFilterCount =
     (f.cat !== "all" ? 1 : 0) + (f.low ? 1 : 0) + (f.neg ? 1 : 0) + (f.branch ? 1 : 0) + (f.q ? 1 : 0);
 
   const exportColumns = [
     { key: "productName" as const, header: "المنتج" },
-    { key: "sku" as const, header: "المتغيّر / SKU", map: (r: OnHandRow) => variantLabel(r) + " (" + r.sku + ")" },
+    {
+      key: "sku" as const,
+      header: "المتغيّر / رمز الصنف",
+      map: (r: OnHandRow) => {
+        const lbl = variantLabel(r);
+        return lbl === r.sku ? r.sku : `${lbl} (${r.sku})`;
+      },
+    },
     { key: "quantity" as const, header: "الرصيد", map: (r: OnHandRow) => r.quantity },
     { key: "minStock" as const, header: "الحد الأدنى", map: (r: OnHandRow) => r.minStock ?? 0 },
     { key: "isLow" as const, header: "الحالة", map: (r: OnHandRow) => (r.isLow ? "منخفض" : "متوفّر") },
@@ -464,13 +442,22 @@ export default function Inventory() {
     },
     {
       id: "variant",
-      header: "المتغيّر / SKU",
-      accessorFn: (r) => `${variantLabel(r)} (${r.sku})`,
-      cell: ({ row }) => (
-        <span className="text-xs">
-          {variantLabel(row.original)} <span className="text-muted-foreground font-mono" dir="ltr">({row.original.sku})</span>
-        </span>
-      ),
+      header: "المتغيّر / رمز الصنف",
+      accessorFn: (r) => {
+        const lbl = variantLabel(r);
+        return lbl === r.sku ? r.sku : `${lbl} (${r.sku})`;
+      },
+      cell: ({ row }) => {
+        const lbl = variantLabel(row.original);
+        if (lbl === row.original.sku) {
+          return <span className="text-xs font-mono text-muted-foreground" dir="ltr">{row.original.sku}</span>;
+        }
+        return (
+          <span className="text-xs">
+            {lbl} <span className="text-muted-foreground font-mono" dir="ltr">({row.original.sku})</span>
+          </span>
+        );
+      },
     },
     {
       id: "quantity",
@@ -606,7 +593,7 @@ export default function Inventory() {
                 key: "transfer",
                 kind: "create",
                 label: "تحويل بين الفروع",
-                href: "/transfers",
+                href: `/inventory?tab=transfers&variantId=${r.variantId}${branchId ? `&fromBranchId=${branchId}` : ""}`,
                 gate: { roles: ["warehouse", "manager"], module: "inventory", level: "FULL" },
               },
               {
@@ -624,113 +611,130 @@ export default function Inventory() {
   ];
 
   return (
-    <div className="space-y-2.5">
-      <PageHeader
-        title="المخزون"
-        description="الأرصدة الحالية لكل منتج مع تسوية يدوية (جرد/تلف/تصحيح) تُسجَّل كحركة تدقيق، وسجلّ آخر الحركات."
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-            {lowCount > 0 && (
-              <span className="badge-stock-low rounded-full px-3 py-1 text-xs">
-                {fmtInt(lowCount)} منتج تحت الحد الأدنى
-              </span>
-            )}
-            {canCostWaves && (
-              <Button asChild size="sm" variant="outline">
-                <Link href="/inventory?tab=cost-waves">
-                  <Layers3 aria-hidden /> موجات التكلفة
-                </Link>
-              </Button>
-            )}
-          </div>
-        }
-      />
+    <div className="space-y-2">
+      <PageHeader title="المخزون" />
 
-      {/*
-        الموجة ١ من حملة توحيد الواجهات (docs/ui-unification-campaign.md):
-        كان هذا الغلاف يدوياً بتوقيع شبكةٍ خاصّ (`grid-cols-1 md:grid-cols-3 items-end`)
-        ومفاتيحَ ثنائية محشورةً في خلايا الشبكة بارتفاعٍ مزيَّف (`h-9`)، وتسميةِ بحثٍ
-        غير مربوطة بحقلها، و`ml-1` فيزيائيّ (يقلب اتّجاهه في RTL).
-      */}
-      <FilterShell
-        columns={3}
-        activeCount={activeFilterCount}
-        onReset={() => {
-          setLastScannedBarcode(null);
-          resetF();
-          setPage(0);
-        }}
-        toggles={
-          <>
-            <label className="flex items-center gap-2 text-xs">
-              <input type="checkbox" className="size-3.5" checked={lowOnly} onChange={(e) => patchF({ low: e.target.checked ? "1" : "" })} />
-              <span className="text-muted-foreground">تحت الحد الأدنى فقط</span>
-            </label>
-            <label className="flex items-center gap-2 text-xs">
-              <input type="checkbox" className="size-3.5" checked={negativeOnly} onChange={(e) => patchF({ neg: e.target.checked ? "1" : "" })} />
-              <span className="text-muted-foreground">السوالب فقط (بانتظار الجرد الافتتاحي)</span>
-            </label>
-          </>
-        }
+      <div
+        role="search"
+        aria-label="تصفية وبحث المخزون"
+        className="flex flex-wrap items-center gap-2 rounded-xl border border-border/80 bg-card/90 px-2.5 py-1.5 shadow-2xs"
       >
+        <div className="flex min-w-[220px] flex-1 items-center gap-1.5">
+          <SearchField
+            className="min-w-0 flex-1"
+            value={f.q}
+            barcode
+            placeholder="ابحث بالاسم أو رمز الصنف أو امسح الباركود…"
+            onChange={(value) => {
+              setLastScannedBarcode(null);
+              patchF({ q: value });
+            }}
+            onScan={handleInventoryBarcode}
+          />
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            className="size-8 shrink-0"
+            onClick={() => setCameraOpen(true)}
+            aria-label="مسح باركود المخزون بالكاميرا"
+            title="مسح بالكاميرا"
+          >
+            <Camera aria-hidden className="size-4" />
+          </Button>
+        </div>
+
         {canPickBranch && (
-          <FilterField label="الفرع">
-            <AppSelect
-              id="inv-branch"
-              value={String(branchId)}
-              onValueChange={(v) => patchF({ branch: v })}
-            >
-              {(branches.data ?? []).map((b) => (
-                <option key={Number(b.id)} value={String(Number(b.id))}>{b.name}</option>
-              ))}
-            </AppSelect>
-          </FilterField>
-        )}
-        <FilterField label="بحث (اسم/SKU/متغيّر/باركود)" wide>
-          <div className="flex items-center gap-1.5">
-            <SearchField
-              className="min-w-0 flex-1"
-              value={f.q}
-              barcode
-              placeholder="اكتب الاسم أو SKU أو امسح أي باركود"
-              onChange={(value) => {
-                setLastScannedBarcode(null);
-                patchF({ q: value });
-              }}
-              onScan={handleInventoryBarcode}
-            />
-            <Button
-              type="button"
-              variant="outline"
-              size="icon"
-              className="size-8 shrink-0"
-              onClick={() => setCameraOpen(true)}
-              aria-label="مسح باركود المخزون بالكاميرا"
-              title="مسح بالكاميرا"
-            >
-              <Camera aria-hidden className="size-4" />
-            </Button>
-          </div>
-        </FilterField>
-        <FilterField label="الفئة">
-          <AppSelect id="inv-category" value={f.cat} onValueChange={(v) => patchF({ cat: v })}>
-            <option value="all">كل الفئات</option>
-            <option value="0">— بلا فئة —</option>
-            {groupCategoriesTree(categoriesQ.data ?? []).map(({ top, children }) =>
-              children.length ? (
-                <optgroup key={top.id} label={top.name}>
-                  <option value={String(top.id)}>{top.name} (عام)</option>
-                  {children.map((c) => (
-                    <option key={c.id} value={String(c.id)}>{c.name}</option>
-                  ))}
-                </optgroup>
-              ) : (
-                <option key={top.id} value={String(top.id)}>{top.name}</option>
-              ),
-            )}
+          <AppSelect
+            id="inv-branch"
+            aria-label="الفرع"
+            size="sm"
+            className="h-8 w-36"
+            value={String(branchId)}
+            onValueChange={(v) => patchF({ branch: v })}
+          >
+            {(branches.data ?? []).map((b) => (
+              <option key={Number(b.id)} value={String(Number(b.id))}>{b.name}</option>
+            ))}
           </AppSelect>
-        </FilterField>
-      </FilterShell>
+        )}
+
+        <AppSelect
+          id="inv-category"
+          aria-label="الفئة"
+          size="sm"
+          className="h-8 w-40"
+          value={f.cat}
+          onValueChange={(v) => patchF({ cat: v })}
+        >
+          <option value="all">كل الفئات</option>
+          <option value="0">— بلا فئة —</option>
+          {groupCategoriesTree(categoriesQ.data ?? []).map(({ top, children }) =>
+            children.length ? (
+              <optgroup key={top.id} label={top.name}>
+                <option value={String(top.id)}>{top.name} (عام)</option>
+                {children.map((c) => (
+                  <option key={c.id} value={String(c.id)}>{c.name}</option>
+                ))}
+              </optgroup>
+            ) : (
+              <option key={top.id} value={String(top.id)}>{top.name}</option>
+            ),
+          )}
+        </AppSelect>
+
+        <div className="inline-flex items-center gap-0.5 rounded-lg border border-border/70 bg-muted/50 p-0.5">
+          <button
+            type="button"
+            aria-pressed={lowOnly}
+            onClick={() => patchF({ low: lowOnly ? "" : "1" })}
+            className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+              lowOnly
+                ? "bg-background text-foreground shadow-2xs"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            تحت الحد الأدنى
+          </button>
+          <button
+            type="button"
+            aria-pressed={negativeOnly}
+            onClick={() => patchF({ neg: negativeOnly ? "" : "1" })}
+            className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+              negativeOnly
+                ? "bg-background text-foreground shadow-2xs"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            السوالب
+          </button>
+        </div>
+
+        {activeFilterCount > 0 && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+            onClick={() => {
+              setLastScannedBarcode(null);
+              resetF();
+              setPage(0);
+            }}
+          >
+            <RotateCcw aria-hidden className="size-3.5" />
+            {FILTER_LABELS.reset}
+          </Button>
+        )}
+      </div>
+
+      <LowStockReorderBanner
+        branchId={f.branch ? Number(f.branch) : undefined}
+        lowCount={lowStockSummary.data?.lowCount ?? 0}
+        outOfStockCount={lowStockSummary.data?.outOfStockCount ?? 0}
+        lowVariantIds={lowStockSummary.data?.lowVariantIds ?? []}
+        canManagePurchases={canManagePurchases}
+      />
 
       {scannedSearchActive && scannedLookupLoading && (
         <div ref={scanIdentityRef}>
@@ -1002,16 +1006,8 @@ export default function Inventory() {
         </Card>
       )}
 
-      <LowStockReorderBanner
-        branchId={f.branch ? Number(f.branch) : undefined}
-        lowCount={lowStockSummary.data?.lowCount ?? 0}
-        outOfStockCount={lowStockSummary.data?.outOfStockCount ?? 0}
-        lowVariantIds={lowStockSummary.data?.lowVariantIds ?? []}
-        canManagePurchases={canManagePurchases}
-      />
-
       <Card ref={stockTableRef}>
-        <CardHeader className="flex-row items-center justify-between">
+        <CardHeader className="flex-row items-center justify-between py-2.5">
           <CardTitle className="text-base">الأرصدة الحالية</CardTitle>
           <div className="flex items-center gap-3">
             <span className="text-xs text-muted-foreground">
@@ -1041,14 +1037,6 @@ export default function Inventory() {
           </div>
         </CardHeader>
         <CardContent className="p-0">
-          {hasMore && (
-            <p className="px-3 py-2 text-xs text-muted-foreground border-b bg-muted/30">
-              القائمة مقسّمة صفحات — تنقّل بالترقيم أسفل الجدول، و«تصدير Excel» ينزّل كامل النتائج المطابقة للفلاتر.
-            </p>
-          )}
-          {/* الترقيم خادميّ (limit/offset بلا COUNT ⇒ hasMore) ⇒ شريطٌ واحدٌ داخل الجدول؛
-              الشريط المنفصل الذي كان تحته حُذف كي لا يقفز ترقيمان بمقدارَين فتُتخطّى صفوفٌ صامتاً.
-              والبحث والفلاتر في شريط الأدوات أعلى الصفحة (تغذّي الاستعلام) ⇒ لا بحثَ داخليّ. */}
           <DataTable<OnHandRow>
             columns={stockColumns}
             data={rows}
@@ -1056,93 +1044,17 @@ export default function Inventory() {
             externalFiltersActive={activeFilterCount > 0}
             loading={onHand.isLoading}
             errorState={{ isError: onHand.isError, message: onHand.error?.message, onRetry: () => void onHand.refetch() }}
-            /* `!` إلزاميّ: صفُّ DataTable يحمل `odd:bg-background even:bg-muted/20` وحاويتُه
-               تحمل `[&_tbody_tr:nth-child(even)]:bg-muted/20` — وكلاهما أعلى تخصيصاً من صنفِ
-               خلفيةٍ عاديّ، فتُبتلَع نبرةُ الصفّ المنخفض صامتةً (كانت تعمل في الجدول الخامّ). */
             getRowClassName={(r) => (r.isLow ? "!bg-[var(--sem-warn-bg)]" : undefined)}
             emptyText={page > 0 ? "لا صفوف في هذه الصفحة — ارجع للصفحة السابقة." : "لا منتجات برصيد في هذا الفرع. أضف رصيداً افتتاحياً أو سجّل استلام شراء."}
-            /* بلا هذه يُقال «أضف رصيداً افتتاحياً» بينما الصفوف موجودةٌ ومحجوبةٌ ببحثٍ أو فلتر. */
             emptyFilteredState={(
               <div className="space-y-2">
                 <div>لا منتجات مطابقة للبحث أو الفلاتر الحالية.</div>
-                {/* زرٌّ فعليّ بتسمية العقد بدل إعادة كتابة نصّ الزرّ في الجملة. */}
                 <Button variant="outline" size="sm" onClick={resetF}>
                   {FILTER_LABELS.reset}
                 </Button>
               </div>
             )}
             serverPagination={{ page, onPageChange: setPage, pageSize: PAGE_SIZE, hasMore, isFetching: onHand.isFetching }}
-          />
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader className="flex-row items-center justify-between">
-          <CardTitle className="text-base">آخر الحركات</CardTitle>
-          <Link href="/inventory-movements" className="text-xs text-muted-foreground hover:text-foreground inline-flex items-center gap-1">
-            <ExternalLink aria-hidden className="size-3.5" /> كل الحركات بالفلاتر
-          </Link>
-        </CardHeader>
-        <CardContent className="p-0">
-          <DataTable
-            {...PANEL_TABLE}
-            data={movements.data?.rows ?? []}
-            loading={movements.isLoading}
-            emptyText="لا حركات مخزون بعد."
-            columns={[
-              { id: "date", header: "التاريخ", meta: { kind: "datetime" }, cell: ({ row }) => <span className="text-xs">{fmtDateTime(row.original.createdAt)}</span> },
-              {
-                id: "product",
-                header: "المنتج",
-                meta: { width: "wide" },
-                cell: ({ row }) => (
-                  <span className="text-xs">
-                    {row.original.productName}
-                    <span className="text-muted-foreground"> — {variantLabel(row.original)}</span>
-                  </span>
-                ),
-              },
-              { id: "type", header: "النوع", cell: ({ row }) => <span className="text-xs">{MTYPE[row.original.movementType] ?? row.original.movementType}</span> },
-              {
-                id: "qty",
-                header: "الكمية (أساس)",
-                meta: { kind: "number", align: "center" },
-                cell: ({ row }) => {
-                  const s = row.original.signedQty;
-                  const text =
-                    s > 0
-                      ? `+${formatQuantity(s)}`
-                      : s < 0
-                        ? `−${formatQuantity(Math.abs(s))}`
-                        : formatQuantity(0);
-                  return (
-                    <span
-                      className={`font-semibold tabular-nums ${
-                        s > 0
-                          ? "text-money-positive"
-                          : s < 0
-                            ? "text-money-negative"
-                            : "text-muted-foreground"
-                      }`}
-                      dir="ltr"
-                    >
-                      {text}
-                    </span>
-                  );
-                },
-              },
-              {
-                id: "ref",
-                header: "المرجع",
-                accessorFn: (r) => r.stocktakeSource ? movementSourceText(r.stocktakeSource) : `${r.referenceType ?? "—"}${r.referenceId ? ` #${r.referenceId}` : ""}`,
-                meta: { wrap: true },
-                cell: ({ row }) => row.original.stocktakeSource ? <MovementSource source={row.original.stocktakeSource} /> : (
-                  <span className="text-muted-foreground text-xs">
-                    {row.original.referenceType ?? "—"}{row.original.referenceId ? ` #${row.original.referenceId}` : ""}
-                  </span>
-                ),
-              },
-            ]}
           />
         </CardContent>
       </Card>

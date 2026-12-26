@@ -37,7 +37,7 @@ import {
 } from "@shared/hr";
 import { Briefcase, ChevronLeft, ChevronRight, Copy, Eye, ExternalLink, FileSpreadsheet, FileText, GripVertical, Image as ImageIcon, Link as LinkIcon, MapPin, Pencil, Phone, Plus, Trash2, UserPlus, Users } from "lucide-react";
 import { useMemo, useState } from "react";
-import { useLocation } from "wouter";
+import { Link, useLocation } from "wouter";
 import { selectClsSm } from "@/lib/ui/formStyles";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
@@ -180,10 +180,10 @@ export default function Recruitment() {
   }
 
   return (
-    <div className="space-y-2.5">
-      <PageHeader title="التوظيف" description="أعلِن الوظائف الشاغرة على المعرض العام، وتابِع المتقدّمين عبر مسار المراحل." />
+    <div className="space-y-2.5" dir="rtl">
+      <PageHeader title="التوظيف" description="نشر الوظائف الشاغرة ومتابعة المتقدّمين." />
 
-      <Tabs value={tab} onValueChange={setTab}>
+      <Tabs value={tab} onValueChange={setTab} dir="rtl">
         <TabsList>
           <TabsTrigger value="vacancies">
             <Briefcase className="size-4 me-1.5" /> الوظائف الشاغرة
@@ -193,7 +193,7 @@ export default function Recruitment() {
           </TabsTrigger>
         </TabsList>
 
-        <TabsContent value="vacancies" className="mt-4">
+        <TabsContent value="vacancies" className="mt-3">
           <VacanciesTab
             publicUrl={publicUrl}
             branches={recOptsQ.data?.branches ?? []}
@@ -201,14 +201,14 @@ export default function Recruitment() {
           />
         </TabsContent>
 
-        <TabsContent value="applicants" className="mt-3 space-y-3">
+        <TabsContent value="applicants" className="mt-3 space-y-2.5">
           {/* شريط المسارين المدمج: الرابط الخارجي + الاستمارة الورقية */}
           <Card>
-            <CardContent className="py-2.5 px-3.5 flex flex-wrap items-center justify-between gap-2.5">
+            <CardContent className="py-2.5 px-3.5 flex flex-wrap items-center justify-between gap-2.5" dir="rtl">
               <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground shrink-0" title="شارك الرابط العام مع المتقدّمين ليصل طلبهم مباشرة إلى مرحلة «جديد»">
-                  <LinkIcon className="size-3.5 text-primary" />
-                  رابط التقديم العام:
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground shrink-0" dir="rtl" title="شارك الرابط العام مع المتقدّمين ليصل طلبهم مباشرة إلى مرحلة «جديد»">
+                  <LinkIcon className="size-3.5 text-primary" aria-hidden />
+                  <span>رابط التقديم العام:</span>
                 </span>
                 <input readOnly value={publicUrl} dir="ltr" className="w-64 max-w-full h-8 rounded-md border border-input bg-muted px-2.5 text-xs tabular-nums font-mono" aria-label="رابط التقديم العام" />
                 <Button size="sm" variant="outline" className="h-8 text-xs" onClick={copyLink}>
@@ -272,9 +272,7 @@ export default function Recruitment() {
           {list.isError && <ErrorState message="تعذّر تحميل المتقدّمين." onRetry={() => list.refetch()} />}
 
           {/* مسار المتقدّمين (Kanban): السحب للفأرة + أزرار صريحة للمس/لوحة المفاتيح. */}
-          <div className="space-y-2">
-            <p className="text-xs leading-5 text-muted-foreground">اسحب بطاقة المتقدّم إلى المرحلة المطلوبة، أو استخدم زري «السابق» و«التالي» داخل البطاقة.</p>
-            <div className="overflow-x-auto pb-2">
+          <div className="overflow-x-auto pb-2">
               <div className="grid min-w-[1560px] grid-cols-6 gap-3">
                 {APPLICANT_STAGES.map((st) => {
                   const targetStage = st.key;
@@ -364,9 +362,11 @@ export default function Recruitment() {
                                     size="sm"
                                     variant="secondary"
                                     className="h-8 w-full text-xs"
-                                    onClick={() => setLocation(`/hr/employees/${a.convertedEmployeeId}`)}
+                                    asChild
                                   >
-                                    <UserPlus className="size-3.5" /> عُيِّن كموظف (#{a.convertedEmployeeId})
+                                    <Link href={`/hr/employees/${a.convertedEmployeeId}`}>
+                                      <UserPlus className="size-3.5" /> عُيِّن كموظف (#{a.convertedEmployeeId})
+                                    </Link>
                                   </Button>
                                 </div>
                               ) : a.stage === "accepted" && canConvertEmployee ? (
@@ -375,9 +375,11 @@ export default function Recruitment() {
                                     size="sm"
                                     variant="default"
                                     className="h-8 w-full text-xs"
-                                    onClick={() => setLocation(`/hr/employees/new?applicantId=${a.id}`)}
+                                    asChild
                                   >
-                                    <UserPlus className="size-3.5" /> تعيين كموظف
+                                    <Link href={`/hr/employees/new?applicantId=${a.id}`}>
+                                      <UserPlus className="size-3.5" /> تعيين كموظف
+                                    </Link>
                                   </Button>
                                 </div>
                               ) : null}
@@ -415,7 +417,6 @@ export default function Recruitment() {
                   );
                 })}
               </div>
-            </div>
           </div>
 
           <PaperDialog
@@ -517,14 +518,14 @@ function VacanciesTab({
   }
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-3" dir="rtl">
       {/* شريط الرابط العام + زر إضافة */}
       <Card>
-        <CardContent className="py-2.5 px-3.5 flex flex-wrap items-center justify-between gap-2.5">
+        <CardContent className="py-2.5 px-3.5 flex flex-wrap items-center justify-between gap-2.5" dir="rtl">
           <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground shrink-0" title="الوظائف المنشورة تظهر للزوّار في صفحة المعرض العام ويتقدّمون عليها مباشرة">
-              <Briefcase className="size-3.5 text-primary" />
-              معرض الوظائف العام:
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground shrink-0" dir="rtl" title="الوظائف المنشورة تظهر للزوّار في صفحة المعرض العام ويتقدّمون عليها مباشرة">
+              <Briefcase className="size-3.5 text-primary" aria-hidden />
+              <span>معرض الوظائف العام:</span>
             </span>
             <input readOnly value={publicUrl} dir="ltr" className="w-64 max-w-full h-8 rounded-md border border-input bg-muted px-2.5 text-xs tabular-nums font-mono" aria-label="رابط المعرض العام" />
             <Button size="sm" variant="outline" className="h-8 text-xs" onClick={copyLink}>
@@ -551,14 +552,13 @@ function VacanciesTab({
 
       {!list.isLoading && rows.length === 0 && (
         <Card>
-          <CardContent className="py-10 text-center">
-            <Briefcase className="size-8 mx-auto text-muted-foreground/50" />
-            <p className="text-sm text-muted-foreground mt-3">لا وظائف بعد. أضِف أول وظيفة لتظهر في المعرض العام.</p>
-            {canCreateVacancy && (
-              <Button className="mt-4" onClick={() => setEditing("new")}>
-                <Plus className="size-4" /> وظيفة جديدة
-              </Button>
-            )}
+          <CardContent className="py-8 text-center" dir="rtl">
+            <Briefcase className="size-7 mx-auto text-muted-foreground/50" aria-hidden />
+            <p className="text-sm text-muted-foreground mt-2.5" dir="rtl">
+              {canCreateVacancy
+                ? "لا وظائف شاغرة حالياً — أضف أول وظيفة لتظهر في المعرض العام."
+                : "لا وظائف شاغرة حالياً."}
+            </p>
           </CardContent>
         </Card>
       )}
@@ -830,7 +830,7 @@ function VacancyDialog({
           <div className="sm:col-span-2 lg:col-span-3 flex items-center justify-between rounded-lg border p-3 bg-muted/30">
             <div>
               <div className="text-sm font-medium">نشر في المعرض العام</div>
-              <div className="text-xs text-muted-foreground">يلزم وصف تفصيلي ومتطلبات واضحة قبل النشر في صفحة /apply</div>
+              <div className="text-xs text-muted-foreground">يلزم وصف تفصيلي ومتطلبات واضحة قبل النشر في المعرض العام.</div>
             </div>
             <Switch checked={isPublished} onCheckedChange={setIsPublished} />
           </div>

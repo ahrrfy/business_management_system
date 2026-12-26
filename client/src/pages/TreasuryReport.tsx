@@ -28,6 +28,9 @@ const selectCls =
   "h-9 rounded-md border border-input bg-transparent px-3 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
 const SHIFT_TYPE_LABEL: Record<string, string> = SHIFT_STATION_TYPE_LABELS;
 const RECONCILIATION_LABEL: Record<string, string> = SHIFT_RECONCILIATION_LABELS;
+const BLIND_COUNT_REDACTED_LABEL = "محجوب للجرد الأعمى";
+const isBlindShiftRow = (s: TS["shifts"]["rows"][number]) =>
+  (s as TS["shifts"]["rows"][number] & { blindCountProtected?: boolean }).blindCountProtected === true;
 
 export default function TreasuryReport() {
   const utils = trpc.useUtils();
@@ -54,6 +57,11 @@ export default function TreasuryReport() {
         { label: "المدفوعات", value: fmtAr(ts.totalOut), tone: "negative" },
         { label: "صافي حركة الوسائل", value: fmtAr(ts.net), tone: D(ts.net).gte(0) ? "positive" : "negative" },
         { label: "صافي حركة النقد", value: fmtAr(ts.cashNet), tone: D(ts.cashNet).gte(0) ? "positive" : "negative", hint: "صافي النقد ضمن الحركات المعروضة، وليس الرصيد المتاح" },
+        {
+          label: `النقد المعدود (${ts.shifts.count} وردية)`,
+          value: fmtAr(ts.shifts.totalCounted),
+          tone: "info",
+        },
         {
           label: "فروقات الورديات",
           value: fmtAr(ts.shifts.totalVariance),
@@ -131,11 +139,11 @@ export default function TreasuryReport() {
               { key: "status", header: "الحالة", map: (r) => r.status === "CLOSED" ? "مغلقة" : "مفتوحة" },
               { key: "openedAt", header: "فُتحت", map: (r) => fmtDateTime(r.openedAt) },
               { key: "closedAt", header: "أُغلقت", map: (r) => r.closedAt ? fmtDateTime(r.closedAt) : "—" },
-              { key: "openingBalance", header: "افتتاحي", money: true, map: (r) => Number(r.openingBalance) },
-              { key: "expectedCash", header: "نقد متوقّع", money: true, map: (r) => r.expectedCash == null ? "" : Number(r.expectedCash) },
-              { key: "countedCash", header: "نقد معدود", money: true, map: (r) => r.countedCash == null ? "" : Number(r.countedCash) },
-              { key: "variance", header: "الفرق", money: true, map: (r) => r.variance == null ? "" : Number(r.variance) },
-              { key: "reconciliationStatus", header: "التسوية", map: (r) => r.reconciliationStatus ? (RECONCILIATION_LABEL[r.reconciliationStatus] ?? r.reconciliationStatus) : "بانتظار الإغلاق" },
+              { key: "openingBalance", header: "افتتاحي", money: true, map: (r) => isBlindShiftRow(r) ? BLIND_COUNT_REDACTED_LABEL : Number(r.openingBalance) },
+              { key: "expectedCash", header: "نقد متوقّع", money: true, map: (r) => isBlindShiftRow(r) || (r.status === "OPEN" && r.expectedCash == null) ? BLIND_COUNT_REDACTED_LABEL : r.expectedCash == null ? "" : Number(r.expectedCash) },
+              { key: "countedCash", header: "نقد معدود", money: true, map: (r) => isBlindShiftRow(r) ? BLIND_COUNT_REDACTED_LABEL : r.countedCash == null ? "" : Number(r.countedCash) },
+              { key: "variance", header: "الفرق", money: true, map: (r) => isBlindShiftRow(r) ? BLIND_COUNT_REDACTED_LABEL : r.variance == null ? "" : Number(r.variance) },
+              { key: "reconciliationStatus", header: "التسوية", map: (r) => isBlindShiftRow(r) ? BLIND_COUNT_REDACTED_LABEL : r.reconciliationStatus ? (RECONCILIATION_LABEL[r.reconciliationStatus] ?? r.reconciliationStatus) : "بانتظار الإغلاق" },
             ],
             totalsRow: { id: "الإجمالي", countedCash: Number(ts.shifts.totalCounted), variance: Number(ts.shifts.totalVariance) },
           } as SheetSpec<any>,
@@ -281,26 +289,45 @@ export default function TreasuryReport() {
     {
       id: "expectedCash",
       header: "المتوقّع النقدي",
-      accessorFn: (s) => (s.expectedCash == null ? "—" : fmtAr(s.expectedCash)),
+      accessorFn: (s) =>
+        isBlindShiftRow(s) || (s.status === "OPEN" && s.expectedCash == null)
+          ? BLIND_COUNT_REDACTED_LABEL
+          : s.expectedCash == null
+            ? "—"
+            : fmtAr(s.expectedCash),
       meta: { kind: "money" },
       cell: ({ row }) =>
-        row.original.expectedCash == null ? "—" : <CopyInline value={row.original.expectedCash} display={fmtAr(row.original.expectedCash)} mono={false} />,
+        isBlindShiftRow(row.original) || (row.original.status === "OPEN" && row.original.expectedCash == null) ? (
+          <span className="text-xs text-muted-foreground">{BLIND_COUNT_REDACTED_LABEL}</span>
+        ) : row.original.expectedCash == null ? (
+          "—"
+        ) : (
+          <CopyInline value={row.original.expectedCash} display={fmtAr(row.original.expectedCash)} mono={false} />
+        ),
     },
     {
       id: "countedCash",
       header: "المعدود",
-      accessorFn: (s) => (s.countedCash == null ? "—" : fmtAr(s.countedCash)),
+      accessorFn: (s) => (isBlindShiftRow(s) ? BLIND_COUNT_REDACTED_LABEL : s.countedCash == null ? "—" : fmtAr(s.countedCash)),
       meta: { kind: "money" },
       cell: ({ row }) =>
-        row.original.countedCash == null ? "—" : <CopyInline value={row.original.countedCash} display={fmtAr(row.original.countedCash)} mono={false} />,
+        isBlindShiftRow(row.original) ? (
+          <span className="text-xs text-muted-foreground">{BLIND_COUNT_REDACTED_LABEL}</span>
+        ) : row.original.countedCash == null ? (
+          "—"
+        ) : (
+          <CopyInline value={row.original.countedCash} display={fmtAr(row.original.countedCash)} mono={false} />
+        ),
     },
     {
       id: "variance",
       header: "الفرق",
-      accessorFn: (s) => (s.variance == null ? "—" : fmtAr(s.variance)),
+      accessorFn: (s) => (isBlindShiftRow(s) ? BLIND_COUNT_REDACTED_LABEL : s.variance == null ? "—" : fmtAr(s.variance)),
       meta: { kind: "money" },
       cell: ({ row }) =>
-        row.original.variance == null ? (
+        isBlindShiftRow(row.original) ? (
+          <span className="text-xs text-muted-foreground">{BLIND_COUNT_REDACTED_LABEL}</span>
+        ) : row.original.variance == null ? (
           "—"
         ) : (
           <span className={`font-semibold ${D(row.original.variance).lt(0) ? "text-money-negative" : "text-money-positive"}`}>
@@ -311,13 +338,20 @@ export default function TreasuryReport() {
     {
       id: "reconciliationStatus",
       header: "التسوية",
-      accessorFn: (s) => (s.reconciliationStatus ? (RECONCILIATION_LABEL[s.reconciliationStatus] ?? s.reconciliationStatus) : "بانتظار الإغلاق"),
+      accessorFn: (s) =>
+        isBlindShiftRow(s)
+          ? BLIND_COUNT_REDACTED_LABEL
+          : s.reconciliationStatus
+            ? (RECONCILIATION_LABEL[s.reconciliationStatus] ?? s.reconciliationStatus)
+            : "بانتظار الإغلاق",
       meta: { kind: "status" },
       cell: ({ row }) => (
-        <span className="text-xs">
-          {row.original.reconciliationStatus
-            ? (RECONCILIATION_LABEL[row.original.reconciliationStatus] ?? row.original.reconciliationStatus)
-            : "بانتظار الإغلاق"}
+        <span className="text-xs text-muted-foreground">
+          {isBlindShiftRow(row.original)
+            ? BLIND_COUNT_REDACTED_LABEL
+            : row.original.reconciliationStatus
+              ? (RECONCILIATION_LABEL[row.original.reconciliationStatus] ?? row.original.reconciliationStatus)
+              : "بانتظار الإغلاق"}
         </span>
       ),
     },
@@ -485,46 +519,6 @@ export default function TreasuryReport() {
           )}
         </CardContent>
       </Card>
-
-      {/* ملخّص فروقات الورديات */}
-      {ts && (
-        <Card>
-          <CardContent className="pt-4 pb-3">
-            <h2 className="mb-3 text-sm font-bold">ملخّص الورديات في الفترة</h2>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div className="rounded-md border p-3 text-center">
-                <p className="text-xs text-muted-foreground">عدد الورديات</p>
-                <p className="text-lg font-bold tabular-nums" dir="ltr">
-                  <CopyInline value={String(ts.shifts.count)} display={String(ts.shifts.count)} mono={false} />
-                </p>
-              </div>
-              <div className="rounded-md border p-3 text-center">
-                <p className="text-xs text-muted-foreground">النقد المعدود</p>
-                <p className="text-lg font-bold tabular-nums" dir="ltr">
-                  <CopyInline
-                    value={String(ts.shifts.totalCounted)}
-                    display={fmtAr(ts.shifts.totalCounted)}
-                    mono={false}
-                  />
-                </p>
-              </div>
-              <div className="rounded-md border p-3 text-center">
-                <p className="text-xs text-muted-foreground">إجمالي الفروقات</p>
-                <p
-                  className={`text-lg font-bold tabular-nums ${D(ts.shifts.totalVariance).lt(0) ? "text-money-negative" : "text-money-positive"}`}
-                  dir="ltr"
-                >
-                  <CopyInline
-                    value={String(ts.shifts.totalVariance)}
-                    display={fmtAr(ts.shifts.totalVariance)}
-                    mono={false}
-                  />
-                </p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-      )}
 
       {ts && (
         <Card>

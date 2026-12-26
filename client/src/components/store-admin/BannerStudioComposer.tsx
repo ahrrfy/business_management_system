@@ -28,8 +28,8 @@ import {
   Save,
   ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
   Smartphone,
-  Sparkles,
   Sun,
   Trash2,
   X,
@@ -918,7 +918,7 @@ export function BannerStudioComposer({
           {subject.mode !== "UPLOAD" ? (
             <section className="space-y-3.5 rounded-xl border border-border bg-muted/15 p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-bold text-foreground">2. التدرج اللوني والإضاءة والفعاليات الإعلانية</span>
+                <span className="text-xs font-bold text-foreground">2. الألوان والإضاءة والتكوين البصري</span>
                 <div className="flex flex-wrap gap-1 rounded-lg border border-border bg-background p-0.5">
                   <button
                     type="button"
@@ -940,7 +940,7 @@ export function BannerStudioComposer({
                         : "text-muted-foreground hover:text-foreground"
                     }`}
                   >
-                    مشهد سينمائي هجين (حفظ المنتج 100%)
+                    خلفية استوديو هجينة (حفظ المنتج 100%)
                   </button>
                 </div>
               </div>
@@ -1038,8 +1038,8 @@ export function BannerStudioComposer({
 
                 <div className="space-y-1.5">
                   <span className="flex items-center gap-1 text-[11px] font-bold text-foreground">
-                    <Sparkles aria-hidden className="size-3.5 text-primary" />
-                    فعاليات وتأثيرات الوكالات
+                    <SlidersHorizontal aria-hidden className="size-3.5 text-primary" />
+                    تأثيرات الإضاءة والعمق
                   </span>
                   <div className="flex flex-wrap gap-1">
                     {EFFECT_OPTIONS.map((eff) => {

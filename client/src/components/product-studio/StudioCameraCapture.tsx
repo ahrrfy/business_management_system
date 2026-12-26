@@ -3,10 +3,10 @@ import {
   AlertCircle,
   Camera,
   Check,
+  CheckCircle2,
   Image as ImageIcon,
   Loader2,
   RotateCcw,
-  Sparkles,
   Upload,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -304,8 +304,8 @@ export function StudioCameraCapture({
       {/* تلميح الضغط المحلي وحماية الجودة */}
       <div className="text-[11px] sm:text-xs text-muted-foreground flex items-center justify-between pt-1">
         <span className="flex items-center gap-1.5">
-          <Sparkles aria-hidden className="size-3.5 text-primary" />
-          معالجة وتصحيح زوايا EXIF وHEIC فورية
+          <CheckCircle2 aria-hidden className="size-3.5 text-primary" />
+          معالجة وتصحيح زوايا EXIF وHEIC تلقائياً
         </span>
         <span>سقف الرفع: {COMPRESSION_TARGET_KB} ك.ب</span>
       </div>

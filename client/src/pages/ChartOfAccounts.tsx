@@ -8,6 +8,24 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { normalizeSearchText } from "@shared/searchNormalize";
+import { doubleEntryRoleLabel } from "@/lib/doubleEntryRoleLabels";
+
+const EXTRA_SYSTEM_ROLE_LABELS: Record<string, string> = {
+  ACCOUNTS_RECEIVABLE: "ذمم الزبائن",
+  ACCOUNTS_PAYABLE: "ذمم المجهزين",
+  CASH_IN_TRANSIT: "نقد بالطريق",
+  OPERATING_EXPENSE: "مصروفات تشغيلية",
+  EMPLOYEE_ADVANCES: "سلف الموظفين",
+  GRNI: "وصولات استلام مخزني غير مفوترة",
+  CASH_PURCHASE_CLEARING: "تسوية مشتريات نقدية",
+  SALES_RETURNS: "مردودات المبيعات",
+  SALES_DISCOUNTS: "خصومات المبيعات",
+};
+
+function formatSystemRoleAr(role: string | null | undefined): string {
+  if (!role) return "";
+  return EXTRA_SYSTEM_ROLE_LABELS[role] ?? doubleEntryRoleLabel(role);
+}
 
 /**
  * شجرة الحسابات (P0، الدفتر المزدوج) — عرضٌ للقراءة فقط في هذه المرحلة. الحسابات بياناتٌ مرجعية تُبذَر
@@ -41,13 +59,13 @@ const accountColumns: ColumnDef<AccountRow, unknown>[] = [
   {
     id: "systemRole",
     enableSorting: false,
-    header: "الدور النظاميّ (الربط)",
-    accessorFn: (r) => r.systemRole ?? "",
+    header: "الربط المحاسبي التلقائي",
+    accessorFn: (r) => formatSystemRoleAr(r.systemRole),
     cell: ({ row }) =>
       row.original.systemRole ? (
-        <code className="text-xs rounded bg-muted px-1.5 py-0.5" dir="ltr">
-          {row.original.systemRole}
-        </code>
+        <span className="inline-block rounded-md bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
+          {formatSystemRoleAr(row.original.systemRole)}
+        </span>
       ) : (
         <span className="text-xs text-muted-foreground">—</span>
       ),
@@ -66,7 +84,7 @@ export default function ChartOfAccounts() {
       .map((g) => ({
         ...g,
         rows: g.rows.filter((r) =>
-          normalizeSearchText(`${r.code} ${r.name} ${r.systemRole ?? ""}`).includes(nq),
+          normalizeSearchText(`${r.code} ${r.name} ${r.systemRole ?? ""} ${formatSystemRoleAr(r.systemRole)}`).includes(nq),
         ),
       }))
       .filter((g) => g.rows.length > 0);
@@ -76,7 +94,7 @@ export default function ChartOfAccounts() {
     <div className="space-y-4">
       <PageHeader
         title="شجرة الحسابات"
-        description="أساس الدفتر المزدوج — كل حساب مربوطٌ بالمفهوم القائم في النظام عبر «الدور النظاميّ». عرضٌ للقراءة (المرحلة الأولى)."
+        description="دليل الحسابات المعتمد للدفتر المزدوج وربط كل حساب بموضعه التشغيلي في النظام."
       />
       <div className="max-w-md">
         <UnifiedSearchInput

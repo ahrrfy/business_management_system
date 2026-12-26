@@ -458,11 +458,7 @@ export default function PurchaseOrderDetail() {
           ? usdTax.toFixed(2)
           : (d.taxAmount ?? "0"),
       taxRate: d.taxRatePercent != null ? Number(d.taxRatePercent) : null,
-      total: costHidden
-        ? "—"
-        : useUsdLines
-          ? (d.usdTotal ?? d.total ?? "0")
-          : (d.total ?? "0"),
+      total: costHidden ? "—" : (d.total || "0"),
       paidAmount: costHidden
         ? null
         : useUsdLines
@@ -555,7 +551,7 @@ export default function PurchaseOrderDetail() {
             <PurchaseOrderWithdrawButton purchaseOrderId={Number(d.id)} poNumber={d.poNumber ?? `#${d.id}`} status={d.status} expectedVersion={Number(d.version)} canWithdraw={canLifecycleOperation(me.data, "purchases.withdrawOrder", legacyEdit) && (me.data?.isOwner === true || me.data?.role === "admin" || me.data?.role === "manager" || (d.createdBy != null && Number(d.createdBy) === Number(me.data?.id)) || (d.submittedBy != null && Number(d.submittedBy) === Number(me.data?.id)))} onDone={invalidateDetail} />
             {canReverseReceipt && (d.status === "RECEIVED" || d.status === "SHORT_CLOSED" || d.status === "CONFIRMED") ? (
               <Button asChild size="sm" variant="outline">
-                <Link href="/purchases/goods-receipt-reversals">
+                <Link href={`/purchases/goods-receipt-reversals?purchaseOrderId=${d.id}`}>
                   <RotateCcw aria-hidden className="size-4" />
                   {d.status === "CONFIRMED" ? "اعادة استلام بعد العكس" : "عكس استلام / تصحيح الخطا"}
                 </Link>
@@ -592,20 +588,6 @@ export default function PurchaseOrderDetail() {
           canEdit={canEdit && openForEditing}
         />
       ) : null}
-
-      {(d.status === "RECEIVED" || d.status === "SHORT_CLOSED") && canReverseReceipt && (
-        <div className="flex items-center justify-between rounded-lg border border-border/60 bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground">
-          <div className="flex items-center gap-2">
-            <CheckCircle2 aria-hidden className="size-4 text-[var(--sem-pos)]" />
-            <span>
-              أمر الشراء مستلم ومرحّل مخزنياً ومحاسبياً. لتصحيح أي خطأ إدخال أو سهو، استخدم مسار عكس الاستلام الذري لضمان سلامة الدفاتر والمخزون.
-            </span>
-          </div>
-          <Button asChild size="sm" variant="ghost" className="h-7 text-xs">
-            <Link href="/purchases/goods-receipt-reversals">فتح مسار عكس الاستلام</Link>
-          </Button>
-        </div>
-      )}
 
       <Card>
         <CardHeader className="py-2.5 px-4">

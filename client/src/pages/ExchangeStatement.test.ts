@@ -4,9 +4,9 @@ import { describe, expect, it } from "vitest";
 const source = readFileSync(new URL("./ExchangeStatement.tsx", import.meta.url), "utf8");
 
 describe("ExchangeStatement financial presentation", () => {
-  it("يفصل control الشركة عن حيازة الدولار الفعلية حسب الفرع", () => {
+  it("يفصل رصيد الشركة الدفتري المطابق عن حيازة الدولار الفعلية حسب الفرع", () => {
     expect(source).toContain("حساب الصيرفة — دولار");
-    expect(source).toContain("قيمة control الدفترية");
+    expect(source).toContain("الرصيد الدفتري المطابق");
     expect(source).toContain("النقد الدولاري الفعلي حسب الفرع");
     expect(source).toContain("physicalUsdByBranch");
     expect(source).not.toContain("صافي التعرّض الموحَّد");

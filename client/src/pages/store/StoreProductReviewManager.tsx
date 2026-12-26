@@ -155,7 +155,7 @@ export default function StoreProductReviewManager() {
     <div className="mx-auto max-w-6xl space-y-4 pb-8">
       <PageHeader
         title="مراجعات العملاء"
-        description="اعتمد المراجعات الموثقة بعد تسليم الطلب؛ النشر لا يشمل اسم العميل أو بياناته التعريفية."
+        description="مراجعة تقييمات الطلبات المسلّمة واعتماد نشرها دون كشف هوية العميل."
       />
 
       <section

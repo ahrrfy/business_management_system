@@ -264,8 +264,8 @@ export default function PurchaseReturnDetail() {
       </Card>
       <p className="text-sm text-muted-foreground">
         {data.items.every((item) => item.historicalValueKnown)
-          ? "قيمة المخزون الأصلية موثقة؛ بيانات التكلفة الداخلية محجوبة في هذا العرض."
-          : "بعض البنود بلا دليل تكلفة تاريخية؛ يلزم تدقيقها قبل طلب العكس."}
+          ? "قيمة المخزون الأصلية موثّقة لهذا المستند."
+          : "بعض البنود بلا تكلفة تاريخية موثّقة — راجعها قبل طلب العكس."}
       </p>
       <Card>
         <CardContent className="p-0">

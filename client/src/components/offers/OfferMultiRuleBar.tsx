@@ -7,7 +7,7 @@
  */
 
 import React from "react";
-import { Layers, Plus, Sparkles, Trash2 } from "lucide-react";
+import { Layers, Plus, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -115,7 +115,7 @@ export function OfferMultiRuleBar({
           </Field>
 
           <div className="rounded-md border border-[var(--sem-info)]/30 bg-[var(--sem-info-bg)] p-2.5 text-[11px] leading-relaxed text-[var(--sem-info)] flex items-start gap-2">
-            <Sparkles className="size-3.5 shrink-0 mt-0.5" />
+            <Layers className="size-3.5 shrink-0 mt-0.5" />
             <span>
               إذا اشتركت نفس المواد بأكثر من خصم، يختار النظام للزبون تلقائياً{" "}
               <strong>العرض الأوفر له حسب الكمية بالسلة</strong>، أو يمكنك تخصيص مواد منفصلة لكل خصم بالخطوة 3.

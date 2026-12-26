@@ -1,15 +1,15 @@
 // أدوات المحاسب — حزمة شهرية بزرّ واحد (Excel متعدّد الأوراق) + فحص جودة البيانات (reconcile).
 // تستدعي endpoints موجودة عبر utils.fetch ثم تبني مصنّفاً واحداً عبر exportSheets. يحفظ شهر/سنة/فرع (reportPrefs).
 import { useMemo, useState } from "react";
+import { Link } from "wouter";
 import { AppSelect } from "@/components/ui/AppSelect";
-import { FileSpreadsheet, ShieldCheck, CheckCircle2, AlertTriangle, Loader2 } from "lucide-react";
+import { ArrowLeft, FileSpreadsheet, Loader2, ShieldCheck } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { PageHeader } from "@/components/PageHeader";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { exportSheets, type SheetSpec } from "@/lib/export";
 import { fmtAr } from "@/lib/money";
-import { fmtDateTime } from "@/lib/date";
 import { loadReportPrefs, saveReportPrefs } from "@/lib/reportPrefs";
 
 const selectCls =
@@ -97,7 +97,7 @@ export default function ReportsTools() {
           { label: "ذمم دائنة (موردون)", amount: Number(fp.apCredit) },
           { label: "تسوية مشتريات نقدية معلّقة", amount: Number(fp.cashPurchaseClearingCredit) },
           {
-            label: fp.accountingMode === "ACTIVE" ? "حقوق الملكية (موازنةُ إجبار — انظر الدليل المحاسبي النظاميّ)" : "حقوق الملكية",
+            label: fp.accountingMode === "ACTIVE" ? "حقوق الملكية (موازنة إجبار — انظر الدليل المحاسبي النظامي)" : "حقوق الملكية",
             amount: Number(fp.equity),
           },
         ];
@@ -171,8 +171,8 @@ export default function ReportsTools() {
         ];
         const invSourceNote =
           ivAt.source === "SNAPSHOT"
-            ? `لقطة اقفال معتمدة (SNAPSHOT) كما في ${to}`
-            : `رصيد حي حالي (LIVE) لعدم وجود لقطة اقفال محفوظة لتاريخ ${to}`;
+            ? `لقطة إقفال معتمدة كما في ${to}`
+            : `رصيد حي حالي لعدم وجود لقطة إقفال محفوظة لتاريخ ${to}`;
         const invTitle =
           ivAt.source === "SNAPSHOT"
             ? `${SHEET_LABEL.inventory} (كما في ${to})`
@@ -293,105 +293,30 @@ export default function ReportsTools() {
         </CardContent>
       </Card>
 
-      {/* فحص جودة البيانات */}
-      <QualityCheck enabled={isAdmin} />
-    </div>
-  );
-}
-
-function QualityCheck({ enabled }: { enabled: boolean }) {
-  const q = trpc.reports.reconcile.useQuery(undefined, { enabled, staleTime: 30_000 });
-  if (!enabled) return null;
-
-  const doubleEntryIssues = q.data
-    ? q.data.doubleEntry.gapCount +
-      q.data.doubleEntry.missingCount +
-      q.data.doubleEntry.scopeMismatchCount +
-      q.data.doubleEntry.unreconstructableCount +
-      q.data.doubleEntry.sourceMismatchCount +
-      q.data.doubleEntry.imbalancedJournalCount
-    : 0;
-  const checks = q.data
-    ? [
-        { label: "أرصدة العملاء", count: q.data.customers.length },
-        { label: "أرصدة الموردين", count: q.data.suppliers.length },
-        { label: "عهدة التوصيل", count: q.data.delivery.length },
-        { label: "المخزون", count: q.data.inventory.length },
-        { label: "الدفتر والربح", count: q.data.ledger.length },
-        { label: "طلبات المتجر", count: q.data.onlineOrders?.length ?? 0 },
-        { label: "ايتام قيود الدفتر", count: q.data.journalOrphans?.length ?? 0 },
-        { label: "استلام غير مفوتر (GRNI)", count: q.data.unbilledGoodsReceipts?.length ?? 0 },
-        { label: "سلف وذمم الموظفين", count: q.data.employeeAdvances?.length ?? 0 },
-        { label: "الدفتر المزدوج", count: doubleEntryIssues },
-      ]
-    : [];
-
-  return (
-    <Card>
-      <CardContent className="space-y-3 p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="flex items-center gap-2 text-sm font-semibold">
-            <ShieldCheck className="size-4 text-primary" aria-hidden /> فحص جودة البيانات (تدقيق التوافق)
-          </h2>
-          <span className="text-[11px] text-muted-foreground">نطاق الفحص: على مستوى الشركة كاملة (ارصدة حية)</span>
-        </div>
-        {q.isLoading ? (
-          <p className="text-sm text-muted-foreground">جارٍ الفحص…</p>
-        ) : (
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {checks.map((c) => (
-              <div key={c.label} className={`flex items-center gap-2 rounded-md border p-3 text-sm ${c.count > 0 ? "border-stock-low/40" : ""}`}>
-                {c.count > 0 ? <AlertTriangle className="size-4 text-stock-low" aria-hidden /> : <CheckCircle2 className="size-4 text-money-positive" aria-hidden />}
-                <div>
-                  <p className="font-medium">{c.label}</p>
-                  <p className="text-xs text-muted-foreground">{c.count > 0 ? `${fmtAr(c.count)} انحراف` : "متطابق"}</p>
-                </div>
+      {/* بطاقة الانتقال المباشر إلى تدقيق التوافق المالي في مركز الإقفال */}
+      {isAdmin && (
+        <Card className="border-border/70 bg-muted/20">
+          <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                <ShieldCheck className="size-5" aria-hidden />
               </div>
-            ))}
-          </div>
-        )}
-        {q.data?.operationalAudit && (
-          <div className="grid gap-3 pt-2 border-t md:grid-cols-2">
-            <div className="space-y-1.5 rounded-md border p-3 text-xs">
-              <div className="font-semibold">سجل دفعات الاستيراد الاخيرة ({fmtAr(q.data.operationalAudit.importBatches.length)})</div>
-              {q.data.operationalAudit.importBatches.length === 0 ? (
-                <p className="text-muted-foreground">لا توجد دفعات استيراد مسجلة.</p>
-              ) : (
-                <div className="space-y-1 max-h-40 overflow-auto">
-                  {q.data.operationalAudit.importBatches.map((b) => (
-                    <div key={b.id} className="flex items-center justify-between gap-2 border-b border-dashed pb-1 last:border-0">
-                      <span className="truncate">{b.batchName} ({b.importType})</span>
-                      <span className="tabular-nums text-muted-foreground" dir="ltr">
-                        {fmtAr(b.successfulRows)}/{fmtAr(b.totalRows)} • {b.status}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
+              <div>
+                <h2 className="text-sm font-semibold">تدقيق التوافق المالي ومطابقة الدفاتر</h2>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  فحص الانحرافات بين ذمم الزبائن والمجهزين وعهد التوصيل والمخزون والدفتر المحاسبي من مركز الإقفال الموحّد دون تكرار الفحص هنا.
+                </p>
+              </div>
             </div>
-            <div className="space-y-1.5 rounded-md border p-3 text-xs">
-              <div className="font-semibold">اوامر استبدال المبيعات المنفذة ({fmtAr(q.data.operationalAudit.exchangeCommands.length)})</div>
-              {q.data.operationalAudit.exchangeCommands.length === 0 ? (
-                <p className="text-muted-foreground">لا توجد اوامر استبدال مبيعات مسجلة.</p>
-              ) : (
-                <div className="space-y-1 max-h-40 overflow-auto">
-                  {q.data.operationalAudit.exchangeCommands.map((ex) => (
-                    <div key={ex.id} className="flex items-center justify-between gap-2 border-b border-dashed pb-1 last:border-0">
-                      <span className="truncate">
-                        {ex.originalInvoiceNumber ?? `#${ex.originalInvoiceId}`} ← {ex.replacementInvoiceNumber ?? `#${ex.replacementInvoiceId}`}
-                      </span>
-                      <span className="tabular-nums text-muted-foreground" dir="ltr">
-                        {ex.settlementKind} • {fmtAr(ex.deltaAmount)}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-        {q.data && <p className="text-[11px] text-muted-foreground">آخر فحص: <span dir="ltr" className="tabular-nums">{fmtDateTime(q.data.runAt)}</span></p>}
-      </CardContent>
-    </Card>
+            <Link href="/closing?tab=reconcile">
+              <Button variant="outline" size="sm" className="shrink-0 gap-1.5">
+                فتح تدقيق التوافق
+                <ArrowLeft className="size-3.5" aria-hidden />
+              </Button>
+            </Link>
+          </CardContent>
+        </Card>
+      )}
+    </div>
   );
 }

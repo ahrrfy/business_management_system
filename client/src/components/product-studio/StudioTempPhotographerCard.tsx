@@ -73,16 +73,12 @@ export function StudioTempPhotographerCard() {
         : "https://erp.alarabiya.online";
     const loginUrl = typeof window !== "undefined" ? `${baseOrigin}/catalog/image-studio` : "";
     return [
-      `مرحباً ${account.name}، أهلاً بك في فريق استوديو الرؤية العربية!`,
-      `جهودك ولمستك في تصوير المنتجات تصنع فرقاً كبيراً وتُبرز منتجاتنا بأجمل صورة لعملائنا. نتمنى لك وقتاً ممتعاً ومثمراً معنا!`,
-      "",
-      "بيانات الدخول المؤقت (صالح لمدة 24 ساعة):",
+      `بيانات الدخول المؤقت — استوديو صور المنتجات (مكتبة ومطبعة العربية)`,
+      `الموظف: ${account.name} (صالح لمدة 24 ساعة)`,
       ...(loginUrl ? [`رابط الدخول: ${loginUrl}`] : []),
       ...(companyCode ? [`رمز الشركة: ${companyCode}`] : []),
       `اسم المستخدم: ${account.username}`,
       `كلمة المرور: ${account.code}`,
-      "",
-      "بالتوفيق، وشكراً لتعاونك ومساهمتك القيمة!",
     ].join("\n");
   };
 
@@ -90,7 +86,7 @@ export function StudioTempPhotographerCard() {
     const text = buildInviteText(account);
     try {
       await navigator.clipboard.writeText(text);
-      toast.success("تم نسخ بيانات الدخول والرسالة التشجيعية");
+      toast.success("تم نسخ بيانات الدخول المؤقت");
     } catch {
       toast.info(`اسم المستخدم: ${account.username} | كلمة المرور: ${account.code}`);
     }

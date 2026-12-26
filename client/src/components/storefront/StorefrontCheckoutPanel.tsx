@@ -349,13 +349,20 @@ export function StorefrontCheckoutPanel({
             resetKey={turnstileResetKey}
             onTokenChange={setTurnstileToken}
           />
-        ) : (
+        ) : !orderingEnabled ? (
           <p
             role="alert"
             className="rounded-xl bg-[var(--sem-neg)]/5 px-3 py-2 text-xs font-medium text-[var(--sem-neg)]"
           >
             استقبال الطلبات متوقف مؤقتاً؛ يمكنك متابعة التصفح والتواصل عبر
             واتساب.
+          </p>
+        ) : (
+          <p
+            role="alert"
+            className="rounded-xl bg-[var(--sem-warn-bg)] px-3 py-2 text-xs font-medium text-[var(--sem-warn)]"
+          >
+            التحقق الأمني للطلبات غير مفعّل في هذه البيئة حالياً؛ يمكنك التواصل معنا عبر واتساب لإتمام الطلب.
           </p>
         )}
 
@@ -374,7 +381,7 @@ export function StorefrontCheckoutPanel({
 
         <button
           type="submit"
-          disabled={orderPending}
+          disabled={orderPending || !orderingEnabled || !settings?.turnstileSiteKey}
           className="store-primary-action store-mobile-action flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--store-brand)] py-4 text-sm font-extrabold text-white shadow-xs transition motion-safe:active:scale-[0.98] hover:bg-[var(--store-brand-strong)] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 disabled:shadow-none dark:disabled:bg-slate-800"
         >
           {orderPending ? (

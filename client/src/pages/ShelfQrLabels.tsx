@@ -24,7 +24,7 @@ import {
   type ShelfQrPrintOptions,
   type ShelfQrTemplateType,
 } from "@/lib/printing/shelfQrPrint";
-import { Printer, Download, Copy, Check, ExternalLink, QrCode, Store, Layers, Sparkles, Smartphone, Eye, Info, BarChart3 } from "lucide-react";
+import { Printer, Download, Copy, Check, ExternalLink, QrCode, Store, Layers, FileText, Smartphone, Eye, Info, BarChart3 } from "lucide-react";
 import { ShelfBeneficiariesAnalytics } from "@/components/shelf-qr/ShelfBeneficiariesAnalytics";
 import { ErrorState } from "@/components/PageState";
 import { ACTION_LABELS } from "@shared/actionLabels";
@@ -63,7 +63,7 @@ export default function ShelfQrLabels() {
   // الفرع المختار: فارغ = عام لكافة الفروع
   const [selectedBranchId, setSelectedBranchId] = useState<string>("");
   const [template, setTemplate] = useState<ShelfQrTemplateType>("shelf-strip");
-  const [title, setTitle] = useState("الرؤية العربية");
+  const [title, setTitle] = useState("مكتبة ومطبعة العربية");
   const [subtitle, setSubtitle] = useState("امسح لمعرفة السعر والعروض");
   const [customNote, setCustomNote] = useState("");
   const [sheetCount, setSheetCount] = useState("24");
@@ -136,7 +136,7 @@ export default function ShelfQrLabels() {
       qrDataUrl,
       targetUrl,
       branchName,
-      title: title.trim() || "الرؤية العربية",
+      title: title.trim() || "مكتبة ومطبعة العربية",
       subtitle: subtitle.trim() || "امسح لمعرفة السعر",
       customNote: customNote.trim() || undefined,
       sheetCount: template === "a4-sheet" ? Number(sheetCount) || 24 : undefined,
@@ -374,7 +374,7 @@ export default function ShelfQrLabels() {
           <Card>
             <CardHeader className="pb-3">
               <CardTitle className="text-base flex items-center gap-2">
-                <Sparkles aria-hidden className="size-4 text-primary" />
+                <FileText aria-hidden className="size-4 text-primary" />
                 <span>تخصيص العبارات والنصوص</span>
               </CardTitle>
             </CardHeader>
@@ -385,7 +385,7 @@ export default function ShelfQrLabels() {
                   id="title-input"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="الرؤية العربية"
+                  placeholder="مكتبة ومطبعة العربية"
                 />
               </div>
 
@@ -484,7 +484,7 @@ export default function ShelfQrLabels() {
                         <div className="flex items-center gap-1.5">
                           <Smartphone aria-hidden className="size-3.5 text-[#0D6B52]" />
                           <span className="text-xs font-bold text-[#0D6B52]">
-                            {title || "الرؤية العربية"}
+                            {title || "مكتبة ومطبعة العربية"}
                           </span>
                         </div>
                         <div className="text-sm font-extrabold text-gray-900 leading-snug">
@@ -521,7 +521,7 @@ export default function ShelfQrLabels() {
                             <img src={qrDataUrl} alt="QR" className="size-14 block shrink-0" />
                             <div className="flex-1 min-w-0">
                               <div className="text-[10px] font-bold text-[#0D6B52] truncate">
-                                {title || "الرؤية العربية"}
+                                {title || "مكتبة ومطبعة العربية"}
                               </div>
                               <div className="text-[11px] font-extrabold text-gray-900 truncate">
                                 {subtitle || "امسح لمعرفة السعر"}
@@ -547,9 +547,10 @@ export default function ShelfQrLabels() {
                   {/* معاينة ستاند طاولة A5 */}
                   {template === "table-stand" && (
                     <div className="bg-gradient-to-b from-[#F0F9F5] to-white border-2 border-[#0D6B52] rounded-xl p-5 text-center shadow-md space-y-3">
+                      <img src="/logo.png" alt="شعار مكتبة ومطبعة العربية" className="mx-auto h-10 w-auto object-contain" />
                       <div className="inline-flex items-center gap-1.5 bg-[#CFE7DE] px-3 py-1 rounded-full text-xs font-bold text-[#0D6B52]">
                         <Store aria-hidden className="size-3.5" />
-                        <span>{branchName ? `فرع ${branchName}` : "المعرض الذكي"}</span>
+                        <span>{branchName ? `فرع ${branchName}` : "مكتبة ومطبعة العربية"}</span>
                       </div>
                       <div>
                         <h3 className="text-base font-extrabold text-gray-900">{title}</h3>

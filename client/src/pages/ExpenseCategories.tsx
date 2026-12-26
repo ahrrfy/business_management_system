@@ -232,7 +232,7 @@ export default function ExpenseCategories() {
     <div className="space-y-2.5">
       <PageHeader
         title="فئات المصروفات"
-        description="تصنيف تشغيلي دقيق للمصروفات فوق الدلو المحاسبي — الفئة تُصنِّف والدلو يُحاسِب. الدلو المحاسبي هو ما يقرأه دفتر الأستاذ والتقارير وجاهزية إقفال الشهر، وهو ثابت بثمانية بنود."
+        description="تصنيف تشغيلي للمصروفات فوق البنود المحاسبية الثمانية المعتمدة للتقارير والإقفال."
         actions={
           canManage ? (
             <div className="flex flex-wrap gap-2">

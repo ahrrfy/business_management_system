@@ -379,7 +379,7 @@ export default function DigitalReview() {
     <div className="space-y-4">
       <PageHeader
         title="عمليات تحتاج معالجة"
-        description="كل عملية هنا توقفت قبل اكتمال البيع. يعرض النظام ما حدث، ومن قام به، والخطوة الصحيحة. أي قرار مالي يحتاج طلب مدير واعتماد مدير آخر؛ مالك النظام مستثنى."
+        description="معالجة عمليات البيع المتوقفة قبل الاكتمال باعتماد إداري مزدوج."
         actions={
           <Button size="sm" variant="outline" disabled={!digitalAccess.can("digitalCards.sales.expireStale") || (sweepMut.isPending)} onClick={() => void sweep()}>
             <RefreshCw className="size-4" /> {sweepMut.isPending ? "جارٍ الفحص…" : "فحص العمليات القديمة"}
@@ -392,7 +392,7 @@ export default function DigitalReview() {
           <ShieldCheck aria-hidden className="mt-0.5 size-5 shrink-0 text-primary" />
           <div>
             <p className="font-semibold">الحماية المالية تعمل على مرحلتين</p>
-            <p className="text-muted-foreground">المدير الأول يطابق تقرير جهاز المزوّد ويطلب القرار، ومدير آخر يعتمد. مالك النظام يستطيع اعتماد طلبه بصفته المرجع النهائي. لا يعود مبلغ ولا تُنشأ فاتورة ولا تُسجل خسارة بمجرد الطلب.</p>
+            <p className="text-muted-foreground">يطابق المدير الأول تقرير المزوّد ويطلب القرار، ويعتمد مدير مستقل قبل أي أثر مالي (مالك النظام مستثنى).</p>
           </div>
         </CardContent>
       </Card>

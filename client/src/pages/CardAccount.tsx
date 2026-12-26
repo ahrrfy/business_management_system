@@ -22,6 +22,7 @@ import { exportRows } from "@/lib/export";
 import { fetchAllPaged } from "@/lib/fetchAllRows";
 import { printReportDoc } from "@/lib/printing/reportDoc";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { useOperationPermission } from "@/hooks/useOperationPermission";
 import { selectCls } from "@/lib/ui/formStyles";
 import {
   CreditCard,
@@ -59,6 +60,8 @@ type ReconRow = RouterOutputs["cardAccount"]["reconciliations"][number];
 
 export default function CardAccount() {
   const me = trpc.auth.me.useQuery();
+  const canSettleBatch = useOperationPermission("cardAccount.settleBatch").allowed;
+  const canCreateRecon = useOperationPermission("cardAccount.createReconciliation").allowed;
   const isAdmin = me.data?.role === "admin" || Boolean(me.data?.isOwner);
   // منتقي الفرع للأدمن فقط: reportViewerProcedure يرفض طلبَ غير-الأدمن أيَّ branchId (حتى للمدير
   // متعدّد الفروع بـbranchId=null) ⇒ لا نعرض خياراً يرفضه الخادم. غير-الأدمن يُثبَّت خادمياً بفرعه
@@ -366,7 +369,7 @@ export default function CardAccount() {
       )}
 
       {/* ── تصفية حساب البطاقة المصرفية (الماستر) إلى خزينة الفرع ── */}
-      {accountKind === "CARD" && (
+      {accountKind === "CARD" && canSettleBatch && (
         <Card className="border-primary/25">
           <CardContent className="space-y-3 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -376,7 +379,7 @@ export default function CardAccount() {
                   تصفية حساب البطاقة المصرفية (الماستر)
                 </h2>
                 <p className="mt-0.5 text-xs text-muted-foreground">
-                  سحب دفعة الماستر وإيداع صافيها نقداً في خزينة الفرع مع احتساب عمولة المصرف (MDR) في قيد واحد متوازن.
+                  سحب دفعة الماستر وإيداع صافيها نقداً في خزينة الفرع مع احتساب عمولة المصرف والخصم التجاري في قيد واحد متوازن.
                 </p>
               </div>
               {s && D(s.balance).gt(0) && !needsBranchForRecon && (
@@ -410,13 +413,13 @@ export default function CardAccount() {
                 />
               </div>
               <div>
-                <Label htmlFor="settle-fee">عمولة المصرف (MDR) (د.ع)</Label>
+                <Label htmlFor="settle-fee">عمولة المصرف والخصم التجاري (د.ع)</Label>
                 <MoneyInput
                   id="settle-fee"
                   value={settleFeeAmount}
                   onChange={setSettleFeeAmount}
                   placeholder="0"
-                  ariaLabel="عمولة المصرف MDR"
+                  ariaLabel="عمولة المصرف والخصم التجاري"
                 />
               </div>
               <div>
@@ -425,7 +428,7 @@ export default function CardAccount() {
                   id="settle-note"
                   value={settleReferenceNote}
                   onChange={(e) => setSettleReferenceNote(e.target.value)}
-                  placeholder="رقم دفعة POS أو إشعار البنك…"
+                  placeholder="رقم دفعة جهاز البطاقة أو إشعار المصرف…"
                   maxLength={240}
                 />
               </div>
@@ -660,37 +663,41 @@ export default function CardAccount() {
             الصفقات غير المُسوَّاة أو الرسوم أو الأخطاء. سجلٌّ تدقيقيٌّ لا يمسّ أيّ رصيد.
           </p>
 
-          {needsBranchForRecon && (
-            <div className="mb-3 flex items-center gap-2 rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-3 py-2 text-sm text-[var(--sem-warn)]">
-              <AlertTriangle aria-hidden className="size-4" />
-              اختر فرعاً محدَّداً (من الأعلى) لتسجيل مطابقة.
-            </div>
-          )}
+          {canCreateRecon && (
+            <>
+              {needsBranchForRecon && (
+                <div className="mb-3 flex items-center gap-2 rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-3 py-2 text-sm text-[var(--sem-warn)]">
+                  <AlertTriangle aria-hidden className="size-4" />
+                  اختر فرعاً محدَّداً (من الأعلى) لتسجيل مطابقة.
+                </div>
+              )}
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <div>
-              <Label htmlFor="rec-date">حتى تاريخ</Label>
-              <Input id="rec-date" type="date" value={asOfDate} onChange={(e) => setAsOfDate(e.target.value)} max={todayStr()} />
-            </div>
-            <div>
-              <Label htmlFor="rec-bal">رصيد {stmtLabel}</Label>
-              <MoneyInput id="rec-bal" value={statementBalance} onChange={setStatementBalance} placeholder="0" ariaLabel={`رصيد ${stmtLabel}`} allowNegative />
-            </div>
-            <div>
-              <Label htmlFor="rec-label">وصف الكشف (اختياري)</Label>
-              <Input id="rec-label" value={statementLabel} onChange={(e) => setStatementLabel(e.target.value)} placeholder="كشف حزيران 2026" maxLength={120} />
-            </div>
-            <div className="flex items-end">
-              <Button className="w-full" onClick={submitRecon} disabled={createRec.isPending || needsBranchForRecon}>
-                <CheckCircle2 aria-hidden className="size-4" />
-                {createRec.isPending ? "جارٍ التسجيل…" : "سجِّل المطابقة"}
-              </Button>
-            </div>
-          </div>
-          <div className="mt-3">
-            <Label htmlFor="rec-note">ملاحظة (اختياري)</Label>
-            <Textarea id="rec-note" value={note} onChange={(e) => setNote(e.target.value)} rows={2} maxLength={1000} placeholder="سبب الفرق إن وُجد…" />
-          </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div>
+                  <Label htmlFor="rec-date">حتى تاريخ</Label>
+                  <Input id="rec-date" type="date" value={asOfDate} onChange={(e) => setAsOfDate(e.target.value)} max={todayStr()} />
+                </div>
+                <div>
+                  <Label htmlFor="rec-bal">رصيد {stmtLabel}</Label>
+                  <MoneyInput id="rec-bal" value={statementBalance} onChange={setStatementBalance} placeholder="0" ariaLabel={`رصيد ${stmtLabel}`} allowNegative />
+                </div>
+                <div>
+                  <Label htmlFor="rec-label">وصف الكشف (اختياري)</Label>
+                  <Input id="rec-label" value={statementLabel} onChange={(e) => setStatementLabel(e.target.value)} placeholder="كشف حزيران 2026" maxLength={120} />
+                </div>
+                <div className="flex items-end">
+                  <Button className="w-full" onClick={submitRecon} disabled={createRec.isPending || needsBranchForRecon}>
+                    <CheckCircle2 aria-hidden className="size-4" />
+                    {createRec.isPending ? "جارٍ التسجيل…" : "سجِّل المطابقة"}
+                  </Button>
+                </div>
+              </div>
+              <div className="mt-3">
+                <Label htmlFor="rec-note">ملاحظة (اختياري)</Label>
+                <Textarea id="rec-note" value={note} onChange={(e) => setNote(e.target.value)} rows={2} maxLength={1000} placeholder="سبب الفرق إن وُجد…" />
+              </div>
+            </>
+          )}
 
           {/* سجلّ المطابقات */}
           <div className="mt-5">

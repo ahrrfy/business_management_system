@@ -551,7 +551,7 @@ export default function TransfersLog({
                     )}
                     <Button onClick={submitReceive} disabled={!recvValid || receive.isPending}>
                       <PackageCheck aria-hidden className="size-4" />
-                      {receive.isPending ? ACTION_LABELS.saving : totalDiscrepancy > 0 ? `استلام مع عجز ${fmtInt(totalDiscrepancy)}` : "تاكيد الاستلام مطابقا"}
+                      {receive.isPending ? ACTION_LABELS.saving : totalDiscrepancy > 0 ? `استلام مع عجز ${fmtInt(totalDiscrepancy)}` : "تأكيد الاستلام مطابقاً"}
                     </Button>
                   </div>
                 </div>

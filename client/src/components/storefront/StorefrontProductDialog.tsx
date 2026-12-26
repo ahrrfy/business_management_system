@@ -362,7 +362,7 @@ export function StorefrontProductDialog({
                             : customizationUploadState === "error"
                               ? "أكمل رفع المرفق أو أزله أولاً"
                               : customizationStudioPending
-                                ? "اعتمد التخصيص والمعاينة اولا"
+                                ? "اعتمد التخصيص والمعاينة أولاً"
                                 : product.isCustomizable
                                 ? "أضف المنتج المخصص إلى السلة"
                                 : (product?.variants?.length ?? 0) > 1
@@ -398,7 +398,7 @@ export function StorefrontProductDialog({
                             : "";
                           openWhatsApp(
                             settings!.whatsappNumber!,
-                            `السلام عليكم، أود الاستفسار حول منتج «${product?.productName ?? ""}»${variantText}${unitText} عبر متجر المكتبة العربية.`,
+                            `السلام عليكم، أود الاستفسار حول منتج «${product?.productName ?? ""}»${variantText}${unitText} عبر متجر مكتبة ومطبعة العربية.`,
                           );
                         }}
                         className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white py-2.5 text-xs font-bold text-slate-800 transition hover:border-slate-400 hover:bg-[#f5f5f7] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"

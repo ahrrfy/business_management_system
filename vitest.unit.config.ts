@@ -945,6 +945,9 @@ export const UNIT_TEST_FILES: string[] = [
   "client/src/components/reception/__tests__/pr8bFunctionalPrintGaps.unit.test.tsx",
   "client/src/components/pos/__tests__/usePOSCatalogSearch.staleClosure.test.tsx",
   "server/services/__tests__/digitalWorkspaceEscapeHatch.unit.test.ts",
+  "shared/printDesignConfig.test.ts",
+  "server/services/__tests__/printDesignAndBlindCount.unit.test.ts",
+  "client/src/lib/printing/printCanvasIntegration.test.ts",
 ];
 
 export default defineConfig({

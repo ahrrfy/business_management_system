@@ -309,8 +309,8 @@ export default function ExchangeStatement() {
       ],
       rows: [
         { indicator: "حساب الصيرفة — دينار", amount: sum.currentBalanceIqd, unit: "د.ع", note: "شركة ككل" },
-        { indicator: "حساب الصيرفة — دولار", amount: sum.currentBalanceUsd, unit: "$", note: "كمية control، شركة ككل" },
-        { indicator: "قيمة control الدفترية", amount: sum.currentControlCarryingIqd, unit: "د.ع", note: "ليست نقداً فعلياً" },
+        { indicator: "حساب الصيرفة — دولار", amount: sum.currentBalanceUsd, unit: "$", note: "رصيد دفتري للشركة ككل" },
+        { indicator: "الرصيد الدفتري المطابق", amount: sum.currentControlCarryingIqd, unit: "د.ع", note: "ليست نقداً فعلياً" },
         { indicator: "ذمة الصيرفة المدينة — دينار", amount: sum.iqdControlReceivableIqd, unit: "د.ع", note: "د.ع" },
         { indicator: "ذمة الصيرفة الدائنة — دينار", amount: sum.iqdControlPayableIqd, unit: "د.ع", note: "د.ع" },
         { indicator: "ذمة الصيرفة المدينة — دولار", amount: sum.usdControlReceivableIqd, unit: "د.ع", note: "قيمة دفترية د.ع" },
@@ -438,8 +438,8 @@ export default function ExchangeStatement() {
         <div className="space-y-2">
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
             <StatCard label="حساب الصيرفة — دينار" value={fmtAr(sum.currentBalanceIqd)} sub="شركة ككل" tone={D(sum.currentBalanceIqd).isNegative() ? "negative" : "positive"} />
-            <StatCard label="حساب الصيرفة — دولار" value={fmtAr(sum.currentBalanceUsd)} sub="كمية control، شركة ككل" tone={D(sum.currentBalanceUsd).isNegative() ? "negative" : "positive"} />
-            <StatCard label="قيمة control الدفترية" value={fmtAr(sum.currentControlCarryingIqd)} sub="د.ع — ليست نقداً فعلياً" tone={D(sum.currentControlCarryingIqd).isNegative() ? "negative" : "positive"} />
+            <StatCard label="حساب الصيرفة — دولار" value={fmtAr(sum.currentBalanceUsd)} sub="رصيد دفتري للشركة ككل" tone={D(sum.currentBalanceUsd).isNegative() ? "negative" : "positive"} />
+            <StatCard label="الرصيد الدفتري المطابق" value={fmtAr(sum.currentControlCarryingIqd)} sub="د.ع — ليست نقداً فعلياً" tone={D(sum.currentControlCarryingIqd).isNegative() ? "negative" : "positive"} />
             <StatCard label="صافي فروق الصرف" value={fmtAr(sum.totalFxDiff)} sub={`العمولات: ${fmtAr(sum.totalFeesIqd)} د.ع`} tone={D(sum.totalFxDiff).isNegative() ? "negative" : "positive"} />
           </div>
           <details className="rounded-md border bg-card px-3 py-1.5 text-xs">

@@ -37,7 +37,7 @@ export default function ReceptionOrdersPage() {
     <div className="mx-auto w-full max-w-[1180px] px-4 py-5">
       <StationPageHeader
         title="طلبات محطّتي"
-        description="طابور التسليم والإسناد: ما صار جاهزاً بانتظار صاحبه، وما يُسنَد لمندوب أو شركة توصيل. مراحل التنفيذ نفسها في «لوحة الإنتاج»."
+        description="طابور الطلبات الجاهزة للتسليم المباشر أو الإسناد للتوصيل."
         Icon={ClipboardList}
         count={counts.data?.ready ?? 0}
         countLabel="جاهز بانتظار العميل"

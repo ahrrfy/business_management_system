@@ -232,8 +232,8 @@ export default function ArApAgingDetail() {
   return (
     <ReportShell
       title="تفصيل أعمار الذمم"
-      description="كل مستند مستحق منفرداً (فاتورة/أمر شراء) بعدد أيام تأخره وشريحته العمرية ومتبقيه."
-      note={`التخصيصات المعتمدة محفوظة، وتُخصم الدفعات غير المخصصة من الأقدم عرضياً وتظهر منفصلة دون تغيير رصيد أي مستند. ${isAR ? AR_AGING_LEGACY_BASIS : ""}`}
+      description="المستندات المستحقة منفردة بعدد أيام التأخر والشريحة العمرية والمبلغ المتبقي."
+      note={`تُحفظ التخصيصات المعتمدة وتُخصم الدفعات غير المخصصة من الأقدم عرضاً دون تعديل رصيد المستند. ${isAR ? AR_AGING_LEGACY_BASIS : ""}`}
       kpis={kpis}
       onExport={onExport}
       onPrint={onPrint}

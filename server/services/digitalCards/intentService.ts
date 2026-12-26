@@ -38,7 +38,7 @@ import { normalizeDigitalSaleReference } from "../../../shared/digitalSale";
 import type { DigitalCheckoutRegularLineInput } from "../../../shared/digitalSale";
 import type { PriceTier } from "../pricing";
 import { appErrorMessage } from "../../../shared/errors";
-import type { DB, Tx } from "../../db";
+import { getDb, type DB, type Tx } from "../../db";
 import { extractInsertId } from "../../lib/insertId";
 import { normalizeIraqPhoneE164, phoneSuffix10 } from "../../lib/phone";
 import { assertCreditLimit } from "../../lib/credit";
@@ -1496,10 +1496,14 @@ export type CancelIntentResult = {
 };
 
 export async function resolveCancelTargetBranchId(
-  db: DB,
   input: Pick<CancelIntentInput, "intentId" | "clientRequestId" | "branchId">,
   scopedBranchId: number | null,
+  dbArg?: DB,
 ): Promise<number> {
+  const db = dbArg ?? getDb();
+  if (!db) {
+    throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير مهيّأة" });
+  }
   let targetBranchId: number | null = null;
   if (input.intentId != null) {
     const [row] = await db

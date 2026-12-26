@@ -28,6 +28,7 @@ vi.mock("sonner", () => ({
 const mockSetLocation = vi.fn();
 vi.mock("wouter", () => ({
   useLocation: () => ["/inventory/studio", mockSetLocation],
+  useSearch: () => "",
   Link: ({ children, href, onClick, ...props }: any) => (
     <a href={href} onClick={onClick} {...props}>
       {children}
@@ -367,7 +368,7 @@ describe("StudioAdminReviewPanel & Studio Integration (Milestone 4)", () => {
 
     // التحقق من شارة وضع المعالجة
     const badge1 = container?.querySelector('[data-testid="review-card-mode-badge-101"]');
-    expect(badge1?.textContent).toContain("ذكاء اصطناعي");
+    expect(badge1?.textContent).toContain("معالجة الاستوديو");
   });
 
   it("renders barcode, primary/alternative badge, variant label, and existing image thumbnails cleanly", async () => {
@@ -838,7 +839,7 @@ describe("StudioAdminReviewPanel & Studio Integration (Milestone 4)", () => {
 
     const policyBadge = container?.querySelector('[data-testid="storage-hygiene-policy-badge"]');
     expect(policyBadge?.textContent).toContain(
-      "حفظ الصور المعدلة واستوديو الذكاء فقط (لا يتم رفع الصور الاصلية)",
+      "حفظ الصور المعتمدة فقط دون رفع النسخ الخام الأصلية",
     );
 
     expect(

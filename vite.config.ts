@@ -266,7 +266,6 @@ const ERP_OFFLINE_SHELL_SOURCES = new Set([
   "src/erp.css",
   "src/styles/erp-variants.css",
   "src/pages/Login.tsx",
-  "src/components/auth/LoginShowcase.tsx",
   "src/pages/PointOfSale.tsx",
   "src/pages/POS.tsx",
   "src/pages/PrintPOS.tsx",
@@ -281,7 +280,6 @@ const ERP_OFFLINE_SHELL_SOURCES = new Set([
 const ERP_OFFLINE_SHELL_NAMES = new Set([
   "App",
   "Login",
-  "LoginShowcase",
   "PointOfSale",
   "POS",
   "PrintPOS",
@@ -574,14 +572,13 @@ export default defineConfig(async ({ mode }): Promise<UserConfig> => {
         manifest: {
           // Manifest identity already includes its origin. Keep the deployed ID so installed clients retain identity.
           id: "/store",
-          name: "الرؤية العربية",
-          short_name: "الرؤية العربية",
-          description:
-            "نظام إدارة أعمال الرؤية العربية والمكتبة للطباعة والقرطاسية والتجارة",
+          name: "مكتبة ومطبعة العربية",
+          short_name: "مكتبة العربية",
+          description: "مكتبة ومطبعة العربية للطباعة والقرطاسية",
           lang: "ar",
           dir: "rtl",
-          theme_color: "#1e4a63",
-          background_color: "#fff8ef",
+          theme_color: "#0A6B53",
+          background_color: "#F4F2EC",
           display: "standalone",
           start_url: storefront ? "/store" : "/",
           // النطاق على الجذر لتمكين تثبيت PWA بهوية النظام كاملة (المتجر العام والنظام الإداري)،

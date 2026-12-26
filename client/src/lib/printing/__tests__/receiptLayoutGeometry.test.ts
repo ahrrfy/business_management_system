@@ -2,9 +2,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EscPos } from "../escpos";
-import { RECEIPT_PAD as PAD, RECEIPT_WIDTH as W } from "../receiptLayout";
+import { RECEIPT_PAD as PAD, RECEIPT_WIDTH as W, RECEIPT_WIDTH_58 } from "../receiptLayout";
 import { buildBrowserReceiptHtml } from "../receiptLayoutHtml";
-import { receiptToCanvas } from "../receiptRaster";
+import { receiptToCanvas, receiptToRaster } from "../receiptRaster";
+import { shiftCloseToRaster } from "../shiftRaster";
+import { workOrderToRaster } from "../workOrderRaster";
+import { defaultPrintDesignConfig } from "@shared/printDesignConfig";
+import { setActivePrintDesign } from "../printDesignStore";
 import { formatArabicMoneyWords } from "../tafqit";
 import type { ReceiptBrowserData } from "../printTemplates";
 
@@ -43,10 +47,16 @@ function setupInstrumentedCanvas(opts: { includeBoxMetrics: boolean }) {
   const context = {
     save: vi.fn(),
     restore: vi.fn(),
-    fillRect: vi.fn(() => {
-      // Clear measurement-pass draws so only the final sized-canvas pass is inspected.
-      drawn = [];
-      drawnImages = [];
+    translate: vi.fn(),
+    rotate: vi.fn(),
+    strokeRect: vi.fn(),
+    fill: vi.fn(),
+    fillRect: vi.fn((x: number, y: number) => {
+      // Clear measurement-pass draws only on full-canvas origin clear (0, 0).
+      if (x === 0 && y === 0) {
+        drawn = [];
+        drawnImages = [];
+      }
     }),
     drawImage: vi.fn((_img: unknown, x: number, y: number, w: number, h: number) => {
       drawnImages.push({
@@ -446,5 +456,338 @@ describe("80mm Receipt Layout Geometry, No-Overlap, Bottom Quiet Zone & Simplifi
     const feedTwoCutMatches = printTsSource.match(/\.feed\(2\)\.cut\(\)/g) ?? [];
     expect(feedTwoCutMatches.length).toBe(4);
     expect(printTsSource).not.toMatch(/\.feed\(6\)\.cut\(\)/);
+  });
+
+  it("honors 58mm thermal width (384 dots / 48 bytes per row) in silent receiptToRaster and workOrderToRaster without overflowing margins", async () => {
+    const def = defaultPrintDesignConfig();
+    setActivePrintDesign(
+      {
+        ...def,
+        thermal80: { ...def.thermal80, paperWidthMm: 58 },
+        workOrder80: { ...def.workOrder80, paperWidthMm: 58 },
+      },
+      { broadcast: false },
+    );
+    try {
+      const harness = setupInstrumentedCanvas({ includeBoxMetrics: true });
+      const sample: ReceiptBrowserData = {
+        receiptNumber: "INV-58MM-01",
+        date: "2026-12-26",
+        time: "10:15",
+        cashierName: "أحمد خالد",
+        customerName: "علي محمد",
+        customerPhone: "07838666999",
+        items: [
+          {
+            name: "دفتر جامعي سلك علوي 200 ورقة عربي",
+            quantity: 3,
+            price: 3500,
+            total: 10500,
+          },
+        ],
+        subtotal: 10500,
+        total: 10500,
+        paid: 10500,
+        paymentMethod: "نقدي",
+      };
+      const raster = await receiptToRaster(sample);
+      expect(raster).not.toBeNull();
+      expect(raster!.width).toBe(RECEIPT_WIDTH_58);
+      expect(raster!.data.length).toBe((RECEIPT_WIDTH_58 / 8) * raster!.height);
+      for (const box of harness.getDrawn()) {
+        expect(box.left).toBeGreaterThanOrEqual(PAD - 2);
+        expect(box.right).toBeLessThanOrEqual(RECEIPT_WIDTH_58 - PAD + 2);
+      }
+
+      const woRaster = await workOrderToRaster({
+        orderNumber: "WO-58-01",
+        orderDate: "2026-12-26",
+        customerName: "عميل مطبعة",
+        jobTitle: "طباعة ملازم ملونة",
+        quantity: 50,
+        total: 125000,
+      });
+      expect(woRaster).not.toBeNull();
+      expect(woRaster!.width).toBe(RECEIPT_WIDTH_58);
+      expect(woRaster!.data.length).toBe((RECEIPT_WIDTH_58 / 8) * woRaster!.height);
+    } finally {
+      setActivePrintDesign(def, { broadcast: false });
+    }
+  });
+
+  it("renders floating image, QR, and barcode elements onto silent receiptToRaster canvas", async () => {
+    const def = defaultPrintDesignConfig();
+    setActivePrintDesign(
+      {
+        ...def,
+        thermal80: {
+          ...def.thermal80,
+          floatingElements: [
+            {
+              id: "fl_sig_img",
+              type: "image",
+              label: "توقيع",
+              imageDataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+              xPct: 12,
+              yPx: 320,
+              widthPx: 90,
+              heightPx: 44,
+              rotation: 0,
+              opacity: 100,
+              zIndex: 5,
+            },
+            {
+              id: "fl_qr",
+              type: "qr",
+              label: "رمز تحقق",
+              qrValue: "https://alarabiya.online/verify/{{invoiceNumber}}",
+              text: "تحقق",
+              xPct: 60,
+              yPx: 320,
+              widthPx: 72,
+              heightPx: 84,
+              rotation: 0,
+              opacity: 100,
+              zIndex: 6,
+            },
+            {
+              id: "fl_bc",
+              type: "barcode",
+              label: "باركود حر",
+              text: "{{invoiceNumber}}",
+              xPct: 15,
+              yPx: 410,
+              widthPx: 150,
+              heightPx: 40,
+              rotation: 0,
+              opacity: 100,
+              zIndex: 7,
+            },
+          ],
+        },
+      },
+      { broadcast: false },
+    );
+    try {
+      const harness = setupInstrumentedCanvas({ includeBoxMetrics: true });
+      const baseSample: ReceiptBrowserData = {
+        receiptNumber: "INV-FLOAT-88",
+        date: "2026-12-26",
+        time: "12:00",
+        items: [{ name: "رزمة ورق", quantity: 1, price: 6000, total: 6000 }],
+        subtotal: 6000,
+        total: 6000,
+        paid: 6000,
+        paymentMethod: "نقدي",
+      };
+      // Baseline drawImages without floating elements = logo + header barcode (2 images; storefront QR png returns null in node test env)
+      const rasterWithFloats = await receiptToRaster(baseSample);
+      expect(rasterWithFloats).not.toBeNull();
+      const floatImagesCount = harness.getDrawnImages().length;
+
+      setActivePrintDesign(def, { broadcast: false });
+      const harnessBase = setupInstrumentedCanvas({ includeBoxMetrics: true });
+      await receiptToRaster(baseSample);
+      const baseImagesCount = harnessBase.getDrawnImages().length;
+
+      // All 3 floating elements (image + qr + barcode) must draw images onto the silent raster canvas
+      expect(floatImagesCount).toBe(baseImagesCount + 3);
+    } finally {
+      setActivePrintDesign(def, { broadcast: false });
+    }
+  });
+
+  it("applies approved workOrder80 design (title, footer, contacts, custom blocks, floating elements, and hideFinancials redaction) to silent workOrderToRaster", async () => {
+    const def = defaultPrintDesignConfig();
+    setActivePrintDesign(
+      {
+        ...def,
+        workOrder80: {
+          ...def.workOrder80,
+          primaryTitle: "مطبعة العربية — قسم التجليد",
+          subtitleText: "وحدة الإنتاج السريع",
+          footerNote: "تذييل ورشة مخصص {{total}}",
+          customPhonesText: "07838000017",
+          customAddressText: "بغداد — العامرية — الفرع الإنتاجي",
+          signatureLabels: ["مشرف الورشة", "فني الطباعة"],
+          blocks: [
+            ...def.workOrder80.blocks,
+            {
+              id: "wo_custom_blk",
+              kind: "custom_note",
+              label: "تنبيه",
+              visible: true,
+              align: "center",
+              text: "فحص الجودة إلزامي قبل التسليم ({{total}})",
+            },
+            {
+              id: "wo_credit_blk",
+              kind: "custom_promo",
+              label: "شرط مالي",
+              visible: true,
+              align: "center",
+              condition: { type: "is_credit" },
+              text: "سرب مالي 998877",
+            },
+          ],
+          floatingElements: [
+            {
+              id: "wo_float_stamp",
+              type: "stamp",
+              label: "ختم",
+              text: "أولوية قصوى",
+              xPct: 20,
+              yPx: 200,
+              widthPx: 120,
+              heightPx: 36,
+              rotation: 0,
+              opacity: 100,
+              zIndex: 5,
+            },
+          ],
+        },
+      },
+      { broadcast: false },
+    );
+    try {
+      const harness = setupInstrumentedCanvas({ includeBoxMetrics: true });
+      const raster = await workOrderToRaster({
+        orderNumber: "WO-DESIGN-09",
+        orderDate: "2026-12-26",
+        customerName: "شركة الرافدين",
+        jobTitle: "تجليد فني فاخر",
+        quantity: 25,
+        total: 320000,
+        balanceDue: 120000,
+        hideFinancials: true,
+      });
+      expect(raster).not.toBeNull();
+      const allText = harness
+        .getDrawn()
+        .map((d) => d.value)
+        .join(" ");
+      expect(allText).toContain("مطبعة العربية — قسم التجليد");
+      expect(allText).toContain("وحدة الإنتاج السريع");
+      expect(allText).toContain("تذييل ورشة مخصص —");
+      expect(allText).toContain("07838000017");
+      expect(allText).toContain("بغداد — العامرية — الفرع الإنتاجي");
+      expect(allText).toContain("مشرف الورشة");
+      expect(allText).toContain("فني الطباعة");
+      expect(allText).toContain("فحص الجودة إلزامي قبل التسليم (—)");
+      expect(allText).toContain("أولوية قصوى");
+      expect(allText).not.toContain("320,000");
+      expect(allText).not.toContain("120,000");
+      expect(allText).not.toContain("998877");
+    } finally {
+      setActivePrintDesign(def, { broadcast: false });
+    }
+  });
+
+  it("applies approved shiftClose80 design (58mm width, custom branding, footer, phones, signatures, and custom blocks) to silent shiftCloseToRaster", async () => {
+    const def = defaultPrintDesignConfig();
+    setActivePrintDesign(
+      {
+        ...def,
+        shiftClose80: {
+          ...def.shiftClose80,
+          paperWidthMm: 58,
+          primaryTitle: "مكتبة العربية — خزينة المنصور",
+          subtitleText: "تصفية الصندوق المسائية",
+          signatureLabels: ["أمين الصندوق المناوب", "مدير التدقيق"],
+          footerNote: "تذييل وردية معتمد {{shiftId}}",
+          showPhones: true,
+          customPhonesText: "07883000017",
+          blocks: [
+            ...def.shiftClose80.blocks,
+            {
+              id: "sh_blk_1",
+              kind: "custom_note",
+              label: "ملاحظة وردية",
+              visible: true,
+              align: "center",
+              text: "يرجى إرفاق شريط جهاز البطاقة مع السند",
+            },
+          ],
+        },
+      },
+      { broadcast: false },
+    );
+    try {
+      const harness = setupInstrumentedCanvas({ includeBoxMetrics: true });
+      const raster = await shiftCloseToRaster({
+        shiftId: 904,
+        openedAt: new Date("2026-12-26T08:00:00.000Z"),
+        closedAt: new Date("2026-12-26T16:00:00.000Z"),
+        cashierName: "سجاد الكاشير",
+        branchName: "فرع المنصور",
+        openingBalance: 100000,
+        invoiceCount: 12,
+        salesTotal: 450000,
+        payments: [
+          { method: "CASH", direction: "IN", count: 10, total: 350000 },
+          { method: "CARD", direction: "IN", count: 2, total: 100000 },
+        ],
+        expectedCash: 450000,
+        countedCash: 450000,
+        variance: 0,
+      });
+      expect(raster).not.toBeNull();
+      expect(raster!.width).toBe(RECEIPT_WIDTH_58);
+      expect(raster!.data.length).toBe((RECEIPT_WIDTH_58 / 8) * raster!.height);
+      const allText = harness
+        .getDrawn()
+        .map((d) => d.value)
+        .join(" ");
+      expect(allText).toContain("مكتبة العربية — خزينة المنصور");
+      expect(allText).toContain("تصفية الصندوق المسائية");
+      expect(allText).toContain("أمين الصندوق المناوب");
+      expect(allText).toContain("مدير التدقيق");
+      expect(allText).toContain("تذييل وردية معتمد #904");
+      expect(allText).toContain("07883000017");
+      expect(allText).toContain("يرجى إرفاق شريط جهاز البطاقة مع السند");
+    } finally {
+      setActivePrintDesign(def, { broadcast: false });
+    }
+  });
+
+  it("hides customer phone and customer address on silent receiptToRaster when showCustomerPhone and showCustomerAddress are disabled", async () => {
+    const def = defaultPrintDesignConfig();
+    setActivePrintDesign(
+      {
+        ...def,
+        thermal80: {
+          ...def.thermal80,
+          showCustomerPhone: false,
+          showCustomerAddress: false,
+        },
+      },
+      { broadcast: false },
+    );
+    try {
+      const harness = setupInstrumentedCanvas({ includeBoxMetrics: true });
+      const raster = await receiptToRaster({
+        receiptNumber: "INV-PRIV-10",
+        date: "2026-12-26",
+        time: "13:00",
+        customerName: "عميل محمي",
+        customerPhone: "07709998877",
+        customerAddress: "بغداد — الكرادة — زقاق سري",
+        items: [{ name: "كتاب", quantity: 1, price: 5000, total: 5000 }],
+        subtotal: 5000,
+        total: 5000,
+        paid: 5000,
+        paymentMethod: "نقدي",
+      });
+      expect(raster).not.toBeNull();
+      const allText = harness
+        .getDrawn()
+        .map((d) => d.value)
+        .join(" ");
+      expect(allText).toContain("عميل محمي");
+      expect(allText).not.toContain("07709998877");
+      expect(allText).not.toContain("زقاق سري");
+    } finally {
+      setActivePrintDesign(def, { broadcast: false });
+    }
   });
 });

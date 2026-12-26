@@ -53,38 +53,27 @@ export default function CommissionComparisonReport() {
   );
 
   return (
-    <div className="space-y-4" dir="rtl">
+    <div className="space-y-3" dir="rtl">
       <PageHeader
         title="مقارنة الأجرة والعمولة"
-        description="مقارنةُ ما دُفع فعلاً بأجرة التوصيل لكلّ جهة، مقابل ما كان سيُدفع لو فُعِّل H2 (استبدال الأجرة بالعمولة). الفرقُ الموجب = وفرٌ متوقَّع للمكتبة عند التفعيل."
+        description="مقارنة أجرة التوصيل المدفوعة لكل جهة مقابل العمولة التقديرية عند التفعيل (الفرق الموجب = وفر متوقع — التوقيت الموحّد)."
         icon={<TrendingUp className="size-5" aria-hidden />}
       />
 
-      <div className="rounded-lg border bg-[var(--sem-info-bg)] p-3 text-xs text-[var(--sem-info)]">
-        <div className="flex items-start gap-2">
-          <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
-          <div>
-            <p className="font-bold">كيف يُحسَب هذا التقرير:</p>
-            <p>
-              الأجرةُ المدفوعة تُقرأ من كل إرسالية مُسلَّمة في النافذة (بلا احتساب تكرار توريدٍ جزئيّ).
-              العمولة تُحسَب بتطبيق <b>قاعدة الجهة الحاليّة</b> على أجرةِ كل إرسالية — بنفس معاملات H2
-              في التسوية الفعليّة. تعديلُ القاعدة يُغيّر النتيجة لكلّ الإرساليّات السابقة والحاليّة في
-              هذا التقرير (الحساب فوريّ لا لقطاتٍ تاريخيّة). الجهاتُ بلا قاعدةٍ فعّالة لا تظهر.
-            </p>
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-3 py-2">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-1.5">
+            <Label htmlFor="from-date" className="text-xs text-muted-foreground whitespace-nowrap">من تاريخ</Label>
+            <Input id="from-date" type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} dir="ltr" className="h-8 w-36 text-xs" />
+          </div>
+          <div className="flex items-center gap-1.5">
+            <Label htmlFor="to-date" className="text-xs text-muted-foreground whitespace-nowrap">إلى تاريخ</Label>
+            <Input id="to-date" type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} dir="ltr" className="h-8 w-36 text-xs" />
           </div>
         </div>
-      </div>
-
-      <div className="rounded-lg border bg-card p-4">
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="space-y-1">
-            <Label htmlFor="from-date" className="text-xs">من تاريخ</Label>
-            <Input id="from-date" type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} dir="ltr" />
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="to-date" className="text-xs">إلى تاريخ</Label>
-            <Input id="to-date" type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} dir="ltr" />
-          </div>
+        <div className="flex items-center gap-1.5 text-xs text-[var(--sem-info)]">
+          <Info className="size-3.5 shrink-0" aria-hidden />
+          <span>تُحسَب العمولة التقديرية وفق قاعدة الجهة الحالية على كل إرسالية مسلّمة (الجهات بلا قاعدة فعّالة لا تظهر).</span>
         </div>
       </div>
 
@@ -112,7 +101,7 @@ export default function CommissionComparisonReport() {
                 <TableHead className="text-left">الأجرة المدفوعة</TableHead>
                 <TableHead className="text-left">العمولة التقديريّة</TableHead>
                 <TableHead className="text-left">الفرق (وفر متوقَّع)</TableHead>
-                <TableHead className="text-center">H2</TableHead>
+                <TableHead className="text-center">حالة التفعيل</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -133,7 +122,7 @@ export default function CommissionComparisonReport() {
                     {r.effectiveActive
                       ? <Badge variant="secondary" className="bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]">مُفعَّل</Badge>
                       : r.useCommissionFlag && !r.hasActiveRule
-                        ? <Badge variant="outline" className="border-[var(--sem-warn)] text-[var(--sem-warn)]" title="العلَم TRUE لكنّ القاعدة الفعّالة مفقودة">مطلوب قاعدة</Badge>
+                        ? <Badge variant="outline" className="border-[var(--sem-warn)] text-[var(--sem-warn)]" title="خيار العمولة مفعّل لكن القاعدة الفعّالة غير مضافة">مطلوب قاعدة</Badge>
                         : <Badge variant="outline">خامل</Badge>}
                   </TableCell>
                 </TableRow>

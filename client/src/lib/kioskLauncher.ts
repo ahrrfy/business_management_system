@@ -48,7 +48,7 @@ export function buildInstallerCmd(info: InstallerInfo): string {
   const lines = [
     "@echo off",
     "chcp 65001 >nul",
-    "title قارئ الأسعار - الرؤية العربية",
+    "title قارئ الأسعار - مكتبة ومطبعة العربية",
     "setlocal EnableDelayedExpansion",
     "",
     "REM ============================================================",
@@ -77,7 +77,7 @@ export function buildInstallerCmd(info: InstallerInfo): string {
     "cls",
     "echo.",
     "echo   ================================================",
-    "echo    قارئ الأسعار - الرؤية العربية",
+    "echo    قارئ الأسعار - مكتبة ومطبعة العربية",
     "echo    تفعيل الجهاز (خطوة واحدة)",
     "echo   ================================================",
     "echo.",

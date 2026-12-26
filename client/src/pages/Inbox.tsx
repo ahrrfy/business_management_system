@@ -57,11 +57,11 @@ const CHANNEL_META: Record<string, { label: string; Icon: typeof MessageSquare; 
   // ٢٥/٨/٢٦ (Codex #803 P2): هوّية القناة توكنٌ خاصّ بالعلامة، لا توكنَ حالة (--sem-*).
   // WhatsApp له `--brand-whatsapp` في tokens.css. الهاتف بلا توكنٍ ⇒ يبقى raw كهوّية (لا تحذيراً).
   WHATSAPP: { label: receptionChannelLabel("WHATSAPP"), Icon: MessageSquare, cls: "bg-[var(--brand-whatsapp)]/10 text-[var(--brand-whatsapp)]" },
-  INSTAGRAM: { label: receptionChannelLabel("INSTAGRAM"), Icon: User, cls: "bg-pink-500/10 text-pink-700 dark:text-pink-400" },
+  INSTAGRAM: { label: receptionChannelLabel("INSTAGRAM"), Icon: User, cls: "bg-pink-500/10 text-pink-700 dark:bg-pink-500/20 dark:text-pink-300" },
   TIKTOK: { label: receptionChannelLabel("TIKTOK"), Icon: User, cls: "bg-muted text-muted-foreground" },
   STORE: { label: receptionChannelLabel("STORE"), Icon: ShoppingBag, cls: "bg-[var(--sem-info-bg)] text-[var(--sem-info)]" },
-  PHONE: { label: receptionChannelLabel("PHONE"), Icon: Phone, cls: "bg-amber-500/10 text-amber-700 dark:text-amber-400" },
-  WALK_IN: { label: receptionChannelLabel("WALK_IN"), Icon: Store, cls: "bg-violet-500/10 text-violet-700 dark:text-violet-400" },
+  PHONE: { label: receptionChannelLabel("PHONE"), Icon: Phone, cls: "bg-amber-500/15 text-amber-700 dark:text-amber-300" },
+  WALK_IN: { label: receptionChannelLabel("WALK_IN"), Icon: Store, cls: "bg-violet-500/10 text-violet-700 dark:bg-violet-500/20 dark:text-violet-300" },
   OTHER: { label: receptionChannelLabel("OTHER"), Icon: MessageSquare, cls: "bg-muted text-muted-foreground" },
 };
 

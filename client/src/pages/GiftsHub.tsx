@@ -414,7 +414,7 @@ export default function GiftsHub() {
     <div className="mx-auto max-w-6xl space-y-2.5 p-4">
       <PageHeader
         title="الهدايا والمجانيات"
-        description="الوارد المجّاني من الموردين (صفر تكلفة يخفّف متوسّط الكلفة، بلا دين) والصادر للعملاء (مصروف ترويجيّ بحوكمة اعتماد)."
+        description="تسجيل الهدايا الواردة من الموردين والصادرة للعملاء وحملاتها."
         actions={
           mode === "list" ? (
             <div className="flex gap-2">
@@ -535,7 +535,7 @@ export default function GiftsHub() {
             /* المُرقِّم صار داخل الجدول — كان `TablePager` منفصلاً تحته. */
             serverPagination={{ page, onPageChange: setPage, pageSize: PAGE_SIZE, total: listTotal }}
             columns={[
-              { id: "number", header: "رقم السند", cell: ({ row }) => <span className="font-medium">{row.original.giftNumber}</span> },
+              { id: "number", header: "رقم السند", meta: { kind: "code" }, cell: ({ row }) => <span className="font-medium whitespace-nowrap">{row.original.giftNumber}</span> },
               {
                 id: "direction",
                 header: "الاتجاه",
@@ -558,7 +558,7 @@ export default function GiftsHub() {
               {
                 id: "actions",
                 header: "إجراء",
-                meta: { kind: "actions" },
+                meta: { kind: "actions", stickyActions: false },
                 cell: ({ row }) => {
                   const r = row.original;
                   return (
@@ -702,7 +702,7 @@ export default function GiftsHub() {
                     data={approvePreviewQ.data.lines}
                     columns={[
                       { id: "product", header: "المنتج", meta: { width: "wide" }, cell: ({ row }) => row.original.productName },
-                      { id: "sku", header: "SKU", meta: { kind: "code" }, cell: ({ row }) => <span className="text-xs text-muted-foreground">{row.original.sku}</span> },
+                      { id: "sku", header: "رمز الصنف", meta: { kind: "code" }, cell: ({ row }) => <span className="text-xs text-muted-foreground">{row.original.sku}</span> },
                       { id: "unit", header: "الوحدة", cell: ({ row }) => row.original.unitName },
                       { id: "qty", header: "الكمية", meta: { kind: "number" }, cell: ({ row }) => formatQuantity(row.original.quantity) },
                     ]}
@@ -853,8 +853,8 @@ export default function GiftsHub() {
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
             <Gift aria-hidden className="size-4" />
             {mode === "in"
-              ? "استلام بضاعة مجّانية من مورّد — ترفع المخزون بصفر تكلفة (تخفيف متوسّط الكلفة) بلا قيد شراء ولا دين."
-              : "منح هدية للعميل — تخصم المخزون بالكلفة كمصروف «هدايا وترويج» (بلا بيع/نقد/ذمة). فوق العتبة أو من غير مدير: تُعلَّق لاعتماد مدير آخر."}
+              ? "استلام بضاعة مجانية من مورد بصفر تكلفة دون قيد شراء أو ذمة."
+              : "منح هدية للعميل كمصروف ترويجي (يخضع للاعتماد عند تجاوز العتبة)."}
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">

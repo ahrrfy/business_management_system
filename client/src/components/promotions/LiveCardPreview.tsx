@@ -1,5 +1,5 @@
 import { useState, useMemo } from "react";
-import { Check, Copy, Printer, Sparkles, QrCode } from "lucide-react";
+import { Check, Copy, Printer, QrCode } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { formatIqd, moneyInput } from "@/lib/money";
@@ -104,8 +104,8 @@ export function LiveCardPreview({ data }: LiveCardPreviewProps) {
   return (
     <div className="flex flex-col items-center gap-4">
       <div className="text-xs text-muted-foreground flex items-center gap-1.5 self-start">
-        <Sparkles className="size-3.5 text-primary" />
-        <span>بطاقة الكوبون الفاخرة (أبعاد معيارية 54×84 مم)</span>
+        <QrCode className="size-3.5 text-primary" />
+        <span>بطاقة الكوبون (54×84 مم)</span>
       </div>
 
       {/* بطاقة الكوبون بأبعاد 54×84 مم متناسبة مع الشاشة */}

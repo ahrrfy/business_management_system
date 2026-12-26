@@ -146,7 +146,7 @@ export function ReceiptOverlay({
 
           {/* ترويسة الإيصال */}
           <div className="border-b border-dashed border-slate-300 pb-2 text-center">
-            <div className="text-base font-black text-slate-900">الرؤية العربية</div>
+            <div className="text-base font-black text-slate-900">مكتبة ومطبعة العربية</div>
             <div className="text-[11px] text-slate-500">إيصال قسم الاستقبال والمبيعات المعتمد</div>
             <div className="mt-1 flex items-center justify-between text-[10px] text-slate-400">
               <span className="font-mono">{dateStr}</span>

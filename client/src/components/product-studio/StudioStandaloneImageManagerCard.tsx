@@ -111,13 +111,13 @@ export function StudioStandaloneImageManagerCard() {
           <div className="space-y-2">
             <div className="flex flex-wrap items-end gap-2">
               <div className="min-w-56 flex-1 space-y-1.5">
-                <Label htmlFor="studio-standalone-lookup">باركود او اسم المنتج او SKU او #123</Label>
+                <Label htmlFor="studio-standalone-lookup">باركود أو اسم المنتج أو رمز الصنف أو #123</Label>
                 <UnifiedSearchInput
                   id="studio-standalone-lookup"
                   value={query}
                   onChange={setQuery}
                   debounceMs={0}
-                  placeholder="امسح الباركود او ابحث بالاسم / SKU او #123"
+                  placeholder="امسح الباركود أو ابحث بالاسم / رمز الصنف أو #123"
                   onScan={(barcode) => {
                     setQuery(barcode);
                     void openByQuery(barcode);

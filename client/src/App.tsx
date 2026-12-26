@@ -12,6 +12,7 @@
 // مَرّة واحدة فَقط أثناء جَلب chunk الوِجهة، والـAppLayout (الشَريط الجانبي/الترويسة) يَبقى
 // مَرسوماً. fallback نَفس نَصّ `Protected` ⇒ تَتابع بصري سَلِس.
 import { Suspense, useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { MotionConfig } from "framer-motion";
 import { AppLayout } from "@/components/AppLayout";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { OfflineBootGate, OnlineGate } from "@/components/offline/OfflineGate";
@@ -29,6 +30,7 @@ import {
   subscribeOfflineUnlock,
 } from "@/lib/offline/pinLock";
 import { isColdOfflineStudioRoute } from "@/lib/productStudio/coldOfflinePolicy";
+import { setActivePrintDesign } from "@/lib/printing/printDesignStore";
 import { trpc } from "@/lib/trpc";
 import { Redirect, Route, Switch, useLocation } from "wouter";
 import { RedirectKeepQuery } from "@/components/RedirectKeepQuery";
@@ -85,7 +87,6 @@ const PrintStudio = lazy(() => import("@/pages/PrintStudio"));
 const ExpenseNew = lazy(() => import("@/pages/ExpenseNew"));
 const VoucherPaymentNew = lazy(() => import("@/pages/VoucherPaymentNew"));
 const VoucherReceiptNew = lazy(() => import("@/pages/VoucherReceiptNew"));
-const VoucherCategories = lazy(() => import("@/pages/VoucherCategories"));
 const InvoiceDetail = lazy(() => import("@/pages/InvoiceDetail"));
 const PointOfSale = lazy(() => import("@/pages/PointOfSale"));
 const PriceChecker = lazy(() => import("@/pages/PriceChecker"));
@@ -198,6 +199,16 @@ function Protected({ children }: { children: React.ReactNode }) {
   const me = trpc.auth.me.useQuery(undefined, {
     enabled: !coldOfflineStudio && !(offline && offlineUnlocked),
   });
+  const printDesignQuery = trpc.system.getPrintDesign.useQuery(undefined, {
+    enabled: !coldOfflineStudio && !offline && Boolean(me.data),
+    staleTime: 60_000,
+    refetchOnWindowFocus: true,
+  });
+  useEffect(() => {
+    if (printDesignQuery.data) {
+      setActivePrintDesign(printDesignQuery.data, { broadcast: false });
+    }
+  }, [printDesignQuery.data]);
   const retry = useCallback(() => {
     void me.refetch();
   }, [me.refetch]);
@@ -275,8 +286,40 @@ function StudioRouteAccess({ children }: { children: React.ReactNode }) {
   );
 }
 
+import { Link } from "wouter";
+
 function NotFound() {
-  return <div className="p-10 text-center text-muted-foreground">404 — الصفحة غير موجودة</div>;
+  return (
+    <div className="mx-auto flex min-h-[58vh] max-w-md items-center justify-center p-6">
+      <div className="flex w-full flex-col items-center gap-3.5 rounded-2xl border border-border/75 bg-card/95 p-8 text-center shadow-sm backdrop-blur-xs">
+        <img
+          src="/visuals/route-compass.webp"
+          alt=""
+          aria-hidden
+          width={96}
+          height={96}
+          decoding="async"
+          className="size-24 object-contain drop-shadow-md"
+          draggable={false}
+        />
+        <div className="inline-flex items-center rounded-full border border-[#C8940A]/30 bg-[#C8940A]/10 px-2.5 py-0.5 text-xs font-extrabold tabular-nums text-[#C8940A]">
+          404
+        </div>
+        <div className="space-y-1">
+          <div className="text-base font-extrabold text-foreground">الصفحة المطلوبة غير موجودة</div>
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            تحقّق من صحة الرابط أو ارجع إلى لوحة التحكم لمتابعة العمل.
+          </p>
+        </div>
+        <Link
+          href="/"
+          className="mt-1 inline-flex h-9 items-center justify-center rounded-xl bg-[#0A6B53] px-5 text-xs font-extrabold text-white shadow-xs transition-opacity hover:opacity-90"
+        >
+          العودة إلى الرئيسية
+        </Link>
+      </div>
+    </div>
+  );
 }
 
 /** مرآة واجهة لـownerProcedure: اسم الدور admin وحده لا يمنح الاطلاع على رواتب الشركة. */
@@ -375,6 +418,7 @@ function QuranAuthBoundary() {
 
 export default function App() {
   return (
+    <MotionConfig reducedMotion="user">
     <QuranAudioProvider>
       <QuranAuthBoundary />
       <ErrorBoundary>
@@ -412,9 +456,11 @@ export default function App() {
           return <Redirect to={`/pos?mode=RECEPTION${extra}`} />;
         }}
       </Route>
-      {/* شاشة قارئ الأسعار (الكشك) بملء الشاشة (بلا قائمة جانبية) — عامة بلا دخول */}
+      {/* شاشة قارئ الأسعار لوضع الموظف بملء الشاشة — محمية بجلسة دخول */}
       <Route path="/price-checker">
-        <PriceChecker />
+        <Protected>
+          <PriceChecker />
+        </Protected>
       </Route>
       {/* استعلام أسعار الرفوف بالباركود (QR Shelf Price Lookup) — صفحة عامة للجوال بلا AppLayout وبلا اشتراط تسجيل دخول */}
       <Route path="/shelf-lookup" component={ShelfPriceLookup} />
@@ -433,6 +479,9 @@ export default function App() {
       <Route path="/legal/terms" component={LegalDocument} />
       <Route path="/legal/returns" component={LegalDocument} />
       <Route path="/legal/delete-account" component={LegalDocument} />
+      <Route path="/privacy"><Redirect to="/legal/privacy" /></Route>
+      <Route path="/terms"><Redirect to="/legal/terms" /></Route>
+      <Route path="/returns-policy"><Redirect to="/legal/returns" /></Route>
       {/* بوابة العدّ الخارجية لعامل الجرد — عامة بمصادقة PIN خاصة، بلا جلسة دخول وبلا AppLayout */}
       <Route path="/count/:code" component={CountPortal} />
       <Route path="/my-stocktake/:code"><Shell><MyStocktakeWorkspace /></Shell></Route>
@@ -444,7 +493,7 @@ export default function App() {
       <Route path="/verify" component={VerifyDocument} />
       <Route path="/"><RootRoute /></Route>
       {/* أُدمجت في وحدة المخزون (InventoryHub) — إعادة توجيه تَحفظ الروابط القديمة */}
-      <Route path="/products"><Redirect to="/inventory?tab=products" /></Route>
+      <Route path="/products"><RedirectKeepQuery to="/inventory?tab=products" /></Route>
       <Route path="/products/new"><Shell><RequireRole module="products" level="FULL" operations={["catalog.createProduct"]}><ProductNew /></RequireRole></Shell></Route>
       {/* الهجين (٢٩/٨): طابور مسودّات المحتوى المولَّدة تلقائياً بعد اعتماد صور الاستوديو —
           أسبق من `/products/:id/edit` لأنّ wouter يطابق بالنصّ (وإلّا ابتلعت :id هذه الشاشة). */}
@@ -452,34 +501,34 @@ export default function App() {
       <Route path="/products/:id/edit"><Shell><RequireRole module="products" level="FULL" canonicalGate={EDITOR_OPERATION_GATES.product}><ProductEdit /></RequireRole></Shell></Route>
       <Route path="/catalog/image-studio"><Shell><StudioRouteAccess><ProductImageStudio /></StudioRouteAccess></Shell></Route>
       {/* gstack B10 (٧/٧/٢٦): موجات الأسعار — تبويب داخل InventoryHub. المسار المستقلّ يبقى للحفاظ على الروابط. */}
-      <Route path="/price-waves"><Redirect to="/inventory?tab=price-waves" /></Route>
+      <Route path="/price-waves"><RedirectKeepQuery to="/inventory?tab=price-waves" /></Route>
       {/* العروض والحملات والكوبونات مملوكة لوحدة CRM؛ الرابط القديم محفوظ. */}
-      <Route path="/offers"><Redirect to="/crm?tab=offers" /></Route>
+      <Route path="/offers"><RedirectKeepQuery to="/crm?tab=offers" /></Route>
       {/* labels (٨/٧/٢٦): مسار مختصر لشاشة طباعة ملصقات الباركود (النموذج الرئيسي في InventoryHub). */}
-      <Route path="/labels/print"><Redirect to="/inventory?tab=barcodes" /></Route>
-      <Route path="/categories"><Redirect to="/inventory?tab=categories" /></Route>
-      <Route path="/barcode-labels"><Redirect to="/inventory?tab=barcodes" /></Route>
+      <Route path="/labels/print"><RedirectKeepQuery to="/inventory?tab=barcodes" /></Route>
+      <Route path="/categories"><RedirectKeepQuery to="/inventory?tab=categories" /></Route>
+      <Route path="/barcode-labels"><RedirectKeepQuery to="/inventory?tab=barcodes" /></Route>
       <Route path="/invoices"><Shell><RequireRole gate={INVOICE_LIST_GATE}><SalesHub /></RequireRole></Shell></Route>
       <Route path="/sales/new"><Shell><RequireRole canonicalGate={SALE_CREATION_OPERATION_GATE} roles={["admin","manager","cashier"]} module="sales" level="FULL"><SalesInvoiceNew /></RequireRole></Shell></Route>
       {/* التصحيح: الكاشير يرفع طلباً صفريَّ الأثر من نفس شاشة البيع؛ مديرٌ مستقل يعتمد التنفيذ. */}
       <Route path="/invoices/:id/correct"><Shell><RequireRole canonicalGate={EDITOR_OPERATION_GATES.correction} gate={INVOICE_CORRECTION_GATE}><SalesInvoiceNew /></RequireRole></Shell></Route>
       <Route path="/invoices/:id"><Shell><RequireRole gate={INVOICE_LIST_GATE}><InvoiceDetail /></RequireRole></Shell></Route>
-      <Route path="/quotations"><Redirect to="/crm?tab=quotations" /></Route>
+      <Route path="/quotations"><RedirectKeepQuery to="/crm?tab=quotations" /></Route>
       {/* إنشاء عرض السعر salesManagerProcedure(["manager"],"sales","FULL") — مرآة بوّابة الخادم (الكاشير كان يصل لمحرّر يفشل حفظه بـ403) */}
       <Route path="/quotations/new"><Shell><RequireRole operations={["quotations.create"]} gate={{ anyOf: [{ roles: ["manager"], module: "sales", level: "FULL" }, { roles: ["manager", "sales_rep"], module: "crm", level: "FULL" }] }}><QuotationNew /></RequireRole></Shell></Route>
       <Route path="/quotations/:id/edit"><Shell><RequireRole canonicalGate={EDITOR_OPERATION_GATES.quotation} gate={{ anyOf: [{ roles: ["manager"], module: "sales", level: "FULL" }, { roles: ["manager", "sales_rep"], module: "crm", level: "FULL" }] }}><QuotationNew /></RequireRole></Shell></Route>
       <Route path="/quotations/:id"><Shell><QuotationDetail /></Shell></Route>
       <Route path="/crm"><Shell><CrmHub /></Shell></Route>
-      <Route path="/sales-pipeline"><Redirect to="/crm?tab=pipeline" /></Route>
-      <Route path="/customers"><Redirect to="/crm?tab=customers" /></Route>
+      <Route path="/sales-pipeline"><RedirectKeepQuery to="/crm?tab=pipeline" /></Route>
+      <Route path="/customers"><RedirectKeepQuery to="/crm?tab=customers" /></Route>
       <Route path="/customers/new"><Shell><RequireRole module="customers" level="FULL" operations={["customers.create"]}><CustomerNew /></RequireRole></Shell></Route>
       <Route path="/customers/:id/edit"><Shell><RequireRole roles={["manager", "sales_rep"]} module="crm" level="FULL" canonicalGate={EDITOR_OPERATION_GATES.customer}><CustomerEdit /></RequireRole></Shell></Route>
       <Route path="/returns"><Shell><RequireRole canonicalGate={RETURNS_WORKSPACE_GATE} roles={["admin","manager","cashier","accountant","auditor"]} module="sales" level="READ"><Returns /></RequireRole></Shell></Route>
       <Route path="/sales-returns/new"><Redirect to="/returns?tab=sales" /></Route>
-      <Route path="/sales-returns"><Redirect to="/returns?tab=sales" /></Route>
+      <Route path="/sales-returns"><RedirectKeepQuery to="/returns?tab=sales" /></Route>
       <Route path="/purchase-returns/new"><Redirect to="/returns?tab=purchases" /></Route>
       <Route path="/purchase-returns/:id"><Shell><RequireRole roles={["manager", "purchasing"]} module="purchases" level="FULL"><PurchaseReturnDetail /></RequireRole></Shell></Route>
-      <Route path="/purchase-returns"><Redirect to="/returns?tab=purchases" /></Route>
+      <Route path="/purchase-returns"><RedirectKeepQuery to="/returns?tab=purchases" /></Route>
       <Route path="/purchases"><Shell><RequireRole roles={["manager", "purchasing", "warehouse", "accountant", "auditor"]} module="purchases" level="READ"><PurchasesHub /></RequireRole></Shell></Route>
       <Route path="/purchases/new"><Shell><RequireRole operations={["purchases.createOrder"]} roles={["manager", "purchasing"]} module="purchases" level="FULL"><PurchaseNew /></RequireRole></Shell></Route>
       {/* توافق روابط قديمة فقط: لا توجد عملية استلام مستقلة؛ الاعتماد النهائي يرحّل الفاتورة كاملة. */}
@@ -488,7 +537,7 @@ export default function App() {
       <Route path="/purchases/goods-receipts"><Redirect to="/purchases" /></Route>
       <Route path="/purchases/supplier-invoices"><Redirect to="/purchases" /></Route>
       <Route path="/purchases/returns-governance"><Shell><RequireRole canonicalGate={PURCHASE_RETURNS_GOVERNANCE_GATE} roles={["manager", "purchasing"]} module="purchases" level="FULL"><PurchaseReturnsGovernance /></RequireRole></Shell></Route>
-      <Route path="/purchase-requisitions"><Redirect to="/purchases?tab=requisitions" /></Route>
+      <Route path="/purchase-requisitions"><RedirectKeepQuery to="/purchases?tab=requisitions" /></Route>
       <Route path="/purchases/supplier-payments"><Shell><RequireRole gate={SUPPLIER_PAYMENTS_GOVERNANCE_GATE}><SupplierPaymentsGovernance /></RequireRole></Shell></Route>
       <Route path="/purchases/charges"><Shell><RequireRole roles={["manager", "purchasing"]} module="purchases" level="FULL"><PurchaseChargesGovernance /></RequireRole></Shell></Route>
       <Route path="/purchases/integrity"><Shell><RequireRole roles={["manager", "purchasing"]} module="purchases" level="FULL"><PurchaseIntegrityCases /></RequireRole></Shell></Route>
@@ -499,7 +548,7 @@ export default function App() {
       {/* استوديو المنتجات: مسار مباشر للتصوير والمعالجة بالذكاء — قبل /inventory لكي لا يبتلعه */}
       <Route path="/inventory/studio"><Shell><StudioRouteAccess><ProductImageStudio /></StudioRouteAccess></Shell></Route>
       <Route path="/inventory"><Shell><InventoryHub /></Shell></Route>
-      <Route path="/stocktakes"><Redirect to="/inventory?tab=stocktakes" /></Route>
+      <Route path="/stocktakes"><RedirectKeepQuery to="/inventory?tab=stocktakes" /></Route>
       <Route path="/stocktakes/new"><Shell><RequireRole module="inventory" level="FULL" operations={["stocktakes.create"]}><StocktakeNew /></RequireRole></Shell></Route>
       <Route path="/stocktakes/:id/remaining"><Shell><StocktakeRemaining /></Shell></Route>
       <Route path="/stocktakes/:id/review"><Shell><StocktakeReview /></Shell></Route>
@@ -507,15 +556,15 @@ export default function App() {
       <Route path="/stocktakes/:id/sheets"><Shell><StocktakeCountSheets /></Shell></Route>
       <Route path="/stocktakes/:id"><Shell><StocktakeMonitor /></Shell></Route>
       <Route path="/inventory-movements"><RedirectKeepQuery to="/inventory?tab=movements" /></Route>
-      <Route path="/transfers"><Redirect to="/inventory?tab=transfers" /></Route>
+      <Route path="/transfers"><RedirectKeepQuery to="/inventory?tab=transfers" /></Route>
       <Route path="/work-orders"><Shell><RequireRole gate={WORK_ORDERS_HUB_GATE}><PrintHub /></RequireRole></Shell></Route>
       {/* إنشاء الخدمة دُمج في شاشة الاستقبال؛ الرابط القديم لا يفتح بوابة ثانية. */}
       <Route path="/work-orders/new"><Redirect to="/pos?mode=RECEPTION" /></Route>
       {/* إعادة توجيه قَديمة: /work-orders/reception ⇒ /pos?mode=RECEPTION */}
       <Route path="/work-orders/reception"><Redirect to="/pos?mode=RECEPTION" /></Route>
-      <Route path="/work-orders/station"><Redirect to="/work-orders?tab=station" /></Route>
-      <Route path="/inbox"><Redirect to="/crm?tab=inbox" /></Route>
-      <Route path="/settings/integrations"><Redirect to="/settings?tab=integrations" /></Route>
+      <Route path="/work-orders/station"><RedirectKeepQuery to="/work-orders?tab=station" /></Route>
+      <Route path="/inbox"><RedirectKeepQuery to="/crm?tab=inbox" /></Route>
+      <Route path="/settings/integrations"><RedirectKeepQuery to="/settings?tab=integrations" /></Route>
       <Route path="/work-orders/:id"><Shell><RequireRole module="workorders" level="READ"><WorkOrderDetail /></RequireRole></Shell></Route>
       {/* ١٩/٨ (طلب المالك): **لكل مفهومٍ شاشةٌ واحدة**. كان `/reservations` يُحوَّل إلى طبقةٍ فوق
           شاشة الكاشير — فلا شاشةَ للحجوزات أصلاً، والبطاقةُ في الرئيسية تعيدك إلى الشاشة نفسها
@@ -534,19 +583,19 @@ export default function App() {
         <Route path="/reception/workflow"><Shell><RequireRole gate={RECEPTION_WORKFLOW_GATE}><ReceptionWorkflowPage /></RequireRole></Shell></Route>
         <Route path="/reception/handover"><Shell><RequireRole gate={RECEPTION_HANDOVER_GATE}><ReceptionHandoverPage /></RequireRole></Shell></Route>
         <Route path="/reception/drafts"><Shell><RequireRole gate={RECEPTION_STATION_GATE}><ReceptionDraftsPage /></RequireRole></Shell></Route>
-      <Route path="/production"><Redirect to="/work-orders?tab=production" /></Route>
+      <Route path="/production"><RedirectKeepQuery to="/work-orders?tab=production" /></Route>
       <Route path="/production/new"><Shell><RequireRole operations={["production.create"]} roles={["manager"]} module="inventory" level="FULL"><ProductionNew /></RequireRole></Shell></Route>
       <Route path="/production/:id"><Shell><RequireRole roles={["manager"]} module="inventory" level="FULL"><ProductionDetail /></RequireRole></Shell></Route>
-      <Route path="/production-recipes"><Redirect to="/work-orders?tab=recipes" /></Route>
+      <Route path="/production-recipes"><RedirectKeepQuery to="/work-orders?tab=recipes" /></Route>
       <Route path="/assets"><Shell><RequireRole roles={["admin","manager"]} module="assets"><AssetsHub /></RequireRole></Shell></Route>
       <Route path="/assets/new"><Shell><RequireRole operations={["assets.create"]} roles={["admin","manager"]} module="assets"><AssetNew /></RequireRole></Shell></Route>
-      <Route path="/assets/register"><Redirect to="/assets?tab=register" /></Route>
-      <Route path="/assets/custody-report"><Redirect to="/assets?tab=custody" /></Route>
-      <Route path="/assets/disposal-log"><Redirect to="/assets?tab=disposal" /></Route>
+      <Route path="/assets/register"><RedirectKeepQuery to="/assets?tab=register" /></Route>
+      <Route path="/assets/custody-report"><RedirectKeepQuery to="/assets?tab=custody" /></Route>
+      <Route path="/assets/disposal-log"><RedirectKeepQuery to="/assets?tab=disposal" /></Route>
       <Route path="/assets/:id/edit"><Shell><RequireRole canonicalGate={EDITOR_OPERATION_GATES.asset} roles={["admin","manager"]} module="assets"><AssetEdit /></RequireRole></Shell></Route>
       <Route path="/assets/:id"><Shell><RequireRole roles={["admin","manager"]} module="assets"><AssetDetail /></RequireRole></Shell></Route>
       <Route path="/hr"><Shell><RequireRole roles={["admin","manager","accountant","auditor"]} module="hr" level="READ"><HrHub /></RequireRole></Shell></Route>
-      <Route path="/hr/employees"><Redirect to="/hr?tab=employees" /></Route>
+      <Route path="/hr/employees"><RedirectKeepQuery to="/hr?tab=employees" /></Route>
       <Route path="/hr/employees/new"><Shell><RequireRole roles={["admin","manager"]} module="hr" level="FULL"><EmployeeNew /></RequireRole></Shell></Route>
       <Route path="/hr/employees/:id/edit"><Shell><RequireRole canonicalGate={EDITOR_OPERATION_GATES.employee} roles={["admin","manager"]} module="hr" level="FULL"><EmployeeNew /></RequireRole></Shell></Route>
       <Route path="/hr/employees/:id"><Shell><RequireRole roles={["admin","manager","accountant","auditor"]} module="hr" level="READ"><EmployeeDetail /></RequireRole></Shell></Route>
@@ -554,35 +603,37 @@ export default function App() {
       <Route path="/hr/offboarding"><Shell><RequireRole roles={["admin","manager","accountant","auditor"]} module="hr" level="READ"><EmployeeOffboarding /></RequireRole></Shell></Route>
       {/* قسيمة الراتب الإلكترونية — خدمة ذاتية لكل موظف مسجل الدخول للاطلاع على كشف راتبه وطباعته */}
       <Route path="/hr/payslip/:runId"><Shell><HrPayslip /></Shell></Route>
-      <Route path="/hr/attendance"><Redirect to="/hr?tab=attendance" /></Route>
-      <Route path="/hr/payroll"><Redirect to="/hr?tab=payroll" /></Route>
-      <Route path="/hr/leaves"><Redirect to="/hr?tab=leaves" /></Route>
-      <Route path="/hr/recruitment"><Redirect to="/hr?tab=recruitment" /></Route>
-      <Route path="/hr/devices"><Redirect to="/hr?tab=devices" /></Route>
-      <Route path="/hr/advances"><Redirect to="/hr?tab=advances" /></Route>
-      <Route path="/hr/promotions"><Redirect to="/hr?tab=promotions" /></Route>
+      <Route path="/hr/attendance"><RedirectKeepQuery to="/hr?tab=attendance" /></Route>
+      <Route path="/hr/payroll"><RedirectKeepQuery to="/hr?tab=payroll" /></Route>
+      <Route path="/hr/leaves"><RedirectKeepQuery to="/hr?tab=leaves" /></Route>
+      <Route path="/hr/recruitment"><RedirectKeepQuery to="/hr?tab=recruitment" /></Route>
+      <Route path="/hr/devices"><RedirectKeepQuery to="/hr?tab=devices" /></Route>
+      <Route path="/hr/advances"><RedirectKeepQuery to="/hr?tab=advances" /></Route>
+      <Route path="/hr/promotions"><RedirectKeepQuery to="/hr?tab=promotions" /></Route>
       <Route path="/hr/remediation"><RedirectKeepQuery to="/hr?tab=remediation" /></Route>
+      <Route path="/commissions"><RedirectKeepQuery to="/hr?tab=commissions" /></Route>
+      <Route path="/employees/new"><RedirectKeepQuery to="/hr/employees/new" /></Route>
       {/* أُدمجت في وحدة الخزينة (TreasuryHub) — إعادة توجيه تَحفظ الروابط القديمة */}
-      <Route path="/expenses"><Redirect to="/treasury?tab=expenses" /></Route>
+      <Route path="/expenses"><RedirectKeepQuery to="/treasury?tab=expenses" /></Route>
       <Route path="/expenses/new"><Shell><RequireRole operations={["expenses.create"]} roles={["admin","manager","accountant","cashier"]} module="expenses" level="FULL"><ExpenseNew /></RequireRole></Shell></Route>
       <Route path="/vouchers"><RedirectKeepQuery to="/treasury?tab=vouchers" /></Route>
       <Route path="/vouchers/receipt/new"><Shell><RequireRole operations={["vouchers.create"]} roles={["admin","manager","accountant"]} module="treasury" level="FULL"><VoucherReceiptNew /></RequireRole></Shell></Route>
       <Route path="/vouchers/payment/new"><Shell><RequireRole operations={["vouchers.create"]} roles={["admin","manager","accountant"]} module="treasury" level="FULL"><VoucherPaymentNew /></RequireRole></Shell></Route>
       {/* «محاسب» ينشئ السندات (المسارات أعلاه) وبوّابةُ الخادم لفئاتها تشمله (treasuryGlobalProcedure)،
           لكن حارس المسار كان يُسقطه ⇒ «لا تملك صلاحية» على الشاشة الوحيدة التي تُنشئ الفئة الإلزامية. */}
-      <Route path="/voucher-categories"><Shell><RequireRole roles={["admin","manager","accountant"]} module="treasury" level="FULL"><VoucherCategories /></RequireRole></Shell></Route>
-      <Route path="/expense-categories"><Redirect to="/treasury?tab=expense-categories" /></Route>
-      <Route path="/shifts"><Redirect to="/treasury?tab=shifts" /></Route>
+      <Route path="/voucher-categories"><RedirectKeepQuery to="/treasury?tab=voucher-categories" /></Route>
+      <Route path="/expense-categories"><RedirectKeepQuery to="/treasury?tab=expense-categories" /></Route>
+      <Route path="/shifts"><RedirectKeepQuery to="/treasury?tab=shifts" /></Route>
       <Route path="/treasury"><Shell><TreasuryHub /></Shell></Route>
       <Route path="/card-account"><Shell><RequireRole operations={["cardAccount.summary"]} roles={["admin","manager","accountant","auditor"]} module="reports"><CardAccount /></RequireRole></Shell></Route>
       <Route path="/exchange"><Shell><RequireRole operations={["exchange.list"]} roles={["admin","manager","accountant"]} module="treasury"><ExchangeHub /></RequireRole></Shell></Route>
-      <Route path="/treasury/transfers"><Redirect to="/treasury?tab=transfers" /></Route>
+      <Route path="/treasury/transfers"><RedirectKeepQuery to="/treasury?tab=transfers" /></Route>
       <Route path="/delivery"><Shell><RequireRole roles={["admin","manager","accountant","cashier","auditor"]} module="store"><DeliveryCenter /></RequireRole></Shell></Route>
       {/* شاشة المندوب الذاتية «توصيلاتي» (courier فقط + منح صريح لوحدة courier؛ admin يعبُر). */}
       <Route path="/my-deliveries"><Shell><RequireRole roles={["courier"]} module="courier" level="READ"><MyDeliveries /></RequireRole></Shell></Route>
       {/* الجهة الإدارية للمتجر الإلكتروني: تثبيت الطلبات + طباعة الملصق (منفصل عن /store العلني). */}
       <Route path="/store-admin"><Shell><RequireRole roles={["admin","manager","cashier","sales_rep","accountant","auditor"]} module="store" level="READ"><StoreHub /></RequireRole></Shell></Route>
-      <Route path="/delivery/parties"><Redirect to="/delivery?tab=parties" /></Route>
+      <Route path="/delivery/parties"><RedirectKeepQuery to="/delivery?tab=parties-hub" /></Route>
       <Route path="/reports"><Shell><ReportsHub /></Shell></Route>
       <Route path="/chart-of-accounts"><Shell><RequireRole operations={["accounts.tree"]} roles={["admin","manager","accountant","auditor"]} module="reports"><ChartOfAccounts /></RequireRole></Shell></Route>
       <Route path="/statutory-accounting"><Shell><RequireRole operations={["statutoryAccounting.profiles", "statutoryAccounting.readiness"]} roles={["admin","manager","accountant","auditor"]} module="reports"><StatutoryAccounting /></RequireRole></Shell></Route>
@@ -651,7 +702,7 @@ export default function App() {
       {/* أُدمجت في محور CRM (CrmHub) — إعادة توجيه تَحفظ الروابط القديمة */}
       {/* تدقيق ١٧/٧: توجيه مباشر لـ/crm — كان يمرّ عبر /customers الذي يُعيد التوجيه لـ/crm?tab=customers
           فيُسقط tab ومعرّف العميل (?id=) ⇒ يهبط المستخدم على قائمة العملاء بدل الكشف/الأعمار. */}
-      <Route path="/ar-aging"><Redirect to="/crm?tab=aging" /></Route>
+      <Route path="/ar-aging"><RedirectKeepQuery to="/crm?tab=aging" /></Route>
       <Route path="/customers-statement"><RedirectKeepQuery to="/crm?tab=statement" /></Route>
       <Route path="/suppliers"><Shell><SuppliersHub /></Shell></Route>
       <Route path="/gifts"><Shell><RequireRole roles={["admin", "manager", "accountant", "warehouse", "purchasing", "auditor"]} module="gifts" level="READ"><GiftsHub /></RequireRole></Shell></Route>
@@ -661,28 +712,28 @@ export default function App() {
       <Route path="/suppliers/new"><Shell><RequireRole module="suppliers" level="FULL" operations={["suppliers.create"]}><SupplierNew /></RequireRole></Shell></Route>
       <Route path="/suppliers/:id/edit"><Shell><RequireRole module="suppliers" level="FULL" canonicalGate={EDITOR_OPERATION_GATES.supplier}><SupplierEdit /></RequireRole></Shell></Route>
       {/* أُدمجت في وحدة الموردين (SuppliersHub) — إعادة توجيه تَحفظ الروابط القديمة */}
-      <Route path="/ap-aging"><Redirect to="/suppliers?tab=aging" /></Route>
+      <Route path="/ap-aging"><RedirectKeepQuery to="/suppliers?tab=aging" /></Route>
       <Route path="/suppliers-statement"><RedirectKeepQuery to="/suppliers?tab=statement" /></Route>
-      <Route path="/company-profile"><Redirect to="/settings?tab=profile" /></Route>
-      <Route path="/kiosk-devices"><Redirect to="/settings?tab=devices" /></Route>
-      <Route path="/shelf-qr"><Redirect to="/settings?tab=shelf-qr" /></Route>
-      <Route path="/users"><Redirect to="/settings?tab=users" /></Route>
+      <Route path="/company-profile"><RedirectKeepQuery to="/settings?tab=profile" /></Route>
+      <Route path="/kiosk-devices"><RedirectKeepQuery to="/settings?tab=devices" /></Route>
+      <Route path="/shelf-qr"><RedirectKeepQuery to="/settings?tab=shelf-qr" /></Route>
+      <Route path="/users"><RedirectKeepQuery to="/settings?tab=users" /></Route>
       {/* إدارة المستخدمين admin حصراً (userRouter كله adminProcedure) — كانت الواجهة تسمح
           للمدير بفتح الشاشة ثم يفشل كل استعلام/حفظ برسالة «ليست لديك صلاحية» (تحقيق ٦/٧). */}
       <Route path="/users/new"><Shell><RequireRole roles={["admin"]}><UserNew /></RequireRole></Shell></Route>
       <Route path="/users/:id/edit"><Shell><RequireRole roles={["admin"]}><UserEdit /></RequireRole></Shell></Route>
-      <Route path="/roles"><Redirect to="/settings?tab=roles" /></Route>
+      <Route path="/roles"><RedirectKeepQuery to="/settings?tab=roles" /></Route>
       <Route path="/roles/new"><Shell><RequireRole roles={["admin"]}><RoleEdit /></RequireRole></Shell></Route>
       <Route path="/roles/:id/edit"><Shell><RequireRole roles={["admin"]}><RoleEdit /></RequireRole></Shell></Route>
       <Route path="/account"><Shell><Account /></Shell></Route>
       <Route path="/announcements"><Shell><RequireRole roles={["admin","manager","auditor"]} module="announcements" level="READ"><Announcements /></RequireRole></Shell></Route>
       <Route path="/audit"><Shell><RequireRole gate={AUDIT_LOGS_GATE}><AuditLogs /></RequireRole></Shell></Route>
       <Route path="/closing"><Shell><RequireRole gate={CLOSING_ENTRY_GATE}><ClosingHub /></RequireRole></Shell></Route>
-      <Route path="/period-lock"><Redirect to="/closing?tab=period" /></Route>
-      <Route path="/credit-approvals"><Redirect to="/closing?tab=credit" /></Route>
-      <Route path="/year-end"><Redirect to="/closing?tab=yearend" /></Route>
-      <Route path="/wip-report"><Redirect to="/closing?tab=wip" /></Route>
-      <Route path="/reconcile"><Redirect to="/closing?tab=reconcile" /></Route>
+      <Route path="/period-lock"><RedirectKeepQuery to="/closing?tab=period" /></Route>
+      <Route path="/credit-approvals"><RedirectKeepQuery to="/closing?tab=credit" /></Route>
+      <Route path="/year-end"><RedirectKeepQuery to="/closing?tab=yearend" /></Route>
+      <Route path="/wip-report"><RedirectKeepQuery to="/closing?tab=wip" /></Route>
+      <Route path="/reconcile"><RedirectKeepQuery to="/closing?tab=reconcile" /></Route>
       <Route path="/settings"><Shell><RequireRole gate={ADMIN_SETTINGS_HUB_GATE}><AdminHub /></RequireRole></Shell></Route>
       <Route><Shell><NotFound /></Shell></Route>
     </Switch>
@@ -691,6 +742,7 @@ export default function App() {
     <DeferredQuranStationDrawer />
     </ErrorBoundary>
     </QuranAudioProvider>
+    </MotionConfig>
   );
 }
 

@@ -247,7 +247,7 @@ export const UnifiedSearchInput = React.forwardRef<HTMLInputElement, UnifiedSear
     const effectivePlaceholder =
       placeholder ??
       (barcode
-        ? "ابحث بالاسم أو SKU أو امسح الباركود… (F2)"
+        ? "ابحث بالاسم أو رمز الصنف أو امسح الباركود… (F2)"
         : "ابحث بالاسم أو التفاصيل… (F2)");
     const enableF2 = f2Shortcut ?? effectivePlaceholder.includes("F2");
 
@@ -273,10 +273,10 @@ export const UnifiedSearchInput = React.forwardRef<HTMLInputElement, UnifiedSear
       return () => window.removeEventListener("keydown", handleGlobalKeyDown);
     }, [enableF2, disabled]);
 
-    // تحديد الارتفاع والأبعاد حسب الحجم
+    // تحديد الارتفاع والأبعاد حسب الحجم بما يتطابق هندسياً (0px فرق) مع Button وInput وSelectTrigger
     const sizeClasses = {
       compact: "h-8 text-xs",
-      default: "h-9.5 text-sm",
+      default: "h-[var(--ui-control)] text-sm",
       lg: "h-12 text-base",
     }[size];
 
@@ -325,12 +325,13 @@ export const UnifiedSearchInput = React.forwardRef<HTMLInputElement, UnifiedSear
           placeholder={
             placeholder ??
             (barcode
-              ? "ابحث بالاسم أو SKU أو امسح الباركود… (F2)"
+              ? "ابحث بالاسم أو رمز الصنف أو امسح الباركود… (F2)"
               : "ابحث بالاسم أو التفاصيل… (F2)")
           }
           aria-label={ariaLabel ?? placeholder ?? "حقل البحث"}
           className={cn(
-            "w-full font-inherit outline-none transition-all duration-150 rounded-xl",
+            "w-full font-inherit outline-none transition-all duration-150",
+            size === "lg" ? "rounded-xl" : "rounded-[var(--ui-radius-control)]",
             isPosVariant
               ? "border-2 border-primary bg-[var(--pos-primary-soft,rgba(var(--primary-rgb),0.06))] shadow-[inset_0_0_0_1px_rgba(var(--primary-rgb),0.15)] text-foreground focus:ring-2 focus:ring-primary/30"
               : "border border-input bg-background focus:border-primary focus:ring-2 focus:ring-primary/20",

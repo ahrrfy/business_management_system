@@ -1,5 +1,6 @@
 // ورشة فواتير محطة خدمة الزبائن — ش١ (docs/reception-cashier-system-design-2026-08-05.md §٨.٥).
 import { useMemo, useState } from "react";
+import { Link } from "wouter";
 import {
   FileText,
   FileWarning,
@@ -340,9 +341,9 @@ export function ReceptionInvoiceQueue({
                           </span>
                         </span>
                       ) : parsedWorkOrderId != null ? (
-                        <a href={`/work-orders/${parsedWorkOrderId}`} className="text-[10px] text-primary hover:underline">
+                        <Link href={`/work-orders/${parsedWorkOrderId}`} className="text-[10px] text-primary hover:underline">
                           طلب {row.workOrderNumber ?? `#${parsedWorkOrderId}`}
-                        </a>
+                        </Link>
                       ) : (
                         <span className="text-[10px] text-muted-foreground">مباشر</span>
                       )}

@@ -151,9 +151,9 @@ export default function BannerManager() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-bold">البنرات الإعلانية واستوديو الإخراج الاحترافي</h2>
+          <h2 className="text-lg font-bold">بنرات المتجر الإعلانية</h2>
           <p className="text-xs text-muted-foreground">
-            اختر منتجاً متوفراً أو قسماً أو عرضاً لإخراج بنره الإعلاني بهوية المتجر المعتمدة لمقاسَي سطح المكتب والهاتف.
+            تصميم ونشر بنرات المنتجات والأقسام والعروض لسطح المكتب والهاتف.
           </p>
         </div>
         {!composerOpen && (
@@ -185,7 +185,7 @@ export default function BannerManager() {
           <Card>
             <CardContent className="flex items-center justify-between px-3.5 py-2.5 text-xs">
               <span className="flex items-center gap-1.5 text-muted-foreground">
-                <MousePointerClick aria-hidden className="size-4 text-primary" /> النقرات ومعدل التفاعل CTR
+                <MousePointerClick aria-hidden className="size-4 text-primary" /> النقرات ونسبة التفاعل
               </span>
               <span className="text-base font-bold tabular-nums">
                 {fmtInt(metricsQ.data.totalClicks)} ({(metricsQ.data.overallCtr * 100).toFixed(1)}%)

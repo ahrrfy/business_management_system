@@ -26,6 +26,8 @@ import {
   labelVerticalSpacing,
   solveLabelLayout,
 } from "./labelLayout";
+import { getActivePrintDesign } from "./printDesignStore";
+import { resolvePrintFontStack, sanitizeCustomPrintCss } from "@shared/printDesignConfig";
 
 /** يتحقّق من لون HEX «#RRGGBB» فقط (يمنع حقن CSS عبر قيمة colorHex) — وإلّا لا لون. */
 function safeHex(hex?: string | null): string | null {
@@ -104,12 +106,14 @@ function labelInnerHtml(
     }
   }
 
+  const lblDesign = getActivePrintDesign().barcodeLabel;
   const bcHtml = L.barcode.show
     ? barcodeBoxHtml(item.barcode, size.widthMm, size.heightMm, L.barcode.heightMm)
     : "";
-  const bnHtml = L.digits.show
-    ? `<div class="lbl-bn" style="font-size:${L.digits.fsPt}pt">${esc(item.barcode)}</div>`
-    : "";
+  const bnHtml =
+    L.digits.show && lblDesign.showBarcodeText !== false
+      ? `<div class="lbl-bn" style="font-size:${L.digits.fsPt}pt">${esc(item.barcode)}</div>`
+      : "";
 
   // الصفّ السفليّ = مجموعتان: [الرمز + شارة الفئة] يميناً | [السعر القديم مشطوباً + السعر] يساراً.
   const b = L.bottom;
@@ -157,10 +161,13 @@ function labelCss(size: LabelSize): string {
   const { widthMm, heightMm } = size;
   const { padYMm, gapMm } = labelVerticalSpacing(heightMm);
   const padXMm = labelHorizontalPaddingMm(heightMm);
+  const lblDesign = getActivePrintDesign().barcodeLabel;
+  const fontStack = lblDesign.fontFamily === "cairo" ? "'Cairo',sans-serif" : resolvePrintFontStack(lblDesign.fontFamily);
+  const frameRule = lblDesign.showPageFrame ? `border:${lblDesign.borderWidthPx ?? 1}px solid #000;` : "";
   return `
     .lbl{box-sizing:border-box;width:${widthMm}mm;height:${heightMm}mm;padding:${padYMm}mm ${padXMm}mm;
       display:flex;flex-direction:column;align-items:stretch;justify-content:center;gap:${gapMm}mm;
-      overflow:hidden;font-family:'Cairo',sans-serif;color:#000;background:#fff;direction:rtl}
+      overflow:hidden;font-family:${fontStack};color:#000;background:#fff;direction:rtl;${frameRule}}
     .lbl *{box-sizing:border-box;margin:0;padding:0}
     .lbl-nm{font-weight:800;text-align:center;line-height:1.12;word-break:break-word;
       display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
@@ -211,6 +218,7 @@ export function labelDocHtml(
   const toolbarScript = autoPrint
     ? `<script src="${FONT_ORIGIN}/vendor/doc-toolbar.js"></script>`
     : "";
+  const safeCustomCss = sanitizeCustomPrintCss(getActivePrintDesign().barcodeLabel.customCss);
   return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>ملصقات الباركود</title>
   ${CAIRO_FONT}
   <style>
@@ -220,6 +228,7 @@ export function labelDocHtml(
     ${labelCss(size)}
     .lbl{page-break-after:always}
     .lbl:last-child{page-break-after:auto}
+    ${safeCustomCss}
   </style></head>
   <body${bodyAttrs}>${labels}${toolbarScript}</body></html>`;
 }

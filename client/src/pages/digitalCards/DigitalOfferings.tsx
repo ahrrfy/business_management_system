@@ -730,7 +730,7 @@ export default function DigitalOfferings() {
     <div className="space-y-4">
       <PageHeader
         title="البطاقات والاشتراكات"
-        description="أضف البطاقة أو الاشتراك، وحدد المزوّد والجهاز والرصيد المستخدم للبيع. لا تظهر للكاشير حتى يكتمل الربط ويُنشر سعر صالح."
+        description="تعريف البطاقات والاشتراكات وربط كل منها بالمزوّد ومحفظة البيع."
         actions={
           <Button
             size="sm"

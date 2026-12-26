@@ -43,7 +43,7 @@ describe("Broadcast Ticker & Announcements Contract", () => {
     const normalItem: AnnouncementItem = {
       id: 3,
       title: "تهنئة بمناسبة حلول الشهر الفضيل",
-      body: "كل عام وفريق الرؤية العربية بألف خير.",
+      body: "كل عام وفريق مكتبة ومطبعة العربية بألف خير.",
       priority: "NORMAL",
       requiresAck: false,
       createdAt: new Date().toISOString(),

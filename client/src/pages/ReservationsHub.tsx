@@ -547,7 +547,7 @@ export default function ReservationsHub({ embedded = false, fixedBranchId, curre
       ) : (
         <PageHeader
           title="الحجوزات"
-          description="حجز منتجات للعملاء بمدّة انتهاء — حجز ناعم يخصم «المتاح» دون مسّ المخزون الفعلي. يُستدعى عند حضور العميل ليتحوّل إلى فاتورة."
+          description="حجز أصناف للعملاء من الرصيد المتاح للحجز بمهلة محددة وتحويلها إلى فاتورة عند الاستلام."
           icon={<CalendarClock className="size-5" aria-hidden />}
           actions={
             canWrite ? (
@@ -559,50 +559,57 @@ export default function ReservationsHub({ embedded = false, fixedBranchId, curre
         />
       )}
 
-      <div className="flex flex-wrap items-center gap-2">
-        {/* منتقي الفرع للمرتفعين فقط (Codex P2): غير المرتفع مُقيَّد بفرعه خادمياً، فإظهاره يضلّله. */}
-        {fixedBranchId == null && (role === "admin" || role === "manager") && (branches.data?.length ?? 0) > 1 && (
-          <AppSelect
-            className="h-9"
-            value={String(effectiveBranch ?? "")}
-            onValueChange={(next) => setBranchId(next ? Number(next) : null)}
-            aria-label="الفرع"
-          >
-            {branches.data?.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-          </AppSelect>
-        )}
-        <AppSelect className="h-9" value={status} onValueChange={(next) => setStatus(next as "" | ReservationStatus)} aria-label="الحالة">
-          <option value="">كل الحالات</option>
-          {(Object.keys(STATUS_LABEL) as ReservationStatus[]).map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
-        </AppSelect>
-        <AppSelect
-          value={sort}
-          onValueChange={(v) => setSort(v as SortKey)}
-          aria-label="الترتيب"
-          className="min-w-36"
-        >
-          <option value="EXPIRY">ينتهي أولاً</option>
-          <option value="NEWEST">الأحدث أولاً</option>
-        </AppSelect>
-        <div className="flex items-center gap-1.5">
-          <label htmlFor="res-filter-from" className="text-xs text-muted-foreground whitespace-nowrap">ينتهي من</label>
-          <Input id="res-filter-from" type="date" className={selectCls} value={from} onChange={(e) => setFrom(e.target.value)} />
-          <label htmlFor="res-filter-to" className="text-xs text-muted-foreground">إلى</label>
-          <Input id="res-filter-to" type="date" className={selectCls} value={to} onChange={(e) => setTo(e.target.value)} />
-        </div>
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border/70 bg-card/80 p-2">
         <UnifiedSearchInput
           barcode={false}
           debounceMs={0}
+          size="compact"
           value={q}
           onChange={setQ}
           placeholder="بحث برقم الحجز أو اسم/هاتف العميل…"
-          className="flex-1 min-w-52"
+          wrapperClassName="min-w-52 flex-1"
         />
-        <Button size="sm" variant="outline" onClick={clearFilters} disabled={!hasFilters}>
-          <FilterX aria-hidden className="size-4 me-1" /> {FILTER_LABELS.reset}
+        {/* منتقي الفرع للمرتفعين فقط (Codex P2): غير المرتفع مُقيَّد بفرعه خادمياً، فإظهاره يضلّله. */}
+        {fixedBranchId == null && (role === "admin" || role === "manager") && (branches.data?.length ?? 0) > 1 && (
+          <div className="w-full sm:w-40 shrink-0">
+            <AppSelect
+              size="sm"
+              value={String(effectiveBranch ?? "")}
+              onValueChange={(next) => setBranchId(next ? Number(next) : null)}
+              aria-label="الفرع"
+            >
+              {branches.data?.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+            </AppSelect>
+          </div>
+        )}
+        <div className="w-full sm:w-36 shrink-0">
+          <AppSelect size="sm" value={status} onValueChange={(next) => setStatus(next as "" | ReservationStatus)} aria-label="الحالة">
+            <option value="">كل الحالات</option>
+            {(Object.keys(STATUS_LABEL) as ReservationStatus[]).map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
+          </AppSelect>
+        </div>
+        <div className="w-full sm:w-36 shrink-0">
+          <AppSelect
+            size="sm"
+            value={sort}
+            onValueChange={(v) => setSort(v as SortKey)}
+            aria-label="الترتيب"
+          >
+            <option value="EXPIRY">ينتهي أولاً</option>
+            <option value="NEWEST">الأحدث أولاً</option>
+          </AppSelect>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <label htmlFor="res-filter-from" className="text-xs text-muted-foreground whitespace-nowrap">من</label>
+          <Input id="res-filter-from" type="date" className="h-8 w-34 px-2 text-xs" value={from} onChange={(e) => setFrom(e.target.value)} />
+          <label htmlFor="res-filter-to" className="text-xs text-muted-foreground whitespace-nowrap">إلى</label>
+          <Input id="res-filter-to" type="date" className="h-8 w-34 px-2 text-xs" value={to} onChange={(e) => setTo(e.target.value)} />
+        </div>
+        <Button size="sm" variant="outline" className="h-8" onClick={clearFilters} disabled={!hasFilters}>
+          <FilterX aria-hidden className="size-3.5 me-1" /> {FILTER_LABELS.reset}
         </Button>
-        <Button size="sm" variant="outline" onClick={exportAll} disabled={effectiveBranch == null}>
-          <Download aria-hidden className="size-4 me-1" /> تصدير Excel
+        <Button size="sm" variant="outline" className="h-8" onClick={exportAll} disabled={effectiveBranch == null}>
+          <Download aria-hidden className="size-3.5 me-1" /> تصدير Excel
         </Button>
       </div>
 
@@ -652,7 +659,7 @@ export default function ReservationsHub({ embedded = false, fixedBranchId, curre
                       <TableCell>{CHANNEL_LABEL[r.channel as Channel] ?? r.channel}</TableCell>
                       <TableCell>
                         <div className="flex items-center gap-1.5">
-                          <Badge variant={STATUS_VARIANT[st]}>{STATUS_LABEL[st] ?? st}</Badge>
+                          <Badge variant={STATUS_VARIANT[st]} className="whitespace-nowrap px-2.5">{STATUS_LABEL[st] ?? st}</Badge>
                           {expiringSoon && (
                             <Badge variant="outline" className="border-[var(--sem-warn)] text-[var(--sem-warn)] font-bold text-[10px]">
                               ينتهي قريباً
@@ -804,7 +811,7 @@ export default function ReservationsHub({ embedded = false, fixedBranchId, curre
                 <TriangleAlert className="text-warning" aria-hidden />
                 <AlertTitle>انخفض المتاح بعد فتح الحوار</AlertTitle>
                 <AlertDescription>
-                  {convertAvailabilityWarning ?? "أولوية هذا الحجز محفوظة؛ انخفاض ATP بسبب حجوزات أخرى لا يمنع التحويل ما دام المخزون الفعلي يغطيه."}
+                  {convertAvailabilityWarning ?? "أولوية هذا الحجز محفوظة؛ انخفاض الرصيد المتاح للحجز بسبب حجوزات أخرى لا يمنع التحويل ما دام المخزون الفعلي يغطيه."}
                 </AlertDescription>
               </Alert>
             ) : null}
@@ -923,7 +930,7 @@ export default function ReservationsHub({ embedded = false, fixedBranchId, curre
                 <div><span className="text-muted-foreground">طريقة وصول الحجز: </span>{CHANNEL_LABEL[detail.data.channel as Channel] ?? detail.data.channel}</div>
                 <div>
                   <span className="text-muted-foreground">الحالة: </span>
-                  <Badge variant={STATUS_VARIANT[detail.data.status as ReservationStatus]}>
+                  <Badge variant={STATUS_VARIANT[detail.data.status as ReservationStatus]} className="whitespace-nowrap px-2.5">
                     {STATUS_LABEL[detail.data.status as ReservationStatus] ?? detail.data.status}
                   </Badge>
                 </div>

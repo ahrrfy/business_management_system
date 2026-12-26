@@ -241,7 +241,14 @@ export default function ReorderAlerts() {
       title: "المنتجات الواجب إعادة طلبها",
       columns: [
         { key: "productName", header: "المنتج" },
-        { key: "variant", header: "المتغيّر / SKU", map: (r) => `${variantLabel(r)} (${r.sku})` },
+        {
+          key: "variant",
+          header: "المتغيّر / رمز الصنف",
+          map: (r) => {
+            const lbl = variantLabel(r);
+            return lbl === r.sku ? r.sku : `${lbl} (${r.sku})`;
+          },
+        },
         { key: "branchName", header: "الفرع" },
         { key: "quantity", header: "الرصيد", map: (r) => r.quantity },
         { key: "minStock", header: "الحد الأدنى", map: (r) => r.minStock },
@@ -267,7 +274,7 @@ export default function ReorderAlerts() {
     <div className="space-y-4">
       <PageHeader
         title="تنبيهات إعادة الطلب"
-        description="المنتجات التي بلغ رصيدها حدّ إعادة الطلب — الأشدّ نقصاً أولاً. حدّد المنتجات وأنشئ مسوّدة أمر شراء بنقرة."
+        description="الأصناف التي بلغ رصيدها حد إعادة الطلب مرتبة حسب النقص لإنشاء مسودة شراء."
         actions={
           canWrite ? (
             <Button onClick={openDraftDialog} disabled={selectedRows.length === 0}>
@@ -304,7 +311,7 @@ export default function ReorderAlerts() {
             />
           </div>
           <div className="space-y-1">
-            <Label>بحث (اسم/متغيّر/SKU) — في الصفحة المحمَّلة</Label>
+            <Label>بحث (اسم / متغيّر / رمز الصنف) — في الصفحة المحمَّلة</Label>
             <UnifiedSearchInput barcode={false} debounceMs={0} value={search} onChange={setSearch} placeholder="مثال: ورق A4" />
           </div>
         </CardContent>
@@ -354,7 +361,7 @@ export default function ReorderAlerts() {
                     </TableHead>
                   )}
                   <TableHead className="text-start">المنتج</TableHead>
-                  <TableHead className="text-start">المتغيّر / SKU</TableHead>
+                  <TableHead className="text-start">المتغيّر / رمز الصنف</TableHead>
                   <TableHead className="text-start">الفرع</TableHead>
                   <TableHead className="text-left">الرصيد</TableHead>
                   <TableHead className="text-left">الحد الأدنى</TableHead>
@@ -386,7 +393,13 @@ export default function ReorderAlerts() {
                       )}
                       <TableCell className="font-medium">{r.productName}</TableCell>
                       <TableCell className="text-xs">
-                        {variantLabel(r)} <span className="text-muted-foreground font-mono" dir="ltr">({r.sku})</span>
+                        {variantLabel(r) === r.sku ? (
+                          <span className="text-muted-foreground font-mono" dir="ltr">{r.sku}</span>
+                        ) : (
+                          <>
+                            {variantLabel(r)} <span className="text-muted-foreground font-mono" dir="ltr">({r.sku})</span>
+                          </>
+                        )}
                       </TableCell>
                       <TableCell className="text-xs">
                         {r.branchName}
@@ -726,7 +739,7 @@ function BranchOverridesPanel(props: {
     if (addBranchId == null) return notify.err("اختر الفرع أوّلاً");
     // نبحث عن المتغيّر بمطابقة SKU حرفياً في نتائج البحث.
     const match = (skuLookup.data ?? []).find((r: { sku: string }) => r.sku === addSku.trim());
-    if (!match) return notify.err(`لا متغيّر بـSKU يطابق «${addSku.trim()}» في هذا الفرع — تحقّق من SKU أو ابحث بالاسم`);
+    if (!match) return notify.err(`لا متغيّر برمز صنف يطابق «${addSku.trim()}» في هذا الفرع — تحقّق من رمز الصنف أو ابحث بالاسم`);
     const min = addMin.trim() === "" ? null : Number(addMin);
     const reorder = addReorder.trim() === "" ? null : Number(addReorder);
     if (min == null && reorder == null) return notify.err("أدخل قيمةً واحدةً على الأقل (وإلّا لا override يُنشأ)");
@@ -755,7 +768,7 @@ function BranchOverridesPanel(props: {
               <TableHeader>
                 <TableRow>
                   <TableHead className="text-start">المنتج</TableHead>
-                  <TableHead className="text-start">المتغيّر / SKU</TableHead>
+                  <TableHead className="text-start">المتغيّر / رمز الصنف</TableHead>
                   <TableHead className="text-start">الفرع</TableHead>
                   <TableHead className="text-left">الحدّ الأدنى (override / افتراض)</TableHead>
                   <TableHead className="text-left">حدّ إعادة الطلب (override / افتراض)</TableHead>
@@ -770,7 +783,17 @@ function BranchOverridesPanel(props: {
                     <TableRow key={key}>
                       <TableCell className="font-medium">{o.productName}</TableCell>
                       <TableCell className="text-xs">
-                        {variantDescriptor(o) || o.variantName || "—"} <span className="text-muted-foreground font-mono" dir="ltr">({o.sku})</span>
+                        {(() => {
+                          const lbl = variantDescriptor(o) || o.variantName || "";
+                          if (!lbl || lbl === o.sku) {
+                            return <span className="text-muted-foreground font-mono" dir="ltr">{o.sku}</span>;
+                          }
+                          return (
+                            <>
+                              {lbl} <span className="text-muted-foreground font-mono" dir="ltr">({o.sku})</span>
+                            </>
+                          );
+                        })()}
                       </TableCell>
                       <TableCell className="text-xs">{o.branchName}</TableCell>
                       <TableCell className="text-left tabular-nums">
@@ -849,11 +872,11 @@ function BranchOverridesPanel(props: {
               </AppSelect>
             </div>
             <div className="space-y-1">
-              <Label>SKU المتغيّر (طابق حرفياً)</Label>
+              <Label>رمز الصنف للمتغيّر (طابق حرفياً)</Label>
               <Input dir="ltr" value={addSku} onChange={(e) => setAddSku(e.target.value)} placeholder="PEN-1"
                 aria-describedby="sku-help" />
               <p id="sku-help" className="text-xs text-muted-foreground">
-                اكتب ≥ ٢ محارف لبدء البحث في الفرع المختار. النتائج المطابقة SKU حرفياً وحدها تُقبَل.
+                اكتب ≥ ٢ محارف لبدء البحث في الفرع المختار. النتائج المطابقة لرمز الصنف حرفياً وحدها تُقبَل.
               </p>
               {addSku.trim().length >= 2 && (skuLookup.data ?? []).length > 0 && (
                 <div className="text-xs text-muted-foreground mt-1">

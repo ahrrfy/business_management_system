@@ -262,7 +262,7 @@ export function ReceiptOverlay({ C, receipt, onDismiss, onPrint, onPrintLabel }:
 
             {/* ترويسة الإيصال */}
             <div style={{ textAlign: "center", marginBottom: 12 }}>
-              <div style={{ fontSize: 16, fontWeight: 900, color: "#0f172a" }}>الرؤية العربية</div>
+              <div style={{ fontSize: 16, fontWeight: 900, color: "#0f172a" }}>مكتبة ومطبعة العربية</div>
               <div style={{ fontSize: 11, color: "#64748b" }}>إيصال مبيعات الكاشير المعتمد</div>
             </div>
 

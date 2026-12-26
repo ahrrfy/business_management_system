@@ -3,10 +3,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import {
   BarChart3,
-  Building2,
   ChevronRight,
-  MapPinned,
-  MoreHorizontal,
 } from "lucide-react";
 import { Link, useSearch } from "wouter";
 import { trpc } from "@/lib/trpc";
@@ -24,41 +21,16 @@ const CourierPerformanceReport = lazy(
 );
 const DeliveryAgingReport = lazy(() => import("@/pages/DeliveryAgingReport"));
 
-type MoreSection =
-  | "parties"
-  | "pricing"
-  | "commission-comparison"
-  | "performance"
-  | "aging";
+type ReportSection = "commission-comparison" | "performance" | "aging";
+type MoreSection = ReportSection | "parties" | "pricing";
 
 const ITEMS: ReadonlyArray<{
-  key: MoreSection;
+  key: ReportSection;
   label: string;
   description: string;
-  icon: typeof Building2;
+  icon: typeof BarChart3;
   gate: RoleGate;
 }> = [
-  {
-    key: "parties",
-    label: "جهات التوصيل",
-    description: "البيانات والعقود والأرصدة",
-    icon: Building2,
-    gate: {
-      roles: ["admin", "manager", "accountant", "cashier", "auditor"],
-      module: "store",
-    },
-  },
-  {
-    key: "pricing",
-    label: "مناطق التسعير",
-    description: "المناطق وقواعد احتساب الأجرة",
-    icon: MapPinned,
-    gate: {
-      roles: ["admin", "manager"],
-      module: "store",
-      operations: ["delivery.listZones", "delivery.listPricingRules"],
-    },
-  },
   {
     key: "commission-comparison",
     label: "مقارنة العمولة",
@@ -98,8 +70,9 @@ function selectedSection(search: string): MoreSection | null {
   const params = new URLSearchParams(search);
   const candidate =
     params.get("tab") === "more" ? params.get("section") : params.get("tab");
+  if (candidate === "parties" || candidate === "pricing") return candidate;
   return ITEMS.some((item) => item.key === candidate)
-    ? (candidate as MoreSection)
+    ? (candidate as ReportSection)
     : null;
 }
 
@@ -128,10 +101,10 @@ export default function DeliveryMore() {
   const visibleItems = ITEMS.filter((item) =>
     canSeeGate(item.gate, role, permissionsOverride, operationPolicy),
   );
-  const selectedItem = section
-    ? visibleItems.find((item) => item.key === section)
+  const activeSection: MoreSection | undefined = section
+    ? visibleItems.find((item) => item.key === section)?.key
     : undefined;
-  if (selectedItem) {
+  if (activeSection) {
     return (
       <div className="space-y-2">
         <Button
@@ -142,19 +115,19 @@ export default function DeliveryMore() {
         >
           <Link href="/delivery?tab=more">
             <ChevronRight className="size-4" aria-hidden />
-            العودة إلى المزيد
+            العودة إلى تقارير التوصيل
           </Link>
         </Button>
-        <SelectedPage section={selectedItem.key} />
+        <SelectedPage section={activeSection} />
       </div>
     );
   }
   return (
     <div className="space-y-3 p-3 md:p-4" dir="rtl">
       <PageHeader
-        title="المزيد"
-        description="إعدادات الجهات والتسعير والتقارير التي لا يحتاجها التنفيذ اليومي."
-        icon={<MoreHorizontal className="size-5 text-primary" aria-hidden />}
+        title="تقارير التوصيل"
+        description="تقارير العمولات، أداء جهات التوصيل، وأعمار الإرساليات المتأخرة."
+        icon={<BarChart3 className="size-5 text-primary" aria-hidden />}
       />
       <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
         {visibleItems.map((item) => {

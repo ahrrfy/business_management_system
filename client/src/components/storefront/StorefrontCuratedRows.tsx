@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Tag, TrendingUp, Play, Pause, ArrowRight, Plus, Minus, Layers, Package } from "lucide-react";
+import { Tag, TrendingUp, Play, Pause, ArrowRight, Plus, Minus, Layers } from "lucide-react";
 import { fmtInt } from "@/lib/money";
 import { formatQuantity } from "@shared/quantityFormat";
 import { AnimatedAddToCartButton } from "./AnimatedAddToCartButton";
+import { ProductImage } from "./StorefrontMedia";
 
 function money(v: string | number | null): string {
   if (v == null || v === "") return "0";
@@ -71,25 +72,17 @@ function CuratedProductCard({
         className="relative block w-full overflow-hidden bg-[#f5f5f7] text-right focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--store-brand)] dark:bg-slate-950"
         aria-label={`عرض تفاصيل ${p.productName}`}
       >
-        <div className="flex aspect-[4/3] w-full items-center justify-center overflow-hidden bg-[#f5f5f7] p-2.5 transition-transform duration-300 ease-out group-hover:scale-[1.04] dark:bg-slate-950">
-          {p.imageUrl ? (
-            <img
-              src={p.imageUrl}
-              alt={p.productName}
-              className="size-full object-contain select-none"
-              draggable={false}
-              loading="lazy"
-            />
-          ) : (
-            <div className="flex flex-col items-center justify-center gap-1.5 text-slate-300 dark:text-slate-600">
-              <Package className="size-8 text-slate-300 dark:text-slate-600" />
-              <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500">المكتبة العربية</span>
-            </div>
-          )}
+        <div className="flex aspect-[4/3] w-full items-center justify-center overflow-hidden bg-white transition-transform duration-300 ease-out group-hover:scale-[1.04] dark:bg-slate-950">
+          <ProductImage
+            url={p.imageUrl}
+            alt={p.productName}
+            showFallbackLabel
+            className="size-full"
+          />
         </div>
 
         {onSale && pct > 0 && (
-          <span className="absolute right-2 top-2 rounded-md bg-[var(--store-accent)] px-2 py-0.5 text-[10px] font-bold text-white shadow-2xs whitespace-nowrap tabular-nums">
+          <span className="absolute right-2 top-2 rounded-md bg-[var(--store-accent)] px-2 py-0.5 text-[10px] font-extrabold text-[#1d1d1f] shadow-2xs whitespace-nowrap tabular-nums">
             خصم {pct}٪
           </span>
         )}
@@ -102,26 +95,22 @@ function CuratedProductCard({
       </button>
 
       <div className="flex flex-1 flex-col p-3">
-        <div className="flex h-4 items-center">
-          {p.hasAlternatives ? (
+        {p.hasAlternatives && (
+          <div className="mb-1 flex h-4 items-center">
             <span className="inline-flex items-center gap-1 rounded bg-[#f5f5f7] px-1.5 py-0.5 text-[9px] font-bold text-[#6e6e73] dark:bg-slate-800 dark:text-slate-300 whitespace-nowrap">
               <Layers aria-hidden className="size-2.5" /> ماركات متعددة
             </span>
-          ) : (
-            <span className="truncate text-[10px] font-medium text-[#6e6e73] dark:text-slate-400">
-              {p.unitName}
-            </span>
-          )}
-        </div>
+          </div>
+        )}
 
-        <div className="mt-1 flex h-9 items-start">
+        <div className="flex h-9 items-start">
           <button
             type="button"
             tabIndex={inertClone ? -1 : 0}
             onClick={onSelect}
             className="w-full text-right focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--store-brand)] rounded"
           >
-            <span className="line-clamp-2 text-xs font-semibold leading-snug text-[#1d1d1f] transition-colors group-hover:text-[var(--store-brand)] dark:text-slate-100 dark:group-hover:text-blue-400">
+            <span className="line-clamp-2 text-xs font-semibold leading-snug text-[#1d1d1f] transition-colors group-hover:text-[var(--store-brand)] dark:text-slate-100 dark:group-hover:text-emerald-400">
               {p.productName}
             </span>
           </button>
@@ -132,6 +121,11 @@ function CuratedProductCard({
             <span className="text-xs sm:text-sm font-bold tracking-tight whitespace-nowrap text-[#1d1d1f] tabular-nums dark:text-white">
               {priceLabel(p.salePrice ?? p.price)}
             </span>
+            {p.unitName && (
+              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[9.5px] font-medium text-slate-600 no-underline whitespace-nowrap dark:bg-slate-800 dark:text-slate-300">
+                / {p.unitName}
+              </span>
+            )}
             {onSale && (
               <span className="text-[10px] text-[#6e6e73] line-through whitespace-nowrap tabular-nums">
                 {money(p.price)}

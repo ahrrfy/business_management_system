@@ -158,8 +158,8 @@ export function ProductScanIdentityCard({
           ) : null}
 
           {!loading && sku !== shownCode ? (
-            <p className="mt-1.5 truncate font-mono text-[11px] text-muted-foreground" dir="ltr">
-              SKU: {sku}
+            <p className="mt-1.5 truncate text-[11px] text-muted-foreground">
+              رمز الصنف: <span className="font-mono" dir="ltr">{sku}</span>
             </p>
           ) : null}
 

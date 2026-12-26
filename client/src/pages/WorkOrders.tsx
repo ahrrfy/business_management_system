@@ -829,7 +829,7 @@ export default function WorkOrders() {
         <LoadingState message="جارٍ تحميل أوامر الشغل…" />
       ) : boardError ? (
         <ErrorState
-          message="تعذّر تحميل جزء من أوامر الشغل أو عدّاداتها؛ لم يُفترض أن الطابور فارغ أو أن القيم صفر."
+          message="تعذّر تحميل أوامر الشغل أو عدّاداتها. أعد المحاولة."
           onRetry={() => {
             void activeQ.refetch();
             if (canReadCounts) void countsQ.refetch();
@@ -852,7 +852,7 @@ export default function WorkOrders() {
       ) : (
       <div className="wob-board-wrap">
         {boardEmpty ? (
-          <div className="wob-empty-board">{anyFilter ? "لا طلبات مطابقة للبحث/الفلاتر الحالية." : "لا أوامر شغل بعد. تُنشأ الطلبات من شاشة الاستقبال الموحدة."}</div>
+          <div className="wob-empty-board">{anyFilter ? "لا طلبات مطابقة للفلاتر الحالية." : "لا أوامر شغل بعد — تُنشأ من محطة الاستقبال."}</div>
         ) : (
           <div className={`wob-board wob-d-${f.d === "compact" ? "compact" : f.d === "detailed" ? "detailed" : "normal"}`}>
             {dynColumns.map((s) => {

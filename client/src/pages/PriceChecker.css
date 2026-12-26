@@ -21,7 +21,7 @@
   --kpc-muted-fg: oklch(0.552 0.016 285.938);
   --kpc-border: oklch(0.922 0.004 247.858);
   --kpc-success: oklch(0.50 0.13 155);
-  --kpc-brand: oklch(0.52 0.20 270);
+  --kpc-brand: #0A6B53;
   --kpc-brand-weak: color-mix(in oklch, var(--kpc-brand) 12%, transparent);
   --kpc-brand-soft: color-mix(in oklch, var(--kpc-brand) 16%, transparent);
   --kpc-success-soft: color-mix(in oklch, var(--kpc-success) 16%, transparent);

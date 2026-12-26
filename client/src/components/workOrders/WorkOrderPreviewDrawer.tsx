@@ -151,7 +151,7 @@ export function WorkOrderPreviewDrawer({
                 </div>
               </div>
               <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap", alignItems: "center" }}>
-                <span className="wob-meta-pill" style={{ background: `oklch(0.6 0.17 ${hue} / 0.13)`, color: `oklch(0.45 0.17 ${hue})`, display: "inline-flex", alignItems: "center", gap: 6 }}><span className="inline-block size-2 rounded-full" style={{ background: `oklch(0.45 0.17 ${hue})` }} />{workOrderCardLabel(d)}</span>
+                <span className="wob-meta-pill text-foreground" style={{ background: `oklch(0.6 0.17 ${hue} / 0.16)`, display: "inline-flex", alignItems: "center", gap: 6 }}><span className="inline-block size-2 rounded-full" style={{ background: `oklch(0.62 0.17 ${hue})` }} />{workOrderCardLabel(d)}</span>
                 {pri && <span className={`wob-pri ${pri.cls}`}><span className="wob-pri-dot" />{pri.label}</span>}
                 {di && <span className={`wob-due wob-${di.state}`} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>{di.state === "late" ? <Timer aria-hidden className="size-3.5" /> : <Calendar aria-hidden className="size-3.5" />} {di.text}</span>}
               </div>
@@ -165,7 +165,7 @@ export function WorkOrderPreviewDrawer({
                     <div className="wob-v">
                       {d.customerId && onOpenCustomer ? (
                         <button type="button" className="text-primary hover:underline" onClick={() => onOpenCustomer(Number(d.customerId))}>
-                          {d.customerName ?? `عميل #${d.customerId}`} · بطاقة ٣٦٠°
+                          {d.customerName ?? `عميل #${d.customerId}`} · البطاقة الموحّدة
                         </button>
                       ) : "عميل نقدي"}
                     </div>

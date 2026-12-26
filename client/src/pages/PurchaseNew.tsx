@@ -893,17 +893,28 @@ export default function PurchaseNew() {
         printOrderRef.current();
         return;
       }
-      // F12 ⇒ تفريغ السلة وإعادة تهيئة (يحفظ الفرع)
+      // F12 ⇒ تفريغ السلة وإعادة تهيئة (يحفظ الفرع، مع تأكيد إذا كانت السلة غير فارغة)
       if (e.key === "F12") {
         e.preventDefault();
-        dispatch({ type: "RESET", invoiceType: INVOICE_TYPE });
-        // RESET يُعيد taxEnabled/taxRatePercent للافتراضي المُدرَج في createInitialState (false/"0")
-        // — نُعيد تفعيل تطبيق إعدادات الضريبة الفعلية على أمر الشراء التالي في نفس الجلسة.
-        taxDefaultsAppliedRef.current = false;
-        // landed-cost حالة محلّية (خارج reducer) ⇒ نُصفّرها يدوياً مع تفريغ السلّة.
-        setShippingCost("");
-        setCustomsCost("");
-        tenderState.reset();
+        const doReset = () => {
+          dispatch({ type: "RESET", invoiceType: INVOICE_TYPE });
+          taxDefaultsAppliedRef.current = false;
+          setShippingCost("");
+          setCustomsCost("");
+          tenderState.reset();
+        };
+        if (state.items.length > 0) {
+          void confirm({
+            variant: "danger",
+            title: "تفريغ فاتورة الشراء",
+            description: "سيتم حذف جميع الأصناف المدخلة وتكاليف الشحن والجمارك من المسودة الحالية.",
+            confirmText: "تفريغ السلة",
+          }).then((ok) => {
+            if (ok) doReset();
+          });
+        } else {
+          doReset();
+        }
         return;
       }
       // Esc ⇒ إغلاق Bulk Picker إن كان مفتوحاً
@@ -939,10 +950,10 @@ export default function PurchaseNew() {
     // تدفّق طبيعيّ (لا حبس بارتفاع الإطار): كان `h-full` يضغط المحرّرَ داخل ٧٢٠px فيبقى للجدول
     // صفّان فقط وتُقتَطع بطاقةُ الشحن/الإجراءات أسفل الشريط الجانبي. الآن تنمو الصفحة بمحتواها
     // ويُمرِّرها `<main overflow-auto>` — فيَظهر الجدولُ كبيراً وكلُّ حقول الشريط الجانبي كاملةً.
-    <div ref={containerRef} dir="rtl" className="flex flex-col gap-2 pb-24">
+    <div ref={containerRef} dir="rtl" className="flex flex-col gap-1.5 pb-24">
       {/* رأس صفحة موحّد + الإجمالي الديناميكيّ كإجراء (بجانب الأزرار) */}
       <PageHeader
-        title={`${meta.label} جديد`}
+        title="فاتورة شراء جديدة"
         icon={(() => {
           const MIcon = meta.icon;
           return <MIcon aria-hidden className="size-5 text-primary" />;
@@ -961,7 +972,7 @@ export default function PurchaseNew() {
       />
 
       {requisitionId ? (
-        <div className="rounded-md border bg-muted/30 px-3 py-2 text-xs">
+        <div className="rounded-md border bg-muted/30 px-2.5 py-1.5 text-xs leading-relaxed">
           {requisition.isLoading
             ? "يُحمّل طلب الشراء المصدر…"
             : requisition.error
@@ -986,7 +997,7 @@ export default function PurchaseNew() {
       {/* Body: products on the right, totals/actions/terms on the left (RTL → aside on left).
           يتراصّ عمودياً على الشاشات الضيّقة ويصير صفّاً على الواسعة؛ الشريط الجانبي بارتفاعه
           الطبيعيّ (items-start) فلا تُقتَطع بطاقةُ الشحن/الكمرك ولا الإجراءات. */}
-      <div className="flex flex-col gap-2.5 lg:flex-row lg:items-start">
+      <div className="flex flex-col gap-2 lg:flex-row lg:items-start">
         {/* عمود المنتجات: ارتفاع سخيّ ثابت كي يعرض الجدولُ المشتركُ (بتمريره الداخليّ) صفوفاً
             كثيرة بدل صفّين — بديلاً عن الحبس السابق بارتفاع الإطار. */}
         <div className="flex min-w-0 flex-1 flex-col gap-1.5 h-[62vh] min-h-[380px] print:h-auto print:min-h-fit">
@@ -1101,7 +1112,7 @@ export default function PurchaseNew() {
             onSaveRequisition={handleSaveRequisition}
           />
           <TermsAndNotes state={state} dispatch={dispatch} />
-          <div className="sticky bottom-0 z-10 bg-background/95 backdrop-blur pt-1.5 pb-1 border-t space-y-1.5">
+          <div className="sticky bottom-14 lg:static lg:bottom-0 z-10 bg-background/95 backdrop-blur pt-1.5 pb-1 border-t space-y-1.5">
             {Boolean(state.entityId) &&
               state.items.length > 0 &&
               canLifecycleOperation(me.data, "purchases.createOrder", true) &&

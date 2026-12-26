@@ -12,6 +12,7 @@
 //   ٣ المعاينة — **هل هذا ما تريد؟** (هامش قبل/بعد، استثناءٌ سطريّ، والساقطون بأسبابهم)
 //   ٤ التطبيق  — **التزام** (اسم وسبب، وكتابةُ عدد الصفوف بيدك، وبصمةٌ تمنع تطبيق غير ما رأيت)
 import { useEffect, useMemo, useState } from "react";
+import { Link } from "wouter";
 import {
   AlertCircle,
   ArrowLeft,
@@ -20,6 +21,7 @@ import {
   FileSignature,
   Info,
   Play,
+  Printer,
   RefreshCw,
   X,
 } from "lucide-react";
@@ -465,14 +467,14 @@ export default function PriceWaves() {
                       </AppSelect>
                     </Field>
                     <Field
-                      label="بحث في الاسم/SKU/الباركود"
+                      label="بحث في الاسم / رمز الصنف / الباركود"
                       hint="يعمل بالتطبيع العربي — «ازرق» تجد «أزرق»"
                     >
                       <UnifiedSearchInput
                         debounceMs={0}
                         value={productSearch}
                         onChange={setProductSearch}
-                        placeholder="اسم منتج أو SKU أو امسح باركوداً"
+                        placeholder="اسم منتج أو رمز الصنف أو امسح باركوداً"
                       />
                     </Field>
                   </>
@@ -499,7 +501,7 @@ export default function PriceWaves() {
                       debounceMs={0}
                       value={pickQuery}
                       onChange={setPickQuery}
-                      placeholder="اكتب اسماً أو SKU ثم اختر من النتائج"
+                      placeholder="اكتب اسماً أو رمز الصنف ثم اختر من النتائج"
                     />
                   </Field>
                   {pickQ.data?.rows?.length ? (
@@ -989,13 +991,19 @@ export default function PriceWaves() {
       {info && (
         <div
           role="status"
-          className="flex items-start gap-2 rounded-md border border-[var(--sem-pos)]/30 bg-[var(--sem-pos-bg)] p-3 text-sm"
+          className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--sem-pos)]/30 bg-[var(--sem-pos-bg)] p-3 text-sm"
         >
           <CheckCircle2
             aria-hidden
-            className="mt-0.5 size-4 shrink-0 text-[var(--sem-pos)]"
+            className="size-4 shrink-0 text-[var(--sem-pos)]"
           />
-          <div className="flex-1">{info}</div>
+          <div className="min-w-0 flex-1">{info}</div>
+          <Button asChild size="sm" variant="outline" className="h-8 gap-1.5 shrink-0">
+            <Link href="/inventory?tab=barcodes">
+              <Printer aria-hidden className="size-3.5" />
+              طباعة ملصقات الرف للأصناف المتأثرة
+            </Link>
+          </Button>
           <button type="button" onClick={() => setInfo("")} aria-label="إخفاء">
             <X aria-hidden className="size-4" />
           </button>

@@ -2,7 +2,7 @@
  * ReturnsHub — بوابة المرتجعات الموحدة
  *
  * تتكون من منفذين رئيسيين متكاملين:
- *  ١) مرتجعات المبيعات (SalesReturnPortal): سلة الباركود، الفاتورة الاختيارية، العميل من CRM، رجوع للرف/تالف، ونقدي/بطاقة/رصيد
+ *  ١) مرتجعات المبيعات (SalesReturnPortal): سلة الباركود، الفاتورة الاختيارية، العميل من سجل الزبائن، رجوع للرف/تالف، ونقدي/بطاقة/رصيد
  *  ٢) مرتجعات الشراء (PurchaseReturnPortal): اختيار المورد ورصيده، الرقم المرجعي، سلة التكلفة، ومعادلة الذمة أو النقد
  * ربط ذري متكامل نقدياً ومخزنياً ومحاسبياً مع الطباعة الحرارية.
  */
@@ -149,6 +149,38 @@ export default function ReturnsHub() {
         ? "history"
         : "create"
   );
+
+  useEffect(() => {
+    const params = new URLSearchParams(searchStr);
+    const nextPortalParam = params.get("portal") || params.get("tab");
+    const nextMode: ReturnPortalMode =
+      (nextPortalParam === "purchases" && canAccessPurchasePortal) ||
+      (!canAccessSalesPortal && canAccessPurchasePortal)
+        ? "purchases"
+        : "sales";
+    setPortalMode(nextMode);
+    const nextView = params.get("view");
+    const wantsHistory = nextView === "history" || nextView === "ledger";
+    const canCreateNext =
+      nextMode === "purchases" ? canExecutePurchaseReturn : canExecuteSalesReturn;
+    const canListNext =
+      nextMode === "purchases" ? canListPurchaseReturns : canListSalesReturns;
+    setSubTab(
+      !canCreateNext && canListNext
+        ? "history"
+        : wantsHistory && canListNext
+          ? "history"
+          : "create",
+    );
+  }, [
+    searchStr,
+    canAccessPurchasePortal,
+    canAccessSalesPortal,
+    canExecutePurchaseReturn,
+    canExecuteSalesReturn,
+    canListPurchaseReturns,
+    canListSalesReturns,
+  ]);
 
   useEffect(() => {
     if (!canAccessPurchasePortal && portalMode === "purchases") {
@@ -376,7 +408,7 @@ export default function ReturnsHub() {
                 className={cn(
                   "inline-flex items-center gap-2 rounded-md border px-2.5 py-1 text-xs font-bold transition-colors cursor-pointer",
                   portalMode === "purchases"
-                    ? "border-blue-600 bg-blue-600 text-white shadow-xs"
+                    ? "border-[var(--sem-info)] bg-[var(--sem-info)] text-background shadow-xs"
                     : "border-border bg-background text-muted-foreground hover:bg-muted/50 hover:text-foreground",
                 )}
               >
@@ -489,7 +521,7 @@ export default function ReturnsHub() {
                             "text-[10px] px-1.5 py-0.5",
                             op.type === "SALES"
                               ? "border-primary text-primary"
-                              : "border-blue-500 text-blue-700 dark:text-blue-300"
+                              : "border-[var(--sem-info)]/40 bg-[var(--sem-info-bg)] text-[var(--sem-info)]"
                           )}
                         >
                           {op.type === "SALES" ? "مرتجع مبيعات" : "مرتجع مشتريات"}

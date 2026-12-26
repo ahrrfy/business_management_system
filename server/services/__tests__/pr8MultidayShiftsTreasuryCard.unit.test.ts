@@ -554,7 +554,7 @@ describe("PR8 — الورديات الممتدة لعدة أيام، المطا
 
       const cardPageSrc = readRepoFile("client/src/pages/CardAccount.tsx");
       expect(cardPageSrc).toContain("تصفية حساب البطاقة المصرفية (الماستر)");
-      expect(cardPageSrc).toContain("عمولة المصرف (MDR)");
+      expect(cardPageSrc).toContain("عمولة المصرف والخصم التجاري");
       expect(cardPageSrc).toContain(
         "[effBranch, settleGrossAmount, settleFeeAmount, settleReferenceNote]",
       );

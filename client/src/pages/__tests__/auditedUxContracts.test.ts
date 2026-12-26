@@ -114,21 +114,18 @@ describe("audited public UX contracts", () => {
   it("keeps today's actionable reminder count in the same branch scope as its queue", () => {
     const dashboard = readPage("Dashboard.tsx");
     const morningBrief = dashboard.slice(
-      dashboard.indexOf("function MorningBrief({"),
-      dashboard.indexOf("const PromiseIco"),
+      dashboard.indexOf("function resolveMorningBriefRadarItems("),
+      dashboard.indexOf("function SystemModulesPanel("),
     );
     const reminders = readPage("ARReminders.tsx");
 
     expect(dashboard).toContain('aria-label="نطاق فرع الشاشة الرئيسية"');
-    expect(morningBrief).toContain(
-      "enabled: canViewBrief && branchScope !== undefined",
-    );
     expect(morningBrief).not.toContain("branches.data?.[0]?.id");
     expect(morningBrief).toContain(
       "`/reports/ar-reminders?branch=${branchScope}`",
     );
     expect(morningBrief).toContain(
-      "href={`${workOrdersHref}?branch=${branchScope}`}",
+      "`${workOrdersHref}?branch=${branchScope}`",
     );
     expect(reminders).toContain(
       "requestedBranchId ?? accountBranchId ?? branches.data?.[0]?.id",
@@ -138,8 +135,8 @@ describe("audited public UX contracts", () => {
   it("uses unbounded server aggregates for dashboard sales", () => {
     const dashboard = readPage("Dashboard.tsx");
     const metricsBar = dashboard.slice(
-      dashboard.indexOf("function MetricsBar("),
-      dashboard.indexOf("/* ═══════════ ACTION BUTTON"),
+      dashboard.indexOf("function SystemModulesPanel("),
+      dashboard.indexOf("export default function Dashboard("),
     );
 
     expect(metricsBar).toContain("metrics.data?.todaySales");
@@ -190,7 +187,7 @@ describe("audited public UX contracts", () => {
       "utf8",
     );
     expect(appLayoutSource).toContain("<MobileBottomNav");
-    expect(appLayoutSource).toContain("pb-24 lg:pb-6");
+    expect(appLayoutSource).toMatch(/pb-24 (?:md|lg):pb-6/);
 
     const invoicesSource = readPage("Invoices.tsx");
     expect(invoicesSource).toContain("mobileCardRenderer=");

@@ -646,7 +646,7 @@ export default function HrDevices() {
       hidden: !d.enabled || !canEnqueueCommand || d.protocol === "ZKTECO_PUSH",
       gate: { module: "hr", level: "FULL" },
       disabled: command.isPending,
-      disabledReason: "الجهاز ينفذ امرا اخر",
+      disabledReason: "الجهاز ينفّذ أمراً آخر",
       onSelect: () => command.mutate({ deviceId: d.id, cmd: "getuserlist" }),
     },
     {
@@ -657,7 +657,7 @@ export default function HrDevices() {
       hidden: !d.enabled || !canEnqueueCommand || d.protocol === "ZKTECO_PUSH",
       gate: { module: "hr", level: "FULL" },
       disabled: command.isPending,
-      disabledReason: "الجهاز ينفذ امرا اخر",
+      disabledReason: "الجهاز ينفّذ أمراً آخر",
       onSelect: () => command.mutate({ deviceId: d.id, cmd: "settime" }),
     },
     {
@@ -720,7 +720,7 @@ export default function HrDevices() {
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <PageHeader
         title="أجهزة الحضور"
         description="إدارة الأجهزة ومتابعة وصول البصمات وحالات الربط."
@@ -775,7 +775,7 @@ export default function HrDevices() {
       {unattributedOrigins.length > 0 && !selectedDevice && (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-3.5 py-2.5 text-xs text-[var(--sem-warn)]">
           <span>
-            رصدت {unattributedOrigins.length} محاولة اتصال محجوبة من عناوين IP غير موثقة ({unattributedOrigins.map((o) => o.ip).join(" ، ")}). اضف جهاز الفرع او اختره من الجدول لاعتماد العنوان وربطه بالجهاز.
+            رُصدت {unattributedOrigins.length} محاولة اتصال محجوبة من عناوين شبكة غير موثّقة (<span dir="ltr">{unattributedOrigins.map((o) => o.ip).join(" ، ")}</span>). أضف جهاز الفرع أو اختره من الجدول لاعتماد العنوان وربطه بالجهاز.
           </span>
         </div>
       )}

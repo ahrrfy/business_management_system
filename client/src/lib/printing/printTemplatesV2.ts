@@ -10,6 +10,16 @@ import { invoicePrintAmounts } from "./receiptLayoutInvoiceAmounts";
  * القوالب القديمة في printTemplates.ts (aging، production، receipts، shift) تبقى كما هي — الوحدات
  * غير المشمولة بالتسليم هذا. الأسماء المُعاد تصديرها في هذا الملف هي المداخل الرئيسية للثمانية أعلاه.
  */
+import { getActivePrintDesign } from "./printDesignStore";
+import { renderFloatingElementsHtml } from "./floatingElementsHtml";
+import { RICH_FLOW_BLOCK_KINDS, renderRichFlowBlockHtml } from "./customPrintBlocksHtml";
+import {
+  evaluatePrintCondition,
+  resolvePrintFontStack,
+  resolvePrintTemplateVars,
+  sanitizeCustomPrintCss,
+  type PrintTemplateContext,
+} from "@shared/printDesignConfig";
 import { BRAND as B, esc, fmt, fmtC, openPrintWindow } from './brand';
 import type { PrintWindowOptions } from "./brand";
 import { fmtQty } from '@shared/quantityFormat';
@@ -311,6 +321,16 @@ export interface SalesInvoiceV2Data {
   settings?: CompanySettings;
 }
 
+function orderDocTableCols(cols: DocTableCol[], order: string[] | undefined): DocTableCol[] {
+  if (!order?.length) return cols;
+  const rank = new Map(order.map((k, i) => [k, i]));
+  return [...cols].sort((a, b) => {
+    const ra = rank.get(a.key) ?? (a.key === 'tax' ? (rank.get('barcode') ?? 4) : 99);
+    const rb = rank.get(b.key) ?? (b.key === 'tax' ? (rank.get('barcode') ?? 4) : 99);
+    return ra - rb;
+  });
+}
+
 export function buildSalesInvoiceV2Body(d: SalesInvoiceV2Data): string {
   const date = fmtDate(d.invoiceDate);
   const badge = d.statusLabel ? { label: d.statusLabel, color: d.statusColor ?? B.orange } : null;
@@ -371,30 +391,51 @@ export function buildSalesInvoiceV2Body(d: SalesInvoiceV2Data): string {
     },
   ]);
 
+  const a4Design = getActivePrintDesign().a4;
+  const metaBlk = a4Design.blocks.find((b) => b.kind === "meta_grid");
+  const sigBlk = a4Design.blocks.find((b) => b.kind === "signatures");
+  const a4Ctx: PrintTemplateContext = {
+    invoiceNumber: d.invoiceNumber,
+    date,
+    customerName: d.customerName,
+    customerPhone: d.customerPhone,
+    total: `${fmtIQD(extra.combinedTotal)} د.ع`,
+    itemCount: d.items.length,
+    hasDiscount: dMoney(d.discountAmount).gt(0),
+    hasDelivery: Boolean(d.deliveryFee || d.courierDelivery),
+    isCredit: dMoney(amounts.remainingAmount).gt(0),
+    numericTotal: Number(dMoney(extra.combinedTotal).toFixed(0)),
+  };
+  const showMeta = !metaBlk || (metaBlk.visible && evaluatePrintCondition(metaBlk.condition, a4Ctx));
+  const showSig = !sigBlk || (sigBlk.visible && evaluatePrintCondition(sigBlk.condition, a4Ctx));
+  const accentColor = a4Design.accentHex || B.green;
+  const colL = a4Design.tableColLabels;
+
   const hasTax =
     dMoney(d.taxAmount).gt(0) ||
     dMoney(d.taxRate).gt(0) ||
     d.items.some((it) => dMoney(it.taxAmount).gt(0));
   const showBarcode =
-    d.showBarcodeColumn !== undefined ? d.showBarcodeColumn : !hasTax;
+    d.showBarcodeColumn !== undefined ? d.showBarcodeColumn : a4Design.showBarcodeCol && !hasTax;
 
-  const cols: DocTableCol[] = showBarcode
+  const baseCols: DocTableCol[] = showBarcode
     ? [
-        { key: 'name', label: 'المنتج' },
-        { key: 'unit', label: 'الوحدة', width: 52 },
-        { key: 'qty',  label: 'الكمية', width: 50 },
-        { key: 'price', label: 'السعر', width: 96 },
-        { key: 'barcode', label: 'الباركود', width: 115, rawHtml: true },
-        { key: 'total', label: 'الإجمالي', width: 108, emphasize: true },
+        { key: 'name', label: colL.name || 'المنتج' },
+        ...(a4Design.showUnitCol ? [{ key: 'unit', label: colL.unit || 'الوحدة', width: 52 }] : []),
+        { key: 'qty',  label: colL.qty || 'الكمية', width: 50 },
+        ...(a4Design.showPriceCol ? [{ key: 'price', label: colL.price || 'السعر', width: 96 }] : []),
+        { key: 'barcode', label: colL.barcode || 'الباركود', width: 115, rawHtml: true },
+        { key: 'total', label: colL.total || 'الإجمالي', width: 108, emphasize: true },
       ]
     : [
-        { key: 'name', label: 'المنتج' },
-        { key: 'unit', label: 'الوحدة', width: 56 },
-        { key: 'qty',  label: 'الكمية', width: 52 },
-        { key: 'price', label: 'السعر', width: 98 },
-        { key: 'tax', label: 'الضريبة', width: 76, color: B.orange },
-        { key: 'total', label: 'الإجمالي', width: 110, emphasize: true },
+        { key: 'name', label: colL.name || 'المنتج' },
+        ...(a4Design.showUnitCol ? [{ key: 'unit', label: colL.unit || 'الوحدة', width: 56 }] : []),
+        { key: 'qty',  label: colL.qty || 'الكمية', width: 52 },
+        ...(a4Design.showPriceCol ? [{ key: 'price', label: colL.price || 'السعر', width: 98 }] : []),
+        ...(hasTax ? [{ key: 'tax', label: 'الضريبة', width: 76, color: B.orange }] : []),
+        { key: 'total', label: colL.total || 'الإجمالي', width: 110, emphasize: true },
       ];
+  const cols: DocTableCol[] = orderDocTableCols(baseCols, a4Design.tableColOrder);
   const rows = d.items.map((it) => {
     const baseLabel = it.isGift ? `${it.productName} (هدية)` : it.productName;
     const specSuffix = it.specText?.trim() ? ` — ${it.specText.trim()}` : '';
@@ -442,22 +483,45 @@ export function buildSalesInvoiceV2Body(d: SalesInvoiceV2Data): string {
   }
 
   const tafqit =
-    amounts.dead || dMoney(extra.combinedCurrentTotal).lte(0)
+    !a4Design.showTafqeet || amounts.dead || dMoney(extra.combinedCurrentTotal).lte(0)
       ? ''
       : tafqitLine(formatArabicMoneyWords(extra.combinedCurrentTotal)).replace(
           'margin-top:8px;',
           'margin-top:0;',
         );
 
-  const sig = signaturesBlock({
-    qrSvg: d.qrSvg ?? null,
-    qrCaption: d.qrCaption ?? 'امسح للتحقق من مطابقة بيانات الفاتورة',
-    items: [
-      { kind: 'sig', label: 'توقيع المستلم', width: 102 },
-      { kind: 'stamp', width: 44 },
-      { kind: 'sig', label: 'المفوّض بالبيع', width: 102 },
-    ],
+  const sigLabels = a4Design.signatureLabels.length >= 1 ? a4Design.signatureLabels : ['توقيع المستلم', 'المفوّض بالبيع'];
+  const sigItems: Array<{ kind: 'sig'; label: string; width: number } | { kind: 'stamp'; width: number }> = [];
+  sigLabels.forEach((lbl, idx) => {
+    sigItems.push({ kind: 'sig', label: lbl, width: sigLabels.length >= 3 ? 84 : 102 });
+    if (a4Design.showStampSlot && idx === 0) {
+      sigItems.push({ kind: 'stamp', width: 44 });
+    }
   });
+
+  const sig = showSig
+    ? signaturesBlock({
+        qrSvg: d.qrSvg ?? null,
+        qrCaption: d.qrCaption ?? (a4Design.qrCaption || 'امسح للتحقق من مطابقة بيانات الفاتورة'),
+        items: sigItems,
+      })
+    : '';
+
+  const renderCustomA4Block = (blk: (typeof a4Design.blocks)[number]): string => {
+    if (!blk.visible || !evaluatePrintCondition(blk.condition, a4Ctx)) return '';
+    const inner = renderRichFlowBlockHtml(blk, a4Design, a4Ctx, 'a4');
+    if (!inner) return '';
+    return `<div style="margin:6px 0">${inner}</div>`;
+  };
+  const itemsIdx = a4Design.blocks.findIndex((b) => b.kind === 'items_table');
+  const customBeforeTable = a4Design.blocks
+    .filter((b, i) => (itemsIdx < 0 ? false : i < itemsIdx) && RICH_FLOW_BLOCK_KINDS.has(b.kind))
+    .map(renderCustomA4Block)
+    .join('');
+  const customAfterTable = a4Design.blocks
+    .filter((b, i) => (itemsIdx < 0 ? true : i > itemsIdx) && RICH_FLOW_BLOCK_KINDS.has(b.kind))
+    .map(renderCustomA4Block)
+    .join('');
 
   const footerGrid = `<div data-a4-footer-grid style="display:grid;grid-template-columns:minmax(0,1fr) 294px;gap:14px;align-items:start;margin-top:10px;page-break-inside:avoid;break-inside:avoid">
     <div data-a4-footer-meta style="display:flex;flex-direction:column;gap:8px;min-width:0">
@@ -470,7 +534,12 @@ export function buildSalesInvoiceV2Body(d: SalesInvoiceV2Data): string {
     </div>
   </div>`;
 
-  return `${pageBodyOpen()}${header}${cards}${table}${promoBanner}${footerGrid}${pageBodyClose()}${pageFooter(d.settings, { rightText: `REF ${d.invoiceNumber}` })}`;
+  const floatingHtml = renderFloatingElementsHtml(a4Design.floatingElements, {
+    surface: "a4",
+    ctx: a4Ctx,
+  });
+
+  return `${floatingHtml}${pageBodyOpen()}${header}${showMeta ? cards : ''}${customBeforeTable}${table}${promoBanner}${customAfterTable}${footerGrid}${pageBodyClose()}${pageFooter(d.settings, { rightText: `REF ${d.invoiceNumber}` })}`;
 }
 
 export function buildSalesInvoiceV2Html(d: SalesInvoiceV2Data): string {
@@ -550,18 +619,20 @@ export interface PurchaseInvoiceV2Data {
 }
 
 export function buildPurchaseInvoiceV2Body(d: PurchaseInvoiceV2Data): string {
+  const poDesign = getActivePrintDesign().purchaseA4;
   const date = fmtDate(d.invoiceDate);
   const badge = d.statusLabel ? { label: d.statusLabel, color: d.statusColor ?? B.orange } : null;
 
   const header = pageHeader({
     title: 'فاتورة مشتريات',
+    subtitle: poDesign.showSubtitle && poDesign.subtitleText?.trim() ? poDesign.subtitleText.trim() : undefined,
     fields: [
       { label: 'رقم الفاتورة', value: d.invoiceNumber },
       { label: 'التاريخ', value: date },
     ],
     badge,
     barcode: resolveDocBarcode('PO', d.invoiceNumber, d.barcode, d.barcodePlacement),
-  }, d.settings);
+  }, d.settings, poDesign);
 
   const isUsd = d.agreedCurrency === 'USD' || (dMoney(d.usdTotal).gt(0) && dMoney(d.agreedRate).gt(0));
   const cards = infoCards([
@@ -591,37 +662,63 @@ export function buildPurchaseInvoiceV2Body(d: PurchaseInvoiceV2Data): string {
 
   const fmtUsd2 = (v: string | number | null | undefined) =>
     dMoney(v).toNumber().toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const effectiveIqdTotalD =
+    isUsd &&
+    dMoney(d.usdTotal).gt(0) &&
+    dMoney(d.agreedRate).gt(0) &&
+    dMoney(d.total).eq(dMoney(d.usdTotal))
+      ? dMoney(d.usdTotal).mul(dMoney(d.agreedRate)).toDecimalPlaces(0)
+      : dMoney(d.total);
   const usdEquation = isUsd && dMoney(d.usdTotal).gt(0) && dMoney(d.agreedRate).gt(0)
     ? `<div style="margin-top:8px;padding:7px 12px;border:1px solid ${B.border};border-radius:4px;background:${B.bgWarm};font-size:10.75px;font-weight:700;color:${B.ink};display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
         <span>تفصيل العملة المثبتة:</span>
-        <span style="direction:ltr;unicode-bidi:isolate;font-variant-numeric:tabular-nums">$${esc(fmtUsd2(d.usdTotal))} × ${esc(fmtIQD(d.agreedRate))} د.ع/$ = ${esc(fmtIQD(d.total))} د.ع</span>
+        <span style="direction:ltr;unicode-bidi:isolate;font-variant-numeric:tabular-nums">$${esc(fmtUsd2(d.usdTotal))} × ${esc(fmtIQD(d.agreedRate))} د.ع/$ = ${esc(fmtIQD(effectiveIqdTotalD.toFixed(0)))} د.ع</span>
       </div>`
     : '';
+
+  const poColL = poDesign.tableColLabels;
+  const poCtx: PrintTemplateContext = {
+    invoiceNumber: d.invoiceNumber,
+    date,
+    customerName: d.supplierName,
+    customerPhone: d.supplierPhone,
+    total: `${fmtIQD(d.total)} د.ع`,
+    itemCount: d.items.length,
+    hasDiscount: dMoney(d.discountAmount).gt(0),
+    hasDelivery: false,
+    isCredit: dMoney(d.remainingAmount ?? 0).gt(0),
+    numericTotal: Number(dMoney(d.total).toFixed(0)),
+  };
+  const poMetaBlk = poDesign.blocks.find((b) => b.kind === 'meta_grid');
+  const poSigBlk = poDesign.blocks.find((b) => b.kind === 'signatures');
+  const showPoMeta = !poMetaBlk || (poMetaBlk.visible && evaluatePrintCondition(poMetaBlk.condition, poCtx));
+  const showPoSig = !poSigBlk || (poSigBlk.visible && evaluatePrintCondition(poSigBlk.condition, poCtx));
 
   const hasTax =
     dMoney(d.taxAmount).gt(0) ||
     dMoney(d.taxRate).gt(0) ||
     d.items.some((it) => dMoney(it.taxAmount).gt(0));
   const showBarcode =
-    d.showBarcodeColumn !== undefined ? d.showBarcodeColumn : !hasTax;
+    d.showBarcodeColumn !== undefined ? d.showBarcodeColumn : poDesign.showBarcodeCol && !hasTax;
 
-  const cols: DocTableCol[] = showBarcode
+  const basePoCols: DocTableCol[] = showBarcode
     ? [
-        { key: 'name', label: 'المنتج' },
-        { key: 'unit', label: 'الوحدة', width: 52 },
-        { key: 'qty', label: 'الكمية', width: 50 },
-        { key: 'price', label: 'السعر', width: 96 },
-        { key: 'barcode', label: 'الباركود', width: 115, rawHtml: true },
-        { key: 'total', label: 'الإجمالي', width: 108, emphasize: true },
+        { key: 'name', label: poColL.name || 'المنتج' },
+        ...(poDesign.showUnitCol ? [{ key: 'unit', label: poColL.unit || 'الوحدة', width: 52 }] : []),
+        { key: 'qty', label: poColL.qty || 'الكمية', width: 50 },
+        ...(poDesign.showPriceCol ? [{ key: 'price', label: poColL.price || 'السعر', width: 96 }] : []),
+        { key: 'barcode', label: poColL.barcode || 'الباركود', width: 115, rawHtml: true },
+        { key: 'total', label: poColL.total || 'الإجمالي', width: 108, emphasize: true },
       ]
     : [
-        { key: 'name', label: 'المنتج' },
-        { key: 'unit', label: 'الوحدة', width: 56 },
-        { key: 'qty', label: 'الكمية', width: 52 },
-        { key: 'price', label: 'السعر', width: 98 },
-        { key: 'tax', label: 'الضريبة', width: 76, color: B.orange },
-        { key: 'total', label: 'الإجمالي', width: 110, emphasize: true },
+        { key: 'name', label: poColL.name || 'المنتج' },
+        ...(poDesign.showUnitCol ? [{ key: 'unit', label: poColL.unit || 'الوحدة', width: 56 }] : []),
+        { key: 'qty', label: poColL.qty || 'الكمية', width: 52 },
+        ...(poDesign.showPriceCol ? [{ key: 'price', label: poColL.price || 'السعر', width: 98 }] : []),
+        ...(hasTax ? [{ key: 'tax', label: 'الضريبة', width: 76, color: B.orange }] : []),
+        { key: 'total', label: poColL.total || 'الإجمالي', width: 110, emphasize: true },
       ];
+  const cols: DocTableCol[] = orderDocTableCols(basePoCols, poDesign.tableColOrder);
   const rows = d.items.map((it) => ({
     name: it.productName,
     unit: it.unitName ?? '',
@@ -635,7 +732,7 @@ export function buildPurchaseInvoiceV2Body(d: PurchaseInvoiceV2Data): string {
 
   const remainingD = d.remainingAmount != null
     ? dMoney(d.remainingAmount)
-    : dMoney(d.total).minus(dMoney(d.paidAmount));
+    : effectiveIqdTotalD.minus(dMoney(d.paidAmount));
   const balBeforeD = d.supplierBalanceBefore != null ? dMoney(d.supplierBalanceBefore) : null;
   const balAfterD = d.supplierBalanceAfter != null ? dMoney(d.supplierBalanceAfter) : null;
   const hasSupplierSnapshot = balBeforeD != null && balAfterD != null;
@@ -671,19 +768,47 @@ export function buildPurchaseInvoiceV2Body(d: PurchaseInvoiceV2Data): string {
     }).replace('margin-top:10px;', 'margin-top:0;');
   }
 
-  const tafqit = tafqitLine(formatArabicMoneyWords(dMoney(d.total).toNumber())).replace(
-    'margin-top:8px;',
-    'margin-top:0;',
-  );
+  const tafqit = poDesign.showTafqeet
+    ? tafqitLine(formatArabicMoneyWords(dMoney(d.total).toNumber())).replace(
+        'margin-top:8px;',
+        'margin-top:0;',
+      )
+    : '';
 
-  const sig = signaturesBlock({
-    qrSvg: d.qrSvg ?? null,
-    qrCaption: d.qrCaption ?? 'امسح للتحقق من مطابقة بيانات الفاتورة',
-    items: [
-      { kind: 'sig', label: 'استلام المخزن', width: 102 },
-      { kind: 'stamp', width: 44 },
-      { kind: 'sig', label: 'مسؤول المشتريات', width: 102 },
-    ],
+  const poSigLabels = poDesign.signatureLabels.length >= 1 ? poDesign.signatureLabels : ['استلام المخزن', 'مسؤول المشتريات'];
+  const poSigItems: Array<{ kind: 'sig'; label: string; width: number } | { kind: 'stamp'; width: number }> = [];
+  poSigLabels.forEach((lbl, idx) => {
+    poSigItems.push({ kind: 'sig', label: lbl, width: poSigLabels.length >= 3 ? 84 : 102 });
+    if (poDesign.showStampSlot && idx === 0) {
+      poSigItems.push({ kind: 'stamp', width: 44 });
+    }
+  });
+
+  const sig = showPoSig
+    ? signaturesBlock({
+        qrSvg: d.qrSvg ?? null,
+        qrCaption: d.qrCaption ?? (poDesign.qrCaption || 'امسح للتحقق من مطابقة بيانات الفاتورة'),
+        items: poSigItems,
+      })
+    : '';
+
+  const renderPoCustomBlock = (blk: (typeof poDesign.blocks)[number]): string => {
+    if (!blk.visible || !evaluatePrintCondition(blk.condition, poCtx)) return '';
+    const inner = renderRichFlowBlockHtml(blk, poDesign, poCtx, 'a4');
+    return inner ? `<div style="margin:6px 0">${inner}</div>` : '';
+  };
+  const poItemsIdx = poDesign.blocks.findIndex((b) => b.kind === 'items_table');
+  const poCustomBefore = poDesign.blocks
+    .filter((b, i) => (poItemsIdx < 0 ? false : i < poItemsIdx) && RICH_FLOW_BLOCK_KINDS.has(b.kind))
+    .map(renderPoCustomBlock)
+    .join('');
+  const poCustomAfter = poDesign.blocks
+    .filter((b, i) => (poItemsIdx < 0 ? true : i > poItemsIdx) && RICH_FLOW_BLOCK_KINDS.has(b.kind))
+    .map(renderPoCustomBlock)
+    .join('');
+  const poFloatingHtml = renderFloatingElementsHtml(poDesign.floatingElements, {
+    surface: 'a4',
+    ctx: poCtx,
   });
 
   const reduction = dMoney(d.returnedAmount).gt(0)
@@ -702,11 +827,13 @@ export function buildPurchaseInvoiceV2Body(d: PurchaseInvoiceV2Data): string {
       ${totals}
     </div>
   </div>`;
-  return `${pageBodyOpen()}${header}${cards}${usdEquation}${table}${purchaseFooterGrid}${pageBodyClose()}${pageFooter(d.settings, { rightText: `REF ${d.invoiceNumber}` })}`;
+  return `${poFloatingHtml}${pageBodyOpen()}${header}${showPoMeta ? cards : ''}${usdEquation}${poCustomBefore}${table}${poCustomAfter}${purchaseFooterGrid}${pageBodyClose()}${pageFooter(d.settings, { rightText: `REF ${d.invoiceNumber}`, surfaceDesign: poDesign })}`;
 }
 
 export function buildPurchaseInvoiceV2Html(d: PurchaseInvoiceV2Data): string {
-  return wrapA4Doc(`فاتورة مشتريات ${d.invoiceNumber}`, buildPurchaseInvoiceV2Body(d));
+  return wrapA4Doc(`فاتورة مشتريات ${d.invoiceNumber}`, buildPurchaseInvoiceV2Body(d), {
+    surfaceDesign: getActivePrintDesign().purchaseA4,
+  });
 }
 
 export function printPurchaseInvoiceV2(d: PurchaseInvoiceV2Data): boolean {
@@ -1178,17 +1305,45 @@ export interface StatementV2Data {
 }
 
 export function buildStatementV2Html(d: StatementV2Data): string {
+  const stDesign = getActivePrintDesign().statementA4;
+  const stFont = resolvePrintFontStack(stDesign.fontFamily);
+  const stCss = sanitizeCustomPrintCss(stDesign.customCss);
   const isCustomer = d.partyKind === 'customer';
+  const closingSigned = dMoney(d.closingBalance);
+  const closingAbs = closingSigned.abs();
+  const closingDir = isCustomer ? balanceDirCustomer(closingSigned) : balanceDirSupplier(closingSigned);
+  const stCtx: PrintTemplateContext = {
+    invoiceNumber: d.periodLabel,
+    date: d.printRequestedAt ?? d.periodLabel,
+    customerName: d.partyName,
+    customerPhone: d.partyPhone,
+    cashierName: d.printedByName,
+    total: `${fmtIQD(closingAbs.toFixed(2))} د.ع`,
+    itemCount: d.transactionsCount,
+    hasDiscount: false,
+    hasDelivery: false,
+    isCredit: closingSigned.gt(0),
+    numericTotal: Number(closingAbs.toFixed(0)),
+  };
+  const stMetaBlk = stDesign.blocks.find((b) => b.kind === 'meta_grid');
+  const stSigBlk = stDesign.blocks.find((b) => b.kind === 'signatures');
+  const showStMeta = !stMetaBlk || (stMetaBlk.visible && evaluatePrintCondition(stMetaBlk.condition, stCtx));
+  const showStSig = !stSigBlk || (stSigBlk.visible && evaluatePrintCondition(stSigBlk.condition, stCtx));
   const header = pageHeader({
     title: 'كشف حساب',
-    subtitle: 'بيان تفصيلي — يوضح محتوى كل فاتورة وسند مرتبط بالحركة',
+    subtitle: stDesign.showSubtitle
+      ? resolvePrintTemplateVars(
+          stDesign.subtitleText?.trim() || 'بيان تفصيلي — يوضح محتوى كل فاتورة وسند مرتبط بالحركة',
+          stCtx,
+        )
+      : undefined,
     fields: [
       { label: 'الفترة', value: d.periodLabel },
       ...(d.scopeLabel ? [{ label: 'نطاق الكشف', value: d.scopeLabel }] : []),
       ...(d.printedByName ? [{ label: 'طالب الطباعة', value: d.printedByName }] : []),
       ...(d.printRequestedAt ? [{ label: 'وقت طلب الطباعة', value: d.printRequestedAt }] : []),
     ],
-  }, d.settings);
+  }, d.settings, stDesign);
 
   const usdD = dMoney(d.usdReference);
   const heldD = dMoney(d.heldDepositsTotal);
@@ -1240,8 +1395,8 @@ export function buildStatementV2Html(d: StatementV2Data): string {
   ];
 
   const th = (label: string, width?: number) =>
-    `<th style="vertical-align:middle;padding:7px 6px;text-align:center;font-size:10.5px;font-weight:800;color:#fff;border:1.5px solid rgba(255,255,255,.5);letter-spacing:.2px;${width ? `width:${width}px;` : ''}">${esc(label)}</th>`;
-  const head = `<tr style="background:${B.greenDark}">${cols.map((c) => th(c.label, c.width)).join('')}</tr>`;
+    `<th style="vertical-align:middle;padding:7px 6px;text-align:center;font-size:${stDesign.tableHeaderFontSize}px;font-weight:800;color:${stDesign.tableHeaderText || '#fff'};border:1.5px solid rgba(255,255,255,.5);letter-spacing:.2px;${width ? `width:${width}px;` : ''}">${esc(label)}</th>`;
+  const head = `<tr style="background:${stDesign.tableHeaderBg || B.greenDark}">${cols.map((c) => th(c.label, c.width)).join('')}</tr>`;
 
   const cellStyle = (color = '#000', size = 11.25, opts: { money?: boolean; noBottom?: boolean } = {}) => {
     const money = opts.money ? 'direction:ltr;unicode-bidi:isolate;white-space:nowrap;font-variant-numeric:tabular-nums;' : '';
@@ -1303,22 +1458,58 @@ export function buildStatementV2Html(d: StatementV2Data): string {
     </table>
   </div>`;
 
-  const closingSigned = dMoney(d.closingBalance);
-  const closingAbs = closingSigned.abs();
-  const closingDir = isCustomer ? balanceDirCustomer(closingSigned) : balanceDirSupplier(closingSigned);
   const closingBar = `<div style="display:flex;justify-content:flex-end;margin-top:10px">
     <div style="width:290px">${grandTotalBar(`الرصيد الختامي المستحق (${closingDir})`, fmtIQD(closingAbs.toFixed(2))).replace('margin-top:16px;', 'margin-top:0;')}</div>
   </div>`;
 
-  const sig = `<div style="display:flex;justify-content:flex-start;margin-top:24px">
+  const hasCustomStSigs =
+    stDesign.signatureLabels.length > 0 &&
+    (stDesign.signatureLabels.length !== 2 ||
+      stDesign.signatureLabels[0] !== 'توقيع صاحب الحساب بالمطابقة' ||
+      stDesign.signatureLabels[1] !== 'توقيع المحاسب');
+  const sig = !showStSig
+    ? ''
+    : hasCustomStSigs
+      ? `<div style="margin-top:20px">${signaturesBlock({
+          qrSvg: null,
+          items: stDesign.signatureLabels.flatMap((lbl, idx) => {
+            const base: Array<{ kind: 'sig'; label: string; width: number } | { kind: 'stamp'; width: number }> = [
+              { kind: 'sig', label: lbl, width: stDesign.signatureLabels.length >= 3 ? 110 : 160 },
+            ];
+            if (stDesign.showStampSlot && idx === 0) base.push({ kind: 'stamp', width: 48 });
+            return base;
+          }),
+        })}</div>`
+      : `<div style="display:flex;justify-content:flex-start;margin-top:24px">
     <div style="text-align:center;width:260px">
       <div style="height:28px"></div>
       <div style="border-top:1px solid ${B.ink};padding-top:5px;font-size:10.25px;color:#000;font-weight:600">توقيع ${isCustomer ? 'العميل' : 'المورّد'} إقراراً بمطابقة الرصيد أعلاه — التاريخ: ___________</div>
     </div>
   </div>`;
 
-  const body = `${pageBodyOpen()}${header}${cards}${disclosureLine}${table}${closingBar}${sig}${pageBodyClose()}${pageFooter(d.settings, { rightText: `${isCustomer ? 'كشف حساب عميل' : 'كشف حساب مورد'} · ${d.transactionsCount} حركة` })}`;
-  return wrapA4Doc(`كشف حساب — ${d.partyName}`, body);
+  const renderStCustomBlock = (blk: (typeof stDesign.blocks)[number]): string => {
+    if (!blk.visible || !evaluatePrintCondition(blk.condition, stCtx)) return '';
+    const inner = renderRichFlowBlockHtml(blk, stDesign, stCtx, 'a4');
+    return inner ? `<div style="margin:6px 0">${inner}</div>` : '';
+  };
+  const stItemsIdx = stDesign.blocks.findIndex((b) => b.kind === 'items_table');
+  const stCustomBefore = stDesign.blocks
+    .filter((b, i) => (stItemsIdx < 0 ? false : i < stItemsIdx) && RICH_FLOW_BLOCK_KINDS.has(b.kind))
+    .map(renderStCustomBlock)
+    .join('');
+  const stCustomAfter = stDesign.blocks
+    .filter((b, i) => (stItemsIdx < 0 ? true : i > stItemsIdx) && RICH_FLOW_BLOCK_KINDS.has(b.kind))
+    .map(renderStCustomBlock)
+    .join('');
+  const stFloatingHtml = renderFloatingElementsHtml(stDesign.floatingElements, {
+    surface: 'a4',
+    ctx: stCtx,
+  });
+
+  const stStyle = `<style>body,.page-body{font-family:${stFont};}${stCss}</style>`;
+  const stFooterRight = `${isCustomer ? 'كشف حساب عميل' : 'كشف حساب مورد'} · ${d.transactionsCount} حركة`;
+  const body = `${stStyle}${stFloatingHtml}${pageBodyOpen()}${header}${showStMeta ? cards : ''}${disclosureLine}${stCustomBefore}${table}${stCustomAfter}${closingBar}${sig}${pageBodyClose()}${pageFooter(d.settings, { rightText: stFooterRight, surfaceDesign: stDesign })}`;
+  return wrapA4Doc(`كشف حساب — ${d.partyName}`, body, { surfaceDesign: stDesign });
 }
 
 export function printStatementV2(d: StatementV2Data): boolean {
@@ -1385,6 +1576,9 @@ function resolveVoucherPartyKind(d: VoucherV2Data): LedgerPartyKind | null {
 }
 
 export function buildVoucherV2Body(d: VoucherV2Data): string {
+  const vDesign = getActivePrintDesign().voucherA4;
+  const vFont = resolvePrintFontStack(vDesign.fontFamily);
+  const vCss = sanitizeCustomPrintCss(vDesign.customCss);
   const isReceipt = d.direction === 'IN';
   const title = isReceipt ? 'سند قبض' : 'سند دفع';
   const ledgerParty = resolveVoucherPartyKind(d);
@@ -1406,17 +1600,41 @@ export function buildVoucherV2Body(d: VoucherV2Data): string {
 
   const cleanStatus = (d.statusLabel ?? 'معتمد').replace(/[✓✗⏳]/g, '').trim() || 'معتمد';
   const badge = { label: cleanStatus, color: d.statusColor ?? B.green };
+  const vDateStr = fmtDate(d.voucherDate);
+  const vCtx: PrintTemplateContext = {
+    invoiceNumber: d.voucherNumber,
+    date: vDateStr,
+    customerName: d.partyName,
+    cashierName: d.createdByName,
+    total: `${fmtIQD(amtD.toFixed(2))} د.ع`,
+    itemCount: 1,
+    hasDiscount: false,
+    hasDelivery: false,
+    isCredit: balAfterD != null ? balAfterD.gt(0) : false,
+    numericTotal: Number(amtD.toFixed(0)),
+  };
+  const vBarcodeBlk = vDesign.blocks.find((b) => b.kind === 'doc_barcode');
+  const vMetaBlk = vDesign.blocks.find((b) => b.kind === 'meta_grid');
+  const vSigBlk = vDesign.blocks.find((b) => b.kind === 'signatures');
+  const showVBarcode =
+    vDesign.showBarcode && (!vBarcodeBlk || (vBarcodeBlk.visible && evaluatePrintCondition(vBarcodeBlk.condition, vCtx)));
+  const showVMeta = !vMetaBlk || (vMetaBlk.visible && evaluatePrintCondition(vMetaBlk.condition, vCtx));
+  const showVSig = !vSigBlk || (vSigBlk.visible && evaluatePrintCondition(vSigBlk.condition, vCtx));
 
   const header = pageHeader({
     title,
+    subtitle:
+      vDesign.showSubtitle && vDesign.subtitleText?.trim()
+        ? resolvePrintTemplateVars(vDesign.subtitleText.trim(), vCtx)
+        : undefined,
     fields: [
       { label: 'رقم السند', value: d.voucherNumber },
-      { label: 'التاريخ', value: fmtDate(d.voucherDate) },
+      { label: 'التاريخ', value: vDateStr },
       ...(d.branchName ? [{ label: 'الفرع', value: d.branchName }] : []),
     ],
     badge,
-    barcode: resolveDocBarcode('VCH', d.voucherNumber, d.barcode, d.barcodePlacement),
-  }, d.settings);
+    barcode: showVBarcode ? resolveDocBarcode('VCH', d.voucherNumber, d.barcode, d.barcodePlacement) : null,
+  }, d.settings, vDesign);
 
   const partyFields = [
     ...(d.counterpartyName && d.counterpartyName !== d.partyName ? [{ label: 'المستفيد / المستلم', value: d.counterpartyName }] : []),
@@ -1476,20 +1694,24 @@ export function buildVoucherV2Body(d: VoucherV2Data): string {
   const wordsText = fracFils.isZero()
     ? formatArabicMoneyWords(wholeD.toFixed(0))
     : `${formatArabicMoneyWords(wholeD.toFixed(0)).replace(/ لا غير$/, '')} و${fracFils.toFixed(0)}/100 لا غير`;
-  const tafqit = tafqitLine(wordsText);
+  const tafqit = vDesign.showTafqeet ? tafqitLine(wordsText) : '';
 
-  const sig = signaturesBlock({
-    qrSvg: d.qrSvg ?? null,
-    qrCaption: 'للتحقق من صحة السند',
-    qrSize: 52,
-    spaceHeight: 28,
-    labelSize: 9.75,
-    items: [
-      { kind: 'sig', label: d.createdByName ? `المنشئ (${d.createdByName})` : 'المُنشئ / المحاسب', width: 115 },
-      { kind: 'sig', label: d.approvedByName ? `المعتمد (${d.approvedByName})` : 'المُعتمِد', width: 115 },
-      { kind: 'sig', label: 'المُستلم', width: 110 },
-    ],
-  });
+  const vSigLabels = vDesign.signatureLabels;
+  const sig = showVSig
+    ? signaturesBlock({
+        qrSvg: d.qrSvg ?? null,
+        qrCaption: resolvePrintTemplateVars(vDesign.qrCaption?.trim() || 'للتحقق من صحة السند', vCtx),
+        qrSize: 52,
+        spaceHeight: 28,
+        labelSize: 9.75,
+        items: [
+          { kind: 'sig', label: d.createdByName ? `${vSigLabels[1] ?? 'المنشئ'} (${d.createdByName})` : (vSigLabels[1] ?? 'المُنشئ / المحاسب'), width: 115 },
+          ...(vDesign.showStampSlot ? [{ kind: 'stamp' as const, width: 44 }] : []),
+          { kind: 'sig', label: d.approvedByName ? `${vSigLabels[2] ?? 'المعتمد'} (${d.approvedByName})` : (vSigLabels[2] ?? 'المُعتمِد'), width: 115 },
+          { kind: 'sig', label: vSigLabels[0] ?? 'المُستلم', width: 110 },
+        ],
+      })
+    : '';
 
   const attachmentBlock = d.attachmentImageUrl
     ? `<div style="margin-top:10px;text-align:center">
@@ -1499,23 +1721,52 @@ export function buildVoucherV2Body(d: VoucherV2Data): string {
       </div>`
     : '';
 
-  const footerRef = d.signatureShortHash ? `HASH ${d.signatureShortHash}` : `REF ${d.voucherNumber}`;
-  const footerLeft = 'سند مرقّم تسلسلياً ومؤرشف إلكترونياً — لا يُعتمد بلا توقيع مستلم';
+  const footerRef = d.signatureShortHash ? `بصمة التحقق: ${d.signatureShortHash}` : `المرجع: ${d.voucherNumber}`;
+  const footerLeft = resolvePrintTemplateVars(
+    vDesign.footerNote?.trim() || 'سند مرقّم تسلسلياً ومؤرشف إلكترونياً — لا يُعتمد بلا توقيع مستلم',
+    vCtx,
+  );
 
-  const customFooter = `<div class="page-footer">
-    <div style="height:1px;background:${B.border};margin-bottom:10px"></div>
+  const footerBlk = vDesign.blocks.find((b) => b.kind === 'footer_contacts');
+  const showVoucherFooter = !footerBlk || (footerBlk.visible && evaluatePrintCondition(footerBlk.condition, vCtx));
+  const customFooter = showVoucherFooter
+    ? `<div class="page-footer">
+    <div style="height:1.5px;background:${vDesign.accentHex || B.border};margin-bottom:10px"></div>
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
-      <div style="font-size:10.25px;color:#000;font-weight:600">${esc(footerLeft)}</div>
+      <div style="font-size:${vDesign.footerFontSize}px;color:#000;font-weight:600">${esc(footerLeft)}</div>
       <div style="font-size:9.25px;color:${B.textFaint};font-family:ui-monospace,monospace;direction:ltr;unicode-bidi:isolate;white-space:nowrap">${esc(footerRef)}</div>
     </div>
-  </div>`;
+  </div>`
+    : '';
 
-  return `${pageBodyOpen()}${header}${cards}${balanceStrip}${descBox}${amountBar}${tafqit}${sig}${attachmentBlock}${pageBodyClose()}${customFooter}`;
+  const renderVCustomBlock = (blk: (typeof vDesign.blocks)[number]): string => {
+    if (!blk.visible || !evaluatePrintCondition(blk.condition, vCtx)) return '';
+    const inner = renderRichFlowBlockHtml(blk, vDesign, vCtx, 'a4');
+    return inner ? `<div style="margin:6px 0">${inner}</div>` : '';
+  };
+  const vTotalsIdx = vDesign.blocks.findIndex((b) => b.kind === 'totals_box');
+  const vCustomBefore = vDesign.blocks
+    .filter((b, i) => (vTotalsIdx < 0 ? false : i < vTotalsIdx) && RICH_FLOW_BLOCK_KINDS.has(b.kind))
+    .map(renderVCustomBlock)
+    .join('');
+  const vCustomAfter = vDesign.blocks
+    .filter((b, i) => (vTotalsIdx < 0 ? true : i > vTotalsIdx) && RICH_FLOW_BLOCK_KINDS.has(b.kind))
+    .map(renderVCustomBlock)
+    .join('');
+  const vFloatingHtml = renderFloatingElementsHtml(vDesign.floatingElements, {
+    surface: 'a4',
+    ctx: vCtx,
+  });
+
+  const vStyle = `<style>body,.page-body{font-family:${vFont};}${vCss}</style>`;
+  return `${vStyle}${vFloatingHtml}${pageBodyOpen()}${header}${showVMeta ? cards : ''}${balanceStrip}${descBox}${vCustomBefore}${amountBar}${tafqit}${vCustomAfter}${sig}${attachmentBlock}${pageBodyClose()}${customFooter}`;
 }
 
 export function buildVoucherV2Html(d: VoucherV2Data): string {
   const title = d.direction === 'IN' ? 'سند قبض' : 'سند دفع';
-  return wrapA4Doc(`${title} ${d.voucherNumber}`, buildVoucherV2Body(d));
+  return wrapA4Doc(`${title} ${d.voucherNumber}`, buildVoucherV2Body(d), {
+    surfaceDesign: getActivePrintDesign().voucherA4,
+  });
 }
 
 export function printVoucherV2(d: VoucherV2Data): boolean {

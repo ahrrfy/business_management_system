@@ -10,12 +10,12 @@ import type { RouterOutputs } from "@/lib/trpc";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { trpc } from "@/lib/trpc";
-import { notify } from "@/lib/notify";
+import { errMsg, notify } from "@/lib/notify";
 import { confirm } from "@/lib/confirm";
 import { CategoryIcon, StatCard, iqd } from "@/lib/assets/ui";
 import { assetCategoryLabel } from "@shared/assets";
 import { moduleAccessAllowed, type PermissionMap, type RoleKey } from "@shared/permissions";
-import { AlertTriangle, ArrowLeft, Banknote, CalendarClock, Coins, Package, ThumbsUp, TrendingDown, Users, Wrench } from "lucide-react";
+import { AlertTriangle, Banknote, CalendarClock, Coins, Package, ThumbsUp, TrendingDown, Users, Wrench } from "lucide-react";
 import { ImportDialog } from "@/components/import/ImportDialog";
 import { ASSET_FIELDS, ASSET_IMPORT_META } from "@/lib/importFields";
 import type { AssetImportRow } from "@/lib/importTypes";
@@ -149,7 +149,7 @@ export default function Assets() {
       {depreciationPanel}
     </div>
   );
-  if (dash.error) return <ErrorState message={`تعذّر تحميل لوحة الأصول: ${dash.error.message}`} onRetry={() => dash.refetch()} />;
+  if (dash.error) return <ErrorState message={`تعذّر تحميل لوحة الأصول: ${errMsg(dash.error)}`} onRetry={() => dash.refetch()} />;
   if (!dash.data) return <LoadingState />;
   const d = dash.data;
   const maxCat = Math.max(1, ...d.byCategory.map((c) => c.value));
@@ -159,17 +159,14 @@ export default function Assets() {
       <PageHeader
         title="لوحة الأصول الثابتة"
         actions={
-          <div className="flex items-center gap-2">
-            <Link href="/assets/register"><Button variant="outline" size="sm">سجلّ الأصول</Button></Link>
-            {(canCreate || canImport) && (
-              <>
-                {canImport && <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>
-                  استيراد أصول
-                </Button>}
-                {canCreate && <Button size="sm" onClick={() => navigate("/assets/new")}>+ أصل جديد</Button>}
-              </>
-            )}
-          </div>
+          (canCreate || canImport) ? (
+            <div className="flex items-center gap-2">
+              {canImport && <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>
+                استيراد أصول
+              </Button>}
+              {canCreate && <Button size="sm" onClick={() => navigate("/assets/new")}>+ أصل جديد</Button>}
+            </div>
+          ) : undefined
         }
       />
 
@@ -252,10 +249,6 @@ export default function Assets() {
             {d.byBranch.length === 0 && <p className="text-sm text-muted-foreground">لا بيانات.</p>}
           </CardContent>
         </Card>
-      </div>
-
-      <div className="flex justify-end">
-        <Link href="/assets/register" className="text-sm text-muted-foreground flex items-center gap-1">عرض كل الأصول <ArrowLeft className="size-3.5" /></Link>
       </div>
 
       <ImportDialog<AssetImportRow>

@@ -231,7 +231,7 @@ export function UnifiedProductSearch({
             void handleBarcodeScan(raw.trim());
           }
         }}
-        placeholder={placeholder ?? "ابحث بالاسم أو SKU أو امسح الباركود… (F2)"}
+        placeholder={placeholder ?? "ابحث بالاسم أو رمز الصنف أو امسح الباركود… (F2)"}
         barcode={true}
         autoFocus={autoFocus}
         size={size}

@@ -272,7 +272,7 @@ export default function YearEndPage() {
     <div className="container mx-auto p-4 space-y-4 max-w-5xl">
       <PageHeader
         title="الإقفال السنوي"
-        description="يعيد فحص جاهزية ديسمبر، ثم يصفّر أرصدة الإيرادات والمصروفات في ٣١ كانون الأول ويرحّل صافي النتيجة إلى الأرباح المحتجزة ويقفل الفترة."
+        description="فحص جاهزية كانون الأول وتصفير الإيرادات والمصروفات وترحيل صافي النتيجة للأرباح المحتجزة."
       />
 
       <Card>

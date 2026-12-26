@@ -31,10 +31,10 @@ export default function LeaveReport() {
   const kpis: KpiItem[] = rows.length
     ? [
         { label: "عدد الموظفين", value: rows.length },
-        { label: `ايام مدفوعة مستهلكة (${year})`, value: totalUsed, tone: "info" },
-        { label: `ايام بدون راتب (${year})`, value: totalUnpaid },
-        { label: "ايام معلقة", value: totalPending, tone: "warning" },
-        { label: "الرصيد السنوي المتبقي (اجمالي)", value: totalAnnualRemaining, tone: "positive" },
+        { label: `أيام مدفوعة مستهلكة (${year})`, value: totalUsed, tone: "info" },
+        { label: `أيام بدون راتب (${year})`, value: totalUnpaid },
+        { label: "أيام معلّقة", value: totalPending, tone: "warning" },
+        { label: "الرصيد السنوي المتبقي (إجمالي)", value: totalAnnualRemaining, tone: "positive" },
       ]
     : [];
 
@@ -66,7 +66,7 @@ export default function LeaveReport() {
       },
       {
         id: "pendingDays",
-        header: "ايام معلقة",
+        header: "أيام معلّقة",
         accessorFn: (r) => Number(r.pendingDays),
         cell: ({ row }) => (
           <span dir="ltr" className="tabular-nums text-stock-low">
@@ -92,14 +92,14 @@ export default function LeaveReport() {
 
   function onExport() {
     exportRows(rows, {
-      filename: `ارصدة-الاجازات-${year}`,
+      filename: `أرصدة-الإجازات-${year}`,
       columns: [
         { key: "employeeName", header: "الموظف" },
         { key: "department", header: "القسم", map: (r) => r.department ?? "" },
         { key: "annualUsedDays", header: "مستهلك سنوية", map: (r) => r.annualUsedDays ?? 0 },
         { key: "sickUsedDays", header: "مستهلك مرضية", map: (r) => r.sickUsedDays ?? 0 },
         { key: "unpaidUsedDays", header: "مستهلك بدون راتب", map: (r) => r.unpaidUsedDays ?? 0 },
-        { key: "pendingDays", header: "ايام معلقة", map: (r) => r.pendingDays },
+        { key: "pendingDays", header: "أيام معلّقة", map: (r) => r.pendingDays },
         { key: "annualLeaveBalance", header: "الرصيد السنوي المتبقي", map: (r) => r.annualLeaveBalance ?? 0 },
         { key: "sickLeaveBalance", header: "الرصيد المرضي المتبقي", map: (r) => r.sickLeaveBalance ?? 0 },
       ],
@@ -108,14 +108,14 @@ export default function LeaveReport() {
 
   function onPrint() {
     printReportDoc({
-      title: `تقرير ارصدة الاجازات — سنة ${year}`,
+      title: `تقرير أرصدة الإجازات — سنة ${year}`,
       columns: [
         { key: "employeeName", label: "الموظف" },
         { key: "department", label: "القسم" },
         { key: "annualUsedDays", label: "مستهلك سنوية", align: "left" },
         { key: "sickUsedDays", label: "مستهلك مرضية", align: "left" },
         { key: "unpaidUsedDays", label: "بدون راتب", align: "left" },
-        { key: "pendingDays", label: "ايام معلقة", align: "left" },
+        { key: "pendingDays", label: "أيام معلّقة", align: "left" },
         { key: "annualLeaveBalance", label: "الرصيد السنوي المتبقي", align: "left" },
         { key: "sickLeaveBalance", label: "الرصيد المرضي المتبقي", align: "left" },
       ],
@@ -130,9 +130,9 @@ export default function LeaveReport() {
         sickLeaveBalance: String(r.sickLeaveBalance ?? 0),
       })),
       summary: [
-        { label: "اجمالي المستهلك المدفوع", value: String(totalUsed) },
-        { label: "اجمالي بدون راتب", value: String(totalUnpaid) },
-        { label: "اجمالي المعلق", value: String(totalPending), large: true, bold: true },
+        { label: "إجمالي المستهلك المدفوع", value: String(totalUsed) },
+        { label: "إجمالي بدون راتب", value: String(totalUnpaid) },
+        { label: "إجمالي المعلّق", value: String(totalPending), large: true, bold: true },
       ],
     });
   }
@@ -140,7 +140,7 @@ export default function LeaveReport() {
   return (
     <ReportShell
       title="تقرير أرصدة الإجازات"
-      description="الأيام المعتمدة المستهلكة والمعلّقة لكل موظف نشِط ضمن السنة المحدَّدة، والرصيد المتبقي الحالي."
+      description="الأيام المستهلكة والمعلّقة والرصيد المتبقي لكل موظف نشِط."
       backHref="/reports"
       kpis={kpis}
       onExport={onExport}

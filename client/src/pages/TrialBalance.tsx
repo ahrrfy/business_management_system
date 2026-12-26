@@ -18,8 +18,15 @@ import { D, fmtAr } from "@/lib/money";
 import { exportRows } from "@/lib/export";
 import { cn } from "@/lib/utils";
 import { clampDoubleEntryReportPeriod } from "@/lib/doubleEntryReportPeriod";
+import { doubleEntryRoleLabel } from "@/lib/doubleEntryRoleLabels";
 import { printReportDoc } from "@/lib/printing/reportDoc";
 import { ACCOUNT_CATEGORY_SINGULAR_LABELS } from "@shared/terms";
+
+const LEDGER_MODE_AR: Record<string, string> = {
+  ACTIVE: "الدفتر الفعال",
+  SHADOW: "المطابقة الموازية (وضع الظل)",
+  OFF: "متوقف",
+};
 
 type Report = RouterOutputs["reports"]["trialBalance"];
 type Row = Report["rows"][number];
@@ -37,7 +44,7 @@ function LedgerModeNotice({ report, availableFrom }: { report: Report; available
     <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/30 px-3 py-1.5 text-xs">
       <div className="flex items-center gap-2">
         {report.mode === "SHADOW" ? (
-          <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--sem-warn)]" title="القيود المزدوجة تُكتب في وضع الظل ولا تصبح مصدراً معتمداً قبل اجتياز بوابة ACTIVE.">
+          <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--sem-warn)]" title="القيود المزدوجة تُكتب في وضع الظل ولا تصبح مصدراً معتمداً قبل التفعيل الرسمي للدفتر.">
             <Info aria-hidden className="size-3.5 shrink-0" />
             للمطابقة فقط (وضع الظل منذ {report.shadowStartedAt ?? "غير مسجّل"}) — الدفتر المعتمد ما زال المبسّط.
           </span>
@@ -54,7 +61,7 @@ function LedgerModeNotice({ report, availableFrom }: { report: Report; available
         ) : (
           <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--sem-pos)]">
             <CheckCircle2 aria-hidden className="size-3.5 shrink-0" />
-            الدفتر المزدوج في وضع ACTIVE.
+            الدفتر المزدوج مفعل رسمياً.
           </span>
         )}
       </div>
@@ -71,10 +78,10 @@ export default function TrialBalance() {
   const [period, setPeriod] = useState<PeriodValue>(DEFAULT_PERIOD);
   const [branchId, setBranchId] = useState<number | "">("");
   const me = trpc.auth.me.useQuery();
+  const canChooseBranch = me.data?.role === "admin" || me.data?.isOwner === true;
   const branches = trpc.branches.list.useQuery(undefined, {
-    enabled: me.data?.role === "admin",
+    enabled: canChooseBranch,
   });
-  const canChooseBranch = me.data?.role === "admin";
   const availability = trpc.reports.doubleEntryReportAvailability.useQuery();
   const availableFrom = availability.data?.availableFrom ?? null;
   useEffect(() => {
@@ -113,9 +120,11 @@ export default function TrialBalance() {
             >
               {row.original.name}
             </p>
-            <p className="text-[10px] text-muted-foreground" dir="ltr">
-              {row.original.systemRole}
-            </p>
+            {row.original.systemRole && (
+              <p className="text-[10px] text-muted-foreground">
+                {doubleEntryRoleLabel(row.original.systemRole)}
+              </p>
+            )}
           </div>
         ),
       },
@@ -208,7 +217,7 @@ export default function TrialBalance() {
       meta: [
         { label: "الفترة", value: `${period.from} — ${period.to}` },
         { label: "الفرع", value: branchLabel },
-        { label: "وضع الدفتر", value: report.mode },
+        { label: "وضع الدفتر", value: LEDGER_MODE_AR[report.mode] ?? report.mode },
         { label: "دورة الدفتر", value: report.cycleId ?? "غير مفعلة" },
         {
           label: "بداية تغطية الدورة",
@@ -309,7 +318,7 @@ export default function TrialBalance() {
             : "للمطابقة فقط (وضع الظل)"
           : hasGaps
             ? `غير مكتمل للاعتماد (فجوات: ${report.unmappedCount})`
-            : "مكتمل (وضع ACTIVE)";
+            : "مكتمل (الدفتر الفعال)";
     printReportDoc({
       title: "ميزان المراجعة — الدفتر المزدوج",
       orientation: "landscape",
@@ -317,7 +326,7 @@ export default function TrialBalance() {
       headerExtra: [
         { label: "الفترة", value: `${period.from} — ${period.to}` },
         { label: "الفرع", value: branchLabel },
-        { label: "وضع الدفتر", value: report.mode },
+        { label: "وضع الدفتر", value: LEDGER_MODE_AR[report.mode] ?? report.mode },
         { label: "التوازن", value: report.totals.isBalanced ? "متوازن" : `فرق ${fmtAr(report.totals.closingDifference)} د.ع` },
         {
           label: "حالة الاكتمال",
@@ -357,7 +366,7 @@ export default function TrialBalance() {
   return (
     <ReportShell
       title="ميزان المراجعة"
-      description="أرصدة افتتاحية وحركة وختام مستخرجة مباشرةً من القيود المزدوجة، بلا حقوق ملكية مشتقّة."
+      description="أرصدة الافتتاح والحركة والختام المستخرجة من القيود المزدوجة."
       kpis={kpis}
       onExport={onExport}
       onPrint={onPrint}

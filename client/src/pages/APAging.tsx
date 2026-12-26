@@ -239,7 +239,7 @@ export default function APAging() {
     <div className="space-y-2.5">
       <PageHeader
         title="أعمار الذمم الدائنة — لهم علينا"
-        description="المبالغ المستحقّة لهم علينا (للموردين)، مُجمَّعة في أربع شرائح عمرية. كلما طال العمر كلما استوجب الأولويّة. المسوّدات والملغاة مستثناة."
+        description="مستحقات الموردين موزعة على أربع شرائح عمرية (تستثنى المسودات والملغاة)."
         actions={
           <div className="flex gap-2">
             <Button

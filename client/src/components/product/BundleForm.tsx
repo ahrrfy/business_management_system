@@ -488,7 +488,7 @@ export default function BundleForm() {
         <CardHeader>
           <CardTitle className="text-base">مكوّنات البكج</CardTitle>
           <p className="text-xs text-muted-foreground mt-1">
-            امسح باركود المنتج بالقارئ، أو ابدأ الكتابة (اسم/SKU) للبحث، أو استعمل «إضافة متعدّدة» لاختيار عدّة منتجات دفعةً واحدة. الخدمات والبكجات الأخرى مستبعَدة تلقائياً.
+            امسح باركود المنتج أو ابحث بالاسم أو رمز الصنف، أو استعمل «إضافة متعدّدة».
           </p>
         </CardHeader>
         <CardContent className="space-y-3">
@@ -577,7 +577,7 @@ export default function BundleForm() {
               </div>
             ) : (
               <div className="text-xs text-muted-foreground text-center py-1">
-                امسح باركوداً بالقارئ، أو اكتب اسماً/SKU، أو اختر فئة — ثم اضغط Enter لإضافة أوّل نتيجة.
+                امسح باركوداً، أو اكتب اسماً أو رمز صنف، أو اختر فئة ثم اضغط Enter.
               </div>
             )}
           </div>
@@ -594,7 +594,7 @@ export default function BundleForm() {
                 <thead className="bg-muted/50 text-xs text-muted-foreground">
                   <tr>
                     <th className="px-3 py-2 text-right font-medium">المكوّن</th>
-                    <th className="px-3 py-2 text-right font-medium">SKU</th>
+                    <th className="px-3 py-2 text-right font-medium whitespace-nowrap">رمز الصنف</th>
                     <th className="px-3 py-2 text-right font-medium">التكلفة (لكل قطعة)</th>
                     <th className="px-3 py-2 text-right font-medium">الكميّة</th>
                     <th className="px-3 py-2 text-right font-medium">المجموع</th>

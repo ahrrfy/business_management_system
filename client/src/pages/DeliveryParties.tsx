@@ -1,5 +1,6 @@
 import { lifecycleActionAllowed } from "@/lib/lifecycleActionPermission";
 import { useEffect, useRef, useState } from "react";
+import { Link } from "wouter";
 import { preopenDocumentWindow } from "@/lib/printing/print";
 import { printShortfallSettlementVoucher } from "@/lib/printing/cashierLifecycleReceipts";
 import { AppSelect } from "@/components/ui/AppSelect";
@@ -304,12 +305,12 @@ function SettleDialog({
           <p>
             لهذه الجهة {party.openConsignments} إرسالية مفتوحة — نقدُها يُستلم من «إدارة التوصيل ← تصفية المناديب والشركات» (توريد بالإرسالية)، وهذا الحوار للعهدة السائبة فقط (عجوزات سابقة/تحصيلات متجر).
           </p>
-          <a
+          <Link
             href={`/delivery?tab=settlement&party=${party.id}`}
             className="inline-block underline hover:opacity-80"
           >
             الانتقال لتصفية الإرساليات المفتوحة ←
-          </a>
+          </Link>
         </div>
       )}
       <label className="mb-1.5 block text-sm font-bold">المبلغ المُسدَّد (د.ع)</label>

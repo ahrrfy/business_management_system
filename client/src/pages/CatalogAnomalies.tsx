@@ -145,7 +145,7 @@ export default function CatalogAnomalies() {
           { key: "code", header: "العدسة", map: (f) => LENS_LABELS[f.code as LensCode] ?? f.code },
           { key: "severity", header: "الحدّة", map: (f) => SEVERITY_BADGE[f.severity as Severity]?.label ?? f.severity },
           { key: "productName", header: "المنتج" },
-          { key: "sku", header: "SKU" },
+          { key: "sku", header: "رمز الصنف" },
           { key: "note", header: "تفاصيل" },
           { key: "status", header: "الحالة", map: (f) => (f.override ? (f.override.kind === "INTENTIONAL" ? "قصديّ" : "متجاهَل") : "نشط") },
         ],
@@ -216,7 +216,7 @@ export default function CatalogAnomalies() {
           </span>
         ),
       },
-      { id: "sku", header: "SKU", accessorFn: (f) => f.sku, meta: { kind: "code" }, cell: ({ row }) => row.original.sku },
+      { id: "sku", header: "رمز الصنف", accessorFn: (f) => f.sku, meta: { kind: "code" }, cell: ({ row }) => row.original.sku },
       {
         id: "note",
         header: "تفاصيل",
@@ -244,14 +244,22 @@ export default function CatalogAnomalies() {
         meta: { kind: "actions", width: "wide" },
         cell: ({ row }) => {
           const f = row.original;
+          const canEditVariant = can("catalog.updateProductVariants");
           return (
             <div className="flex items-center gap-1">
-              <Link href={`/products/${f.productId}/edit`}>
-                <Button size="sm" variant="outline" className="h-7 text-xs" title="فتح المنتج للتعديل" disabled={!can("catalog.updateProductVariants")}>
+              {canEditVariant ? (
+                <Link href={`/products/${f.productId}/edit`}>
+                  <Button size="sm" variant="outline" className="h-7 text-xs" title="فتح المنتج للتعديل">
+                    <ExternalLink className="size-3 me-1" aria-hidden />
+                    إصلاح
+                  </Button>
+                </Link>
+              ) : (
+                <Button size="sm" variant="outline" className="h-7 text-xs" title="لا تملك صلاحية تعديل الأصناف" disabled>
                   <ExternalLink className="size-3 me-1" aria-hidden />
                   إصلاح
                 </Button>
-              </Link>
+              )}
               {(canMarkIntentional || canMarkIgnored) && !f.override && (
                 <>
                   <Button
@@ -298,7 +306,7 @@ export default function CatalogAnomalies() {
     <div className="space-y-2.5">
       <PageHeader
         title="تدقيق شذوذ الكتالوج"
-        description="كشف رجعيّ لأخطاء التكلفة/السعر/المعامل بست عدسات (L1-L6). الأفعال: إصلاح (deep-link)، قصديّ (تصفية/بضاعة قديمة)، تجاهل نهائيّاً."
+        description="فحص أخطاء التكلفة والسعر ومعامل الوحدات مع إجراءات الإصلاح المباشر أو الاستثناء الموثق."
       />
 
       {/* شريط الملخّص المدمج */}
@@ -343,11 +351,11 @@ export default function CatalogAnomalies() {
           </label>
         }
       >
-        <FilterField label="بحث (منتج / SKU / رقم متغيّر)" hint="ضمن الصفحة المعروضة" wide>
+        <FilterField label="بحث (منتج / رمز الصنف / رقم متغيّر)" hint="ضمن الصفحة المعروضة" wide>
           <SearchField
             value={search}
             onChange={setSearch}
-            placeholder="اسم المنتج أو SKU…"
+            placeholder="اسم المنتج أو رمز الصنف…"
           />
         </FilterField>
         <FilterField label="العدسة">
@@ -593,7 +601,7 @@ function CostChangeLogSection({ legacyWrite }: { legacyWrite: boolean }) {
   return (
     <Card>
       <CardHeader className="flex flex-row items-center justify-between gap-2">
-        <CardTitle className="text-base">سجلّ تغيّرات التكلفة (Trigger BEFORE UPDATE)</CardTitle>
+        <CardTitle className="text-base">سجلّ تغيّرات التكلفة التلقائي</CardTitle>
         <div className="flex items-center gap-2">
           <AppSelect value={minSeverity} onValueChange={(v) => setMinSeverity(v as typeof minSeverity)} className="h-8 w-36 text-xs">
             <option value="info">إخبار فأعلى</option>

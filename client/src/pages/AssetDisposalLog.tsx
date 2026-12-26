@@ -1,5 +1,4 @@
 import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAccess";
-import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/data-table/DataTable";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
@@ -9,6 +8,7 @@ import { AppSelect } from "@/components/ui/AppSelect";
 import { LoadingState, ErrorState } from "@/components/PageState";
 import { FilterField, ListToolbar } from "@/components/list";
 import { fmtDate } from "@/lib/date";
+import { errMsg } from "@/lib/notify";
 import { CategoryIcon, StatCard, iqd } from "@/lib/assets/ui";
 import { printReportDoc } from "@/lib/printing/reportDoc";
 import { trpc } from "@/lib/trpc";
@@ -98,7 +98,7 @@ export default function AssetDisposalLog() {
   ], []);
 
   if (q.isLoading) return <LoadingState />;
-  if (q.error) return <ErrorState message={q.error.message} onRetry={() => q.refetch()} />;
+  if (q.error) return <ErrorState message={errMsg(q.error)} onRetry={() => q.refetch()} />;
 
   const disposed = rows.filter((r) => r.status === "disposed");
   const retired = rows.filter((r) => r.status === "retired");
@@ -119,7 +119,6 @@ export default function AssetDisposalLog() {
           <ListToolbar
             title="سجلّ الاستبعاد والإخراج"
             pageTitle
-            actions={<Link href="/assets/register"><Button variant="outline" size="sm">سجلّ الأصول</Button></Link>}
             count={rows.length}
             search={{ value: f.q, onChange: (v) => setF({ q: v }), placeholder: "بحث بالأصل/الرمز…" }}
             filters={

@@ -1,6 +1,7 @@
 import React from "react";
-import { Banknote, Phone, Truck } from "lucide-react";
+import { Banknote, MessageCircle, Phone, Truck } from "lucide-react";
 import { fmtInt } from "@/lib/money";
+import { toIraqiWhatsAppDigits } from "./storefrontCatalogModel";
 
 interface StoreTrustAndHelpProps {
   whatsappNumber?: string | null;
@@ -10,6 +11,7 @@ interface StoreTrustAndHelpProps {
 }
 
 export function StoreTrustAndHelp({
+  whatsappNumber,
   freeShippingThreshold,
   freeShippingThresholdBaghdad,
   freeShippingThresholdGovernorates,
@@ -24,6 +26,8 @@ export function StoreTrustAndHelp({
         ? `توصيل مجاني للطلبات من ${fmtInt(freeShippingThreshold)} د.ع`
         : "توصيل سريع لكافة المحافظات";
 
+  const cleanWhatsapp = whatsappNumber?.trim();
+
   return (
     <section
       aria-label="مزايا الطلب من المتجر"
@@ -36,12 +40,23 @@ export function StoreTrustAndHelp({
         </span>
         <span className="inline-flex items-center gap-1.5">
           <Banknote aria-hidden className="size-3.5 text-[var(--store-brand)]" />
-          <span>الدفع نقدا عند الاستلام</span>
+          <span>الدفع نقداً عند الاستلام</span>
         </span>
         <span className="inline-flex items-center gap-1.5">
           <Phone aria-hidden className="size-3.5 text-[var(--store-brand)]" />
           <span>تأكيد الطلب قبل الإرسال</span>
         </span>
+        {cleanWhatsapp && (
+          <a
+            href={`https://wa.me/${toIraqiWhatsAppDigits(cleanWhatsapp)}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#0A6B53]/10 px-2.5 py-1 text-[11px] font-bold text-[#0A6B53] transition hover:bg-[#0A6B53]/15 dark:text-emerald-400"
+          >
+            <MessageCircle aria-hidden className="size-3.5" />
+            <span>مساعدة واتساب المباشرة</span>
+          </a>
+        )}
       </div>
     </section>
   );

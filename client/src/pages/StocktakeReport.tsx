@@ -534,7 +534,7 @@ export default function StocktakeReport() {
                       header: "المنتج",
                       map: (r) => variantDisplayName(r),
                     },
-                    { key: "sku", header: "SKU", map: (r) => r.sku ?? "" },
+                    { key: "sku", header: "رمز الصنف", map: (r) => r.sku ?? "" },
                     {
                       key: "book",
                       header: "الرصيد الدفتري",

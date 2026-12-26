@@ -229,7 +229,7 @@ export type PosColors = typeof POS_COLORS;
 
 // METHOD_LABEL انتقل إلى lib/paymentMethod.ts — مصدر واحد مع Invoices/InvoiceDetail/حوار الوردية.
 export const QUICK_AMTS = [5000, 10000, 25000, 50000, 100000];
-export const SHOP = "الرؤية العربية";
+export const SHOP = "مكتبة ومطبعة العربية";
 export const SCAN_MS = 80;
 
 // ─── Utility ──────────────────────────────────────────────────────────────────
@@ -374,6 +374,25 @@ export const createTab = (id: number, label?: string): POSTab => ({
   invoiceDiscountValue: "",
   delivery: null,
   salesRepId: null,
+});
+
+export const resetTabCheckoutState = (): Partial<POSTab> => ({
+  invoiceDiscountPct: "",
+  invoiceDiscountValue: "",
+  invoiceDiscountType: "percent",
+  customerId: null,
+  tierOverride: null,
+  salesRepId: null,
+  couponInput: "",
+  couponCode: null,
+  couponLabel: null,
+  couponFreeShippingPromo: null,
+  paymentLegs: [],
+  paymentRef: "",
+  externalPayment: null,
+  dueDate: "",
+  delivery: null,
+  extraCharges: undefined,
 });
 
 /** السقف الأعلى لخصم رأس الفاتورة اليدويّ عند الكاشير (قرار المالك). فوقه يستلزم اعتماد مدير

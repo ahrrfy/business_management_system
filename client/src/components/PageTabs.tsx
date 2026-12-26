@@ -11,13 +11,17 @@
 //
 // العنوان: الـ hub لا يَرسم h1 خاصّاً به — كل صفحة مُضمَّنة تَحتفظ بـ PageHeader خاصّها،
 // فلا ازدواج عناوين (شريط تبويبات + PageHeader واحد).
-import React, { Suspense, useEffect, useRef } from "react";
+import React, { Suspense, useEffect, useId, useRef } from "react";
 import { useLocation, useSearch } from "wouter";
 import * as TabsPrimitive from "@radix-ui/react-tabs";
+import { motion, useReducedMotion } from "framer-motion";
 import { cn } from "@/lib/utils";
 import { trpc } from "@/lib/trpc";
+import { resolveModuleIconSrc } from "@/lib/moduleRegistry";
 import { canSeeGate, type RoleGate } from "@/lib/navVisibility";
 import type { OperationPolicy } from "@shared/operationPermissions";
+import { EmbeddedPageHeaderProvider } from "@/components/PageHeader";
+import { Skeleton } from "@/components/ui/skeleton";
 
 export type HubTab = {
   /** معرف التبويب (قيمة ?tab=). */
@@ -46,24 +50,32 @@ function resolveHubTabGate(tab: HubTab): RoleGate | undefined {
 
 function TabFallback() {
   return (
-    <div className="p-10 text-center text-muted-foreground">جارٍ التحميل…</div>
+    <div role="status" aria-live="polite" className="space-y-3 p-4">
+      <span className="sr-only">جارٍ التحميل…</span>
+      <div className="flex items-center justify-between gap-3 rounded-xl border border-border/60 bg-card/70 p-2.5">
+        <div className="flex items-center gap-2">
+          <Skeleton className="h-8 w-44 rounded-lg" />
+          <Skeleton className="h-8 w-24 rounded-lg" />
+        </div>
+        <Skeleton className="h-8 w-28 rounded-lg" />
+      </div>
+      <div className="space-y-2 rounded-xl border border-border/60 bg-card/70 p-3">
+        {Array.from({ length: 5 }).map((_, idx) => (
+          <Skeleton key={idx} className="h-9 w-full rounded-lg" />
+        ))}
+      </div>
+    </div>
   );
 }
 
-// ستايل زرّ التبويب: أوتلاين + تعبئة عند التنشيط + تأثيرات. ارتفاع ٣٢px مدمج لسطح المكتب.
+// ستايل زرّ التبويب بنمط macOS Segmented Control: كبسولة زجاجية تنزلق بنعومة نابض أبل عند التنشيط.
 const tabClass = cn(
-  "inline-flex h-8 shrink-0 cursor-pointer select-none items-center gap-1.5 rounded-lg border px-3",
-  "text-xs font-bold whitespace-nowrap outline-none transition-all duration-150 ease-out",
-  // الحالة الافتراضية — زرّ مُحدَّد هادئ
-  "border-border bg-card text-muted-foreground shadow-2xs",
-  // hover — يُبرز الحدّ ويرفع التباين
-  "hover:border-primary/40 hover:bg-accent hover:text-foreground",
-  // تركيز لوحة المفاتيح — حلقة واضحة
+  "relative inline-flex h-8 shrink-0 cursor-pointer select-none items-center gap-1.5 rounded-[10px] px-3",
+  "text-xs font-bold whitespace-nowrap outline-none transition-colors duration-150 ease-out",
+  "text-muted-foreground hover:text-foreground",
   "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
-  // ضغط — انكماش طفيف
-  "active:scale-[0.97]",
-  // نشط — تعبئة primary بارزة + حدّ مُطابق + ظلّ
-  "data-[state=active]:border-primary data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-xs data-[state=active]:hover:bg-primary",
+  "active:scale-[0.985]",
+  "data-[state=active]:text-foreground",
 );
 
 export function PageTabs({
@@ -87,6 +99,8 @@ export function PageTabs({
 }) {
   const [loc, navigate] = useLocation();
   const search = useSearch();
+  const pillId = useId();
+  const reduceMotion = Boolean(useReducedMotion());
   const me = trpc.auth.me.useQuery();
   const role = me.data?.isOwner ? "admin" : me.data?.role;
   const permsOverride = (me.data?.isOwner ? null : me.data?.permissionsOverride ?? null) as
@@ -134,49 +148,81 @@ export function PageTabs({
     // التبويب الافتراضي الفعّال ⇒ URL نظيف بلا ?tab ؛ غيره ⇒ ?tab=value.
     // push (لا replace) ⇒ زرّ الرجوع يَتنقّل بين التبويبات.
     const isDefault = value === effectiveDefault?.value;
-    const preservedBranch = new URLSearchParams(search).get("branchId");
+    const curParams = new URLSearchParams(search);
+    const preservedBranchId = curParams.get("branchId");
+    const preservedBranch = curParams.get("branch");
     const nextParams = new URLSearchParams();
     if (!isDefault) nextParams.set("tab", value);
-    if (preservedBranch && Number(preservedBranch) > 0) nextParams.set("branchId", preservedBranch);
+    if (preservedBranchId && Number(preservedBranchId) > 0) nextParams.set("branchId", preservedBranchId);
+    if (preservedBranch && Number(preservedBranch) > 0) nextParams.set("branch", preservedBranch);
     const qs = nextParams.toString();
     navigate(qs ? `${loc}?${qs}` : loc);
   }
 
+  const resolvedModuleIconSrc = !header ? resolveModuleIconSrc(loc) : null;
+  const effectiveHeader =
+    header ??
+    (resolvedModuleIconSrc ? (
+      <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-[9px] border border-black/[0.07] bg-gradient-to-b from-white to-muted/70 shadow-[0_1px_3px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.9)] transition-transform duration-200 ease-out hover:-translate-y-0.5 hover:scale-105 dark:border-white/[0.11] dark:from-white/[0.11] dark:to-white/[0.03] dark:shadow-[0_2px_6px_rgba(0,0,0,0.42),inset_0_1px_0_rgba(255,255,255,0.12)]">
+        <img
+          src={resolvedModuleIconSrc}
+          alt=""
+          aria-hidden
+          width={22}
+          height={22}
+          decoding="async"
+          className="size-5 shrink-0 object-contain drop-shadow-xs"
+          draggable={false}
+        />
+      </span>
+    ) : null);
+
   return (
     <TabsPrimitive.Root value={active.value} onValueChange={selectTab} dir="rtl" className="min-w-0 max-w-full space-y-2.5 overflow-x-hidden">
-      {/* شريط الأزرار — RTL يَبدأ يميناً؛ تمرير أفقي على الشاشات الضيّقة بلا كسر.
-          الإجراءات (إن وُجدت) خارج tablist: role=tablist لا يَصحّ أن يَحوي غير tabs. */}
-      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border/80 bg-card px-2.5 py-1.5 shadow-2xs">
-        {header && (
+      <div className="flex flex-nowrap items-center gap-1.5 rounded-2xl border border-border/80 bg-muted/65 p-1 backdrop-blur-xl shadow-[inset_0_1px_2px_rgba(15,23,42,0.05),0_1px_2px_rgba(15,23,42,0.03)] dark:bg-[#0e141f]/88 dark:shadow-[inset_0_1px_3px_rgba(0,0,0,0.48),0_1px_0_rgba(255,255,255,0.05)]">
+        {effectiveHeader && (
           <>
-            <div className="flex shrink-0 items-center gap-2">{header}</div>
-            <div className="hidden h-5 w-px bg-border sm:block" aria-hidden />
+            <div className="flex shrink-0 items-center gap-2 px-1">{effectiveHeader}</div>
+            <div className="hidden h-4 w-px bg-border/80 sm:block" aria-hidden />
           </>
         )}
         <TabsPrimitive.List
           aria-label={ariaLabel}
-          className="flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto scroll-px-1 [scrollbar-width:none] md:flex-wrap md:overflow-x-visible [&::-webkit-scrollbar]:hidden"
+          className="flex min-w-0 flex-1 flex-nowrap items-center gap-1 overflow-x-auto scroll-px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
-          {visible.map((t) => (
-            <TabsPrimitive.Trigger
-              key={t.value}
-              ref={t.value === active.value ? activeTriggerRef : undefined}
-              value={t.value}
-              className={tabClass}
-            >
-              {t.label}
-            </TabsPrimitive.Trigger>
-          ))}
+          {visible.map((t) => {
+            const isActive = t.value === active.value;
+            return (
+              <TabsPrimitive.Trigger
+                key={t.value}
+                ref={isActive ? activeTriggerRef : undefined}
+                value={t.value}
+                className={tabClass}
+              >
+                {isActive && (
+                  <motion.span
+                    layoutId={reduceMotion ? undefined : `macos-tab-pill-${pillId}`}
+                    transition={{ type: "spring", stiffness: 440, damping: 35, mass: 0.85 }}
+                    aria-hidden
+                    className="pointer-events-none absolute inset-0 rounded-[10px] border border-black/[0.08] bg-card shadow-[0_2px_6px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.92)] dark:border-[#0a84ff]/32 dark:bg-[#1a2436] dark:shadow-[0_3px_10px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.12)]"
+                  />
+                )}
+                <span className="relative z-10">{t.label}</span>
+              </TabsPrimitive.Trigger>
+            );
+          })}
         </TabsPrimitive.List>
-        {actions && <div className="shrink-0 ms-auto flex items-center gap-1.5">{actions}</div>}
+        {actions && <div className="shrink-0 ms-auto flex items-center gap-1.5 pe-1">{actions}</div>}
       </div>
       {visible.map((t) => {
         const Active = t.Component;
         return (
           <TabsPrimitive.Content key={t.value} value={t.value} className="outline-none">
-            <Suspense fallback={<TabFallback />}>
-              <Active />
-            </Suspense>
+            <EmbeddedPageHeaderProvider>
+              <Suspense fallback={<TabFallback />}>
+                <Active />
+              </Suspense>
+            </EmbeddedPageHeaderProvider>
           </TabsPrimitive.Content>
         );
       })}

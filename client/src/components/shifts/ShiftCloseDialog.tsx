@@ -46,7 +46,10 @@ export interface ShiftCloseDialogProps {
   closeReportData?: {
     invoiceCount?: number;
     salesTotal?: string | number;
+    blindMode?: boolean;
+    blindCountProtected?: boolean;
   } | null;
+  isBlindMode?: boolean;
   closeReconciliation: any;
   isLegacyNegative: boolean;
   isOwner: boolean;
@@ -95,6 +98,7 @@ export function ShiftCloseDialog({
   isReportError = false,
   onRetryReport,
   closeReportData,
+  isBlindMode = false,
   closeReconciliation,
   isLegacyNegative,
   isOwner,
@@ -228,8 +232,15 @@ export function ShiftCloseDialog({
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <div className="rounded-xl border bg-primary/5 px-4 py-3">
                 <div className="text-xs text-muted-foreground">النقد المتوقع تسليمه من الدرج</div>
-                <div className="mt-0.5 text-lg font-extrabold tabular-nums text-primary" dir="ltr">
-                  {closeExpected != null ? `${fmtMoney(closeExpected.toNumber())} د.ع` : "—"}
+                <div
+                  className={`mt-0.5 tabular-nums ${isBlindMode ? "text-sm font-bold text-muted-foreground" : "text-lg font-extrabold text-primary"}`}
+                  dir={isBlindMode ? "rtl" : "ltr"}
+                >
+                  {isBlindMode
+                    ? "محجوب للجرد الأعمى"
+                    : closeExpected != null
+                      ? `${fmtMoney(closeExpected.toNumber())} د.ع`
+                      : "—"}
                 </div>
               </div>
               <div className="rounded-xl border bg-muted/30 px-4 py-3">
@@ -239,14 +250,20 @@ export function ShiftCloseDialog({
                 </div>
               </div>
             </div>
-            <ShiftCashReconciliation
-              data={closeReconciliation}
-              defaultExpandedKeys={[]}
-              formatMoney={(value) =>
-                value == null || value === "" ? "—" : fmtMoney(String(value))
-              }
-              formatDateTime={(value) => fmtDT(value)}
-            />
+            {isBlindMode ? (
+              <div className="rounded-xl border border-border/70 bg-muted/25 px-4 py-3 text-xs text-muted-foreground">
+                يُحجب النقد المتوقع وتفصيل حركات الدرج قبل تثبيت العدّ الفعلي التزاماً بالجرد الأعمى. أدخل النقد المعدود في الدرج لإتمام الإغلاق.
+              </div>
+            ) : (
+              <ShiftCashReconciliation
+                data={closeReconciliation}
+                defaultExpandedKeys={[]}
+                formatMoney={(value) =>
+                  value == null || value === "" ? "—" : fmtMoney(String(value))
+                }
+                formatDateTime={(value) => fmtDT(value)}
+              />
+            )}
             {isLegacyNegative && isOwner ? (
               <div className="space-y-4 rounded-xl border border-warning/40 bg-warning/5 p-4 text-sm">
                 <div>
@@ -417,7 +434,7 @@ export function ShiftCloseDialog({
             disabled={
               isPending ||
               isReportError ||
-              closeExpected == null ||
+              (!isBlindMode && closeExpected == null) ||
               outboxSummary.queued > 0 ||
               (outboxUnreadable && !outboxBypassReady) ||
               (isLegacyNegative
@@ -430,7 +447,8 @@ export function ShiftCloseDialog({
                   (closeHasVariance && (!varianceReasonCode || !varianceReason.trim() || (!canSelfApproveVariance && !managerApproval))))
             }
             onClick={() => {
-              if (closingShiftId == null || closeExpected == null) return;
+              if (closingShiftId == null || (!isBlindMode && closeExpected == null)) return;
+              const effectiveExpected = closeExpected ?? D(0);
               const normalizedBreakdown =
                 breakdownEntries.length > 0 && breakdownTotal.eq(countedDec)
                   ? Object.fromEntries(
@@ -443,7 +461,7 @@ export function ShiftCloseDialog({
               onSubmit({
                 isLegacyNegative,
                 closingShiftId,
-                closeExpected,
+                closeExpected: effectiveExpected,
                 legacySourceReceiptId,
                 legacyEvidenceNote,
                 legacyClientRequestId,

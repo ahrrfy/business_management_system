@@ -264,7 +264,7 @@ export default function SalesRegister() {
   return (
     <ReportShell
       title="سجلّ المبيعات المفصّل"
-      description="كل بنود الفواتير سطراً سطراً بفلاتر وتنقّل لمستند المصدر."
+      description="تفصيل بنود فواتير المبيعات والربحية لكل سطر."
       kpis={kpis}
       onExport={onExport}
       onPrint={onPrint}

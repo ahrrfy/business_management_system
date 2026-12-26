@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useLocation } from "wouter";
-import { ArrowUpLeft, Download, FileText, Pencil, Phone, Plus, Printer, Sparkles, Ticket, UserCheck, XCircle } from "lucide-react";
+import { ArrowUpLeft, Download, FileText, Pencil, Phone, Plus, Printer, Ticket, UserCheck, XCircle } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
 import { DataTable } from "@/components/data-table/DataTable";
 import type { ColumnDef } from "@tanstack/react-table";
@@ -657,11 +657,10 @@ export default function Coupons() {
   return <div className="mx-auto max-w-7xl space-y-4 pb-8">
     <PageHeader
       title="الكوبونات وقسائم الهدايا"
-      description="برامج وإصدارات قابلة للتدقيق، مرتبطة بعرض مالي حقيقي، مع Excel وطباعة 54×84 مم أو A4/PDF أو إيصال حراري 80 مم."
       actions={
         <div className="flex items-center gap-2">
           <Button onClick={() => setShowUnifiedBuilder(true)} className="gap-1.5">
-            <Sparkles className="size-4" /> المحرر الموحد
+            <Ticket className="size-4" /> المحرر الموحد
           </Button>
           <Button variant="outline" onClick={() => setShowForm((value) => !value)}>
             <Plus className="size-4" /> برنامج جديد

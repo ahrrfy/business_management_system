@@ -9,7 +9,7 @@ import { fmtInt } from "@/lib/money";
 import { trpc } from "@/lib/trpc";
 import { canLifecycleOperation } from "@/lib/lifecycleOperationAccess";
 import { AlertTriangle, GraduationCap } from "lucide-react";
-import { Link, useLocation } from "wouter";
+import { Link, useLocation, useSearch } from "wouter";
 
 const Inventory = lazy(() => import("@/pages/Inventory"));
 const Products = lazy(() => import("@/pages/Products"));
@@ -56,20 +56,23 @@ const TABS: HubTab[] = [
  */
 function PlanningIndicator() {
   const [loc] = useLocation();
+  const search = useSearch();
+  const activeTab = new URLSearchParams(search).get("tab") || "stock";
   const me = trpc.auth.me.useQuery();
   const role = me.data?.role ?? "";
   const canSee = canLifecycleOperation(me.data, "inventory.planningSummary", role === "admin" || role === "manager" || role === "warehouse");
   const summary = trpc.inventory.planningSummary.useQuery(undefined, { enabled: canSee });
   if (!canSee || !summary.data) return null;
   const { reorderCount, seasonBelowTargetCount } = summary.data;
-  if (reorderCount === 0 && seasonBelowTargetCount === 0) return null;
+  const showReorderChip = reorderCount > 0 && activeTab !== "stock";
+  if (!showReorderChip && seasonBelowTargetCount === 0) return null;
 
   const chip =
     "inline-flex items-center gap-1 rounded-full border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2.5 py-1 " +
     "text-xs font-semibold text-[var(--sem-warn)] transition-colors hover:bg-[var(--sem-warn-bg)]/80";
   return (
     <div className="flex items-center gap-2">
-      {reorderCount > 0 && (
+      {showReorderChip && (
         <Link href={`${loc}?tab=reorder`} className={chip}>
           <AlertTriangle aria-hidden className="size-3.5" />
           إعادة الطلب: {fmtInt(reorderCount)}

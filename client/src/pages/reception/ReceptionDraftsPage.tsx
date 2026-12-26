@@ -79,7 +79,7 @@ export default function ReceptionDraftsPage() {
     <div className="mx-auto w-full max-w-[1180px] px-4 py-5 space-y-4">
       <StationPageHeader
         title="الطلبات المحفوظة والمسودات"
-        description="متابعة ومعالجة الطلبات المحفوظة والمسودات المعلقة — افتح الطلب في الكاشير لإكماله، عاين تفاصيل العرابين المقبوضة، أو رد العربون وألغِ الطلب."
+        description="متابعة المسودات والطلبات الممولة بعربون لإكمالها أو رد العربون وإلغائها."
         Icon={Archive}
         count={drafts.length}
         countLabel="طلباً في القائمة"
@@ -288,7 +288,7 @@ export default function ReceptionDraftsPage() {
                                   size="sm"
                                   className="h-7 px-2 text-[11px] gap-1"
                                   onClick={() => {
-                                    navigate(`/pos?mode=RECEPTION&draftId=${d.id}`);
+                                    navigate(`/pos?mode=RECEPTION&draftId=${d.id}${branchId ? `&branchId=${branchId}` : ""}`);
                                   }}
                                   title="فتح في الكاشير لإكمال وتثبيت الطلب"
                                 >
@@ -797,7 +797,8 @@ export function DraftDetailsModal({
                   size="sm"
                   className="gap-1 text-xs"
                   onClick={() => {
-                    navigate(`/pos?mode=RECEPTION&draftId=${draft.id}`);
+                    const targetBranch = draft.branchId ?? activeBranchId;
+                    navigate(`/pos?mode=RECEPTION&draftId=${draft.id}${targetBranch ? `&branchId=${targetBranch}` : ""}`);
                   }}
                 >
                   <ExternalLink className="size-3.5" />

@@ -1,7 +1,7 @@
 import { EXCHANGE_TRANSACTION_LABEL as TYPE_AR } from "@shared/exchangeTerms";
 // تبويب «مطابقة الأرصدة» — مقارنة رصيدنا الدفتري (حتى تاريخ قطع) برصيد كشف الصيرفة + البنود المعلّقة.
 // قراءة فقط: أي فرق حقيقي يُسوّى لاحقاً بقيد تصحيح يدوي صريح (لا تسوية صامتة).
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { Scale as ScaleIcon, CheckCircle2, AlertTriangle, FileSpreadsheet, Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { PageHeader } from "@/components/PageHeader";
 import { ErrorState } from "@/components/PageState";
-import { StatCard } from "@/components/StatCard";
+import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
 import { DataTable } from "@/components/data-table/DataTable";
 import type { ColumnDef } from "@tanstack/react-table";
 import { fmtDateTime } from "@/lib/date";
@@ -55,6 +55,7 @@ export default function ExchangeReconcile() {
   const [statedUsd, setStatedUsd] = useState("");
   const [asOf, setAsOf] = useState("");
   const [params, setParams] = useState<Params | null>(null);
+  const [pendingQuery, setPendingQuery] = useState("");
 
   const houseRows = (houses.data ?? []) as ExchangeRow[];
   const rec = trpc.exchange.reconcile.useQuery(params!, { enabled: !!params });
@@ -111,14 +112,14 @@ export default function ExchangeReconcile() {
 
     const summaryRows = [
       {
-        item: "حساب الدينار العراقي (IQD)",
+        item: "حساب الدينار العراقي",
         our: Number(r.ourBalanceIqd),
         stated: Number(r.statedBalanceIqd),
         diff: Number(r.diffIqd),
         status: D(r.diffIqd).isZero() ? "مطابق" : "غير مطابق",
       },
       {
-        item: "حساب الدولار الأمريكي (USD)",
+        item: "حساب الدولار الأمريكي",
         our: Number(r.ourBalanceUsd),
         stated: Number(r.statedBalanceUsd),
         diff: Number(r.diffUsd),
@@ -166,12 +167,34 @@ export default function ExchangeReconcile() {
     exportSheets(`محضر-مطابقة-صيرفة-${house.name}`, sheets);
   }, [r, house]);
 
+  const filteredPending = useMemo(() => {
+    const list = (r?.pending ?? []) as PendingRow[];
+    const q = pendingQuery.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter(
+      (p) =>
+        (p.txnNumber ?? "").toLowerCase().includes(q) ||
+        (TYPE_AR[p.type] ?? p.type ?? "").toLowerCase().includes(q),
+    );
+  }, [r?.pending, pendingQuery]);
+
+  const metrics = r
+    ? [
+        { label: "رصيدنا (دينار)", value: fmtAr(r.ourBalanceIqd), negative: false },
+        { label: "رصيدهم (دينار)", value: fmtAr(r.statedBalanceIqd), negative: false },
+        { label: "الفرق (دينار)", value: fmtAr(r.diffIqd), negative: !D(r.diffIqd).isZero() },
+        { label: "رصيدنا (دولار)", value: fmtAr(r.ourBalanceUsd), negative: false },
+        { label: "رصيدهم (دولار)", value: fmtAr(r.statedBalanceUsd), negative: false },
+        { label: "الفرق (دولار)", value: fmtAr(r.diffUsd), negative: !D(r.diffUsd).isZero() },
+      ]
+    : [];
+
   return (
     <div className="space-y-2.5" dir="rtl">
       <PageHeader
         icon={<ScaleIcon className="h-5 w-5 text-primary" />}
         title="مطابقة أرصدة الصيرفة"
-        description="قارن رصيدك الدفتري برصيد كشف الصيرفة لديهم، واكشف البنود المعلّقة (فروق التوقيت)."
+        description="مقارنة الرصيد الدفتري بكشف الصيرفة ورصد البنود المعلقة."
         actions={
           r ? (
             <div className="flex items-center gap-2">
@@ -198,32 +221,30 @@ export default function ExchangeReconcile() {
         }
       />
 
-      <Card className="p-3">
-        <div className="flex flex-wrap items-end gap-2.5">
-          <div className="min-w-48 flex-1">
-            <label className="text-xs text-muted-foreground mb-1 block">الصيرفة</label>
-            <AppSelect className={`${selectCls} w-full`} value={String(houseId)} onValueChange={(value) => setHouseId(Number(value))}>
-              <option value={0}>— اختر —</option>
-              {houseRows.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}
-            </AppSelect>
-          </div>
-          <div className="w-40">
-            <label className="text-xs text-muted-foreground mb-1 block">رصيد كشفهم (دينار)</label>
-            <MoneyInput value={statedIqd} onChange={setStatedIqd} allowNegative placeholder="0.00" />
-          </div>
-          <div className="w-40">
-            <label className="text-xs text-muted-foreground mb-1 block">رصيد كشفهم (دولار)</label>
-            <MoneyInput value={statedUsd} onChange={setStatedUsd} allowNegative placeholder="0.00" />
-          </div>
-          <div className="w-36">
-            <label className="text-xs text-muted-foreground mb-1 block">حتى تاريخ (اختياري)</label>
-            <Input type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} className="h-9" dir="ltr" />
-          </div>
-          <Button onClick={run} disabled={rec.isFetching} className="gap-1.5 h-9">
-            <ScaleIcon className="h-4 w-4" />{rec.isFetching ? "جارٍ…" : "تحقّق من المطابقة"}
-          </Button>
+      <div className="flex flex-wrap items-end gap-2 rounded-xl border border-border/75 bg-muted/35 px-3 py-2">
+        <div className="min-w-44 flex-1">
+          <label className="text-[11px] text-muted-foreground mb-0.5 block">الصيرفة</label>
+          <AppSelect className={`${selectCls} w-full h-8 text-xs`} value={String(houseId)} onValueChange={(value) => setHouseId(Number(value))}>
+            <option value={0}>— اختر —</option>
+            {houseRows.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}
+          </AppSelect>
         </div>
-      </Card>
+        <div className="w-36">
+          <label className="text-[11px] text-muted-foreground mb-0.5 block">رصيد كشفهم (دينار)</label>
+          <MoneyInput value={statedIqd} onChange={setStatedIqd} allowNegative placeholder="0.00" className="h-8 text-xs" />
+        </div>
+        <div className="w-36">
+          <label className="text-[11px] text-muted-foreground mb-0.5 block">رصيد كشفهم (دولار)</label>
+          <MoneyInput value={statedUsd} onChange={setStatedUsd} allowNegative placeholder="0.00" className="h-8 text-xs" />
+        </div>
+        <div className="w-36">
+          <label className="text-[11px] text-muted-foreground mb-0.5 block">حتى تاريخ (اختياري)</label>
+          <Input type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} className="h-8 text-xs" dir="ltr" />
+        </div>
+        <Button onClick={run} disabled={rec.isFetching} size="sm" className="gap-1.5 h-8 text-xs">
+          <ScaleIcon className="h-3.5 w-3.5" aria-hidden />{rec.isFetching ? "جارٍ…" : "تحقق من المطابقة"}
+        </Button>
+      </div>
 
       {rec.isError && (
         <ErrorState
@@ -234,39 +255,58 @@ export default function ExchangeReconcile() {
 
       {r && (
         <>
-          <Card className={`p-3 ${r.matched ? "border-money-positive/40" : "border-money-negative/40"}`}>
-            <div className="text-xs font-semibold mb-2 flex items-center gap-1.5">
+          <Card className={`py-2 px-3 gap-1.5 ${r.matched ? "border-money-positive/40" : "border-money-negative/40"}`}>
+            <div className="flex items-center gap-1.5 text-xs font-semibold">
               {r.matched ? (
-                <><CheckCircle2 className="h-4 w-4 text-money-positive" /> الأرصدة مطابقة</>
+                <><CheckCircle2 className="h-3.5 w-3.5 text-money-positive shrink-0" aria-hidden /> الأرصدة مطابقة</>
               ) : (
-                <><AlertTriangle className="h-4 w-4 text-money-negative" /> يوجد فرق — راجِع البنود المعلّقة أدناه قبل أي تسوية</>
+                <><AlertTriangle className="h-3.5 w-3.5 text-money-negative shrink-0" aria-hidden /> يوجد فرق — راجع البنود المعلقة قبل أي قيد تصحيح</>
               )}
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
-              <StatCard label="رصيدنا (دينار)" value={fmtAr(r.ourBalanceIqd)} />
-              <StatCard label="رصيدهم (دينار)" value={fmtAr(r.statedBalanceIqd)} />
-              <StatCard label="الفرق (دينار)" value={fmtAr(r.diffIqd)} tone={D(r.diffIqd).isZero() ? "default" : "negative"} />
-              <StatCard label="رصيدنا (دولار)" value={fmtAr(r.ourBalanceUsd)} />
-              <StatCard label="رصيدهم (دولار)" value={fmtAr(r.statedBalanceUsd)} />
-              <StatCard label="الفرق (دولار)" value={fmtAr(r.diffUsd)} tone={D(r.diffUsd).isZero() ? "default" : "negative"} />
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-x-3 gap-y-1.5 border-t border-border/60 pt-1.5">
+              {metrics.map((m) => (
+                <div key={m.label} className="min-w-0">
+                  <div className="text-[11px] text-muted-foreground truncate leading-tight">{m.label}</div>
+                  <div
+                    className={`text-sm font-bold tabular-nums leading-snug ${m.negative ? "text-money-negative" : "text-foreground"}`}
+                    dir="ltr"
+                  >
+                    {m.value}
+                  </div>
+                </div>
+              ))}
             </div>
           </Card>
 
-          {r.pending.length > 0 && (
-            <Card className="p-4">
-              <div className="text-sm font-semibold mb-2">بنود معلّقة بعد تاريخ القطع ({r.pending.length}) — تفسّر فروق التوقيت</div>
-              {/* مُضمَّن: البطاقة تحمل العنوان والعدّ أصلاً، فشريطُ الحالة ومنتقي الأعمدة ضجيجٌ هنا. */}
-              <DataTable<PendingRow>
-                embedded
-                searchable={false}
-                bounded={false}
-                pageSize={50}
-                data={r.pending as PendingRow[]}
-                columns={pendingColumns}
-                emptyText="لا بنود معلّقة."
-              />
-            </Card>
-          )}
+          <Card className="overflow-hidden py-0 gap-0">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/30 px-3 py-1.5">
+              <div className="text-xs font-bold">
+                بنود معلقة بعد تاريخ القطع ({filteredPending.length} من {r.pending.length})
+              </div>
+              {r.pending.length > 0 && (
+                <div className="w-56 sm:w-64">
+                  <UnifiedSearchInput
+                    barcode={false}
+                    debounceMs={0}
+                    value={pendingQuery}
+                    onChange={setPendingQuery}
+                    placeholder="بحث برقم الحركة أو نوع العملية..."
+                    className="h-7.5 text-xs"
+                  />
+                </div>
+              )}
+            </div>
+            <DataTable<PendingRow>
+              embedded
+              searchable={false}
+              bounded={false}
+              pageSize={50}
+              data={filteredPending}
+              externalFiltersActive={pendingQuery.trim() !== ""}
+              columns={pendingColumns}
+              emptyText="لا بنود معلقة بعد تاريخ القطع."
+            />
+          </Card>
         </>
       )}
     </div>

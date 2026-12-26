@@ -21,7 +21,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { FileDown, ChevronDown, Loader2, Sparkles, Layers, FileText, Box } from "lucide-react";
+import { FileDown, ChevronDown, Loader2, SlidersHorizontal, Layers, FileText, Box } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export type BarcodePdfPreset = "50x30" | "50x25" | "60x40" | "artwork" | "a4";
@@ -211,7 +211,7 @@ export function BarcodePdfButton({
               <span className="font-medium text-foreground">باركود متّجه صافٍ (Artwork)</span>
               <span className="text-[10px] text-muted-foreground">لبرامج التصميم والمطابع (Illustrator / Corel)</span>
             </div>
-            <Sparkles aria-hidden className="size-4 shrink-0 text-amber-500 ms-2" />
+            <SlidersHorizontal aria-hidden className="size-4 shrink-0 text-primary ms-2" />
           </DropdownMenuItem>
 
           <DropdownMenuItem

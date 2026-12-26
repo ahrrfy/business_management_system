@@ -426,7 +426,7 @@ export default function ServiceForm() {
           <Field label="الوحدة" required hint="ورقة / صورة / نسخة / خدمة…">
             <Input value={unitName} onChange={(e) => setUnitName(e.target.value)} placeholder="ورقة" dir="auto" />
           </Field>
-          <Field label="رمز الخدمة (SKU)" hint="يُولَّد تلقائياً من الاسم إن تُرك فارغاً.">
+          <Field label="رمز الصنف" hint="يُولَّد تلقائياً من الاسم إن تُرك فارغاً.">
             <Input value={sku} onChange={(e) => setSku(e.target.value.toUpperCase())} dir="ltr" placeholder="PSVC-CP-A4-BW" />
           </Field>
         </CardContent>

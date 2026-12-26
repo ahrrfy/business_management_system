@@ -11,7 +11,7 @@ import { CategoryIcon, StatCard, iqd } from "@/lib/assets/ui";
 import { D } from "@/lib/money";
 import { printCustodyAck } from "@/lib/assets/print";
 import { printReportDoc } from "@/lib/printing/reportDoc";
-import { notify } from "@/lib/notify";
+import { errMsg, notify } from "@/lib/notify";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { assetCategoryLabel } from "@shared/assets";
 import { ChevronDown, ChevronLeft, Package, ShieldCheck, Users, Wallet } from "lucide-react";
@@ -90,7 +90,7 @@ export default function AssetCustodyReport() {
   const filtersActive = search.trim() !== "" || branchId !== "";
 
   if (q.isLoading) return <LoadingState />;
-  if (q.error) return <ErrorState message={q.error.message} onRetry={() => q.refetch()} />;
+  if (q.error) return <ErrorState message={errMsg(q.error)} onRetry={() => q.refetch()} />;
   const d = q.data!;
 
   const totalAssets = filteredByEmployee.reduce((s, e) => s + e.count, 0);
@@ -158,7 +158,6 @@ export default function AssetCustodyReport() {
           <ListToolbar
             title="تقرير العهد"
             pageTitle
-            actions={<Link href="/assets/register"><Button variant="outline" size="sm">سجلّ الأصول</Button></Link>}
             count={filteredByEmployee.length}
             search={{ value: search, onChange: setSearch, placeholder: "بحث (موظف/أصل/رمز/تسلسلي)" }}
             filters={

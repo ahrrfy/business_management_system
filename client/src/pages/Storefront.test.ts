@@ -18,6 +18,14 @@ vi.mock("@/lib/trpc", () => ({
       trackBanner: { useMutation: () => ({ mutate: vi.fn() }) },
       createCartShare: { useMutation: () => ({}) },
       trackOrderByToken: { useMutation: () => ({}) },
+      shelfLookup: {
+        useQuery: () => ({
+          data: undefined,
+          isLoading: false,
+          isError: false,
+          refetch: vi.fn(),
+        }),
+      },
     },
   },
 }));
@@ -63,10 +71,17 @@ import {
 } from "./Storefront";
 import { IntlPhoneInput } from "@/components/form/IntlPhoneInput";
 import { StorefrontCategories } from "@/components/storefront/StorefrontCategories";
+import { StorefrontFallbackBanner } from "@/components/storefront/StorefrontInlineStrip";
+import { ProductImage, STOREFRONT_PRODUCT_PLACEHOLDER_SRC } from "@/components/storefront/StorefrontMedia";
+import { StorefrontOffersBar } from "@/components/storefront/StorefrontOffersBar";
 import { StorefrontProductCard } from "@/components/storefront/StorefrontProductCard";
 import { StorefrontProductGrid } from "@/components/storefront/StorefrontProductGrid";
+import ShelfPriceLookup from "./ShelfPriceLookup";
 import {
   STOREFRONT_FIVE_COL_MEDIA_QUERY,
+  isRawWarehouseCode,
+  polishStorefrontArabicCopy,
+  resolveCustomerFacingBrandOrCategory,
   storefrontCatalogPageLimit,
   storefrontInlineBannerGroupSize,
 } from "@/components/storefront/storefrontCatalogModel";
@@ -685,18 +700,39 @@ describe("storefront checkout validation", () => {
 });
 
 describe("storefront action contrast", () => {
-  it("keeps the storefront action tokens above 4.5:1 against white text", () => {
+  it("keeps emerald primary actions >= 4.5:1 on white and royal-gold accent badges >= 4.5:1 on dark ink", () => {
     const css = readFileSync(new URL("../index.css", import.meta.url), "utf8");
-    const colors = ["store-accent", "store-accent-strong"].map((token) => {
+    const getToken = (token: string) => {
       const match = css.match(new RegExp(`--${token}:\\s*(#[0-9a-f]{6})`, "i"));
       expect(match, `missing --${token}`).not.toBeNull();
       return match![1];
-    });
-    const luminance = (hex: string) => {
-      const channels = hex.slice(1).match(/../g)!.map((part) => Number.parseInt(part, 16) / 255).map((channel) => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
-      return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
     };
-    for (const color of colors) expect(1.05 / (luminance(color) + 0.05)).toBeGreaterThanOrEqual(4.5);
+    const luminance = (hex: string) => {
+      const channels = hex
+        .slice(1)
+        .match(/../g)!
+        .map((part) => Number.parseInt(part, 16) / 255)
+        .map((channel) =>
+          channel <= 0.04045
+            ? channel / 12.92
+            : ((channel + 0.055) / 1.055) ** 2.4,
+        );
+      return (
+        0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+      );
+    };
+    const contrast = (fg: string, bg: string) => {
+      const l1 = luminance(fg);
+      const l2 = luminance(bg);
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    };
+
+    for (const token of ["store-brand", "store-brand-strong"]) {
+      expect(contrast("#ffffff", getToken(token))).toBeGreaterThanOrEqual(4.5);
+    }
+    expect(contrast("#1d1d1f", getToken("store-accent"))).toBeGreaterThanOrEqual(
+      4.5,
+    );
   });
 });
 
@@ -1120,6 +1156,245 @@ describe("storefront responsive inline banner grouping and batch size", () => {
 
     // Normal product open (no cart edit): falls back to first in-stock variant (10)
     expect(resolveStorefrontDetailVariant(variants, null, null)?.variantId).toBe(10);
+  });
+});
+
+describe("branch-15 customer-first product cards, placeholders, banners, and safe-zones", () => {
+  it("filters raw warehouse and numeric SKU codes while keeping real brands and categories", () => {
+    for (const raw of ["1-16", "2-192", "C-198", "SKU-441", "PR-09", "A4", "١-١٦", "  ", null]) {
+      expect(isRawWarehouseCode(raw)).toBe(true);
+    }
+    for (const real of ["Faber-Castell", "Casio", "3M", "روترنغ", "قرطاسية مدرسية"]) {
+      expect(isRawWarehouseCode(real)).toBe(false);
+    }
+    expect(resolveCustomerFacingBrandOrCategory("1-16", "دفاتر سلك")).toBe("دفاتر سلك");
+    expect(resolveCustomerFacingBrandOrCategory("C-198", "2-192")).toBeNull();
+    expect(resolveCustomerFacingBrandOrCategory("Casio", "حاسبات علمية")).toBe("Casio");
+  });
+
+  it("hides raw warehouse codes on StorefrontProductCard, places non-underlined unit badge beside price, and keeps multi-unit switcher", () => {
+    const rawCodeCardHtml = renderToStaticMarkup(
+      createElement(StorefrontProductCard, {
+        product: {
+          productId: 501,
+          productUnitId: 5001,
+          productName: "دفتر جامعي 100 ورقة",
+          brand: "1-16",
+          category: null,
+          price: "2500",
+          salePrice: null,
+          stockLeft: 20,
+          unitName: "قطعة",
+          soldCount: 0,
+          inStock: true,
+        },
+        isWishlisted: false,
+        onOpen: vi.fn(),
+        onAdd: () => true,
+        onToggleWishlist: vi.fn(),
+        onShare: vi.fn(),
+        canBeOrdered: () => true,
+        actionLabel: "أضف إلى السلة",
+      }),
+    );
+
+    expect(rawCodeCardHtml).not.toContain("1-16");
+    expect(rawCodeCardHtml).toContain("/ قطعة");
+    expect(rawCodeCardHtml).toContain("no-underline");
+
+    const multiUnitCardHtml = renderToStaticMarkup(
+      createElement(StorefrontProductCard, {
+        product: {
+          productId: 502,
+          productUnitId: 5002,
+          productName: "قلم جاف أزرق",
+          brand: "C-198",
+          category: "أقلام جاف",
+          price: "500",
+          salePrice: null,
+          stockLeft: 30,
+          unitName: "قطعة",
+          soldCount: 0,
+          inStock: true,
+          storeUnits: [
+            { productUnitId: 5002, unitName: "قطعة", price: "500", salePrice: null, inStock: true, stockLeft: 30 },
+            { productUnitId: 5003, unitName: "درزن", price: "5000", salePrice: null, inStock: true, stockLeft: 10 },
+          ],
+        },
+        isWishlisted: false,
+        onOpen: vi.fn(),
+        onAdd: () => true,
+        onToggleWishlist: vi.fn(),
+        onShare: vi.fn(),
+        canBeOrdered: () => true,
+        actionLabel: "اختر الخيارات",
+      }),
+    );
+
+    expect(multiUnitCardHtml).not.toContain("C-198");
+    expect(multiUnitCardHtml).toContain("أقلام جاف");
+    expect(multiUnitCardHtml).toContain("قطعة");
+    expect(multiUnitCardHtml).toContain("درزن");
+  });
+
+  it("renders /visuals/product-placeholder.webp for unphotographed items and configures /visuals/empty-cart.webp for empty cart", () => {
+    const placeholderHtml = renderToStaticMarkup(
+      createElement(ProductImage, {
+        url: null,
+        alt: "مسطرة هندسية",
+        showFallbackLabel: true,
+      }),
+    );
+    expect(placeholderHtml).toContain(STOREFRONT_PRODUCT_PLACEHOLDER_SRC);
+    expect(placeholderHtml).toContain("object-cover");
+
+    const cartPanelSource = readFileSync(
+      new URL("../components/storefront/StorefrontCartPanel.tsx", import.meta.url),
+      "utf8",
+    );
+    expect(cartPanelSource).toContain('src="/visuals/empty-cart.webp"');
+    expect(cartPanelSource).toContain("w-24 h-24 mx-auto object-contain");
+    expect(cartPanelSource).toContain("onError={() => setEmptyVisualFailed(true)}");
+  });
+
+  it("polishes Arabic hamzas in fallback banners and offers and keeps emerald/gold palette and mobile pb-24 safe-zone", () => {
+    expect(
+      polishStorefrontArabicCopy("اقوى عروض السادس الاعدادي — اطلب الان"),
+    ).toBe("أقوى عروض السادس الإعدادي — اطلب الآن");
+
+    const fallbackBannerHtml = renderToStaticMarkup(
+      createElement(StorefrontFallbackBanner, {
+        banner: {
+          id: -1,
+          title: "اقوى ملازم السادس الاعدادي",
+          subtitle: "متوفرة الان في المتجر",
+          ctaLabel: "اطلب الان",
+          ctaUrl: "/store?promo=1",
+        },
+        slot: "HERO",
+      }),
+    );
+    expect(fallbackBannerHtml).toContain("أقوى ملازم السادس الإعدادي");
+    expect(fallbackBannerHtml).toContain("متوفرة الآن في المتجر");
+    expect(fallbackBannerHtml).toContain("اطلب الآن");
+    expect(fallbackBannerHtml).toContain("#0A6B53");
+    expect(fallbackBannerHtml).toContain("#C8940A");
+
+    const offersHtml = renderToStaticMarkup(
+      createElement(StorefrontOffersBar, {
+        offers: [
+          {
+            id: 7,
+            name: "اقوى عروض الاعدادي",
+            summary: "اطلب الان",
+            type: "PERCENT",
+            discountPercent: "15",
+            discountAmount: "0",
+          } as any,
+        ],
+        activeOfferId: 7,
+        onSelectOffer: vi.fn(),
+        onClearOffer: vi.fn(),
+      }),
+    );
+    expect(offersHtml).toContain("أقوى عروض الإعدادي");
+    expect(offersHtml).toContain("اطلب الآن");
+    expect(offersHtml).toContain("bg-[#0A6B53]");
+
+    const gridSource = readFileSync(
+      new URL("../components/storefront/StorefrontProductGrid.tsx", import.meta.url),
+      "utf8",
+    );
+    const storefrontSource = readFileSync(
+      new URL("./Storefront.tsx", import.meta.url),
+      "utf8",
+    );
+    expect(gridSource).toContain("pb-24");
+    expect(storefrontSource).toContain("bg-[#0A6B53]/95");
+    expect(storefrontSource).toContain("cartCount === 0");
+  });
+
+  it("renders ShelfPriceLookup with opt-in camera (closed initially), Al-Arabiya logo & 3D priceChecker icon, inline barcode input, and emerald/gold scan corners", () => {
+    vi.stubGlobal("React", React);
+    vi.stubGlobal("location", { pathname: "/shelf-lookup", search: "", hash: "" });
+    try {
+      const html = renderToStaticMarkup(createElement(ShelfPriceLookup));
+      expect(html).not.toContain("إغلاق الماسح");
+      expect(html).not.toContain("وجّه الباركود داخل الإطار");
+      expect(html).toContain('src="/logo.png"');
+      expect(html).toContain('src="/icons/home/priceChecker.webp"');
+      expect(html).toContain("مكتبة ومطبعة العربية");
+      expect(html).toContain("مسح الباركود بالكاميرا");
+      expect(html).toContain('id="shelf-welcome-barcode-input"');
+      expect(html).toContain("bg-[#0A6B53]");
+      expect(html).toContain(".shelf-lookup-camera");
+      expect(html).toContain("#C8940A");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    const shelfSource = readFileSync(
+      new URL("./ShelfPriceLookup.tsx", import.meta.url),
+      "utf8",
+    );
+    expect(shelfSource).toContain("useState<boolean>(false)");
+    expect(shelfSource).not.toContain("useState<boolean>(!initialBarcode)");
+  });
+
+  it("scopes cart quantity stepper and delta updates to the selected selling unit (productUnitId)", () => {
+    const cart = new Map<string, CartLine>([
+      [
+        "10",
+        {
+          cartKey: "10",
+          productId: 500,
+          productUnitId: 10,
+          name: "قلم جاف",
+          price: "500",
+          imageUrl: null,
+          unitName: "قطعة",
+          qty: 3,
+        },
+      ],
+    ]);
+    const setQty = vi.fn();
+    const openProduct = vi.fn();
+    const openCart = vi.fn();
+
+    // Selecting unit 20 (درزن, not yet in cart) returns noop instead of mutating unit 10 (قطعة)
+    const missingUnitAct = applyStorefrontProductQuantityDelta(
+      cart,
+      null,
+      500,
+      1,
+      { setQty, openProduct, openCart },
+      20,
+    );
+    expect(missingUnitAct).toEqual({ kind: "noop" });
+    expect(setQty).not.toHaveBeenCalled();
+
+    // Adding unit 20 to cart alongside unit 10 lets unit-scoped delta update unit 20 directly without opening ambiguity modal
+    cart.set("20", {
+      cartKey: "20",
+      productId: 500,
+      productUnitId: 20,
+      name: "قلم جاف",
+      price: "5500",
+      imageUrl: null,
+      unitName: "درزن",
+      qty: 1,
+    });
+    const dozenAct = applyStorefrontProductQuantityDelta(
+      cart,
+      null,
+      500,
+      1,
+      { setQty, openProduct, openCart },
+      20,
+    );
+    expect(dozenAct).toEqual({ kind: "set-line-qty", cartKey: "20", nextQty: 2 });
+    expect(setQty).toHaveBeenCalledWith("20", 2);
+    expect(openCart).not.toHaveBeenCalled();
   });
 });
 

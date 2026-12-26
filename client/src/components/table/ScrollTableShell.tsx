@@ -36,12 +36,12 @@ export function ScrollTableShell({
         ref={tableRef}
         data-column-visibility-host
         className={cn(
-          "print-table-shell relative overflow-auto bg-card [scrollbar-gutter:stable]",
-          bordered && "rounded-md border",
+          "print-table-shell relative overflow-auto bg-card",
+          bordered && "rounded-xl border border-border/80 shadow-[0_2px_8px_-2px_rgba(15,23,42,0.05),inset_0_1px_0_rgba(255,255,255,0.72)] dark:shadow-[0_6px_18px_-6px_rgba(0,0,0,0.42),inset_0_1px_0_rgba(255,255,255,0.06)]",
           maxHeightClass,
-          // ترويسة لاصقة: أي thead th داخل الحاوية يلتصق أعلى التمرير بخلفية معتمة فوق الصفوف.
-          "[&_thead_th]:sticky [&_thead_th]:top-0 [&_thead_th]:z-10 [&_thead_th]:bg-muted [&_thead_th]:shadow-[0_1px_0_hsl(var(--border))]",
-          "[&_tbody_tr:nth-child(even):not([data-selected=true])]:bg-muted/20 [&_tbody_tr]:transition-colors [&_tbody_tr:not([data-selected=true]):hover]:bg-accent/35",
+          // ترويسة لاصقة بنمط macOS Finder/Numbers: زجاج مضبب ناعم (z-20 فوق الأعمدة اللاصقة z-10) وخلفية مصمتة عند الطباعة.
+          "[&_thead_th]:sticky [&_thead_th]:top-0 [&_thead_th]:z-20 [&_thead_th]:bg-muted/95 [&_thead_th]:backdrop-blur-md dark:[&_thead_th]:bg-[#172131]/95 print:[&_thead_th]:static print:[&_thead_th]:bg-muted print:[&_thead_th]:backdrop-blur-none [&_thead_th]:shadow-[0_1px_0_var(--border)]",
+          "[&_tbody_tr:nth-child(even):not([data-selected=true])]:bg-muted/18 [&_tbody_tr]:transition-colors [&_tbody_tr:not([data-selected=true]):hover]:bg-[#007aff]/[0.05] dark:[&_tbody_tr:not([data-selected=true]):hover]:bg-[#0a84ff]/[0.09] [&_tbody_tr[data-selected=true]]:bg-[#007aff]/[0.11] dark:[&_tbody_tr[data-selected=true]]:bg-[#0a84ff]/[0.18]",
           "data-[table-density=compact]:[&_th]:!py-1.5 data-[table-density=compact]:[&_td]:!py-1.5 data-[table-density=compact]:[&_tbody_tr]:text-xs",
         )}
       >

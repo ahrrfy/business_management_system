@@ -42,23 +42,20 @@
 .app-sidebar .sb-item { color: var(--sidebar-on); }
 .app-sidebar .sb-item:hover { background: var(--sidebar-soft); color: var(--sidebar-on-strong); }
 
-/* الشريحة النشطة: بيضاء تندمج بالمحتوى، محدّبة نحو الداخل، ومقعّرة عند حافة المحتوى */
+/* الشريحة النشطة بنمط macOS Sequoia: كبسولة داخلية ناعمة بلمعة زجاج علوية */
 .app-sidebar .sb-active {
   position: relative;
   background: var(--sidebar-pill);
   color: var(--sidebar-pill-on);
-  margin: 2px 8px 2px 0;                 /* يمين ٨px إبقاءً للإزاحة الداخلية، يسار ٠ التصاقاً بالمحتوى */
-  border-radius: 0 16px 16px 0;          /* محدّبة يميناً (الداخل)، ملتصقة يساراً (المحتوى) — بلا ظلّ */
+  margin: 2px 8px;
+  border-radius: 11px;
+  box-shadow: 0 4px 12px rgba(2, 6, 23, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.75);
+}
+.dark .app-sidebar .sb-active {
+  border: 1px solid rgba(10, 132, 255, 0.28);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.10);
 }
 .app-sidebar .sb-active:hover { background: var(--sidebar-pill); color: var(--sidebar-pill-on); }
-/* الزاويتان المقعّرتان — اللوحة الزرقاء تنحني داخل الشريحة البيضاء */
-.app-sidebar .sb-active::before,
-.app-sidebar .sb-active::after {
-  content: ""; position: absolute; left: 0; width: 16px; height: 16px;
-  background: var(--sidebar-solid); pointer-events: none;
-}
-.app-sidebar .sb-active::before { top: 0; border-bottom-right-radius: 16px; }
-.app-sidebar .sb-active::after { bottom: 0; border-top-right-radius: 16px; }
 
 /* التذييل: بطاقة الحساب + الخروج على اللوحة الزرقاء */
 .app-sidebar .sb-footer { border-top: 1px solid var(--sidebar-line); }

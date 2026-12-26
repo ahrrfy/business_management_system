@@ -222,8 +222,7 @@ export const salesRouter = router({
           }),
         });
       }
-      const db = requireDb();
-      const authoritativeBranchId = await intentService.resolveCancelTargetBranchId(db, input, scoped);
+      const authoritativeBranchId = await intentService.resolveCancelTargetBranchId(input, scoped);
       const { managerApproval, ...rest } = input;
       const approvedBy = managerApproval
         ? await verifyManagerApproval(managerApproval, ctx, authoritativeBranchId)

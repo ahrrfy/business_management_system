@@ -227,7 +227,7 @@ export function CostWaveDetailDialog({
                 columns={itemColumns}
                 data={data.items}
                 searchable
-                searchPlaceholder="ابحث بالمنتج أو الفئة أو SKU"
+                searchPlaceholder="ابحث بالمنتج أو الفئة أو رمز الصنف"
                 bounded={false}
                 viewKey="cost-wave-detail-items"
               />

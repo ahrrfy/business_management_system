@@ -87,7 +87,7 @@ export type StorefrontCustomizerStudioInitialState = {
 };
 
 const STUDIO_FONT_OPTIONS = [
-  { id: "cairo", name: "خط الرؤية المعاصر" },
+  { id: "cairo", name: "خط كايرو المعاصر" },
   { id: "tajawal", name: "خط تجوال الأنيق" },
   { id: "amiri", name: "خط أميري الكلاسيكي" },
   { id: "scheherazade", name: "خط النسخ الشريف" },

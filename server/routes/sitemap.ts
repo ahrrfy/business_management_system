@@ -14,7 +14,7 @@ sitemapRouter.get("/robots.txt", (_req, res) => {
     res.setHeader("Cache-Control", "public, max-age=86400");
     return res.sendFile(robotsPath);
   }
-  const fallback = `User-agent: *\nAllow: /\nAllow: /store\nAllow: /store/*\nAllow: /apply\nAllow: /api/img/\nDisallow: /api/\nDisallow: /pos\nDisallow: /inventory\nDisallow: /reports\nDisallow: /store-admin\nSitemap: https://alarabiya.online/sitemap.xml\n`;
+  const fallback = `User-agent: *\nAllow: /\nAllow: /store\nAllow: /store/*\nAllow: /apply\nAllow: /api/img/\nDisallow: /api/\nSitemap: https://alarabiya.online/sitemap.xml\n`;
   res.setHeader("Content-Type", "text/plain; charset=utf-8");
   res.setHeader("Cache-Control", "public, max-age=86400");
   res.status(200).send(fallback);

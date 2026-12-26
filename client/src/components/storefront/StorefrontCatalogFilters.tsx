@@ -100,7 +100,7 @@ export function StorefrontCatalogFilters({
             }}
             className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
               isDealsQuick
-                ? "bg-white text-[var(--store-accent)] shadow-2xs dark:bg-slate-900"
+                ? "bg-white text-[var(--store-brand)] shadow-2xs dark:bg-slate-900"
                 : "text-slate-600 hover:text-[#1d1d1f] dark:text-slate-300"
             }`}
           >
@@ -119,7 +119,7 @@ export function StorefrontCatalogFilters({
                 : "text-slate-600 hover:text-[#1d1d1f] dark:text-slate-300"
             }`}
           >
-            الأكثر طلبا
+            الأكثر طلباً
           </button>
         </div>
 
@@ -207,9 +207,9 @@ export function StorefrontCatalogFilters({
               </SelectTrigger>
               <SelectContent dir="rtl" align="start">
                 <SelectItem value="RECOMMENDED">المقترح</SelectItem>
-                <SelectItem value="BEST_SELLERS">الأكثر طلبا</SelectItem>
-                <SelectItem value="PRICE_ASC">الأقل سعرا</SelectItem>
-                <SelectItem value="PRICE_DESC">الأعلى سعرا</SelectItem>
+                <SelectItem value="BEST_SELLERS">الأكثر طلباً</SelectItem>
+                <SelectItem value="PRICE_ASC">الأقل سعراً</SelectItem>
+                <SelectItem value="PRICE_DESC">الأعلى سعراً</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -218,7 +218,7 @@ export function StorefrontCatalogFilters({
             <button
               type="button"
               onClick={clearCatalogFilters}
-              className="shrink-0 rounded-lg px-2 py-1 text-xs font-semibold text-[var(--store-accent)] hover:underline"
+              className="shrink-0 rounded-lg px-2 py-1 text-xs font-semibold text-[var(--store-brand)] hover:underline"
             >
               إعادة ضبط
             </button>

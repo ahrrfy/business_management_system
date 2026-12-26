@@ -17,6 +17,12 @@ import { toast } from "sonner";
 import { openSearch } from "@/lib/searchEvents";
 import { resetSessionForLogout } from "@/lib/offline/sessionBoundary";
 import { OfflineSyncChip } from "@/components/offline/OfflineSyncChip";
+import { hasLocalScanner } from "@/components/CommandPalette";
+const InternalMacAutoDock = lazy(() =>
+  import("@/components/dashboard/InternalMacAutoDock").then((m) => ({
+    default: m.InternalMacAutoDock,
+  })),
+);
 import { isDisconnected, useConnectivity } from "@/lib/offline/connectivity";
 import {
   getOfflineProfile,
@@ -441,8 +447,8 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
 
   const sidebarInner = (
     <>
-        {/* شريط البحث — يفتح CommandPalette */}
-        {shellCapabilities.mountGlobalSearch && !isStudioShellOnly && (
+        {/* شريط البحث — يفتح CommandPalette (يُخفى على الشاشة الرئيسية لتجنب تكرار حقل بحث شريط ماك السفلي) */}
+        {shellCapabilities.mountGlobalSearch && !isStudioShellOnly && loc !== "/" && (
           <div className="px-2 pt-1.5 pb-1">
             <button
               type="button"
@@ -522,7 +528,11 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <div className="app-shell min-h-screen flex flex-col lg:flex-row bg-muted/30" dir="rtl">
+    <div
+      className="app-shell min-h-screen flex flex-col lg:flex-row bg-muted/30"
+      dir="rtl"
+      style={{ "--sidebar-w": sidebarCollapsed ? "3rem" : "16rem" } as React.CSSProperties}
+    >
       {/* الشريط الجانبي — سطح المكتب (≥lg) */}
       {sidebarCollapsed ? (
         <aside className="hidden lg:flex w-12 shrink-0 flex-col items-center py-2.5 gap-2 app-sidebar">
@@ -551,7 +561,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
             </Button>
           )}
           <nav aria-label="أقسام سريعة" className="flex flex-1 flex-col items-center gap-1 overflow-y-auto py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            {visibleNav.slice(0, 8).map((item) => {
+            {visibleNav.map((item) => {
               const Icon = item.icon;
               const active = loc === item.href || loc.startsWith(item.href + "/");
               return (
@@ -562,7 +572,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
                   aria-label={item.label}
                   className={`flex size-8 shrink-0 items-center justify-center rounded-md transition-colors ${
                     active
-                      ? "bg-[color:var(--sidebar-active-bg)] text-[color:var(--sidebar-active-fg)]"
+                      ? "bg-[color:var(--sidebar-pill)] text-[color:var(--sidebar-pill-on)]"
                       : "text-[color:var(--sidebar-on)] hover:bg-[color:var(--sidebar-soft)] hover:text-[color:var(--sidebar-on-strong)]"
                   }`}
                 >
@@ -572,6 +582,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
             })}
           </nav>
           {!coldStudio && <CollapsedSidebarQuranControls />}
+          <span data-audit-header-slot className="contents" />
           <NotificationBell enabled={!coldStudio && Boolean(me.data)} identity={String(me.data?.id ?? "")} />
           <ThemeToggle />
           <Link
@@ -608,9 +619,17 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
               >
                 <PanelRightClose className="size-3.5" aria-hidden />
               </button>
-              <span className="font-extrabold text-[13px] leading-tight whitespace-nowrap truncate" title="الرؤية العربية">الرؤية العربية</span>
+              <img
+                src="/logo.png"
+                alt=""
+                aria-hidden
+                draggable={false}
+                className="h-5 w-auto object-contain shrink-0"
+              />
+              <span className="font-extrabold text-[12.5px] leading-tight whitespace-nowrap truncate" title="مكتبة ومطبعة العربية">العربية</span>
             </div>
             <div className="flex items-center gap-0 shrink-0 [&_button]:size-7">
+              <span data-audit-header-slot className="contents" />
               <NotificationBell enabled={!coldStudio && Boolean(me.data)} identity={String(me.data?.id ?? "")} />
               {!isStudioShellOnly && (
                 <PrinterStatusButton printerReady={printer.printerReady} connect={printer.connect} supported={printer.supported} />
@@ -637,8 +656,18 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
               <Menu className="size-5" />
             </button>
           </SheetTrigger>
-          <span className="font-semibold text-base leading-tight">الرؤية العربية</span>
+          <div className="flex items-center gap-1.5">
+            <img
+              src="/logo.png"
+              alt=""
+              aria-hidden
+              draggable={false}
+              className="h-5 w-auto object-contain shrink-0"
+            />
+            <span className="font-semibold text-sm leading-tight">مكتبة ومطبعة العربية</span>
+          </div>
           <div className="flex items-center gap-1">
+            <span data-audit-header-slot className="contents" />
             {!coldStudio && <QuranHeaderButton />}
             <NotificationBell enabled={!coldStudio && Boolean(me.data)} identity={String(me.data?.id ?? "")} />
             {!isStudioShellOnly && (
@@ -651,7 +680,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
 
         <SheetContent side="right" dir="rtl" className="app-sidebar w-72 p-0">
           <SheetHeader className="sb-header px-3 py-2.5 text-start">
-            <SheetTitle className="text-[color:var(--sidebar-on-strong)]">الرؤية العربية</SheetTitle>
+            <SheetTitle className="text-[color:var(--sidebar-on-strong)]">مكتبة ومطبعة العربية</SheetTitle>
           </SheetHeader>
           {shellCapabilities.allowRemoteNavigation ? sidebarInner : coldStudioSidebar}
         </SheetContent>
@@ -662,13 +691,41 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
         <div className="px-2.5 pt-1.5 md:px-3.5 md:pt-2 empty:hidden">
           <PushNotificationPrompt />
         </div>
-        <main ref={mainRef} tabIndex={-1} className={cn("app-main flex-1 p-2.5 md:p-3.5 pb-24 lg:pb-6 overflow-auto outline-none", loc === "/" && "lg:p-0 lg:pb-0 lg:overflow-hidden")}>{children}</main>
+        <main ref={mainRef} tabIndex={-1} className={cn("app-main flex-1 p-2.5 md:p-3.5 pb-24 lg:pb-6 overflow-auto outline-none", loc === "/" && "lg:p-0 lg:pb-0 lg:overflow-hidden")}>
+          {loc === "/" ? (
+            children
+          ) : (
+            <div key={loc} className="macos-page-stage min-h-0 min-w-0">
+              {children}
+            </div>
+          )}
+        </main>
       </div>
+
+      {!coldStudio &&
+        !isStudioShellOnly &&
+        Boolean(me.data) &&
+        Boolean(role) &&
+        loc !== "/" &&
+        loc !== "/pos" &&
+        loc !== "/print-pos" &&
+        loc !== "/print-studio" &&
+        loc !== "/reception" && (
+          <Suspense fallback={null}>
+            <InternalMacAutoDock
+              user={me.data!}
+              role={(me.data!.isOwner ? "admin" : role) as import("@shared/permissions").RoleKey}
+              permissionsOverride={me.data!.isOwner ? null : permsOverride}
+              operationPolicy={operationPolicy}
+              localScannerActive={hasLocalScanner(loc)}
+            />
+          </Suspense>
+        )}
 
       {!coldStudio &&
         Boolean(me.data) &&
         loc !== "/pos" &&
-        loc !== "/pos/print" &&
+        loc !== "/print-pos" &&
         loc !== "/reception" && (
           <OfflineSyncChip userRole={me.data?.role} hideWhenIdle />
         )}

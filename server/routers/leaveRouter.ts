@@ -8,6 +8,7 @@ import {
   baghdadCurrentMonth,
   baghdadCurrentYear,
   LEAVE_TYPES,
+  leaveStatusLabel,
   type HrWorkSchedule,
 } from "@shared/hr";
 import { logAudit } from "../services/auditService";
@@ -69,6 +70,7 @@ export const leaveRouter = router({
           type: z.enum(LEAVE_TYPE_KEYS).optional(),
           from: dateStr.optional(),
           to: dateStr.optional(),
+          q: z.string().trim().max(200).optional(),
           limit: z.number().int().min(1).max(200).optional(),
           offset: z.number().int().min(0).optional(),
         })
@@ -83,8 +85,21 @@ export const leaveRouter = router({
       });
       const from = input?.from;
       const to = input?.to;
-      const filtered =
+      const dateFiltered =
         from || to ? all.filter((l) => (!from || l.toDate >= from) && (!to || l.fromDate <= to)) : all;
+      const needle = input?.q?.trim().toLocaleLowerCase("ar") ?? "";
+      const filtered = needle
+        ? dateFiltered.filter((l) =>
+            [
+              l.employeeName,
+              l.leaveType,
+              l.reason,
+              leaveStatusLabel(l.status),
+              l.paid ? "مدفوعة" : "غير مدفوعة",
+              l.department,
+            ].some((v) => String(v ?? "").toLocaleLowerCase("ar").includes(needle)),
+          )
+        : dateFiltered;
 
       const monthPrefix = baghdadCurrentMonth();
       const counts = {

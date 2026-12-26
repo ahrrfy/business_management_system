@@ -28,7 +28,7 @@ import { AlertTriangle, Ban, CircleCheck, CircleDollarSign, Landmark, Layers3, L
 import { keepPreviousData } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { preopenDocumentWindow } from "@/lib/printing/brand";
-import { Link } from "wouter";
+import { Link, useSearch } from "wouter";
 import { expenseStatusFromSearch, isExpenseFinanciallyPrintable } from "@/lib/expenseUiPolicy";
 import { ExpenseMobileCard } from "@/components/expenses/ExpenseMobileCard";
 import { printExpenseReceipt } from "@/components/expenses/printExpenseReceipt";
@@ -52,23 +52,51 @@ export default function Expenses() {
   const utils = trpc.useUtils();
   const me = trpc.auth.me.useQuery();
   const branches = trpc.branches.list.useQuery();
-  const [branchId, setBranchId] = useState<number | "">("");
+  const searchStr = useSearch();
+  const initialUrlParams = useMemo(() => {
+    const raw = searchStr || (typeof window !== "undefined" ? window.location.search : "");
+    try {
+      const sp = new URLSearchParams(raw);
+      const b = Number(sp.get("branch"));
+      return {
+        branch: Number.isInteger(b) && b > 0 ? (b as number | "") : ("" as number | ""),
+        status: expenseStatusFromSearch(raw),
+        from: sp.get("from")?.trim() ?? "",
+        to: sp.get("to")?.trim() ?? "",
+        q: sp.get("q")?.trim() ?? "",
+      };
+    } catch {
+      return { branch: "" as number | "", status: "", from: "", to: "", q: "" };
+    }
+  }, [searchStr]);
+  const [branchId, setBranchId] = useState<number | "">(initialUrlParams.branch);
   const [category, setCategory] = useState<string>("");
   // الفئة التفصيلية المُدارة (0203) — فلترٌ أدقّ من الدلو («وقود» وحده لا كل «مواصلات/شحن»).
   const [expenseCategoryId, setExpenseCategoryId] = useState<string>("");
   const expenseCategoryOptions = trpc.expenses.categories.list.useQuery({
     includeInactive: true,
   }, { enabled: treasuryOperationAllowed(me.data, "expenses.categories.list", true) });
-  const [status, setStatus] = useState<string>(() =>
-    typeof window === "undefined"
-      ? ""
-      : expenseStatusFromSearch(window.location.search),
-  );
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
+  const [status, setStatus] = useState<string>(initialUrlParams.status);
+  const [from, setFrom] = useState(initialUrlParams.from);
+  const [to, setTo] = useState(initialUrlParams.to);
   const [paymentMethod, setPaymentMethod] = useState<string>("");
   const [source, setSource] = useState<string>("");
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initialUrlParams.q);
+
+  useEffect(() => {
+    const raw = searchStr || (typeof window !== "undefined" ? window.location.search : "");
+    try {
+      const sp = new URLSearchParams(raw);
+      if (sp.has("branch")) {
+        const b = Number(sp.get("branch"));
+        setBranchId(Number.isInteger(b) && b > 0 ? b : "");
+      }
+      if (sp.has("status")) setStatus(expenseStatusFromSearch(raw));
+      if (sp.has("from")) setFrom(sp.get("from")?.trim() ?? "");
+      if (sp.has("to")) setTo(sp.get("to")?.trim() ?? "");
+      if (sp.has("q")) setQuery(sp.get("q")?.trim() ?? "");
+    } catch {}
+  }, [searchStr]);
   const [exporting, setExporting] = useState(false);
   const [printing, setPrinting] = useState(false);
   const [rejectTarget, setRejectTarget] = useState<ExpenseRow | null>(null);
@@ -840,9 +868,11 @@ export default function Expenses() {
               {exporting ? <Loader2 className="size-3.5 animate-spin" /> : null}
               {exporting ? "جارٍ التحضير…" : "تصدير Excel"}
             </Button>
-            <Link href="/expenses/new">
-              <Button size="sm" disabled={!treasuryOperationAllowed(me.data, "expenses.create", true)}>+ مصروف جديد</Button>
-            </Link>
+            {treasuryOperationAllowed(me.data, "expenses.create", true) && (
+              <Link href="/expenses/new">
+                <Button size="sm">+ مصروف جديد</Button>
+              </Link>
+            )}
           </div>
         }
       />

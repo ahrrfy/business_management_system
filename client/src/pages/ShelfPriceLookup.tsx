@@ -10,7 +10,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation } from "wouter";
 import {
   AlertCircle,
-  ArrowRight,
   Barcode,
   Camera,
   CheckCircle2,
@@ -19,10 +18,8 @@ import {
   Layers,
   Package,
   RefreshCw,
-  ScanLine,
   Search,
   ShoppingBag,
-  Sparkles,
   Tag,
   Volume2,
   VolumeX,
@@ -30,6 +27,8 @@ import {
 } from "lucide-react";
 import { CameraScanner } from "@/components/scan/CameraScanner";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
+import { isRawWarehouseCode } from "@/components/storefront/storefrontCatalogModel";
+import { STOREFRONT_PRODUCT_PLACEHOLDER_SRC } from "@/components/storefront/StorefrontMedia";
 import { normalizeBarcodeScannerInput } from "@/lib/barcodeScannerInput";
 import { D, fmtAr, formatIqd } from "@/lib/money";
 import { playScanNotFound, playScanSuccess } from "@/lib/audioFeedback";
@@ -68,6 +67,7 @@ export interface ShelfLookupSuccess {
   brand: string | null;
   category: string | null;
   branchName?: string | null;
+  showInStore?: boolean;
   unitName: string;
   barcode: string;
   price: string | null;
@@ -155,13 +155,26 @@ export default function ShelfPriceLookup() {
   const visitorId = useMemo(() => getPersistentVisitorId(), []);
   const deviceType = useMemo(() => detectDeviceType(), []);
 
-  // إدارة حالة الباركود والماسح
+  // إدارة حالة الباركود والماسح — الكاميرا اختيارية تماماً وتعمل فقط بطلب الزبون
   const [barcode, setBarcode] = useState<string | null>(initialBarcode ?? null);
-  const [scannerOpen, setScannerOpen] = useState<boolean>(!initialBarcode);
+  const [scannerOpen, setScannerOpen] = useState<boolean>(false);
   const [manualInputOpen, setManualInputOpen] = useState<boolean>(false);
   const [manualInputValue, setManualInputValue] = useState<string>("");
+  const [welcomeBarcodeValue, setWelcomeBarcodeValue] = useState<string>("");
+  const [placeholderFailed, setPlaceholderFailed] = useState<boolean>(false);
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [selectedUnitIndex, setSelectedUnitIndex] = useState<number>(0);
+
+  // واجهة زبون مشرقة دائماً داخل المعرض بصرف النظر عن وضع النظام الداكن
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const html = document.documentElement;
+    const hadDark = html.classList.contains("dark");
+    html.classList.remove("dark");
+    return () => {
+      if (hadDark) html.classList.add("dark");
+    };
+  }, []);
 
   // استدعاء tRPC لاستعلام سعر الصنف الممسوح وحصر المستفيدين
   const lookupQuery = trpc.storefront.shelfLookup.useQuery(
@@ -236,6 +249,14 @@ export default function ShelfPriceLookup() {
     setManualInputValue("");
   };
 
+  // معالجة نموذج شاشة الترحيب المباشر
+  const handleWelcomeSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!welcomeBarcodeValue.trim()) return;
+    handleDetectBarcode(welcomeBarcodeValue);
+    setWelcomeBarcodeValue("");
+  };
+
   // بيانات السلعة المطابقة
   const product = lookupData?.found ? lookupData : null;
   const availableUnits = product?.availableUnits ?? [];
@@ -262,66 +283,96 @@ export default function ShelfPriceLookup() {
   return (
     <div
       dir="rtl"
-      className="min-h-screen bg-[#f5f5f7] dark:bg-slate-950 text-[#1d1d1f] dark:text-slate-100 flex flex-col font-sans select-none"
+      style={
+        {
+          "--primary": "#0A6B53",
+          "--ring": "#0A6B53",
+        } as React.CSSProperties
+      }
+      className="shelf-price-lookup min-h-screen bg-[#f6f4ee] text-[#1d1d1f] flex flex-col font-sans select-none"
     >
-      {/* ── شريط الرأس العصري للهواتف (App Bar) ── */}
-      <header className="sticky top-0 z-40 bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border-b border-slate-900/[0.08] dark:border-slate-800 px-4 py-3 flex items-center justify-between">
-        <div className="flex items-center gap-2.5">
-          <div className="size-9 rounded-xl bg-[#1d1d1f] dark:bg-white flex items-center justify-center text-white dark:text-[#1d1d1f] shadow-xs">
-            <ScanLine className="size-5" />
-          </div>
-          <div>
-            <div className="flex items-center gap-1.5">
+      <style>{`
+        .shelf-lookup-camera {
+          --primary: #0A6B53;
+          --color-primary: #0A6B53;
+        }
+        .shelf-lookup-camera .rounded-tr-lg.border-primary,
+        .shelf-lookup-camera .rounded-bl-lg.border-primary {
+          border-color: #0A6B53 !important;
+        }
+        .shelf-lookup-camera .rounded-tl-lg.border-primary,
+        .shelf-lookup-camera .rounded-br-lg.border-primary {
+          border-color: #C8940A !important;
+        }
+        .shelf-lookup-camera .bg-primary.animate-pulse {
+          background: linear-gradient(90deg, #0A6B53 0%, #C8940A 50%, #0A6B53 100%) !important;
+          box-shadow: 0 0 16px rgba(200, 148, 10, 0.85) !important;
+        }
+      `}</style>
+
+      {/* ── شريط الرأس للهواتف بهوية مكتبة ومطبعة العربية ── */}
+      <header className="sticky top-0 z-40 bg-white/92 backdrop-blur-xl border-b border-slate-900/[0.08] px-4 py-3 flex items-center justify-between">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <img
+            src="/logo.png"
+            alt="شعار مكتبة ومطبعة العربية"
+            className="h-8 w-auto shrink-0 object-contain"
+            draggable={false}
+          />
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5">
               <span
                 role="heading"
                 aria-level={1}
-                className="font-black text-sm tracking-tight text-slate-900 dark:text-white"
+                className="font-black text-sm tracking-tight text-slate-900 truncate"
               >
-                المكتبة العربية
+                مكتبة ومطبعة العربية
               </span>
-              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-primary/10 text-primary">
-                استعلام الرف
+              <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-[#0A6B53]/10 text-[#0A6B53] whitespace-nowrap">
+                فاحص سعر الرف
               </span>
             </div>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-none mt-0.5">
-              {product?.branchName || (branchId != null ? `فرع #${branchId}` : "معرض المكتبة")}
+            <p className="text-[11px] text-slate-500 leading-none mt-0.5 truncate">
+              {product?.branchName || "معرض المكتبة"}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 shrink-0">
           {/* زر كتم / تفعيل الصوت */}
           <button
             type="button"
             onClick={() => setIsMuted((prev) => !prev)}
-            className="size-9 rounded-full flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            className="size-9 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-100 transition-colors"
             title={isMuted ? "تشغيل التنبيه الصوتي" : "كتم التنبيه الصوتي"}
             aria-label={isMuted ? "تشغيل التنبيه الصوتي" : "كتم التنبيه الصوتي"}
           >
             {isMuted ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />}
           </button>
 
-          {/* زر فتح حوار الإدخال اليدوي */}
-          <button
-            type="button"
-            onClick={() => setManualInputOpen(true)}
-            className="size-9 rounded-full flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-            title="إدخال الباركود يدوياً"
-            aria-label="إدخال الباركود يدوياً"
-          >
-            <Barcode className="size-4" />
-          </button>
+          {barcode && (
+            <>
+              <button
+                type="button"
+                onClick={() => setManualInputOpen(true)}
+                className="size-9 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-100 transition-colors"
+                title="إدخال الباركود يدوياً"
+                aria-label="إدخال الباركود يدوياً"
+              >
+                <Barcode className="size-4" />
+              </button>
 
-          {/* زر تشغيل الكاميرا الفوري */}
-          <button
-            type="button"
-            onClick={() => setScannerOpen(true)}
-            className="inline-flex items-center gap-1.5 h-9 px-3 rounded-full bg-primary text-white text-xs font-bold hover:bg-primary/90 transition-all shadow-xs active:scale-95"
-            aria-label="مسح بالكاميرا"
-          >
-            <Camera className="size-4" />
-            <span>مسح</span>
-          </button>
+              <button
+                type="button"
+                onClick={() => setScannerOpen(true)}
+                className="inline-flex items-center gap-1.5 h-9 px-3 rounded-full bg-[#0A6B53] text-white text-xs font-bold hover:bg-[#085743] transition-all shadow-xs active:scale-95"
+                aria-label="مسح بالكاميرا"
+              >
+                <Camera className="size-4" />
+                <span>مسح</span>
+              </button>
+            </>
+          )}
         </div>
       </header>
 
@@ -330,10 +381,10 @@ export default function ShelfPriceLookup() {
         {/* في حال جاري التحميل */}
         {isLoading && (
           <div className="flex-1 flex flex-col items-center justify-center p-8 text-center animate-pulse">
-            <div className="size-16 rounded-2xl bg-primary/10 flex items-center justify-center text-primary mb-4">
+            <div className="size-16 rounded-2xl bg-[#0A6B53]/10 flex items-center justify-center text-[#0A6B53] mb-4">
               <RefreshCw className="size-8 animate-spin" />
             </div>
-            <p className="font-bold text-base text-slate-800 dark:text-slate-200">
+            <p className="font-bold text-base text-slate-800">
               {ACTION_LABELS.loading}
             </p>
             <p className="text-xs text-slate-500 mt-1">
@@ -384,7 +435,7 @@ export default function ShelfPriceLookup() {
               <button
                 type="button"
                 onClick={() => setScannerOpen(true)}
-                className="w-full h-12 rounded-xl bg-primary hover:bg-primary/95 text-white text-sm font-bold flex items-center justify-center gap-2 shadow-xs transition-transform active:scale-[0.98]"
+                className="w-full h-12 rounded-xl bg-[#0A6B53] hover:bg-[#085743] text-white text-sm font-bold flex items-center justify-center gap-2 shadow-xs transition-transform active:scale-[0.98]"
               >
                 <Camera className="size-4" />
                 <span>مسح باركود آخر</span>
@@ -407,36 +458,44 @@ export default function ShelfPriceLookup() {
             <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4">
               {/* قسم صورة المنتج والوسوم */}
               <div className="flex items-start gap-4">
-                <div className="relative size-24 shrink-0 rounded-2xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 overflow-hidden flex items-center justify-center">
+                <div className="relative size-24 shrink-0 rounded-2xl bg-[#f6f4ee] border border-slate-200 overflow-hidden flex items-center justify-center">
                   {product.imageUrl ? (
                     <img
                       src={product.imageUrl}
                       alt={product.productName}
-                      className="size-full object-contain p-1.5"
+                      className="size-full object-contain p-1.5 bg-white"
+                      loading="lazy"
+                    />
+                  ) : !placeholderFailed ? (
+                    <img
+                      src={STOREFRONT_PRODUCT_PLACEHOLDER_SRC}
+                      alt=""
+                      aria-hidden="true"
+                      onError={() => setPlaceholderFailed(true)}
+                      className="size-full object-cover"
                       loading="lazy"
                     />
                   ) : (
-                    <Package className="size-8 text-slate-400" />
+                    <Package className="size-8 text-[#0A6B53]/40" />
                   )}
                   {hasDiscount && (
-                    <div className="absolute top-1 right-1 rounded-md bg-destructive text-destructive-foreground text-[9px] font-black px-1.5 py-0.5 shadow-xs">
+                    <div className="absolute top-1 right-1 rounded-md bg-[#C8940A] text-[#1d1d1f] text-[9px] font-black px-1.5 py-0.5 shadow-xs">
                       عرض
                     </div>
                   )}
                 </div>
 
                 <div className="flex-1 min-w-0">
-                  {/* الفئة والماركة */}
+                  {/* الفئة والماركة — إخفاء أي كود مخزني خام */}
                   <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
-                    {product.category && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                    {product.category && !isRawWarehouseCode(product.category) && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600">
                         <Tag className="size-2.5" />
                         {product.category}
                       </span>
                     )}
-                    {product.brand && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-primary/10 text-primary">
-                        <Sparkles className="size-2.5" />
+                    {product.brand && !isRawWarehouseCode(product.brand) && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#0A6B53]/10 text-[#0A6B53]">
                         {product.brand}
                       </span>
                     )}
@@ -465,9 +524,9 @@ export default function ShelfPriceLookup() {
               </div>
 
               {/* قسم السعر الرئيسي بالدينار العراقي */}
-              <div className="bg-gradient-to-r from-primary/5 via-primary/10 to-transparent p-4 rounded-2xl border border-primary/20 flex flex-col gap-1">
+              <div className="bg-[#0A6B53]/[0.06] p-4 rounded-2xl border border-[#0A6B53]/20 flex flex-col gap-1">
                 <div className="flex items-baseline justify-between">
-                  <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  <span className="text-xs font-semibold text-slate-600">
                     السعر المعتمد:
                   </span>
                   {hasDiscount && originalPrice && (
@@ -478,10 +537,10 @@ export default function ShelfPriceLookup() {
                 </div>
 
                 <div className="flex items-baseline gap-2">
-                  <span className="text-3xl font-black text-primary tracking-tight font-mono">
+                  <span className="text-3xl font-black text-[#0A6B53] tracking-tight font-mono">
                     {fmtAr(displayedPrice)}
                   </span>
-                  <span className="text-sm font-bold text-slate-600 dark:text-slate-300">
+                  <span className="text-sm font-bold text-slate-700">
                     د.ع
                   </span>
                   <span className="text-xs text-slate-500 mr-auto font-medium">
@@ -506,8 +565,8 @@ export default function ShelfPriceLookup() {
               {/* مبدل العبوات والوحدات البديلة (إن وجدت) */}
               {availableUnits.length > 1 && (
                 <div className="space-y-2 pt-1 border-t border-slate-100 dark:border-slate-800">
-                  <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-300">
-                    <Layers className="size-3.5 text-primary" />
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
+                    <Layers className="size-3.5 text-[#0A6B53]" />
                     <span>العبوات والوحدات المتوفرة:</span>
                   </div>
                   <div className="grid grid-cols-2 gap-2">
@@ -520,8 +579,8 @@ export default function ShelfPriceLookup() {
                           onClick={() => setSelectedUnitIndex(idx)}
                           className={`p-2.5 rounded-xl text-right transition-all border ${
                             isSelected
-                              ? "bg-primary/10 border-primary text-primary font-bold shadow-xs"
-                              : "bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-slate-300"
+                              ? "bg-[#0A6B53]/10 border-[#0A6B53] text-[#0A6B53] font-bold shadow-xs"
+                              : "bg-slate-50 border-slate-200 text-slate-700 hover:border-slate-300"
                           }`}
                         >
                           <div className="text-xs font-extrabold">{unit.unitName}</div>
@@ -535,10 +594,9 @@ export default function ShelfPriceLookup() {
                 </div>
               )}
 
-              {/* الباركود ورقم الصنف */}
+              {/* الباركود */}
               <div className="flex items-center justify-between text-[11px] text-slate-400 pt-1 font-mono border-t border-slate-100 dark:border-slate-800">
                 <span>باركود: {activeUnit?.barcode || product.barcode}</span>
-                <span>رقم الصنف: #{product.productId}</span>
               </div>
             </div>
 
@@ -546,8 +604,8 @@ export default function ShelfPriceLookup() {
             {product.relatedProducts && product.relatedProducts.length > 0 && (
               <div className="mt-5 space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1.5 text-xs font-extrabold text-slate-800 dark:text-slate-200">
-                    <Sparkles className="size-3.5 text-primary" />
+                  <div className="flex items-center gap-1.5 text-xs font-extrabold text-slate-800">
+                    <ShoppingBag className="size-3.5 text-[#0A6B53]" />
                     <span>يُشترى معه غالباً</span>
                   </div>
                   <span className="text-[10px] text-slate-400">خيارات مكملة</span>
@@ -558,7 +616,7 @@ export default function ShelfPriceLookup() {
                     <button
                       key={rel.productId}
                       type="button"
-                      className="w-36 shrink-0 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-2.5 flex flex-col justify-between text-right shadow-2xs hover:border-primary/50 transition-colors cursor-pointer"
+                      className="w-36 shrink-0 bg-white border border-slate-200 rounded-2xl p-2.5 flex flex-col justify-between text-right shadow-2xs hover:border-[#0A6B53]/50 transition-colors cursor-pointer"
                       onClick={() => setLocation(`/store/product/${rel.productId}`)}
                     >
                       <div className="aspect-square w-full rounded-xl bg-slate-50 dark:bg-slate-800 overflow-hidden mb-2 flex items-center justify-center">
@@ -576,7 +634,7 @@ export default function ShelfPriceLookup() {
                       <h4 className="text-[11px] font-bold text-slate-800 dark:text-slate-200 line-clamp-2 leading-tight">
                         {rel.productName}
                       </h4>
-                      <div className="mt-1.5 text-xs font-black text-primary font-mono" dir="ltr">
+                      <div className="mt-1.5 text-xs font-black text-[#0A6B53] font-mono" dir="ltr">
                         {formatIqd(rel.salePrice ?? rel.price)}
                       </div>
                     </button>
@@ -590,56 +648,99 @@ export default function ShelfPriceLookup() {
               <button
                 type="button"
                 onClick={() => setScannerOpen(true)}
-                className="w-full h-12 rounded-2xl bg-primary hover:bg-primary/95 text-white text-sm font-extrabold flex items-center justify-center gap-2 shadow-xs transition-transform active:scale-[0.98]"
+                className="w-full h-12 rounded-2xl bg-[#0A6B53] hover:bg-[#085743] text-white text-sm font-extrabold flex items-center justify-center gap-2 shadow-xs transition-transform active:scale-[0.98]"
               >
                 <RefreshCw className="size-4" />
                 <span>مسح منتج آخر</span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => setLocation(`/store/product/${product.productId}`)}
-                className="w-full h-11 rounded-2xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center justify-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
-              >
-                <ShoppingBag className="size-4 text-primary" />
-                <span>عرض في المتجر الإلكتروني</span>
-                <ChevronLeft className="size-4 mr-auto" />
-              </button>
+              {product.showInStore !== false && (
+                <button
+                  type="button"
+                  onClick={() => setLocation(`/store/product/${product.productId}`)}
+                  className="w-full h-11 rounded-2xl border border-slate-300 bg-white text-slate-800 text-xs font-bold flex items-center justify-center gap-2 hover:bg-slate-50 transition-colors"
+                >
+                  <ShoppingBag className="size-4 text-[#0A6B53]" />
+                  <span>عرض في المتجر الإلكتروني</span>
+                  <ChevronLeft className="size-4 mr-auto" />
+                </button>
+              )}
             </div>
           </div>
         )}
 
-        {/* في حال عدم وجود أي باركود ممسوح والماسح مغلق (شاشة الترحيب) */}
-        {!isLoading && !lookupData && !barcode && (
-          <div className="flex-1 flex flex-col items-center justify-center text-center p-4 my-auto">
-            <div className="size-20 rounded-3xl bg-primary/10 text-primary flex items-center justify-center mb-5 shadow-xs">
-              <ScanLine className="size-10" />
-            </div>
-
-            <h2 className="text-xl font-black text-slate-900 dark:text-white">
-              قارئ أسعار الرفوف
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-2 max-w-xs leading-relaxed">
-              وجّه كاميرا هاتفك إلى باركود أي سلعة أو كتاب أو دفتر في المعرض لعرض السعر الدقيق والعروض الفعّالة فوراً.
-            </p>
-
-            <button
-              type="button"
-              onClick={() => setScannerOpen(true)}
-              className="mt-8 w-full max-w-xs h-13 rounded-2xl bg-primary hover:bg-primary/95 text-white text-base font-extrabold flex items-center justify-center gap-2.5 shadow-md shadow-primary/20 transition-transform active:scale-95"
+        {/* واجهة الترحيب المشرقة عند الفتح بدون باركود — الكاميرا تفتح بطلب الزبون فقط */}
+        {!isLoading && !isError && !lookupData && !barcode && (
+          <div className="flex-1 flex flex-col justify-center my-auto py-2">
+            <section
+              aria-label="ترحيب فاحص أسعار الرفوف"
+              className="rounded-3xl border border-[#0A6B53]/15 bg-white p-6 text-center shadow-sm"
             >
-              <Camera className="size-5" />
-              <span>تشغيل الكاميرا والمسح</span>
-            </button>
+              <div className="mx-auto mb-4 flex size-24 items-center justify-center rounded-3xl border border-[#C8940A]/30 bg-[#FDF8EC] p-3.5 shadow-2xs">
+                <img
+                  src="/icons/home/priceChecker.webp"
+                  alt="فاحص أسعار الرفوف"
+                  className="size-full object-contain"
+                  draggable={false}
+                />
+              </div>
 
-            <button
-              type="button"
-              onClick={() => setManualInputOpen(true)}
-              className="mt-3 text-xs font-bold text-slate-500 hover:text-primary transition-colors flex items-center gap-1.5 py-2 px-3"
-            >
-              <Search className="size-3.5" />
-              <span>أو اكتب رقم الباركود يدوياً</span>
-            </button>
+              <span className="inline-flex items-center rounded-full bg-[#C8940A]/15 px-3 py-1 text-[11px] font-extrabold text-[#8A6504]">
+                خدمة الاستعلام الذاتي داخل المعرض
+              </span>
+
+              <h2 className="mt-2.5 text-xl font-black text-slate-900">
+                اعرف سعر أي منتج فوراً
+              </h2>
+              <p className="mx-auto mt-1.5 max-w-xs text-xs font-medium leading-relaxed text-slate-600">
+                امسح الباركود بكاميرا هاتفك أو اكتبه في الحقل أدناه لعرض السعر المعتمد بالدينار العراقي والعروض الفعّالة.
+              </p>
+
+              <button
+                type="button"
+                onClick={() => setScannerOpen(true)}
+                className="mt-5 flex h-13 w-full items-center justify-center gap-2.5 rounded-2xl bg-[#0A6B53] px-5 text-base font-extrabold text-white shadow-md shadow-[#0A6B53]/20 transition hover:bg-[#085743] active:scale-[0.98]"
+              >
+                <Camera className="size-5 shrink-0" />
+                <span>مسح الباركود بالكاميرا</span>
+              </button>
+
+              <div className="my-4 flex items-center gap-3 text-[11px] font-bold text-slate-400">
+                <span className="h-px flex-1 bg-slate-200" />
+                <span>أو أدخل رقم الباركود مباشرة</span>
+                <span className="h-px flex-1 bg-slate-200" />
+              </div>
+
+              <form onSubmit={handleWelcomeSubmit} className="space-y-2.5 text-right">
+                <label
+                  htmlFor="shelf-welcome-barcode-input"
+                  className="sr-only"
+                >
+                  رقم الباركود
+                </label>
+                <UnifiedSearchInput
+                  id="shelf-welcome-barcode-input"
+                  dir="ltr"
+                  barcode={true}
+                  debounceMs={0}
+                  value={welcomeBarcodeValue}
+                  onChange={setWelcomeBarcodeValue}
+                  onScan={(code) => {
+                    setWelcomeBarcodeValue("");
+                    handleDetectBarcode(code);
+                  }}
+                  placeholder="مثال: 6291041500213"
+                />
+                <button
+                  type="submit"
+                  disabled={!welcomeBarcodeValue.trim()}
+                  className="flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-[#0A6B53]/25 bg-[#0A6B53]/[0.07] text-xs font-extrabold text-[#0A6B53] transition hover:bg-[#0A6B53]/12 disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  <Search className="size-4" />
+                  <span>عرض السعر</span>
+                </button>
+              </form>
+            </section>
           </div>
         )}
       </main>
@@ -658,7 +759,7 @@ export default function ShelfPriceLookup() {
           <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-5 w-full max-w-sm shadow-xl">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
               <div className="flex items-center gap-2">
-                <Barcode className="size-5 text-primary" />
+                <Barcode className="size-5 text-[#0A6B53]" />
                 <h3 id="manual-barcode-dialog-title" className="text-sm font-extrabold text-slate-900 dark:text-white">
                   إدخال الباركود يدوياً
                 </h3>
@@ -702,7 +803,7 @@ export default function ShelfPriceLookup() {
                 <button
                   type="submit"
                   disabled={!manualInputValue.trim()}
-                  className="flex-1 h-11 rounded-xl bg-primary hover:bg-primary/95 disabled:opacity-50 text-white text-xs font-bold flex items-center justify-center gap-2 transition-all shadow-xs"
+                  className="flex-1 h-11 rounded-xl bg-[#0A6B53] hover:bg-[#085743] disabled:opacity-50 text-white text-xs font-bold flex items-center justify-center gap-2 transition-all shadow-xs"
                 >
                   <Search className="size-3.5" />
                   <span>استعلام السعر</span>
@@ -720,13 +821,15 @@ export default function ShelfPriceLookup() {
         </div>
       )}
 
-      {/* ── ماسح الكاميرا فائق السرعة عبر CameraScanner ── */}
-      <CameraScanner
-        open={scannerOpen}
-        onClose={() => setScannerOpen(false)}
-        onDetect={handleDetectBarcode}
-        onManualDetect={handleDetectBarcode}
-      />
+      {/* ── ماسح الكاميرا فائق السرعة بهوية الزمردي والذهبي عبر CameraScanner ── */}
+      <div className="shelf-lookup-camera" data-shelf-camera-theme="emerald-gold">
+        <CameraScanner
+          open={scannerOpen}
+          onClose={() => setScannerOpen(false)}
+          onDetect={handleDetectBarcode}
+          onManualDetect={handleDetectBarcode}
+        />
+      </div>
     </div>
   );
 }

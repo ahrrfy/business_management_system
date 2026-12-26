@@ -327,7 +327,7 @@ export default function DigitalProviders() {
     <div className="space-y-4">
       <PageHeader
         title="شركات ومزوّدو البطاقات"
-        description="حدد الشركة التي تصدر الكروت، وكيف ندفع لها: من رصيد مشحون مسبقاً أو كدين مستحق بعد البيع. النظام ينشئ الأثر المالي الصحيح تلقائياً."
+        description="تعريف شركات إصدار البطاقات وطريقة التسوية معها (مسبقة الدفع أو آجلة)."
         actions={<Button size="sm" onClick={openAdd} disabled={!digitalAccess.can("digitalCards.providers.create")}><Plus className="size-4" /> مزوّد جديد</Button>}
       />
 

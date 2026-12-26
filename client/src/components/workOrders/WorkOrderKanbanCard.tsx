@@ -200,7 +200,9 @@ export function WorkOrderKanbanCard({
           {o.customerPhone && <div className="wob-cust-phone" dir="ltr">{o.customerPhone}</div>}
         </div>
       </div>
-      {o.customizationText && <div className="wob-card-specs">{o.customizationText}</div>}
+      {o.customizationText && /[0-9a-zA-Z\u0621-\u064A\u0660-\u0669\u0671-\u06D3\u06F0-\u06F9]/.test(o.customizationText) && (
+        <div className="wob-card-specs">{o.customizationText}</div>
+      )}
       {o.hasDelivery && (
         <div className="wob-card-delivery">
           <Package aria-hidden className="size-3.5 shrink-0" />

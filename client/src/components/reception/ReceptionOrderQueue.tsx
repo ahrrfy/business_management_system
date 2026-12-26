@@ -299,7 +299,7 @@ export default function ReceptionOrderQueue({
 
   const dispatch = trpc.delivery.dispatch.useMutation({
     onSuccess: (r) => {
-      notify.ok("أُرسل عبر المندوب", `إرسالية ${r.consignmentNumber} — COD ${fmt(r.codAmount)} د.ع`);
+      notify.ok("أُرسل عبر المندوب", `إرسالية ${r.consignmentNumber} — الدفع عند الاستلام ${fmt(r.codAmount)} د.ع`);
       setDispatchTarget(null);
       invalidateAll();
     },

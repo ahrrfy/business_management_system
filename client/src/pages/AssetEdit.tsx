@@ -132,6 +132,7 @@ export default function AssetEdit() {
       />
 
       <div className="grid gap-4 lg:grid-cols-2 items-start">
+      <div className="space-y-4 min-w-0">
       <Card>
         <CardHeader><CardTitle className="text-base">البيانات الأساسية</CardTitle></CardHeader>
         <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -148,6 +149,28 @@ export default function AssetEdit() {
       </Card>
 
       <Card>
+        <CardHeader><CardTitle className="text-base">حقائق الاقتناء والكفالة</CardTitle></CardHeader>
+        <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div id="asset-financial-lock" className="md:col-span-2 rounded-md border bg-muted/30 p-3 text-xs text-muted-foreground">
+            الفرع والمورّد وتاريخ الاقتناء وقيمته حقائق مالية مُرحّلة لا تُعدَّل من هذه الشاشة؛ تصحيحها يتطلب مستنداً مالياً مستقلاً معتمداً.
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="sup">المورّد</Label>
+            <AppSelect id="sup" className="h-9" value={String(form.supplierId)} onValueChange={() => undefined} disabled aria-describedby="asset-financial-lock">
+              <option value="">— بلا مورّد —</option>
+              {(opts.data?.suppliers ?? []).map((s) => <option key={s.id} value={String(s.id)}>{s.name}</option>)}
+            </AppSelect>
+          </div>
+          <div className="space-y-1"><Label htmlFor="pdate">تاريخ الشراء *</Label><Input id="pdate" type="date" dir="ltr" value={form.purchaseDate} readOnly aria-describedby="asset-financial-lock" /></div>
+          <div className="space-y-1"><Label htmlFor="pval">قيمة الشراء (د.ع) *</Label><MoneyInput id="pval" value={form.purchaseValue} onChange={() => undefined} decimals={0} disabled aria-describedby="asset-financial-lock" /></div>
+          <div className="space-y-1"><Label htmlFor="accDep">مجمع الإهلاك (د.ع)</Label><MoneyInput id="accDep" value={form.accumulatedDepreciation} onChange={() => undefined} decimals={0} disabled aria-describedby="asset-financial-lock" /></div>
+          <div className="space-y-1"><Label htmlFor="war">نهاية الكفالة</Label><Input id="war" type="date" dir="ltr" value={form.warrantyEnd} onChange={(e) => set({ warrantyEnd: e.target.value })} /></div>
+        </CardContent>
+      </Card>
+      </div>
+
+      <div className="space-y-4 min-w-0">
+      <Card>
         <CardHeader><CardTitle className="text-base">التصنيف والموقع والعهدة</CardTitle></CardHeader>
         <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="space-y-1">
@@ -163,29 +186,9 @@ export default function AssetEdit() {
             <Label htmlFor="cust">العهدة (الموظف المسؤول)</Label>
             <Input id="cust" value={q.data.custodianName ?? "بلا عهدة"} readOnly aria-describedby="asset-custody-lock" />
             <p id="asset-custody-lock" className="text-xs text-muted-foreground">
-              تُنقل من صفحة الأصل («تسليم عهدة») لا من هنا، لأنّ نقلها يفتح قيداً في سجلّ العهدة باسم المُستلم وتاريخه — ولا يُنشئه حفظُ نموذجٍ عام.
+              تُنقل من صفحة الأصل («تسليم عهدة») لتوثيق المستلم والتاريخ في سجلّ العهد.
             </p>
           </div>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader><CardTitle className="text-base">حقائق الاقتناء والكفالة</CardTitle></CardHeader>
-        <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div id="asset-financial-lock" className="md:col-span-2 rounded-md border bg-muted/30 p-3 text-sm text-muted-foreground">
-            الفرع والمورّد وتاريخ الاقتناء وقيمته حقائق مالية مُرحّلة لا تُعدَّل من هذه الشاشة. تصحيحها يتطلب مستنداً مالياً مستقلاً مع إثبات واعتماد وعكسٍ قابل للتدقيق.
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="sup">المورّد</Label>
-            <AppSelect id="sup" className="h-9" value={String(form.supplierId)} onValueChange={() => undefined} disabled aria-describedby="asset-financial-lock">
-              <option value="">— بلا مورّد —</option>
-              {(opts.data?.suppliers ?? []).map((s) => <option key={s.id} value={String(s.id)}>{s.name}</option>)}
-            </AppSelect>
-          </div>
-          <div className="space-y-1"><Label htmlFor="pdate">تاريخ الشراء *</Label><Input id="pdate" type="date" dir="ltr" value={form.purchaseDate} readOnly aria-describedby="asset-financial-lock" /></div>
-          <div className="space-y-1"><Label htmlFor="pval">قيمة الشراء (د.ع) *</Label><MoneyInput id="pval" value={form.purchaseValue} onChange={() => undefined} decimals={0} disabled aria-describedby="asset-financial-lock" /></div>
-          <div className="space-y-1"><Label htmlFor="accDep">مجمع الإهلاك (د.ع)</Label><MoneyInput id="accDep" value={form.accumulatedDepreciation} onChange={() => undefined} decimals={0} disabled aria-describedby="asset-financial-lock" /></div>
-          <div className="space-y-1"><Label htmlFor="war">نهاية الكفالة</Label><Input id="war" type="date" dir="ltr" value={form.warrantyEnd} onChange={(e) => set({ warrantyEnd: e.target.value })} /></div>
         </CardContent>
       </Card>
 
@@ -193,10 +196,10 @@ export default function AssetEdit() {
         <CardHeader><CardTitle className="text-base">الإهلاك</CardTitle></CardHeader>
         <CardContent className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {form.category === "land" ? (
-            <div className="md:col-span-3 rounded-md border border-sky-500/20 bg-sky-50/50 dark:bg-sky-950/20 p-4 text-sm text-sky-800 dark:text-sky-300">
-              <p className="font-semibold mb-1">أصل غير خاضع للاستهلاك (الأراضي)</p>
-              <p className="text-xs text-muted-foreground">
-                وفقاً للمعيار المحاسبي الدولي IAS 16 والنظام المحاسبي الموحد، تتميز الأراضي بعمر إنتاجي غير محدد ولا تخضع لأقساط إهلاك سنوية، وتظل قيمتها الدفترية مساوية لتكلفة الاقتناء.
+            <div className="md:col-span-3 rounded-md border border-sky-500/25 dark:border-sky-400/30 bg-sky-500/10 dark:bg-sky-400/10 p-3.5 text-sm text-sky-900 dark:text-sky-200">
+              <p className="font-semibold mb-0.5">أصل غير خاضع للاستهلاك (الأراضي)</p>
+              <p className="text-xs text-sky-800/85 dark:text-sky-200/80">
+                الأراضي غير قابلة للإهلاك؛ تبقى قيمتها الدفترية مساوية لتكلفة الاقتناء.
               </p>
             </div>
           ) : (
@@ -217,6 +220,7 @@ export default function AssetEdit() {
           )}
         </CardContent>
       </Card>
+      </div>
       </div>
 
       {error && (

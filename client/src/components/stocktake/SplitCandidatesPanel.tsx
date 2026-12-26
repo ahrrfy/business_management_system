@@ -65,7 +65,7 @@ export function SplitCandidatesPanel({ canManage }: { canManage: boolean }) {
       setLastSplit({ source: res.sourceVariantId, created: res.newVariantId });
       notify.ok(
         "أُنشئ البديل المستقلّ",
-        `SKU ${res.sku} — افصل الرصيد المدمج بجردٍ يدويّ على الصنفين (زرّ أدناه).`,
+        `رمز الصنف ${res.sku} — افصل الرصيد المدمج بجردٍ يدويّ على الصنفين (زرّ أدناه).`,
       );
       await Promise.all([
         utils.stocktakes.splitCandidates.invalidate(),

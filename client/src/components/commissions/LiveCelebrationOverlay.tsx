@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
-import { Trophy, Award, Sparkles, X, TrendingUp } from "lucide-react";
+import { Trophy, Award, X } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { fmtInt } from "@/lib/money";
 import { hasModuleAccess, type PermissionMap } from "@shared/permissions";
@@ -97,7 +97,7 @@ export function LiveCelebrationOverlay({
                 <Trophy className="size-6 text-slate-950" />
               )}
               <span className="absolute -bottom-1 -right-1 flex size-5 items-center justify-center rounded-full bg-slate-900 border border-amber-400 text-amber-400">
-                <Sparkles className="size-3" />
+                <Award className="size-3" />
               </span>
             </div>
 

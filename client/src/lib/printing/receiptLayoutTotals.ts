@@ -8,13 +8,14 @@ import type { ReceiptBrowserData } from "./printTemplates";
 import type { ReceiptAssets } from "./receiptLayoutAssets";
 import {
   RECEIPT_PAD as PAD,
-  RECEIPT_WIDTH as W,
+  activeReceiptWidth,
   receiptPair,
   receiptRule,
   receiptTextLines,
 } from "./receiptLayout";
 import { formatArabicMoneyWords } from "./tafqit";
 import { hasActivePromoSummary } from "./promoPrintSummary";
+import { getActivePrintDesign } from "./printDesignStore";
 
 function cleanCodArabic(raw: string): string {
   return raw
@@ -31,6 +32,8 @@ export function drawReceiptTotals(
   assets: ReceiptAssets,
   top: number,
 ): number {
+  const design = getActivePrintDesign().thermal80;
+  const W = activeReceiptWidth();
   const facts = invoicePrintAmounts({
     total: d.total,
     paidAmount: d.paid,
@@ -125,10 +128,11 @@ export function drawReceiptTotals(
     Boolean(d.delivery) ||
     revised ||
     !moneyInput(d.subtotal).eq(moneyInput(extra.combinedTotal));
-  if (hasSubtotalModifiers) {
+  if (design.showSubtotalRow !== false && hasSubtotalModifiers) {
     totRow(extra.hasExtraCharges ? "مجموع الأصناف:" : "المجموع:", fmt(d.subtotal));
   }
-  if (moneyInput(d.discount).gt(0)) totRow("الخصم:", `\u2066-${fmt(d.discount)}\u2069`);
+  if (design.showDiscountRow !== false && moneyInput(d.discount).gt(0))
+    totRow("الخصم:", `\u2066-${fmt(d.discount)}\u2069`);
   if (moneyInput(d.tax).gt(0)) totRow("الضريبة:", fmt(d.tax));
   // تقريب نقديّ IQD (٢٢/٨) — إفصاحٌ عن تعديل التقريب كي يطابق حساب الإيصال إجماليه المطبوع:
   // (المجموع − الخصم + الضريبة ± التقريب = الإجمالي). قبل هذا كان المطبوع 2,800 − 280 = 2,500
@@ -205,7 +209,7 @@ export function drawReceiptTotals(
     ctx.fillText(grandValue, PAD, y);
   }
   const tafqitTarget = revised ? extra.combinedCurrentTotal : extra.combinedTotal;
-  if (!facts.dead && D(tafqitTarget).gt(0)) {
+  if (design.showTafqeet !== false && !facts.dead && D(tafqitTarget).gt(0)) {
     ctx.font = "700 17px Cairo, sans-serif";
     ctx.textAlign = "center";
     const tafqitLines = receiptTextLines(
@@ -255,7 +259,7 @@ export function drawReceiptTotals(
     ? "الدفع عند الاستلام"
     : extra.combinedPaymentMethod;
   const cardImg = assets.card;
-  if (effectiveCombinedMethod) {
+  if (design.showPaymentMethodRow !== false && effectiveCombinedMethod) {
     const normalizedMethod = cleanCodArabic(effectiveCombinedMethod);
     const displayMethod =
       normalizedMethod.trim().toUpperCase() === "CARD"
@@ -297,7 +301,11 @@ export function drawReceiptTotals(
       totRow("طريقة الدفع:", displayMethod, true);
     }
   }
-  if (extra.combinedPaymentLegs && extra.combinedPaymentLegs.length > 1) {
+  if (
+    design.showPaymentMethodRow !== false &&
+    extra.combinedPaymentLegs &&
+    extra.combinedPaymentLegs.length > 1
+  ) {
     for (const leg of extra.combinedPaymentLegs) {
       const legMethodAr = cleanCodArabic(leg.method);
       const legLabel = `  • ${legMethodAr}${leg.reference ? ` (${leg.reference})` : ""}:`;
@@ -324,7 +332,11 @@ export function drawReceiptTotals(
       }
     }
   }
-  if (extra.combinedPaid != null && (d.paid != null || extra.hasExtraCharges))
+  if (
+    design.showPaidRow !== false &&
+    extra.combinedPaid != null &&
+    (d.paid != null || extra.hasExtraCharges)
+  )
     totRow("المدفوع:", fmt(extra.combinedPaid), true);
   const heldOrCounterFeeD = !facts.dead
     ? d.heldDeliveryFee != null
@@ -349,9 +361,16 @@ export function drawReceiptTotals(
     ctx.font = "600 17px Cairo, sans-serif";
     ctx.textAlign = "right";
     ctx.fillStyle = "#333";
-    ctx.fillText("ملاحظة: أجرة التوصيل تمرير للمندوب وليست ضمن مبيعات المكتبة", W - PAD, y);
+    for (const noteLine of receiptTextLines(
+      ctx,
+      "ملاحظة: أجرة التوصيل تمرير للمندوب وليست ضمن مبيعات المكتبة",
+      W - PAD * 2,
+    )) {
+      ctx.fillText(noteLine, W - PAD, y);
+      y += 22;
+    }
     ctx.fillStyle = "#000";
-    y += 24;
+    y += 2;
   }
   if (d.change != null) totRow("الباقي:", fmt(d.change), true);
   if (moneyInput(d.heldDeposits).gt(0))
@@ -421,7 +440,9 @@ export function drawReceiptTotals(
     ctx.fillText("التوصيل", W / 2, y);
     y += 26;
     totRow("جهة التوصيل:", dl.partyName, true);
-    const deliveryAddr = dl.address?.trim() || d.customerAddress?.trim();
+    const deliveryAddr =
+      dl.address?.trim() ||
+      (design.showCustomerAddress !== false ? d.customerAddress?.trim() : "");
     if (deliveryAddr) totRow("العنوان:", deliveryAddr);
     const who =
       dl.feeCollection === "COUNTER"

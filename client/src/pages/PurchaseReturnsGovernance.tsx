@@ -150,7 +150,7 @@ export default function PurchaseReturnsGovernance() {
         reference:
           row.sourceKind === "OWNER_EXCEPTION"
             ? row.evidenceReference
-            : `INV-${row.supplierInvoiceId}`,
+            : `فاتورة #${row.supplierInvoiceId}`,
         reason: row.reason,
         amount: `${fmt(row.requestedTotalAmount)} د.ع`,
         evidence: row.evidenceReference,
@@ -170,7 +170,7 @@ export default function PurchaseReturnsGovernance() {
         requestedBy: Number(row.requestedBy),
         requestedAt: row.requestedAt,
         title: "عكس مرتجع شراء",
-        reference: `RETURN-${row.purchaseReturnId}`,
+        reference: `مرتجع #${row.purchaseReturnId}`,
         reason: row.reason,
         evidence: row.evidenceReference,
       })),

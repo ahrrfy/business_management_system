@@ -429,7 +429,7 @@ export default function SupplierEdit() {
         </Card>
 
         {isElevated && (
-          <Card className="lg:col-span-2 border-sky-200">
+          <Card className="lg:col-span-2 border-[var(--sem-info)]/30">
             <CardHeader>
               <CardTitle className="text-base">تصحيح الرصيد الافتتاحي</CardTitle>
             </CardHeader>
@@ -451,9 +451,8 @@ export default function SupplierEdit() {
                 <MoneyInput id="openAmt" value={openingAmount} onChange={setOpeningAmount} placeholder="0" ariaLabel="مبلغ الرصيد الافتتاحي" />
               </div>
               <div className="md:col-span-2">
-                <p className="text-[11px] text-sky-800">
-                  يُصحّح قيد الرصيد الافتتاحي (لأخطاء الإدخال الأوّليّ) ويُطبّق الفارق على الرصيد الحالي
-                  دون المساس بأي حركةٍ لاحقة. اتركه فارغاً لإزالة الرصيد الافتتاحي. لا يتغيّر شيء إن لم تُعدّله.
+                <p className="text-[11px] text-[var(--sem-info)]">
+                  يُصحّح قيد الرصيد الافتتاحي ويُطبّق الفارق على الرصيد الحالي دون المساس بالحركات اللاحقة؛ اتركه فارغاً لإزالته.
                 </p>
               </div>
             </CardContent>

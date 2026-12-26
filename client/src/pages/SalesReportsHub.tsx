@@ -3,42 +3,34 @@
 // بزوايا مختلفة) ⇒ صفحة موحّدة بتبويبات تستغني عن ٣ مداخل متفرّقة في الشريط.
 // التطبيق خفيف بالتعمّد: lazy + Suspense للصفحات الكاملة بدل تكرار/استخراج كودها.
 
-import { lazy, Suspense } from "react";
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
-import { ACTION_LABELS } from "@shared/actionLabels";
+import { lazyWithRetry as lazy } from "@/lib/lazyWithRetry";
+import { PageTabs, type HubTab } from "@/components/PageTabs";
 
 const SalesReport = lazy(() => import("./SalesReport"));
 const SalesRegister = lazy(() => import("./SalesRegister"));
 const SalesByDimension = lazy(() => import("./SalesByDimension"));
 const WorkOrderProfitability = lazy(() => import("./WorkOrderProfitability"));
 
-function TabFallback() {
-  return <div className="p-10 text-center text-muted-foreground">{ACTION_LABELS.loading}</div>;
-}
+const TABS: HubTab[] = [
+  { value: "summary", label: "ملخّص", Component: SalesReport },
+  { value: "detailed", label: "تفصيلي (بنداً-بنداً)", Component: SalesRegister },
+  { value: "dimension", label: "حسب البُعد", Component: SalesByDimension },
+  { value: "wo-profitability", label: "ربحية أوامر الشغل", Component: WorkOrderProfitability },
+];
 
 export default function SalesReportsHub() {
   return (
-    <div className="p-4 max-w-7xl space-y-2.5">
-      <Tabs defaultValue="summary" className="w-full">
-        <TabsList>
-          <TabsTrigger value="summary">ملخّص</TabsTrigger>
-          <TabsTrigger value="detailed">تفصيلي (بنداً-بنداً)</TabsTrigger>
-          <TabsTrigger value="dimension">حسب البُعد</TabsTrigger>
-          <TabsTrigger value="wo-profitability">ربحية أوامر الشغل</TabsTrigger>
-        </TabsList>
-        <TabsContent value="summary" className="mt-3">
-          <Suspense fallback={<TabFallback />}><SalesReport /></Suspense>
-        </TabsContent>
-        <TabsContent value="detailed" className="mt-3">
-          <Suspense fallback={<TabFallback />}><SalesRegister /></Suspense>
-        </TabsContent>
-        <TabsContent value="dimension" className="mt-3">
-          <Suspense fallback={<TabFallback />}><SalesByDimension /></Suspense>
-        </TabsContent>
-        <TabsContent value="wo-profitability" className="mt-3">
-          <Suspense fallback={<TabFallback />}><WorkOrderProfitability /></Suspense>
-        </TabsContent>
-      </Tabs>
+    <div className="mx-auto max-w-7xl space-y-2.5">
+      <PageTabs
+        tabs={TABS}
+        defaultTab="summary"
+        ariaLabel="تقارير المبيعات"
+        header={
+          <span className="ps-1 text-sm font-extrabold tracking-tight text-foreground">
+            تقارير المبيعات
+          </span>
+        }
+      />
     </div>
   );
 }

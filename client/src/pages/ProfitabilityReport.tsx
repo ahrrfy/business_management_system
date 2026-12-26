@@ -130,7 +130,7 @@ export default function ProfitabilityReport() {
     return byDim.refetch();
   }
   const deliveryRevenue = byDim.data?.totals.deliveryRevenue ?? "0.00";
-  const revenueBasis = "إيراد البضاعة قبل الضريبة وبعد خصم الفاتورة والمرتجعات. الربح المعروض مجمل ربح البضاعة قبل المصروفات التشغيلية؛ إيراد التوصيل إفصاح مستقل ولا يُنسب إلى منتج.";
+  const revenueBasis = "صافي إيراد البضاعة بعد الخصومات والمرتجعات؛ يعرض مجمل الربح قبل المصروفات التشغيلية مع فصل إيراد التوصيل.";
 
   const subLabel =
     dim === "product" ? "الكمية" : dim === "category" ? "المنتجات" : "الفواتير";

@@ -117,21 +117,21 @@ function PreferencePanel() {
           dir="rtl"
           aria-describedby="storefront-privacy-description"
           onOpenAutoFocus={(event) => { event.preventDefault(); closeButtonRef.current?.focus(); }}
-          className="storefront-consent fixed inset-x-3 bottom-[max(.75rem,env(safe-area-inset-bottom))] z-[81] mx-auto w-[calc(100%-1.5rem)] max-w-lg rounded-2xl bg-white p-5 text-right shadow-2xl outline-none sm:bottom-auto sm:top-1/2 sm:-translate-y-1/2"
+          className="storefront-consent fixed inset-x-3 bottom-[max(.75rem,env(safe-area-inset-bottom))] z-[81] mx-auto w-[calc(100%-1.5rem)] max-w-lg rounded-2xl border border-slate-200/80 bg-white p-5 text-right shadow-2xl outline-none sm:bottom-auto sm:top-1/2 sm:-translate-y-1/2 dark:border-slate-700/80 dark:bg-slate-900"
         >
           <div className="flex items-start justify-between gap-3">
             <DialogPrimitive.Close asChild>
-              <button ref={closeButtonRef} type="button" aria-label="إغلاق تفضيلات الخصوصية" className="flex size-11 items-center justify-center rounded-full text-slate-600 hover:bg-slate-100"><X aria-hidden className="size-5" /></button>
+              <button ref={closeButtonRef} type="button" aria-label="إغلاق تفضيلات الخصوصية" className="flex size-11 items-center justify-center rounded-full text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"><X aria-hidden className="size-5" /></button>
             </DialogPrimitive.Close>
             <div>
-              <DialogPrimitive.Title className="text-base font-black text-[#1d1d1f]">تفضيلات الخصوصية</DialogPrimitive.Title>
-              <p id="storefront-privacy-description" className="mt-1 text-xs font-semibold leading-6 text-slate-600">الشراء والتصفح الأساسيان لا يحتاجان إلى تحليلات أو تسويق.</p>
+              <DialogPrimitive.Title className="text-base font-black text-[#1d1d1f] dark:text-slate-100">تفضيلات الخصوصية</DialogPrimitive.Title>
+              <p id="storefront-privacy-description" className="mt-1 text-xs font-semibold leading-6 text-slate-600 dark:text-slate-300">الشراء والتصفح الأساسيان لا يحتاجان إلى تحليلات أو تسويق.</p>
             </div>
           </div>
           <div className="mt-5 space-y-3">
-            <label className="flex min-h-11 items-start gap-3 rounded-xl border border-slate-200 p-3"><input type="checkbox" checked disabled className="mt-1 size-5 accent-[var(--store-brand)]" /><span><strong className="block text-sm font-black text-slate-700">ضرورية</strong><span className="text-xs font-semibold leading-5 text-slate-600">السلة، المفضلة، وتفضيل الخصوصية فقط.</span></span></label>
-            <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-xl border border-slate-200 p-3"><input type="checkbox" checked={analytics} onChange={(event) => setAnalytics(event.target.checked)} className="mt-1 size-5 accent-[var(--store-brand)]" /><span><strong className="block text-sm font-black text-slate-700">تحليلات اختيارية</strong><span className="text-xs font-semibold leading-5 text-slate-600">عدادات مجمّعة ومجهّلة مثل نقرات التوصيات، بلا IP أو جلسة.</span></span></label>
-            <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-xl border border-slate-200 p-3"><input type="checkbox" checked={marketing} onChange={(event) => setMarketing(event.target.checked)} className="mt-1 size-5 accent-[var(--store-brand)]" /><span><strong className="block text-sm font-black text-slate-700">التسويق والعروض الترويجية</strong><span className="text-xs font-semibold leading-5 text-slate-600">يتحكم باظهار شرائط العروض والحملات الترويجية داخل المتجر اثناء التصفح.</span></span></label>
+            <label className="flex min-h-11 items-start gap-3 rounded-xl border border-slate-200 p-3 dark:border-slate-700"><input type="checkbox" checked disabled className="mt-1 size-5 accent-[var(--store-brand)]" /><span><strong className="block text-sm font-black text-slate-700 dark:text-slate-100">ضرورية</strong><span className="text-xs font-semibold leading-5 text-slate-600 dark:text-slate-300">السلة، المفضلة، وتفضيل الخصوصية فقط.</span></span></label>
+            <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-xl border border-slate-200 p-3 dark:border-slate-700"><input type="checkbox" checked={analytics} onChange={(event) => setAnalytics(event.target.checked)} className="mt-1 size-5 accent-[var(--store-brand)]" /><span><strong className="block text-sm font-black text-slate-700 dark:text-slate-100">تحليلات اختيارية</strong><span className="text-xs font-semibold leading-5 text-slate-600 dark:text-slate-300">عدادات مجمّعة ومجهّلة مثل نقرات التوصيات، بلا IP أو جلسة.</span></span></label>
+            <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-xl border border-slate-200 p-3 dark:border-slate-700"><input type="checkbox" checked={marketing} onChange={(event) => setMarketing(event.target.checked)} className="mt-1 size-5 accent-[var(--store-brand)]" /><span><strong className="block text-sm font-black text-slate-700 dark:text-slate-100">التسويق والعروض الترويجية</strong><span className="text-xs font-semibold leading-5 text-slate-600 dark:text-slate-300">يتحكم بإظهار شرائط العروض والحملات الترويجية داخل المتجر أثناء التصفح.</span></span></label>
           </div>
           <button type="button" onClick={() => saveConsent({ analytics, marketing })} className="mt-5 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[var(--store-brand)] py-3 text-sm font-black text-white hover:bg-[var(--store-brand-strong)]"><Check aria-hidden className="size-4" /> حفظ الاختيارات</button>
         </DialogPrimitive.Content>

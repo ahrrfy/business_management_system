@@ -548,7 +548,7 @@ export function ProductSearchBar({
             onFocus={() => {
               if (results.length > 0) setShowDrop(true);
             }}
-            placeholder={placeholder ?? "ابحث بالاسم أو SKU أو امسح الباركود..."}
+            placeholder={placeholder ?? "ابحث بالاسم أو رمز الصنف أو امسح الباركود..."}
             className={cn(
               compact ? "h-9 text-xs" : "h-11 text-sm",
               "pe-10 transition-all duration-200",

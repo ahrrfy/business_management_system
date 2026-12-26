@@ -308,8 +308,7 @@ export default function RoleEdit() {
                 ))}
               </AppSelect>
               <p className="text-xs text-muted-foreground">
-                تغيير الفئة لا يبدّل اختيارات التفويض. تبقى الضوابط المحجوزة
-                لإدارة النظام خاضعة لفئتها.
+                تغيير الفئة لا يبدّل التفويضات المختارة؛ تبقى ضوابط الإدارة خاضعة لفئتها.
               </p>
             </div>
             <div className="space-y-1">
@@ -346,8 +345,7 @@ export default function RoleEdit() {
                 )}
               </AppSelect>
               <p className="text-xs text-muted-foreground">
-                الدور الجديد يبدأ بلا تفويضات. النسخ يغيّر اختيارات هذا الدور
-                وحده.
+                يبدأ الدور الجديد بلا تفويضات؛ النسخ يعدّل هذا الدور وحده.
               </p>
             </div>
             {isEdit && (
@@ -375,9 +373,8 @@ export default function RoleEdit() {
           </CardHeader>
           <CardContent className="space-y-4">
             {isEdit && !detail.data?.operationPolicy && (
-              <p className="border p-3 text-xs text-muted-foreground">
-                عُرضت الصلاحيات الحالية للمراجعة. تعديل اختيارات المصفوفة يحوّل
-                الدور إلى تفويض العمليات المستقل عند الحفظ.
+              <p className="rounded-md border p-2.5 text-xs text-muted-foreground">
+                تعديل المصفوفة وحفظها يفعّل تفويض العمليات المستقل لهذا الدور.
               </p>
             )}
             {showDetailedTable ? (

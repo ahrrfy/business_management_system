@@ -6,6 +6,7 @@ import { PendingHandoversSection, CustodyQueryNotice } from "@/components/treasu
 import { CancelPendingCashDropButton } from "@/components/treasury/CancelPendingCashDropButton";
 import { PendingHandoverRow } from "@/components/treasury/PendingHandoverRow";
 import { FundTreasuryDialog } from "@/components/treasury/FundTreasuryDialog";
+import { TreasuryRecentMovementsCard } from "@/components/treasury/TreasuryRecentMovementsCard";
 import { CardTerminalReconciliationBanner } from "@/components/treasury/CardTerminalReconciliationBanner";
 import { FinancialCellProvenanceHover, FinancialSourceBadge } from "@/components/financial";
 import type { FinancialCellProvenancePayload } from "@shared/financialProvenance";
@@ -55,7 +56,6 @@ import {
   Loader2,
   Receipt as ReceiptIcon,
   RefreshCcw,
-  Send,
   Vault,
   Wallet,
   X,
@@ -144,6 +144,38 @@ interface MovementRow {
 }
 
 const MOVEMENT_WARNING_LABEL: Record<string, string> = TREASURY_MOVEMENT_WARNING_LABELS;
+
+const MOVEMENT_APPROVAL_LABEL: Record<string, string> = {
+  APPROVED: "معتمد",
+  PENDING: "بانتظار الاعتماد",
+  PENDING_APPROVAL: "بانتظار الاعتماد",
+  REJECTED: "مرفوض",
+  WITHDRAWN: "مسحوب",
+  CANCELLED: "ملغى",
+  NOT_REQUIRED: "بلا مسار اعتماد",
+  NONE: "بلا مسار اعتماد",
+};
+
+const MOVEMENT_STATUS_LABEL: Record<string, string> = {
+  COMPLETED: "مكتمل",
+  ACTIVE: "نافذ",
+  PENDING: "معلّق",
+  PENDING_APPROVAL: "بانتظار الاعتماد",
+  REVERSED: "معكوس",
+  CANCELLED: "ملغى",
+  REJECTED: "مرفوض",
+  WITHDRAWN: "مسحوب",
+};
+
+function formatApprovalLabel(raw: string | null | undefined): string {
+  if (!raw) return "بلا مسار اعتماد";
+  return MOVEMENT_APPROVAL_LABEL[raw] ?? raw;
+}
+
+function formatMovementStatusLabel(raw: string | null | undefined): string {
+  if (!raw) return "—";
+  return MOVEMENT_STATUS_LABEL[raw] ?? raw;
+}
 
 const MOV_PAGE = 20;
 
@@ -313,7 +345,6 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
     "expenses.create",
     Boolean(me.data?.isOwner) || moduleAccessAllowed(userRole, overrideMap, "expenses", "FULL", ["manager", "accountant"]),
   );
-  const canAccessTransfers = treasuryOperationAllowed(me.data, "cashTransfers.list", isAdmin || moduleAccessAllowed(userRole, (me.data as { permissionsOverride?: Record<string, "NONE" | "READ" | "FULL"> | null } | undefined)?.permissionsOverride ?? null, "treasury", "READ", ["manager", "accountant"]));
   const canViewTreasurySummary =
     meReady &&
     !operationalOnly &&
@@ -363,50 +394,86 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
             )}
             <div className="flex flex-wrap gap-x-2 text-muted-foreground">
               {row.original.expenseId && (
-                <span>مصروف #{row.original.expenseId}</span>
+                <Link
+                  href={`/expenses?focus=${row.original.expenseId}`}
+                  className="text-primary hover:underline"
+                >
+                  مصروف #{row.original.expenseId}
+                </Link>
               )}
-              {(row.original.invoiceNumber || row.original.invoiceId) && (
-                <span dir="ltr">
-                  {row.original.invoiceNumber
-                    ? row.original.invoiceNumber.startsWith("INV-")
-                      ? row.original.invoiceNumber
-                      : `INV-${row.original.invoiceNumber}`
-                    : `INV#${row.original.invoiceId}`}
-                </span>
-              )}
-              {(row.original.workOrderNumber || row.original.workOrderId) && (
-                <span dir="ltr">
-                  {row.original.workOrderNumber
-                    ? row.original.workOrderNumber.startsWith("WO-")
-                      ? row.original.workOrderNumber
-                      : `WO-${row.original.workOrderNumber}`
-                    : `WO#${row.original.workOrderId}`}
-                </span>
-              )}
+              {(row.original.invoiceNumber || row.original.invoiceId) && (() => {
+                const invText = row.original.invoiceNumber
+                  ? row.original.invoiceNumber.startsWith("INV-")
+                    ? row.original.invoiceNumber
+                    : `INV-${row.original.invoiceNumber}`
+                  : `INV#${row.original.invoiceId}`;
+                const invHref =
+                  row.original.invoiceId != null
+                    ? `/invoices/${row.original.invoiceId}`
+                    : `/invoices?q=${encodeURIComponent(invText)}`;
+                return (
+                  <Link href={invHref} dir="ltr" className="font-medium text-primary hover:underline">
+                    {invText}
+                  </Link>
+                );
+              })()}
+              {(row.original.workOrderNumber || row.original.workOrderId) && (() => {
+                const woText = row.original.workOrderNumber
+                  ? row.original.workOrderNumber.startsWith("WO-")
+                    ? row.original.workOrderNumber
+                    : `WO-${row.original.workOrderNumber}`
+                  : `WO#${row.original.workOrderId}`;
+                const woHref =
+                  row.original.workOrderId != null
+                    ? `/work-orders/${row.original.workOrderId}`
+                    : `/work-orders?q=${encodeURIComponent(woText)}`;
+                return (
+                  <Link href={woHref} dir="ltr" className="font-medium text-primary hover:underline">
+                    {woText}
+                  </Link>
+                );
+              })()}
               {row.original.reservationId && (
-                <span dir="ltr">RSV#{row.original.reservationId}</span>
+                <span dir="ltr">حجز #{row.original.reservationId}</span>
               )}
               {row.original.ledgerEntryId && (
                 <span>قيد #{row.original.ledgerEntryId}</span>
               )}
             </div>
-            {row.original.referenceNumber && (
-              <div
-                className="max-w-44 truncate text-muted-foreground"
-                title={row.original.referenceNumber}
-                dir="rtl"
-              >
-                {(row.original.paymentMethod === "CARD" ||
+            {row.original.referenceNumber && (() => {
+              const refTrim = row.original.referenceNumber.trim();
+              const refHref = /^INV-/i.test(refTrim)
+                ? `/invoices?q=${encodeURIComponent(refTrim)}`
+                : /^WO-/i.test(refTrim)
+                  ? `/work-orders?q=${encodeURIComponent(refTrim)}`
+                  : null;
+              const refLabel =
+                (row.original.paymentMethod === "CARD" ||
                   row.original.paymentMethod === "TRANSFER" ||
                   row.original.paymentMethod === "WALLET" ||
                   row.original.paymentMethod === "CHECK") &&
-                !/^(CD|TF|CH|DLV-FEE|CANCEL)-/i.test(
-                  row.original.referenceNumber.trim(),
-                )
+                !/^(CD|TF|CH|DLV-FEE|CANCEL)-/i.test(refTrim)
                   ? `مرجع بنكي / بطاقة: ${row.original.referenceNumber}`
-                  : `مرجع: ${row.original.referenceNumber}`}
-              </div>
-            )}
+                  : `مرجع: ${row.original.referenceNumber}`;
+              return refHref ? (
+                <Link
+                  href={refHref}
+                  className="block max-w-44 truncate text-primary hover:underline"
+                  title={row.original.referenceNumber}
+                  dir="rtl"
+                >
+                  {refLabel}
+                </Link>
+              ) : (
+                <div
+                  className="max-w-44 truncate text-muted-foreground"
+                  title={row.original.referenceNumber}
+                  dir="rtl"
+                >
+                  {refLabel}
+                </div>
+              );
+            })()}
           </div>
         ),
       },
@@ -485,7 +552,7 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
               <div className="text-[11px] text-muted-foreground">
                 {row.original.cashBucket === "TREASURY"
                   ? "الخزينة الإدارية"
-                  : "لا يوجد موقع نقدي"}
+                  : "حساب البطاقة / المصرف"}
               </div>
             )}
           </div>
@@ -515,7 +582,7 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
               اعتمد: {row.original.approvedByName ?? "—"}
             </div>
             <div className="text-[11px] text-muted-foreground">
-              {row.original.approvalStatus ?? "بلا مسار اعتماد"}
+              {formatApprovalLabel(row.original.approvalStatus)}
             </div>
           </div>
         ),
@@ -525,7 +592,7 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
         accessorKey: "createdAt",
         cell: ({ row }) => (
           <div className="min-w-36 space-y-1 text-xs">
-            <div className="font-medium">{row.original.status ?? "—"}</div>
+            <div className="font-medium">{formatMovementStatusLabel(row.original.status)}</div>
             <div dir="ltr">
               {row.original.documentDate
                 ? fmtDate(row.original.documentDate)
@@ -576,7 +643,7 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
             .fetch({
               limit,
               offset,
-              branchId: branchId ? Number(branchId) : undefined,
+              branchId: scopedBranchArg,
               from: movFrom || undefined,
               to: movTo || undefined,
             })
@@ -652,7 +719,7 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
                 ? "درج"
                 : r.cashBucket === "TREASURY"
                   ? "خزينة"
-                  : "—",
+                  : "حساب البطاقة / المصرف",
           },
           {
             key: "branchName",
@@ -700,14 +767,14 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
           {
             key: "approvalStatus",
             header: "حالة الاعتماد",
-            map: (r) => r.approvalStatus ?? "",
+            map: (r) => formatApprovalLabel(r.approvalStatus),
           },
           {
             key: "approvedAt",
             header: "وقت الاعتماد",
             map: (r) => (r.approvedAt ? fmtDT(r.approvedAt) : ""),
           },
-          { key: "status", header: "الحالة", map: (r) => r.status ?? "" },
+          { key: "status", header: "الحالة", map: (r) => formatMovementStatusLabel(r.status) },
           {
             key: "integrityWarnings",
             header: "ملاحظات التدقيق",
@@ -742,7 +809,8 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
     return dashboardData.drawerBalances.map((r) => ({
       branchId: r.branchId,
       branchName: r.branchName,
-      drawer: D(r.expectedCash).toNumber(),
+      drawer: r.blindCountProtected ? 0 : D(r.expectedCash).toNumber(),
+      drawerBlindProtected: Boolean(r.blindCountProtected),
       treasury: t.get(r.branchId) ?? 0,
     }));
   }, [dashboardData]);
@@ -760,19 +828,29 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
           ) : undefined
         }
         actions={
-          <>
-            {!operationalOnly && canCreateVoucher && <Link href="/vouchers/receipt/new">
-              <Button size="sm" variant="default" className="h-8 gap-1 text-xs"><ArrowDownLeft className="h-3.5 w-3.5" />سند قبض</Button>
-            </Link>}
-            {!operationalOnly && canCreateVoucher && <Link href="/vouchers/payment/new">
-              <Button size="sm" variant="outline" className="h-8 gap-1 text-xs"><ArrowUpRight className="h-3.5 w-3.5" />سند صرف</Button>
-            </Link>}
-            {!operationalOnly && canCreateExpense && <Link href="/expenses/new">
-              <Button size="sm" variant="outline" className="h-8 gap-1 text-xs"><ReceiptIcon className="h-3.5 w-3.5" />مصروف يومي</Button>
-            </Link>}
-            {!operationalOnly && canAccessTransfers && (
-              <Link href="/treasury?tab=transfers">
-                <Button size="sm" variant="outline" className="h-8 gap-1 text-xs"><Send className="h-3.5 w-3.5" />تحويل</Button>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {!operationalOnly && canCreateVoucher && (
+              <Link href="/vouchers/receipt/new">
+                <Button size="sm" variant="default" className="h-8 gap-1 text-xs">
+                  <ArrowDownLeft className="h-3.5 w-3.5" />
+                  سند قبض
+                </Button>
+              </Link>
+            )}
+            {!operationalOnly && canCreateVoucher && (
+              <Link href="/vouchers/payment/new">
+                <Button size="sm" variant="outline" className="h-8 gap-1 text-xs">
+                  <ArrowUpRight className="h-3.5 w-3.5" />
+                  سند صرف
+                </Button>
+              </Link>
+            )}
+            {!operationalOnly && canCreateExpense && (
+              <Link href="/expenses/new">
+                <Button size="sm" variant="outline" className="h-8 gap-1 text-xs">
+                  <ReceiptIcon className="h-3.5 w-3.5" />
+                  مصروف يومي
+                </Button>
               </Link>
             )}
             {treasuryOperationAllowed(me.data, "treasury.fundTreasury", isAdmin || isManager) && (
@@ -787,38 +865,44 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
                 تمويل الخزينة
               </Button>
             )}
-            <ScopedBranchSelect
-              className="h-8 text-xs"
-              user={me.data}
-              branches={branches.data}
-              value={String(branchId)}
-              onValueChange={(value) =>
-                setBranchId(value ? Number(value) : "")
-              }
-              allOptionLabel="كل الفروع"
-            />
-            {!operationalOnly && <AppSelect
-              className="h-8 text-xs"
-              value={period}
-              onValueChange={(value) => setPeriod(value as Period)}
+            <div
+              role="group"
+              aria-label="نطاق وفترة الخزينة"
+              className="inline-flex flex-nowrap items-center gap-1.5 rounded-xl border border-border/70 bg-muted/35 p-1 shadow-2xs"
             >
-              {(["today", "yesterday", "week", "month"] as const).map((p) => (
-                <option key={p} value={p}>
-                  {PERIOD_AR[p]}
-                </option>
-              ))}
-            </AppSelect>}
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-8 text-xs"
-              onClick={refreshAll}
-              title="تحديث"
-            >
-              <RefreshCcw className="h-3.5 w-3.5 me-1" />
-              تحديث
-            </Button>
-          </>
+              <ScopedBranchSelect
+                className="h-7 w-auto min-w-[8rem] shrink-0 border-0 bg-background/80 text-xs shadow-none"
+                user={me.data}
+                branches={branches.data}
+                value={String(branchId)}
+                onValueChange={(value) => setBranchId(value ? Number(value) : "")}
+                allOptionLabel="كل الفروع"
+              />
+              {!operationalOnly && (
+                <AppSelect
+                  className="h-7 w-auto min-w-[6.75rem] shrink-0 border-0 bg-background/80 text-xs shadow-none"
+                  value={period}
+                  onValueChange={(value) => setPeriod(value as Period)}
+                >
+                  {(["today", "yesterday", "week", "month"] as const).map((p) => (
+                    <option key={p} value={p}>
+                      {PERIOD_AR[p]}
+                    </option>
+                  ))}
+                </AppSelect>
+              )}
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-7 shrink-0 px-2.5 text-xs"
+                onClick={refreshAll}
+                title="تحديث"
+              >
+                <RefreshCcw className="h-3.5 w-3.5 me-1" />
+                تحديث
+              </Button>
+            </div>
+          </div>
         }
       />
 
@@ -919,8 +1003,9 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
         <TreasuryKpiCard
           icon={Wallet}
           label="النقد في الدروج"
-          value={String(totalDrawerAll)}
-          deltaPct={trendsData?.drawerTotal.deltaPct ?? null}
+          value={dashboardData?.blindCountProtected ? "محجوب للجرد الأعمى" : String(totalDrawerAll)}
+          rawNumeric={Boolean(dashboardData?.blindCountProtected)}
+          deltaPct={dashboardData?.blindCountProtected ? null : (trendsData?.drawerTotal.deltaPct ?? null)}
           deltaLabel="عن أمس"
           accent="green"
           loading={dashboard.isLoading || trends.isLoading}
@@ -1056,6 +1141,7 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
                     expected: dr.expectedCash,
                     opening: dr.totalOpening,
                     openShifts: dr.openShiftsCount,
+                    blindCountProtected: dr.blindCountProtected,
                   }}
                   treasury={
                     !hideTreasury && tr ? { balance: tr.balance } : null
@@ -1079,107 +1165,24 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
 
       {/* ═══ صف ٥: جدول الحركات + الورديات ═══ */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
-        {!operationalOnly && treasuryOperationAllowed(me.data, "treasury.getRecentMovements", true) && <div className="rounded-md border bg-card p-4 lg:col-span-8">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-            <h3 className="text-sm font-semibold">آخر الحركات النقدية</h3>
-            <span className="text-xs text-muted-foreground">
-              <Building2 className="inline h-3 w-3" />{" "}
-              {branchId
-                ? branches.data?.find((b) => b.id === branchId)?.name
-                : "كل الفروع المرئيّة"}
-            </span>
-          </div>
-          {/* مدى تاريخ اختياري — بلا فلتر يبقى السلوك القديم (آخر ٢٠ حركة). */}
-          <div className="mb-3 flex flex-wrap items-end gap-2">
-            <div className="flex flex-col gap-1">
-              <label className="text-[11px] text-muted-foreground">
-                من تاريخ
-              </label>
-              <Input
-                type="date"
-                dir="ltr"
-                className="h-8 w-36"
-                value={movFrom}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  setMovFrom(v);
-                  if (v && movTo && v > movTo) setMovTo(v);
-                }}
-              />
-            </div>
-            <div className="flex flex-col gap-1">
-              <label className="text-[11px] text-muted-foreground">
-                إلى تاريخ
-              </label>
-              <Input
-                type="date"
-                dir="ltr"
-                className="h-8 w-36"
-                value={movTo}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  setMovTo(v);
-                  if (v && movFrom && v < movFrom) setMovFrom(v);
-                }}
-              />
-            </div>
-            {(movFrom || movTo) && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="gap-1"
-                onClick={() => {
-                  setMovFrom("");
-                  setMovTo("");
-                }}
-              >
-                <X className="h-3 w-3" />
-                مسح المدى
-              </Button>
-            )}
-            <Button
-              variant="outline"
-              size="sm"
-              className="mr-auto"
-              disabled={movExporting || !movementsData?.rows.length}
-              onClick={() => void exportMovements()}
-            >
-              {movExporting ? "جارٍ التحضير…" : "تصدير Excel"}
-            </Button>
-          </div>
-          <DataTable
-            data={movementsData?.rows ?? []}
+        {!operationalOnly && treasuryOperationAllowed(me.data, "treasury.getRecentMovements", true) && (
+          <TreasuryRecentMovementsCard
+            branchLabel={branchId ? branches.data?.find((b) => b.id === branchId)?.name : undefined}
+            movFrom={movFrom}
+            movTo={movTo}
+            setMovFrom={setMovFrom}
+            setMovTo={setMovTo}
+            movExporting={movExporting}
+            onExport={() => void exportMovements()}
+            rows={movementsData?.rows ?? []}
             columns={movementCols}
             loading={movements.isLoading}
-            emptyText="لا حركات بعد."
-            searchable={false}
             pageSize={MOV_PAGE}
+            movPage={movPage}
+            setMovPage={setMovPage}
+            hasMore={Boolean(movementsData?.hasMore)}
           />
-          <div className="mt-2 flex items-center justify-between text-xs text-muted-foreground">
-            <span dir="ltr">
-              {movPage * MOV_PAGE + 1}–
-              {movPage * MOV_PAGE + (movementsData?.rows.length ?? 0)}
-            </span>
-            <div className="flex gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={movPage === 0}
-                onClick={() => setMovPage((p) => Math.max(0, p - 1))}
-              >
-                السابق
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={!movementsData?.hasMore}
-                onClick={() => setMovPage((p) => p + 1)}
-              >
-                التالي
-              </Button>
-            </div>
-          </div>
-        </div>}
+        )}
         {!operationalOnly && treasuryOperationAllowed(me.data, "treasury.getOpenShifts", true) && <div className="lg:col-span-4">
           <OpenShiftsPanel
             shifts={openShiftsData ?? []}

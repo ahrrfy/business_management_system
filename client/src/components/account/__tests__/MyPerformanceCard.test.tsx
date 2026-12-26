@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { formatAccountEmail } from "@/pages/Account";
 import { MyPerformanceCard } from "../MyPerformanceCard";
 const state = vi.hoisted(() => ({ query: {} as any, retry: vi.fn() }));
 vi.mock("@/lib/trpc", () => ({
@@ -90,4 +93,36 @@ it("retains commission history amounts and canonical status labels", () => {
   expect(container.textContent).toContain("معتمدة");
   expect(container.textContent).toContain("2026-09");
   expect(container.querySelectorAll("tbody tr")).toHaveLength(1);
+});
+
+it("masks fake internal .local emails in Account display and enforces 2-col macOS layout without VAPID jargon", () => {
+  expect(formatAccountEmail("staff@alarabiya.local")).toEqual({
+    label: "غير مضاف",
+    isInternalOrMissing: true,
+  });
+  expect(formatAccountEmail("ADMIN@INTERNAL.LOCAL ")).toEqual({
+    label: "غير مضاف",
+    isInternalOrMissing: true,
+  });
+  expect(formatAccountEmail("")).toEqual({
+    label: "غير مضاف",
+    isInternalOrMissing: true,
+  });
+  expect(formatAccountEmail("info@alarabiya.online")).toEqual({
+    label: "info@alarabiya.online",
+    isInternalOrMissing: false,
+  });
+
+  const accountSrc = readFileSync(
+    path.resolve(process.cwd(), "client/src/pages/Account.tsx"),
+    "utf8",
+  );
+  const pushPromptSrc = readFileSync(
+    path.resolve(process.cwd(), "client/src/components/notifications/PushNotificationPrompt.tsx"),
+    "utf8",
+  );
+  expect(accountSrc).toContain("grid grid-cols-1 xl:grid-cols-2 items-start gap-4");
+  expect(accountSrc).toContain("تنبيهات المتصفح غير مفعّلة في هذه البيئة حالياً");
+  expect(accountSrc).not.toMatch(/VAPID/i);
+  expect(pushPromptSrc).not.toMatch(/VAPID/i);
 });

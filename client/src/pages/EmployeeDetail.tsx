@@ -111,7 +111,7 @@ export default function EmployeeDetail() {
           </div>
           <div className="flex items-center gap-1.5 flex-wrap">
             {can("employees.update") && <Link href={`/hr/employees/${id}/edit`}><Button variant="outline" size="sm">تعديل</Button></Link>}
-            {can("employees.clearance") && <Link href={`/hr/offboarding?employee=${id}`}><Button variant="outline" size="sm">فحص اخلاء الطرف</Button></Link>}
+            {can("employees.clearance") && <Link href={`/hr/offboarding?employee=${id}`}><Button variant="outline" size="sm">فحص إخلاء الطرف</Button></Link>}
             {e.employmentStatus === "active" ? (
               <Button
                 variant="outline"
@@ -246,15 +246,14 @@ export default function EmployeeDetail() {
                   {isAdmin ? (
                     <Link href={`/users/${e.userId}/edit`} className="text-primary underline">فتح حساب المستخدم #{e.userId}</Link>
                   ) : (
-                    <span className="font-mono" dir="ltr">USER-{e.userId} <span className="text-xs text-muted-foreground">(إدارته للإدارة فقط)</span></span>
+                    <span>مستخدم #{e.userId} <span className="text-xs text-muted-foreground">(إدارته للإدارة فقط)</span></span>
                   )}
                 </div>
               ) : (
-                <p className="text-xs text-muted-foreground">لا حساب مستخدم (دخول للنظام) مرتبط بهذا الموظف.</p>
+                <p className="text-xs text-muted-foreground">لا حساب مستخدم مرتبط بهذا الموظف.</p>
               )}
               <p className="text-xs text-muted-foreground">
-                يُحذف الموظف نهائياً من القاعدة ولا يمكن التراجع. متاح فقط للموظف «النظيف» (بلا حضور/عُهد/رواتب/إجازات/ترقيات).
-                البديل الآمن القابل للتراجع: «إنهاء الخدمة» أعلاه.
+                الحذف النهائي متاح فقط لسجل موظف بلا حركات (حضور، عُهد، رواتب، إجازات، أو ترقيات)؛ لغيره استعمل «إنهاء الخدمة» أعلاه.
               </p>
               <UsagePanel usage={usage.data} />
               <Button

@@ -19,12 +19,10 @@ import {
   Check,
   X,
   Plus,
-  ArrowRight,
 } from "lucide-react";
 import { keepPreviousData } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { treasuryOperationAllowed } from "@/lib/treasuryOperationAccess";
-import { Link } from "wouter";
 import { RowActions } from "@/components/list";
 import {
   TREASURY_TRANSFER_STATUS_LABELS,
@@ -455,12 +453,6 @@ export default function TreasuryTransfers() {
         description="نقل نقد من خزينة فرع إلى خزينة فرع آخر بتدفّق ثنائي ذرّي."
         actions={
           <>
-            <Link href="/treasury">
-              <Button size="sm" variant="ghost" className="gap-1">
-                <ArrowRight className="h-3 w-3" />
-                عودة للوحة الخزينة
-              </Button>
-            </Link>
             <Button
               size="sm"
               variant="outline"

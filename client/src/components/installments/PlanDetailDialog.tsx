@@ -111,7 +111,7 @@ export function PlanDetailDialog({
                   className="gap-1.5 h-7 text-xs"
                 >
                   <UserCheck className="size-3.5" />
-                  الملف الشامل 360°
+                  الملف الشامل
                 </Button>
               )}
             </div>

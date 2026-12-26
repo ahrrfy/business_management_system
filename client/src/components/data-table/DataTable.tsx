@@ -352,7 +352,7 @@ function TableShell({ bounded, maxHeightClass, children }: { bounded: boolean; m
         {children}
       </ScrollTableShell>
     );
-  return <div className="rounded-md border overflow-x-auto">{children}</div>;
+  return <div className={cn("overflow-x-auto", TABLE_GRID_FRAME_CLS)}>{children}</div>;
 }
 
 /** رسم محتوى ترويسة العمود مع أيقونة الفرز بما يضمن تعامداً هندسياً 100% مع الأرقام والنصوص تحته */
@@ -933,7 +933,7 @@ export function DataTable<T, K = string>({
           <TableShell bounded={bounded} maxHeightClass={maxHeightClass}>
             <table
               onContextMenu={handleTableContextMenu}
-              className={cn("w-max min-w-full border-separate border-spacing-0 text-sm", grid && TABLE_GRID_FRAME_CLS)}
+              className="w-max min-w-full border-separate border-spacing-0 text-sm"
             >
               <DataTableHeaderContext.Provider value={{ inTableTh: true }}>
                 <thead className="bg-muted">
@@ -962,7 +962,7 @@ export function DataTable<T, K = string>({
                             className={cn(
                               "border-b border-border/80 px-[var(--ui-table-cell-inline)] py-1.5 text-xs font-bold text-foreground align-middle",
                               grid && TABLE_GRID_HEAD_BORDER_CLS,
-                              columnPresentationClass(h.column),
+                              columnPresentationClass(h.column, { isHeader: true }),
                               sortable && "cursor-pointer select-none hover:bg-muted/80 group"
                             )}
                             aria-sort={sortable ? (dir === "asc" ? "ascending" : dir === "desc" ? "descending" : "none") : undefined}

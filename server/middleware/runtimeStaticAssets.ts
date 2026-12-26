@@ -121,7 +121,13 @@ export function createRuntimeFrontendAssets(
     return handler;
   };
   return (req, res, next) => {
-    if (!/^\/assets(?:\/|$)/.test(req.path)) return next();
+    const isFixedAssetsSpaRoute =
+      req.path === "/assets" ||
+      /^\/assets\/(?:new|register|custody-report|disposal-log|\d+(?:\/edit)?)$/.test(
+        req.path,
+      );
+    if (!/^\/assets(?:\/|$)/.test(req.path) || isFixedAssetsSpaRoute)
+      return next();
     if (!["GET", "HEAD"].includes(req.method)) {
       res.setHeader("Allow", "GET, HEAD");
       res.sendStatus(405);

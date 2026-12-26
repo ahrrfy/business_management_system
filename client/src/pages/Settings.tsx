@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { confirmDelete } from "@/lib/confirm";
-import { notify } from "@/lib/notify";
+import { errMsg, notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
 import { screenAttributionHeaders } from "@/lib/screenAttribution";
 import { getServerBridgeStatus, serverPrintTest } from "@/lib/printing/print";
@@ -119,14 +119,18 @@ export default function Settings() {
   });
   const fileRef = useRef<HTMLInputElement>(null);
   const [danger, setDanger] = useState<DangerAction | null>(null);
-  const [bridge, setBridge] = useState<{ enabled: boolean; description: string }>({ enabled: false, description: "" });
+  const bridgeQuery = useQuery({
+    queryKey: ["system", "print-bridge-status"],
+    queryFn: getServerBridgeStatus,
+    enabled: Boolean(me.data && (isAdmin || me.data.role === "manager")),
+    retry: false,
+  });
+  const bridge = bridgeQuery.data ?? { enabled: false, description: "" };
   // حدّ عرض جدول النسخ الاحتياطية — السجلّ يكبر تلقائياً مع النسخ اليومي (٠٢:٠٠)؛ "عرض المزيد" يوسّعه تدريجياً.
   const [backupsVisible, setBackupsVisible] = useState(BACKUPS_VISIBLE_STEP);
   const [backupDownload, setBackupDownload] = useState<BackupDownloadProgress | null>(null);
   const backupDownloadAbort = useRef<AbortController | null>(null);
   useEffect(() => () => backupDownloadAbort.current?.abort(), []);
-
-  useEffect(() => { getServerBridgeStatus().then(setBridge).catch(() => {}); }, []);
 
   /* ─── إعدادات الضريبة ──────────────────────────────────────────── */
   const taxSettings = trpc.system.getTaxSettings.useQuery();
@@ -433,7 +437,12 @@ export default function Settings() {
         <CardContent>
           <InfoGrid density="compact">
             <InfoField label="القاعدة" value={info.data?.db.name ?? "…"} kind="code" />
-            <InfoField label="الخادم" value={info.data?.db.host ?? "…"} kind="code" />
+            <InfoField
+              label="حالة الاتصال"
+              value={info.data ? (info.data.db.connected ? "متصل" : "غير متصل") : "…"}
+              kind="status"
+              tone={info.data?.db.connected ? "positive" : "default"}
+            />
             <InfoField label="الفروع" value={c ? String(c.branches) : "…"} kind="number" />
             <InfoField label="المستخدمون" value={c ? String(c.users) : "…"} kind="number" />
             <InfoField label="المنتجات" value={c ? String(c.products) : "…"} kind="number" />
@@ -471,7 +480,7 @@ export default function Settings() {
                 ownerRestore.isError ? "تعذّر قراءة حالة الاستعادة. جارٍ إعادة المحاولة." : "جارٍ قراءة حالة الاستعادة"}</p>
               {ownerRestore.data && <p className="text-muted-foreground">النسخة المختارة <bdi className="break-all font-mono">{ownerRestore.data.name}.gpg</bdi></p>}
               {ownerRestore.data?.safetyArchive && <p className="text-muted-foreground">نسخة الأمان <bdi className="break-all font-mono">{ownerRestore.data.safetyArchive}</bdi></p>}
-              {ownerRestore.data?.error && <p className="text-xs">{OWNER_RESTORE_DEFINER_MESSAGES[ownerRestore.data.error] ?? <bdi className="font-mono">{ownerRestore.data.error}</bdi>}</p>}
+              {ownerRestore.data?.error && <p className="text-xs">{OWNER_RESTORE_DEFINER_MESSAGES[ownerRestore.data.error] ?? errMsg(ownerRestore.data.error)}</p>}
             </div>
           )}
           {backups.data && (
@@ -747,7 +756,12 @@ export default function Settings() {
           <CardContent className="space-y-2 text-sm">
             <div className="flex items-center gap-2">
               <span aria-hidden className={`inline-block size-2 rounded-full ${bridge.enabled ? "bg-[var(--status-active)]" : "bg-muted-foreground/40"}`} />
-              <span>جسر الطباعة الصامتة: <b>{bridge.enabled ? "مفعّل" : "غير مفعّل"}</b>{bridge.enabled ? ` (${bridge.description})` : ""}</span>
+              <span>
+                جسر الطباعة الصامتة: <b>{bridge.enabled ? "مفعّل" : "غير مفعّل"}</b>
+                {isAdmin && bridge.enabled && bridge.description ? (
+                  <span className="ms-1.5 text-xs text-muted-foreground">({bridge.description})</span>
+                ) : null}
+              </span>
               {bridge.enabled && (
                 <Button size="sm" variant="outline" className="ms-auto"
                   onClick={async () => { const r = await serverPrintTest(); r.ok ? notify.ok("أُرسلت تذكرة اختبار") : notify.err(r.error ?? "فشل الاختبار"); }}>
@@ -757,7 +771,7 @@ export default function Settings() {
             </div>
             {!bridge.enabled && (
               <p className="text-xs text-muted-foreground">
-                للطباعة الصامتة اضبط <code dir="ltr" className="font-mono">PRINT_TARGET</code> في .env (مثل <code dir="ltr" className="font-mono">tcp://ip:9100</code> أو <code dir="ltr" className="font-mono">share://Name</code>).
+                الطباعة المباشرة عبر المتصفح جاهزة دائماً؛ تفعيل جسر الطباعة الصامتة يتم من إعدادات الخادم لدى مسؤول النظام.
               </p>
             )}
             <div className="pt-1">
@@ -944,9 +958,8 @@ export default function Settings() {
         </CardContent>
       </Card>
 
-      {/* منطقة الخطر — التصفير + الصيانة CLI */}
-      <div id="sec-danger" className="scroll-mt-4 grid gap-4 lg:grid-cols-2 items-start">
-        {/* منطقة الخطر — التصفير */}
+      {/* منطقة الخطر — التصفير */}
+      <div id="sec-danger" className="scroll-mt-4">
         <Card className="border-destructive/40">
           <CardHeader><CardTitle className="text-base text-destructive">منطقة الخطر — تصفير النظام</CardTitle></CardHeader>
           <CardContent className="space-y-2">
@@ -955,16 +968,6 @@ export default function Settings() {
               عملية لا رجعة فيها؛ تتطلّب اسم القاعدة + كلمة المرور، وتُؤخذ نسخة أمان أولاً.
             </p>
             <Button variant="destructive" disabled={!onlineMaintenanceEnabled} onClick={() => setDanger({ kind: "reset" })}>تصفير النظام…</Button>
-          </CardContent>
-        </Card>
-
-        {/* الصيانة CLI */}
-        <Card>
-          <CardHeader><CardTitle className="text-base">الصيانة (سطر الأوامر)</CardTitle></CardHeader>
-          <CardContent className="space-y-1 text-xs text-muted-foreground font-mono" dir="ltr">
-            <div>pnpm db:backup</div>
-            <div>pnpm db:restore &lt;file.sql&gt; --confirm RESTORE</div>
-            <div>pnpm db:reset --confirm RESET</div>
           </CardContent>
         </Card>
       </div>
