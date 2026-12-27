@@ -1541,6 +1541,7 @@ const DIGITAL_CARDS: Record<string, DecisionSpec> = {
     approver: "MANAGER",
     withdrawable: false,
     procedure: { router: "digitalCards.reversal", name: "rejectLossRefund" },
+    mode: "OPEN_ONLY",
     href: (id) => `/invoices/${id}`,
   }),
 
