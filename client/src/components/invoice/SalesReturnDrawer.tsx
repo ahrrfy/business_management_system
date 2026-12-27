@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { ReturnComposer } from "@/components/returns/ReturnComposer";
 import { AlertTriangle, RotateCcw } from "lucide-react";
@@ -95,11 +96,9 @@ export function SalesReturnDrawer({
               </span>
             </div>
             <label className="flex cursor-pointer items-center gap-2 font-semibold text-foreground">
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={deductDeliveryFee}
-                onChange={(e) => setDeductDeliveryFee(e.target.checked)}
-                className="size-3.5"
+                onCheckedChange={(checked) => setDeductDeliveryFee(checked === true)}
               />
               <span>
                 استقطاع أجرة التوصيل من مبلغ الاسترداد

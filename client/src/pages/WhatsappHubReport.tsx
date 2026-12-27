@@ -561,16 +561,17 @@ export default function WhatsappHubReport() {
       filters={
         <div className="flex flex-wrap items-end gap-4">
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground">من</label>
-            <Input type="date" className={dateCls} value={from} max={to} onChange={(e) => setFrom(e.target.value)} />
+            <label htmlFor="wa-report-from" className="text-2xs text-muted-foreground">من</label>
+            <Input id="wa-report-from" aria-label="من تاريخ" type="date" className={dateCls} value={from} max={to} onChange={(e) => setFrom(e.target.value)} />
           </div>
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground">إلى</label>
-            <Input type="date" className={dateCls} value={to} min={from} onChange={(e) => setTo(e.target.value)} />
+            <label htmlFor="wa-report-to" className="text-2xs text-muted-foreground">إلى</label>
+            <Input id="wa-report-to" aria-label="إلى تاريخ" type="date" className={dateCls} value={to} min={from} onChange={(e) => setTo(e.target.value)} />
           </div>
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground">الفرع</label>
+            <label htmlFor="wa-report-branch" className="text-2xs text-muted-foreground">الفرع</label>
             <ScopedBranchSelect
+              id="wa-report-branch"
               className="h-9"
               user={me.data}
               branches={branches.data}
@@ -736,7 +737,7 @@ function CampaignSection({
                       <span className="w-10 shrink-0 text-muted-foreground">{stage.label}</span>
                       <div className="h-5 flex-1 overflow-hidden rounded bg-muted">
                         <div
-                          className="flex h-full items-center justify-end rounded bg-primary/70 px-1.5 text-[10px] tabular-nums text-primary-foreground"
+                          className="flex h-full items-center justify-end rounded bg-primary/70 px-1.5 text-2xs tabular-nums text-primary-foreground"
                           dir="ltr"
                           style={{ width: `${widthPct}%` }}
                         >

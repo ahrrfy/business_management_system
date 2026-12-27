@@ -275,16 +275,16 @@ export default function PrintPricingCalculator() {
               {category === "SMALL" ? (
                 <div className="grid grid-cols-2 gap-2.5">
                   <div className="space-y-1">
-                    <Label>النمط</Label>
-                    <AppSelect className="h-8" value={colorMode} onValueChange={(next) => setColorMode(next as ColorMode)}>
+                    <Label htmlFor="ppc-color-mode">النمط</Label>
+                    <AppSelect id="ppc-color-mode" aria-label="النمط" className="h-8" value={colorMode} onValueChange={(next) => setColorMode(next as ColorMode)}>
                       {COLOR_MODES.map((m) => (
                         <option key={m} value={m}>{COLOR_MODE_AR[m]}</option>
                       ))}
                     </AppSelect>
                   </div>
                   <div className="space-y-1">
-                    <Label>مقاس الورق</Label>
-                    <AppSelect className="h-8" value={paperSize} onValueChange={(next) => setPaperSize(next as PaperSizeCode)}>
+                    <Label htmlFor="ppc-paper-size">مقاس الورق</Label>
+                    <AppSelect id="ppc-paper-size" aria-label="مقاس الورق" className="h-8" value={paperSize} onValueChange={(next) => setPaperSize(next as PaperSizeCode)}>
                       <option value="">— اختر مقاساً مُسعّراً —</option>
                       {pricedSizes.map((s) => (
                         <option key={s} value={s}>{sizeLabel(s)}</option>
@@ -295,23 +295,23 @@ export default function PrintPricingCalculator() {
                     )}
                   </div>
                   <div className="space-y-1">
-                    <Label>الأوجه</Label>
-                    <AppSelect className="h-8" value={String(sides)} onValueChange={(next) => setSides(Number(next) === 2 ? 2 : 1)}>
+                    <Label htmlFor="ppc-sides">الأوجه</Label>
+                    <AppSelect id="ppc-sides" className="h-8" value={String(sides)} onValueChange={(next) => setSides(Number(next) === 2 ? 2 : 1)}>
                       <option value={1}>وجه واحد</option>
                       <option value={2}>وجهان</option>
                     </AppSelect>
                   </div>
                   <div className="space-y-1">
-                    <Label>عدد النسخ</Label>
-                    <Input type="number" min={1} value={copies} onChange={(e) => setCopies(Math.max(1, Number(e.target.value) || 0))} />
+                    <Label htmlFor="ppc-copies">عدد النسخ</Label>
+                    <Input id="ppc-copies" type="number" min={1} value={copies} onChange={(e) => setCopies(Math.max(1, Number(e.target.value) || 0))} />
                   </div>
                   <div className="space-y-1">
-                    <Label>الصفحات لكل نسخة</Label>
-                    <Input type="number" min={1} value={pagesPerCopy} onChange={(e) => setPagesPerCopy(Math.max(1, Number(e.target.value) || 0))} />
+                    <Label htmlFor="ppc-pages">الصفحات لكل نسخة</Label>
+                    <Input id="ppc-pages" type="number" min={1} value={pagesPerCopy} onChange={(e) => setPagesPerCopy(Math.max(1, Number(e.target.value) || 0))} />
                   </div>
                   <div className="space-y-1">
-                    <Label>ورق مميّز (اختياري)</Label>
-                    <AppSelect className="h-9" value={String(paperUpchargeId)} onValueChange={(next) => setPaperUpchargeId(next === "" ? "" : Number(next))}>
+                    <Label htmlFor="ppc-paper">ورق مميّز (اختياري)</Label>
+                    <AppSelect id="ppc-paper" className="h-9" value={String(paperUpchargeId)} onValueChange={(next) => setPaperUpchargeId(next === "" ? "" : Number(next))}>
                       <option value="">— بدون (ورق قياسيّ) —</option>
                       {activePapers.map((p) => (
                         <option key={p.id} value={p.id}>{p.name}</option>
@@ -322,8 +322,8 @@ export default function PrintPricingCalculator() {
               ) : (
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1 col-span-2">
-                    <Label>الوسيط</Label>
-                    <AppSelect className="h-9" value={String(mediaId)} onValueChange={(next) => setMediaId(next === "" ? "" : Number(next))}>
+                    <Label htmlFor="ppc-media">الوسيط</Label>
+                    <AppSelect id="ppc-media" className="h-9" value={String(mediaId)} onValueChange={(next) => setMediaId(next === "" ? "" : Number(next))}>
                       <option value="">— اختر وسيطاً —</option>
                       {activeMedia.map((m) => (
                         <option key={m.id} value={m.id}>{m.name}</option>
@@ -342,8 +342,8 @@ export default function PrintPricingCalculator() {
                     <MoneyInput value={height} onChange={setHeight} decimals={3} ariaLabel="الارتفاع بالمتر" placeholder="0.00" />
                   </div>
                   <div className="space-y-1">
-                    <Label>الكمية</Label>
-                    <Input type="number" min={1} value={quantity} onChange={(e) => setQuantity(Math.max(1, Number(e.target.value) || 0))} />
+                    <Label htmlFor="ppc-wide-qty">الكمية</Label>
+                    <Input id="ppc-wide-qty" type="number" min={1} value={quantity} onChange={(e) => setQuantity(Math.max(1, Number(e.target.value) || 0))} />
                   </div>
                 </div>
               )}
@@ -374,8 +374,9 @@ export default function PrintPricingCalculator() {
                 )}
                 {isMarginMode && (
                   <div className="flex items-center gap-2">
-                    <Label className="whitespace-nowrap">هامش الربح ٪</Label>
+                    <Label htmlFor="ppc-margin-override" className="whitespace-nowrap">هامش الربح ٪</Label>
                     <Input
+                      id="ppc-margin-override"
                       className="w-24"
                       inputMode="decimal"
                       value={marginOverride}

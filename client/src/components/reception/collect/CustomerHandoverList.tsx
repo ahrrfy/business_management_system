@@ -148,7 +148,7 @@ export function CustomerHandoverList({
                       {row.consignmentNumber}
                     </span>
                     {(row.shipmentInvoiceCount ?? 0) > 1 && (
-                      <Badge variant="outline" className="text-[11px] font-bold tabular-nums">
+                      <Badge variant="outline" className="text-2xs font-bold tabular-nums">
                         شحنة · {row.shipmentInvoiceCount} فواتير
                       </Badge>
                     )}
@@ -158,17 +158,17 @@ export function CustomerHandoverList({
                       </span>
                     )}
                     {isInTransit && row.returnDeclaredAt == null && (
-                      <Badge variant="secondary" className="text-[11px] font-bold">
+                      <Badge variant="secondary" className="text-2xs font-bold">
                         في الطريق
                       </Badge>
                     )}
                     {isInTransit && row.returnDeclaredAt != null && (
-                      <Badge variant="destructive" className="text-[11px] font-bold">
+                      <Badge variant="destructive" className="text-2xs font-bold">
                         رجوع معلن
                       </Badge>
                     )}
                     {isDelivered && D(row.cashInCourierCustody ?? "0").gt(0) && (
-                      <Badge className="bg-[var(--sem-pos-bg)] text-[var(--sem-pos)] border-transparent text-[11px] font-bold">
+                      <Badge className="bg-[var(--sem-pos-bg)] text-[var(--sem-pos)] border-transparent text-2xs font-bold">
                         سلم — جاهز للتوريد
                       </Badge>
                     )}
@@ -176,12 +176,12 @@ export function CustomerHandoverList({
                       isPrepaidZeroCustody ? (
                         <Badge
                           variant="outline"
-                          className="text-[11px] font-bold border-[var(--sem-pos)]/40 text-[var(--sem-pos)]"
+                          className="text-2xs font-bold border-[var(--sem-pos)]/40 text-[var(--sem-pos)]"
                         >
                           مُسلَّم (مدفوع مسبقاً)
                         </Badge>
                       ) : (
-                        <Badge variant="outline" className="text-[11px] font-bold">
+                        <Badge variant="outline" className="text-2xs font-bold">
                           مُسلَّم آجل
                         </Badge>
                       )
@@ -189,18 +189,18 @@ export function CustomerHandoverList({
                     {isFreeShippingParcel && (
                       <Badge
                         variant="secondary"
-                        className="text-[11px] font-bold bg-emerald-500/15 text-emerald-800 dark:text-emerald-300"
+                        className="text-2xs font-bold bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]"
                       >
                         عرض توصيل مجاني
                       </Badge>
                     )}
                     {!isFreeShippingParcel && isCounterPrepaidFee && (
-                      <Badge variant="secondary" className="text-[11px] font-bold">
+                      <Badge variant="secondary" className="text-2xs font-bold">
                         أجرة توصيل مقبوضة بالكاونتر
                       </Badge>
                     )}
                     {D(r.extraTotal ?? 0).gt(0) && (
-                      <Badge variant="secondary" className="text-[11px] font-bold tabular-nums">
+                      <Badge variant="secondary" className="text-2xs font-bold tabular-nums">
                         أجور إضافية: {fmt(String(r.extraTotal ?? 0))} د.ع
                         {D(r.extraUnpaid ?? 0).gt(0)
                           ? ` (متبقٍ ${fmt(String(r.extraUnpaid ?? 0))})`

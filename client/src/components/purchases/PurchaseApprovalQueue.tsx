@@ -378,7 +378,7 @@ export function PurchaseApprovalQueue({
                               </span>
                             ) : null}
                             {row.settlementType ? (
-                              <span className="rounded bg-muted px-1.5 py-0.5 text-[11px]">
+                              <span className="rounded bg-muted px-1.5 py-0.5 text-2xs">
                                 {getPurchaseSettlementIntentLabel(row.settlementType)}
                               </span>
                             ) : null}

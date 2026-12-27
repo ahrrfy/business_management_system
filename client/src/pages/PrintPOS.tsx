@@ -1048,8 +1048,9 @@ export default function PrintPOS() {
               <div style={{ marginBottom: 8, padding: "8px 12px", background: C.muted, border: `1px solid ${C.amber}`, borderRadius: 9, fontSize: 12, color: C.fg, fontWeight: 700 }}>
                 حسابك بلا فرعٍ مُسنَد — اختر الفرع الذي تعمل منه كي لا تُنسَب المبيعات لفرعٍ خاطئ.
               </div>
-              <label style={{ fontSize: 13.5, fontWeight: 700, display: "block", marginBottom: 6, color: C.fg }}>الفرع</label>
+              <label htmlFor="print-pos-shift-branch" style={{ fontSize: 13.5, fontWeight: 700, display: "block", marginBottom: 6, color: C.fg }}>الفرع</label>
               <AppSelect
+                id="print-pos-shift-branch"
                 value={String(pickedBranch ?? "")}
                 onValueChange={(value) => setPickedBranch(value ? Number(value) : null)}
                 style={{ width: "100%", height: 48, border: `1.5px solid ${pickedBranch == null ? C.danger : C.border}`, borderRadius: 10, background: C.muted, color: C.fg, fontFamily: "inherit", fontSize: 15, fontWeight: 700, padding: "0 12px", outline: "none", boxSizing: "border-box", marginBottom: 16 }}
@@ -1061,8 +1062,8 @@ export default function PrintPOS() {
               </AppSelect>
             </div>
           )}
-          <label style={{ fontSize: 13.5, fontWeight: 700, display: "block", marginBottom: 6, color: C.fg }}>الرصيد الافتتاحي للصندوق (د.ع)</label>
-          <input dir="ltr" value={opening} onChange={(e) => setOpening(e.target.value.replace(/[^0-9]/g, ""))}
+          <label htmlFor="print-pos-shift-opening" style={{ fontSize: 13.5, fontWeight: 700, display: "block", marginBottom: 6, color: C.fg }}>الرصيد الافتتاحي للصندوق (د.ع)</label>
+          <input id="print-pos-shift-opening" dir="ltr" value={opening} onChange={(e) => setOpening(e.target.value.replace(/[^0-9]/g, ""))}
             style={{ width: "100%", height: 48, border: `1.5px solid ${C.border}`, borderRadius: 10, background: C.muted, color: C.fg, fontFamily: "inherit", fontSize: 18, fontWeight: 800, padding: "0 14px", outline: "none", textAlign: "right", boxSizing: "border-box", marginBottom: 16 }} />
           {message && (
             <div style={{ fontSize: 13, color: message.kind === "ok" ? C.success : message.kind === "warn" ? C.amber : C.danger, marginBottom: 12 }}>{message.text}</div>
@@ -1138,50 +1139,28 @@ export default function PrintPOS() {
       )}
 
       {/* شريط الطلبات */}
-      <div style={{ display: "flex", alignItems: "center", gap: 5, padding: "5px 11px", background: C.bg, borderBottom: `1px solid ${C.border}`, flexShrink: 0, overflowX: "auto" }}>
+      <div role="tablist" aria-label="تبويبات طلبات الطباعة" className="[scrollbar-width:none] [&::-webkit-scrollbar]:hidden" style={{ display: "flex", flexWrap: "nowrap", alignItems: "center", gap: 5, padding: "5px 11px", background: "var(--macos-trough-bg, " + C.bg + ")", borderBottom: `1px solid ${C.border}`, flexShrink: 0, overflowX: "auto" }}>
         {tabs.map((t) => {
           const tt = t.cart.reduce((s, c) => s + c.price * c.qty, 0);
           const items = t.cart.reduce((s, c) => s + c.qty, 0);
           const active = t.id === activeId;
           return (
-            <div key={t.id} onClick={() => setActiveId(t.id)} style={{ display: "flex", alignItems: "center", gap: 6, padding: "7px 12px", borderRadius: 9, background: active ? C.primary : C.card, color: active ? C.primaryFg : C.fg, border: `${active ? 2 : 1.5}px solid ${active ? C.primary : C.border}`, cursor: "pointer", flexShrink: 0, whiteSpace: "nowrap", fontSize: 13, fontWeight: 700 }}>
+            <div key={t.id} role="tab" tabIndex={0} aria-selected={active} onClick={() => setActiveId(t.id)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setActiveId(t.id); } }} style={{ display: "flex", alignItems: "center", gap: 6, minHeight: 40, padding: "7px 12px", borderRadius: 10, background: active ? C.primary : C.card, color: active ? C.primaryFg : C.fg, border: `${active ? 2 : 1.5}px solid ${active ? C.primary : C.border}`, boxShadow: active ? "0 1px 3px rgba(0,0,0,0.14), inset 0 1px 0 rgba(255,255,255,0.18)" : "none", cursor: "pointer", flexShrink: 0, whiteSpace: "nowrap", fontSize: 13, fontWeight: 700, transition: "all .15s cubic-bezier(0.22, 1, 0.36, 1)" }}>
               <span>{t.label}</span>
               {tt > 0 && (
-                <span style={{ fontSize: 12, fontWeight: 800, direction: "ltr", opacity: active ? 1 : 0.75 }}>{fmt(tt)} د.ع</span>
+                <span style={{ fontSize: 12, fontWeight: 800, direction: "ltr", fontVariantNumeric: "tabular-nums", opacity: active ? 1 : 0.75 }}>{fmt(tt)} د.ع</span>
               )}
               {items > 0 && (
-                <span style={{ background: active ? "rgba(255,255,255,.25)" : C.muted, color: active ? "#fff" : C.mutedFg, borderRadius: 10, padding: "1px 7px", fontSize: 11, fontWeight: 700 }}>{items}</span>
+                <span style={{ background: active ? "rgba(255,255,255,.25)" : C.muted, color: active ? "#fff" : C.mutedFg, borderRadius: 10, padding: "1px 7px", fontSize: "var(--text-2xs)", fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>{items}</span>
               )}
               {tabs.length > 1 && (
-                <button onClick={(e) => { e.stopPropagation(); closeTab(t.id); }} aria-label="إغلاق التبويب" style={{ background: "none", border: "none", cursor: "pointer", padding: "0 2px", color: active ? "rgba(255,255,255,.7)" : C.mutedFg, lineHeight: 1, display: "inline-flex" }}><X aria-hidden size={13} /></button>
+                <button type="button" onClick={(e) => { e.stopPropagation(); closeTab(t.id); }} aria-label={`إغلاق ${t.label}`} style={{ background: "none", border: "none", cursor: "pointer", padding: "2px", color: active ? "rgba(255,255,255,.78)" : C.mutedFg, lineHeight: 1, display: "inline-flex", borderRadius: 4 }}><X aria-hidden size={13} /></button>
               )}
             </div>
           );
         })}
         {tabs.length < 6 && (
-          <button
-            type="button"
-            aria-label="طلب طباعة جديد"
-            onClick={addTab}
-            style={{
-              width: 34,
-              height: 34,
-              borderRadius: 8,
-              background: C.card,
-              border: `1.5px dashed ${C.border}`,
-              cursor: "pointer",
-              fontSize: 18,
-              color: C.mutedFg,
-              flexShrink: 0,
-              display: "inline-flex",
-              alignItems: "center",
-              justifyContent: "center",
-              lineHeight: 1,
-              transition: "all 0.15s ease",
-            }}
-          >
-            +
-          </button>
+          <button type="button" aria-label="طلب طباعة جديد" onClick={addTab} style={{ width: 40, height: 40, borderRadius: 10, background: C.card, border: `1.5px dashed ${C.border}`, cursor: "pointer", fontSize: 18, color: C.mutedFg, flexShrink: 0, display: "inline-flex", alignItems: "center", justifyContent: "center", lineHeight: 1, transition: "all 0.15s ease" }}>+</button>
         )}
       </div>
 

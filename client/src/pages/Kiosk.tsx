@@ -132,7 +132,7 @@ function KioskBrandHeader() {
       </div>
       <span
         style={{
-          fontSize: 11.5,
+          fontSize: 12,
           fontWeight: 800,
           color: "#F3C969",
           background: "rgba(200, 148, 10, 0.14)",
@@ -407,6 +407,7 @@ export default function Kiosk() {
           style={{ display: "flex", gap: 8 }}
         >
           <input
+            aria-label="رمز تفعيل الشاشة"
             value={manual}
             onChange={(e) => setManual(e.target.value)}
             placeholder="رمز تفعيل الشاشة"

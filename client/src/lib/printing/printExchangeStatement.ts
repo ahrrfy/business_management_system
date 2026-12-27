@@ -441,7 +441,7 @@ export function printPendingExchangeDepositsDoc(d: PendingExchangeDepositsPrintI
     title: "إيداعات الدولار المعلّقة",
     subtitle: "قائمة إيداعات الدولار بانتظار الاعتماد الثاني (فصل المهام والرقابة المالية)",
     fields: [
-      { label: "رقم التقرير", value: "REP-PENDING-USD-DEP" },
+      { label: "رقم التقرير", value: "تقرير-إيداعات-دولار-معلقة" },
       { label: "التاريخ", value: formatDate(new Date()) },
       { label: "العدد", value: String(d.count) },
       { label: "طُبع بواسطة", value: d.printedByName || "المحاسب" },

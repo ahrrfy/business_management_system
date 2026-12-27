@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
 import { IntlPhoneInput } from "@/components/form/IntlPhoneInput";
 import { Label } from "@/components/ui/label";
+import { selectClsFull as selectCls } from "@/lib/ui/formStyles";
 import { D } from "@/lib/money";
 import { trpc } from "@/lib/trpc";
 import Decimal from "decimal.js";
@@ -14,9 +15,6 @@ import { X } from "lucide-react";
 type Tier = "RETAIL" | "WHOLESALE" | "GOVERNMENT";
 
 const TIER_KEYS = Object.keys(TIER_LABEL) as Tier[];
-
-const selectCls =
-  "h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
 
 /** سطرٌ بسيط label-فوق-حقل لنموذج «إضافة عميل» المنبثق — يربط htmlFor تلقائياً. */
 function LabeledField({ id, label, children }: { id: string; label: string; children: ReactNode }) {
@@ -137,11 +135,11 @@ export default function CustomerPicker({ customerId, onCustomerChange, balance }
               </span>
               <span className="text-xs text-muted-foreground shrink-0">({TIER_LABEL[selectedTier]})</span>
               {fetchedCustomer.data?.creditLimit != null && Number(fetchedCustomer.data.creditLimit) === 0 ? (
-                <span className="text-[10px] px-1.5 py-0.5 rounded bg-destructive/15 text-destructive font-bold shrink-0">
+                <span className="text-2xs px-1.5 py-0.5 rounded bg-destructive/15 text-destructive font-bold shrink-0">
                   نقدي فقط
                 </span>
               ) : (
-                <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-bold shrink-0">
+                <span className="text-2xs px-1.5 py-0.5 rounded bg-[var(--sem-pos-bg)] text-[var(--sem-pos)] font-bold shrink-0">
                   يقبل الآجل
                 </span>
               )}
@@ -202,17 +200,17 @@ export default function CustomerPicker({ customerId, onCustomerChange, balance }
                             <span className="truncate">{s.name}</span>
                             <span className="text-xs text-muted-foreground shrink-0">({TIER_LABEL[tierKey]})</span>
                             {isCashOnly ? (
-                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-destructive/15 text-destructive font-medium shrink-0">
+                              <span className="text-2xs px-1.5 py-0.5 rounded bg-destructive/15 text-destructive font-medium shrink-0">
                                 نقدي فقط
                               </span>
                             ) : (
-                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-medium shrink-0">
+                              <span className="text-2xs px-1.5 py-0.5 rounded bg-[var(--sem-pos-bg)] text-[var(--sem-pos)] font-medium shrink-0">
                                 يقبل الآجل
                               </span>
                             )}
                             {balanceOptionText(s.currentBalance, "customer")}
                           </div>
-                          {s.phone && <span className="text-[11px] text-muted-foreground shrink-0" dir="ltr">{s.phone}</span>}
+                          {s.phone && <span className="text-xs text-muted-foreground shrink-0 tabular-nums" dir="ltr">{s.phone}</span>}
                         </button>
                       </li>
                     );

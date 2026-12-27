@@ -105,7 +105,7 @@ export function CompanyStatementBox({
         </div>
       </div>
       {statementMode && (
-        <p className="mt-2 text-[11px] font-bold text-[var(--sem-info)]">
+        <p className="mt-2 text-2xs font-bold text-[var(--sem-info)]">
           وضعُ الكشف مُفعَّل: الصفوف تبدأ غير محدَّدة. امسح باركود كل بوليصة لإضافتها إلى الطابور، أو حدّد الصف يدوياً عند الحاجة.
         </p>
       )}
@@ -123,7 +123,7 @@ export function CompanyStatementBox({
             const n = verdictNumbers(rec, v);
             if (n.shown.length === 0) return null;
             return (
-              <p key={v} className="text-[11px] text-muted-foreground">
+              <p key={v} className="text-2xs text-muted-foreground">
                 <span className="font-bold">{STATEMENT_VERDICT_LABEL_AR[v]}:</span>{" "}
                 {v === "MISMATCH"
                   ? rec.lines.filter((l) => l.verdict === "MISMATCH").slice(0, 5).map((l) => (

@@ -94,9 +94,9 @@ export function ReceiptOverlay({
               transition={{ duration: 1.1, repeat: Infinity, ease: "easeInOut" }}
               className="inline-block size-2 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.8)]"
             />
-            <span className="text-[11px] font-semibold text-slate-300">طابعة الاستقبال الحرارية</span>
+            <span className="text-xs font-semibold text-slate-300">طابعة الاستقبال الحرارية</span>
           </div>
-          <span className="text-[10px] text-slate-400">حراري 80مم</span>
+          <span className="text-2xs text-slate-400">حراري 80مم</span>
           {/* شق خروج الورقة في المنتصف */}
           <div className="absolute -bottom-[2px] left-1/2 h-[3px] w-[88%] -translate-x-1/2 rounded bg-slate-950" />
         </div>

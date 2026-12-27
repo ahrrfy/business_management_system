@@ -88,13 +88,13 @@ export function CredentialsShare({
           <CheckCircle2 aria-hidden className="size-4" /> تمّ إنشاء الحساب بنجاح
         </CardTitle>
         {onClose && (
-          <Button variant="ghost" size="icon" className="h-6 w-6" onClick={onClose}>
-            <XIcon className="h-4 w-4" />
+          <Button variant="ghost" size="icon" className="h-6 w-6" onClick={onClose} aria-label="إغلاق">
+            <XIcon aria-hidden className="h-4 w-4" />
           </Button>
         )}
       </CardHeader>
       <CardContent className="space-y-3">
-        <div className="rounded-md bg-white dark:bg-black/20 border p-3 font-mono text-sm space-y-1 text-right" dir="rtl">
+        <div className="rounded-xl border border-border/80 bg-[var(--macos-well-bg,var(--card))] p-3 font-mono text-sm space-y-1 text-right shadow-[var(--macos-well-shadow)]" dir="rtl">
           <div><span className="text-muted-foreground text-xs">الاسم: </span>{name}</div>
           {jobTitle?.trim() ? (
             <div><span className="text-muted-foreground text-xs">المسمّى: </span>{jobTitle}</div>

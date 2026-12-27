@@ -196,9 +196,9 @@ export default function AssetEdit() {
         <CardHeader><CardTitle className="text-base">الإهلاك</CardTitle></CardHeader>
         <CardContent className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {form.category === "land" ? (
-            <div className="md:col-span-3 rounded-md border border-sky-500/25 dark:border-sky-400/30 bg-sky-500/10 dark:bg-sky-400/10 p-3.5 text-sm text-sky-900 dark:text-sky-200">
+            <div className="md:col-span-3 rounded-md border border-[var(--sem-info)]/35 bg-[var(--sem-info-bg)] p-3.5 text-sm text-[var(--sem-info)]">
               <p className="font-semibold mb-0.5">أصل غير خاضع للاستهلاك (الأراضي)</p>
-              <p className="text-xs text-sky-800/85 dark:text-sky-200/80">
+              <p className="text-xs text-foreground/85">
                 الأراضي غير قابلة للإهلاك؛ تبقى قيمتها الدفترية مساوية لتكلفة الاقتناء.
               </p>
             </div>

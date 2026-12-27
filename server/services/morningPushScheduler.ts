@@ -17,8 +17,73 @@ import { getDashboardMetrics } from "./reports/dashboard";
 import { createAppNotification } from "./appNotificationService";
 import { baghdadToday } from "./businessDay";
 import { applyDueEmployeeTransfersTx } from "./employeeTransferService";
+import { getExpiringDocumentsAlerts } from "./employeeDocumentService";
+import { getProbationAlerts } from "./employeeContractService";
 import { withTx } from "./tx";
 import { notifyAnnualZakatDue } from "./zakatSadaqah/zakatReminder";
+
+export async function notifyExpiringHrDocumentsAndProbation(
+  now = new Date(),
+): Promise<{ created: number; skippedAlreadySent: number }> {
+  const db = getDb();
+  if (!db) return { created: 0, skippedAlreadySent: 0 };
+  const today = baghdadToday(now);
+  const [docs, probations] = await Promise.all([
+    getExpiringDocumentsAlerts(60, null),
+    getProbationAlerts(15, null),
+  ]);
+  const activeDocs = docs.filter(
+    (d) => d.daysRemaining <= Number(d.alertDaysBefore ?? 30),
+  );
+  if (activeDocs.length === 0 && probations.length === 0) {
+    return { created: 0, skippedAlreadySent: 0 };
+  }
+
+  const recipients = await db
+    .select({
+      id: users.id,
+      role: users.role,
+      branchId: users.branchId,
+      isOwner: users.isOwner,
+    })
+    .from(users)
+    .where(
+      and(
+        eq(users.isActive, true),
+        or(
+          inArray(users.role, ["admin", "manager"]),
+          eq(users.isOwner, true),
+        ),
+      ),
+    );
+
+  let created = 0;
+  let skippedAlreadySent = 0;
+  for (const recipient of recipients) {
+    const parts: string[] = [];
+    if (activeDocs.length > 0) {
+      parts.push(`${activeDocs.length} مستند رسمي منتهٍ أو قارب الانتهاء`);
+    }
+    if (probations.length > 0) {
+      parts.push(`${probations.length} عقد ضمن نهاية فترة التجربة`);
+    }
+    const outcome = await createAppNotification({
+      userId: recipient.id,
+      kind: "SYSTEM",
+      family: "ADMIN",
+      title: "تنبيهات صلاحية وثائق وعقود الموظفين",
+      body: `${parts.join(" · ")} — راجع ملفات الموظفين لاتخاذ الإجراء.`,
+      route: "/hr?tab=employees",
+      eventKey: `hr-expiry-probation:${today}:${recipient.id}`,
+      entityType: "employeeDocument",
+      requiresAction: true,
+      lockScreenSafe: true,
+    });
+    if (outcome.created) created++;
+    else skippedAlreadySent++;
+  }
+  return { created, skippedAlreadySent };
+}
 
 export async function notifyUpcomingPayrollDue(
   now = new Date(),
@@ -269,6 +334,14 @@ export async function runMorningBriefPush(): Promise<MorningPushRunResult> {
     result.skippedAlreadySent += zakatReminder.skippedAlreadySent;
   } catch (err) {
     logger.warn({ err }, "morningPush: فشل إشعار تذكير الزكاة");
+    result.failed++;
+  }
+  try {
+    const hrAlerts = await notifyExpiringHrDocumentsAndProbation();
+    result.sent += hrAlerts.created;
+    result.skippedAlreadySent += hrAlerts.skippedAlreadySent;
+  } catch (err) {
+    logger.warn({ err }, "morningPush: فشل إشعار تنبيهات وثائق وعقود الموظفين");
     result.failed++;
   }
   try {

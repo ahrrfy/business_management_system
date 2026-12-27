@@ -358,7 +358,7 @@ export default function HrDevices() {
               </span>
               <span className="min-w-0">
                 <span className="block truncate font-semibold">{d.name}</span>
-                <span className="block truncate text-[11px] text-muted-foreground" dir="ltr">
+                <span className="block truncate text-2xs text-muted-foreground" dir="ltr">
                   {d.serialNumber ?? d.model ?? "—"}
                 </span>
               </span>
@@ -374,7 +374,7 @@ export default function HrDevices() {
           <span className="text-xs">
             <span className="block font-medium">{row.original.branchName ?? "بلا فرع"}</span>
             {row.original.location && (
-              <span className="block truncate text-[11px] text-muted-foreground">{row.original.location}</span>
+              <span className="block truncate text-2xs text-muted-foreground">{row.original.location}</span>
             )}
           </span>
         ),
@@ -404,7 +404,7 @@ export default function HrDevices() {
         // نصٌّ نسبيّ بالعربية («قبل ٣ دقائق») لا تاريخٌ لاتينيّ ⇒ بلا عزل اتّجاه.
         meta: { align: "center", width: "date" },
         cell: ({ row }) => (
-          <span className="text-[11px] text-muted-foreground">{fmtRelativeTime(row.original.lastSeenAt)}</span>
+          <span className="text-2xs text-muted-foreground">{fmtRelativeTime(row.original.lastSeenAt)}</span>
         ),
       },
       {
@@ -416,7 +416,7 @@ export default function HrDevices() {
           <span className="text-xs">
             <span className="font-semibold">{(row.original.receivedPunches ?? 0).toLocaleString("en-US")}</span>
             {(row.original.pendingPunches ?? 0) > 0 && (
-              <span className="mt-0.5 block text-[10px] text-[var(--sem-warn)]">
+              <span className="mt-0.5 block text-2xs text-[var(--sem-warn)]">
                 {row.original.pendingPunches} بلا موظف
               </span>
             )}
@@ -786,7 +786,7 @@ export default function HrDevices() {
             <div className="flex flex-wrap items-center gap-2">
               <div className="flex shrink-0 items-baseline gap-2">
                 <CardTitle className="text-sm">الأجهزة</CardTitle>
-                <span className="text-[11px] text-muted-foreground">
+                <span className="text-2xs text-muted-foreground">
                   {visibleDevices.length} صف
                 </span>
               </div>
@@ -969,7 +969,7 @@ export default function HrDevices() {
               emptyState="لا أجهزة بعد. أضف جهازاً أو وجّهه إلى الخادم ليظهر هنا."
               emptyFilteredState="لا توجد أجهزة مطابقة للبحث والفلاتر."
             />
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2.5 text-[11px] text-muted-foreground">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2.5 text-2xs text-muted-foreground">
               <span>
                 عرض {visibleDevices.length} من {total} جهاز
               </span>

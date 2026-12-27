@@ -85,7 +85,7 @@ export default function SalesRegister() {
               {formatQuantity(row.original.quantity)}
             </span>
             <span
-              className="text-[11px] text-muted-foreground tabular-nums"
+              className="text-2xs text-muted-foreground tabular-nums"
               title={`سعر البيع: ${fmtAr(row.original.unitPrice)}`}
             >
               بسعر {fmtAr(row.original.unitPrice)}
@@ -116,7 +116,7 @@ export default function SalesRegister() {
                 {fmtAr(row.original.profit)}
               </span>
               <span
-                className="text-[11px] text-muted-foreground tabular-nums"
+                className="text-2xs text-muted-foreground tabular-nums"
                 title={`تكلفة الوحدة: ${fmtAr(row.original.unitCost)}`}
               >
                 تكلفة: {fmtAr(row.original.unitCost)}
@@ -274,7 +274,7 @@ export default function SalesRegister() {
         <div className="flex flex-wrap items-end gap-3">
           <PeriodFilter value={period} onChange={changePeriod} />
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground">الفرع</label>
+            <label className="text-2xs text-muted-foreground">الفرع</label>
             <ScopedBranchSelect
               className="h-9"
               user={me.data}
@@ -285,7 +285,7 @@ export default function SalesRegister() {
             />
           </div>
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground">بحث</label>
+            <label className="text-2xs text-muted-foreground">بحث</label>
             <UnifiedSearchInput
               value={query}
               onChange={(val) => {

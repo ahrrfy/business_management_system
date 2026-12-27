@@ -105,7 +105,7 @@ export function ActionButtons({
           ) : (
             <span className="inline-flex items-center gap-1.5">
               <Check aria-hidden className="size-4" /> {primaryLabel ?? "حفظ واعتماد"}
-              <kbd className="ms-auto rounded bg-white/25 px-1.5 py-0.5 font-mono text-[10px] font-bold">F4</kbd>
+              <kbd className="ms-auto rounded bg-white/25 px-1.5 py-0.5 font-mono text-2xs font-bold">F4</kbd>
             </span>
           )}
         </Button>
@@ -134,7 +134,7 @@ export function ActionButtons({
               className="h-9 text-xs"
             >
               <Printer aria-hidden className="size-4" /> {printLabel ?? "حفظ وطباعة"}
-              <kbd className="ms-1 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] font-bold">F9</kbd>
+              <kbd className="ms-1 rounded bg-muted px-1.5 py-0.5 font-mono text-2xs font-bold">F9</kbd>
             </Button>
           )}
         </div>

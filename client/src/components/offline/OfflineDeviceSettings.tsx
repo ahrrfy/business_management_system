@@ -99,7 +99,7 @@ export function OfflineDeviceSettings({
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <p className="font-bold">البيع النقدي دون اتصال</p>
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             {elevated
               ? "مفعل تلقائياً على كل جهاز؛ التعطيل يستبعد هذا الجهاز وحده."
               : "مفعل تلقائياً؛ تعطيل هذا الجهاز قرار إداري من حساب المدير."}
@@ -124,7 +124,7 @@ export function OfflineDeviceSettings({
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 flex-1 basis-40">
           <p className="font-bold">التخزين الدائم للمتصفح</p>
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             لا تمسح بيانات المتصفح على جهاز الكاشير؛ المسح يمحو الكتالوج وطابور
             المزامنة.
           </p>
@@ -158,7 +158,7 @@ export function OfflineDeviceSettings({
             </span>
           ) : null}
         </p>
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           يفتح شاشة الكاشير عند تشغيل الجهاز والاتصال مقطوع (
           {profile?.name ?? "سجل الدخول أولاً"}).
         </p>

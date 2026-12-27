@@ -870,7 +870,7 @@ export default function CountPortal() {
             <p className="truncate text-sm font-bold">
               {st.session.name} <span className="font-normal text-muted-foreground">— {st.session.branchName}</span>
             </p>
-            <p className="mt-0.5 flex items-center gap-1 text-[12px] text-muted-foreground">
+            <p className="mt-0.5 flex items-center gap-1 text-xs text-muted-foreground">
               مرحباً {firstName}
               <Hand aria-hidden className="size-3.5" />
               {st.assignment.zone ? <span>· منطقتك: {st.assignment.zone}</span> : null}
@@ -878,12 +878,12 @@ export default function CountPortal() {
           </div>
           <div className="flex shrink-0 items-center gap-1.5 pt-0.5">
             {queueCount > 0 && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--sem-warn-bg)] px-2 py-0.5 text-[11px] font-bold text-[var(--sem-warn)]" title="عدّات بانتظار المزامنة">
+              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--sem-warn-bg)] px-2 py-0.5 text-2xs font-bold text-[var(--sem-warn)]" title="عدّات بانتظار المزامنة">
                 <Hourglass aria-hidden className="size-3" /> {fmtInt(queueCount)}
               </span>
             )}
             {st.session.blind && (
-              <span className="rounded-full bg-violet-100 px-2 py-0.5 text-[11px] font-bold text-violet-700 dark:bg-violet-950 dark:text-violet-300">
+              <span className="rounded-full bg-violet-100 px-2 py-0.5 text-2xs font-bold text-violet-700 dark:bg-violet-950 dark:text-violet-300">
                 جرد أعمى
               </span>
             )}
@@ -943,7 +943,7 @@ export default function CountPortal() {
                   {t.productName}
                   {t.variantName ? <span className="font-normal text-muted-foreground"> {t.variantName}</span> : null}
                 </span>
-                <span className="block truncate text-[11px] font-normal text-[var(--sem-warn)]">السبب: {t.reason}</span>
+                <span className="block truncate text-2xs font-normal text-[var(--sem-warn)]">السبب: {t.reason}</span>
               </span>
               <span className="shrink-0 text-[var(--sem-warn)]">عدّ الآن ←</span>
             </button>
@@ -1057,7 +1057,7 @@ export default function CountPortal() {
                   {i.productName}
                   {i.variantName ? <span className="font-normal text-muted-foreground"> {i.variantName}</span> : null}
                 </p>
-                <p className="truncate font-mono text-[10px] text-muted-foreground" dir="ltr">
+                <p className="truncate font-mono text-2xs text-muted-foreground" dir="ltr">
                   {[bc, i.sku].filter(Boolean).join(" · ") || "—"}
                 </p>
               </div>
@@ -1084,7 +1084,7 @@ export default function CountPortal() {
               onClick={() => setShowOthers((v) => !v)}
               className="flex w-full items-center justify-between rounded-lg px-1 py-2 text-right"
             >
-              <span className="text-[12px] font-bold text-muted-foreground">
+              <span className="text-xs font-bold text-muted-foreground">
                 من مناطق الزملاء ({fmtInt(needle ? otherFiltered.length : otherAll.length)}) —{" "}
                 {dupBlocked ? "مقفلة (سياسة الجلسة: منع العدّ المكرر)" : "متاح عدّ تحقّقي للمعدود منها"}
               </span>
@@ -1152,7 +1152,7 @@ export default function CountPortal() {
                         {i.productName}
                         {i.variantName ? <span className="font-normal text-muted-foreground"> {i.variantName}</span> : null}
                       </p>
-                      <p className="truncate text-[10px] text-muted-foreground">
+                      <p className="truncate text-2xs text-muted-foreground">
                         {/* جرد أعمى: «معدود من زميل» بلا أي كمية */}
                         {i.colleagueCounted ? "معدود من زميل" : "لم يُعدّ بعد"}
                         {verifiedByMe ? (

@@ -750,16 +750,19 @@ export default function VoucherCategories() {
           </CardHeader>
           <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div className="space-y-1">
-              <Label>الاسم *</Label>
+              <Label htmlFor="voucher-cat-name">الاسم *</Label>
               <Input
+                id="voucher-cat-name"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="مَثلاً: إعلانات ومُلصقات"
               />
             </div>
             <div className="space-y-1">
-              <Label>الاتجاه *</Label>
+              <Label htmlFor="voucher-cat-direction">الاتجاه *</Label>
               <AppSelect
+                id="voucher-cat-direction"
+                aria-label="الاتجاه"
                 className="h-9"
                 value={direction}
                 onValueChange={(value) => {
@@ -811,16 +814,18 @@ export default function VoucherCategories() {
               </p>
             </div>
             <div className="space-y-1 md:col-span-2">
-              <Label>الوَصف (اختياري)</Label>
+              <Label htmlFor="voucher-cat-desc">الوَصف (اختياري)</Label>
               <Input
+                id="voucher-cat-desc"
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="شَرح مُختصر للفئة"
               />
             </div>
             <div className="space-y-1">
-              <Label>ترتيب العرض</Label>
+              <Label htmlFor="voucher-cat-sort">ترتيب العرض</Label>
               <Input
+                id="voucher-cat-sort"
                 type="number"
                 value={sortOrder}
                 onChange={(e) => setSortOrder(Number(e.target.value) || 0)}

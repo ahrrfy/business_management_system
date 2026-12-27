@@ -110,6 +110,7 @@ export function PipelineTransitionDialog({
               <Label htmlFor="transition-invoice">فاتورة الفوز</Label>
               <Input
                 id="transition-invoice-search"
+                aria-label="بحث برقم الفاتورة أو اسم العميل"
                 value={invoiceSearch}
                 onChange={(event) => setInvoiceSearch(event.target.value)}
                 placeholder="بحث برقم الفاتورة او اسم العميل..."

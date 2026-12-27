@@ -115,7 +115,7 @@ export function BundleKitReviewStep({
             <span className="font-mono text-muted-foreground" dir="ltr">
               {bundleSku}
             </span>
-            <Badge variant="outline" className="text-[10px] py-0 px-1.5 whitespace-nowrap shrink-0">
+            <Badge variant="outline" className="text-2xs py-0 px-1.5 whitespace-nowrap shrink-0">
               {requestedBundleQty} طقم
             </Badge>
           </div>
@@ -142,7 +142,7 @@ export function BundleKitReviewStep({
           <div className="font-bold text-sm text-[var(--sem-pos)]">
             {formatIqd(estimatedTotalCost)}
           </div>
-          <div className="text-[11px] text-muted-foreground">
+          <div className="text-2xs text-muted-foreground">
             مواد: {formatIqd(estimatedMaterialsCost)} + عمالة: {formatIqd(estimatedLaborCost)}
           </div>
         </div>
@@ -182,7 +182,7 @@ export function BundleKitReviewStep({
                         <span className="font-semibold text-foreground">
                           {comp?.productName ?? `#${b.variantId}`}
                         </span>
-                        <span className="block font-mono text-[10px] text-muted-foreground tabular-nums" dir="ltr">
+                        <span className="block font-mono text-2xs text-muted-foreground tabular-nums" dir="ltr">
                           {comp?.sku}
                         </span>
                       </td>
@@ -317,7 +317,7 @@ export function BundleKitReviewStep({
                           {o.orderNumber}
                         </span>{" "}
                         — {o.title}
-                        <span className="block text-[11px] text-muted-foreground">
+                        <span className="block text-2xs text-muted-foreground">
                           {o.customerName ?? "عميل نقدي"}
                         </span>
                       </button>

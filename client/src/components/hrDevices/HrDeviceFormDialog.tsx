@@ -150,7 +150,7 @@ export function HrDeviceFormDialog({
             />
           </div>
         </fieldset>
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-2xs text-muted-foreground">
           عند التسجيل المسبق يلزم ربط الرقم التسلسلي بعنوان جهاز فريد. الشبكات
           المشتركة أو NAT تحتاج مفتاح جهاز خاصاً في إعداد الخادم. لا تُقبل
           بصمات الجهاز المكتشف قبل الاعتماد.

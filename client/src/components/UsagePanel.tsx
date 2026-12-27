@@ -34,7 +34,7 @@ export function UsagePanel({
         {active.map((c) => (
           <span
             key={c.key}
-            className="inline-flex items-center gap-1 rounded-md border border-border/70 bg-muted/45 px-2 py-0.5 text-[11px] text-foreground"
+            className="inline-flex items-center gap-1 rounded-md border border-border/70 bg-muted/45 px-2 py-0.5 text-xs text-foreground"
           >
             <span className="text-muted-foreground">{c.label}:</span>
             <span dir="ltr" className="tabular-nums font-bold">

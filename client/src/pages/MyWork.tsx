@@ -408,11 +408,28 @@ export default function MyWork() {
       />
 
       {/* شريط التحكم الأفقي الموحد بنمط macOS Segmented Control + الفلاتر المدمجة في صف واحد */}
-      <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-border/75 bg-card/90 p-1.5 shadow-2xs backdrop-blur-sm">
+      <div
+        data-workspace-bar
+        className="flex flex-wrap items-center gap-2 rounded-2xl border border-border/80 bg-card/86 p-1.5 shadow-2xs backdrop-blur-xl"
+      >
         <div
-          className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-border/75 bg-muted/55 p-1"
+          className="inline-flex max-w-full shrink-0 flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/80 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           role="tablist"
           aria-label="أقسام مطلوب مني الآن"
+          onKeyDown={(e) => {
+            if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+            const idx = MY_WORK_TABS.findIndex((t) => t.value === activeTab);
+            if (idx < 0 || MY_WORK_TABS.length < 2) return;
+            e.preventDefault();
+            const delta = e.key === "ArrowLeft" ? 1 : -1;
+            const nextIdx = (idx + delta + MY_WORK_TABS.length) % MY_WORK_TABS.length;
+            const nextTab = MY_WORK_TABS[nextIdx];
+            if (nextTab) {
+              selectTab(nextTab.value);
+              const tabs = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+              tabs[nextIdx]?.focus();
+            }
+          }}
         >
           {MY_WORK_TABS.map((tab) => {
             const Icon = tab.icon;
@@ -428,21 +445,24 @@ export default function MyWork() {
                 aria-selected={selected}
                 aria-controls={`my-work-panel-${tab.value}`}
                 onClick={() => selectTab(tab.value)}
+                onFocus={(e) =>
+                  e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })
+                }
                 title={tab.description}
-                className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-extrabold transition-all ${
+                className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[9px] border px-3 text-xs font-extrabold transition-all duration-150 outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))] ${
                   selected
-                    ? "bg-background text-foreground shadow-xs ring-1 ring-border/70"
-                    : "text-muted-foreground hover:bg-background/50 hover:text-foreground"
+                    ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+                    : "border-transparent text-muted-foreground hover:bg-background/50 hover:text-foreground"
                 }`}
               >
                 <Icon
                   aria-hidden
-                  className={`size-3.5 ${selected ? "text-[#0A6B53]" : ""}`}
+                  className={`size-3.5 ${selected ? "text-primary" : ""}`}
                 />
                 <span>{tab.label}</span>
                 {tabCount > 0 && (
                   <span
-                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-black tabular-nums leading-none ${
+                    className={`rounded-full px-1.5 py-0.5 text-2xs font-black tabular-nums leading-none ${
                       selected
                         ? tab.value === "decisions"
                           ? "bg-[var(--sem-warn-bg)] text-[var(--sem-warn)]"
@@ -621,7 +641,7 @@ export default function MyWork() {
               </div>
               <Link
                 href="/store-admin?tab=orders"
-                className="inline-flex items-center gap-1 text-[11px] font-bold text-primary hover:underline"
+                className="inline-flex items-center gap-1 text-xs font-bold text-primary hover:underline"
               >
                 <span>شاشة التجهيز الكاملة</span>
                 <ExternalLink aria-hidden className="size-3" />
@@ -636,17 +656,17 @@ export default function MyWork() {
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5 font-bold text-xs">
                       <span>#{ord.orderNumber}</span>
-                      <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground">
+                      <span className="rounded-full bg-muted px-1.5 py-0.5 text-2xs font-semibold text-muted-foreground">
                         {orderStatusLabel(ord.status)}
                       </span>
                     </div>
-                    <div className="truncate text-[11px] text-muted-foreground mt-0.5">
+                    <div className="truncate text-xs text-muted-foreground mt-0.5">
                       {ord.customerName ?? "عميل"} · {fmtInt(ord.total)} د.ع
                     </div>
                   </div>
                   <Link
                     href={`/store-admin?tab=orders&orderId=${ord.id}&search=${encodeURIComponent(ord.orderNumber)}`}
-                    className="shrink-0 rounded-md border border-primary/30 bg-primary/10 px-2 py-1 text-[11px] font-bold text-primary hover:bg-primary/20"
+                    className="shrink-0 rounded-md border border-primary/30 bg-primary/10 px-2 py-1 text-xs font-bold text-primary hover:bg-primary/20"
                   >
                     تجهيز
                   </Link>

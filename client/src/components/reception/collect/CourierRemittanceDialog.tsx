@@ -192,7 +192,7 @@ export function CourierRemittanceDialog({
             {tender.problem && (
               <p className="text-xs font-bold text-destructive">{tender.problem}</p>
             )}
-            <p className="text-[11px] leading-5 text-muted-foreground">
+            <p className="text-2xs leading-5 text-muted-foreground">
               وسائل الاستلام المعتمدة: نقدي (إلى الدرج أو الخزينة) أو بطاقة (عبر جهاز الدفع المؤكد) أو تقسيم (نقدي + بطاقة).
             </p>
           </div>

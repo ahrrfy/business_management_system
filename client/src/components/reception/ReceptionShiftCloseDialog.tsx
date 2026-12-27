@@ -363,7 +363,7 @@ export function ReceptionShiftCloseDialog({
                     </span>
                   </div>
                 )}
-                <p className="text-[11px] text-muted-foreground leading-relaxed">
+                <p className="text-2xs text-muted-foreground leading-relaxed">
                   مبيعات البطاقة تُحوَّل مباشرة للحساب المصرفي ولا تدخل في عدّ نقد الدرج؛ عدّ النقد الورقي الموجود أمامك فقط.
                 </p>
               </div>
@@ -427,7 +427,7 @@ export function ReceptionShiftCloseDialog({
               </div>
             )}
             {hasRecVariance && (
-              <div className="mt-4 space-y-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5">
+              <div className="mt-4 space-y-3 rounded-xl border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] p-3.5">
                 <div>
                   <p className="text-sm font-extrabold text-foreground">
                     يوجد فرق نقدي ({recDiff != null && recDiff > 0 ? "زيادة" : "عجز"} بقيمة {recDiff != null ? fmt(Math.abs(recDiff)) : 0} د.ع)
@@ -480,8 +480,9 @@ export function ReceptionShiftCloseDialog({
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold mb-1">بيان وتبرير الفرق:</label>
+                    <label htmlFor="rec-variance-reason-text" className="block text-xs font-bold mb-1">بيان وتبرير الفرق:</label>
                     <input
+                      id="rec-variance-reason-text"
                       type="text"
                       value={varianceReason}
                       onChange={(e) => setVarianceReason(e.target.value)}

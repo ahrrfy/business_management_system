@@ -41,12 +41,12 @@ export function StatementPeriodDetailBar({
     <div className="flex flex-wrap items-end justify-between gap-2.5">
       <div className="flex flex-wrap items-end gap-2">
         <div className="space-y-1 w-36">
-          <Label className="text-[11px] text-muted-foreground">من تاريخ</Label>
-          <Input type="date" dir="ltr" className="h-8 text-xs" value={from} onChange={(e) => onRangeChange({ from: e.target.value, to })} />
+          <Label className="text-2xs text-muted-foreground">من تاريخ</Label>
+          <Input type="date" aria-label="من تاريخ" dir="ltr" className="h-8 text-xs" value={from} onChange={(e) => onRangeChange({ from: e.target.value, to })} />
         </div>
         <div className="space-y-1 w-36">
-          <Label className="text-[11px] text-muted-foreground">إلى تاريخ</Label>
-          <Input type="date" dir="ltr" className="h-8 text-xs" value={to} onChange={(e) => onRangeChange({ from, to: e.target.value })} />
+          <Label className="text-2xs text-muted-foreground">إلى تاريخ</Label>
+          <Input type="date" aria-label="إلى تاريخ" dir="ltr" className="h-8 text-xs" value={to} onChange={(e) => onRangeChange({ from, to: e.target.value })} />
         </div>
         <div className="flex flex-wrap gap-1">
           {presets.map((p) => {

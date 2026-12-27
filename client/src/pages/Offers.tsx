@@ -5,6 +5,7 @@ import { useContext, useMemo, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
 import { PageHeader } from "@/components/PageHeader";
@@ -264,21 +265,21 @@ export default function Offers() {
               placeholder="بحث بالاسم…"
               barcode={false}
             />
-            <AppSelect value={channelFilter} onValueChange={(v) => setChannelFilter(v as ChannelFilter)} className="h-8 w-44" size="sm">
+            <AppSelect aria-label="تصفية حسب القناة" value={channelFilter} onValueChange={(v) => setChannelFilter(v as ChannelFilter)} className="h-8 w-44" size="sm">
               <option value="ALL">كل القنوات</option>
               <option value="SHARED">مشترك (نقطة البيع والمتجر)</option>
               <option value="POS_ONLY">نقطة البيع فقط</option>
               <option value="STORE_ONLY">المتجر الإلكتروني فقط</option>
             </AppSelect>
-            <AppSelect value={validityFilter} onValueChange={(v) => setValidityFilter(v as ValidityFilter)} className="h-8 w-32" size="sm">
+            <AppSelect aria-label="تصفية حسب حالة الصلاحية" value={validityFilter} onValueChange={(v) => setValidityFilter(v as ValidityFilter)} className="h-8 w-32" size="sm">
               <option value="ALL">كل الحالات</option>
               <option value="CURRENT">ساري الآن</option>
               <option value="SCHEDULED">يبدأ لاحقاً</option>
               <option value="EXPIRED">منتهٍ تاريخياً</option>
             </AppSelect>
             <label className="text-xs text-muted-foreground flex items-center gap-1.5 select-none cursor-pointer">
-              <input type="checkbox" checked={includeInactive} onChange={(e) => setIncludeInactive(e.target.checked)} />
-              تضمين المعطَّلة
+              <Checkbox checked={includeInactive} onCheckedChange={(checked) => setIncludeInactive(checked === true)} />
+              <span>تضمين المعطَّلة</span>
             </label>
             <div className="flex items-center gap-1.5">
               <Button size="sm" variant="outline" onClick={() => handleExport("xlsx")} className="gap-1.5 h-8">

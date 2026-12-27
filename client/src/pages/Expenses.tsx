@@ -884,11 +884,11 @@ export default function Expenses() {
         <Card className="gap-0 overflow-hidden py-0">
           <CardContent className="flex items-start justify-between gap-2 px-3 py-2">
             <div>
-              <p className="text-[11px] text-muted-foreground">إجمالي النافذ</p>
+              <p className="text-2xs text-muted-foreground">إجمالي النافذ</p>
               <p className="text-lg font-bold tabular-nums" dir="ltr">
                 {metric(totals.active ?? 0)}
               </p>
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-2xs text-muted-foreground">
                 {Number(totals.count ?? 0).toLocaleString("ar-IQ-u-nu-latn")}{" "}
                 إجمالي السجلات ضمن الفلتر
               </p>
@@ -901,11 +901,11 @@ export default function Expenses() {
         <Card className="gap-0 overflow-hidden py-0">
           <CardContent className="flex items-start justify-between gap-2 px-3 py-2">
             <div>
-              <p className="text-[11px] text-muted-foreground">من الأدراج</p>
+              <p className="text-2xs text-muted-foreground">من الأدراج</p>
               <p className="text-lg font-bold tabular-nums" dir="ltr">
                 {metric(totals.drawer)}
               </p>
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-2xs text-muted-foreground">
                 غير نقدي: <span dir="ltr">{metric(totals.nonCash)}</span> · مستحق غير مدفوع: <span dir="ltr">{metric(totals.accruedUnpaid)}</span>
               </p>
             </div>
@@ -917,11 +917,11 @@ export default function Expenses() {
         <Card className="gap-0 overflow-hidden py-0">
           <CardContent className="flex items-start justify-between gap-2 px-3 py-2">
             <div>
-              <p className="text-[11px] text-muted-foreground">من الخزينة</p>
+              <p className="text-2xs text-muted-foreground">من الخزينة</p>
               <p className="text-lg font-bold tabular-nums" dir="ltr">
                 {metric(totals.treasury)}
               </p>
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-2xs text-muted-foreground">
                 من المخزون: <span dir="ltr">{metric(totals.stock)}</span> · استحقاق مسوّى: <span dir="ltr">{metric(totals.accruedPaid)}</span>
               </p>
             </div>
@@ -933,13 +933,13 @@ export default function Expenses() {
         <Card className="gap-0 overflow-hidden py-0">
           <CardContent className="flex items-start justify-between gap-2 px-3 py-2">
             <div>
-              <p className="text-[11px] text-muted-foreground">يحتاج تدقيقاً</p>
+              <p className="text-2xs text-muted-foreground">يحتاج تدقيقاً</p>
               <p className="text-lg font-bold tabular-nums" dir="ltr">
                 {Number(totals.needsAudit ?? pageNeedsAudit).toLocaleString(
                   "ar-IQ-u-nu-latn",
                 )}
               </p>
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-2xs text-muted-foreground">
                 بانتظار الاعتماد:{" "}
                 <span dir="ltr">{metric(totals.pendingApproval)}</span>
                 {" · "}مرفوض: <span dir="ltr">{metric(totals.rejected)}</span>
@@ -1050,7 +1050,7 @@ export default function Expenses() {
                 <span className="block text-xs font-semibold">
                   {item.label}
                 </span>
-                <span className="text-[11px] text-primary">عرض السجلات</span>
+                <span className="text-2xs text-primary">عرض السجلات</span>
               </span>
               <span className="text-xl font-bold tabular-nums" dir="ltr">
                 {item.count.toLocaleString("ar-IQ-u-nu-latn")}

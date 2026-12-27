@@ -9,18 +9,18 @@
 :root {
   /* WCAG AA (الوضع الفاتح): أُظلِمت قِيَم L لتصمد الألوان كنصّ (≥٤.٥) وكشارات (نصّ ملوّن على تظليل ≥٤.٥).
    * كانت تفشل: stock-low نصّ ٢.٧٣/شارة ٢.٤٢، stock-ok شارة ٤.٠٣، status-pending شارة ٤.٢٥، money-positive نصّ ٤.٥٦ (شعرة). */
-  --money-positive: oklch(0.505 0.120 152); /* أخضر هادئ */
-  --money-negative: oklch(0.530 0.170 27); /* أحمر طوبيّ */
+  --money-positive: oklch(0.455 0.120 152); /* أخضر هادئ عالي التباين ≥5:1 */
+  --money-negative: oklch(0.465 0.175 27); /* أحمر طوبيّ عالي التباين ≥5:1 */
   --money-neutral: var(--muted-foreground);
-  --stock-ok: oklch(0.505 0.120 152);
-  --stock-low: oklch(0.520 0.110 80); /* كهرماني هادئ */
-  --stock-out: oklch(0.530 0.170 27); /* أحمر طوبيّ */
-  --status-pending: oklch(0.505 0.120 240); /* أزرق معلوماتي */
-  --status-active: oklch(0.505 0.120 152);
-  --status-done: oklch(0.505 0.110 200);
+  --stock-ok: oklch(0.455 0.120 152);
+  --stock-low: oklch(0.455 0.115 80); /* كهرماني هادئ عالي التباين */
+  --stock-out: oklch(0.465 0.175 27); /* أحمر طوبيّ */
+  --status-pending: oklch(0.455 0.125 240); /* أزرق معلوماتي */
+  --status-active: oklch(0.455 0.120 152);
+  --status-done: oklch(0.455 0.115 200);
   --status-cancelled: var(--muted-foreground);
   /* علامات تجارية و قراءة مُعزَّزة (P1 من تَدقيق CSS العَدائي) */
-  --brand-whatsapp: oklch(0.66 0.18 145); /* WhatsApp green — مَوحَّد */
+  --brand-whatsapp: #0f7a3a; /* WhatsApp Emerald ≥5.4:1 مع النص الأبيض */
   --strong-muted: oklch(0.430 0.011 70); /* نَصّ ثانوي قابل للقراءة دافئ (صَفا) */
   /* ألوان رسوم بَيانية ذات دَلالة سيمياء — مَوحَّدة عَبر Treasury/Recharts */
   --chart-cash: oklch(0.55 0.12 152); /* أخضر — نَقد/داخل */
@@ -89,14 +89,17 @@
   --pos-muted-fg: oklch(0.515 0.012 70);
   --pos-fg: oklch(0.260 0.012 70);
   --pos-primary: #0a6b53;
+  --pos-primary-ink: #085743;
   --pos-primary-h: #085743;
   --pos-primary-fg: #ffffff;
   --pos-primary-soft: oklch(0.952 0.028 162);
   --pos-success: oklch(0.505 0.120 152);
   --pos-success-h: oklch(0.44 0.120 152);
   --pos-amber: oklch(0.62 0.110 80);
+  --pos-amber-ink: oklch(0.460 0.110 75);
   --pos-amber-soft: oklch(0.958 0.038 80);
-  --pos-danger: oklch(0.55 0.190 27);
+  --pos-danger: oklch(0.475 0.200 27);
+  --pos-danger-ink: #b91c1c;
   --pos-danger-soft: oklch(0.955 0.033 27);
   --pos-mode-active: oklch(0.90 0.08 80);
   --pos-mode-bord: oklch(0.70 0.12 80);
@@ -104,14 +107,24 @@
   --pos-numkey: oklch(0.940 0.008 82);
   --pos-numkey-hov: oklch(0.915 0.010 82);
   --pos-delkey: oklch(0.955 0.033 27);
-  --pos-del-fg: oklch(0.55 0.190 27);
+  --pos-del-fg: oklch(0.475 0.200 27);
   --pos-overlay: oklch(0.15 0.01 75 / .88);
   --pos-branch-bg: oklch(0.952 0.024 250);
   --pos-branch-bord: #007aff;
-  --pos-cash: oklch(0.505 0.145 152);
+  --pos-cash: oklch(0.465 0.140 152);
   --pos-cash-soft: oklch(0.952 0.035 152);
-  --pos-card-pay: #007aff;
+  --pos-card-pay: #005ec4;
+  --pos-card-pay-ink: #005ec4;
   --pos-card-pay-soft: oklch(0.952 0.028 250);
+  /* ═══ رموز الخامة والحركية الموحّدة لنمط Apple / macOS Sequoia ═══ */
+  --macos-focus: #007aff;
+  --macos-focus-ring: rgb(0 122 255 / 0.24);
+  --macos-well-bg: color-mix(in oklch, var(--card) 96%, white);
+  --macos-well-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.06), 0 1px 0 rgba(255, 255, 255, 0.72);
+  --macos-trough-bg: color-mix(in oklch, var(--muted) 78%, transparent);
+  --macos-trough-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.07);
+  --macos-pill-bg: var(--card);
+  --macos-pill-shadow: 0 1px 3px rgba(15, 23, 42, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.85);
 }
 
 .dark {
@@ -123,7 +136,7 @@
   --status-pending: #58a6ff;
   --status-active: #3fb950;
   --status-done: #39c5cf;
-  --brand-whatsapp: #3fb950;
+  --brand-whatsapp: #0f7a3a;
   --strong-muted: #b1bac4;
   --chart-cash: #3fb950;
   --chart-card: #58a6ff;
@@ -178,14 +191,25 @@
   --pos-muted-fg: #94a3b8;
   --pos-fg: #e6edf3;
   --pos-primary: #118264;
+  --pos-primary-ink: #34d399;
+  --macos-focus: #0a84ff;
+  --macos-focus-ring: rgb(10 132 255 / 0.34);
+  --macos-well-bg: rgba(14, 21, 32, 0.92);
+  --macos-well-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.44), 0 1px 0 rgba(255, 255, 255, 0.04);
+  --macos-trough-bg: rgba(14, 20, 31, 0.9);
+  --macos-trough-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.48);
+  --macos-pill-bg: #1a2436;
+  --macos-pill-shadow: 0 2px 6px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.09);
   --pos-primary-h: #159a77;
   --pos-primary-fg: #ffffff;
   --pos-primary-soft: #0e241f;
-  --pos-success: #3fb950;
-  --pos-success-h: #56d364;
+  --pos-success: #0e7a5f;
+  --pos-success-h: #0a6b53;
   --pos-amber: #d29922;
+  --pos-amber-ink: #e3b341;
   --pos-amber-soft: #2e260f;
-  --pos-danger: #f85149;
+  --pos-danger: #c92a2a;
+  --pos-danger-ink: #ff7b72;
   --pos-danger-soft: #2d1b1b;
   --pos-mode-active: #2e260f;
   --pos-mode-bord: #9e6a03;
@@ -197,9 +221,10 @@
   --pos-overlay: rgb(1 4 9 / .92);
   --pos-branch-bg: #111d2e;
   --pos-branch-bord: #0a84ff;
-  --pos-cash: #10b981;
+  --pos-cash: #0e7a5f;
   --pos-cash-soft: #0f291e;
-  --pos-card-pay: #0a84ff;
+  --pos-card-pay: #0066cc;
+  --pos-card-pay-ink: #58a6ff;
   --pos-card-pay-soft: #111f38;
 }
 

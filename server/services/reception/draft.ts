@@ -654,7 +654,7 @@ export async function syncDraft(
           return encodeDraftNotes(nextNotes, nextOrderDelivery);
         })(),
         checkoutCharges:input.header.checkoutCharges===undefined?row.checkoutCharges:normalizeCheckoutChargesIntent(input.header.checkoutCharges),
-        dueDate: input.header.dueDate ? new Date(input.header.dueDate) : row.dueDate,
+        dueDate: input.header.dueDate === undefined ? row.dueDate : input.header.dueDate ? new Date(input.header.dueDate) : null,
         subtotal: toDbMoney(totals.subtotal),
         discountTotal: toDbMoney(totals.discountTotal),
         total: toDbMoney(totals.total),
@@ -756,15 +756,12 @@ export async function listDrafts(
   }
   const q = input.q?.trim();
   if (q) {
-    const pat = `%${escLike(q)}%`;
-    const cond = or(
-      like(receptionDrafts.draftNumber, pat),
-      like(receptionDrafts.contactName, pat),
-      like(receptionDrafts.contactPhone, pat),
-      like(customers.name, pat),
-      like(customers.phone, pat),
-    );
-    if (cond) baseConds.push(cond);
+    const qAscii = q.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660)).replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0));
+    const pat = `%${escLike(qAscii)}%`;
+    const phoneDigits = qAscii.replace(/\D/g, "");
+    const phonePat = phoneDigits.length >= 7 ? `%${phoneDigits.slice(-10)}` : pat;
+    const cond = sql`(${receptionDrafts.draftNumber} LIKE ${pat} ESCAPE '!' OR ${receptionDrafts.contactName} LIKE ${pat} ESCAPE '!' OR ${receptionDrafts.contactPhone} LIKE ${phonePat} ESCAPE '!' OR ${customers.name} LIKE ${pat} ESCAPE '!' OR ${customers.searchNorm} LIKE ${pat} ESCAPE '!' OR ${customers.phone} LIKE ${phonePat} ESCAPE '!')`;
+    baseConds.push(cond);
   }
   const linesCount = sql<number>`(SELECT COUNT(*) FROM receptionDraftLines l WHERE l.draftId = ${receptionDrafts.id})`;
   // ش٤: صافي المحتجز لكل مسوّدة (COLLECTION − REFUND) — تعرضه الرقاقة/الاستئناف. أسماء أعمدة

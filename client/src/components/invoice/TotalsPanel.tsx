@@ -95,7 +95,7 @@ export function TotalsPanel({
         <div className={rowCls}>
           <span className={labelCls}>المجموع الفرعي</span>
           <span className={valueCls} dir="ltr">
-            {fmtNum(t.subtotal)} <span className="text-[11px] text-muted-foreground">{currSym}</span>
+            {fmtNum(t.subtotal)} <span className="text-xs text-muted-foreground">{currSym}</span>
           </span>
         </div>
 
@@ -207,7 +207,7 @@ export function TotalsPanel({
                   size="sm"
                   variant={isFreeShipping ? "default" : "outline"}
                   aria-pressed={isFreeShipping}
-                  className="h-7 px-2 text-[11px] font-bold"
+                  className="h-7 px-2 text-xs font-bold"
                   onClick={() => dispatch({ type: "SET_FIELD", field: "shippingFree", value: !isFreeShipping })}
                 >
                   <Gift aria-hidden className="size-3.5" />
@@ -215,6 +215,7 @@ export function TotalsPanel({
                 </Button>
               )}
               <MoneyInput
+                ariaLabel={shippingLabel}
                 value={state.shipping || ""}
                 onChange={(value) => dispatch({ type: "SET_FIELD", field: "shipping", value })}
                 placeholder="0"
@@ -228,7 +229,7 @@ export function TotalsPanel({
           <p
             role="status"
             data-testid="invoice-free-shipping-promo-banner"
-            className="mb-1.5 rounded-md border border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] px-2.5 py-1.5 text-[11px] font-bold text-[var(--sem-pos)]"
+            className="mb-1.5 rounded-md border border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] px-2.5 py-1.5 text-xs font-bold text-[var(--sem-pos)]"
           >
             {Number(state.shipping || "0") > 0
               ? `التوصيل مجاني بالعرض (${freeShippingPromoName}) — صارت الأجرة مجاناً للزبون (${fmtNum(state.shipping)} ${currSym} على حساب المكتبة) وتنطبع بالفاتورة.`
@@ -239,7 +240,7 @@ export function TotalsPanel({
         {showShipping && allowFreeShipping && isFreeShipping && (
           <p
             className={cn(
-              "pb-1.5 text-[11px] font-semibold",
+              "pb-1.5 text-xs font-semibold",
               Number(state.shipping || "0") > 0 ? "text-muted-foreground" : "text-destructive",
             )}
             role={Number(state.shipping || "0") > 0 ? undefined : "alert"}
@@ -257,6 +258,7 @@ export function TotalsPanel({
               <Package aria-hidden className="size-4" /> مصاريف أخرى
             </span>
             <MoneyInput
+              ariaLabel="مصاريف أخرى"
               value={state.otherExpenses || ""}
               onChange={(value) => dispatch({ type: "SET_FIELD", field: "otherExpenses", value })}
               placeholder="0"
@@ -289,7 +291,7 @@ export function TotalsPanel({
             <Lock aria-hidden className="size-4 shrink-0" />
             <div>
               <div className="text-xs font-extrabold">دفع آجل (ذمة)</div>
-              <div className="mt-0.5 text-[11px] text-muted-foreground">
+              <div className="mt-0.5 text-xs text-muted-foreground">
                 المبلغ الكامل سيُسجَّل كذمة على {state.entityId ? "الحساب المحدد" : "العميل/المورد"}
               </div>
             </div>
@@ -313,7 +315,7 @@ export function TotalsPanel({
                     aria-describedby={!enabled ? "invoice-external-payment-disabled" : undefined}
                     title={enabled ? m.label : POS_EXTERNAL_PAYMENT_DISABLED_MESSAGE}
                     className={cn(
-                      "flex items-center justify-center gap-1 rounded-lg border px-1.5 py-1.5 text-[11px] font-bold transition",
+                      "flex items-center justify-center gap-1 rounded-lg border px-1.5 py-1.5 text-xs font-bold transition",
                       "outline-none focus-visible:ring-2 focus-visible:ring-ring",
                       active
                         ? "border-primary bg-primary/10 text-primary"
@@ -329,7 +331,7 @@ export function TotalsPanel({
               })}
             </div>
             {cashOnlyPayment && (
-              <p id="invoice-external-payment-disabled" className="mb-1.5 text-[10px] leading-relaxed text-muted-foreground">
+              <p id="invoice-external-payment-disabled" className="mb-1.5 text-2xs leading-relaxed text-muted-foreground">
                 {POS_EXTERNAL_PAYMENT_DISABLED_MESSAGE}
               </p>
             )}
@@ -339,6 +341,7 @@ export function TotalsPanel({
               <span className="shrink-0 text-xs font-semibold text-muted-foreground">المدفوع:</span>
               <div className="flex min-w-0 flex-1 items-center gap-1.5">
                 <MoneyInput
+                  ariaLabel="المبلغ المدفوع"
                   value={state.paidAmount || ""}
                   placeholder={String(effectiveGrandTotal)}
                   onChange={(value) => dispatch({ type: "SET_FIELD", field: "paidAmount", value })}

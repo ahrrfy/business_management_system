@@ -55,7 +55,7 @@ export function CustomerRadarBadges({
   const effectiveSize = compact ? "sm" : size;
   const iconSize = effectiveSize === "sm" ? "size-3" : "size-3.5";
   const badgeCls =
-    effectiveSize === "sm" ? "px-1.5 py-0.5 text-[11px]" : "px-2 py-0.5 text-xs";
+    effectiveSize === "sm" ? "px-1.5 py-0.5 text-2xs" : "px-2 py-0.5 text-xs";
   const interactiveCls = onClick
     ? "cursor-pointer hover:opacity-85 transition-opacity"
     : "";
@@ -71,11 +71,11 @@ export function CustomerRadarBadges({
       {badges.isVip && (
         <Badge
           variant="secondary"
-          className={`${badgeCls} bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-300 dark:border-amber-600/40 font-semibold gap-1 inline-flex items-center`}
+          className={`${badgeCls} bg-[var(--sem-warn-bg)] text-[var(--sem-warn)] border-[var(--sem-warn)]/40 font-semibold gap-1 inline-flex items-center`}
         >
           <Crown
             aria-hidden
-            className={`${iconSize} text-amber-600 dark:text-amber-400 shrink-0`}
+            className={`${iconSize} text-[var(--sem-warn)] shrink-0`}
           />
           <span>زبون VIP مميز</span>
         </Badge>
@@ -94,7 +94,7 @@ export function CustomerRadarBadges({
       {!badges.isOverCreditLimit && badges.isNearCreditLimit && (
         <Badge
           variant="secondary"
-          className={`${badgeCls} bg-orange-500/15 text-orange-700 dark:text-orange-400 border-orange-300 dark:border-orange-600/40 gap-1 inline-flex items-center`}
+          className={`${badgeCls} bg-[var(--sem-warn-bg)] text-[var(--sem-warn)] border-[var(--sem-warn)]/40 gap-1 inline-flex items-center`}
         >
           <AlertCircle aria-hidden className={`${iconSize} shrink-0`} />
           <span>قارب سقف الائتمان</span>
@@ -104,7 +104,7 @@ export function CustomerRadarBadges({
       {badges.hasOpenComplaint && (
         <Badge
           variant="destructive"
-          className={`${badgeCls} bg-rose-600 text-white gap-1 inline-flex items-center font-medium animate-pulse`}
+          className={`${badgeCls} gap-1 inline-flex items-center font-medium`}
         >
           <AlertCircle aria-hidden className={`${iconSize} shrink-0`} />
           <span>شكوى جودة مفتوحة</span>
@@ -114,11 +114,11 @@ export function CustomerRadarBadges({
       {!badges.hasOpenComplaint && badges.hasPreviousComplaint && (
         <Badge
           variant="outline"
-          className={`${badgeCls} text-muted-foreground border-amber-400/50 bg-amber-50/40 dark:bg-amber-950/20 gap-1 inline-flex items-center`}
+          className={`${badgeCls} text-muted-foreground border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)]/50 gap-1 inline-flex items-center`}
         >
           <History
             aria-hidden
-            className={`${iconSize} text-amber-600 shrink-0`}
+            className={`${iconSize} text-[var(--sem-warn)] shrink-0`}
           />
           <span>عتب سابق مسجل</span>
         </Badge>
@@ -127,11 +127,11 @@ export function CustomerRadarBadges({
       {badges.eligibleForGoogleReview && (
         <Badge
           variant="secondary"
-          className={`${badgeCls} bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-300 dark:border-emerald-600/40 gap-1 inline-flex items-center`}
+          className={`${badgeCls} bg-[var(--sem-pos-bg)] text-[var(--sem-pos)] border-[var(--sem-pos)]/40 gap-1 inline-flex items-center`}
         >
           <Star
             aria-hidden
-            className={`${iconSize} text-emerald-600 fill-emerald-500 shrink-0`}
+            className={`${iconSize} text-[var(--sem-pos)] fill-[var(--sem-pos)] shrink-0`}
           />
           <span>مرشح لتقييم خرائط Google</span>
         </Badge>
@@ -140,9 +140,9 @@ export function CustomerRadarBadges({
       {!badges.isVip && badges.frequentCustomer && (
         <Badge
           variant="outline"
-          className={`${badgeCls} text-blue-700 dark:text-blue-400 border-blue-300 dark:border-blue-600/40 bg-blue-50/30 gap-1 inline-flex items-center`}
+          className={`${badgeCls} text-[var(--sem-info)] border-[var(--sem-info)]/40 bg-[var(--sem-info-bg)]/50 gap-1 inline-flex items-center`}
         >
-          <Award aria-hidden className={`${iconSize} text-blue-600 shrink-0`} />
+          <Award aria-hidden className={`${iconSize} text-[var(--sem-info)] shrink-0`} />
           <span>زبون متكرر</span>
         </Badge>
       )}

@@ -109,6 +109,7 @@ export default function WIPReportPage() {
       filters={
         <FilterField label="الفرع" className="w-48">
           <AppSelect
+            aria-label="الفرع"
             value={branchId != null ? String(branchId) : ""}
             onValueChange={(v) => setBranchId(v ? Number(v) : null)}
           >

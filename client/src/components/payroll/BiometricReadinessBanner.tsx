@@ -71,21 +71,21 @@ export function BiometricReadinessBanner({
 
   if (data.ready) {
     return (
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/5 p-2.5 text-xs text-emerald-800 dark:text-emerald-300">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--sem-pos)]/35 bg-[var(--sem-pos-bg)] p-2.5 text-xs text-[var(--sem-pos)]">
         <span className="flex items-center gap-1.5">
-          <CheckCircle2 className="size-4 shrink-0 text-emerald-600" />
+          <CheckCircle2 aria-hidden className="size-4 shrink-0 text-[var(--sem-pos)]" />
           حضور الشهر جاهز للمراجعة النهائية عند التوليد (لا توجد بصمات معلقة أو
           مجهولة أو أيام مفتوحة).
         </span>
-        <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
+        <span className="flex items-center gap-1 text-2xs text-muted-foreground">
           {data.connectedDevicesCount > 0 ? (
             <>
-              <Wifi className="size-3 text-emerald-600" />
+              <Wifi aria-hidden className="size-3 text-[var(--sem-pos)]" />
               {data.connectedDevicesCount}/{data.totalDevicesCount} أجهزة متصلة
             </>
           ) : (
             <>
-              <WifiOff className="size-3 text-muted-foreground" />
+              <WifiOff aria-hidden className="size-3 text-muted-foreground" />
               {data.totalDevicesCount} أجهزة مسجلة
             </>
           )}
@@ -97,29 +97,30 @@ export function BiometricReadinessBanner({
   return (
     <div
       aria-live="polite"
-      className="space-y-2 rounded-md border border-amber-500/30 bg-amber-500/5 p-2.5 text-xs text-amber-900 dark:text-amber-200"
+      className="space-y-2 rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] p-2.5 text-xs text-foreground"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="flex items-center gap-1.5 font-medium">
-          <AlertTriangle className="size-4 shrink-0 text-amber-600" />
+        <span className="flex items-center gap-1.5 font-medium text-[var(--sem-warn)]">
+          <AlertTriangle aria-hidden className="size-4 shrink-0 text-[var(--sem-warn)]" />
           تنبيه جاهزية البصمات لشهر {period}:
         </span>
         <Button
           type="button"
           size="sm"
           variant="outline"
-          className="h-6 gap-1 px-2 text-xs border-amber-500/40 text-amber-900 dark:text-amber-200 hover:bg-amber-500/10"
+          className="h-6 gap-1 border-[var(--sem-warn)]/40 px-2 text-xs text-foreground hover:bg-[var(--sem-warn)]/10"
           onClick={() => processFolds.mutate()}
           disabled={processFolds.isPending}
         >
           <RefreshCcw
+            aria-hidden
             className={`size-3 ${processFolds.isPending ? "animate-spin" : ""}`}
           />
           {processFolds.isPending ? "جارٍ المعالجة…" : "مزامنة البصمات الآن"}
         </Button>
       </div>
 
-      <ul className="space-y-1 pr-5 list-disc text-[11px] text-amber-800 dark:text-amber-300">
+      <ul className="space-y-1 pr-5 list-disc text-2xs text-foreground/90">
         {data.pendingPunchesCount > 0 && (
           <li>
             يوجد <b>{data.pendingPunchesCount}</b> بصمة من هذا الشهر بانتظار
@@ -169,7 +170,7 @@ export function BiometricReadinessBanner({
               </li>
             ))}
           </ul>
-          <p className="text-[11px]">
+          <p className="text-2xs">
             صحّح أوقات الانصراف من سجل الحضور، ثم أعد التوليد. يُعاد فحص الشهر
             بعد مزامنة البصمات.
           </p>

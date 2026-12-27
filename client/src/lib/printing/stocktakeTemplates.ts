@@ -552,7 +552,7 @@ export function printCountSheets(d: CountSheetsPrintData): void {
           <th style="${th}text-align:center;width:7mm;">#</th>
           <th style="${th}">المنتج</th>
           <th style="${th}width:22mm;">المتغيّر</th>
-          <th style="${th}width:20mm;">SKU</th>
+          <th style="${th}width:20mm;">رمز الصنف</th>
           <th style="${th}text-align:center;width:36mm;">الباركود</th>
           <th style="${th}text-align:center;width:14mm;">الوحدة الأساس</th>
           <th style="${th}text-align:center;width:19mm;">العدّ 1</th>

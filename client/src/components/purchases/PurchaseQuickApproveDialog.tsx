@@ -169,7 +169,7 @@ export function PurchaseQuickApproveDialog({
                       {quickPoDetail.data.goodsPaymentSummary.warningMessage}
                     </p>
                   ) : null}
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-2xs text-muted-foreground">
                     لتغيير مصدر السداد قبل الصرف، افتح{" "}
                     <Link
                       href={`/purchases/${target?.id}`}

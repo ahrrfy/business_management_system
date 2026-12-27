@@ -664,6 +664,7 @@ export default function Shifts() {
               <>
                 <FilterField label="الحالة">
                   <AppSelect
+                    aria-label="الحالة"
                     className="h-9"
                     value={status}
                     onValueChange={(value) =>
@@ -680,6 +681,7 @@ export default function Shifts() {
                 </FilterField>
                 <FilterField label="نوع الوردية">
                   <AppSelect
+                    aria-label="نوع الوردية"
                     className="h-9"
                     value={shiftType}
                     onValueChange={(value) =>
@@ -701,6 +703,7 @@ export default function Shifts() {
                 </FilterField>
                 <FilterField label="المطابقة النقدية">
                   <AppSelect
+                    aria-label="المطابقة النقدية"
                     className="h-9"
                     value={varianceState}
                     onValueChange={(value) =>
@@ -739,6 +742,7 @@ export default function Shifts() {
                   <Input
                     type="date"
                     dir="ltr"
+                    aria-label="من تاريخ"
                     className="h-8 w-36"
                     value={dateFrom}
                     onChange={(e) => {
@@ -752,6 +756,7 @@ export default function Shifts() {
                   <Input
                     type="date"
                     dir="ltr"
+                    aria-label="إلى تاريخ"
                     className="h-8 w-36"
                     value={dateTo}
                     onChange={(e) => {

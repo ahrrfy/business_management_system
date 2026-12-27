@@ -36,9 +36,9 @@ export function ReceptionHandoverScanEmptyState({
 }) {
   return (
     <div className="w-full max-w-lg">
-      <div className="rounded-2xl border-2 border-dashed border-green-400 bg-green-50 p-6 text-center">
-        <ScanLine aria-hidden className="mx-auto size-12 text-green-500" />
-        <p className="mt-3 text-xl font-extrabold text-green-800">امسح باركود الطلب الجاهز</p>
+      <div className="rounded-2xl border-2 border-dashed border-[var(--sem-pos)]/45 bg-[var(--sem-pos-bg)] p-6 text-center">
+        <ScanLine aria-hidden className="mx-auto size-12 text-[var(--sem-pos)]" />
+        <p className="mt-3 text-xl font-extrabold text-[var(--sem-pos)]">امسح باركود الطلب الجاهز</p>
         <p className="mt-1 text-sm text-muted-foreground">
           وجّه الماسح نحو تذكرة الطلب أو الوصل الموحّد أو أدخل الرقم يدوياً
         </p>
@@ -173,7 +173,7 @@ export function ReceptionHandoverMoneyDestinationNote({
   const shiftLabel = shiftId ? `وردية #${shiftId}${cashierName ? ` (${cashierName})` : ""}` : "وردية الاستقبال النشطة";
   if (isSplit) {
     return (
-      <p className="text-[11px] leading-relaxed text-muted-foreground">
+      <p className="text-2xs leading-relaxed text-muted-foreground">
         <ArrowLeftRight aria-hidden className="me-1 inline size-3.5" />
         تحصيل مقسوم ({splitSummaryText ?? "نقدي + بطاقة"}): النقد يدخل{" "}
         <span className="font-bold underline">درج {shiftLabel}</span>، وحصة البطاقة تدخل{" "}
@@ -182,7 +182,7 @@ export function ReceptionHandoverMoneyDestinationNote({
     );
   }
   return (
-    <p className="text-[11px] leading-relaxed text-muted-foreground">
+    <p className="text-2xs leading-relaxed text-muted-foreground">
       {method === "CASH" ? (
         <>
           <Banknote aria-hidden className="me-1 inline size-3.5" />

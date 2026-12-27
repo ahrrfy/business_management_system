@@ -243,6 +243,9 @@ export function snapshotToUpdateInput(doc: ProductSnapshotDocument, reason: stri
     isCustomizable: doc.isCustomizable,
     allowAutoCartRecommendations: doc.allowAutoCartRecommendations,
     isService: doc.isService,
+    ...(doc.allowZeroMaterialsWorkOrder !== undefined
+      ? { allowZeroMaterialsWorkOrder: doc.allowZeroMaterialsWorkOrder }
+      : {}),
     ...(doc.stockUsage !== undefined ? { stockUsage: doc.stockUsage } : {}),
     allowBackorder: doc.allowBackorder,
     isActive: doc.isActive,

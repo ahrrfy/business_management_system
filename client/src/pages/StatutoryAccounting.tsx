@@ -288,7 +288,7 @@ function SetupTab({ canAdmin }: { canAdmin: boolean }) {
                   <StatusBadge status={current.status} />
                   <span className="tabular-nums">النفاذ: {current.effectiveFrom}</span>
                   <span className="text-muted-foreground">المرجع: {current.authorityReference}</span>
-                  {current.contentHash && <code className="text-[11px] text-muted-foreground" dir="ltr">{current.contentHash.slice(0, 12)}…</code>}
+                  {current.contentHash && <code className="text-2xs text-muted-foreground" dir="ltr">{current.contentHash.slice(0, 12)}…</code>}
                 </div>
               )}
             </div>
@@ -334,11 +334,11 @@ function SetupTab({ canAdmin }: { canAdmin: boolean }) {
         <Card>
           <CardHeader className="py-3"><CardTitle className="text-sm">إنشاء إصدار جديد</CardTitle></CardHeader>
           <CardContent className="grid gap-3 md:grid-cols-3 pt-0">
-            <div className="space-y-1"><Label>مفتاح الدليل</Label><Input value={profileKey} onChange={(e) => setProfileKey(e.target.value)} dir="ltr" /></div>
-            <div className="space-y-1"><Label>رقم الإصدار</Label><Input type="number" min={1} value={version} onChange={(e) => setVersion(Number(e.target.value))} /></div>
-            <div className="space-y-1"><Label>تاريخ النفاذ</Label><Input type="date" value={effectiveFrom} onChange={(e) => setEffectiveFrom(e.target.value)} /></div>
-            <div className="space-y-1 md:col-span-2"><Label>اسم الدليل</Label><Input value={name} onChange={(e) => setName(e.target.value)} /></div>
-            <div className="space-y-1"><Label>مرجع الجهة أو التعليمات</Label><Input value={authorityReference} onChange={(e) => setAuthorityReference(e.target.value)} placeholder="رقم الكتاب وتاريخه" /></div>
+            <div className="space-y-1"><Label htmlFor="stat-profile-key">مفتاح الدليل</Label><Input id="stat-profile-key" value={profileKey} onChange={(e) => setProfileKey(e.target.value)} dir="ltr" /></div>
+            <div className="space-y-1"><Label htmlFor="stat-profile-version">رقم الإصدار</Label><Input id="stat-profile-version" type="number" min={1} value={version} onChange={(e) => setVersion(Number(e.target.value))} /></div>
+            <div className="space-y-1"><Label htmlFor="stat-profile-effective">تاريخ النفاذ</Label><Input id="stat-profile-effective" type="date" value={effectiveFrom} onChange={(e) => setEffectiveFrom(e.target.value)} /></div>
+            <div className="space-y-1 md:col-span-2"><Label htmlFor="stat-profile-name">اسم الدليل</Label><Input id="stat-profile-name" value={name} onChange={(e) => setName(e.target.value)} /></div>
+            <div className="space-y-1"><Label htmlFor="stat-profile-auth-ref">مرجع الجهة أو التعليمات</Label><Input id="stat-profile-auth-ref" value={authorityReference} onChange={(e) => setAuthorityReference(e.target.value)} placeholder="رقم الكتاب وتاريخه" /></div>
             <div className="md:col-span-3 flex flex-wrap items-center gap-2">
               <Button disabled={createProfile.isPending || !authorityReference.trim()} onClick={() => createProfile.mutate({ profileKey, version, name, authorityReference, effectiveFrom })}>
                 إنشاء مسودة
@@ -361,6 +361,7 @@ function SetupTab({ canAdmin }: { canAdmin: boolean }) {
                 <Upload className="size-4" aria-hidden />
                 {parsingImport ? "جارٍ الفحص…" : "اختيار ملف"}
                 <input
+                  aria-label="استيراد ملف حسابات الإصدار"
                   className="sr-only"
                   type="file"
                   accept=".xlsx,.csv,.json"
@@ -431,8 +432,8 @@ function SetupTab({ canAdmin }: { canAdmin: boolean }) {
         <Card>
           <CardHeader><CardTitle className="flex items-center gap-2 text-base"><FileCheck2 className="size-4" />3. مصادقة الإصدار</CardTitle></CardHeader>
           <CardContent className="grid gap-3 md:grid-cols-2">
-            <div className="space-y-1"><Label>اسم مراقب الحسابات/المحاسب المخوّل</Label><Input value={accountantName} onChange={(e) => setAccountantName(e.target.value)} /></div>
-            <div className="space-y-1"><Label>مرجع المصادقة</Label><Input value={approvalReference} onChange={(e) => setApprovalReference(e.target.value)} placeholder="كتاب/محضر/مرفق المصادقة" /></div>
+            <div className="space-y-1"><Label htmlFor="stat-accountant-name">اسم مراقب الحسابات/المحاسب المخوّل</Label><Input id="stat-accountant-name" value={accountantName} onChange={(e) => setAccountantName(e.target.value)} /></div>
+            <div className="space-y-1"><Label htmlFor="stat-approval-ref">مرجع المصادقة</Label><Input id="stat-approval-ref" value={approvalReference} onChange={(e) => setApprovalReference(e.target.value)} placeholder="كتاب/محضر/مرفق المصادقة" /></div>
             <div className="md:col-span-2 rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] p-3 text-base text-[var(--sem-warn)]">الاعتماد يقفل هذا الإصدار نهائياً ويجعل أي إصدار نافذ سابق متقاعداً. المتبقي قبل الاعتماد: {detail.data.unmappedAccounts.length} حساب و{detail.data.unresolvedJournalRoles.length} دور يومية. احتفظ بالمستند الأصلي خارج النظام واربط رقمه هنا.</div>
             <div className="md:col-span-2"><Button disabled={approve.isPending || !accountantName.trim() || !approvalReference.trim() || detail.data.unmappedAccounts.length > 0 || detail.data.unresolvedJournalRoles.length > 0} onClick={() => approve.mutate({ profileId: profileId!, accountantName, approvalReference })}>اعتماد وتفعيل الإصدار</Button></div>
           </CardContent>
@@ -733,7 +734,7 @@ export default function StatutoryAccounting() {
       <PageHeader title="الدليل المحاسبي النظامي" description="إدارة إصدارات الدليل المحاسبي الموحد وخريطة الربط والقوائم النظامية المعتمدة." />
       <div className="flex items-start gap-2 rounded-md border bg-muted/40 p-3 text-sm"><ShieldCheck className="mt-0.5 size-4 shrink-0" aria-hidden /><p>النظام لا يفترض أن نموذجاً عاماً يطابق نشاطك أو تعليماتك. لا يصبح الدليل نافذاً إلا بعد اكتمال الربط وتسجيل اسم المحاسب ومرجع المصادقة.</p></div>
       <Tabs defaultValue="setup">
-        <TabsList className="flex h-auto flex-wrap justify-start"><TabsTrigger value="setup">الإصدار والربط</TabsTrigger><TabsTrigger value="statements">القوائم وحزمة المحاسب</TabsTrigger><TabsTrigger value="ledger">كشف حساب نظامي</TabsTrigger><TabsTrigger value="journal">اليومية النظامية</TabsTrigger></TabsList>
+        <TabsList aria-label="أقسام الدليل المحاسبي النظامي"><TabsTrigger value="setup">الإصدار والربط</TabsTrigger><TabsTrigger value="statements">القوائم وحزمة المحاسب</TabsTrigger><TabsTrigger value="ledger">كشف حساب نظامي</TabsTrigger><TabsTrigger value="journal">اليومية النظامية</TabsTrigger></TabsList>
         <TabsContent value="setup"><SetupTab canAdmin={canAdmin} /></TabsContent>
         <TabsContent value="statements"><FinancialStatementsTab /></TabsContent>
         <TabsContent value="ledger"><AccountLedgerTab /></TabsContent>

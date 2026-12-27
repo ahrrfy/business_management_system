@@ -1,0 +1,5265 @@
+{
+  "feature": "001-macos-sequoia-ui",
+  "branch": "session/macos-ui-system",
+  "generatedAt": "2026-12-26",
+  "totals": {
+    "totalFiles": 1089,
+    "pages": 265,
+    "components": 797,
+    "sharedTsx": 7,
+    "styleTs": 2,
+    "css": 12,
+    "entries": 6,
+    "packages": 74,
+    "rawHtmlInputFiles": 155
+  },
+  "packages": [
+    {
+      "id": "PKG-01",
+      "phase": 1,
+      "story": "US1",
+      "archetype": "FoundationTokens",
+      "titleAr": "نواة الرموز اللونية والزجاجية وحركية macOS Sequoia",
+      "focusAr": "ضبط طبقات الشفافية الزجاجية، الحواف المضيئة العلوية، الظلال الداخلية للحقول، بدائل تقليل الحركة والشفافية، وتناغم الوضعين النهاري والليلي.",
+      "fileCount": 20,
+      "pageCount": 0,
+      "componentCount": 0,
+      "otherCount": 20,
+      "detectedGaps": [
+        "micro_font_px"
+      ],
+      "files": [
+        "client/src/App.tsx",
+        "client/src/BootstrapApp.tsx",
+        "client/src/StorefrontBootstrap.tsx",
+        "client/src/components/financial/LiveValue.css",
+        "client/src/components/reception/ReceptionDuplicateAlert.css",
+        "client/src/components/storefront/animated-add-to-cart.css",
+        "client/src/erp.css",
+        "client/src/hooks/useMobile.tsx",
+        "client/src/index.css",
+        "client/src/lib/globalErrorState.tsx",
+        "client/src/lib/theme/comfort.css",
+        "client/src/lib/theme/semantic-utilities.css",
+        "client/src/lib/theme/tokens.css",
+        "client/src/main.tsx",
+        "client/src/pages/PriceChecker.css",
+        "client/src/pages/WorkOrders.board.css",
+        "client/src/sentry.ts",
+        "client/src/storefront-main.tsx",
+        "client/src/styles/animate-subset.css",
+        "client/src/styles/erp-variants.css"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-02",
+      "phase": 2,
+      "story": "US1",
+      "archetype": "CorePrimitives",
+      "titleAr": "عناصر الإدخال والأزرار والمفاتيح بأسلوب Aqua / macOS Sequoia",
+      "focusAr": "تحويل الحقول والقوائم المنسدلة والأزرار ومفاتيح التبديل إلى أحواض وأزرار ماك المفرغة والمرتفعة مع حلقة التركيز الزرقاء وتفاعل الضغط الحيوي.",
+      "fileCount": 13,
+      "pageCount": 0,
+      "componentCount": 12,
+      "otherCount": 1,
+      "detectedGaps": [
+        "raw_html_input"
+      ],
+      "files": [
+        "client/src/components/ui/AppSelect.tsx",
+        "client/src/components/ui/SubmitButton.tsx",
+        "client/src/components/ui/button.tsx",
+        "client/src/components/ui/checkbox.tsx",
+        "client/src/components/ui/input-otp.tsx",
+        "client/src/components/ui/input.tsx",
+        "client/src/components/ui/kbd.tsx",
+        "client/src/components/ui/label.tsx",
+        "client/src/components/ui/radio-group.tsx",
+        "client/src/components/ui/select.tsx",
+        "client/src/components/ui/switch.tsx",
+        "client/src/components/ui/textarea.tsx",
+        "client/src/lib/ui/formStyles.ts"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-03",
+      "phase": 2,
+      "story": "US2",
+      "archetype": "CorePrimitives",
+      "titleAr": "التبويبات المنزلقة والنوافذ والقوائم الزجاجية المنبثقة",
+      "focusAr": "ترقية TabsList لكبسولة Segmented Control الموحدة بصف واحد، وتوحيد الضبابية الزجاجية وحركة انبثاق النوافذ والقوائم السياقية.",
+      "fileCount": 11,
+      "pageCount": 0,
+      "componentCount": 9,
+      "otherCount": 2,
+      "detectedGaps": [],
+      "files": [
+        "client/src/components/ui/alert-dialog.tsx",
+        "client/src/components/ui/command.tsx",
+        "client/src/components/ui/context-menu.tsx",
+        "client/src/components/ui/dialog.tsx",
+        "client/src/components/ui/dropdown-menu.tsx",
+        "client/src/components/ui/hover-card.tsx",
+        "client/src/components/ui/popover.tsx",
+        "client/src/components/ui/sheet.tsx",
+        "client/src/components/ui/tabs.tsx",
+        "client/src/lib/copy/CopyAsMenu.tsx",
+        "client/src/lib/copy/CopyContextMenu.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-04",
+      "phase": 2,
+      "story": "US1",
+      "archetype": "CorePrimitives",
+      "titleAr": "البطاقات والشارات والهياكل العظمية وحالات التنبيه الأساسية",
+      "focusAr": "صقل Card وBadge وAlert وEmpty وSkeleton وSonner وScrollArea وBreadcrumb بمقاييس وظلال ماك الهادئة.",
+      "fileCount": 19,
+      "pageCount": 0,
+      "componentCount": 16,
+      "otherCount": 3,
+      "detectedGaps": [
+        "hardcoded_neutral_bg",
+        "micro_font_px"
+      ],
+      "files": [
+        "client/src/components/ui/CardBrandLogos.tsx",
+        "client/src/components/ui/MobileDataCard.tsx",
+        "client/src/components/ui/RefundRailPicker.tsx",
+        "client/src/components/ui/alert.tsx",
+        "client/src/components/ui/badge.tsx",
+        "client/src/components/ui/breadcrumb.tsx",
+        "client/src/components/ui/card.tsx",
+        "client/src/components/ui/collapsible.tsx",
+        "client/src/components/ui/empty.tsx",
+        "client/src/components/ui/progress.tsx",
+        "client/src/components/ui/scroll-area.tsx",
+        "client/src/components/ui/separator.tsx",
+        "client/src/components/ui/skeleton.tsx",
+        "client/src/components/ui/sonner.tsx",
+        "client/src/components/ui/spinner.tsx",
+        "client/src/components/ui/table.tsx",
+        "client/src/lib/assets/ui.tsx",
+        "client/src/lib/categoryTree.tsx",
+        "client/src/lib/hr/ui.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-05",
+      "phase": 2,
+      "story": "US4",
+      "archetype": "FinderWorkspace",
+      "titleAr": "محرك الجداول وأشرطة البحث والفلاتر بنمط macOS Finder / Numbers (الجزء 1/2)",
+      "focusAr": "ترقية WorkspaceBar وListToolbar وFilterShell وDataTable وScrollTableShell وTablePager وInfoGrid وUnifiedSearchInput مع بناء قوالب GroupedInsetSection وInspectorHeader.",
+      "fileCount": 11,
+      "pageCount": 0,
+      "componentCount": 10,
+      "otherCount": 1,
+      "detectedGaps": [
+        "hardcoded_neutral_bg",
+        "micro_font_px",
+        "raw_html_input",
+        "raw_html_select"
+      ],
+      "files": [
+        "client/src/components/data-display/InfoGrid.tsx",
+        "client/src/components/data-table/ActorCell.tsx",
+        "client/src/components/data-table/DataTable.tsx",
+        "client/src/components/data-table/DataTableColumnHeader.tsx",
+        "client/src/components/data-table/OperationAttribution.tsx",
+        "client/src/components/data-table/StackedEntityCell.tsx",
+        "client/src/components/data-table/tableStyles.ts",
+        "client/src/components/list/FilterField.tsx",
+        "client/src/components/list/FilterShell.tsx",
+        "client/src/components/list/ListToolbar.tsx",
+        "client/src/components/list/RowActions.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-06",
+      "phase": 2,
+      "story": "US4",
+      "archetype": "FinderWorkspace",
+      "titleAr": "محرك الجداول وأشرطة البحث والفلاتر بنمط macOS Finder / Numbers (الجزء 2/2)",
+      "focusAr": "ترقية WorkspaceBar وListToolbar وFilterShell وDataTable وScrollTableShell وTablePager وInfoGrid وUnifiedSearchInput مع بناء قوالب GroupedInsetSection وInspectorHeader.",
+      "fileCount": 9,
+      "pageCount": 0,
+      "componentCount": 9,
+      "otherCount": 0,
+      "detectedGaps": [
+        "micro_font_px",
+        "raw_html_input",
+        "raw_html_table"
+      ],
+      "files": [
+        "client/src/components/list/SearchField.tsx",
+        "client/src/components/list/SelectionBar.tsx",
+        "client/src/components/search/UnifiedProductSearch.tsx",
+        "client/src/components/search/UnifiedSearchInput.tsx",
+        "client/src/components/table/DateRangeFilter.tsx",
+        "client/src/components/table/ScrollTableShell.tsx",
+        "client/src/components/table/TableColumnVisibility.tsx",
+        "client/src/components/table/TablePager.tsx",
+        "client/src/components/workspace/OperationalWorkspace.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-07",
+      "phase": 2,
+      "story": "US5",
+      "archetype": "GroupedSheetForm",
+      "titleAr": "منظومة النماذج الموحدة وشريط الحفظ العائم (RecordForm & SaveBar) (الجزء 1/2)",
+      "focusAr": "تطوير RecordForm وSaveBar وحقول المال والهاتف والعميل والصلاحيات بمجموعات حقول ماك المنسقة وتوضيح أسباب التعطيل.",
+      "fileCount": 14,
+      "pageCount": 0,
+      "componentCount": 14,
+      "otherCount": 0,
+      "detectedGaps": [
+        "hardcoded_neutral_bg",
+        "micro_font_px",
+        "raw_html_input",
+        "raw_html_select",
+        "raw_html_table"
+      ],
+      "files": [
+        "client/src/components/form/AccountFields.tsx",
+        "client/src/components/form/CredentialsShare.tsx",
+        "client/src/components/form/EffectiveAccessPreview.tsx",
+        "client/src/components/form/EffectivePermissionsPanel.tsx",
+        "client/src/components/form/FieldError.tsx",
+        "client/src/components/form/FormError.tsx",
+        "client/src/components/form/ImageUploader.tsx",
+        "client/src/components/form/InferredField.tsx",
+        "client/src/components/form/IntlPhoneInput.tsx",
+        "client/src/components/form/MoneyCoach.tsx",
+        "client/src/components/form/MoneyInput.tsx",
+        "client/src/components/form/MonthPicker.tsx",
+        "client/src/components/form/NumberInput.tsx",
+        "client/src/components/form/OperationPermissionFilters.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-08",
+      "phase": 2,
+      "story": "US5",
+      "archetype": "GroupedSheetForm",
+      "titleAr": "منظومة النماذج الموحدة وشريط الحفظ العائم (RecordForm & SaveBar) (الجزء 2/2)",
+      "focusAr": "تطوير RecordForm وSaveBar وحقول المال والهاتف والعميل والصلاحيات بمجموعات حقول ماك المنسقة وتوضيح أسباب التعطيل.",
+      "fileCount": 14,
+      "pageCount": 0,
+      "componentCount": 14,
+      "otherCount": 0,
+      "detectedGaps": [
+        "micro_font_px",
+        "raw_html_input"
+      ],
+      "files": [
+        "client/src/components/form/OperationPermissionMatrix.tsx",
+        "client/src/components/form/OperationPermissionRow.tsx",
+        "client/src/components/form/OperationPermissionVisibility.tsx",
+        "client/src/components/form/PasswordInput.tsx",
+        "client/src/components/form/PhoneDigitsInput.tsx",
+        "client/src/components/form/RecordForm.tsx",
+        "client/src/components/form/SaveBar.tsx",
+        "client/src/components/form/SaveOutcomeNotice.tsx",
+        "client/src/components/form/ScopedBranchSelect.tsx",
+        "client/src/components/form/SmartCustomerInput.tsx",
+        "client/src/components/form/SmartUserInput.tsx",
+        "client/src/components/form/WagePackageFields.tsx",
+        "client/src/components/form/product/ProductFormFields.tsx",
+        "client/src/components/form/product/ProductVariantsFields.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-09",
+      "phase": 3,
+      "story": "US1",
+      "archetype": "ShellNavigation",
+      "titleAr": "القشرة العامة والشريط الجانبي وSpotlight والشاشة الرئيسية والدخول (الجزء 1/5)",
+      "focusAr": "توحيد AppLayout وPageHeader وStationPageHeader وPageTabs وSpotlight (CommandPalette) وLaunchpad وMacCommandDock وStatCard وشاشة الدخول نظيفة الهوية.",
+      "fileCount": 15,
+      "pageCount": 0,
+      "componentCount": 15,
+      "otherCount": 0,
+      "detectedGaps": [
+        "hardcoded_neutral_bg",
+        "micro_font_px",
+        "raw_html_input",
+        "raw_html_select"
+      ],
+      "files": [
+        "client/src/components/AppLayout.tsx",
+        "client/src/components/AutoPrintOnce.tsx",
+        "client/src/components/BalanceBadge.tsx",
+        "client/src/components/BarcodeDisplay.tsx",
+        "client/src/components/CashCounter.tsx",
+        "client/src/components/ChannelBadge.tsx",
+        "client/src/components/CommandPalette.tsx",
+        "client/src/components/ConfirmHost.tsx",
+        "client/src/components/CopyButton.tsx",
+        "client/src/components/CustomerPicker.tsx",
+        "client/src/components/CustomizationDialog.tsx",
+        "client/src/components/DangerConfirmDialog.tsx",
+        "client/src/components/DisplayScaleControl.tsx",
+        "client/src/components/DocumentWhatsAppDialog.tsx",
+        "client/src/components/EmptyState.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-10",
+      "phase": 3,
+      "story": "US1",
+      "archetype": "ShellNavigation",
+      "titleAr": "القشرة العامة والشريط الجانبي وSpotlight والشاشة الرئيسية والدخول (الجزء 2/5)",
+      "focusAr": "توحيد AppLayout وPageHeader وStationPageHeader وPageTabs وSpotlight (CommandPalette) وLaunchpad وMacCommandDock وStatCard وشاشة الدخول نظيفة الهوية.",
+      "fileCount": 15,
+      "pageCount": 0,
+      "componentCount": 15,
+      "otherCount": 0,
+      "detectedGaps": [
+        "micro_font_px",
+        "raw_html_select"
+      ],
+      "files": [
+        "client/src/components/ErrorBoundary.tsx",
+        "client/src/components/ForceTwoFactorEnroll.tsx",
+        "client/src/components/InteractionDraftSafety.tsx",
+        "client/src/components/InvoiceChannelBadge.tsx",
+        "client/src/components/MobileBottomNav.tsx",
+        "client/src/components/NotificationBell.tsx",
+        "client/src/components/PageHeader.tsx",
+        "client/src/components/PageState.tsx",
+        "client/src/components/PageTabs.tsx",
+        "client/src/components/PwaUpdateManager.tsx",
+        "client/src/components/RedirectKeepQuery.tsx",
+        "client/src/components/RequireRole.tsx",
+        "client/src/components/RouteErrorBoundary.tsx",
+        "client/src/components/RouteFallback.tsx",
+        "client/src/components/ShippingLabelSizeSelect.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-11",
+      "phase": 3,
+      "story": "US1",
+      "archetype": "ShellNavigation",
+      "titleAr": "القشرة العامة والشريط الجانبي وSpotlight والشاشة الرئيسية والدخول (الجزء 3/5)",
+      "focusAr": "توحيد AppLayout وPageHeader وStationPageHeader وPageTabs وSpotlight (CommandPalette) وLaunchpad وMacCommandDock وStatCard وشاشة الدخول نظيفة الهوية.",
+      "fileCount": 15,
+      "pageCount": 0,
+      "componentCount": 15,
+      "otherCount": 0,
+      "detectedGaps": [
+        "hardcoded_neutral_bg",
+        "micro_font_px",
+        "raw_html_table"
+      ],
+      "files": [
+        "client/src/components/StatCard.tsx",
+        "client/src/components/StatementReconcile.tsx",
+        "client/src/components/StationPageHeader.tsx",
+        "client/src/components/Stepper.tsx",
+        "client/src/components/ThemeToggle.tsx",
+        "client/src/components/UsagePanel.tsx",
+        "client/src/components/WhatsAppShare.tsx",
+        "client/src/components/announcements/AnnouncementDetailModal.tsx",
+        "client/src/components/announcements/BroadcastTicker.tsx",
+        "client/src/components/audit/AuditForensicDrawer.tsx",
+        "client/src/components/audit/OperationAuditAccess.tsx",
+        "client/src/components/auth/TwoFactorForm.tsx",
+        "client/src/components/common/MovementBadges.tsx",
+        "client/src/components/dashboard/CashierHome.tsx",
+        "client/src/components/dashboard/CashierHomeTiles.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-12",
+      "phase": 3,
+      "story": "US1",
+      "archetype": "ShellNavigation",
+      "titleAr": "القشرة العامة والشريط الجانبي وSpotlight والشاشة الرئيسية والدخول (الجزء 4/5)",
+      "focusAr": "توحيد AppLayout وPageHeader وStationPageHeader وPageTabs وSpotlight (CommandPalette) وLaunchpad وMacCommandDock وStatCard وشاشة الدخول نظيفة الهوية.",
+      "fileCount": 15,
+      "pageCount": 0,
+      "componentCount": 15,
+      "otherCount": 0,
+      "detectedGaps": [
+        "hardcoded_neutral_bg",
+        "micro_font_px",
+        "raw_html_input"
+      ],
+      "files": [
+        "client/src/components/dashboard/InternalMacAutoDock.tsx",
+        "client/src/components/dashboard/MacCommandDock.tsx",
+        "client/src/components/dashboard/OperationalRadarCard.tsx",
+        "client/src/components/dashboard/SystemModulesGrid.tsx",
+        "client/src/components/dashboard/TodaySalesBreakdown.tsx",
+        "client/src/components/decision/DecisionOperationalPanel.tsx",
+        "client/src/components/decision/DecisionRow.tsx",
+        "client/src/components/navigation/HybridSidebarNav.tsx",
+        "client/src/components/nextAction/NextActionChip.tsx",
+        "client/src/components/notifications/PushNotificationPrompt.tsx",
+        "client/src/components/offline/OfflineBanner.tsx",
+        "client/src/components/offline/OfflineDeviceSettings.tsx",
+        "client/src/components/offline/OfflineGate.tsx",
+        "client/src/components/offline/OfflineOutboxPanel.tsx",
+        "client/src/components/offline/OfflineOutboxRow.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-13",
+      "phase": 3,
+      "story": "US1",
+      "archetype": "ShellNavigation",
+      "titleAr": "القشرة العامة والشريط الجانبي وSpotlight والشاشة الرئيسية والدخول (الجزء 5/5)",
+      "focusAr": "توحيد AppLayout وPageHeader وStationPageHeader وPageTabs وSpotlight (CommandPalette) وLaunchpad وMacCommandDock وStatCard وشاشة الدخول نظيفة الهوية.",
+      "fileCount": 13,
+      "pageCount": 6,
+      "componentCount": 7,
+      "otherCount": 0,
+      "detectedGaps": [
+        "custom_tablist",
+        "hardcoded_neutral_bg",
+        "micro_font_px",
+        "no_canonical_header"
+      ],
+      "files": [
+        "client/src/components/offline/OfflineSyncChip.tsx",
+        "client/src/components/operations/OperationsSummary.tsx",
+        "client/src/components/quran/QuranAudioContext.tsx",
+        "client/src/components/quran/QuranHeaderButton.tsx",
+        "client/src/components/quran/QuranReciterModal.tsx",
+        "client/src/components/quran/QuranSidebarCard.tsx",
+        "client/src/components/quran/QuranStationDrawer.tsx",
+        "client/src/pages/Announcements.tsx",
+        "client/src/pages/AuditLogs.tsx",
+        "client/src/pages/Dashboard.tsx",
+        "client/src/pages/Login.tsx",
+        "client/src/pages/MyWork.tsx",
+        "client/src/pages/SystemHealth.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-14",
+      "phase": 4,
+      "story": "US3",
+      "archetype": "SystemSettings",
+      "titleAr": "شاشات إعدادات النظام والإدارة والصلاحيات والحساب بنمط macOS System Settings (الجزء 1/2)",
+      "focusAr": "تحويل صفحات الإعدادات والمنشأة والفروع والمستخدمين والأدوار والتكاملات والحساب إلى تخطيط إعدادات ماك ثنائي الجزء ومجموعات Grouped Inset مع إزالة الألوان الصلبة وقوائم select الخام.",
+      "fileCount": 16,
+      "pageCount": 0,
+      "componentCount": 16,
+      "otherCount": 0,
+      "detectedGaps": [
+        "micro_font_px",
+        "raw_html_input",
+        "raw_html_select",
+        "raw_html_table"
+      ],
+      "files": [
+        "client/src/components/account/MyPerformanceCard.tsx",
+        "client/src/components/import/ImportDialog.tsx",
+        "client/src/components/import/ImportFileStep.tsx",
+        "client/src/components/import/ImportMappingStep.tsx",
+        "client/src/components/import/ImportResultStep.tsx",
+        "client/src/components/import/ImportSession.tsx",
+        "client/src/components/integrations/ImageStudioIntegrations.tsx",
+        "client/src/components/integrations/NewIntegrationDialog.tsx",
+        "client/src/components/integrations/SecretField.tsx",
+        "client/src/components/permissions/LiveEffectiveMirrorPanel.tsx",
+        "client/src/components/permissions/OperationalCapsPanel.tsx",
+        "client/src/components/permissions/PermissionAuditHistoryCard.tsx",
+        "client/src/components/permissions/PermissionCardsMatrix.tsx",
+        "client/src/components/shelf-qr/ShelfBeneficiariesAnalytics.tsx",
+        "client/src/components/users/UserDirectPasswordCard.tsx",
+        "client/src/components/users/UserEmployeeLinkField.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-15",
+      "phase": 4,
+      "story": "US3",
+      "archetype": "SystemSettings",
+      "titleAr": "شاشات إعدادات النظام والإدارة والصلاحيات والحساب بنمط macOS System Settings (الجزء 2/2)",
+      "focusAr": "تحويل صفحات الإعدادات والمنشأة والفروع والمستخدمين والأدوار والتكاملات والحساب إلى تخطيط إعدادات ماك ثنائي الجزء ومجموعات Grouped Inset مع إزالة الألوان الصلبة وقوائم select الخام.",
+      "fileCount": 15,
+      "pageCount": 14,
+      "componentCount": 1,
+      "otherCount": 0,
+      "detectedGaps": [
+        "hardcoded_neutral_bg",
+        "legacy_shadcn_tabs",
+        "micro_font_px",
+        "no_canonical_header",
+        "raw_html_input",
+        "raw_html_select"
+      ],
+      "files": [
+        "client/src/components/users/UserSecurityActionsGrid.tsx",
+        "client/src/pages/Account.tsx",
+        "client/src/pages/AdminHub.tsx",
+        "client/src/pages/Branches.tsx",
+        "client/src/pages/CompanyProfile.tsx",
+        "client/src/pages/IntegrationsSettings.tsx",
+        "client/src/pages/KioskDevices.tsx",
+        "client/src/pages/LegacyDataRepair.tsx",
+        "client/src/pages/RoleEdit.tsx",
+        "client/src/pages/Roles.tsx",
+        "client/src/pages/Settings.tsx",
+        "client/src/pages/ShelfQrLabels.tsx",
+        "client/src/pages/UserEdit.tsx",
+        "client/src/pages/UserNew.tsx",
+        "client/src/pages/Users.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-16",
+      "phase": 5,
+      "story": "US4",
+      "archetype": "FinderWorkspace",
+      "titleAr": "منظومة المبيعات والفواتير وعروض الأسعار والمرتجعات وموجات التسعير (الجزء 1/6)",
+      "focusAr": "توحيد محاور المبيعات ومعاين الفاتورة وعرض السعر ونماذج البيع وبوابة المرتجعات وموجات الأسعار والتكلفة والعروض بتبويبات ماك الموحدة وإزالة الصناديق الخام والخطوط المجهرية.",
+      "fileCount": 15,
+      "pageCount": 0,
+      "componentCount": 15,
+      "otherCount": 0,
+      "detectedGaps": [
+        "hardcoded_neutral_bg",
+        "micro_font_px"
+      ],
+      "files": [
+        "client/src/components/costWave/CostWaveDetailDialog.tsx",
+        "client/src/components/costWave/costWaveColumns.tsx",
+        "client/src/components/invoice/ActionButtons.tsx",
+        "client/src/components/invoice/BadDebtWriteOffDialog.tsx",
+        "client/src/components/invoice/BulkPicker.tsx",
+        "client/src/components/invoice/EntityPicker.tsx",
+        "client/src/components/invoice/HistoricalCostAttestationDialog.tsx",
+        "client/src/components/invoice/InvoiceCorrectionHistoryCard.tsx",
+        "client/src/components/invoice/InvoiceCostProfitCard.tsx",
+        "client/src/components/invoice/InvoiceCrossLinksBar.tsx",
+        "client/src/components/invoice/InvoiceCustomerFilter.tsx",
+        "client/src/components/invoice/InvoiceDetailComponents.tsx",
+        "client/src/components/invoice/InvoiceDetailDrawer.tsx",
+        "client/src/components/invoice/InvoiceHeader.tsx",
+        "client/src/components/invoice/InvoiceHeaderCard.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-17",
+      "phase": 5,
+      "story": "US4",
+      "archetype": "FinderWorkspace",
+      "titleAr": "منظومة المبيعات والفواتير وعروض الأسعار والمرتجعات وموجات التسعير (الجزء 2/6)",
+      "focusAr": "توحيد محاور المبيعات ومعاين الفاتورة وعرض السعر ونماذج البيع وبوابة المرتجعات وموجات الأسعار والتكلفة والعروض بتبويبات ماك الموحدة وإزالة الصناديق الخام والخطوط المجهرية.",
+      "fileCount": 15,
+      "pageCount": 0,
+      "componentCount": 15,
+      "otherCount": 0,
+      "detectedGaps": [
+        "micro_font_px",
+        "raw_html_input",
+        "raw_html_table"
+      ],
+      "files": [
+        "client/src/components/invoice/InvoiceMaterialsPanel.tsx",
+        "client/src/components/invoice/InvoicePaymentRailMeta.tsx",
+        "client/src/components/invoice/InvoiceWorkOrderSection.tsx",
+        "client/src/components/invoice/LinePriceHints.tsx",
+        "client/src/components/invoice/ProductSearchBar.tsx",
+        "client/src/components/invoice/ProductTable.tsx",
+        "client/src/components/invoice/QuickCancelInvoiceDialog.tsx",
+        "client/src/components/invoice/QuickSalesPaymentDialog.tsx",
+        "client/src/components/invoice/SalesCorrectionPanel.tsx",
+        "client/src/components/invoice/SalesReturnDrawer.tsx",
+        "client/src/components/invoice/ShortcutsBar.tsx",
+        "client/src/components/invoice/SupplierInvoiceMatch.tsx",
+        "client/src/components/invoice/TermsAndNotes.tsx",
+        "client/src/components/invoice/TotalsPanel.tsx",
+        "client/src/components/offers/OfferBulkAddToolbar.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-18",
+      "phase": 5,
+      "story": "US4",
+      "archetype": "FinderWorkspace",
+      "titleAr": "منظومة المبيعات والفواتير وعروض الأسعار والمرتجعات وموجات التسعير (الجزء 3/6)",
+      "focusAr": "توحيد محاور المبيعات ومعاين الفاتورة وعرض السعر ونماذج البيع وبوابة المرتجعات وموجات الأسعار والتكلفة والعروض بتبويبات ماك الموحدة وإزالة الصناديق الخام والخطوط المجهرية.",
+      "fileCount": 15,
+      "pageCount": 0,
+      "componentCount": 15,
+      "otherCount": 0,
+      "detectedGaps": [
+        "hardcoded_neutral_bg",
+        "micro_font_px",
+        "raw_html_input",
+        "raw_html_table"
+      ],
+      "files": [
+        "client/src/components/offers/OfferChannelStepSection.tsx",
+        "client/src/components/offers/OfferForm.tsx",
+        "client/src/components/offers/OfferKpiSummary.tsx",
+        "client/src/components/offers/OfferLivePreviewSimulator.tsx",
+        "client/src/components/offers/OfferMultiRuleBar.tsx",
+        "client/src/components/offers/OfferProductSearchInput.tsx",
+        "client/src/components/offers/OfferRuleValueFields.tsx",
+        "client/src/components/offers/OfferSelectedItemsTable.tsx",
+        "client/src/components/offers/OfferTypeCards.tsx",
+        "client/src/components/payments/SplitTenderButton.tsx",
+        "client/src/components/priceWave/PreviewTable.tsx",
+        "client/src/components/priceWave/WaveHistory.tsx",
+        "client/src/components/promotions/LiveCardPreview.tsx",
+        "client/src/components/promotions/LivePreviewPanel.tsx",
+        "client/src/components/promotions/LiveReceiptPreview.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-19",
+      "phase": 5,
+      "story": "US4",
+      "archetype": "FinderWorkspace",
+      "titleAr": "منظومة المبيعات والفواتير وعروض الأسعار والمرتجعات وموجات التسعير (الجزء 4/6)",
+      "focusAr": "توحيد محاور المبيعات ومعاين الفاتورة وعرض السعر ونماذج البيع وبوابة المرتجعات وموجات الأسعار والتكلفة والعروض بتبويبات ماك الموحدة وإزالة الصناديق الخام والخطوط المجهرية.",
+      "fileCount": 15,
+      "pageCount": 0,
+      "componentCount": 15,
+      "otherCount": 0,
+      "detectedGaps": [
+        "hardcoded_neutral_bg",
+        "micro_font_px",
+        "raw_html_table"
+      ],
+      "files": [
+        "client/src/components/promotions/LiveWhatsAppPreview.tsx",
+        "client/src/components/promotions/PromotionBuilder.tsx",
+        "client/src/components/promotions/PromotionBuilderForm.tsx",
+        "client/src/components/returns/PurchaseReturnPortal.tsx",
+        "client/src/components/returns/ReturnComposer.tsx",
+        "client/src/components/returns/ReturnComposerDocumentation.tsx",
+        "client/src/components/returns/ReturnComposerItemsTable.tsx",
+        "client/src/components/returns/ReturnComposerRefundPanel.tsx",
+        "client/src/components/returns/ReturnComposerStatusBanners.tsx",
+        "client/src/components/returns/SalesReturnCart.tsx",
+        "client/src/components/returns/SalesReturnCashDrawers.tsx",
+        "client/src/components/returns/SalesReturnInspectedInvoice.tsx",
+        "client/src/components/returns/SalesReturnInspectionBody.tsx",
+        "client/src/components/returns/SalesReturnInspectionHeader.tsx",
+        "client/src/components/returns/SalesReturnPortal.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-20",
+      "phase": 5,
+      "story": "US4",
+      "archetype": "FinderWorkspace",
+      "titleAr": "منظومة المبيعات والفواتير وعروض الأسعار والمرتجعات وموجات التسعير (الجزء 5/6)",
+      "focusAr": "توحيد محاور المبيعات ومعاين الفاتورة وعرض السعر ونماذج البيع وبوابة المرتجعات وموجات الأسعار والتكلفة والعروض بتبويبات ماك الموحدة وإزالة الصناديق الخام والخطوط المجهرية.",
+      "fileCount": 15,
+      "pageCount": 7,
+      "componentCount": 8,
+      "otherCount": 0,
+      "detectedGaps": [
+        "legacy_shadcn_tabs",
+        "micro_font_px",
+        "no_canonical_header",
+        "raw_html_input"
+      ],
+      "files": [
+        "client/src/components/returns/SalesReturnSettlementMethods.tsx",
+        "client/src/components/returns/SalesReturnSettlementPanel.tsx",
+        "client/src/components/returns/SalesReturnSourceFields.tsx",
+        "client/src/components/salesPipeline/LeadFormDialog.tsx",
+        "client/src/components/salesPipeline/OpportunityFormDialog.tsx",
+        "client/src/components/salesPipeline/PipelineActivityDialogs.tsx",
+        "client/src/components/salesPipeline/PipelineDialogs.tsx",
+        "client/src/components/salesPipeline/PipelineSummary.tsx",
+        "client/src/pages/ContractPrices.tsx",
+        "client/src/pages/CostWaves.tsx",
+        "client/src/pages/Coupons.tsx",
+        "client/src/pages/InvoiceDetail.tsx",
+        "client/src/pages/Invoices.tsx",
+        "client/src/pages/Offers.tsx",
+        "client/src/pages/PriceWaves.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-21",
+      "phase": 5,
+      "story": "US4",
+      "archetype": "FinderWorkspace",
+      "titleAr": "منظومة المبيعات والفواتير وعروض الأسعار والمرتجعات وموجات التسعير (الجزء 6/6)",
+      "focusAr": "توحيد محاور المبيعات ومعاين الفاتورة وعرض السعر ونماذج البيع وبوابة المرتجعات وموجات الأسعار والتكلفة والعروض بتبويبات ماك الموحدة وإزالة الصناديق الخام والخطوط المجهرية.",
+      "fileCount": 11,
+      "pageCount": 11,
+      "componentCount": 0,
+      "otherCount": 0,
+      "detectedGaps": [
+        "legacy_shadcn_tabs",
+        "micro_font_px",
+        "no_canonical_header",
+        "raw_border_box"
+      ],
+      "files": [
+        "client/src/pages/Promotions.tsx",
+        "client/src/pages/QuotationDetail.tsx",
+        "client/src/pages/QuotationNew.tsx",
+        "client/src/pages/Quotations.tsx",
+        "client/src/pages/Returns.tsx",
+        "client/src/pages/ReturnsHub.tsx",
+        "client/src/pages/SalesControlApprovals.tsx",
+        "client/src/pages/SalesHub.tsx",
+        "client/src/pages/SalesInvoiceNew.tsx",
+        "client/src/pages/SalesPipeline.tsx",
+        "client/src/pages/SalesReturns.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-22",
+      "phase": 6,
+      "story": "US4",
+      "archetype": "FinderWorkspace",
+      "titleAr": "علاقات العملاء (CRM) وملفات الزبائن والقنوات والحجوزات والأقساط والهدايا (الجزء 1/3)",
+      "focusAr": "تحويل أجنحة CrmHub وتبويباتها المخصصة، توحيد CustomerNew/Edit مع SaveBar، ترقية أدراج ملفات العملاء، وتحديث شاشات الحجوزات والهدايا وبث واتساب.",
+      "fileCount": 16,
+      "pageCount": 0,
+      "componentCount": 16,
+      "otherCount": 0,
+      "detectedGaps": [
+        "legacy_shadcn_tabs",
+        "micro_font_px"
+      ],
+      "files": [
+        "client/src/components/contacts/Contact360Panel.tsx",
+        "client/src/components/contacts/contact360/ContactActivityCards.tsx",
+        "client/src/components/contacts/contact360/ContactDuplicatesCard.tsx",
+        "client/src/components/contacts/contact360/ContactHeaderCard.tsx",
+        "client/src/components/contacts/contact360/ContactPersonsCard.tsx",
+        "client/src/components/contacts/contact360/ContactSection.tsx",
+        "client/src/components/contacts/contact360/PersonFormDialog.tsx",
+        "client/src/components/contacts/contact360/WaConsentCard.tsx",
+        "client/src/components/crm/CustomerDossierDrawer.tsx",
+        "client/src/components/crm/CustomerDossierTimeline.tsx",
+        "client/src/components/crm/CustomerRadarBadges.tsx",
+        "client/src/components/crm/CustomerSearchPicker.tsx",
+        "client/src/components/crm/FeedbackModal.tsx",
+        "client/src/components/crm/InstantGiftModal.tsx",
+        "client/src/components/crm/dossier/CustomerDossierCoupons.tsx",
+        "client/src/components/crm/dossier/CustomerDossierFeedback.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-23",
+      "phase": 6,
+      "story": "US4",
+      "archetype": "FinderWorkspace",
+      "titleAr": "علاقات العملاء (CRM) وملفات الزبائن والقنوات والحجوزات والأقساط والهدايا (الجزء 2/3)",
+      "focusAr": "تحويل أجنحة CrmHub وتبويباتها المخصصة، توحيد CustomerNew/Edit مع SaveBar، ترقية أدراج ملفات العملاء، وتحديث شاشات الحجوزات والهدايا وبث واتساب.",
+      "fileCount": 16,
+      "pageCount": 0,
+      "componentCount": 16,
+      "otherCount": 0,
+      "detectedGaps": [
+        "hardcoded_neutral_bg",
+        "legacy_shadcn_tabs",
+        "micro_font_px"
+      ],
+      "files": [
+        "client/src/components/crm/dossier/CustomerDossierOverview.tsx",
+        "client/src/components/customers/CustomerByPhone.tsx",
+        "client/src/components/customers/CustomerCodBalanceBadges.tsx",
+        "client/src/components/customers/CustomerFollowUpDialog.tsx",
+        "client/src/components/customers/CustomerNoteForm.tsx",
+        "client/src/components/customers/CustomerNotesList.tsx",
+        "client/src/components/gifts/ReverseGiftDialog.tsx",
+        "client/src/components/installments/DueSoonSection.tsx",
+        "client/src/components/installments/PlanDetailDialog.tsx",
+        "client/src/components/installments/PlansTable.tsx",
+        "client/src/components/installments/installmentTypes.tsx",
+        "client/src/components/statements/AccountHealthBanner.tsx",
+        "client/src/components/statements/CustomerLedgerSection.tsx",
+        "client/src/components/statements/PartyCommandBar.tsx",
+        "client/src/components/whatsapp/BroadcastTemplatePicker.tsx",
+        "client/src/components/whatsapp/OutboxReconciliationDialog.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-24",
+      "phase": 6,
+      "story": "US4",
+      "archetype": "FinderWorkspace",
+      "titleAr": "علاقات العملاء (CRM) وملفات الزبائن والقنوات والحجوزات والأقساط والهدايا (الجزء 3/3)",
+      "focusAr": "تحويل أجنحة CrmHub وتبويباتها المخصصة، توحيد CustomerNew/Edit مع SaveBar، ترقية أدراج ملفات العملاء، وتحديث شاشات الحجوزات والهدايا وبث واتساب.",
+      "fileCount": 16,
+      "pageCount": 16,
+      "componentCount": 0,
+      "otherCount": 0,
+      "detectedGaps": [
+        "custom_tablist",
+        "legacy_shadcn_tabs",
+        "manual_sticky_savebar",
+        "micro_font_px",
+        "no_canonical_header",
+        "raw_border_box",
+        "raw_html_input",
+        "raw_html_table"
+      ],
+      "files": [
+        "client/src/pages/ARReminders.tsx",
+        "client/src/pages/Campaigns.tsx",
+        "client/src/pages/ContactsBank.tsx",
+        "client/src/pages/CrmHub.tsx",
+        "client/src/pages/CrmOverview.tsx",
+        "client/src/pages/CustomerEdit.tsx",
+        "client/src/pages/CustomerNew.tsx",
+        "client/src/pages/CustomerNotes.tsx",
+        "client/src/pages/CustomerStatement.tsx",
+        "client/src/pages/Customers.tsx",
+        "client/src/pages/GiftsHub.tsx",
+        "client/src/pages/Inbox.tsx",
+        "client/src/pages/InstallmentPlans.tsx",
+        "client/src/pages/ReservationsHub.tsx",
+        "client/src/pages/WaBroadcasts.tsx",
+        "client/src/pages/WhatsappHubReport.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-25",
+      "phase": 7,
+      "story": "US4",
+      "archetype": "FinderWorkspace",
+      "titleAr": "المخزون والكتالوج والمنتجات والتحويلات والجرد وملصقات الباركود (الجزء 1/6)",
+      "focusAr": "توحيد شاشات المخزون ونماذج المنتجات المعقدة وجلسات الجرد وملصقات الباركود وتخطيط الموسم، وترحيل الجداول الخام والألوان الصلبة إلى نظام ماك.",
+      "fileCount": 15,
+      "pageCount": 0,
+      "componentCount": 15,
+      "otherCount": 0,
+      "detectedGaps": [
+        "micro_font_px",
+        "raw_html_input",
+        "raw_html_table"
+      ],
+      "files": [
+        "client/src/components/inventory/InventoryModals.tsx",
+        "client/src/components/inventory/LowStockReorderBanner.tsx",
+        "client/src/components/inventory/MakerPendingWithdrawButton.tsx",
+        "client/src/components/inventory/MovementSource.tsx",
+        "client/src/components/product/AiProductContentAssistant.tsx",
+        "client/src/components/product/BarcodeAliasDialog.tsx",
+        "client/src/components/product/BarcodePdfButton.tsx",
+        "client/src/components/product/BundleForm.tsx",
+        "client/src/components/product/BundleRecipeCard.tsx",
+        "client/src/components/product/ConsignmentField.tsx",
+        "client/src/components/product/CustomizationFieldEditor.tsx",
+        "client/src/components/product/ImageFirstProductAssistant.tsx",
+        "client/src/components/product/LegacyBarcodeConflictsDialog.tsx",
+        "client/src/components/product/NameAssistant.tsx",
+        "client/src/components/product/PostSaveProductBanner.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-26",
+      "phase": 7,
+      "story": "US4",
+      "archetype": "FinderWorkspace",
+      "titleAr": "المخزون والكتالوج والمنتجات والتحويلات والجرد وملصقات الباركود (الجزء 2/6)",
+      "focusAr": "توحيد شاشات المخزون ونماذج المنتجات المعقدة وجلسات الجرد وملصقات الباركود وتخطيط الموسم، وترحيل الجداول الخام والألوان الصلبة إلى نظام ماك.",
+      "fileCount": 15,
+      "pageCount": 0,
+      "componentCount": 15,
+      "otherCount": 0,
+      "detectedGaps": [
+        "micro_font_px",
+        "raw_html_input",
+        "raw_html_table"
+      ],
+      "files": [
+        "client/src/components/product/PredictiveRecipeSuggestions.tsx",
+        "client/src/components/product/ProductCustomizationTemplateEditor.tsx",
+        "client/src/components/product/ProductLifecycleDialogs.tsx",
+        "client/src/components/product/ProductMediaContentSection.tsx",
+        "client/src/components/product/ProductOpenCommitmentsNotice.tsx",
+        "client/src/components/product/ProductRecipeSection.tsx",
+        "client/src/components/product/ProductRelatedProductsEditor.tsx",
+        "client/src/components/product/ProductVersionHistory.tsx",
+        "client/src/components/product/RecipeEditorFields.tsx",
+        "client/src/components/product/RecipeEmptyState.tsx",
+        "client/src/components/product/RecipeHeader.tsx",
+        "client/src/components/product/RecipeImportDialog.tsx",
+        "client/src/components/product/RecipeMaterialsTable.tsx",
+        "client/src/components/product/RecipeSummary.tsx",
+        "client/src/components/product/ServiceForm.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-27",
+      "phase": 7,
+      "story": "US4",
+      "archetype": "FinderWorkspace",
+      "titleAr": "المخزون والكتالوج والمنتجات والتحويلات والجرد وملصقات الباركود (الجزء 3/6)",
+      "focusAr": "توحيد شاشات المخزون ونماذج المنتجات المعقدة وجلسات الجرد وملصقات الباركود وتخطيط الموسم، وترحيل الجداول الخام والألوان الصلبة إلى نظام ماك.",
+      "fileCount": 15,
+      "pageCount": 0,
+      "componentCount": 15,
+      "otherCount": 0,
+      "detectedGaps": [
+        "hardcoded_neutral_bg",
+        "micro_font_px",
+        "raw_html_input",
+        "raw_html_table"
+      ],
+      "files": [
+        "client/src/components/product/SimpleProductEditForm.tsx",
+        "client/src/components/product/SimpleProductForm.tsx",
+        "client/src/components/product/TodayPriceChangedLabelsButton.tsx",
+        "client/src/components/product/UnitBarcodeAliases.tsx",
+        "client/src/components/product/UnitPriceHistory.tsx",
+        "client/src/components/product/UnitSplitAndRepairDialog.tsx",
+        "client/src/components/product/VariantMatrix.tsx",
+        "client/src/components/product/VariantsTable.tsx",
+        "client/src/components/product/ai-content/AiContentSession.tsx",
+        "client/src/components/product/ai-content/AiDraftFields.tsx",
+        "client/src/components/product/ai-content/AiDraftReview.tsx",
+        "client/src/components/product/ai-content/ContentDraftHistory.tsx",
+        "client/src/components/product/variantBits.tsx",
+        "client/src/components/product/variantModals.tsx",
+        "client/src/components/scan/BarcodeSearchCue.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-28",
+      "phase": 7,
+      "story": "US4",
+      "archetype": "FinderWorkspace",
+      "titleAr": "المخزون والكتالوج والمنتجات والتحويلات والجرد وملصقات الباركود (الجزء 4/6)",
+      "focusAr": "توحيد شاشات المخزون ونماذج المنتجات المعقدة وجلسات الجرد وملصقات الباركود وتخطيط الموسم، وترحيل الجداول الخام والألوان الصلبة إلى نظام ماك.",
+      "fileCount": 15,
+      "pageCount": 0,
+      "componentCount": 15,
+      "otherCount": 0,
+      "detectedGaps": [
+        "hardcoded_neutral_bg",
+        "micro_font_px",
+        "raw_html_input"
+      ],
+      "files": [
+        "client/src/components/scan/CameraScanner.tsx",
+        "client/src/components/scan/ProductScanIdentityCard.tsx",
+        "client/src/components/stocktake/AlternativeStockBreakdown.tsx",
+        "client/src/components/stocktake/CountPortalPinScreen.tsx",
+        "client/src/components/stocktake/CountPortalQtySheet.tsx",
+        "client/src/components/stocktake/NegativeSettlementUi.tsx",
+        "client/src/components/stocktake/ReviewApprovalDialogs.tsx",
+        "client/src/components/stocktake/ReviewBarriers.tsx",
+        "client/src/components/stocktake/ReviewDecisionCell.tsx",
+        "client/src/components/stocktake/ReviewDecisionDialogs.tsx",
+        "client/src/components/stocktake/ReviewDisplay.tsx",
+        "client/src/components/stocktake/ReviewItemRow.tsx",
+        "client/src/components/stocktake/ReviewScopeActions.tsx",
+        "client/src/components/stocktake/SplitCandidatesPanel.tsx",
+        "client/src/components/stocktake/StocktakeDetailDrawer.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-29",
+      "phase": 7,
+      "story": "US4",
+      "archetype": "FinderWorkspace",
+      "titleAr": "المخزون والكتالوج والمنتجات والتحويلات والجرد وملصقات الباركود (الجزء 5/6)",
+      "focusAr": "توحيد شاشات المخزون ونماذج المنتجات المعقدة وجلسات الجرد وملصقات الباركود وتخطيط الموسم، وترحيل الجداول الخام والألوان الصلبة إلى نظام ماك.",
+      "fileCount": 15,
+      "pageCount": 12,
+      "componentCount": 3,
+      "otherCount": 0,
+      "detectedGaps": [
+        "hardcoded_neutral_bg",
+        "micro_font_px",
+        "raw_html_input",
+        "raw_html_table"
+      ],
+      "files": [
+        "client/src/components/stocktake/StocktakeOverlapNotice.tsx",
+        "client/src/components/stocktake/StocktakeQtyEditor.tsx",
+        "client/src/components/transfer/TransferCart.tsx",
+        "client/src/pages/BackorderShortfall.tsx",
+        "client/src/pages/BarcodeLabels.tsx",
+        "client/src/pages/CatalogAnomalies.tsx",
+        "client/src/pages/Categories.tsx",
+        "client/src/pages/Inventory.tsx",
+        "client/src/pages/InventoryHub.tsx",
+        "client/src/pages/InventoryMovements.tsx",
+        "client/src/pages/MyStocktakeWorkspace.tsx",
+        "client/src/pages/MyStocktakes.tsx",
+        "client/src/pages/ProductContentDrafts.tsx",
+        "client/src/pages/ProductEdit.tsx",
+        "client/src/pages/ProductNew.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-30",
+      "phase": 7,
+      "story": "US4",
+      "archetype": "FinderWorkspace",
+      "titleAr": "المخزون والكتالوج والمنتجات والتحويلات والجرد وملصقات الباركود (الجزء 6/6)",
+      "focusAr": "توحيد شاشات المخزون ونماذج المنتجات المعقدة وجلسات الجرد وملصقات الباركود وتخطيط الموسم، وترحيل الجداول الخام والألوان الصلبة إلى نظام ماك.",
+      "fileCount": 12,
+      "pageCount": 12,
+      "componentCount": 0,
+      "otherCount": 0,
+      "detectedGaps": [
+        "legacy_shadcn_tabs",
+        "micro_font_px",
+        "no_canonical_header",
+        "raw_html_input",
+        "raw_html_table"
+      ],
+      "files": [
+        "client/src/pages/Products.tsx",
+        "client/src/pages/ReorderAlerts.tsx",
+        "client/src/pages/SeasonPlanning.tsx",
+        "client/src/pages/StocktakeCountSheets.tsx",
+        "client/src/pages/StocktakeMonitor.tsx",
+        "client/src/pages/StocktakeNew.tsx",
+        "client/src/pages/StocktakeRemaining.tsx",
+        "client/src/pages/StocktakeReport.tsx",
+        "client/src/pages/StocktakeReview.tsx",
+        "client/src/pages/Stocktakes.tsx",
+        "client/src/pages/Transfers.tsx",
+        "client/src/pages/TransfersLog.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-31",
+      "phase": 7,
+      "story": "US5",
+      "archetype": "InspectorView",
+      "titleAr": "المشتريات وحوكمتها والموردون وسندات الأمانة (الجزء 1/4)",
+      "focusAr": "ترقية شاشات أوامر الشراء ومعاينها ونماذج الموردين (إلغاء أشرطة الحفظ اليدوية لصالح SaveBar) وشاشات حوكمة المشتريات وسندات وتسويات الأمانة.",
+      "fileCount": 14,
+      "pageCount": 0,
+      "componentCount": 14,
+      "otherCount": 0,
+      "detectedGaps": [
+        "hardcoded_neutral_bg",
+        "legacy_shadcn_tabs",
+        "micro_font_px",
+        "raw_html_input",
+        "raw_html_table"
+      ],
+      "files": [
+        "client/src/components/purchases/DecideInInboxNotice.tsx",
+        "client/src/components/purchases/GoodsReceiptReversalGovernanceWorkspace.tsx",
+        "client/src/components/purchases/GovernanceApprovalQueue.tsx",
+        "client/src/components/purchases/GovernanceRequestNotice.tsx",
+        "client/src/components/purchases/PrintReceivedBarcodeLabelsButton.tsx",
+        "client/src/components/purchases/PurchaseApprovalQueue.tsx",
+        "client/src/components/purchases/PurchaseCancellationDialog.tsx",
+        "client/src/components/purchases/PurchaseCashSourceField.tsx",
+        "client/src/components/purchases/PurchaseChargesGovernanceWorkspace.tsx",
+        "client/src/components/purchases/PurchaseControlSettingsPanel.tsx",
+        "client/src/components/purchases/PurchaseDetailDrawer.tsx",
+        "client/src/components/purchases/PurchaseIntegrityPanel.tsx",
+        "client/src/components/purchases/PurchaseIntegrityWorkspace.tsx",
+        "client/src/components/purchases/PurchaseNewOrderSections.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-32",
+      "phase": 7,
+      "story": "US5",
+      "archetype": "InspectorView",
+      "titleAr": "المشتريات وحوكمتها والموردون وسندات الأمانة (الجزء 2/4)",
+      "focusAr": "ترقية شاشات أوامر الشراء ومعاينها ونماذج الموردين (إلغاء أشرطة الحفظ اليدوية لصالح SaveBar) وشاشات حوكمة المشتريات وسندات وتسويات الأمانة.",
+      "fileCount": 14,
+      "pageCount": 0,
+      "componentCount": 14,
+      "otherCount": 0,
+      "detectedGaps": [
+        "legacy_shadcn_tabs",
+        "micro_font_px"
+      ],
+      "files": [
+        "client/src/components/purchases/PurchaseOrderGovernance.tsx",
+        "client/src/components/purchases/PurchaseOrderShortCloseButton.tsx",
+        "client/src/components/purchases/PurchaseOrderWithdrawButton.tsx",
+        "client/src/components/purchases/PurchasePaymentEvidence.tsx",
+        "client/src/components/purchases/PurchaseQuickApproveDialog.tsx",
+        "client/src/components/purchases/PurchaseRateAnomalyBanner.tsx",
+        "client/src/components/purchases/PurchaseReturnGovernanceWorkspace.tsx",
+        "client/src/components/purchases/PurchaseShippingCard.tsx",
+        "client/src/components/purchases/PurchaseShippingRefund.tsx",
+        "client/src/components/purchases/PurchaseTenderField.tsx",
+        "client/src/components/purchases/QuickSupplierPaymentDialog.tsx",
+        "client/src/components/purchases/SupplierInvoiceApprovalGovernanceWorkspace.tsx",
+        "client/src/components/purchases/SupplierInvoiceDetailDrawer.tsx",
+        "client/src/components/purchases/SupplierPaymentsGovernanceWorkspace.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-33",
+      "phase": 7,
+      "story": "US5",
+      "archetype": "InspectorView",
+      "titleAr": "المشتريات وحوكمتها والموردون وسندات الأمانة (الجزء 3/4)",
+      "focusAr": "ترقية شاشات أوامر الشراء ومعاينها ونماذج الموردين (إلغاء أشرطة الحفظ اليدوية لصالح SaveBar) وشاشات حوكمة المشتريات وسندات وتسويات الأمانة.",
+      "fileCount": 14,
+      "pageCount": 12,
+      "componentCount": 2,
+      "otherCount": 0,
+      "detectedGaps": [
+        "legacy_shadcn_tabs",
+        "manual_sticky_savebar",
+        "micro_font_px",
+        "no_canonical_header",
+        "raw_border_box",
+        "raw_html_input",
+        "raw_html_table"
+      ],
+      "files": [
+        "client/src/components/purchases/purchaseDetailColumns.tsx",
+        "client/src/components/suppliers/SupplierDossierDrawer.tsx",
+        "client/src/pages/APReminders.tsx",
+        "client/src/pages/ConsignmentNotes.tsx",
+        "client/src/pages/ConsignmentSettlements.tsx",
+        "client/src/pages/GoodsReceiptReversalGovernance.tsx",
+        "client/src/pages/PurchaseApprovals.tsx",
+        "client/src/pages/PurchaseChargesGovernance.tsx",
+        "client/src/pages/PurchaseControlSettings.tsx",
+        "client/src/pages/PurchaseEdit.tsx",
+        "client/src/pages/PurchaseIntegrityCases.tsx",
+        "client/src/pages/PurchaseNew.tsx",
+        "client/src/pages/PurchaseOrderDetail.tsx",
+        "client/src/pages/PurchaseRequisitions.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-34",
+      "phase": 7,
+      "story": "US5",
+      "archetype": "InspectorView",
+      "titleAr": "المشتريات وحوكمتها والموردون وسندات الأمانة (الجزء 4/4)",
+      "focusAr": "ترقية شاشات أوامر الشراء ومعاينها ونماذج الموردين (إلغاء أشرطة الحفظ اليدوية لصالح SaveBar) وشاشات حوكمة المشتريات وسندات وتسويات الأمانة.",
+      "fileCount": 12,
+      "pageCount": 12,
+      "componentCount": 0,
+      "otherCount": 0,
+      "detectedGaps": [
+        "manual_sticky_savebar",
+        "micro_font_px",
+        "no_canonical_header",
+        "raw_border_box",
+        "raw_html_input"
+      ],
+      "files": [
+        "client/src/pages/PurchaseReturnDetail.tsx",
+        "client/src/pages/PurchaseReturns.tsx",
+        "client/src/pages/PurchaseReturnsGovernance.tsx",
+        "client/src/pages/Purchases.tsx",
+        "client/src/pages/PurchasesHub.tsx",
+        "client/src/pages/SupplierEdit.tsx",
+        "client/src/pages/SupplierInvoiceApprovalGovernance.tsx",
+        "client/src/pages/SupplierNew.tsx",
+        "client/src/pages/SupplierPaymentsGovernance.tsx",
+        "client/src/pages/SupplierStatement.tsx",
+        "client/src/pages/Suppliers.tsx",
+        "client/src/pages/SuppliersHub.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-35",
+      "phase": 8,
+      "story": "US4",
+      "archetype": "FinderWorkspace",
+      "titleAr": "الخزينة والسندات والمصروفات والصيرفة والمحاسبة النظامية والإقفال والزكاة (الجزء 1/8)",
+      "focusAr": "توحيد لوحة الخزينة وحساب البطاقة (CardAccount) وتبويبات المحاسبة النظامية والزكاة والصدقات والسندات والمصروفات والورديات والإقفال المالي بأسلوب macOS Numbers.",
+      "fileCount": 15,
+      "pageCount": 0,
+      "componentCount": 15,
+      "otherCount": 0,
+      "detectedGaps": [
+        "micro_font_px",
+        "raw_html_table"
+      ],
+      "files": [
+        "client/src/components/cash/MissedDailyCountExceptionPanel.tsx",
+        "client/src/components/exchange/shared.tsx",
+        "client/src/components/expenses/ExpenseCorrectionDialog.tsx",
+        "client/src/components/expenses/ExpenseDesktopTable.tsx",
+        "client/src/components/expenses/ExpenseFilters.tsx",
+        "client/src/components/expenses/ExpenseMobileCard.tsx",
+        "client/src/components/expenses/ExpenseRejectDialog.tsx",
+        "client/src/components/expenses/ExpenseTracePanel.tsx",
+        "client/src/components/expenses/WithdrawApprovedExpenseDialog.tsx",
+        "client/src/components/financial/AccountLedgerDrilldownDialog.tsx",
+        "client/src/components/financial/FinancialAuditFlag.tsx",
+        "client/src/components/financial/FinancialCellProvenanceHover.tsx",
+        "client/src/components/financial/FinancialSourceBadge.tsx",
+        "client/src/components/financial/FinancialTraceDetails.tsx",
+        "client/src/components/financial/FinancialTraceFields.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-36",
+      "phase": 8,
+      "story": "US4",
+      "archetype": "FinderWorkspace",
+      "titleAr": "الخزينة والسندات والمصروفات والصيرفة والمحاسبة النظامية والإقفال والزكاة (الجزء 2/8)",
+      "focusAr": "توحيد لوحة الخزينة وحساب البطاقة (CardAccount) وتبويبات المحاسبة النظامية والزكاة والصدقات والسندات والمصروفات والورديات والإقفال المالي بأسلوب macOS Numbers.",
+      "fileCount": 15,
+      "pageCount": 0,
+      "componentCount": 15,
+      "otherCount": 0,
+      "detectedGaps": [
+        "micro_font_px"
+      ],
+      "files": [
+        "client/src/components/financial/FinancialTraceHistory.tsx",
+        "client/src/components/financial/FinancialTraceIdentity.tsx",
+        "client/src/components/financial/LiveValue.tsx",
+        "client/src/components/financial/ShiftCashReconciliation.tsx",
+        "client/src/components/financial/SummaryRow.tsx",
+        "client/src/components/financial/drilldown/GenericDrilldownView.tsx",
+        "client/src/components/financial/drilldown/InvoiceDrilldownView.tsx",
+        "client/src/components/financial/drilldown/PurchaseOrderDrilldownView.tsx",
+        "client/src/components/financial/drilldown/VoucherDrilldownView.tsx",
+        "client/src/components/reconcile/DoubleEntryStatus.tsx",
+        "client/src/components/reconcile/DriftSection.tsx",
+        "client/src/components/reconcile/GateMetric.tsx",
+        "client/src/components/reconcile/MonthlyReconciliationTable.tsx",
+        "client/src/components/reconcile/OpeningPreparationCard.tsx",
+        "client/src/components/reconcile/OperationalMismatchesCard.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-37",
+      "phase": 8,
+      "story": "US4",
+      "archetype": "FinderWorkspace",
+      "titleAr": "الخزينة والسندات والمصروفات والصيرفة والمحاسبة النظامية والإقفال والزكاة (الجزء 3/8)",
+      "focusAr": "توحيد لوحة الخزينة وحساب البطاقة (CardAccount) وتبويبات المحاسبة النظامية والزكاة والصدقات والسندات والمصروفات والورديات والإقفال المالي بأسلوب macOS Numbers.",
+      "fileCount": 15,
+      "pageCount": 0,
+      "componentCount": 15,
+      "otherCount": 0,
+      "detectedGaps": [
+        "micro_font_px",
+        "raw_html_input"
+      ],
+      "files": [
+        "client/src/components/reconcile/PolicyApprovalCard.tsx",
+        "client/src/components/reconcile/ReconcileReasonDialog.tsx",
+        "client/src/components/shifts/OutboxReadErrorOverridePanel.tsx",
+        "client/src/components/shifts/ShiftCarryoverBadges.tsx",
+        "client/src/components/shifts/ShiftCloseDialog.tsx",
+        "client/src/components/shifts/ShiftFundingDecisionDialogs.tsx",
+        "client/src/components/shifts/ShiftFundingDialog.tsx",
+        "client/src/components/shifts/ShiftInvoicesDialog.tsx",
+        "client/src/components/shifts/ShiftRecountDialog.tsx",
+        "client/src/components/shifts/ShiftSurplusSettleDialog.tsx",
+        "client/src/components/shifts/ShiftsModalsCluster.tsx",
+        "client/src/components/treasury/BranchBalanceCard.tsx",
+        "client/src/components/treasury/BranchComparisonChart.tsx",
+        "client/src/components/treasury/CancelPendingCashDropButton.tsx",
+        "client/src/components/treasury/CardTerminalReconciliationBanner.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-38",
+      "phase": 8,
+      "story": "US4",
+      "archetype": "FinderWorkspace",
+      "titleAr": "الخزينة والسندات والمصروفات والصيرفة والمحاسبة النظامية والإقفال والزكاة (الجزء 4/8)",
+      "focusAr": "توحيد لوحة الخزينة وحساب البطاقة (CardAccount) وتبويبات المحاسبة النظامية والزكاة والصدقات والسندات والمصروفات والورديات والإقفال المالي بأسلوب macOS Numbers.",
+      "fileCount": 15,
+      "pageCount": 0,
+      "componentCount": 15,
+      "otherCount": 0,
+      "detectedGaps": [
+        "micro_font_px",
+        "raw_html_input",
+        "raw_html_table"
+      ],
+      "files": [
+        "client/src/components/treasury/CashFlowChart.tsx",
+        "client/src/components/treasury/CashVarianceResolutionPanel.tsx",
+        "client/src/components/treasury/CashVarianceSurplusSettleSection.tsx",
+        "client/src/components/treasury/DayCloseCellDetailsHover.tsx",
+        "client/src/components/treasury/DeliveryCustodyCard.tsx",
+        "client/src/components/treasury/DirectOperationsPanel.tsx",
+        "client/src/components/treasury/FundTreasuryDialog.tsx",
+        "client/src/components/treasury/OpenShiftsPanel.tsx",
+        "client/src/components/treasury/PaymentMethodDonut.tsx",
+        "client/src/components/treasury/PendingHandoverRow.tsx",
+        "client/src/components/treasury/PendingHandoversSection.tsx",
+        "client/src/components/treasury/RejectPendingExchangeDepositButton.tsx",
+        "client/src/components/treasury/TreasuryKpiCard.tsx",
+        "client/src/components/treasury/TreasuryRecentMovementsCard.tsx",
+        "client/src/components/vouchers/DeliveryPartyPicker.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-39",
+      "phase": 8,
+      "story": "US4",
+      "archetype": "FinderWorkspace",
+      "titleAr": "الخزينة والسندات والمصروفات والصيرفة والمحاسبة النظامية والإقفال والزكاة (الجزء 5/8)",
+      "focusAr": "توحيد لوحة الخزينة وحساب البطاقة (CardAccount) وتبويبات المحاسبة النظامية والزكاة والصدقات والسندات والمصروفات والورديات والإقفال المالي بأسلوب macOS Numbers.",
+      "fileCount": 15,
+      "pageCount": 0,
+      "componentCount": 15,
+      "otherCount": 0,
+      "detectedGaps": [
+        "micro_font_px",
+        "raw_html_input"
+      ],
+      "files": [
+        "client/src/components/vouchers/DigitalStampOverlay.tsx",
+        "client/src/components/vouchers/QuickVoucherSheet.tsx",
+        "client/src/components/vouchers/ResubmitVoucherDialog.tsx",
+        "client/src/components/vouchers/SupplierPicker.tsx",
+        "client/src/components/vouchers/SupplierReceiptModeFields.tsx",
+        "client/src/components/vouchers/SupplierVoucherSettlementSummary.tsx",
+        "client/src/components/vouchers/VoucherBalanceImpactCard.tsx",
+        "client/src/components/vouchers/VoucherCategoryQuickCreate.tsx",
+        "client/src/components/vouchers/VoucherDeepLinkDialog.tsx",
+        "client/src/components/vouchers/VoucherDetailDrawer.tsx",
+        "client/src/components/vouchers/VoucherErrorRecoveryBanner.tsx",
+        "client/src/components/vouchers/VoucherFormShared.tsx",
+        "client/src/components/vouchers/VoucherPartyAllocationFields.tsx",
+        "client/src/components/vouchers/VoucherPaymentFields.tsx",
+        "client/src/components/vouchers/VoucherRejectDialog.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-40",
+      "phase": 8,
+      "story": "US4",
+      "archetype": "FinderWorkspace",
+      "titleAr": "الخزينة والسندات والمصروفات والصيرفة والمحاسبة النظامية والإقفال والزكاة (الجزء 6/8)",
+      "focusAr": "توحيد لوحة الخزينة وحساب البطاقة (CardAccount) وتبويبات المحاسبة النظامية والزكاة والصدقات والسندات والمصروفات والورديات والإقفال المالي بأسلوب macOS Numbers.",
+      "fileCount": 15,
+      "pageCount": 5,
+      "componentCount": 10,
+      "otherCount": 0,
+      "detectedGaps": [
+        "custom_tablist",
+        "micro_font_px",
+        "no_canonical_header",
+        "raw_html_table"
+      ],
+      "files": [
+        "client/src/components/vouchers/VoucherSummaryCards.tsx",
+        "client/src/components/vouchers/voucherFormTypes.tsx",
+        "client/src/components/zakatSadaqah/BeneficiariesAndLedgerView.tsx",
+        "client/src/components/zakatSadaqah/DisburseCharityDialog.tsx",
+        "client/src/components/zakatSadaqah/ExecutiveCharityCockpit.tsx",
+        "client/src/components/zakatSadaqah/SadaqahAllocationsTable.tsx",
+        "client/src/components/zakatSadaqah/SadaqahMonthlyPoolView.tsx",
+        "client/src/components/zakatSadaqah/SadaqahRuleSheet.tsx",
+        "client/src/components/zakatSadaqah/ZakatAnnualWorksheetView.tsx",
+        "client/src/components/zakatSadaqah/ZakatOwnerReversalButtons.tsx",
+        "client/src/pages/CardAccount.tsx",
+        "client/src/pages/CashOrphanReport.tsx",
+        "client/src/pages/CashRemediation.tsx",
+        "client/src/pages/ChartOfAccounts.tsx",
+        "client/src/pages/ClosingHub.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-41",
+      "phase": 8,
+      "story": "US4",
+      "archetype": "FinderWorkspace",
+      "titleAr": "الخزينة والسندات والمصروفات والصيرفة والمحاسبة النظامية والإقفال والزكاة (الجزء 7/8)",
+      "focusAr": "توحيد لوحة الخزينة وحساب البطاقة (CardAccount) وتبويبات المحاسبة النظامية والزكاة والصدقات والسندات والمصروفات والورديات والإقفال المالي بأسلوب macOS Numbers.",
+      "fileCount": 15,
+      "pageCount": 15,
+      "componentCount": 0,
+      "otherCount": 0,
+      "detectedGaps": [
+        "micro_font_px",
+        "no_canonical_header",
+        "raw_html_input"
+      ],
+      "files": [
+        "client/src/pages/CreditApprovals.tsx",
+        "client/src/pages/DayCloseReport.tsx",
+        "client/src/pages/ExchangeAccounts.tsx",
+        "client/src/pages/ExchangeHub.tsx",
+        "client/src/pages/ExchangeOperations.tsx",
+        "client/src/pages/ExchangeReconcile.tsx",
+        "client/src/pages/ExchangeSettle.tsx",
+        "client/src/pages/ExchangeStatement.tsx",
+        "client/src/pages/ExpenseCategories.tsx",
+        "client/src/pages/ExpenseNew.tsx",
+        "client/src/pages/Expenses.tsx",
+        "client/src/pages/JournalEntriesList.tsx",
+        "client/src/pages/JournalEntryNew.tsx",
+        "client/src/pages/MonthlyClosePack.tsx",
+        "client/src/pages/PeriodLock.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-42",
+      "phase": 8,
+      "story": "US4",
+      "archetype": "FinderWorkspace",
+      "titleAr": "الخزينة والسندات والمصروفات والصيرفة والمحاسبة النظامية والإقفال والزكاة (الجزء 8/8)",
+      "focusAr": "توحيد لوحة الخزينة وحساب البطاقة (CardAccount) وتبويبات المحاسبة النظامية والزكاة والصدقات والسندات والمصروفات والورديات والإقفال المالي بأسلوب macOS Numbers.",
+      "fileCount": 12,
+      "pageCount": 12,
+      "componentCount": 0,
+      "otherCount": 0,
+      "detectedGaps": [
+        "custom_tablist",
+        "legacy_shadcn_tabs",
+        "micro_font_px",
+        "no_canonical_header",
+        "raw_html_input",
+        "raw_html_table"
+      ],
+      "files": [
+        "client/src/pages/Reconcile.tsx",
+        "client/src/pages/Shifts.tsx",
+        "client/src/pages/StatutoryAccounting.tsx",
+        "client/src/pages/Treasury.tsx",
+        "client/src/pages/TreasuryHub.tsx",
+        "client/src/pages/TreasuryTransfers.tsx",
+        "client/src/pages/VoucherCategories.tsx",
+        "client/src/pages/VoucherPaymentNew.tsx",
+        "client/src/pages/VoucherReceiptNew.tsx",
+        "client/src/pages/Vouchers.tsx",
+        "client/src/pages/YearEnd.tsx",
+        "client/src/pages/ZakatSadaqahHub.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-43",
+      "phase": 8,
+      "story": "US4",
+      "archetype": "FinderWorkspace",
+      "titleAr": "منظومة التقارير المالية والتشغيلية وتحليلات الأعمار والربحية (الجزء 1/3)",
+      "focusAr": "تزويد كافة صفحات التقارير المستقلة بترويسة أوامر ماك الموحدة وبطاقات المؤشرات StatCard وشريط فلاتر مدمج وأرقام جدولية عالية الوضوح.",
+      "fileCount": 16,
+      "pageCount": 14,
+      "componentCount": 2,
+      "otherCount": 0,
+      "detectedGaps": [
+        "legacy_shadcn_tabs",
+        "micro_font_px",
+        "no_canonical_header",
+        "raw_border_box",
+        "raw_html_table"
+      ],
+      "files": [
+        "client/src/components/reports/PeriodFilter.tsx",
+        "client/src/components/reports/ReportShell.tsx",
+        "client/src/pages/APAging.tsx",
+        "client/src/pages/ARAging.tsx",
+        "client/src/pages/AbcAnalysis.tsx",
+        "client/src/pages/AgingReportsHub.tsx",
+        "client/src/pages/AnomalyWatch.tsx",
+        "client/src/pages/ArApAgingDetail.tsx",
+        "client/src/pages/AssetCustodyReport.tsx",
+        "client/src/pages/AttendanceReport.tsx",
+        "client/src/pages/BalanceSheet.tsx",
+        "client/src/pages/CashFlow.tsx",
+        "client/src/pages/CommissionComparisonReport.tsx",
+        "client/src/pages/CourierPerformanceReport.tsx",
+        "client/src/pages/CreditExposureReport.tsx",
+        "client/src/pages/DeliveryAgingReport.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-44",
+      "phase": 8,
+      "story": "US4",
+      "archetype": "FinderWorkspace",
+      "titleAr": "منظومة التقارير المالية والتشغيلية وتحليلات الأعمار والربحية (الجزء 2/3)",
+      "focusAr": "تزويد كافة صفحات التقارير المستقلة بترويسة أوامر ماك الموحدة وبطاقات المؤشرات StatCard وشريط فلاتر مدمج وأرقام جدولية عالية الوضوح.",
+      "fileCount": 16,
+      "pageCount": 16,
+      "componentCount": 0,
+      "otherCount": 0,
+      "detectedGaps": [
+        "micro_font_px",
+        "no_canonical_header",
+        "raw_border_box",
+        "raw_html_input"
+      ],
+      "files": [
+        "client/src/pages/ExpensesReport.tsx",
+        "client/src/pages/GeneralLedger.tsx",
+        "client/src/pages/HrChangesReport.tsx",
+        "client/src/pages/InventoryOpsReport.tsx",
+        "client/src/pages/InventoryValuation.tsx",
+        "client/src/pages/ItemLedger.tsx",
+        "client/src/pages/LeaveReport.tsx",
+        "client/src/pages/MonthlyAttendanceReport.tsx",
+        "client/src/pages/OfflineSalesReport.tsx",
+        "client/src/pages/PayrollReport.tsx",
+        "client/src/pages/ProductionReport.tsx",
+        "client/src/pages/ProfitLoss.tsx",
+        "client/src/pages/ProfitabilityReport.tsx",
+        "client/src/pages/PurchaseRegister.tsx",
+        "client/src/pages/PurchasesReport.tsx",
+        "client/src/pages/ReportsCenter.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-45",
+      "phase": 8,
+      "story": "US4",
+      "archetype": "FinderWorkspace",
+      "titleAr": "منظومة التقارير المالية والتشغيلية وتحليلات الأعمار والربحية (الجزء 3/3)",
+      "focusAr": "تزويد كافة صفحات التقارير المستقلة بترويسة أوامر ماك الموحدة وبطاقات المؤشرات StatCard وشريط فلاتر مدمج وأرقام جدولية عالية الوضوح.",
+      "fileCount": 14,
+      "pageCount": 14,
+      "componentCount": 0,
+      "otherCount": 0,
+      "detectedGaps": [
+        "custom_tablist",
+        "micro_font_px",
+        "no_canonical_header",
+        "raw_border_box",
+        "raw_html_input"
+      ],
+      "files": [
+        "client/src/pages/ReportsHub.tsx",
+        "client/src/pages/ReportsOverview.tsx",
+        "client/src/pages/ReportsTools.tsx",
+        "client/src/pages/SalesByDimension.tsx",
+        "client/src/pages/SalesRegister.tsx",
+        "client/src/pages/SalesReport.tsx",
+        "client/src/pages/SalesReportsHub.tsx",
+        "client/src/pages/SelfApprovalAudit.tsx",
+        "client/src/pages/StockStatus.tsx",
+        "client/src/pages/TreasuryReport.tsx",
+        "client/src/pages/TrialBalance.tsx",
+        "client/src/pages/WIPReport.tsx",
+        "client/src/pages/WorkOrderProfitability.tsx",
+        "client/src/pages/WorkOrdersReport.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-46",
+      "phase": 9,
+      "story": "US4",
+      "archetype": "FinderWorkspace",
+      "titleAr": "الموارد البشرية والرواتب والعمولات والأصول الثابتة (الجزء 1/6)",
+      "focusAr": "توحيد ملفات الموظفين والأصول (EmployeeDetail / AssetDetail) ونماذج الموظفين (SaveBar) والحضور والرواتب والإجازات والتوظيف وخطط العمولات والأصول.",
+      "fileCount": 16,
+      "pageCount": 0,
+      "componentCount": 16,
+      "otherCount": 0,
+      "detectedGaps": [
+        "hardcoded_neutral_bg",
+        "micro_font_px",
+        "raw_html_select",
+        "raw_html_table"
+      ],
+      "files": [
+        "client/src/components/assets/AssetQrTagDialog.tsx",
+        "client/src/components/assets/AssetTransferDialog.tsx",
+        "client/src/components/commissions/AttributionPolicyPanel.tsx",
+        "client/src/components/commissions/CommissionDisburseDialog.tsx",
+        "client/src/components/commissions/CommissionGuide.tsx",
+        "client/src/components/commissions/LeaderboardPodium.tsx",
+        "client/src/components/commissions/LiveCelebrationOverlay.tsx",
+        "client/src/components/commissions/TierPlayground.tsx",
+        "client/src/components/hr/AdvanceDisburseDialog.tsx",
+        "client/src/components/hr/AdvanceGrantDialog.tsx",
+        "client/src/components/hr/AdvanceRepaymentDialogs.tsx",
+        "client/src/components/hr/AdvanceWorkflowStepper.tsx",
+        "client/src/components/hr/CreateRemittanceDialog.tsx",
+        "client/src/components/hr/DeferLoanInstallmentDialog.tsx",
+        "client/src/components/hr/DeviceLinkCard.tsx",
+        "client/src/components/hr/EmployeeAdvanceRepaymentPanel.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-47",
+      "phase": 9,
+      "story": "US4",
+      "archetype": "FinderWorkspace",
+      "titleAr": "الموارد البشرية والرواتب والعمولات والأصول الثابتة (الجزء 2/6)",
+      "focusAr": "توحيد ملفات الموظفين والأصول (EmployeeDetail / AssetDetail) ونماذج الموظفين (SaveBar) والحضور والرواتب والإجازات والتوظيف وخطط العمولات والأصول.",
+      "fileCount": 16,
+      "pageCount": 0,
+      "componentCount": 16,
+      "otherCount": 0,
+      "detectedGaps": [
+        "legacy_shadcn_tabs",
+        "micro_font_px"
+      ],
+      "files": [
+        "client/src/components/hr/EmployeeCompensationHubTab.tsx",
+        "client/src/components/hr/EmployeeContractsTab.tsx",
+        "client/src/components/hr/EmployeeCustodyTab.tsx",
+        "client/src/components/hr/EmployeeDocumentsTab.tsx",
+        "client/src/components/hr/EmployeeEnterpriseOperationsTab.tsx",
+        "client/src/components/hr/EmployeeLeaveEncashmentPanel.tsx",
+        "client/src/components/hr/EmployeePaymentRailFields.tsx",
+        "client/src/components/hr/EmployeePenaltiesTab.tsx",
+        "client/src/components/hr/EmployeeSpotBonusesPanel.tsx",
+        "client/src/components/hr/EmployeeStatementCard.tsx",
+        "client/src/components/hr/EmployeeTransferDialogs.tsx",
+        "client/src/components/hr/EmployeeTransfersPanel.tsx",
+        "client/src/components/hr/ExpiredAdvanceRemediationDialog.tsx",
+        "client/src/components/hr/LeaveEncashmentExecuteDialog.tsx",
+        "client/src/components/hr/MyAdvanceSelfServiceCard.tsx",
+        "client/src/components/hr/PayrollAccrualActionDialog.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-48",
+      "phase": 9,
+      "story": "US4",
+      "archetype": "FinderWorkspace",
+      "titleAr": "الموارد البشرية والرواتب والعمولات والأصول الثابتة (الجزء 3/6)",
+      "focusAr": "توحيد ملفات الموظفين والأصول (EmployeeDetail / AssetDetail) ونماذج الموظفين (SaveBar) والحضور والرواتب والإجازات والتوظيف وخطط العمولات والأصول.",
+      "fileCount": 16,
+      "pageCount": 0,
+      "componentCount": 16,
+      "otherCount": 0,
+      "detectedGaps": [
+        "micro_font_px",
+        "raw_html_input",
+        "raw_html_table"
+      ],
+      "files": [
+        "client/src/components/hr/PayrollAccrualOperations.tsx",
+        "client/src/components/hr/PayrollHistoricalResolutionBar.tsx",
+        "client/src/components/hr/PayrollItemRemediationDialog.tsx",
+        "client/src/components/hr/PayrollPaymentDialog.tsx",
+        "client/src/components/hr/PenaltyHistoricalAndCancelDialogs.tsx",
+        "client/src/components/hr/PenaltyIssueDialog.tsx",
+        "client/src/components/hr/PenaltyWaiveDialog.tsx",
+        "client/src/components/hr/PendingAdvanceRequestsQueue.tsx",
+        "client/src/components/hr/PromotionFormDialog.tsx",
+        "client/src/components/hr/PromotionsListSection.tsx",
+        "client/src/components/hr/RecruitmentApplicantDialogs.tsx",
+        "client/src/components/hr/RetroactiveTerminationBanner.tsx",
+        "client/src/components/hr/RetroactiveTerminationDialog.tsx",
+        "client/src/components/hr/SpotBonusGrantAndPayDialog.tsx",
+        "client/src/components/hr/SpotBonusReturnDialog.tsx",
+        "client/src/components/hr/TerminationBreakdownFields.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-49",
+      "phase": 9,
+      "story": "US4",
+      "archetype": "FinderWorkspace",
+      "titleAr": "الموارد البشرية والرواتب والعمولات والأصول الثابتة (الجزء 4/6)",
+      "focusAr": "توحيد ملفات الموظفين والأصول (EmployeeDetail / AssetDetail) ونماذج الموظفين (SaveBar) والحضور والرواتب والإجازات والتوظيف وخطط العمولات والأصول.",
+      "fileCount": 16,
+      "pageCount": 0,
+      "componentCount": 16,
+      "otherCount": 0,
+      "detectedGaps": [
+        "micro_font_px",
+        "raw_html_input",
+        "raw_html_table"
+      ],
+      "files": [
+        "client/src/components/hr/TerminationReversalDialog.tsx",
+        "client/src/components/hr/statement/AttendanceCorrectionDialog.tsx",
+        "client/src/components/hr/statement/AttendanceCorrectionMode.tsx",
+        "client/src/components/hr/statement/AttendanceStatementHeader.tsx",
+        "client/src/components/hr/statement/AttendanceStatementSummary.tsx",
+        "client/src/components/hr/statement/AttendanceStatementTable.tsx",
+        "client/src/components/hr/statement/AttendanceTimeFields.tsx",
+        "client/src/components/hrDevices/HrDeviceDetailCard.tsx",
+        "client/src/components/hrDevices/HrDeviceFormDialog.tsx",
+        "client/src/components/hrDevices/HrDeviceGuideDialog.tsx",
+        "client/src/components/hrDevices/HrDeviceUsersDialog.tsx",
+        "client/src/components/payroll/BiometricReadinessBanner.tsx",
+        "client/src/components/payroll/HistoricalAttendanceAttestation.tsx",
+        "client/src/components/payroll/PayrollCarryoverShortfallDialog.tsx",
+        "client/src/components/payroll/PayrollEditItemDialog.tsx",
+        "client/src/components/payroll/PayrollPreflightBanner.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-50",
+      "phase": 9,
+      "story": "US4",
+      "archetype": "FinderWorkspace",
+      "titleAr": "الموارد البشرية والرواتب والعمولات والأصول الثابتة (الجزء 5/6)",
+      "focusAr": "توحيد ملفات الموظفين والأصول (EmployeeDetail / AssetDetail) ونماذج الموظفين (SaveBar) والحضور والرواتب والإجازات والتوظيف وخطط العمولات والأصول.",
+      "fileCount": 16,
+      "pageCount": 15,
+      "componentCount": 1,
+      "otherCount": 0,
+      "detectedGaps": [
+        "legacy_shadcn_tabs",
+        "manual_sticky_savebar",
+        "micro_font_px",
+        "no_canonical_header",
+        "raw_html_input",
+        "raw_html_table"
+      ],
+      "files": [
+        "client/src/components/payroll/PayslipDocument.tsx",
+        "client/src/pages/AssetDetail.tsx",
+        "client/src/pages/AssetDisposalLog.tsx",
+        "client/src/pages/AssetEdit.tsx",
+        "client/src/pages/AssetNew.tsx",
+        "client/src/pages/AssetRegister.tsx",
+        "client/src/pages/Assets.tsx",
+        "client/src/pages/AssetsHub.tsx",
+        "client/src/pages/Attendance.tsx",
+        "client/src/pages/CommissionLeaderboard.tsx",
+        "client/src/pages/CommissionPlans.tsx",
+        "client/src/pages/CommissionRuns.tsx",
+        "client/src/pages/CommissionTargets.tsx",
+        "client/src/pages/EmployeeAdvances.tsx",
+        "client/src/pages/EmployeeDetail.tsx",
+        "client/src/pages/EmployeeNew.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-51",
+      "phase": 9,
+      "story": "US4",
+      "archetype": "FinderWorkspace",
+      "titleAr": "الموارد البشرية والرواتب والعمولات والأصول الثابتة (الجزء 6/6)",
+      "focusAr": "توحيد ملفات الموظفين والأصول (EmployeeDetail / AssetDetail) ونماذج الموظفين (SaveBar) والحضور والرواتب والإجازات والتوظيف وخطط العمولات والأصول.",
+      "fileCount": 11,
+      "pageCount": 11,
+      "componentCount": 0,
+      "otherCount": 0,
+      "detectedGaps": [
+        "legacy_shadcn_tabs",
+        "micro_font_px",
+        "no_canonical_header",
+        "raw_html_input"
+      ],
+      "files": [
+        "client/src/pages/EmployeeOffboarding.tsx",
+        "client/src/pages/Employees.tsx",
+        "client/src/pages/HrDevices.tsx",
+        "client/src/pages/HrHub.tsx",
+        "client/src/pages/HrPayslip.tsx",
+        "client/src/pages/HrRemediation.tsx",
+        "client/src/pages/Leaves.tsx",
+        "client/src/pages/Payroll.tsx",
+        "client/src/pages/PayrollLegalSettings.tsx",
+        "client/src/pages/Recruitment.tsx",
+        "client/src/pages/UnifiedCommissionsHub.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-52",
+      "phase": 9,
+      "story": "US4",
+      "archetype": "FinderWorkspace",
+      "titleAr": "منظومة التوصيل والمناديب والتجهيز والبطاقات الرقمية (الجزء 1/6)",
+      "focusAr": "توحيد مركز التوصيل ومعاين شركات/مناديب التوصيل وشاشة توصيلاتي للمندوب وتبويبات التجهيز ومركز البطاقات الرقمية وإزالة الصناديق والجداول الخام.",
+      "fileCount": 16,
+      "pageCount": 0,
+      "componentCount": 16,
+      "otherCount": 0,
+      "detectedGaps": [
+        "hardcoded_neutral_bg",
+        "micro_font_px",
+        "raw_html_input",
+        "raw_html_table"
+      ],
+      "files": [
+        "client/src/components/delivery/AnimatedDeliveryButton.tsx",
+        "client/src/components/delivery/CancelDeliveryAssignmentDialog.tsx",
+        "client/src/components/delivery/CancelDeliveryAssignmentSection.tsx",
+        "client/src/components/delivery/CollectConsignmentDialog.tsx",
+        "client/src/components/delivery/CompanyConsignmentFinancials.tsx",
+        "client/src/components/delivery/CompanyConsignments.tsx",
+        "client/src/components/delivery/CompanyFinancialSummary.tsx",
+        "client/src/components/delivery/CompanyRemittances.tsx",
+        "client/src/components/delivery/CompanyStatement.tsx",
+        "client/src/components/delivery/CompanyStatementBox.tsx",
+        "client/src/components/delivery/CompanyStatementImport.tsx",
+        "client/src/components/delivery/CompanyStatementScanQueue.tsx",
+        "client/src/components/delivery/CompanyWorkspace.tsx",
+        "client/src/components/delivery/ConsignmentTimelineDrawer.tsx",
+        "client/src/components/delivery/ConvertShortfallToAdvanceDialog.tsx",
+        "client/src/components/delivery/CreditCollectionChoice.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-53",
+      "phase": 9,
+      "story": "US4",
+      "archetype": "FinderWorkspace",
+      "titleAr": "منظومة التوصيل والمناديب والتجهيز والبطاقات الرقمية (الجزء 2/6)",
+      "focusAr": "توحيد مركز التوصيل ومعاين شركات/مناديب التوصيل وشاشة توصيلاتي للمندوب وتبويبات التجهيز ومركز البطاقات الرقمية وإزالة الصناديق والجداول الخام.",
+      "fileCount": 16,
+      "pageCount": 0,
+      "componentCount": 16,
+      "otherCount": 0,
+      "detectedGaps": [
+        "hardcoded_neutral_bg",
+        "micro_font_px",
+        "raw_html_input",
+        "raw_html_table"
+      ],
+      "files": [
+        "client/src/components/delivery/CreditCollectionTermsEditor.tsx",
+        "client/src/components/delivery/DailySettlementDialog.tsx",
+        "client/src/components/delivery/DeliveryConsignmentsTable.tsx",
+        "client/src/components/delivery/DeliveryDepartureOverlay.tsx",
+        "client/src/components/delivery/DeliveryFeeRefunds.tsx",
+        "client/src/components/delivery/DeliveryManifestButton.tsx",
+        "client/src/components/delivery/DeliveryObligationsCard.tsx",
+        "client/src/components/delivery/DeliveryOperationalIntelligenceBar.tsx",
+        "client/src/components/delivery/DeliveryPartyExposureBadge.tsx",
+        "client/src/components/delivery/DeliveryRemittanceHistoryCard.tsx",
+        "client/src/components/delivery/DeliverySettleSummaryCard.tsx",
+        "client/src/components/delivery/DeliverySettleTab.tsx",
+        "client/src/components/delivery/DeliverySourceLink.tsx",
+        "client/src/components/delivery/DispatchDialog.tsx",
+        "client/src/components/delivery/DispatchPreviewCard.tsx",
+        "client/src/components/delivery/ExcessFeeRefundPanel.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-54",
+      "phase": 9,
+      "story": "US4",
+      "archetype": "FinderWorkspace",
+      "titleAr": "منظومة التوصيل والمناديب والتجهيز والبطاقات الرقمية (الجزء 3/6)",
+      "focusAr": "توحيد مركز التوصيل ومعاين شركات/مناديب التوصيل وشاشة توصيلاتي للمندوب وتبويبات التجهيز ومركز البطاقات الرقمية وإزالة الصناديق والجداول الخام.",
+      "fileCount": 16,
+      "pageCount": 0,
+      "componentCount": 16,
+      "otherCount": 0,
+      "detectedGaps": [
+        "micro_font_px",
+        "raw_html_table"
+      ],
+      "files": [
+        "client/src/components/delivery/InvoiceDispatchDialog.tsx",
+        "client/src/components/delivery/MarkPickedUpDialog.tsx",
+        "client/src/components/delivery/PartialDeliverySettlementButton.tsx",
+        "client/src/components/delivery/PartialDeliverySettlementDialog.tsx",
+        "client/src/components/delivery/PartyBoard.tsx",
+        "client/src/components/delivery/PartyBoardSection.tsx",
+        "client/src/components/delivery/PredictiveConsignmentSearchInput.tsx",
+        "client/src/components/delivery/PredictiveItemRow.tsx",
+        "client/src/components/delivery/ReconcileDeliveryArDialog.tsx",
+        "client/src/components/delivery/ReturnConsignmentDialog.tsx",
+        "client/src/components/delivery/ShipmentDetailsPanel.tsx",
+        "client/src/components/delivery/TransitActionDialogs.tsx",
+        "client/src/components/delivery/WhatsAppStageActionsMenu.tsx",
+        "client/src/components/delivery/WorkOrderDeliverySection.tsx",
+        "client/src/components/delivery/companyConsignmentColumns.tsx",
+        "client/src/components/delivery/workflow/WorkflowBranchBar.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-55",
+      "phase": 9,
+      "story": "US4",
+      "archetype": "FinderWorkspace",
+      "titleAr": "منظومة التوصيل والمناديب والتجهيز والبطاقات الرقمية (الجزء 4/6)",
+      "focusAr": "توحيد مركز التوصيل ومعاين شركات/مناديب التوصيل وشاشة توصيلاتي للمندوب وتبويبات التجهيز ومركز البطاقات الرقمية وإزالة الصناديق والجداول الخام.",
+      "fileCount": 16,
+      "pageCount": 0,
+      "componentCount": 16,
+      "otherCount": 0,
+      "detectedGaps": [
+        "raw_html_input",
+        "raw_html_table"
+      ],
+      "files": [
+        "client/src/components/delivery/workflow/WorkflowCollectStation.tsx",
+        "client/src/components/delivery/workflow/WorkflowCommercialReturn.tsx",
+        "client/src/components/delivery/workflow/WorkflowDispatchStation.tsx",
+        "client/src/components/delivery/workflow/WorkflowEditLookupPanel.tsx",
+        "client/src/components/delivery/workflow/WorkflowInquirySummaryCard.tsx",
+        "client/src/components/delivery/workflow/WorkflowLegacyReturnStation.tsx",
+        "client/src/components/delivery/workflow/WorkflowModeNavigation.tsx",
+        "client/src/components/delivery/workflow/WorkflowPrintActions.tsx",
+        "client/src/components/delivery/workflow/WorkflowReturnSourceCard.tsx",
+        "client/src/components/delivery/workflow/workflowScanReset.tsx",
+        "client/src/components/digitalCards/DigitalCardImage.tsx",
+        "client/src/components/digitalCards/DigitalRefundTenderFields.tsx",
+        "client/src/components/digitalCards/InvoiceDigitalCards.tsx",
+        "client/src/components/digitalCards/useDurableDigitalSale.tsx",
+        "client/src/components/fulfillment/AftercareFallbackRefundButton.tsx",
+        "client/src/components/fulfillment/AftercareSettlementPanel.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-56",
+      "phase": 9,
+      "story": "US4",
+      "archetype": "FinderWorkspace",
+      "titleAr": "منظومة التوصيل والمناديب والتجهيز والبطاقات الرقمية (الجزء 5/6)",
+      "focusAr": "توحيد مركز التوصيل ومعاين شركات/مناديب التوصيل وشاشة توصيلاتي للمندوب وتبويبات التجهيز ومركز البطاقات الرقمية وإزالة الصناديق والجداول الخام.",
+      "fileCount": 16,
+      "pageCount": 7,
+      "componentCount": 9,
+      "otherCount": 0,
+      "detectedGaps": [
+        "custom_tablist",
+        "micro_font_px",
+        "no_canonical_header",
+        "raw_border_box",
+        "raw_html_input"
+      ],
+      "files": [
+        "client/src/components/fulfillment/AftercareStation.tsx",
+        "client/src/components/fulfillment/AftercareWorkspace.tsx",
+        "client/src/components/fulfillment/ChargeExcessRefundWorkspace.tsx",
+        "client/src/components/fulfillment/ChargesWorkspace.tsx",
+        "client/src/components/fulfillment/FulfillmentShortcuts.tsx",
+        "client/src/components/fulfillment/FulfillmentSourceActions.tsx",
+        "client/src/components/fulfillment/RequestDetails.tsx",
+        "client/src/components/fulfillment/RequestEditor.tsx",
+        "client/src/components/fulfillment/RequestsWorkspace.tsx",
+        "client/src/pages/DeliveryCenter.tsx",
+        "client/src/pages/DeliveryHub.tsx",
+        "client/src/pages/DeliveryMore.tsx",
+        "client/src/pages/DeliveryParties.tsx",
+        "client/src/pages/DeliveryPartyDetail.tsx",
+        "client/src/pages/DeliveryPricingZones.tsx",
+        "client/src/pages/DeliveryReadyForDispatchTab.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-57",
+      "phase": 9,
+      "story": "US4",
+      "archetype": "FinderWorkspace",
+      "titleAr": "منظومة التوصيل والمناديب والتجهيز والبطاقات الرقمية (الجزء 6/6)",
+      "focusAr": "توحيد مركز التوصيل ومعاين شركات/مناديب التوصيل وشاشة توصيلاتي للمندوب وتبويبات التجهيز ومركز البطاقات الرقمية وإزالة الصناديق والجداول الخام.",
+      "fileCount": 11,
+      "pageCount": 11,
+      "componentCount": 0,
+      "otherCount": 0,
+      "detectedGaps": [
+        "custom_tablist",
+        "micro_font_px",
+        "no_canonical_header",
+        "raw_border_box",
+        "raw_html_input",
+        "raw_html_table"
+      ],
+      "files": [
+        "client/src/pages/DigitalCardsHub.tsx",
+        "client/src/pages/FulfillmentHub.tsx",
+        "client/src/pages/MyDeliveries.tsx",
+        "client/src/pages/OrderFulfillment.tsx",
+        "client/src/pages/digitalCards/DigitalDashboard.tsx",
+        "client/src/pages/digitalCards/DigitalOfferings.tsx",
+        "client/src/pages/digitalCards/DigitalPricing.tsx",
+        "client/src/pages/digitalCards/DigitalProviders.tsx",
+        "client/src/pages/digitalCards/DigitalReview.tsx",
+        "client/src/pages/digitalCards/DigitalWallets.tsx",
+        "client/src/pages/digitalCards/WalletOpsDialogs.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-58",
+      "phase": 10,
+      "story": "US6",
+      "archetype": "TouchStation",
+      "titleAr": "محطات نقطة البيع ومبيعات الطباعة والاستقبال (15-inch Touch & Scanner Safe) (الجزء 1/7)",
+      "focusAr": "صقل شاشات الكاشير والاستقبال وصفحات عمليات الاستقبال بأسلوب ماك الهادئ وتوحيد StationPageHeader وشرائط الأوضاع مع حماية أهداف اللمس ≥44px وسرعة الباركود 100%.",
+      "fileCount": 15,
+      "pageCount": 0,
+      "componentCount": 15,
+      "otherCount": 0,
+      "detectedGaps": [
+        "micro_font_px",
+        "raw_html_input",
+        "raw_html_select",
+        "raw_html_table"
+      ],
+      "files": [
+        "client/src/components/pos/CartCustomerButton.tsx",
+        "client/src/components/pos/CartDeliveryPanel.tsx",
+        "client/src/components/pos/CartPanel.tsx",
+        "client/src/components/pos/CartPanelFooter.tsx",
+        "client/src/components/pos/CashDropDialog.tsx",
+        "client/src/components/pos/CheckoutExtraCharges.tsx",
+        "client/src/components/pos/CreditApprovalDialog.tsx",
+        "client/src/components/pos/CustomerSelectionDialog.tsx",
+        "client/src/components/pos/DeliveryCustomerSection.tsx",
+        "client/src/components/pos/DeliveryFeePaymentSummary.tsx",
+        "client/src/components/pos/DeliveryModeFields.tsx",
+        "client/src/components/pos/DigitalCardsPickerDialog.tsx",
+        "client/src/components/pos/DigitalFulfillmentDialog.tsx",
+        "client/src/components/pos/Numpad.tsx",
+        "client/src/components/pos/POSFundingBanner.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-59",
+      "phase": 10,
+      "story": "US6",
+      "archetype": "TouchStation",
+      "titleAr": "محطات نقطة البيع ومبيعات الطباعة والاستقبال (15-inch Touch & Scanner Safe) (الجزء 2/7)",
+      "focusAr": "صقل شاشات الكاشير والاستقبال وصفحات عمليات الاستقبال بأسلوب ماك الهادئ وتوحيد StationPageHeader وشرائط الأوضاع مع حماية أهداف اللمس ≥44px وسرعة الباركود 100%.",
+      "fileCount": 15,
+      "pageCount": 0,
+      "componentCount": 15,
+      "otherCount": 0,
+      "detectedGaps": [
+        "micro_font_px",
+        "raw_html_input",
+        "raw_html_select"
+      ],
+      "files": [
+        "client/src/components/pos/POSHeader.tsx",
+        "client/src/components/pos/POSOverlays.tsx",
+        "client/src/components/pos/POSShiftOpenScreen.tsx",
+        "client/src/components/pos/POSUnconfirmedSaleBanner.tsx",
+        "client/src/components/pos/PaymentActions.tsx",
+        "client/src/components/pos/PaymentPanel.tsx",
+        "client/src/components/pos/PaymentReferenceField.tsx",
+        "client/src/components/pos/PaymentTotals.tsx",
+        "client/src/components/pos/PosQuickPriceCheckDialog.tsx",
+        "client/src/components/pos/PosUnitSelector.tsx",
+        "client/src/components/pos/QuickCustomerCreateForm.tsx",
+        "client/src/components/pos/ReceiptOverlay.tsx",
+        "client/src/components/pos/RetailPosHeaderActions.tsx",
+        "client/src/components/pos/ShiftCashReconciliationMini.tsx",
+        "client/src/components/pos/ShiftCloseDialog.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-60",
+      "phase": 10,
+      "story": "US6",
+      "archetype": "TouchStation",
+      "titleAr": "محطات نقطة البيع ومبيعات الطباعة والاستقبال (15-inch Touch & Scanner Safe) (الجزء 3/7)",
+      "focusAr": "صقل شاشات الكاشير والاستقبال وصفحات عمليات الاستقبال بأسلوب ماك الهادئ وتوحيد StationPageHeader وشرائط الأوضاع مع حماية أهداف اللمس ≥44px وسرعة الباركود 100%.",
+      "fileCount": 15,
+      "pageCount": 0,
+      "componentCount": 15,
+      "otherCount": 0,
+      "detectedGaps": [
+        "micro_font_px",
+        "raw_html_input",
+        "raw_html_select",
+        "raw_html_table"
+      ],
+      "files": [
+        "client/src/components/pos/SplitPaymentSection.tsx",
+        "client/src/components/pos/StudentDetailsDialog.tsx",
+        "client/src/components/pos/TabBar.tsx",
+        "client/src/components/pos/VirtualCashDrawer.tsx",
+        "client/src/components/pos/useCashierExtraCharges.tsx",
+        "client/src/components/print-pos/HeldOrdersDrawer.tsx",
+        "client/src/components/print-pos/PrintBottomToolbar.tsx",
+        "client/src/components/print-pos/PrintCartList.tsx",
+        "client/src/components/print-pos/PrintCustomerCombo.tsx",
+        "client/src/components/print-pos/PrintCustomerPhoneSection.tsx",
+        "client/src/components/print-pos/PrintPosCheckout.tsx",
+        "client/src/components/print-pos/PrintPosHeader.tsx",
+        "client/src/components/print-pos/PrintServiceGrid.tsx",
+        "client/src/components/reception/CartTable.tsx",
+        "client/src/components/reception/CustomizationMaterialsPicker.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-61",
+      "phase": 10,
+      "story": "US6",
+      "archetype": "TouchStation",
+      "titleAr": "محطات نقطة البيع ومبيعات الطباعة والاستقبال (15-inch Touch & Scanner Safe) (الجزء 4/7)",
+      "focusAr": "صقل شاشات الكاشير والاستقبال وصفحات عمليات الاستقبال بأسلوب ماك الهادئ وتوحيد StationPageHeader وشرائط الأوضاع مع حماية أهداف اللمس ≥44px وسرعة الباركود 100%.",
+      "fileCount": 15,
+      "pageCount": 0,
+      "componentCount": 15,
+      "otherCount": 0,
+      "detectedGaps": [
+        "hardcoded_neutral_bg",
+        "micro_font_px"
+      ],
+      "files": [
+        "client/src/components/reception/DepositDialog.tsx",
+        "client/src/components/reception/DraftStrip.tsx",
+        "client/src/components/reception/EmployeeEarningsWidget.tsx",
+        "client/src/components/reception/ManagerApprovalDialog.tsx",
+        "client/src/components/reception/PaymentPanel.tsx",
+        "client/src/components/reception/ReceiptOverlay.tsx",
+        "client/src/components/reception/ReceptionAmounts.tsx",
+        "client/src/components/reception/ReceptionBranchGate.tsx",
+        "client/src/components/reception/ReceptionCartDuplicateAlert.tsx",
+        "client/src/components/reception/ReceptionCartHeaderBar.tsx",
+        "client/src/components/reception/ReceptionCheckoutPayload.tsx",
+        "client/src/components/reception/ReceptionCheckoutReceipts.tsx",
+        "client/src/components/reception/ReceptionCollectSection.tsx",
+        "client/src/components/reception/ReceptionCommandAlert.tsx",
+        "client/src/components/reception/ReceptionCustomerSection.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-62",
+      "phase": 10,
+      "story": "US6",
+      "archetype": "TouchStation",
+      "titleAr": "محطات نقطة البيع ومبيعات الطباعة والاستقبال (15-inch Touch & Scanner Safe) (الجزء 5/7)",
+      "focusAr": "صقل شاشات الكاشير والاستقبال وصفحات عمليات الاستقبال بأسلوب ماك الهادئ وتوحيد StationPageHeader وشرائط الأوضاع مع حماية أهداف اللمس ≥44px وسرعة الباركود 100%.",
+      "fileCount": 15,
+      "pageCount": 0,
+      "componentCount": 15,
+      "otherCount": 0,
+      "detectedGaps": [
+        "hardcoded_neutral_bg",
+        "micro_font_px",
+        "raw_html_input",
+        "raw_html_table"
+      ],
+      "files": [
+        "client/src/components/reception/ReceptionDialogsHost.tsx",
+        "client/src/components/reception/ReceptionDraftTicket.tsx",
+        "client/src/components/reception/ReceptionDuplicateAlert.tsx",
+        "client/src/components/reception/ReceptionHandoverActionDialogs.tsx",
+        "client/src/components/reception/ReceptionHandoverBanners.tsx",
+        "client/src/components/reception/ReceptionInvoiceQueue.tsx",
+        "client/src/components/reception/ReceptionOfflineCapture.tsx",
+        "client/src/components/reception/ReceptionOpenShift.tsx",
+        "client/src/components/reception/ReceptionOrderDeliveryDialog.tsx",
+        "client/src/components/reception/ReceptionOrderQueue.tsx",
+        "client/src/components/reception/ReceptionPaymentActions.tsx",
+        "client/src/components/reception/ReceptionPaymentSummary.tsx",
+        "client/src/components/reception/ReceptionProductSearch.tsx",
+        "client/src/components/reception/ReceptionQuickReturnCancelModal.tsx",
+        "client/src/components/reception/ReceptionRestoreWorkspace.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-63",
+      "phase": 10,
+      "story": "US6",
+      "archetype": "TouchStation",
+      "titleAr": "محطات نقطة البيع ومبيعات الطباعة والاستقبال (15-inch Touch & Scanner Safe) (الجزء 6/7)",
+      "focusAr": "صقل شاشات الكاشير والاستقبال وصفحات عمليات الاستقبال بأسلوب ماك الهادئ وتوحيد StationPageHeader وشرائط الأوضاع مع حماية أهداف اللمس ≥44px وسرعة الباركود 100%.",
+      "fileCount": 15,
+      "pageCount": 0,
+      "componentCount": 15,
+      "otherCount": 0,
+      "detectedGaps": [
+        "micro_font_px",
+        "raw_html_input"
+      ],
+      "files": [
+        "client/src/components/reception/ReceptionResumeDraft.tsx",
+        "client/src/components/reception/ReceptionShiftCloseDialog.tsx",
+        "client/src/components/reception/ReceptionSubmission.tsx",
+        "client/src/components/reception/ReceptionTenderControls.tsx",
+        "client/src/components/reception/ReceptionWorkspaceHeader.tsx",
+        "client/src/components/reception/collect/CollectScanAndSavedCards.tsx",
+        "client/src/components/reception/collect/CollectScanPreviewCard.tsx",
+        "client/src/components/reception/collect/CompanyStatementPanel.tsx",
+        "client/src/components/reception/collect/CompanyStatementParcelsList.tsx",
+        "client/src/components/reception/collect/CourierObligationsCard.tsx",
+        "client/src/components/reception/collect/CourierRemittanceDialog.tsx",
+        "client/src/components/reception/collect/CustomerHandoverList.tsx",
+        "client/src/components/reception/collect/DeliveryInboundTenderPicker.tsx",
+        "client/src/components/reception/presentReceptionCheckout.tsx",
+        "client/src/components/reception/useReceptionCartEditing.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-64",
+      "phase": 10,
+      "story": "US6",
+      "archetype": "TouchStation",
+      "titleAr": "محطات نقطة البيع ومبيعات الطباعة والاستقبال (15-inch Touch & Scanner Safe) (الجزء 7/7)",
+      "focusAr": "صقل شاشات الكاشير والاستقبال وصفحات عمليات الاستقبال بأسلوب ماك الهادئ وتوحيد StationPageHeader وشرائط الأوضاع مع حماية أهداف اللمس ≥44px وسرعة الباركود 100%.",
+      "fileCount": 13,
+      "pageCount": 10,
+      "componentCount": 3,
+      "otherCount": 0,
+      "detectedGaps": [
+        "custom_tablist",
+        "legacy_station_header",
+        "micro_font_px",
+        "no_canonical_header",
+        "raw_html_input"
+      ],
+      "files": [
+        "client/src/components/reception/useReceptionCheckoutCharges.tsx",
+        "client/src/components/reception/useReceptionPrinter.tsx",
+        "client/src/components/reception/useReceptionScanner.tsx",
+        "client/src/pages/POS.tsx",
+        "client/src/pages/PointOfSale.tsx",
+        "client/src/pages/PrintPOS.tsx",
+        "client/src/pages/Reception.tsx",
+        "client/src/pages/ReceptionOperationsHub.tsx",
+        "client/src/pages/reception/ReceptionDraftsPage.tsx",
+        "client/src/pages/reception/ReceptionHandoverPage.tsx",
+        "client/src/pages/reception/ReceptionInvoicesPage.tsx",
+        "client/src/pages/reception/ReceptionOrdersPage.tsx",
+        "client/src/pages/reception/ReceptionWorkflowPage.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-65",
+      "phase": 10,
+      "story": "US6",
+      "archetype": "StudioSurface",
+      "titleAr": "أوامر الشغل والإنتاج واستوديو الطباعة واستوديو صور المنتجات (الجزء 1/5)",
+      "focusAr": "ترقية لوحات أوامر الشغل والإنتاج واستوديو قوالب الطباعة الثمانية واستوديو الصور بتبويبات ماك الموحدة مع الحفاظ الصارم على تطابق الطباعة 1:1.",
+      "fileCount": 15,
+      "pageCount": 0,
+      "componentCount": 15,
+      "otherCount": 0,
+      "detectedGaps": [
+        "micro_font_px",
+        "raw_html_input",
+        "raw_html_select",
+        "raw_html_table"
+      ],
+      "files": [
+        "client/src/components/print-studio/FloatingCanvasLayer.tsx",
+        "client/src/components/print-studio/PrintBlockInspector.tsx",
+        "client/src/components/print-studio/PrintCanvasEditor.tsx",
+        "client/src/components/print-studio/PrintCanvasRulers.tsx",
+        "client/src/components/printing/BatchBarcodePdfButton.tsx",
+        "client/src/components/printing/PreviewBarcodePdfButton.tsx",
+        "client/src/components/product-studio/ProductImageGallery.tsx",
+        "client/src/components/product-studio/StudioAdminReviewPanel.tsx",
+        "client/src/components/product-studio/StudioCameraCapture.tsx",
+        "client/src/components/product-studio/StudioContinuousWorkflow.tsx",
+        "client/src/components/product-studio/StudioImageExportPanel.tsx",
+        "client/src/components/product-studio/StudioMissingImagesQueue.tsx",
+        "client/src/components/product-studio/StudioMySubmissionsTab.tsx",
+        "client/src/components/product-studio/StudioPhotographersCard.tsx",
+        "client/src/components/product-studio/StudioPreviewSubmitBar.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-66",
+      "phase": 10,
+      "story": "US6",
+      "archetype": "StudioSurface",
+      "titleAr": "أوامر الشغل والإنتاج واستوديو الطباعة واستوديو صور المنتجات (الجزء 2/5)",
+      "focusAr": "ترقية لوحات أوامر الشغل والإنتاج واستوديو قوالب الطباعة الثمانية واستوديو الصور بتبويبات ماك الموحدة مع الحفاظ الصارم على تطابق الطباعة 1:1.",
+      "fileCount": 15,
+      "pageCount": 0,
+      "componentCount": 15,
+      "otherCount": 0,
+      "detectedGaps": [
+        "micro_font_px",
+        "raw_html_input",
+        "raw_html_table"
+      ],
+      "files": [
+        "client/src/components/product-studio/StudioProductCardStatus.tsx",
+        "client/src/components/product-studio/StudioStandaloneImageManagerCard.tsx",
+        "client/src/components/product-studio/StudioStorageHygieneCard.tsx",
+        "client/src/components/product-studio/StudioTempPhotographerCard.tsx",
+        "client/src/components/product-studio/StudioVariantColorStrip.tsx",
+        "client/src/components/production/MaterialSubstitutionDialog.tsx",
+        "client/src/components/production/ProductSearchPicker.tsx",
+        "client/src/components/production/bundle-kit/BundleKitComponentsStep.tsx",
+        "client/src/components/production/bundle-kit/BundleKitMaterialsStep.tsx",
+        "client/src/components/production/bundle-kit/BundleKitParametersBar.tsx",
+        "client/src/components/production/bundle-kit/BundleKitProductionDialog.tsx",
+        "client/src/components/production/bundle-kit/BundleKitReviewStep.tsx",
+        "client/src/components/production/bundle-kit/BundleKitSuccessStep.tsx",
+        "client/src/components/production/bundle-kit/QuickRecipeCopyDialog.tsx",
+        "client/src/components/production/bundle-kit/quick-recipe/QuickRecipeDetails.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-67",
+      "phase": 10,
+      "story": "US6",
+      "archetype": "StudioSurface",
+      "titleAr": "أوامر الشغل والإنتاج واستوديو الطباعة واستوديو صور المنتجات (الجزء 3/5)",
+      "focusAr": "ترقية لوحات أوامر الشغل والإنتاج واستوديو قوالب الطباعة الثمانية واستوديو الصور بتبويبات ماك الموحدة مع الحفاظ الصارم على تطابق الطباعة 1:1.",
+      "fileCount": 15,
+      "pageCount": 0,
+      "componentCount": 15,
+      "otherCount": 0,
+      "detectedGaps": [
+        "micro_font_px",
+        "raw_html_input",
+        "raw_html_table"
+      ],
+      "files": [
+        "client/src/components/production/bundle-kit/quick-recipe/QuickRecipeMaterialsEditor.tsx",
+        "client/src/components/production/bundle-kit/quick-recipe/QuickRecipeTemplatePanel.tsx",
+        "client/src/components/production/multi-recipe/MultiRecipeItemsStep.tsx",
+        "client/src/components/production/multi-recipe/MultiRecipeMaterialsSummary.tsx",
+        "client/src/components/production/multi-recipe/MultiRecipeProductionDialog.tsx",
+        "client/src/components/production/multi-recipe/MultiRecipeSuccessStep.tsx",
+        "client/src/components/recipe/RecipeVariantPickerDialog.tsx",
+        "client/src/components/recipe/RecipeVariantSelectorList.tsx",
+        "client/src/components/workOrders/ApprovalRefundRailPicker.tsx",
+        "client/src/components/workOrders/CancelWorkOrderDialog.tsx",
+        "client/src/components/workOrders/DesignFileCard.tsx",
+        "client/src/components/workOrders/EditWorkOrderDialog.tsx",
+        "client/src/components/workOrders/ReclassifyDeliveryDialog.tsx",
+        "client/src/components/workOrders/ReverseDeliveryRequestDialog.tsx",
+        "client/src/components/workOrders/WorkOrderBlockedReasonDialog.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-68",
+      "phase": 10,
+      "story": "US6",
+      "archetype": "StudioSurface",
+      "titleAr": "أوامر الشغل والإنتاج واستوديو الطباعة واستوديو صور المنتجات (الجزء 4/5)",
+      "focusAr": "ترقية لوحات أوامر الشغل والإنتاج واستوديو قوالب الطباعة الثمانية واستوديو الصور بتبويبات ماك الموحدة مع الحفاظ الصارم على تطابق الطباعة 1:1.",
+      "fileCount": 15,
+      "pageCount": 0,
+      "componentCount": 15,
+      "otherCount": 0,
+      "detectedGaps": [
+        "micro_font_px",
+        "raw_html_select",
+        "raw_html_table"
+      ],
+      "files": [
+        "client/src/components/workOrders/WorkOrderControlApprovals.tsx",
+        "client/src/components/workOrders/WorkOrderDeliveryPaymentCard.tsx",
+        "client/src/components/workOrders/WorkOrderDetailDialogs.tsx",
+        "client/src/components/workOrders/WorkOrderFinancialActionsModal.tsx",
+        "client/src/components/workOrders/WorkOrderFlowStepper.tsx",
+        "client/src/components/workOrders/WorkOrderKanbanCard.tsx",
+        "client/src/components/workOrders/WorkOrderMaterialsEditor.tsx",
+        "client/src/components/workOrders/WorkOrderPreviewDrawer.tsx",
+        "client/src/components/workOrders/WorkOrderQuickCancelDialog.tsx",
+        "client/src/components/workOrders/WorkOrderRefundApprovals.tsx",
+        "client/src/components/workOrders/WorkOrderReopenStatusDialog.tsx",
+        "client/src/components/workOrders/WorkOrderSpoilageDialog.tsx",
+        "client/src/components/workOrders/WorkOrderTimelineCard.tsx",
+        "client/src/components/workOrders/WorkOrdersTable.tsx",
+        "client/src/components/workOrders/workOrderTypes.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-69",
+      "phase": 10,
+      "story": "US6",
+      "archetype": "StudioSurface",
+      "titleAr": "أوامر الشغل والإنتاج واستوديو الطباعة واستوديو صور المنتجات (الجزء 5/5)",
+      "focusAr": "ترقية لوحات أوامر الشغل والإنتاج واستوديو قوالب الطباعة الثمانية واستوديو الصور بتبويبات ماك الموحدة مع الحفاظ الصارم على تطابق الطباعة 1:1.",
+      "fileCount": 12,
+      "pageCount": 12,
+      "componentCount": 0,
+      "otherCount": 0,
+      "detectedGaps": [
+        "hardcoded_neutral_bg",
+        "legacy_shadcn_tabs",
+        "micro_font_px",
+        "no_canonical_header",
+        "raw_html_input",
+        "raw_html_select",
+        "raw_html_table"
+      ],
+      "files": [
+        "client/src/pages/PrintHub.tsx",
+        "client/src/pages/PrintPricingCalculator.tsx",
+        "client/src/pages/PrintPricingSettings.tsx",
+        "client/src/pages/PrintStudio.tsx",
+        "client/src/pages/ProductImageStudio.tsx",
+        "client/src/pages/Production.tsx",
+        "client/src/pages/ProductionDetail.tsx",
+        "client/src/pages/ProductionNew.tsx",
+        "client/src/pages/ProductionRecipes.tsx",
+        "client/src/pages/WorkOrderDetail.tsx",
+        "client/src/pages/WorkOrderStation.tsx",
+        "client/src/pages/WorkOrders.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-70",
+      "phase": 10,
+      "story": "US6",
+      "archetype": "PublicKiosk",
+      "titleAr": "إدارة المتجر والواجهة العامة للعملاء وشاشات الكشك وقارئ الأسعار وبوابة الجرد (الجزء 1/5)",
+      "focusAr": "صقل لوحة إدارة المتجر والواجهات العامة للعملاء وشاشات الكشك والعرض المقابل للزبون بأسلوب Apple Store النظيف الخالي من إفشاء البنية الداخلية.",
+      "fileCount": 16,
+      "pageCount": 0,
+      "componentCount": 16,
+      "otherCount": 0,
+      "detectedGaps": [
+        "hardcoded_neutral_bg",
+        "micro_font_px",
+        "raw_html_input",
+        "raw_html_select",
+        "raw_html_table"
+      ],
+      "files": [
+        "client/src/components/kiosk/KioskView.tsx",
+        "client/src/components/store-admin/BannerCarousel.tsx",
+        "client/src/components/store-admin/BannerFrame.tsx",
+        "client/src/components/store-admin/BannerStudioComposer.tsx",
+        "client/src/components/store-admin/BannerSubjectPicker.tsx",
+        "client/src/components/store-admin/EditOnlineOrderDialog.tsx",
+        "client/src/components/store-admin/GlobalStoreOrderAutoPrint.tsx",
+        "client/src/components/store-admin/OrderContactCell.tsx",
+        "client/src/components/store-admin/OrderCustomizationAssets.tsx",
+        "client/src/components/store-admin/OrderDispatchDialog.tsx",
+        "client/src/components/store-admin/OrderLeaderboardModal.tsx",
+        "client/src/components/store-admin/OrderLifecycleStatus.tsx",
+        "client/src/components/store-admin/OrderQuickViewDrawer.tsx",
+        "client/src/components/store-admin/OrderRowQuickActions.tsx",
+        "client/src/components/store-admin/OrderSlaBadge.tsx",
+        "client/src/components/store-admin/StoreOrderAutoPrintBar.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-71",
+      "phase": 10,
+      "story": "US6",
+      "archetype": "PublicKiosk",
+      "titleAr": "إدارة المتجر والواجهة العامة للعملاء وشاشات الكشك وقارئ الأسعار وبوابة الجرد (الجزء 2/5)",
+      "focusAr": "صقل لوحة إدارة المتجر والواجهات العامة للعملاء وشاشات الكشك والعرض المقابل للزبون بأسلوب Apple Store النظيف الخالي من إفشاء البنية الداخلية.",
+      "fileCount": 16,
+      "pageCount": 0,
+      "componentCount": 16,
+      "otherCount": 0,
+      "detectedGaps": [
+        "hardcoded_neutral_bg",
+        "micro_font_px",
+        "raw_html_input"
+      ],
+      "files": [
+        "client/src/components/store-admin/StrictCancelOrderDialog.tsx",
+        "client/src/components/storefront/AnimatedAddToCartButton.tsx",
+        "client/src/components/storefront/ConsentChoice.tsx",
+        "client/src/components/storefront/StoreTrustAndHelp.tsx",
+        "client/src/components/storefront/StorefrontB2BQuoteButton.tsx",
+        "client/src/components/storefront/StorefrontB2BQuoteDialog.tsx",
+        "client/src/components/storefront/StorefrontCartPanel.tsx",
+        "client/src/components/storefront/StorefrontCatalogFilters.tsx",
+        "client/src/components/storefront/StorefrontCatalogSurface.tsx",
+        "client/src/components/storefront/StorefrontCategories.tsx",
+        "client/src/components/storefront/StorefrontCheckoutBenefits.tsx",
+        "client/src/components/storefront/StorefrontCheckoutField.tsx",
+        "client/src/components/storefront/StorefrontCheckoutPanel.tsx",
+        "client/src/components/storefront/StorefrontColorSwatches.tsx",
+        "client/src/components/storefront/StorefrontConfirmationPanel.tsx",
+        "client/src/components/storefront/StorefrontCuratedRows.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-72",
+      "phase": 10,
+      "story": "US6",
+      "archetype": "PublicKiosk",
+      "titleAr": "إدارة المتجر والواجهة العامة للعملاء وشاشات الكشك وقارئ الأسعار وبوابة الجرد (الجزء 3/5)",
+      "focusAr": "صقل لوحة إدارة المتجر والواجهات العامة للعملاء وشاشات الكشك والعرض المقابل للزبون بأسلوب Apple Store النظيف الخالي من إفشاء البنية الداخلية.",
+      "fileCount": 16,
+      "pageCount": 0,
+      "componentCount": 16,
+      "otherCount": 0,
+      "detectedGaps": [
+        "hardcoded_neutral_bg",
+        "micro_font_px",
+        "raw_html_input"
+      ],
+      "files": [
+        "client/src/components/storefront/StorefrontCustomizerStudio.tsx",
+        "client/src/components/storefront/StorefrontFloatingCart.tsx",
+        "client/src/components/storefront/StorefrontFooter.tsx",
+        "client/src/components/storefront/StorefrontHeader.tsx",
+        "client/src/components/storefront/StorefrontInlineStrip.tsx",
+        "client/src/components/storefront/StorefrontLabelPanel.tsx",
+        "client/src/components/storefront/StorefrontLocationPicker.tsx",
+        "client/src/components/storefront/StorefrontMedia.tsx",
+        "client/src/components/storefront/StorefrontOffersBar.tsx",
+        "client/src/components/storefront/StorefrontPanelShell.tsx",
+        "client/src/components/storefront/StorefrontProductCard.tsx",
+        "client/src/components/storefront/StorefrontProductDialog.tsx",
+        "client/src/components/storefront/StorefrontProductGrid.tsx",
+        "client/src/components/storefront/StorefrontProductInformation.tsx",
+        "client/src/components/storefront/StorefrontProductReviews.tsx",
+        "client/src/components/storefront/StorefrontQuoteTrackingSection.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-73",
+      "phase": 10,
+      "story": "US6",
+      "archetype": "PublicKiosk",
+      "titleAr": "إدارة المتجر والواجهة العامة للعملاء وشاشات الكشك وقارئ الأسعار وبوابة الجرد (الجزء 4/5)",
+      "focusAr": "صقل لوحة إدارة المتجر والواجهات العامة للعملاء وشاشات الكشك والعرض المقابل للزبون بأسلوب Apple Store النظيف الخالي من إفشاء البنية الداخلية.",
+      "fileCount": 16,
+      "pageCount": 6,
+      "componentCount": 10,
+      "otherCount": 0,
+      "detectedGaps": [
+        "hardcoded_neutral_bg",
+        "micro_font_px",
+        "no_canonical_header",
+        "raw_html_input",
+        "raw_html_select"
+      ],
+      "files": [
+        "client/src/components/storefront/StorefrontRecommendations.tsx",
+        "client/src/components/storefront/StorefrontSearch.tsx",
+        "client/src/components/storefront/StorefrontShippingBar.tsx",
+        "client/src/components/storefront/StorefrontTrackingPanel.tsx",
+        "client/src/components/storefront/StorefrontVariantChoices.tsx",
+        "client/src/components/storefront/TurnstileWidget.tsx",
+        "client/src/components/storefront/storefrontCartMath.tsx",
+        "client/src/components/storefront/storefrontCatalogModel.tsx",
+        "client/src/components/storefront/storefrontCustomizationModel.tsx",
+        "client/src/components/storefront/storefrontPersistence.tsx",
+        "client/src/pages/CountPortal.tsx",
+        "client/src/pages/CustomerFacingDisplay.tsx",
+        "client/src/pages/JobApply.tsx",
+        "client/src/pages/Kiosk.tsx",
+        "client/src/pages/LegalDocument.tsx",
+        "client/src/pages/PriceChecker.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    },
+    {
+      "id": "PKG-74",
+      "phase": 10,
+      "story": "US6",
+      "archetype": "PublicKiosk",
+      "titleAr": "إدارة المتجر والواجهة العامة للعملاء وشاشات الكشك وقارئ الأسعار وبوابة الجرد (الجزء 5/5)",
+      "focusAr": "صقل لوحة إدارة المتجر والواجهات العامة للعملاء وشاشات الكشك والعرض المقابل للزبون بأسلوب Apple Store النظيف الخالي من إفشاء البنية الداخلية.",
+      "fileCount": 15,
+      "pageCount": 15,
+      "componentCount": 0,
+      "otherCount": 0,
+      "detectedGaps": [
+        "hardcoded_neutral_bg",
+        "micro_font_px",
+        "no_canonical_header",
+        "raw_border_box",
+        "raw_html_input"
+      ],
+      "files": [
+        "client/src/pages/ShelfPriceLookup.tsx",
+        "client/src/pages/StoreHub.tsx",
+        "client/src/pages/Storefront.tsx",
+        "client/src/pages/VerifyDocument.tsx",
+        "client/src/pages/store/BannerManager.tsx",
+        "client/src/pages/store/LoyaltyManager.tsx",
+        "client/src/pages/store/StoreAccountDeletions.tsx",
+        "client/src/pages/store/StoreAnalytics.tsx",
+        "client/src/pages/store/StoreCatalog.tsx",
+        "client/src/pages/store/StoreCategories.tsx",
+        "client/src/pages/store/StoreDashboard.tsx",
+        "client/src/pages/store/StoreProductReviewManager.tsx",
+        "client/src/pages/store/StorePromotionsManager.tsx",
+        "client/src/pages/store/StoreQuoteRequests.tsx",
+        "client/src/pages/store/StoreSettingsPanel.tsx"
+      ],
+      "VerificationGate": {
+        "typecheck": true,
+        "guards49": true,
+        "unitTests": true,
+        "coverageCheck": true,
+        "liveVisualLightDark": true
+      }
+    }
+  ],
+  "screenInventory": [
+    {
+      "file": "client/src/pages/APAging.tsx",
+      "packageId": "PKG-43",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/APReminders.tsx",
+      "packageId": "PKG-33",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/ARAging.tsx",
+      "packageId": "PKG-43",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/ARReminders.tsx",
+      "packageId": "PKG-24",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/AbcAnalysis.tsx",
+      "packageId": "PKG-43",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/Account.tsx",
+      "packageId": "PKG-15",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/AdminHub.tsx",
+      "packageId": "PKG-15",
+      "tabSystem": "PageTabs",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/AgingReportsHub.tsx",
+      "packageId": "PKG-43",
+      "tabSystem": "RadixTabs",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/Announcements.tsx",
+      "packageId": "PKG-13",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/AnomalyWatch.tsx",
+      "packageId": "PKG-43",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/ArApAgingDetail.tsx",
+      "packageId": "PKG-43",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/AssetCustodyReport.tsx",
+      "packageId": "PKG-43",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/AssetDetail.tsx",
+      "packageId": "PKG-50",
+      "tabSystem": "RadixTabs",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/AssetDisposalLog.tsx",
+      "packageId": "PKG-50",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/AssetEdit.tsx",
+      "packageId": "PKG-50",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/AssetNew.tsx",
+      "packageId": "PKG-50",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/AssetRegister.tsx",
+      "packageId": "PKG-50",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/Assets.tsx",
+      "packageId": "PKG-50",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/AssetsHub.tsx",
+      "packageId": "PKG-50",
+      "tabSystem": "PageTabs",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/Attendance.tsx",
+      "packageId": "PKG-50",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/AttendanceReport.tsx",
+      "packageId": "PKG-43",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/AuditLogs.tsx",
+      "packageId": "PKG-13",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/BackorderShortfall.tsx",
+      "packageId": "PKG-29",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/BalanceSheet.tsx",
+      "packageId": "PKG-43",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/BarcodeLabels.tsx",
+      "packageId": "PKG-29",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/Branches.tsx",
+      "packageId": "PKG-15",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/Campaigns.tsx",
+      "packageId": "PKG-24",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/CardAccount.tsx",
+      "packageId": "PKG-40",
+      "tabSystem": "CustomTablist",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/CashFlow.tsx",
+      "packageId": "PKG-43",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/CashOrphanReport.tsx",
+      "packageId": "PKG-40",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/CashRemediation.tsx",
+      "packageId": "PKG-40",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/CatalogAnomalies.tsx",
+      "packageId": "PKG-29",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/Categories.tsx",
+      "packageId": "PKG-29",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/ChartOfAccounts.tsx",
+      "packageId": "PKG-40",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/ClosingHub.tsx",
+      "packageId": "PKG-40",
+      "tabSystem": "PageTabs",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/CommissionComparisonReport.tsx",
+      "packageId": "PKG-43",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/CommissionLeaderboard.tsx",
+      "packageId": "PKG-50",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/CommissionPlans.tsx",
+      "packageId": "PKG-50",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/CommissionRuns.tsx",
+      "packageId": "PKG-50",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/CommissionTargets.tsx",
+      "packageId": "PKG-50",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/CompanyProfile.tsx",
+      "packageId": "PKG-15",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/ConsignmentNotes.tsx",
+      "packageId": "PKG-33",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/ConsignmentSettlements.tsx",
+      "packageId": "PKG-33",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/ContactsBank.tsx",
+      "packageId": "PKG-24",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/ContractPrices.tsx",
+      "packageId": "PKG-20",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/CostWaves.tsx",
+      "packageId": "PKG-20",
+      "tabSystem": "RadixTabs",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/CountPortal.tsx",
+      "packageId": "PKG-73",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/Coupons.tsx",
+      "packageId": "PKG-20",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/CourierPerformanceReport.tsx",
+      "packageId": "PKG-43",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/CreditApprovals.tsx",
+      "packageId": "PKG-41",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/CreditExposureReport.tsx",
+      "packageId": "PKG-43",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/CrmHub.tsx",
+      "packageId": "PKG-24",
+      "tabSystem": "PageTabs",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/CrmOverview.tsx",
+      "packageId": "PKG-24",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/CustomerEdit.tsx",
+      "packageId": "PKG-24",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/CustomerFacingDisplay.tsx",
+      "packageId": "PKG-73",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/CustomerNew.tsx",
+      "packageId": "PKG-24",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/CustomerNotes.tsx",
+      "packageId": "PKG-24",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/CustomerStatement.tsx",
+      "packageId": "PKG-24",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/Customers.tsx",
+      "packageId": "PKG-24",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/Dashboard.tsx",
+      "packageId": "PKG-13",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/DayCloseReport.tsx",
+      "packageId": "PKG-41",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/DeliveryAgingReport.tsx",
+      "packageId": "PKG-43",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/DeliveryCenter.tsx",
+      "packageId": "PKG-56",
+      "tabSystem": "PageTabs",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/DeliveryHub.tsx",
+      "packageId": "PKG-56",
+      "tabSystem": "CustomTablist",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/DeliveryMore.tsx",
+      "packageId": "PKG-56",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/DeliveryParties.tsx",
+      "packageId": "PKG-56",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/DeliveryPartyDetail.tsx",
+      "packageId": "PKG-56",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/DeliveryPricingZones.tsx",
+      "packageId": "PKG-56",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/DeliveryReadyForDispatchTab.tsx",
+      "packageId": "PKG-56",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/DigitalCardsHub.tsx",
+      "packageId": "PKG-57",
+      "tabSystem": "PageTabs",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/EmployeeAdvances.tsx",
+      "packageId": "PKG-50",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/EmployeeDetail.tsx",
+      "packageId": "PKG-50",
+      "tabSystem": "RadixTabs",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/EmployeeNew.tsx",
+      "packageId": "PKG-50",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/EmployeeOffboarding.tsx",
+      "packageId": "PKG-51",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/Employees.tsx",
+      "packageId": "PKG-51",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/ExchangeAccounts.tsx",
+      "packageId": "PKG-41",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/ExchangeHub.tsx",
+      "packageId": "PKG-41",
+      "tabSystem": "PageTabs",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/ExchangeOperations.tsx",
+      "packageId": "PKG-41",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/ExchangeReconcile.tsx",
+      "packageId": "PKG-41",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/ExchangeSettle.tsx",
+      "packageId": "PKG-41",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/ExchangeStatement.tsx",
+      "packageId": "PKG-41",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/ExpenseCategories.tsx",
+      "packageId": "PKG-41",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/ExpenseNew.tsx",
+      "packageId": "PKG-41",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/Expenses.tsx",
+      "packageId": "PKG-41",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/ExpensesReport.tsx",
+      "packageId": "PKG-44",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/FulfillmentHub.tsx",
+      "packageId": "PKG-57",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/GeneralLedger.tsx",
+      "packageId": "PKG-44",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/GiftsHub.tsx",
+      "packageId": "PKG-24",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/GoodsReceiptReversalGovernance.tsx",
+      "packageId": "PKG-33",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/HrChangesReport.tsx",
+      "packageId": "PKG-44",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/HrDevices.tsx",
+      "packageId": "PKG-51",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/HrHub.tsx",
+      "packageId": "PKG-51",
+      "tabSystem": "PageTabs",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/HrPayslip.tsx",
+      "packageId": "PKG-51",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/HrRemediation.tsx",
+      "packageId": "PKG-51",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/Inbox.tsx",
+      "packageId": "PKG-24",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/InstallmentPlans.tsx",
+      "packageId": "PKG-24",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/IntegrationsSettings.tsx",
+      "packageId": "PKG-15",
+      "tabSystem": "RadixTabs",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/Inventory.tsx",
+      "packageId": "PKG-29",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/InventoryHub.tsx",
+      "packageId": "PKG-29",
+      "tabSystem": "PageTabs",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/InventoryMovements.tsx",
+      "packageId": "PKG-29",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/InventoryOpsReport.tsx",
+      "packageId": "PKG-44",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/InventoryValuation.tsx",
+      "packageId": "PKG-44",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/InvoiceDetail.tsx",
+      "packageId": "PKG-20",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/Invoices.tsx",
+      "packageId": "PKG-20",
+      "tabSystem": "PageTabs",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/ItemLedger.tsx",
+      "packageId": "PKG-44",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/JobApply.tsx",
+      "packageId": "PKG-73",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/JournalEntriesList.tsx",
+      "packageId": "PKG-41",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/JournalEntryNew.tsx",
+      "packageId": "PKG-41",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/Kiosk.tsx",
+      "packageId": "PKG-73",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/KioskDevices.tsx",
+      "packageId": "PKG-15",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/LeaveReport.tsx",
+      "packageId": "PKG-44",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/Leaves.tsx",
+      "packageId": "PKG-51",
+      "tabSystem": "RadixTabs",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/LegacyDataRepair.tsx",
+      "packageId": "PKG-15",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/LegalDocument.tsx",
+      "packageId": "PKG-73",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/Login.tsx",
+      "packageId": "PKG-13",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/MonthlyAttendanceReport.tsx",
+      "packageId": "PKG-44",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/MonthlyClosePack.tsx",
+      "packageId": "PKG-41",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/MyDeliveries.tsx",
+      "packageId": "PKG-57",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/MyStocktakeWorkspace.tsx",
+      "packageId": "PKG-29",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/MyStocktakes.tsx",
+      "packageId": "PKG-29",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/MyWork.tsx",
+      "packageId": "PKG-13",
+      "tabSystem": "CustomTablist",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/Offers.tsx",
+      "packageId": "PKG-20",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/OfflineSalesReport.tsx",
+      "packageId": "PKG-44",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/OrderFulfillment.tsx",
+      "packageId": "PKG-57",
+      "tabSystem": "CustomTablist",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/POS.tsx",
+      "packageId": "PKG-64",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/Payroll.tsx",
+      "packageId": "PKG-51",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/PayrollLegalSettings.tsx",
+      "packageId": "PKG-51",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/PayrollReport.tsx",
+      "packageId": "PKG-44",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/PeriodLock.tsx",
+      "packageId": "PKG-41",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/PointOfSale.tsx",
+      "packageId": "PKG-64",
+      "tabSystem": "CustomTablist",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/PriceChecker.tsx",
+      "packageId": "PKG-73",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/PriceWaves.tsx",
+      "packageId": "PKG-20",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/PrintHub.tsx",
+      "packageId": "PKG-69",
+      "tabSystem": "PageTabs",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/PrintPOS.tsx",
+      "packageId": "PKG-64",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/PrintPricingCalculator.tsx",
+      "packageId": "PKG-69",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/PrintPricingSettings.tsx",
+      "packageId": "PKG-69",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/PrintStudio.tsx",
+      "packageId": "PKG-69",
+      "tabSystem": "RadixTabs",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/ProductContentDrafts.tsx",
+      "packageId": "PKG-29",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/ProductEdit.tsx",
+      "packageId": "PKG-29",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/ProductImageStudio.tsx",
+      "packageId": "PKG-69",
+      "tabSystem": "RadixTabs",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/ProductNew.tsx",
+      "packageId": "PKG-29",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/Production.tsx",
+      "packageId": "PKG-69",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/ProductionDetail.tsx",
+      "packageId": "PKG-69",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/ProductionNew.tsx",
+      "packageId": "PKG-69",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/ProductionRecipes.tsx",
+      "packageId": "PKG-69",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/ProductionReport.tsx",
+      "packageId": "PKG-44",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/Products.tsx",
+      "packageId": "PKG-30",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/ProfitLoss.tsx",
+      "packageId": "PKG-44",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/ProfitabilityReport.tsx",
+      "packageId": "PKG-44",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/Promotions.tsx",
+      "packageId": "PKG-21",
+      "tabSystem": "RadixTabs",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/PurchaseApprovals.tsx",
+      "packageId": "PKG-33",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/PurchaseChargesGovernance.tsx",
+      "packageId": "PKG-33",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/PurchaseControlSettings.tsx",
+      "packageId": "PKG-33",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/PurchaseEdit.tsx",
+      "packageId": "PKG-33",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/PurchaseIntegrityCases.tsx",
+      "packageId": "PKG-33",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/PurchaseNew.tsx",
+      "packageId": "PKG-33",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/PurchaseOrderDetail.tsx",
+      "packageId": "PKG-33",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/PurchaseRegister.tsx",
+      "packageId": "PKG-44",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/PurchaseRequisitions.tsx",
+      "packageId": "PKG-33",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/PurchaseReturnDetail.tsx",
+      "packageId": "PKG-34",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/PurchaseReturns.tsx",
+      "packageId": "PKG-34",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/PurchaseReturnsGovernance.tsx",
+      "packageId": "PKG-34",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/Purchases.tsx",
+      "packageId": "PKG-34",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/PurchasesHub.tsx",
+      "packageId": "PKG-34",
+      "tabSystem": "PageTabs",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/PurchasesReport.tsx",
+      "packageId": "PKG-44",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/QuotationDetail.tsx",
+      "packageId": "PKG-21",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/QuotationNew.tsx",
+      "packageId": "PKG-21",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/Quotations.tsx",
+      "packageId": "PKG-21",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/Reception.tsx",
+      "packageId": "PKG-64",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/ReceptionOperationsHub.tsx",
+      "packageId": "PKG-64",
+      "tabSystem": "PageTabs",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/Reconcile.tsx",
+      "packageId": "PKG-42",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/Recruitment.tsx",
+      "packageId": "PKG-51",
+      "tabSystem": "RadixTabs",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/ReorderAlerts.tsx",
+      "packageId": "PKG-30",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/ReportsCenter.tsx",
+      "packageId": "PKG-44",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/ReportsHub.tsx",
+      "packageId": "PKG-45",
+      "tabSystem": "PageTabs",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/ReportsOverview.tsx",
+      "packageId": "PKG-45",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/ReportsTools.tsx",
+      "packageId": "PKG-45",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/ReservationsHub.tsx",
+      "packageId": "PKG-24",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/Returns.tsx",
+      "packageId": "PKG-21",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/ReturnsHub.tsx",
+      "packageId": "PKG-21",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/RoleEdit.tsx",
+      "packageId": "PKG-15",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/Roles.tsx",
+      "packageId": "PKG-15",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/SalesByDimension.tsx",
+      "packageId": "PKG-45",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/SalesControlApprovals.tsx",
+      "packageId": "PKG-21",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/SalesHub.tsx",
+      "packageId": "PKG-21",
+      "tabSystem": "PageTabs",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/SalesInvoiceNew.tsx",
+      "packageId": "PKG-21",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/SalesPipeline.tsx",
+      "packageId": "PKG-21",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/SalesRegister.tsx",
+      "packageId": "PKG-45",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/SalesReport.tsx",
+      "packageId": "PKG-45",
+      "tabSystem": "CustomTablist",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/SalesReportsHub.tsx",
+      "packageId": "PKG-45",
+      "tabSystem": "PageTabs",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/SalesReturns.tsx",
+      "packageId": "PKG-21",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/SeasonPlanning.tsx",
+      "packageId": "PKG-30",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/SelfApprovalAudit.tsx",
+      "packageId": "PKG-45",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/Settings.tsx",
+      "packageId": "PKG-15",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/ShelfPriceLookup.tsx",
+      "packageId": "PKG-74",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/ShelfQrLabels.tsx",
+      "packageId": "PKG-15",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/Shifts.tsx",
+      "packageId": "PKG-42",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/StatutoryAccounting.tsx",
+      "packageId": "PKG-42",
+      "tabSystem": "RadixTabs",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/StockStatus.tsx",
+      "packageId": "PKG-45",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/StocktakeCountSheets.tsx",
+      "packageId": "PKG-30",
+      "tabSystem": "RadixTabs",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/StocktakeMonitor.tsx",
+      "packageId": "PKG-30",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/StocktakeNew.tsx",
+      "packageId": "PKG-30",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/StocktakeRemaining.tsx",
+      "packageId": "PKG-30",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/StocktakeReport.tsx",
+      "packageId": "PKG-30",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/StocktakeReview.tsx",
+      "packageId": "PKG-30",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/Stocktakes.tsx",
+      "packageId": "PKG-30",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/StoreHub.tsx",
+      "packageId": "PKG-74",
+      "tabSystem": "PageTabs",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/Storefront.tsx",
+      "packageId": "PKG-74",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/SupplierEdit.tsx",
+      "packageId": "PKG-34",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/SupplierInvoiceApprovalGovernance.tsx",
+      "packageId": "PKG-34",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/SupplierNew.tsx",
+      "packageId": "PKG-34",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/SupplierPaymentsGovernance.tsx",
+      "packageId": "PKG-34",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/SupplierStatement.tsx",
+      "packageId": "PKG-34",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/Suppliers.tsx",
+      "packageId": "PKG-34",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/SuppliersHub.tsx",
+      "packageId": "PKG-34",
+      "tabSystem": "PageTabs",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/SystemHealth.tsx",
+      "packageId": "PKG-13",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/Transfers.tsx",
+      "packageId": "PKG-30",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/TransfersLog.tsx",
+      "packageId": "PKG-30",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/Treasury.tsx",
+      "packageId": "PKG-42",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/TreasuryHub.tsx",
+      "packageId": "PKG-42",
+      "tabSystem": "PageTabs",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/TreasuryReport.tsx",
+      "packageId": "PKG-45",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/TreasuryTransfers.tsx",
+      "packageId": "PKG-42",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/TrialBalance.tsx",
+      "packageId": "PKG-45",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/UnifiedCommissionsHub.tsx",
+      "packageId": "PKG-51",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/UserEdit.tsx",
+      "packageId": "PKG-15",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/UserNew.tsx",
+      "packageId": "PKG-15",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/Users.tsx",
+      "packageId": "PKG-15",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/VerifyDocument.tsx",
+      "packageId": "PKG-74",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/VoucherCategories.tsx",
+      "packageId": "PKG-42",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/VoucherPaymentNew.tsx",
+      "packageId": "PKG-42",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/VoucherReceiptNew.tsx",
+      "packageId": "PKG-42",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/Vouchers.tsx",
+      "packageId": "PKG-42",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/WIPReport.tsx",
+      "packageId": "PKG-45",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/WaBroadcasts.tsx",
+      "packageId": "PKG-24",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/WhatsappHubReport.tsx",
+      "packageId": "PKG-24",
+      "tabSystem": "RadixTabs",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/WorkOrderDetail.tsx",
+      "packageId": "PKG-69",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/WorkOrderProfitability.tsx",
+      "packageId": "PKG-45",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/WorkOrderStation.tsx",
+      "packageId": "PKG-69",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/WorkOrders.tsx",
+      "packageId": "PKG-69",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/WorkOrdersReport.tsx",
+      "packageId": "PKG-45",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/YearEnd.tsx",
+      "packageId": "PKG-42",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/ZakatSadaqahHub.tsx",
+      "packageId": "PKG-42",
+      "tabSystem": "CustomTablist",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/digitalCards/DigitalDashboard.tsx",
+      "packageId": "PKG-57",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/digitalCards/DigitalOfferings.tsx",
+      "packageId": "PKG-57",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/digitalCards/DigitalPricing.tsx",
+      "packageId": "PKG-57",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/digitalCards/DigitalProviders.tsx",
+      "packageId": "PKG-57",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/digitalCards/DigitalReview.tsx",
+      "packageId": "PKG-57",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/digitalCards/DigitalWallets.tsx",
+      "packageId": "PKG-57",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/digitalCards/WalletOpsDialogs.tsx",
+      "packageId": "PKG-57",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/reception/ReceptionDraftsPage.tsx",
+      "packageId": "PKG-64",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/reception/ReceptionHandoverPage.tsx",
+      "packageId": "PKG-64",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/reception/ReceptionInvoicesPage.tsx",
+      "packageId": "PKG-64",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/reception/ReceptionOrdersPage.tsx",
+      "packageId": "PKG-64",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/reception/ReceptionWorkflowPage.tsx",
+      "packageId": "PKG-64",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/store/BannerManager.tsx",
+      "packageId": "PKG-74",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/store/LoyaltyManager.tsx",
+      "packageId": "PKG-74",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/store/StoreAccountDeletions.tsx",
+      "packageId": "PKG-74",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/store/StoreAnalytics.tsx",
+      "packageId": "PKG-74",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/store/StoreCatalog.tsx",
+      "packageId": "PKG-74",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/store/StoreCategories.tsx",
+      "packageId": "PKG-74",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/store/StoreDashboard.tsx",
+      "packageId": "PKG-74",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/store/StoreProductReviewManager.tsx",
+      "packageId": "PKG-74",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/store/StorePromotionsManager.tsx",
+      "packageId": "PKG-74",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/store/StoreQuoteRequests.tsx",
+      "packageId": "PKG-74",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
+      "file": "client/src/pages/store/StoreSettingsPanel.tsx",
+      "packageId": "PKG-74",
+      "tabSystem": "None",
+      "detectedGaps": []
+    }
+  ],
+  "componentInventory": [
+    {
+      "group": "_root",
+      "fileCount": 37,
+      "packageIds": [
+        "PKG-09",
+        "PKG-10",
+        "PKG-11"
+      ]
+    },
+    {
+      "group": "account",
+      "fileCount": 1,
+      "packageIds": [
+        "PKG-14"
+      ]
+    },
+    {
+      "group": "announcements",
+      "fileCount": 2,
+      "packageIds": [
+        "PKG-11"
+      ]
+    },
+    {
+      "group": "assets",
+      "fileCount": 2,
+      "packageIds": [
+        "PKG-46"
+      ]
+    },
+    {
+      "group": "audit",
+      "fileCount": 2,
+      "packageIds": [
+        "PKG-11"
+      ]
+    },
+    {
+      "group": "auth",
+      "fileCount": 1,
+      "packageIds": [
+        "PKG-11"
+      ]
+    },
+    {
+      "group": "cash",
+      "fileCount": 1,
+      "packageIds": [
+        "PKG-35"
+      ]
+    },
+    {
+      "group": "commissions",
+      "fileCount": 6,
+      "packageIds": [
+        "PKG-46"
+      ]
+    },
+    {
+      "group": "common",
+      "fileCount": 1,
+      "packageIds": [
+        "PKG-11"
+      ]
+    },
+    {
+      "group": "contacts",
+      "fileCount": 8,
+      "packageIds": [
+        "PKG-22"
+      ]
+    },
+    {
+      "group": "costWave",
+      "fileCount": 2,
+      "packageIds": [
+        "PKG-16"
+      ]
+    },
+    {
+      "group": "crm",
+      "fileCount": 9,
+      "packageIds": [
+        "PKG-22",
+        "PKG-23"
+      ]
+    },
+    {
+      "group": "customers",
+      "fileCount": 5,
+      "packageIds": [
+        "PKG-23"
+      ]
+    },
+    {
+      "group": "dashboard",
+      "fileCount": 7,
+      "packageIds": [
+        "PKG-11",
+        "PKG-12"
+      ]
+    },
+    {
+      "group": "data-display",
+      "fileCount": 1,
+      "packageIds": [
+        "PKG-05"
+      ]
+    },
+    {
+      "group": "data-table",
+      "fileCount": 5,
+      "packageIds": [
+        "PKG-05"
+      ]
+    },
+    {
+      "group": "decision",
+      "fileCount": 2,
+      "packageIds": [
+        "PKG-12"
+      ]
+    },
+    {
+      "group": "delivery",
+      "fileCount": 58,
+      "packageIds": [
+        "PKG-52",
+        "PKG-53",
+        "PKG-54",
+        "PKG-55"
+      ]
+    },
+    {
+      "group": "digitalCards",
+      "fileCount": 4,
+      "packageIds": [
+        "PKG-55"
+      ]
+    },
+    {
+      "group": "exchange",
+      "fileCount": 1,
+      "packageIds": [
+        "PKG-35"
+      ]
+    },
+    {
+      "group": "expenses",
+      "fileCount": 7,
+      "packageIds": [
+        "PKG-35"
+      ]
+    },
+    {
+      "group": "financial",
+      "fileCount": 15,
+      "packageIds": [
+        "PKG-35",
+        "PKG-36"
+      ]
+    },
+    {
+      "group": "form",
+      "fileCount": 28,
+      "packageIds": [
+        "PKG-07",
+        "PKG-08"
+      ]
+    },
+    {
+      "group": "fulfillment",
+      "fileCount": 11,
+      "packageIds": [
+        "PKG-55",
+        "PKG-56"
+      ]
+    },
+    {
+      "group": "gifts",
+      "fileCount": 1,
+      "packageIds": [
+        "PKG-23"
+      ]
+    },
+    {
+      "group": "hr",
+      "fileCount": 47,
+      "packageIds": [
+        "PKG-46",
+        "PKG-47",
+        "PKG-48",
+        "PKG-49"
+      ]
+    },
+    {
+      "group": "hrDevices",
+      "fileCount": 4,
+      "packageIds": [
+        "PKG-49"
+      ]
+    },
+    {
+      "group": "import",
+      "fileCount": 5,
+      "packageIds": [
+        "PKG-14"
+      ]
+    },
+    {
+      "group": "installments",
+      "fileCount": 4,
+      "packageIds": [
+        "PKG-23"
+      ]
+    },
+    {
+      "group": "integrations",
+      "fileCount": 3,
+      "packageIds": [
+        "PKG-14"
+      ]
+    },
+    {
+      "group": "inventory",
+      "fileCount": 4,
+      "packageIds": [
+        "PKG-25"
+      ]
+    },
+    {
+      "group": "invoice",
+      "fileCount": 27,
+      "packageIds": [
+        "PKG-16",
+        "PKG-17"
+      ]
+    },
+    {
+      "group": "kiosk",
+      "fileCount": 1,
+      "packageIds": [
+        "PKG-70"
+      ]
+    },
+    {
+      "group": "list",
+      "fileCount": 6,
+      "packageIds": [
+        "PKG-05",
+        "PKG-06"
+      ]
+    },
+    {
+      "group": "navigation",
+      "fileCount": 1,
+      "packageIds": [
+        "PKG-12"
+      ]
+    },
+    {
+      "group": "nextAction",
+      "fileCount": 1,
+      "packageIds": [
+        "PKG-12"
+      ]
+    },
+    {
+      "group": "notifications",
+      "fileCount": 1,
+      "packageIds": [
+        "PKG-12"
+      ]
+    },
+    {
+      "group": "offers",
+      "fileCount": 10,
+      "packageIds": [
+        "PKG-17",
+        "PKG-18"
+      ]
+    },
+    {
+      "group": "offline",
+      "fileCount": 6,
+      "packageIds": [
+        "PKG-12",
+        "PKG-13"
+      ]
+    },
+    {
+      "group": "operations",
+      "fileCount": 1,
+      "packageIds": [
+        "PKG-13"
+      ]
+    },
+    {
+      "group": "payments",
+      "fileCount": 1,
+      "packageIds": [
+        "PKG-18"
+      ]
+    },
+    {
+      "group": "payroll",
+      "fileCount": 6,
+      "packageIds": [
+        "PKG-49",
+        "PKG-50"
+      ]
+    },
+    {
+      "group": "permissions",
+      "fileCount": 4,
+      "packageIds": [
+        "PKG-14"
+      ]
+    },
+    {
+      "group": "pos",
+      "fileCount": 35,
+      "packageIds": [
+        "PKG-58",
+        "PKG-59",
+        "PKG-60"
+      ]
+    },
+    {
+      "group": "priceWave",
+      "fileCount": 2,
+      "packageIds": [
+        "PKG-18"
+      ]
+    },
+    {
+      "group": "print-pos",
+      "fileCount": 8,
+      "packageIds": [
+        "PKG-60"
+      ]
+    },
+    {
+      "group": "print-studio",
+      "fileCount": 4,
+      "packageIds": [
+        "PKG-65"
+      ]
+    },
+    {
+      "group": "printing",
+      "fileCount": 2,
+      "packageIds": [
+        "PKG-65"
+      ]
+    },
+    {
+      "group": "product",
+      "fileCount": 40,
+      "packageIds": [
+        "PKG-25",
+        "PKG-26",
+        "PKG-27"
+      ]
+    },
+    {
+      "group": "product-studio",
+      "fileCount": 14,
+      "packageIds": [
+        "PKG-65",
+        "PKG-66"
+      ]
+    },
+    {
+      "group": "production",
+      "fileCount": 16,
+      "packageIds": [
+        "PKG-66",
+        "PKG-67"
+      ]
+    },
+    {
+      "group": "promotions",
+      "fileCount": 6,
+      "packageIds": [
+        "PKG-18",
+        "PKG-19"
+      ]
+    },
+    {
+      "group": "purchases",
+      "fileCount": 29,
+      "packageIds": [
+        "PKG-31",
+        "PKG-32",
+        "PKG-33"
+      ]
+    },
+    {
+      "group": "quran",
+      "fileCount": 5,
+      "packageIds": [
+        "PKG-13"
+      ]
+    },
+    {
+      "group": "reception",
+      "fileCount": 50,
+      "packageIds": [
+        "PKG-60",
+        "PKG-61",
+        "PKG-62",
+        "PKG-63",
+        "PKG-64"
+      ]
+    },
+    {
+      "group": "recipe",
+      "fileCount": 2,
+      "packageIds": [
+        "PKG-67"
+      ]
+    },
+    {
+      "group": "reconcile",
+      "fileCount": 8,
+      "packageIds": [
+        "PKG-36",
+        "PKG-37"
+      ]
+    },
+    {
+      "group": "reports",
+      "fileCount": 2,
+      "packageIds": [
+        "PKG-43"
+      ]
+    },
+    {
+      "group": "returns",
+      "fileCount": 15,
+      "packageIds": [
+        "PKG-19",
+        "PKG-20"
+      ]
+    },
+    {
+      "group": "salesPipeline",
+      "fileCount": 5,
+      "packageIds": [
+        "PKG-20"
+      ]
+    },
+    {
+      "group": "scan",
+      "fileCount": 3,
+      "packageIds": [
+        "PKG-27",
+        "PKG-28"
+      ]
+    },
+    {
+      "group": "search",
+      "fileCount": 2,
+      "packageIds": [
+        "PKG-06"
+      ]
+    },
+    {
+      "group": "shelf-qr",
+      "fileCount": 1,
+      "packageIds": [
+        "PKG-14"
+      ]
+    },
+    {
+      "group": "shifts",
+      "fileCount": 9,
+      "packageIds": [
+        "PKG-37"
+      ]
+    },
+    {
+      "group": "statements",
+      "fileCount": 3,
+      "packageIds": [
+        "PKG-23"
+      ]
+    },
+    {
+      "group": "stocktake",
+      "fileCount": 15,
+      "packageIds": [
+        "PKG-28",
+        "PKG-29"
+      ]
+    },
+    {
+      "group": "store-admin",
+      "fileCount": 16,
+      "packageIds": [
+        "PKG-70",
+        "PKG-71"
+      ]
+    },
+    {
+      "group": "storefront",
+      "fileCount": 41,
+      "packageIds": [
+        "PKG-71",
+        "PKG-72",
+        "PKG-73"
+      ]
+    },
+    {
+      "group": "suppliers",
+      "fileCount": 1,
+      "packageIds": [
+        "PKG-33"
+      ]
+    },
+    {
+      "group": "table",
+      "fileCount": 4,
+      "packageIds": [
+        "PKG-06"
+      ]
+    },
+    {
+      "group": "transfer",
+      "fileCount": 1,
+      "packageIds": [
+        "PKG-29"
+      ]
+    },
+    {
+      "group": "treasury",
+      "fileCount": 18,
+      "packageIds": [
+        "PKG-37",
+        "PKG-38"
+      ]
+    },
+    {
+      "group": "ui",
+      "fileCount": 37,
+      "packageIds": [
+        "PKG-02",
+        "PKG-03",
+        "PKG-04"
+      ]
+    },
+    {
+      "group": "users",
+      "fileCount": 3,
+      "packageIds": [
+        "PKG-14",
+        "PKG-15"
+      ]
+    },
+    {
+      "group": "vouchers",
+      "fileCount": 18,
+      "packageIds": [
+        "PKG-38",
+        "PKG-39",
+        "PKG-40"
+      ]
+    },
+    {
+      "group": "whatsapp",
+      "fileCount": 2,
+      "packageIds": [
+        "PKG-23"
+      ]
+    },
+    {
+      "group": "workOrders",
+      "fileCount": 22,
+      "packageIds": [
+        "PKG-67",
+        "PKG-68"
+      ]
+    },
+    {
+      "group": "workspace",
+      "fileCount": 1,
+      "packageIds": [
+        "PKG-06"
+      ]
+    },
+    {
+      "group": "zakatSadaqah",
+      "fileCount": 8,
+      "packageIds": [
+        "PKG-40"
+      ]
+    }
+  ]
+}

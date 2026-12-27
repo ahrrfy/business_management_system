@@ -55,6 +55,7 @@ export class AiImageError extends Error {
 export type GeminiImageAspectRatioEnum =
   | "ASPECT_RATIO_ONE_BY_ONE"
   | "ASPECT_RATIO_SIXTEEN_BY_NINE"
+  | "ASPECT_RATIO_TWENTY_ONE_BY_NINE"
   | "ASPECT_RATIO_THREE_BY_TWO"
   | "ASPECT_RATIO_FOUR_BY_THREE";
 

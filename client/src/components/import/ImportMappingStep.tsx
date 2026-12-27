@@ -141,8 +141,10 @@ export function ImportMappingStep<TRow>({
 
           {usdRateRequired && (
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-medium">سعر صرف الدولار*:</span>
+              <label htmlFor="import-usd-rate" className="font-medium">سعر صرف الدولار*:</label>
               <Input
+                id="import-usd-rate"
+                aria-label="سعر صرف الدولار"
                 dir="ltr"
                 inputMode="decimal"
                 className="h-8 w-32 text-xs"

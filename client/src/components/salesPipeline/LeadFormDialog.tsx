@@ -202,6 +202,7 @@ export function LeadFormDialog({
             <Label htmlFor="lead-customer">عميل مسجل (اختياري)</Label>
             <Input
               id="lead-customer-search"
+              aria-label="بحث باسم العميل أو الهاتف"
               value={customerSearch}
               onChange={(event) => setCustomerSearch(event.target.value)}
               placeholder="بحث باسم العميل او الهاتف..."

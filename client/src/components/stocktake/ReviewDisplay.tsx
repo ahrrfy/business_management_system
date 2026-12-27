@@ -66,12 +66,12 @@ export function Pill({
     emerald:
       "bg-money-positive/10 text-money-positive border-money-positive/40",
     rose: "bg-money-negative/10 text-money-negative border-money-negative/40",
-    violet: "bg-violet-50 text-violet-700 border-violet-200",
+    violet: "bg-[var(--sec3-chip)] text-[var(--sec3-ink)] border-[var(--sec3-chipbd)]",
   };
   return (
     <span
       title={title}
-      className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-semibold ${tones[tone]}`}
+      className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-2xs font-semibold ${tones[tone]}`}
     >
       {children}
     </span>

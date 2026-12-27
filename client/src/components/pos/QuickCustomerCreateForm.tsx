@@ -103,8 +103,10 @@ export function QuickCustomerCreateForm({
           />
         </div>
         <div className="space-y-1">
-          <Label className="text-xs">نوع العميل</Label>
+          <Label htmlFor="new-cust-type" className="text-xs">نوع العميل</Label>
           <AppSelect
+            id="new-cust-type"
+            aria-label="نوع العميل"
             value={newType}
             onValueChange={setNewType}
             size="sm"
@@ -117,8 +119,10 @@ export function QuickCustomerCreateForm({
           </AppSelect>
         </div>
         <div className="space-y-1">
-          <Label className="text-xs">فئة السعر</Label>
+          <Label htmlFor="new-cust-tier" className="text-xs">فئة السعر</Label>
           <AppSelect
+            id="new-cust-tier"
+            aria-label="فئة السعر"
             value={newTier}
             onValueChange={(val) => setNewTier(val as Tier)}
             size="sm"
@@ -141,8 +145,8 @@ export function QuickCustomerCreateForm({
               <div key={m.id} className="flex items-center justify-between gap-2 rounded bg-background/80 px-2 py-1">
                 <span className="truncate">
                   <b>{m.name}</b>
-                  {m.phone ? <span className="ms-1.5 font-mono text-[11px] text-muted-foreground" dir="ltr">{m.phone}</span> : null}
-                  {m.isActive === false ? <span className="ms-1.5 text-[10px] text-destructive">(حساب معطّل)</span> : null}
+                  {m.phone ? <span className="ms-1.5 font-mono text-2xs text-muted-foreground" dir="ltr">{m.phone}</span> : null}
+                  {m.isActive === false ? <span className="ms-1.5 text-2xs text-destructive">(حساب معطّل)</span> : null}
                 </span>
                 {m.isActive !== false && (
                   <Button
@@ -150,7 +154,7 @@ export function QuickCustomerCreateForm({
                     variant="outline"
                     size="sm"
                     disabled={pickingId != null}
-                    className="h-6 px-2 text-[11px] shrink-0"
+                    className="h-6 px-2 text-xs shrink-0"
                     onClick={async () => {
                       const targetId = Number(m.id);
                       setPickingId(targetId);

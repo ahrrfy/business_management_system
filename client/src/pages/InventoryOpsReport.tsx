@@ -348,7 +348,7 @@ export default function InventoryOpsReport() {
       filters={
         <FilterShell bare columns={4}>
           <FilterField label="العرض">
-            <AppSelect value={view} onValueChange={(v) => setView(v as View)}>
+            <AppSelect aria-label="العرض" value={view} onValueChange={(v) => setView(v as View)}>
               {(Object.keys(VIEW_LABEL) as View[]).map((v) => (<option key={v} value={v}>{VIEW_LABEL[v]}</option>))}
             </AppSelect>
           </FilterField>
@@ -363,7 +363,7 @@ export default function InventoryOpsReport() {
           </FilterField>
           {view === "dead" && (
             <FilterField label="راكد منذ">
-              <AppSelect value={String(deadDays)} onValueChange={(v) => setDeadDays(Number(v))}>
+              <AppSelect aria-label="راكد منذ" value={String(deadDays)} onValueChange={(v) => setDeadDays(Number(v))}>
                 <option value={90}>90 يوماً</option>
                 <option value={180}>180 يوماً</option>
                 <option value={365}>365 يوماً</option>
@@ -372,7 +372,7 @@ export default function InventoryOpsReport() {
           )}
           {view === "risk" && (
             <FilterField label="مبيعات آخر">
-              <AppSelect value={String(riskDays)} onValueChange={(v) => setRiskDays(Number(v))}>
+              <AppSelect aria-label="مبيعات آخر" value={String(riskDays)} onValueChange={(v) => setRiskDays(Number(v))}>
                 <option value={30}>30 يوماً</option>
                 <option value={60}>60 يوماً</option>
                 <option value={90}>90 يوماً</option>
@@ -382,10 +382,10 @@ export default function InventoryOpsReport() {
           {view === "variance" && (
             <>
               <FilterField label="من">
-                <Input type="date" dir="ltr" value={from} onChange={(e) => setFrom(e.target.value)} />
+                <Input aria-label="من تاريخ" type="date" dir="ltr" value={from} onChange={(e) => setFrom(e.target.value)} />
               </FilterField>
               <FilterField label="إلى">
-                <Input type="date" dir="ltr" value={to} onChange={(e) => setTo(e.target.value)} />
+                <Input aria-label="إلى تاريخ" type="date" dir="ltr" value={to} onChange={(e) => setTo(e.target.value)} />
               </FilterField>
             </>
           )}
@@ -398,7 +398,7 @@ export default function InventoryOpsReport() {
           </FilterField>
           {categories.length > 0 && (
             <FilterField label="الفئة">
-              <AppSelect value={category} onValueChange={setCategory}>
+              <AppSelect aria-label="الفئة" value={category} onValueChange={setCategory}>
                 <option value="">كل الفئات</option>
                 {categories.map((c) => (<option key={c} value={c}>{c}</option>))}
               </AppSelect>
@@ -520,7 +520,7 @@ function ViewTable({
               <span className="font-medium">
                 {row.original.productName}
                 {row.original.costMissing && (
-                  <span className="mr-2 inline-block rounded-md border border-[var(--sem-neg)]/40 bg-[var(--sem-neg-bg)] px-1.5 py-0.5 text-[11px] font-bold text-[var(--sem-neg)]">
+                  <span className="mr-2 inline-block rounded-md border border-[var(--sem-neg)]/40 bg-[var(--sem-neg-bg)] px-1.5 py-0.5 text-2xs font-bold text-[var(--sem-neg)]">
                     بلا تكلفة
                   </span>
                 )}

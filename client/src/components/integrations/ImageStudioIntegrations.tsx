@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -63,7 +63,7 @@ export function ImageStudioIntegrationCard() {
               {s?.proEnabled ? "Pro مفعّل" : "Pro معطّل"}
             </Badge>
             {s?.lastVerifiedAt && (
-              <span className="text-[10px] text-muted-foreground" dir="ltr">آخر فحص {fmtDateTime(s.lastVerifiedAt)}</span>
+              <span className="text-2xs text-muted-foreground tabular-nums" dir="ltr">آخر فحص {fmtDateTime(s.lastVerifiedAt)}</span>
             )}
           </div>
         </div>
@@ -147,6 +147,7 @@ export function ImageStudioIntegrationCard() {
  * لمراجعة/اعتماد بشريّ في نموذج المنتج قبل استبدال الأصل، والأصل يبقى دائماً. معطّل افتراضياً.
  */
 export function AiImageStudioIntegrationCard() {
+  const fieldId = useId();
   const me = trpc.auth.me.useQuery();
   const isAdmin = Boolean(me.data?.isOwner || me.data?.role === "admin");
   const aiSettings = trpc.imageStudio.aiSettings.useQuery(undefined, { enabled: isAdmin });
@@ -195,7 +196,7 @@ export function AiImageStudioIntegrationCard() {
               {s?.aiEnabled ? "مفعّل" : "معطّل"}
             </Badge>
             {s?.aiLastVerifiedAt && (
-              <span className="text-[10px] text-muted-foreground" dir="ltr">آخر فحص {fmtDateTime(s.aiLastVerifiedAt)}</span>
+              <span className="text-2xs text-muted-foreground tabular-nums" dir="ltr">آخر فحص {fmtDateTime(s.aiLastVerifiedAt)}</span>
             )}
           </div>
         </div>
@@ -236,15 +237,16 @@ export function AiImageStudioIntegrationCard() {
 
         <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
           <div className="flex-1 space-y-1">
-            <label className="text-xs font-medium">النموذج (اختياري)</label>
-            <div className="text-[11px] text-muted-foreground">اتركه فارغاً للافتراضيّ. غيّره فقط لنموذج أحدث من نفس المزوّد.</div>
+            <label htmlFor={`${fieldId}-model`} className="text-xs font-medium">النموذج (اختياري)</label>
+            <div className="text-xs text-muted-foreground">اتركه فارغاً للافتراضيّ. غيّره فقط لنموذج أحدث من نفس المزوّد.</div>
             <input
+              id={`${fieldId}-model`}
               type="text"
               value={modelValue}
               onChange={(e) => setModelDraft(e.target.value)}
               placeholder="gemini-3.1-flash-lite-image"
               dir="ltr"
-              className="w-full h-9 px-3 rounded-md border border-input bg-background text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="w-full h-9 px-3 rounded-[var(--ui-radius-control)] border border-input bg-[var(--macos-well-bg,var(--card))] shadow-[var(--macos-well-shadow)] text-sm focus-visible:outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]"
             />
           </div>
           <Button
@@ -258,16 +260,17 @@ export function AiImageStudioIntegrationCard() {
 
         <div className="space-y-1">
           <div className="flex items-center justify-between gap-2">
-            <label className="text-xs font-medium">البرومت الجاهز للاستوديو</label>
-            {s?.aiStudioPromptIsDefault && <Badge variant="outline" className="text-[10px]">الافتراضيّ</Badge>}
+            <label htmlFor={`${fieldId}-prompt`} className="text-xs font-medium">البرومت الجاهز للاستوديو</label>
+            {s?.aiStudioPromptIsDefault && <Badge variant="outline" className="text-2xs">الافتراضيّ</Badge>}
           </div>
-          <div className="text-[11px] text-muted-foreground">يصف الخلفية والإضاءة والإطار الموحّد. حارس حفظ المنتج مبنيّ في النظام ولا يلغى بهذا النصّ.</div>
+          <div className="text-xs text-muted-foreground">يصف الخلفية والإضاءة والإطار الموحّد. حارس حفظ المنتج مبنيّ في النظام ولا يلغى بهذا النصّ.</div>
           <textarea
+            id={`${fieldId}-prompt`}
             value={promptValue}
             onChange={(e) => setPromptDraft(e.target.value)}
             rows={5}
             dir="ltr"
-            className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="w-full rounded-[var(--ui-radius-control)] border border-input bg-[var(--macos-well-bg,var(--card))] shadow-[var(--macos-well-shadow)] px-3 py-2 text-xs focus-visible:outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]"
           />
           <div className="flex gap-2 flex-wrap">
             <Button

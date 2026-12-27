@@ -69,7 +69,7 @@ export function StaffConfirmDialog({ row, pending, onCancel, onConfirm }: { row:
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" onClick={onCancel} dir="rtl">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[var(--pos-overlay)] p-4" role="dialog" aria-modal="true" aria-label={`تأكيد تسليم ${row.consignmentNumber}`} onClick={onCancel} dir="rtl">
       <div className="w-full max-w-md rounded-2xl bg-card p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
         <div className="mb-1 flex items-center gap-2 text-base font-bold text-[var(--sem-pos)]">
           <CheckCircle2 aria-hidden className="size-5" />
@@ -84,25 +84,39 @@ export function StaffConfirmDialog({ row, pending, onCancel, onConfirm }: { row:
         </div>
 
         {/* اختيار المسار */}
-        <div className="mb-3 grid grid-cols-2 gap-1.5 rounded-lg border bg-muted/20 p-1">
+        <div
+          role="tablist"
+          aria-label="مسار قبض المبلغ"
+          className="mb-3 flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] backdrop-blur-lg [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
           <button
             type="button"
+            role="tab"
+            aria-selected={mode === "exact"}
+            onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
             onClick={() => { setMode("exact"); setAmount(String(remaining)); setShortfallReason(""); }}
             className={cn(
-              "rounded-md px-3 py-2 text-sm font-bold transition",
-              mode === "exact" ? "bg-[var(--sem-pos)] text-background shadow-sm" : "text-muted-foreground hover:bg-accent",
+              "min-h-9 flex-1 shrink-0 whitespace-nowrap rounded-lg border px-3 py-1.5 text-sm font-bold transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring)]",
+              mode === "exact"
+                ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] text-[var(--sem-pos)] shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+                : "border-transparent text-muted-foreground hover:text-foreground",
             )}
           >
             قَبَض المطلوب كاملاً
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={mode === "different"}
+            onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
             hidden={(row.shipmentInvoiceCount ?? 1) > 1}
             disabled={(row.shipmentInvoiceCount ?? 1) > 1}
             onClick={() => setMode("different")}
             className={cn(
-              "rounded-md px-3 py-2 text-sm font-bold transition",
-              mode === "different" ? "bg-[var(--sem-warn)] text-background shadow-sm" : "text-muted-foreground hover:bg-accent",
+              "min-h-9 flex-1 shrink-0 whitespace-nowrap rounded-lg border px-3 py-1.5 text-sm font-bold transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring)]",
+              mode === "different"
+                ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] text-[var(--sem-warn)] shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+                : "border-transparent text-muted-foreground hover:text-foreground",
             )}
           >
             مبلغ مختلف
@@ -179,7 +193,7 @@ export function StaffConfirmDialog({ row, pending, onCancel, onConfirm }: { row:
           </div>
         )}
 
-        <Label className="text-xs">مصدر التأكيد (اختصار سريع أو نصّ حرّ)</Label>
+        <Label htmlFor="transit-confirm-note" className="text-xs">مصدر التأكيد (اختصار سريع أو نصّ حرّ)</Label>
         <div className="mb-2 flex flex-wrap gap-1.5">
           {QUICK_NOTES.map((n) => (
             <button key={n} type="button" onClick={() => setNote(n)} className={cn(
@@ -188,7 +202,7 @@ export function StaffConfirmDialog({ row, pending, onCancel, onConfirm }: { row:
             )}>{n}</button>
           ))}
         </div>
-        <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="مثلاً: اتصال ٦:٤٥م من المندوب…" className="mb-4" />
+        <Input id="transit-confirm-note" aria-label="مصدر التأكيد" value={note} onChange={(e) => setNote(e.target.value)} placeholder="مثلاً: اتصال ٦:٤٥م من المندوب…" className="mb-4" />
         <div className="flex items-center justify-end gap-2">
           <Button variant="ghost" size="sm" onClick={onCancel} disabled={pending}>تراجع</Button>
           <Button size="sm" disabled={!canConfirm} onClick={handleConfirm}>
@@ -213,7 +227,7 @@ const FAIL_REASONS = [
 export function FailReasonDialog({ count, pending, onCancel, onConfirm }: { count: number; pending: boolean; onCancel: () => void; onConfirm: (reason: string) => void }) {
   const [reason, setReason] = useState("");
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" onClick={onCancel} dir="rtl">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[var(--pos-overlay)] p-4" role="dialog" aria-modal="true" aria-label="تسجيل تعذّر تسليم الطرد" onClick={onCancel} dir="rtl">
       <div className="w-full max-w-md rounded-2xl bg-card p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
         <div className="mb-1 flex items-center gap-2 text-base font-bold text-[var(--sem-danger)]">
           <XCircle aria-hidden className="size-5" />
@@ -231,6 +245,7 @@ export function FailReasonDialog({ count, pending, onCancel, onConfirm }: { coun
           ))}
         </div>
         <Input
+          aria-label="سبب تعذّر التسليم"
           value={reason}
           onChange={(e) => setReason(e.target.value)}
           placeholder="سبب تعذّر التسليم…"
@@ -264,7 +279,7 @@ export function DeclareReturnDialog({ row, pending, onCancel, onConfirm }: { row
   const [reason, setReason] = useState("");
   const [statementNumber, setStatementNumber] = useState("");
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" onClick={onCancel} dir="rtl">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[var(--pos-overlay)] p-4" role="dialog" aria-modal="true" aria-label={`إعلان رجوع ${row.consignmentNumber ?? row.id}`} onClick={onCancel} dir="rtl">
       <div className="w-full max-w-md rounded-2xl bg-card p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
         <div className="mb-1 flex items-center gap-2 text-base font-bold text-[var(--sem-warn)]">
           <Undo2 aria-hidden className="size-5" />
@@ -281,7 +296,7 @@ export function DeclareReturnDialog({ row, pending, onCancel, onConfirm }: { row
             )}>{r}</button>
           ))}
         </div>
-        <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="أو اكتب سبباً حرّاً…" className="mb-2" />
+        <Input aria-label="سبب إعلان الرجوع" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="أو اكتب سبباً حرّاً…" className="mb-2" />
         <Label htmlFor="declare-stmt" className="text-xs">رقم كشف الشركة (اختياريّ)</Label>
         <Input id="declare-stmt" value={statementNumber} onChange={(e) => setStatementNumber(e.target.value)} dir="ltr" placeholder="STMT-…" className="mb-4" />
         <div className="flex items-center justify-end gap-2">
@@ -302,7 +317,7 @@ export function ManualProofDialog({ row, pending, onCancel, onConfirm }: { row: 
   const [amount, setAmount] = useState(String(remaining));
   const [evidence, setEvidence] = useState("");
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" onClick={onCancel} dir="rtl">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[var(--pos-overlay)] p-4" role="dialog" aria-modal="true" aria-label={`إثبات تسليم يدوي ${row.consignmentNumber}`} onClick={onCancel} dir="rtl">
       <div className="w-full max-w-md rounded-2xl bg-card p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
         <div className="mb-1 flex items-center gap-2 text-base font-bold text-[var(--sem-info)]">
           <ShieldCheck aria-hidden className="size-5" />

@@ -325,7 +325,7 @@ export default function ExpenseCategories() {
               </AppSelect>
               {editing &&
                 (editing.isBucketDefault || editing.usedExpenseCount > 0) && (
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-2xs text-muted-foreground">
                     {editing.isBucketDefault
                       ? "الفئة الاحتياطية لدلوها — لا يُنقل دلوها."
                       : `مرتبطة بـ${editing.usedExpenseCount} مصروفاً؛ نقل الدلو يُعيد تصنيف تاريخ مُرحَّل. أنشئ فئة جديدة بالدلو الصحيح.`}
@@ -448,7 +448,7 @@ export default function ExpenseCategories() {
                           <button
                             type="button"
                             aria-label="ما معنى «احتياطية الدلو»؟"
-                            className="ms-1 inline-block cursor-help rounded-full bg-[var(--sem-info-bg)] px-2 py-0.5 text-[10px] text-[var(--sem-info)] outline-none focus-visible:ring-1 focus-visible:ring-ring hover:opacity-80"
+                            className="ms-1 inline-block cursor-help rounded-full bg-[var(--sem-info-bg)] px-2 py-0.5 text-2xs text-[var(--sem-info)] outline-none focus-visible:ring-1 focus-visible:ring-ring hover:opacity-80"
                           >
                             احتياطية الدلو
                           </button>

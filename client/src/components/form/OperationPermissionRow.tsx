@@ -64,8 +64,8 @@ export function OperationPermissionRow(props: Props) {
     <div className="grid grid-cols-[minmax(210px,1.4fr)_minmax(150px,1fr)_150px_240px_180px] items-center gap-3 px-3 py-2 text-sm">
       <div className="min-w-0">
         <Label htmlFor={`${id}-${operation.key}`} className="font-normal">{operation.label}</Label>
-        <div className="mt-1 truncate font-mono text-[10px] text-muted-foreground" dir="ltr">{operation.path}</div>
-        {props.isDaily && <span className="mt-1 inline-block bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">مهمة يومية افتراضية</span>}
+        <div className="mt-1 truncate font-mono text-2xs text-muted-foreground" dir="ltr">{operation.path}</div>
+        {props.isDaily && <span className="mt-1 inline-block rounded bg-primary/10 px-1.5 py-0.5 text-2xs text-primary">مهمة يومية افتراضية</span>}
       </div>
       <div className="text-xs text-muted-foreground"><div>{operation.resource}</div><div>{stageLabel(operation.lifecycleStage)}</div>{operation.branch ? <div>ضمن الفرع المعتمد</div> : null}{requiresCost(operation) && !costAllowed ? <div>تتطلب تفعيل عرض التكلفة والربح</div> : null}</div>
       {mode === "user" ? (
@@ -89,11 +89,11 @@ export function OperationPermissionRow(props: Props) {
                   : `يرث ${Number(inheritedCap ?? 0).toLocaleString("ar-IQ-u-nu-latn")}`}
               onChange={(next) => setRefundCap(next || undefined)}
               className="h-8 text-xs" />
-            <div className="flex gap-2 text-[10px]">
+            <div className="flex gap-2 text-xs">
               <button type="button" className="text-primary underline" disabled={disabled} onClick={() => setRefundCap(null)}>بلا سقف</button>
               <button type="button" className="text-primary underline" disabled={disabled} onClick={() => setRefundCap(undefined)}>{mode === "user" ? "وراثة الدور" : "وراثة القالب"}</button>
             </div>
-            <p className="text-[10px] text-muted-foreground">السقف المباشر؛ التجاوز ينتقل للاعتماد</p>
+            <p className="text-2xs text-muted-foreground">السقف المباشر؛ التجاوز ينتقل للاعتماد</p>
           </div>
         )}
       </div>

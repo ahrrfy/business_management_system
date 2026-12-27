@@ -3,6 +3,9 @@ import { ACTION_LABELS } from "@shared/actionLabels";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
 import { ErrorState, LoadingState } from "@/components/PageState";
@@ -54,15 +57,14 @@ type Msg = RouterOutputs["conversations"]["messages"][number];
 
 // التسمية من `@shared/receptionChannel` (المصدر الحاكم) — واللون/الأيقونة عرضٌ خاصٌّ بصندوق الوارد.
 const CHANNEL_META: Record<string, { label: string; Icon: typeof MessageSquare; cls: string }> = {
-  // ٢٥/٨/٢٦ (Codex #803 P2): هوّية القناة توكنٌ خاصّ بالعلامة، لا توكنَ حالة (--sem-*).
-  // WhatsApp له `--brand-whatsapp` في tokens.css. الهاتف بلا توكنٍ ⇒ يبقى raw كهوّية (لا تحذيراً).
-  WHATSAPP: { label: receptionChannelLabel("WHATSAPP"), Icon: MessageSquare, cls: "bg-[var(--brand-whatsapp)]/10 text-[var(--brand-whatsapp)]" },
+  // هوية القنوات بسمات صفا × macOS Sequoia المتباينة (WCAG AA ≥ 4.5:1) في الوضعين الفاتح والليلي.
+  WHATSAPP: { label: receptionChannelLabel("WHATSAPP"), Icon: MessageSquare, cls: "bg-[var(--chan-store-bg)] text-[var(--chan-store)]" },
   INSTAGRAM: { label: receptionChannelLabel("INSTAGRAM"), Icon: User, cls: "bg-pink-500/10 text-pink-700 dark:bg-pink-500/20 dark:text-pink-300" },
-  TIKTOK: { label: receptionChannelLabel("TIKTOK"), Icon: User, cls: "bg-muted text-muted-foreground" },
+  TIKTOK: { label: receptionChannelLabel("TIKTOK"), Icon: User, cls: "bg-[var(--chan-other-bg)] text-[var(--chan-other)]" },
   STORE: { label: receptionChannelLabel("STORE"), Icon: ShoppingBag, cls: "bg-[var(--sem-info-bg)] text-[var(--sem-info)]" },
-  PHONE: { label: receptionChannelLabel("PHONE"), Icon: Phone, cls: "bg-amber-500/15 text-amber-700 dark:text-amber-300" },
-  WALK_IN: { label: receptionChannelLabel("WALK_IN"), Icon: Store, cls: "bg-violet-500/10 text-violet-700 dark:bg-violet-500/20 dark:text-violet-300" },
-  OTHER: { label: receptionChannelLabel("OTHER"), Icon: MessageSquare, cls: "bg-muted text-muted-foreground" },
+  PHONE: { label: receptionChannelLabel("PHONE"), Icon: Phone, cls: "bg-[var(--sem-warn-bg)] text-[var(--sem-warn)]" },
+  WALK_IN: { label: receptionChannelLabel("WALK_IN"), Icon: Store, cls: "bg-[var(--chan-reception-bg)] text-[var(--chan-reception)]" },
+  OTHER: { label: receptionChannelLabel("OTHER"), Icon: MessageSquare, cls: "bg-[var(--chan-other-bg)] text-[var(--chan-other)]" },
 };
 
 /** مفاتيح القنوات بترتيب العرض — تقود فلتر القناة وقائمة «محادثة جديدة» معاً. */
@@ -104,15 +106,15 @@ function ConvRow({ c, active, onClick }: { c: Conv; active: boolean; onClick: ()
         <div className="flex items-center justify-between gap-2">
           <span className={`font-bold text-sm truncate ${unread ? "" : "text-foreground/80"}`}>{name}</span>
           {unread && (
-            <Badge variant="destructive" className="h-5 min-w-5 px-1.5 text-[10px] flex-shrink-0">
+            <Badge variant="destructive" className="h-5 min-w-5 px-1.5 text-2xs flex-shrink-0">
               {c.unreadCount}
             </Badge>
           )}
         </div>
-        <div className="text-[11px] text-muted-foreground mt-0.5 truncate">
+        <div className="text-2xs text-muted-foreground mt-0.5 truncate">
           {c.lastMessagePreview ?? "(لا رسائل بعد)"}
         </div>
-        <div className="text-[10px] text-muted-foreground/70 mt-0.5 flex items-center gap-2">
+        <div className="text-2xs text-muted-foreground/70 mt-0.5 flex items-center gap-2">
           <span>{meta.label}</span>
           <span dir="ltr">·</span>
           <span dir="ltr">{c.lastMessageAt ? fmtDateTime(c.lastMessageAt) : "—"}</span>
@@ -168,7 +170,7 @@ function DeliveryMark({
           <button
             type="button"
             onClick={() => onRetry(m.pending!.outboxId)}
-            className="underline text-[10px] text-destructive hover:opacity-80"
+            className="underline text-2xs text-destructive hover:opacity-80"
           >
             أعد المحاولة
           </button>
@@ -221,7 +223,7 @@ function MessageBubble({ m, onRetry }: { m: Msg; onRetry: (outboxId: number) => 
       <div className="my-2 text-center">
         <div className="inline-block badge-stock-low border rounded-md px-3 py-1.5 text-xs">
           <span className="font-bold">ملاحظة داخلية: </span>{m.body}
-          <span className="text-[10px] text-muted-foreground/80 ms-2" dir="ltr">{fmtDateTime(m.createdAt)}</span>
+          <span className="text-2xs text-muted-foreground/80 ms-2" dir="ltr">{fmtDateTime(m.createdAt)}</span>
         </div>
       </div>
     );
@@ -255,7 +257,7 @@ function MessageBubble({ m, onRetry }: { m: Msg; onRetry: (outboxId: number) => 
         )}
         {!m.mediaUrl && m.mediaType && <div className="mt-1 text-xs opacity-70 italic">وسائط قيد الجلب…</div>}
 
-        <div className={`text-[10px] mt-1 opacity-70 flex items-center gap-1 ${isMine ? "text-primary-foreground" : "text-muted-foreground"}`} dir="ltr">
+        <div className={`text-2xs mt-1 opacity-70 flex items-center gap-1 ${isMine ? "text-primary-foreground" : "text-muted-foreground"}`} dir="ltr">
           {isMine && m.authorName ? `${m.authorName} · ` : ""}{fmtDateTime(m.createdAt)}
           {m.origin === "PHONE_APP" && <span className="opacity-80">· من الهاتف</span>}
           {isMine && <DeliveryMark m={m} onRetry={onRetry} />}
@@ -342,6 +344,7 @@ function TemplatePicker({
         )}
       </div>
       <AppSelect
+        aria-label="اختيار قالب الرسالة"
         value={selectedKey}
         onValueChange={(next) => setSelectedKey(next)}
         className="h-9 px-2 text-sm"
@@ -356,13 +359,14 @@ function TemplatePicker({
       {selected && selected.variableCount > 0 && (
         <div className="grid gap-2 sm:grid-cols-2">
           {params.map((v, i) => (
-            <input
+            <Input
               key={i}
+              aria-label={`متغيّر القالب ${i + 1}`}
               value={v}
               onChange={(e) => setParams((arr) => arr.map((x, idx) => (idx === i ? e.target.value : x)))}
               placeholder={`متغيّر {{${i + 1}}}`}
               dir="rtl"
-              className="h-9 px-3 rounded-md border border-input bg-background text-sm"
+              className="h-9 text-sm"
             />
           ))}
         </div>
@@ -454,7 +458,8 @@ function ComposerPanel({
       ) : (
         <>
           <div className="flex gap-2 items-end">
-            <textarea
+            <Textarea
+              aria-label="نص الرسالة"
               value={body}
               onChange={(e) => setBody(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submit(); } }}
@@ -462,7 +467,7 @@ function ComposerPanel({
               placeholder={
                 direction === "OUT" ? "اكتب رسالتك للعميل... (Ctrl+Enter للإرسال)" : direction === "IN" ? "اكتب ما قاله العميل في الاتصال..." : "اكتب ملاحظة داخلية..."
               }
-              className="flex-1 rounded-lg border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring resize-none"
+              className="min-h-[4.25rem] flex-1 resize-none text-sm"
             />
             <Button onClick={submit} disabled={send.isPending || !body.trim()} className="h-10">
               <Send aria-hidden className="size-4 me-1" /> إرسال
@@ -695,20 +700,37 @@ function NewConversationDialog({ onCreated, onClose, branchId }: { onCreated: (i
   const [channel, setChannel] = useState<"WHATSAPP" | "INSTAGRAM" | "TIKTOK" | "STORE" | "PHONE" | "WALK_IN" | "OTHER">("PHONE");
   const [handle, setHandle] = useState("");
   const [displayName, setDisplayName] = useState("");
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
   const upsert = trpc.conversations.upsert.useMutation({
     onSuccess: (r) => { onCreated(r.id); onClose(); },
     onError: (e) => notify.err(e),
   });
+  const handleLabel =
+    channel === "PHONE" || channel === "WHATSAPP" ? "رقم الهاتف" : channel === "INSTAGRAM" || channel === "TIKTOK" ? "@username" : "المعرّف";
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm grid place-items-center p-4" onClick={onClose}>
+    <div
+      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm grid place-items-center p-4"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="inbox-new-conv-title"
+    >
       <Card className="w-full max-w-md" onClick={(e) => e.stopPropagation()}>
         <CardHeader>
-          <CardTitle className="text-base">محادثة جديدة</CardTitle>
+          <CardTitle id="inbox-new-conv-title" className="text-base">محادثة جديدة</CardTitle>
         </CardHeader>
         <CardContent className="space-y-3">
           <div>
-            <label className="text-xs text-muted-foreground">القناة</label>
+            <Label htmlFor="inbox-new-conv-channel" className="text-xs text-muted-foreground">القناة</Label>
             <AppSelect
+              id="inbox-new-conv-channel"
+              aria-label="القناة"
               value={channel}
               onValueChange={(next) => setChannel(next as typeof channel)}
               className="h-9 px-2 text-sm mt-1"
@@ -717,24 +739,26 @@ function NewConversationDialog({ onCreated, onClose, branchId }: { onCreated: (i
             </AppSelect>
           </div>
           <div>
-            <label className="text-xs text-muted-foreground">
-              {channel === "PHONE" || channel === "WHATSAPP" ? "رقم الهاتف" : channel === "INSTAGRAM" || channel === "TIKTOK" ? "@username" : "المعرّف"}
-            </label>
-            <input
+            <Label htmlFor="inbox-new-conv-handle" className="text-xs text-muted-foreground">
+              {handleLabel}
+            </Label>
+            <Input
+              id="inbox-new-conv-handle"
               value={handle}
               onChange={(e) => setHandle(e.target.value)}
               placeholder={channel === "PHONE" ? "07XX XXX XXXX" : "@..."}
               dir="ltr"
-              className="w-full h-9 border rounded-md px-2 text-sm bg-background mt-1"
+              className="mt-1"
             />
           </div>
           <div>
-            <label className="text-xs text-muted-foreground">الاسم المعروض (اختياري)</label>
-            <input
+            <Label htmlFor="inbox-new-conv-display-name" className="text-xs text-muted-foreground">الاسم المعروض (اختياري)</Label>
+            <Input
+              id="inbox-new-conv-display-name"
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
               placeholder="اسم العميل"
-              className="w-full h-9 border rounded-md px-2 text-sm bg-background mt-1"
+              className="mt-1"
             />
           </div>
         </CardContent>

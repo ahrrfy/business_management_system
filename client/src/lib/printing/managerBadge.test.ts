@@ -51,7 +51,7 @@ describe("قوالب طباعة شارة اعتماد المدير (Manager Badg
 
     it("يتضمن وسم نوع الوثيقة والباركود لتسهيل المسح المباشر", () => {
       const html = buildManagerBadgeThermalHtml(sampleData);
-      expect(html).toContain("شارة اعتماد المدير (POS / الاستقبال)");
+      expect(html).toContain("شارة اعتماد المدير (نقطة البيع / الاستقبال)");
       expect(html).toContain("أحمد علي");
       expect(html).toContain("مدير الفرع");
       expect(html).toContain("فرع المنصور");

@@ -104,7 +104,7 @@ export default function HrRemediation() {
       id: "status",
       header: "الحالة",
       cell: ({ row }) => (
-        <span className="inline-flex rounded-full px-2 py-0.5 text-[11px] badge-status-pending">
+        <span className="inline-flex rounded-full px-2 py-0.5 text-2xs badge-status-pending">
           {row.original.isExpired ? "منتهية الشهر (لم تُصرف)" : row.original.status === "APPROVED" ? "معتمدة بانتظار الصرف" : "بانتظار الاعتماد"}
         </span>
       ),
@@ -206,7 +206,7 @@ export default function HrRemediation() {
           <div className="font-medium">
             {row.original.employeeName} <span className="text-xs text-muted-foreground" dir="ltr">#{row.original.employeeId}</span>
           </div>
-          <div className="text-[11px] text-muted-foreground">آخر يوم عمل: {row.original.effectiveTerminationDay ?? "غير محدد"}</div>
+          <div className="text-2xs text-muted-foreground">آخر يوم عمل: {row.original.effectiveTerminationDay ?? "غير محدد"}</div>
         </div>
       ),
     },
@@ -225,7 +225,7 @@ export default function HrRemediation() {
       id: "state",
       header: "وضع المعالجة",
       cell: ({ row }) => (
-        <span className={`inline-flex rounded-full px-2 py-0.5 text-[11px] ${row.original.alreadyReversed ? "badge-status-active" : "badge-status-pending"}`}>
+        <span className={`inline-flex rounded-full px-2 py-0.5 text-2xs ${row.original.alreadyReversed ? "badge-status-active" : "badge-status-pending"}`}>
           {row.original.alreadyReversed ? "معكوس محاسبياً" : row.original.activePaymentEventId ? "مدفوع بعد الإنهاء" : "معتمد بعد الإنهاء"}
         </span>
       ),

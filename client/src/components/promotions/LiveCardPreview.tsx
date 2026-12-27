@@ -133,7 +133,7 @@ export function LiveCardPreview({ data }: LiveCardPreviewProps) {
               <span>{CO.short}</span>
             </div>
             <div
-              className="text-[9.5px] uppercase tracking-wider font-extrabold px-2 py-0.5 rounded-full inline-block border"
+              className="text-2xs font-extrabold px-2 py-0.5 rounded-full inline-block border"
               style={{
                 borderColor: `color-mix(in srgb, ${accentColor} 45%, transparent)`,
                 color: accentColor,
@@ -150,7 +150,7 @@ export function LiveCardPreview({ data }: LiveCardPreviewProps) {
               {data.design.title || data.name || "عرض ترويجي حصري"}
             </h4>
             {data.design.subtitle?.trim() && (
-              <p className="text-[10px] text-muted-foreground font-semibold line-clamp-1">
+              <p className="text-2xs text-muted-foreground font-semibold line-clamp-1">
                 {data.design.subtitle.trim()}
               </p>
             )}
@@ -171,12 +171,12 @@ export function LiveCardPreview({ data }: LiveCardPreviewProps) {
               <span className="text-xs font-black">خصم</span>
             </div>
             {discountCapText && (
-              <div className="text-[9.5px] font-bold text-foreground mt-0.5">
+              <div className="text-2xs font-bold text-foreground mt-0.5">
                 {discountCapText}
               </div>
             )}
             {minSpendText && (
-              <div className="text-[9px] font-bold text-muted-foreground mt-0.5">
+              <div className="text-2xs font-bold text-muted-foreground mt-0.5">
                 {minSpendText}
               </div>
             )}
@@ -197,7 +197,7 @@ export function LiveCardPreview({ data }: LiveCardPreviewProps) {
                 </div>
               )}
             </div>
-            <span className="text-[9px] font-bold text-muted-foreground mt-0.5">
+            <span className="text-2xs font-bold text-muted-foreground mt-0.5">
               امسح للطلب أونلاين أو أبرز الرمز للكاشير
             </span>
           </div>
@@ -219,7 +219,7 @@ export function LiveCardPreview({ data }: LiveCardPreviewProps) {
             </div>
 
             {/* تاريخ الصلاحية */}
-            <div className="text-[9.5px] font-bold text-foreground flex justify-between items-center px-1">
+            <div className="text-2xs font-bold text-foreground flex justify-between items-center px-1">
               <span>الصلاحية:</span>
               <span className="font-extrabold text-foreground">
                 {data.validTo ? data.validTo : "حتى نفاد الحملة"}
@@ -228,7 +228,7 @@ export function LiveCardPreview({ data }: LiveCardPreviewProps) {
           </div>
 
           {/* التذييل والشروط بدون قص أو إخفاء */}
-          <div className="pt-1 border-t text-[8px] font-bold text-foreground text-center break-words leading-tight max-h-[32px] overflow-y-auto">
+          <div className="pt-1 border-t text-2xs font-bold text-foreground text-center break-words leading-tight max-h-[36px] overflow-y-auto">
             {data.design.terms || "تُطبق الشروط والأحكام. غير قابل للدمج مع عروض أخرى."}
           </div>
         </CardContent>

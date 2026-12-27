@@ -29,7 +29,7 @@ export function AttendanceStatementSummary({
               الجدول أدناه تفصيلٌ للاطّلاع.
             </span>
           </div>
-          <div className="grid grid-cols-2 md:grid-cols-5 gap-1.5 text-[11px]">
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-1.5 text-2xs">
             {[
               { l: "الأجر الإجمالي", v: snap.gross },
               { l: "العمل الإضافي (أوفر تايم)", v: snap.overtime },
@@ -49,7 +49,7 @@ export function AttendanceStatementSummary({
             ))}
           </div>
           {Number(d.liveAmountDue) !== totalDue && (
-            <div className="text-[11px] text-muted-foreground">
+            <div className="text-2xs text-muted-foreground">
               الاشتقاق ببيانات اليوم يُعطي{" "}
               <bdi dir="ltr" className="tabular-nums">
                 {iqd(d.liveAmountDue)}
@@ -145,7 +145,7 @@ export function AttendanceStatementSummary({
         ].map((x) => (
           <div key={x.l} className="rounded-md border p-2.5 bg-muted/15">
             <div className="text-xs font-medium text-foreground">{x.l}</div>
-            <div className="text-[10px] text-muted-foreground mb-1">
+            <div className="text-2xs text-muted-foreground mb-1">
               {x.sub}
             </div>
             <div className="font-bold text-base">
@@ -159,7 +159,7 @@ export function AttendanceStatementSummary({
       </div>
 
       {/* دليل مبسّط يوضّح المصطلحات والدوام المجزّأ والاستراحة/الزمنية */}
-      <div className="rounded-md border bg-muted/20 px-3 py-2 text-[11px] text-muted-foreground flex flex-wrap items-center gap-x-4 gap-y-1">
+      <div className="rounded-md border bg-muted/20 px-3 py-2 text-2xs text-muted-foreground flex flex-wrap items-center gap-x-4 gap-y-1">
         <span className="inline-flex items-center gap-1 font-medium text-foreground">
           <Info aria-hidden className="size-3.5 text-primary" />
           توضيح الأعمدة:

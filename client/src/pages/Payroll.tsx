@@ -63,11 +63,11 @@ function StatCard({ label, value, sub, accent, icon }: { label: string; value: s
     <Card className="py-1 gap-0">
       <CardContent className="px-2.5 py-0">
         <div className="flex items-center justify-between gap-1">
-          <div className="text-muted-foreground text-[11px] font-semibold truncate">{label}</div>
+          <div className="text-muted-foreground text-2xs font-semibold truncate">{label}</div>
           <span style={{ color: accent }}>{icon}</span>
         </div>
         <div className="text-sm font-bold tabular-nums leading-tight" dir="ltr" style={{ color: accent }}>{value}</div>
-        {sub && <div className="text-muted-foreground text-[10px] leading-tight">{sub}</div>}
+        {sub && <div className="text-muted-foreground text-2xs leading-tight">{sub}</div>}
       </CardContent>
     </Card>
   );
@@ -599,17 +599,17 @@ export default function Payroll() {
           <div className="flex items-center gap-2.5">
             <EmpAvatar name={p.employeeName} color={p.colorTag} photoUrl={p.photoUrl} sizePx={32} />
             <div>
-              <div className={`font-medium text-[13px] ${p.isReversed ? "line-through text-muted-foreground" : ""}`}>
+              <div className={`font-medium text-sm ${p.isReversed ? "line-through text-muted-foreground" : ""}`}>
                 {p.employeeName}
               </div>
-              {p.position && <div className="text-[11px] text-muted-foreground">{p.position}</div>}
+              {p.position && <div className="text-2xs text-muted-foreground">{p.position}</div>}
               {p.isReversed && (
-                <span className="mt-0.5 inline-flex rounded-full px-2 py-0.5 text-[10px] font-medium badge-status-cancelled">
+                <span className="mt-0.5 inline-flex rounded-full px-2 py-0.5 text-2xs font-medium badge-status-cancelled">
                   عُكس استحقاق البند
                 </span>
               )}
               {needsAttention && (
-                <div className="mt-0.5 flex items-center gap-1 text-[11px] text-[var(--sem-warn)]" title={p.note ?? undefined}>
+                <div className="mt-0.5 flex items-center gap-1 text-2xs text-[var(--sem-warn)]" title={p.note ?? undefined}>
                   <TriangleAlert aria-hidden className="size-3 shrink-0" />
                   <span>ساعات غير محتسَبة</span>
                 </div>
@@ -630,7 +630,7 @@ export default function Payroll() {
           {row.original.branchIdSnapshot
             ? (branchName.get(Number(row.original.branchIdSnapshot)) ?? `فرع #${row.original.branchIdSnapshot}`)
             : "عام للشركة"}
-          <span className="block text-[10px] text-muted-foreground" dir="ltr">R{row.original.revisionNo}</span>
+          <span className="block text-2xs text-muted-foreground" dir="ltr">R{row.original.revisionNo}</span>
         </span>
       ),
     },
@@ -642,7 +642,7 @@ export default function Payroll() {
       meta: { kind: "status" },
       cell: ({ row }) => (
         <span
-          className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ${row.original.payType === "monthly" ? "bg-primary/10 text-primary" : "badge-stock-low"}`}
+          className={`inline-flex rounded-full px-2 py-0.5 text-2xs font-medium ${row.original.payType === "monthly" ? "bg-primary/10 text-primary" : "badge-stock-low"}`}
         >
           {payTypeLabel(row.original.payType)}
         </span>
@@ -711,13 +711,13 @@ export default function Payroll() {
           {D(row.original.deductions).gt(0) ? `−${iqd(row.original.deductions)}` : "—"}
           {/* advances (بند 12ج): جزء السلفة المخصوم تلقائياً ضمن الاستقطاع. */}
           {D(row.original.advanceDeduction || 0).gt(0) && (
-            <span className="block text-[11px] text-muted-foreground">منه سلفة: {iqd(row.original.advanceDeduction)}</span>
+            <span className="block text-2xs text-muted-foreground">منه سلفة: {iqd(row.original.advanceDeduction)}</span>
           )}
           {D(penaltyProjection(row.original).penaltyDeduction ?? 0).gt(0) && (
-            <span className="block text-[11px] text-muted-foreground">منه عقوبات: {iqd(penaltyProjection(row.original).penaltyDeduction!)}</span>
+            <span className="block text-2xs text-muted-foreground">منه عقوبات: {iqd(penaltyProjection(row.original).penaltyDeduction!)}</span>
           )}
           {penaltyProjection(row.original).penaltyDeduction == null && (
-            <span className="block text-[11px] text-muted-foreground">تفصيل العقوبات غير موثّق</span>
+            <span className="block text-2xs text-muted-foreground">تفصيل العقوبات غير موثّق</span>
           )}
         </span>
       ),
@@ -764,26 +764,29 @@ export default function Payroll() {
       cell: ({ row }) => (
         <span className="whitespace-nowrap flex items-center gap-2">
           <button
+            type="button"
             onClick={() => setSlip(row.original)}
             className="text-xs text-primary font-medium hover:underline inline-flex items-center gap-1"
             title="معاينة قسيمة الراتب"
           >
-            <FileText className="size-3.5" /> القسيمة
+            <FileText aria-hidden className="size-3.5" /> القسيمة
           </button>
           {!row.original.isReversed && (
             <button
+              type="button"
               onClick={() => {
                 const data = getPayslipData(row.original);
                 if (data) printPayslip(data);
               }}
               className="text-xs text-muted-foreground hover:text-foreground inline-flex items-center gap-1"
+              aria-label={`طباعة قسيمة راتب ${row.original.employeeName ?? ""}`.trim()}
               title="طباعة وتحميل PDF لقسيمة الموظف"
             >
-              <Printer className="size-3.5" />
+              <Printer aria-hidden className="size-3.5" />
             </button>
           )}
           {isDraft && !row.original.isReversed && (
-            <button onClick={() => setEditItem(row.original)} className="text-xs text-muted-foreground font-medium hover:underline ms-1">
+            <button type="button" onClick={() => setEditItem(row.original)} className="text-xs text-muted-foreground font-medium hover:underline ms-1">
               تعديل
             </button>
           )}
@@ -841,10 +844,10 @@ export default function Payroll() {
 
       {/* المؤشّرات */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
-        <StatCard label="الأجر الأساس والمخصصات" value={iqd(totals.gross)} sub="قبل الإضافي والعمولة" icon={<Banknote className="size-4" />} />
-        <StatCard label="العمل الإضافي" value={iqd(totals.overtime)} sub="د.ع" accent="var(--status-done, #059669)" icon={<AlarmClock className="size-4" />} />
-        <StatCard label="الاستقطاعات" value={iqd(totals.deductions)} sub="سلف وغياب وعقوبات" accent="var(--money-negative, #dc2626)" icon={<Minus className="size-4" />} />
-        <StatCard label="الصافي المستحق" value={iqd(totals.net)} sub={run ? `د.ع — مسيّر ${run.period}` : "د.ع"} accent="var(--status-active, #2563eb)" icon={<Wallet className="size-4" />} />
+        <StatCard label="الأجر الأساس والمخصصات" value={iqd(totals.gross)} sub="قبل الإضافي والعمولة" icon={<Banknote aria-hidden className="size-4" />} />
+        <StatCard label="العمل الإضافي" value={iqd(totals.overtime)} sub="د.ع" accent="var(--sem-pos)" icon={<AlarmClock aria-hidden className="size-4" />} />
+        <StatCard label="الاستقطاعات" value={iqd(totals.deductions)} sub="سلف وغياب وعقوبات" accent="var(--money-negative)" icon={<Minus aria-hidden className="size-4" />} />
+        <StatCard label="الصافي المستحق" value={iqd(totals.net)} sub={run ? `د.ع — مسيّر ${run.period}` : "د.ع"} accent="var(--sem-info)" icon={<Wallet aria-hidden className="size-4" />} />
       </div>
 
       {/* أزرار دورة الحياة */}
@@ -1003,7 +1006,7 @@ export default function Payroll() {
             </div>
             <ul className="space-y-1 ps-6">
               {attentionItems.map((p) => (
-                <li key={p.id} className="text-[11px]">
+                <li key={p.id} className="text-2xs">
                   <span className="font-medium">{p.employeeName}</span>
                   <span className="text-muted-foreground"> — {p.note}</span>
                 </li>
@@ -1193,6 +1196,7 @@ export default function Payroll() {
                       <Input
                         value={staleAttendanceReason}
                         onChange={(e) => setStaleAttendanceReason(e.target.value)}
+                        aria-label="سبب التجاوز الطارئ للحضور"
                         placeholder="اكتب سبب التجاوز الطارئ (10 أحرف على الأقل)…"
                       />
                     )}

@@ -118,12 +118,12 @@ export function BarcodeAliasDialog({
             </div>
             <div className="flex items-end gap-2">
               <div className="flex-1 space-y-1">
-                <Label>باركود بديل جديد</Label>
-                <Input value={code} onChange={(e) => setCode(e.target.value)} dir="ltr" placeholder="مثال: 6212442744532" />
+                <Label htmlFor="barcode-alias-code">باركود بديل جديد</Label>
+                <Input id="barcode-alias-code" value={code} onChange={(e) => setCode(e.target.value)} dir="ltr" placeholder="مثال: 6212442744532" />
               </div>
               <div className="flex-1 space-y-1">
-                <Label>ملاحظة (اختياري)</Label>
-                <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="مثال: باركود المصنّع القديم" />
+                <Label htmlFor="barcode-alias-note">ملاحظة (اختياري)</Label>
+                <Input id="barcode-alias-note" value={note} onChange={(e) => setNote(e.target.value)} placeholder="مثال: باركود المصنّع القديم" />
               </div>
               <Button
                 type="button"

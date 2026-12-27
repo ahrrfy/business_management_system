@@ -131,7 +131,7 @@ export function StorefrontProductReviews({
           </div>
           <div>
             <h4 className="text-xs font-black text-slate-800 dark:text-slate-100">تقييمات المتسوقين</h4>
-            <p className="text-[10px] text-slate-500 dark:text-slate-400">آراء معتمدة ومراجعة من المشترين</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">آراء معتمدة ومراجعة من المشترين</p>
           </div>
         </div>
 
@@ -154,12 +154,12 @@ export function StorefrontProductReviews({
                   />
                 ))}
               </div>
-              <span className="text-[10px] font-bold text-slate-400">
+              <span className="text-2xs font-bold text-slate-400">
                 ({formatQuantity(summary.count)})
               </span>
             </div>
           ) : (
-            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-2xs font-bold text-slate-500 dark:bg-slate-800 dark:text-slate-400">
               تقييمات جديدة
             </span>
           )}
@@ -171,7 +171,7 @@ export function StorefrontProductReviews({
               setSubmittedMessage(null);
               setFormError(null);
             }}
-            className="inline-flex items-center gap-1 rounded-xl bg-[#1d1d1f] px-3 py-1.5 text-[11px] font-black text-white shadow-xs transition hover:bg-slate-800 active:scale-95 dark:bg-white dark:text-[#1d1d1f]"
+            className="inline-flex items-center gap-1 rounded-xl bg-[#1d1d1f] px-3 py-1.5 text-xs font-black text-white shadow-xs transition hover:bg-slate-800 active:scale-95 dark:bg-white dark:text-[#1d1d1f]"
             aria-expanded={showForm}
           >
             {showForm ? (
@@ -199,14 +199,14 @@ export function StorefrontProductReviews({
         <form onSubmit={handleSubmit} className="mt-3 rounded-xl border border-slate-200/90 bg-white p-3.5 shadow-xs dark:border-slate-700 dark:bg-slate-800/90">
           <div className="flex items-center justify-between border-b border-slate-100 pb-2.5 dark:border-slate-700">
             <span className="text-xs font-black text-slate-800 dark:text-slate-100">اكتب تقييمك للمنتج</span>
-            <span className="text-[11px] font-bold text-[var(--store-brand)]">
+            <span className="text-xs font-bold text-[var(--store-brand)]">
               {RATING_DESCRIPTIONS[effectiveRating] ?? ""}
             </span>
           </div>
 
           {/* محدد النجوم التفاعلي */}
           <div className="mt-3 flex flex-col items-center gap-1.5 rounded-xl bg-slate-50/80 py-2.5 dark:bg-slate-900/50">
-            <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400">حدد تقييمك بالضغط على النجوم</span>
+            <span className="text-xs font-bold text-slate-500 dark:text-slate-400">حدد تقييمك بالضغط على النجوم</span>
             <div className="flex items-center gap-1" onMouseLeave={() => setHoverRating(0)}>
               {[1, 2, 3, 4, 5].map((s) => (
                 <button
@@ -215,7 +215,7 @@ export function StorefrontProductReviews({
                   onClick={() => setRating(s)}
                   onMouseEnter={() => setHoverRating(s)}
                   aria-label={`تقييم ${s} من 5 نجوم`}
-                  className="rounded-md p-1 transition hover:scale-125 focus:outline-none focus:ring-1 focus:ring-amber-400"
+                  className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-1.5 transition hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
                 >
                   <Star
                     aria-hidden
@@ -233,7 +233,7 @@ export function StorefrontProductReviews({
           {/* حقول الاسم ورقم الهاتف ورقم الطلب */}
           <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
             <div>
-              <label htmlFor="rev-name" className="block text-[10.5px] font-bold text-slate-700 dark:text-slate-300">
+              <label htmlFor="rev-name" className="block text-xs font-bold text-slate-700 dark:text-slate-300">
                 الاسم <span className="text-rose-500">*</span>
               </label>
               <input
@@ -248,7 +248,7 @@ export function StorefrontProductReviews({
               />
             </div>
             <div>
-              <label htmlFor="rev-phone" className="block text-[10.5px] font-bold text-slate-700 dark:text-slate-300">
+              <label htmlFor="rev-phone" className="block text-xs font-bold text-slate-700 dark:text-slate-300">
                 رقم الهاتف <span className="text-slate-400 font-normal">(اختياري)</span>
               </label>
               <input
@@ -263,7 +263,7 @@ export function StorefrontProductReviews({
               />
             </div>
             <div>
-              <label htmlFor="rev-order" className="block text-[10.5px] font-bold text-slate-700 dark:text-slate-300">
+              <label htmlFor="rev-order" className="block text-xs font-bold text-slate-700 dark:text-slate-300">
                 رقم الطلب <span className="text-slate-400 font-normal">(شارة شراء موثق)</span>
               </label>
               <input
@@ -279,17 +279,17 @@ export function StorefrontProductReviews({
             </div>
           </div>
 
-          <p className="mt-2 text-[10px] text-slate-500 dark:text-slate-400">
+          <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
             ملاحظة للخصوصية: تنشر المراجعات المعتمدة بصفة متسوق موثق عند توثيق الطلب او بصفة متسوق دون اظهار اسمك او رقم هاتفك للعامة.
           </p>
 
           {/* نص التقييم والملاحظات */}
           <div className="mt-2.5">
             <div className="flex items-center justify-between">
-              <label htmlFor="rev-comment" className="block text-[10.5px] font-bold text-slate-700 dark:text-slate-300">
+              <label htmlFor="rev-comment" className="block text-xs font-bold text-slate-700 dark:text-slate-300">
                 رأيك وتجربتك مع المنتج <span className="text-rose-500">*</span>
               </label>
-              <span className="font-mono text-[9.5px] text-slate-400">
+              <span className="font-mono text-2xs text-slate-400">
                 {formatQuantity(comment.length)} / {formatQuantity(1000)}
               </span>
             </div>
@@ -317,7 +317,7 @@ export function StorefrontProductReviews({
           )}
 
           {formError && (
-            <div className="mt-2 flex items-center gap-1.5 text-[11px] font-bold text-rose-600 dark:text-rose-400" role="alert">
+            <div className="mt-2 flex items-center gap-1.5 text-xs font-bold text-rose-600 dark:text-rose-400" role="alert">
               <AlertCircle aria-hidden className="size-3.5 shrink-0" />
               <span>{formError}</span>
             </div>
@@ -352,7 +352,7 @@ export function StorefrontProductReviews({
             <ThumbsUp aria-hidden className="size-4" />
           </div>
           <p className="mt-2 text-xs font-bold text-slate-700 dark:text-slate-300">كن أول من يشارك تجربته مع هذا المنتج!</p>
-          <p className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400">
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
             رأيك يهمنا ويفيد عملاءنا في بغداد والمحافظات. شاركنا تقييمك الآن.
           </p>
           {!showForm && (
@@ -385,22 +385,22 @@ export function StorefrontProductReviews({
                       />
                     ))}
                   </div>
-                  <span className="font-bold text-[10.5px] text-slate-800 dark:text-slate-200">
+                  <span className="font-bold text-xs text-slate-800 dark:text-slate-200">
                     {rev.isVerifiedPurchase ? "متسوق موثق" : "متسوق"}
                   </span>
                   {rev.isVerifiedPurchase ? (
-                    <span className="inline-flex items-center gap-0.5 rounded-full bg-[#eff6ff] px-1.5 py-0.5 text-[9px] font-bold text-[var(--store-brand)] dark:bg-blue-950/50 dark:text-blue-300">
+                    <span className="inline-flex items-center gap-0.5 rounded-full bg-[#eff6ff] px-1.5 py-0.5 text-2xs font-bold text-[var(--store-brand)] dark:bg-blue-950/50 dark:text-blue-300">
                       <ShieldCheck aria-hidden className="size-2.5" />
                       <span>شراء موثّق</span>
                     </span>
                   ) : (
-                    <span className="inline-flex items-center gap-0.5 rounded-full bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                    <span className="inline-flex items-center gap-0.5 rounded-full bg-slate-100 px-1.5 py-0.5 text-2xs font-bold text-slate-500 dark:bg-slate-800 dark:text-slate-400">
                       <span>متسوق</span>
                     </span>
                   )}
                 </div>
                 {rev.createdAt && (
-                  <time className="text-[10px] text-slate-400 font-mono">
+                  <time className="text-2xs text-slate-400 font-mono">
                     {formatReviewDate(rev.createdAt)}
                   </time>
                 )}

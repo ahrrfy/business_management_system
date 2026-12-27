@@ -5,7 +5,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { trpc } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { Link } from "wouter";
 import { Handshake, X } from "lucide-react";
 
@@ -36,6 +36,7 @@ export function ConsignmentField({
   disabledHint?: string;
 }) {
   const { can } = useCatalogPeopleOperationAccess();
+  const uid = useId();
   const [q, setQ] = useState("");
   const [debounced, setDebounced] = useState("");
   const [open, setOpen] = useState(false);
@@ -68,6 +69,7 @@ export function ConsignmentField({
       <CardContent className="space-y-3">
         <div className="flex items-start gap-3">
           <Switch
+            id={`${uid}-switch`}
             checked={value.isConsignment}
             disabled={disabled}
             onCheckedChange={(on) =>
@@ -76,17 +78,25 @@ export function ConsignmentField({
             aria-label="بضاعة أمانة"
           />
           <div className="space-y-0.5">
-            <Label className="cursor-pointer">هذا الصنف بضاعة أمانة لطرف خارجي</Label>
-            <p className="text-[11px] text-muted-foreground">
+            <Label htmlFor={`${uid}-switch`} className="cursor-pointer">هذا الصنف بضاعة أمانة لطرف خارجي</Label>
+            <p className="text-2xs text-muted-foreground">
               البضاعة ملك المودِع؛ حصته تُسجَّل في خانة «حصة المودِع» ويستحقها عند البيع. لا دين عند الاستلام.
             </p>
-            {disabled && disabledHint && <p className="text-[11px] text-[var(--sem-warn)]">{disabledHint}</p>}
+            {disabled && disabledHint && <p className="text-2xs text-[var(--sem-warn)]">{disabledHint}</p>}
           </div>
         </div>
 
         {value.isConsignment && (
           <div className="space-y-1.5">
-            <Label>المودِع <span className="text-destructive">*</span></Label>
+            {value.consignorId ? (
+              <span className="block text-sm font-medium leading-none">
+                المودِع <span className="text-destructive">*</span>
+              </span>
+            ) : (
+              <Label htmlFor={`${uid}-consignor`}>
+                المودِع <span className="text-destructive">*</span>
+              </Label>
+            )}
             {value.consignorId ? (
               <div className="flex items-center justify-between rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-3 py-2">
                 <span className="text-sm font-medium text-[var(--sem-warn)]">{value.consignorName || `مودِع #${value.consignorId}`}</span>
@@ -104,6 +114,7 @@ export function ConsignmentField({
             ) : (
               <div className="relative">
                 <UnifiedSearchInput
+                  id={`${uid}-consignor`}
                   debounceMs={0}
                   value={q}
                   disabled={disabled}
@@ -129,7 +140,7 @@ export function ConsignmentField({
                   </div>
                 )}
                 {open && debounced && !search.isFetching && results.length === 0 && (
-                  <p className="mt-1 text-[11px] text-muted-foreground">لا مودِع بهذا الاسم — أنشئه أولاً من الموردين.</p>
+                  <p className="mt-1 text-2xs text-muted-foreground">لا مودِع بهذا الاسم — أنشئه أولاً من الموردين.</p>
                 )}
               </div>
             )}

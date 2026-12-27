@@ -101,8 +101,10 @@ type RemittanceRow = RouterOutputs["delivery"]["remittances"][number];
 
 const tabBtn = (active: boolean) =>
   cn(
-    "rounded-lg px-3 py-1.5 text-xs font-bold transition-colors",
-    active ? "bg-primary text-primary-foreground" : "border bg-card hover:bg-muted/60",
+    "inline-flex min-h-8 shrink-0 items-center whitespace-nowrap rounded-lg border px-3 py-1 text-xs font-bold transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring)]",
+    active
+      ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+      : "border-transparent text-muted-foreground hover:text-foreground",
   );
 
 // م١ PR-C: «board» = لوحة الخمسة أعمدة — الصورة الحيّة لكلّ جهة + «سوِّ اليوم» بتأكيدٍ واحد (PartyBoardSection).
@@ -164,17 +166,21 @@ function DeliveryHub({ section = "followup" }: { section?: "followup" | "settlem
         }
       />
       {section === "followup" && (
-        <div className="flex gap-1.5" aria-label="مرشح حالة التوصيل">
-          <button className={tabBtn(tab === "dispatch")} onClick={() => setTab("dispatch")}>جاهز للإرسال</button>
-          <button className={tabBtn(tab === "transit")} onClick={() => setTab("transit")}>
+        <div
+          role="tablist"
+          aria-label="مرشح حالة التوصيل"
+          className="inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] backdrop-blur-lg [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          <button type="button" role="tab" aria-selected={tab === "dispatch"} onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })} className={tabBtn(tab === "dispatch")} onClick={() => setTab("dispatch")}>جاهز للإرسال</button>
+          <button type="button" role="tab" aria-selected={tab === "transit"} onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })} className={tabBtn(tab === "transit")} onClick={() => setTab("transit")}>
             قيد التوصيل والاستثناءات
             {transitCount > 0 && (
-              <span className="ms-1.5 rounded-full bg-[var(--sem-warn)] px-1.5 text-[10px] font-black text-background tabular-nums">
+              <span className="ms-1.5 rounded-full bg-[var(--sem-warn)] px-1.5 text-2xs font-black text-background tabular-nums">
                 {transitCount}{transitMore ? "+" : ""}
               </span>
             )}
           </button>
-          <button className={tabBtn(tab === "board")} onClick={() => setTab("board")}>ملخص الجهات</button>
+          <button type="button" role="tab" aria-selected={tab === "board"} onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })} className={tabBtn(tab === "board")} onClick={() => setTab("board")}>ملخص الجهات</button>
         </div>
       )}
       {section === "settlement" ? <DeliverySettleTab /> : tab === "dispatch" ? <DeliveryReadyForDispatchTab /> : tab === "transit" ? <InTransitTab /> : <PartyBoardSection />}
@@ -547,11 +553,11 @@ function InTransitTab() {
                 <button type="button" onClick={() => setDrawerId(Number(r.id))} className="font-bold tabular-nums text-primary hover:underline" dir="ltr">
                   {r.consignmentNumber}
                 </button>
-                <span className="rounded bg-muted px-1.5 py-px text-[10px] font-bold text-muted-foreground">
+                <span className="rounded bg-muted px-1.5 py-px text-2xs font-bold text-muted-foreground">
                   {r.sourceType === "WORK_ORDER" ? "أمر شغل" : r.sourceType === "ONLINE_ORDER" ? "طلب متجر" : "فاتورة"}
                 </span>
               </div>
-              <div className="text-[11px] text-muted-foreground" dir="ltr">
+              <div className="text-2xs text-muted-foreground" dir="ltr">
                 {r.orderNumber ?? r.invoiceNumber ?? `#${r.sourceId}`}
               </div>
             </>
@@ -569,10 +575,10 @@ function InTransitTab() {
               <div className="flex items-center gap-1.5">
                 <span className="font-bold">{r.partyName ?? "—"}</span>
                 {!r.partyHasPortal && (
-                  <span className="rounded bg-[var(--sem-info-bg)] px-1 py-px text-[9px] font-bold text-[var(--sem-info)]" title="جهةٌ تُدار بالكشف — لا بوّابة مندوب">كشف</span>
+                  <span className="rounded bg-[var(--sem-info-bg)] px-1 py-px text-2xs font-bold text-[var(--sem-info)]" title="جهةٌ تُدار بالكشف — لا بوّابة مندوب">كشف</span>
                 )}
               </div>
-              <div className="text-[11px] text-muted-foreground">{r.driverName ?? "بلا سائق مسند"}</div>
+              <div className="text-2xs text-muted-foreground">{r.driverName ?? "بلا سائق مسند"}</div>
             </>
           );
         },
@@ -587,7 +593,7 @@ function InTransitTab() {
           return (
             <>
               <div>{r.recipientName ?? r.customerName ?? "—"}</div>
-              <div className="text-[11px] text-muted-foreground flex items-center gap-1 font-mono" dir="ltr">
+              <div className="text-2xs text-muted-foreground flex items-center gap-1 font-mono" dir="ltr">
                 {phone ? (
                   <>
                     <Phone className="size-3 text-muted-foreground" />
@@ -598,7 +604,7 @@ function InTransitTab() {
                 )}
               </div>
               {r.address && (
-                <div className="mt-0.5 max-w-64 truncate text-[10px] text-muted-foreground flex items-center gap-1" title={r.address}>
+                <div className="mt-0.5 max-w-64 truncate text-2xs text-muted-foreground flex items-center gap-1" title={r.address}>
                   <MapPin className="size-3 text-muted-foreground shrink-0" />
                   <span className="truncate">{r.address}</span>
                 </div>
@@ -617,14 +623,14 @@ function InTransitTab() {
           const partialLabel = partialDeliveryStatusLabel({ status: r.status, parcelStatus: r.parcelStatus, hasPartialReturn: D(r.invoiceReturnedTotal ?? 0).gt(0) && D(r.invoiceReturnedTotal ?? 0).lt(D(r.invoiceTotal ?? 0)), partialReturnReceived: r.partialReturnReceived });
           return (
             <>
-              <span className={cn("rounded-md border px-1.5 py-0.5 text-[11px] font-extrabold", CONSIGNMENT_VIEW_CLS[r.viewKey])}>
+              <span className={cn("rounded-md border px-1.5 py-0.5 text-2xs font-extrabold", CONSIGNMENT_VIEW_CLS[r.viewKey])}>
                 {CONSIGNMENT_VIEW_AR[r.viewKey]}
               </span>
-              {r.viewKey === "DELIVERED_AWAITING_REMIT" && partialLabel && <div className="mt-1 text-[11px]">{partialLabel}</div>}
+              {r.viewKey === "DELIVERED_AWAITING_REMIT" && partialLabel && <div className="mt-1 text-2xs">{partialLabel}</div>}
               {r.returnDeclaredAt != null && (
-                <div className="mt-0.5 max-w-56 text-[11px] font-bold text-[var(--sem-warn)]">{r.returnDeclaredReason ?? "بلا سبب"}</div>
+                <div className="mt-0.5 max-w-56 text-2xs font-bold text-[var(--sem-warn)]">{r.returnDeclaredReason ?? "بلا سبب"}</div>
               )}
-              {r.failureReason && <div className="mt-0.5 max-w-40 text-[11px] text-[var(--sem-danger)]">{r.failureReason}</div>}
+              {r.failureReason && <div className="mt-0.5 max-w-40 text-2xs text-[var(--sem-danger)]">{r.failureReason}</div>}
             </>
           );
         },
@@ -648,11 +654,11 @@ function InTransitTab() {
           const ageHours = Number(row.original.ageHours ?? 0);
           return (
             <div className="inline-flex items-center gap-1">
-              <span className={cn("rounded-md border px-1.5 py-0.5 text-[10px] font-black", DELIVERY_AGE_CLS[deliveryAgeLevel(ageHours)])} dir="ltr">
+              <span className={cn("rounded-md border px-1.5 py-0.5 text-2xs font-black", DELIVERY_AGE_CLS[deliveryAgeLevel(ageHours)])} dir="ltr">
                 {formatDeliveryAge(ageHours)}
               </span>
               {ageHours >= DELIVERY_AGE_ESCALATE_HOURS && (
-                <span className="rounded bg-[var(--sem-danger-bg)] px-1 py-px text-[9px] font-bold text-[var(--sem-danger)]" title="طرد متصعَّد لركوده">تصعيد</span>
+                <span className="rounded bg-[var(--sem-danger-bg)] px-1 py-px text-2xs font-bold text-[var(--sem-danger)]" title="طرد متصعَّد لركوده">تصعيد</span>
               )}
             </div>
           );
@@ -814,8 +820,8 @@ function InTransitTab() {
               )}
               {phone && (
                 <>
-                  <Button size="sm" variant="ghost" asChild title="اتصال بالمستلم">
-                    <a href={`tel:${phone}`}><Phone aria-hidden className="size-3" /></a>
+                  <Button size="sm" variant="ghost" asChild aria-label="اتصال بالمستلم" title="اتصال بالمستلم">
+                    <a href={`tel:${phone}`} aria-label="اتصال بالمستلم"><Phone aria-hidden className="size-3" /></a>
                   </Button>
                   <WhatsAppStageActionsMenu
                     data={{
@@ -835,10 +841,10 @@ function InTransitTab() {
                   />
                 </>
               )}
-              <Button size="sm" variant="ghost" asChild title="فتح جهة التوصيل وتسويتها">
-                <Link href={`/delivery?tab=parties-hub&detail=${r.partyId}`}><Wallet aria-hidden className="size-3" /></Link>
+              <Button size="sm" variant="ghost" asChild aria-label="فتح جهة التوصيل وتسويتها" title="فتح جهة التوصيل وتسويتها">
+                <Link href={`/delivery?tab=parties-hub&detail=${r.partyId}`} aria-label="فتح جهة التوصيل وتسويتها"><Wallet aria-hidden className="size-3" /></Link>
               </Button>
-              <Button size="sm" variant="ghost" title="خط زمن الطرد" onClick={() => setDrawerId(rowId)}>
+              <Button size="sm" variant="ghost" aria-label="خط زمن الطرد" title="خط زمن الطرد" onClick={() => setDrawerId(rowId)}>
                 <History aria-hidden className="size-3" />
               </Button>
             </div>
@@ -881,15 +887,22 @@ function InTransitTab() {
             تسوية ذمم التوصيل العالقة
           </Button>
         )}
-        <div className="flex h-10 items-center gap-1 rounded-lg border bg-muted/40 p-1" role="tablist" aria-label="حالة الطرد">
+        <div
+          className="inline-flex min-h-10 max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] backdrop-blur-lg [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          role="tablist"
+          aria-label="حالة الطرد"
+        >
           <button
             type="button"
             role="tab"
             aria-selected={stateFilter === "ALL"}
+            onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
             onClick={() => setStateFilter("ALL")}
             className={cn(
-              "h-8 rounded-md px-2.5 text-xs font-black transition-colors",
-              stateFilter === "ALL" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+              "inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-lg border px-2.5 text-xs font-black transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring)]",
+              stateFilter === "ALL"
+                ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+                : "border-transparent text-muted-foreground hover:text-foreground",
             )}
           >
             الكل{" "}
@@ -901,10 +914,13 @@ function InTransitTab() {
               type="button"
               role="tab"
               aria-selected={stateFilter === k}
+              onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
               onClick={() => setStateFilter(k)}
               className={cn(
-                "h-8 rounded-md px-2.5 text-xs font-black transition-colors",
-                stateFilter === k ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                "inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-lg border px-2.5 text-xs font-black transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring)]",
+                stateFilter === k
+                  ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+                  : "border-transparent text-muted-foreground hover:text-foreground",
               )}
             >
               {CONSIGNMENT_VIEW_AR[k]}{" "}

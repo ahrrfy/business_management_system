@@ -93,7 +93,7 @@ export function StudioVariantColorStrip({
             </Badge>
           )}
         </div>
-        <span className="text-[11px] text-muted-foreground">
+        <span className="text-xs text-muted-foreground">
           اختر اللون المطابق للقطعة التي أمام الكاميرا لمنع خلط الصور
         </span>
       </div>
@@ -127,13 +127,13 @@ export function StudioVariantColorStrip({
                 <CheckCircle2
                   aria-hidden
                   strokeWidth={1.75}
-                  className="size-3.5 text-emerald-600 shrink-0"
+                  className="size-3.5 text-[var(--sem-pos)] shrink-0"
                 />
               ) : variant.status === "IN_PROGRESS" ? (
                 <Clock
                   aria-hidden
                   strokeWidth={1.75}
-                  className="size-3.5 text-amber-600 shrink-0"
+                  className="size-3.5 text-[var(--sem-warn)] shrink-0"
                 />
               ) : (
                 <Camera

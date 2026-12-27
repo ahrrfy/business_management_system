@@ -230,7 +230,7 @@ export function MobileBottomNav({ role, permsOverride, operationPolicy, onOpenMe
                 <div className="relative flex items-center justify-center size-8 rounded-lg">
                   <Icon className="size-5 transition-transform" aria-hidden />
                 </div>
-                <span className="text-[11px] font-medium leading-none mt-0.5 truncate">{item.label}</span>
+                <span className="text-2xs font-medium leading-none mt-0.5 truncate">{item.label}</span>
               </button>
             );
           }
@@ -262,7 +262,7 @@ export function MobileBottomNav({ role, permsOverride, operationPolicy, onOpenMe
                 {badge > 0 && (
                   <span
                     aria-label={item.href === "/delivery" ? `${badge} إرسالية جاهزة` : `${badge} أمر جاهز`}
-                    className="absolute -top-1 -end-1 inline-flex min-w-[1.1rem] items-center justify-center rounded-full bg-[var(--sem-warn)] px-1 py-0.5 text-[9px] font-black text-background tabular-nums leading-none"
+                    className="absolute -top-1 -end-1 inline-flex min-w-[1.1rem] items-center justify-center rounded-full bg-[var(--sem-warn)] px-1 py-0.5 text-2xs font-black text-background tabular-nums leading-none"
                   >
                     {badgeLabel}
                   </span>
@@ -273,7 +273,7 @@ export function MobileBottomNav({ role, permsOverride, operationPolicy, onOpenMe
               </div>
               <span
                 className={cn(
-                  "text-[11px] leading-none mt-0.5 truncate transition-colors",
+                  "text-2xs leading-none mt-0.5 truncate transition-colors",
                   active ? "font-bold text-primary" : "font-medium text-muted-foreground"
                 )}
               >

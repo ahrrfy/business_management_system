@@ -150,7 +150,7 @@ export function ShiftRecountDialog({
               <button
                 type="button"
                 onClick={() => setUseCounter((v) => !v)}
-                className="text-[11px] font-semibold text-primary underline"
+                className="text-2xs font-semibold text-primary underline"
               >
                 {useCounter ? "إدخال مباشر" : "فتح عدّاد الفئات النقدية"}
               </button>
@@ -173,7 +173,7 @@ export function ShiftRecountDialog({
               />
             )}
             {needsBreakdown && !useCounter && (
-              <div className="flex items-center justify-between gap-2 rounded-md border border-[color:color-mix(in_oklch,var(--sem-warn)_35%,transparent)] bg-[color:color-mix(in_oklch,var(--sem-warn)_10%,transparent)] px-2.5 py-1.5 text-[11px]">
+              <div className="flex items-center justify-between gap-2 rounded-md border border-[color:color-mix(in_oklch,var(--sem-warn)_35%,transparent)] bg-[color:color-mix(in_oklch,var(--sem-warn)_10%,transparent)] px-2.5 py-1.5 text-2xs">
                 <span className="text-foreground">
                   عند وجود فرق نقدي غير صفري يلزم توثيق عدّ الفئات النقدية كدليل مادي قبل الاعتماد.
                 </span>
@@ -187,7 +187,7 @@ export function ShiftRecountDialog({
               </div>
             )}
             {needsBreakdown && useCounter && (
-              <p className="text-[11px] text-destructive">
+              <p className="text-2xs text-destructive">
                 أدخل عدد الأوراق النقدية أعلاه بحيث يطابق مجموع الفئات المبلغ المعدود الفعلي.
               </p>
             )}
@@ -195,8 +195,10 @@ export function ShiftRecountDialog({
 
           {hasVariance && (
             <div className="space-y-1">
-              <Label>تصنيف سبب الفرق النقدي *</Label>
+              <Label htmlFor="shift-recount-variance-code">تصنيف سبب الفرق النقدي *</Label>
               <AppSelect
+                id="shift-recount-variance-code"
+                aria-label="تصنيف سبب الفرق النقدي"
                 className="h-9"
                 value={varianceCode}
                 onValueChange={(v) => setVarianceCode(v as ShiftVarianceCode)}
@@ -211,8 +213,9 @@ export function ShiftRecountDialog({
           )}
 
           <div className="space-y-1">
-            <Label>سبب إعادة العدّ والتصحيح (للسجل التدقيقي) *</Label>
+            <Label htmlFor="shift-recount-reason">سبب إعادة العدّ والتصحيح (للسجل التدقيقي) *</Label>
             <Textarea
+              id="shift-recount-reason"
               rows={2}
               maxLength={500}
               value={recountReason}
@@ -222,7 +225,7 @@ export function ShiftRecountDialog({
           </div>
 
           {delta != null && !delta.isZero() && (
-            <div className="rounded-md border border-primary/25 bg-primary/5 px-3 py-2 text-[11px] font-medium">
+            <div className="rounded-md border border-primary/25 bg-primary/5 px-3 py-2 text-2xs font-medium">
               الأثر المالي على الخزينة:{" "}
               {delta.gt(0)
                 ? `سيُورَّد فرق إضافي قدره ${formatIqd(delta.toFixed(2))} إلى الخزينة`

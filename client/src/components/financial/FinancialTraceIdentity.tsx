@@ -113,7 +113,7 @@ export function FinancialTraceIdentity({
       {hasValue(document.amount) ? (
         <div className="flex flex-wrap items-end justify-between gap-3 rounded-xl border bg-muted/20 p-3">
           <div className="min-w-0">
-            <div className="text-[11px] font-medium text-muted-foreground">
+            <div className="text-2xs font-medium text-muted-foreground">
               قيمة الحركة
             </div>
             <div
@@ -185,7 +185,7 @@ export function FinancialTraceIdentity({
                   key={timestamp.id ?? index}
                   className="rounded-lg border bg-muted/20 p-2.5"
                 >
-                  <div className="text-[11px] font-medium text-muted-foreground">
+                  <div className="text-2xs font-medium text-muted-foreground">
                     {timestamp.label}
                   </div>
                   <div
@@ -200,7 +200,7 @@ export function FinancialTraceIdentity({
                     </div>
                   ) : null}
                   {hasValue(timestamp.note) ? (
-                    <div className="mt-1 text-[10px] text-muted-foreground">
+                    <div className="mt-1 text-2xs text-muted-foreground">
                       {timestamp.note}
                     </div>
                   ) : null}

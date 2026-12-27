@@ -305,7 +305,7 @@ export function EmployeeAdvanceRepaymentPanel({
                       <div dir="ltr">{request.referenceNumber ?? (request.cardLastFour ? `**** ${request.cardLastFour}` : "—")}</div>
                       <div className="max-w-56 text-muted-foreground">{request.evidenceNote}</div>
                     </td>
-                    <td className="p-2 text-[11px]">
+                    <td className="p-2 text-xs">
                       <div>{request.receiptId ? <span className="font-mono" dir="ltr">REC-{request.receiptId}</span> : <span className="text-muted-foreground">بانتظار السند</span>}</div>
                       <div>{request.accountingEntryId ? <span className="font-mono" dir="ltr">AE-{request.accountingEntryId}</span> : <span className="text-muted-foreground">بلا قيد</span>}</div>
                       {allocations.length ? allocations.map((allocation) => (
@@ -334,6 +334,7 @@ export function EmployeeAdvanceRepaymentPanel({
                           <Button
                             size="icon"
                             variant="outline"
+                            aria-label="طباعة سند الحركة"
                             title="طباعة سند الحركة"
                             onClick={() =>
                               request.receiptId

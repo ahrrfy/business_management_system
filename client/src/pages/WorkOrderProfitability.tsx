@@ -233,7 +233,7 @@ export default function WorkOrderProfitability() {
               {fmtAr(totals.profit)}
             </span>
             {totals.marginPct != null && (
-              <span className="text-[10px] text-muted-foreground font-mono">
+              <span className="text-2xs text-muted-foreground font-mono">
                 {fmtAr(totals.marginPct)}%
               </span>
             )}
@@ -249,7 +249,7 @@ export default function WorkOrderProfitability() {
             >
               {fmtAr(row.original.profit)}
             </span>
-            <span className="text-[11px] text-muted-foreground tabular-nums font-mono" dir="ltr" title="هامش الربح">
+            <span className="text-2xs text-muted-foreground tabular-nums font-mono" dir="ltr" title="هامش الربح">
               {row.original.marginPct == null ? "—" : `${fmtAr(row.original.marginPct)}%`}
             </span>
           </div>

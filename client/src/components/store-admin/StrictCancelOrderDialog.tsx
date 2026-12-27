@@ -97,6 +97,8 @@ export function StrictCancelOrderDialog({
               type="button"
               variant="ghost"
               size="sm"
+              aria-label="إغلاق نافذة إلغاء الطلب"
+              title="إغلاق"
               className="h-7 w-7 p-0"
               onClick={onClose}
               disabled={pending}
@@ -215,7 +217,7 @@ export function StrictCancelOrderDialog({
                   </Label>
                   <span
                     className={cn(
-                      "text-[10px] tabular-nums font-mono",
+                      "text-2xs tabular-nums font-mono",
                       notes.length > MAX_NOTES_LENGTH - 30
                         ? "text-[var(--sem-warn)] font-bold"
                         : "text-muted-foreground",

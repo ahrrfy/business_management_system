@@ -43,7 +43,7 @@ export function OfferMultiRuleBar({
           <span className="text-xs font-bold text-foreground">
             أنواع الخصم المدمجة بهذا العرض
           </span>
-          <Badge variant="outline" className="text-[10px] py-0 px-1.5">
+          <Badge variant="outline" className="text-2xs py-0 px-1.5">
             {rules.length === 1 ? "نوع واحد" : `${rules.length} أنواع مدمجة`}
           </Badge>
         </div>
@@ -84,6 +84,7 @@ export function OfferMultiRuleBar({
                 <button
                   type="button"
                   onClick={() => onRemoveRule(idx)}
+                  aria-label="إزالة هذا النوع من العرض"
                   title="إزالة هذا النوع من العرض"
                   className={`rounded p-0.5 transition-colors ${
                     isCurrent
@@ -114,7 +115,7 @@ export function OfferMultiRuleBar({
             />
           </Field>
 
-          <div className="rounded-md border border-[var(--sem-info)]/30 bg-[var(--sem-info-bg)] p-2.5 text-[11px] leading-relaxed text-[var(--sem-info)] flex items-start gap-2">
+          <div className="rounded-md border border-[var(--sem-info)]/30 bg-[var(--sem-info-bg)] p-2.5 text-xs leading-relaxed text-[var(--sem-info)] flex items-start gap-2">
             <Layers className="size-3.5 shrink-0 mt-0.5" />
             <span>
               إذا اشتركت نفس المواد بأكثر من خصم، يختار النظام للزبون تلقائياً{" "}

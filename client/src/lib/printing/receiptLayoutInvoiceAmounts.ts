@@ -125,7 +125,7 @@ export function invoicePrintAmounts(data: InvoicePrintAmountsInput) {
       : effectiveRemaining.isZero()
         ? "مدفوعة"
         : cod
-          ? "دفع عند الاستلام (COD)"
+          ? "دفع عند الاستلام"
           : effectivePaid
             ? "مدفوعة جزئياً"
             : "آجلة",

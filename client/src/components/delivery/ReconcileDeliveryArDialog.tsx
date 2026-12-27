@@ -140,7 +140,7 @@ export function ReconcileDeliveryArDialog({
               اضغط «معاينة الفروقات العالقة» لفحص الحسابات قبل تنفيذ أي تسوية.
             </div>
           ) : data.candidates.length === 0 ? (
-            <div className="p-8 text-center text-sm text-emerald-700 flex flex-col items-center gap-2">
+            <div className="p-8 text-center text-sm text-[var(--sem-pos)] flex flex-col items-center gap-2">
               <CheckCircle2 className="h-7 w-7" />
               لا توجد أي ذمم عملاء عالقة لفواتير مستحصلة عبر التوصيل — الحسابات متوازنة.
             </div>
@@ -163,11 +163,11 @@ export function ReconcileDeliveryArDialog({
                     <td className="p-2 font-mono">{row.invoiceNumber}</td>
                     <td className="p-2">
                       <div className="font-mono">{row.consignmentNumber}</div>
-                      <div className="text-[11px] text-muted-foreground">{row.partyName}</div>
+                      <div className="text-2xs text-muted-foreground">{row.partyName}</div>
                     </td>
                     <td className="p-2">{fmtMoney(row.collectedEvidence)} د.ع</td>
                     <td className="p-2">{fmtMoney(row.invoiceRemaining)} د.ع</td>
-                    <td className="p-2 font-semibold text-emerald-700">
+                    <td className="p-2 font-semibold text-[var(--sem-pos)] tabular-nums">
                       {fmtMoney(row.reconcileAmount)} د.ع
                     </td>
                   </tr>
@@ -179,8 +179,9 @@ export function ReconcileDeliveryArDialog({
 
         {data && data.candidates.length > 0 && (
           <div className="space-y-1.5 pt-2">
-            <label className="text-xs font-medium">سبب التسوية (يُوثَّق في سجل التدقيق)</label>
+            <label htmlFor="reconcile-ar-reason" className="text-xs font-medium">سبب التسوية (يُوثَّق في سجل التدقيق)</label>
             <Input
+              id="reconcile-ar-reason"
               value={reason}
               onChange={(e) => setReason(e.target.value)}
               placeholder="اكتب سبب تنفيذ تسوية ذمم التوصيل"
@@ -206,6 +207,7 @@ export function ReconcileDeliveryArDialog({
                 <Input
                   type="number"
                   min={1}
+                  aria-label="رقم الإرسالية"
                   placeholder="رقم الإرسالية"
                   value={legacyCnId}
                   onChange={(e) => {
@@ -216,6 +218,7 @@ export function ReconcileDeliveryArDialog({
                 <Input
                   type="number"
                   min={1}
+                  aria-label="رقم الأجر الإضافي"
                   placeholder="رقم الأجر الإضافي"
                   value={legacyChargeId}
                   onChange={(e) => {
@@ -224,6 +227,7 @@ export function ReconcileDeliveryArDialog({
                   }}
                 />
                 <Input
+                  aria-label="سبب التسوية"
                   placeholder="سبب التسوية"
                   value={legacyReason}
                   onChange={(e) => setLegacyReason(e.target.value)}

@@ -390,7 +390,7 @@ export function HeldOrdersDrawer({
                 </p>
               </div>
             </div>
-            <Button variant="ghost" size="icon" onClick={onClose} className="rounded-full">
+            <Button variant="ghost" size="icon" onClick={onClose} aria-label="إغلاق الطلبات المحجوزة والمعلقة" title="إغلاق" className="rounded-full">
               <X className="size-5" />
             </Button>
           </div>
@@ -451,8 +451,8 @@ export function HeldOrdersDrawer({
                       </div>
                       <div className="text-start">
                         <div className="text-xs text-muted-foreground">المتبقي للتحصيل</div>
-                        <div className="text-base font-black text-amber-600 dark:text-amber-400" dir="ltr">
-                          {fmt(o.remainingAmount)} <span className="text-2xs font-normal">د.ع</span>
+                        <div className="text-base font-black text-[var(--sem-warn)] tabular-nums" dir="ltr">
+                          {fmt(o.remainingAmount)} <span className="text-xs font-normal">د.ع</span>
                         </div>
                       </div>
                     </div>
@@ -482,7 +482,7 @@ export function HeldOrdersDrawer({
                     </div>
 
                     {/* المبالغ والتاريخ */}
-                    <div className="flex items-center justify-between text-2xs text-muted-foreground border-t border-border/40 pt-2 mb-3">
+                    <div className="flex items-center justify-between text-xs text-muted-foreground border-t border-border/40 pt-2 mb-3">
                       <span>الإجمالي: {fmt(o.total)} د.ع</span>
                       <span>المدفوع: {fmt(o.paidAmount)} د.ع</span>
                       <span>{fmtTime(o.createdAt)}</span>
@@ -493,7 +493,7 @@ export function HeldOrdersDrawer({
                       <Button
                         size="sm"
                         onClick={() => openCollectDialog(o)}
-                        className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold h-8 col-span-1"
+                        className="bg-[var(--sem-pos)] hover:bg-[var(--sem-pos-hover)] text-background text-xs font-bold h-8 col-span-1"
                       >
                         <CheckCircle2 className="size-3.5 ml-1" />
                         تحصيل
@@ -669,7 +669,7 @@ export function HeldOrdersDrawer({
             <Button
               onClick={handleExecuteCollect}
               disabled={collectMut.isPending || (collectMethod !== "CASH" && !externalAttempt?.confirmed)}
-              className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+              className="bg-[var(--sem-pos)] hover:bg-[var(--sem-pos-hover)] text-background font-bold"
             >
               {collectMut.isPending ? "جارٍ التحصيل…" : `قبض ${fmt(selectedForCollect?.remainingAmount ?? "0")} د.ع وتسليم`}
             </Button>
@@ -722,7 +722,7 @@ export function HeldOrdersDrawer({
               </div>
               <div className="flex justify-between items-center text-xs border-t border-border/50 pt-1.5">
                 <span className="font-bold text-foreground">العربون المقبوض (المدفوع):</span>
-                <span className="font-mono font-black text-amber-600 dark:text-amber-400 text-sm">
+                <span className="font-mono font-black text-[var(--sem-warn)] text-sm">
                   {fmt(selectedForCancel?.paidAmount ?? "0")} د.ع
                 </span>
               </div>
@@ -731,7 +731,7 @@ export function HeldOrdersDrawer({
             {/* تنبيه الاسترداد واختيار الطريقة إن وجد عربون */}
             {Number(selectedForCancel?.paidAmount ?? 0) > 0 ? (
               <div className="space-y-3">
-                <div className="rounded-lg bg-amber-500/10 border border-amber-500/30 p-2.5 text-xs text-amber-800 dark:text-amber-300">
+                <div className="rounded-lg bg-[var(--sem-warn-bg)] border border-[var(--sem-warn)]/35 p-2.5 text-xs text-[var(--sem-warn)]">
                   يوجد عربون مستحق الاسترداد للعميل. حدّد طريقة الاسترداد المالي:
                 </div>
 
@@ -767,8 +767,9 @@ export function HeldOrdersDrawer({
 
                 {cancelRefundMethod !== "CASH" && (
                   <div>
-                    <label className="text-xs font-bold mb-1 block">رقم المرجع / إيصال الاسترداد</label>
+                    <label htmlFor="held-order-cancel-ref" className="text-xs font-bold mb-1 block">رقم المرجع / إيصال الاسترداد</label>
                     <Input
+                      id="held-order-cancel-ref"
                       placeholder={cancelRefundMethod === "CARD" ? "رقم إيصال جهاز الدفع (POS Reference)…" : "رقم الحوالة البنكية…"}
                       value={cancelRef}
                       onChange={(e) => setCancelRef(e.target.value)}
@@ -785,8 +786,9 @@ export function HeldOrdersDrawer({
 
             {/* سبب الإلغاء */}
             <div>
-              <label className="text-xs font-bold mb-1 block">سبب الإلغاء</label>
+              <label htmlFor="held-order-cancel-reason" className="text-xs font-bold mb-1 block">سبب الإلغاء</label>
               <Input
+                id="held-order-cancel-reason"
                 placeholder="سبب الإلغاء…"
                 value={cancelReason}
                 onChange={(e) => setCancelReason(e.target.value)}

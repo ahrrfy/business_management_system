@@ -109,7 +109,7 @@ function OperatingOutDetails({ shift }: { shift: DCShift }) {
           </div>
           <div>
             <h4 className="font-bold text-sm text-foreground">تفاصيل الخارج التشغيلي</h4>
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-2xs text-muted-foreground">
               وردية #{shift.shiftId} · {shift.userName ?? "غير مسجل"}
             </p>
           </div>
@@ -118,12 +118,12 @@ function OperatingOutDetails({ shift }: { shift: DCShift }) {
           <span className="text-sm font-bold text-money-negative tabular-nums" dir="ltr">
             {fmtAr(shift.operatingOut)} د.ع
           </span>
-          <span className="block text-[10px] text-muted-foreground">إجمالي الخارج</span>
+          <span className="block text-2xs text-muted-foreground">إجمالي الخارج</span>
         </div>
       </div>
 
       {/* ملخص الأبواب الفرعية */}
-      <div className="grid grid-cols-2 gap-1.5 rounded-lg bg-muted/40 p-2 text-[11px]">
+      <div className="grid grid-cols-2 gap-1.5 rounded-lg bg-muted/40 p-2 text-2xs">
         <div className="flex items-center justify-between">
           <span className="text-muted-foreground">مصروفات/سندات:</span>
           <span className="font-semibold text-money-negative tabular-nums" dir="ltr">
@@ -164,11 +164,11 @@ function OperatingOutDetails({ shift }: { shift: DCShift }) {
             >
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-1.5">
-                  <span className="rounded bg-destructive/15 px-1.5 py-0.5 font-medium text-[10px] text-destructive">
+                  <span className="rounded bg-destructive/15 px-1.5 py-0.5 font-medium text-2xs text-destructive">
                     {item.categoryLabel}
                   </span>
                   {item.documentNumber && (
-                    <span className="font-mono text-[11px] text-muted-foreground" dir="ltr">
+                    <span className="font-mono text-2xs text-muted-foreground" dir="ltr">
                       {item.documentNumber}
                     </span>
                   )}
@@ -179,7 +179,7 @@ function OperatingOutDetails({ shift }: { shift: DCShift }) {
               </div>
 
               {/* لمن صُرف المصروف */}
-              <div className="flex items-center gap-1 text-[11px]">
+              <div className="flex items-center gap-1 text-2xs">
                 <User aria-hidden className="size-3 text-muted-foreground shrink-0" />
                 <span className="text-muted-foreground shrink-0">المستفيد (صُرف لـ):</span>
                 <span className="font-semibold text-foreground truncate">
@@ -189,7 +189,7 @@ function OperatingOutDetails({ shift }: { shift: DCShift }) {
 
               {/* البيان والغرض */}
               {item.description && (
-                <div className="flex items-start gap-1 text-[11px]">
+                <div className="flex items-start gap-1 text-2xs">
                   <FileText aria-hidden className="size-3 text-muted-foreground shrink-0 mt-0.5" />
                   <span className="text-muted-foreground line-clamp-2">
                     {item.description}
@@ -198,7 +198,7 @@ function OperatingOutDetails({ shift }: { shift: DCShift }) {
               )}
 
               {/* التصنيف والوقت */}
-              <div className="flex items-center justify-between border-t border-border/40 pt-1 text-[10px] text-muted-foreground">
+              <div className="flex items-center justify-between border-t border-border/40 pt-1 text-2xs text-muted-foreground">
                 <div className="flex items-center gap-1">
                   <Tag aria-hidden className="size-2.5" />
                   <span>{item.classification || "مصروف عام"}</span>
@@ -214,7 +214,7 @@ function OperatingOutDetails({ shift }: { shift: DCShift }) {
       )}
 
       {/* ذيل التحقق */}
-      <div className="flex items-center justify-between border-t pt-2 text-[10px] text-muted-foreground">
+      <div className="flex items-center justify-between border-t pt-2 text-2xs text-muted-foreground">
         <span className="flex items-center gap-1 text-money-positive font-medium">
           <CheckCircle2 aria-hidden className="size-3" /> مطابق لقيود الدرج والدفتر
         </span>
@@ -240,7 +240,7 @@ function CashInDetails({ shift }: { shift: DCShift }) {
           </div>
           <div>
             <h4 className="font-bold text-sm text-foreground">تفاصيل الداخل النقدي</h4>
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-2xs text-muted-foreground">
               وردية #{shift.shiftId} · {shift.userName ?? "غير مسجل"}
             </p>
           </div>
@@ -249,26 +249,26 @@ function CashInDetails({ shift }: { shift: DCShift }) {
           <span className="text-sm font-bold text-money-positive tabular-nums" dir="ltr">
             +{fmtAr(shift.cashIn)} د.ع
           </span>
-          <span className="block text-[10px] text-muted-foreground">إجمالي الداخل</span>
+          <span className="block text-2xs text-muted-foreground">إجمالي الداخل</span>
         </div>
       </div>
 
       {/* ملخص مصادر الإيراد */}
-      <div className="grid grid-cols-3 gap-1.5 rounded-lg bg-muted/40 p-2 text-[11px]">
+      <div className="grid grid-cols-3 gap-1.5 rounded-lg bg-muted/40 p-2 text-2xs">
         <div>
-          <span className="block text-muted-foreground text-[10px]">مبيعات نقدية</span>
+          <span className="block text-muted-foreground text-2xs">مبيعات نقدية</span>
           <span className="font-semibold text-money-positive tabular-nums" dir="ltr">
             {fmtAr(shift.salesCash)}
           </span>
         </div>
         <div>
-          <span className="block text-muted-foreground text-[10px]">سندات قبض</span>
+          <span className="block text-muted-foreground text-2xs">سندات قبض</span>
           <span className="font-semibold text-money-positive tabular-nums" dir="ltr">
             {fmtAr(shift.collectionsCash)}
           </span>
         </div>
         <div>
-          <span className="block text-muted-foreground text-[10px]">عرابين/أخرى</span>
+          <span className="block text-muted-foreground text-2xs">عرابين/أخرى</span>
           <span className="font-semibold text-money-positive tabular-nums" dir="ltr">
             {fmtAr(shift.otherIn)}
           </span>
@@ -289,11 +289,11 @@ function CashInDetails({ shift }: { shift: DCShift }) {
             >
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-1.5">
-                  <span className="rounded bg-[var(--sem-pos)]/15 px-1.5 py-0.5 font-medium text-[10px] text-[var(--sem-pos)]">
+                  <span className="rounded bg-[var(--sem-pos)]/15 px-1.5 py-0.5 font-medium text-2xs text-[var(--sem-pos)]">
                     {item.categoryLabel}
                   </span>
                   {item.documentNumber && (
-                    <span className="font-mono text-[11px] text-muted-foreground" dir="ltr">
+                    <span className="font-mono text-2xs text-muted-foreground" dir="ltr">
                       {item.documentNumber}
                     </span>
                   )}
@@ -304,7 +304,7 @@ function CashInDetails({ shift }: { shift: DCShift }) {
               </div>
 
               {/* من أين جاء الإيراد */}
-              <div className="flex items-center gap-1 text-[11px]">
+              <div className="flex items-center gap-1 text-2xs">
                 <User aria-hidden className="size-3 text-muted-foreground shrink-0" />
                 <span className="text-muted-foreground shrink-0">المصدر (العميل):</span>
                 <span className="font-semibold text-foreground truncate">
@@ -314,7 +314,7 @@ function CashInDetails({ shift }: { shift: DCShift }) {
 
               {/* البيان */}
               {item.description && (
-                <div className="flex items-start gap-1 text-[11px]">
+                <div className="flex items-start gap-1 text-2xs">
                   <FileText aria-hidden className="size-3 text-muted-foreground shrink-0 mt-0.5" />
                   <span className="text-muted-foreground line-clamp-2">
                     {item.description}
@@ -323,7 +323,7 @@ function CashInDetails({ shift }: { shift: DCShift }) {
               )}
 
               {/* التصنيف والوقت */}
-              <div className="flex items-center justify-between border-t border-border/40 pt-1 text-[10px] text-muted-foreground">
+              <div className="flex items-center justify-between border-t border-border/40 pt-1 text-2xs text-muted-foreground">
                 <div className="flex items-center gap-1">
                   <Tag aria-hidden className="size-2.5" />
                   <span>{item.classification || "إيراد نقدي"}</span>
@@ -339,7 +339,7 @@ function CashInDetails({ shift }: { shift: DCShift }) {
       )}
 
       {/* ذيل التحقق */}
-      <div className="flex items-center justify-between border-t pt-2 text-[10px] text-muted-foreground">
+      <div className="flex items-center justify-between border-t pt-2 text-2xs text-muted-foreground">
         <span className="flex items-center gap-1 text-money-positive font-medium">
           <CheckCircle2 aria-hidden className="size-3" /> مطابق للمقبوضات الفعلية
         </span>
@@ -364,7 +364,7 @@ function HandoversDetails({ shift }: { shift: DCShift }) {
           </div>
           <div>
             <h4 className="font-bold text-sm text-foreground">خرج إلى العهدة والخزينة</h4>
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-2xs text-muted-foreground">
               تسليم عهدة الإغلاق من درج الوردية #{shift.shiftId}
             </p>
           </div>
@@ -397,13 +397,13 @@ function HandoversDetails({ shift }: { shift: DCShift }) {
                   {fmtAr(item.amount)} د.ع
                 </span>
               </div>
-              <div className="text-[11px] text-muted-foreground">
+              <div className="text-2xs text-muted-foreground">
                 المستلم: <span className="font-semibold text-foreground">الخزينة الرئيسية</span>
               </div>
-              <div className="text-[11px] text-muted-foreground">
+              <div className="text-2xs text-muted-foreground">
                 البيان: <span>{item.description || "تسليم عهدة إغلاق الوردية"}</span>
               </div>
-              <div className="text-[10px] text-muted-foreground tabular-nums border-t border-border/40 pt-1" dir="ltr">
+              <div className="text-2xs text-muted-foreground tabular-nums border-t border-border/40 pt-1" dir="ltr">
                 وقت التسليم: {fmtDateTime(item.createdAt)}
               </div>
             </div>
@@ -412,7 +412,7 @@ function HandoversDetails({ shift }: { shift: DCShift }) {
       )}
 
       {shift.retainedInDrawer && shift.retainedInDrawer !== "0.00" && (
-        <div className="rounded-lg bg-muted/30 p-2 text-[11px] flex justify-between items-center">
+        <div className="rounded-lg bg-muted/30 p-2 text-2xs flex justify-between items-center">
           <span className="text-muted-foreground">المتبقي بالدرج بعد التسليم:</span>
           <span className="font-bold tabular-nums" dir="ltr">
             {fmtAr(shift.retainedInDrawer)} د.ع
@@ -433,10 +433,10 @@ function OpeningDetails({ shift }: { shift: DCShift }) {
         </div>
         <div>
           <h4 className="font-bold text-sm text-foreground">الرصيد الافتتاحي للدرج</h4>
-          <p className="text-[11px] text-muted-foreground">وردية #{shift.shiftId}</p>
+          <p className="text-2xs text-muted-foreground">وردية #{shift.shiftId}</p>
         </div>
       </div>
-      <div className="space-y-2 text-[11px]">
+      <div className="space-y-2 text-2xs">
         <div className="flex justify-between items-center rounded-lg bg-muted/40 p-2">
           <span className="text-muted-foreground">المبلغ الافتتاحي:</span>
           <span className="font-bold text-foreground text-sm tabular-nums" dir="ltr">
@@ -474,11 +474,11 @@ function ExpectedDetails({ shift }: { shift: DCShift }) {
         </div>
         <div>
           <h4 className="font-bold text-sm text-foreground">معادلة النقد المتوقع بالدرج</h4>
-          <p className="text-[11px] text-muted-foreground">وردية #{shift.shiftId}</p>
+          <p className="text-2xs text-muted-foreground">وردية #{shift.shiftId}</p>
         </div>
       </div>
 
-      <div className="space-y-1.5 rounded-lg bg-muted/30 p-2.5 text-[11px]">
+      <div className="space-y-1.5 rounded-lg bg-muted/30 p-2.5 text-2xs">
         <div className="flex justify-between">
           <span className="text-muted-foreground">الرصيد الافتتاحي (+)</span>
           <span className="font-semibold tabular-nums" dir="ltr">{fmtAr(shift.opening)}</span>
@@ -497,7 +497,7 @@ function ExpectedDetails({ shift }: { shift: DCShift }) {
         </div>
       </div>
 
-      <p className="text-[10px] text-muted-foreground leading-relaxed">
+      <p className="text-2xs text-muted-foreground leading-relaxed">
         * تسليم الخزينة (خرج إلى العهدة) لا يُخصم من المتوقع؛ بل يُسلَّم من النقد الفعلي عند الإغلاق بعد احتساب الفروقات.
       </p>
     </div>
@@ -516,11 +516,11 @@ function CountedDetails({ shift }: { shift: DCShift }) {
         </div>
         <div>
           <h4 className="font-bold text-sm text-foreground">النقد المعدود بالدرج</h4>
-          <p className="text-[11px] text-muted-foreground">وردية #{shift.shiftId}</p>
+          <p className="text-2xs text-muted-foreground">وردية #{shift.shiftId}</p>
         </div>
       </div>
 
-      <div className="space-y-2 text-[11px]">
+      <div className="space-y-2 text-2xs">
         <div className="flex justify-between items-center rounded-lg bg-muted/40 p-2">
           <span className="text-muted-foreground">المعدود عند الإغلاق:</span>
           <span className="font-bold text-foreground text-sm tabular-nums" dir="ltr">
@@ -569,11 +569,11 @@ function DriftDetails({ shift }: { shift: DCShift }) {
         </div>
         <div>
           <h4 className="font-bold text-sm text-foreground">نتيجة المطابقة (فائض/عجز)</h4>
-          <p className="text-[11px] text-muted-foreground">وردية #{shift.shiftId}</p>
+          <p className="text-2xs text-muted-foreground">وردية #{shift.shiftId}</p>
         </div>
       </div>
 
-      <div className="space-y-2 text-[11px]">
+      <div className="space-y-2 text-2xs">
         <div className="flex justify-between items-center rounded-lg bg-muted/40 p-2">
           <span className="text-muted-foreground">الفرق المسجل:</span>
           <span

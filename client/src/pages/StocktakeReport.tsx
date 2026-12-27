@@ -231,7 +231,7 @@ export default function StocktakeReport() {
                   ({r.baseUnit})
                 </span>
               ) : null}{" "}
-              <span className="font-mono text-[10px] text-muted-foreground" dir="ltr">
+              <span className="font-mono text-2xs text-muted-foreground" dir="ltr">
                 {r.sku ?? ""}
               </span>
             </>
@@ -656,7 +656,7 @@ export default function StocktakeReport() {
             ],
           ].map(([k, v]) => (
             <div key={k} className="rounded-lg border bg-muted/40 px-2 py-2.5">
-              <p className="text-[11px] text-muted-foreground">{k}</p>
+              <p className="text-2xs text-muted-foreground">{k}</p>
               <p className="mt-0.5 text-base font-bold tabular-nums" dir="ltr">
                 {v}
               </p>
@@ -798,7 +798,7 @@ export default function StocktakeReport() {
                   لا قيد محاسبياً — لا فروقات مُسوّاة بقيمة.
                 </p>
               )}
-              <p className="mt-1.5 text-[11px] text-muted-foreground">
+              <p className="mt-1.5 text-2xs text-muted-foreground">
                 العجز يظهر مصروفاً صريحاً في الدفتر — لا يُدفن في التسوية، فتبقى
                 الأرباح صادقة.
               </p>
@@ -810,7 +810,7 @@ export default function StocktakeReport() {
               <p className="mt-1 text-2xl font-black" dir="ltr">
                 {calc.iraPct != null ? `${calc.iraPct}٪` : "—"}
               </p>
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-2xs text-muted-foreground">
                 مطابقة {fmtInt(calc.matched.length)} من{" "}
                 {fmtInt(calc.counted.length)} معدودة
               </p>
@@ -849,7 +849,7 @@ export default function StocktakeReport() {
               <p className="font-bold">{k}</p>
               <p className="mt-1 text-xs text-muted-foreground">{who}</p>
               {when ? (
-                <p className="text-[10px] text-muted-foreground">{when}</p>
+                <p className="text-2xs text-muted-foreground">{when}</p>
               ) : null}
               <div className="mt-10 border-t border-foreground pt-1 text-xs text-muted-foreground">
                 التوقيع

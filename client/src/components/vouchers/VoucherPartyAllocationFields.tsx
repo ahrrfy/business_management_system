@@ -90,8 +90,8 @@ export function VoucherPartyAllocationFields({
       <CardContent className="grid grid-cols-1 gap-2.5 px-3.5 pb-3.5 pt-0">
         <div className="space-y-1">
           <div className="flex items-center justify-between gap-2">
-            <Label>نوع الطرف *</Label>
-            <span className="text-[11px] text-muted-foreground">
+            <Label htmlFor="voucher-party-type">نوع الطرف *</Label>
+            <span className="text-2xs text-muted-foreground">
               {partyType === "OTHER" && "تأثير على الصندوق/الدفتر فقط"}
               {partyType === "CUSTOMER" &&
                 (isReceipt ? "تخفيض ذمة العميل" : "استرداد للعميل")}
@@ -106,6 +106,8 @@ export function VoucherPartyAllocationFields({
             </span>
           </div>
           <AppSelect
+            id="voucher-party-type"
+            aria-label="نوع الطرف"
             className="h-9"
             value={partyType}
             onValueChange={(value) => {
@@ -228,10 +230,11 @@ export function VoucherPartyAllocationFields({
         )}
         {partyType === "OTHER" && (
           <div className="space-y-1">
-            <Label title="موصى به — يمكن تقرير «كل ما دفع/قبض من فلان» (مفيد للرواتب والإيجارات المتكررة).">
+            <Label htmlFor="voucher-counterparty-name" title="موصى به — يمكن تقرير «كل ما دفع/قبض من فلان» (مفيد للرواتب والإيجارات المتكررة).">
               اسم المستفيد / الدافع
             </Label>
             <Input
+              id="voucher-counterparty-name"
               value={counterpartyName}
               onChange={(e) => setCounterpartyName(e.target.value)}
               placeholder={
@@ -282,7 +285,7 @@ export function VoucherPartyAllocationFields({
                     {voucherApprovalLabel(r)}
                   </Badge>
                   <PaymentMethodChip method={r.paymentMethod} />
-                  <span className="text-[11px] text-muted-foreground">{fmtDate(r.voucherDate ?? r.createdAt)}</span>
+                  <span className="text-2xs text-muted-foreground">{fmtDate(r.voucherDate ?? r.createdAt)}</span>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
                   <bdi dir="ltr" className="tabular-nums font-semibold">{fmt(r.amount)} د.ع</bdi>
@@ -290,8 +293,9 @@ export function VoucherPartyAllocationFields({
                     type="button"
                     variant="ghost"
                     size="sm"
-                    className="h-6 px-1.5 text-[11px]"
+                    className="h-6 px-1.5 text-2xs"
                     title="معاينة السند"
+                    aria-label={`معاينة السند ${r.voucherNumber}`}
                     onClick={() => setPreviewVoucherId(Number(r.id))}
                   >
                     <Eye aria-hidden className="size-3.5" />

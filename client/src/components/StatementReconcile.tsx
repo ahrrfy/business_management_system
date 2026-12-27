@@ -42,21 +42,21 @@ export function StatementReconcile({ entityName, entityType, phone, currentBalan
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-semibold text-xs">طلب مطابقة الحساب</span>
           <div className={`rounded px-2 py-0.5 text-xs tabular-nums ${num === 0 ? "bg-muted/40" : weHaveClaim ? "bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]" : "bg-[var(--sem-neg-bg)] text-[var(--sem-neg)]"}`} dir="ltr">
-            <span className="opacity-70 text-[11px] me-1">{dirLabel}:</span>
+            <span className="opacity-70 text-xs me-1">{dirLabel}:</span>
             <span className="font-bold">{fmt(Math.abs(num))}</span>
           </div>
-          <span className="text-[11px] text-muted-foreground">
+          <span className="text-xs text-muted-foreground">
             احفظ كشف الـPDF أولاً ثم أرفِقه يدوياً بعد فتح واتساب.
           </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
           <Button variant="outline" size="sm" className="h-7 text-xs gap-1.5" onClick={onPdf} title="اطبع ثم اختر «حفظ كـ PDF» واحفظ الملف">
-            <span className="inline-flex size-4 items-center justify-center rounded-full bg-muted text-[10px] font-bold">١</span>
+            <span className="inline-flex size-4 items-center justify-center rounded-full bg-muted text-2xs font-bold">١</span>
             كشف PDF للإرفاق
           </Button>
           <span className="inline-flex items-center gap-1">
-            <span className="inline-flex size-4 items-center justify-center rounded-full bg-muted text-[10px] font-bold">٢</span>
+            <span className="inline-flex size-4 items-center justify-center rounded-full bg-muted text-2xs font-bold">٢</span>
             <WhatsAppShare phone={phone} message={msg} label="إرسال طلب المطابقة" />
           </span>
           <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={copy}>

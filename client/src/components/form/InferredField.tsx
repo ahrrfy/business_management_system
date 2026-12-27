@@ -264,7 +264,7 @@ function InferredFieldBody({
       </div>
       {/* مصدرُ القيمة في سطرٍ تحت الحقل لا داخله: داخل حقلٍ ضيّق (شبكةُ عمودين) كان يقصّ اسمَ
           الفرع نفسَه («الفرع الر…») ويترك التسميةَ كاملة — فيقرأ الموظّفُ المصدرَ ولا يقرأ الفرع. */}
-      <p className="text-[11px] text-muted-foreground">{inference.sourceLabel}</p>
+      <p className="text-xs text-muted-foreground">{inference.sourceLabel}</p>
     </div>
   );
 }
@@ -310,7 +310,7 @@ export function InferredField({
           <span className="text-xs text-muted-foreground">({sourceLabel})</span>
         )}
       </div>
-      {hint && <p className="text-[11px] text-muted-foreground">{hint}</p>}
+      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
     </div>
   );
 }

@@ -84,7 +84,7 @@ export function OrderCustomizationAssets({
     <div
       className={`mt-1.5 flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/40 ${
         compact ? "px-2 py-1" : "p-2"
-      } text-[11px]`}
+      } text-2xs`}
     >
       {safePreviewUrl ? (
         <a

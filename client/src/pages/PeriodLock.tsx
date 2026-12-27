@@ -137,10 +137,11 @@ export default function PeriodLockPage() {
             )}
             {!lock ? (
               <div className="grid gap-2">
-                <label className="text-sm font-medium">
+                <label htmlFor="period-bootstrap-month" className="text-sm font-medium">
                   أول شهر مطلوب إقفاله
                 </label>
                 <Input
+                  id="period-bootstrap-month"
                   type="month"
                   value={bootstrapMonth}
                   onChange={(event) => setBootstrapMonth(event.target.value)}
@@ -155,8 +156,9 @@ export default function PeriodLockPage() {
             )}
             <div className="grid gap-2 md:grid-cols-2">
               <div className="grid gap-2">
-                <label className="text-sm font-medium">سبب التهيئة</label>
+                <label htmlFor="period-bootstrap-reason" className="text-sm font-medium">سبب التهيئة</label>
                 <input
+                  id="period-bootstrap-reason"
                   value={bootstrapReason}
                   onChange={(event) => setBootstrapReason(event.target.value)}
                   maxLength={500}
@@ -164,8 +166,9 @@ export default function PeriodLockPage() {
                 />
               </div>
               <div className="grid gap-2">
-                <label className="text-sm font-medium">مرجع القرار</label>
+                <label htmlFor="period-bootstrap-ref" className="text-sm font-medium">مرجع القرار</label>
                 <input
+                  id="period-bootstrap-ref"
                   value={bootstrapReference}
                   onChange={(event) =>
                     setBootstrapReference(event.target.value)
@@ -264,16 +267,18 @@ export default function PeriodLockPage() {
               ) : (
                 <>
                   <div className="grid gap-2">
-                    <label className="text-sm font-medium">سبب فتح الفترة</label>
+                    <label htmlFor="period-unlock-reason" className="text-sm font-medium">سبب فتح الفترة</label>
                     <input
+                      id="period-unlock-reason"
                       value={unlockReason}
                       onChange={(e) => setUnlockReason(e.target.value)}
                       maxLength={500}
                       placeholder="اذكر سبب التصحيح والمستند أو التذكرة المرتبطة"
                       className="h-9 px-3 rounded-md border bg-transparent text-sm"
                     />
-                    <label className="text-sm font-medium">كلمة مرور المدير</label>
+                    <label htmlFor="period-unlock-password" className="text-sm font-medium">كلمة مرور المدير</label>
                     <input
+                      id="period-unlock-password"
                       type="password"
                       value={unlockPassword}
                       onChange={(e) => setUnlockPassword(e.target.value)}

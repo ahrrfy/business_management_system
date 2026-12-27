@@ -169,12 +169,12 @@ export function UserDirectPasswordCard({
           </span>
           <div className="flex flex-wrap items-center gap-1.5">
             {isTemporarilyLocked && (
-              <Badge variant="destructive" className="text-[11px]">
+              <Badge variant="destructive" className="text-xs">
                 مقفل مؤقتاً بسبب محاولات خاطئة
               </Badge>
             )}
             {isTempPasswordExpired && (
-              <Badge variant="outline" className="text-[11px] border-amber-500 text-amber-700">
+              <Badge variant="outline" className="text-xs border-[var(--sem-warn)] text-[var(--sem-warn)]">
                 انتهت مهلة الكلمة المؤقتة (72س)
               </Badge>
             )}
@@ -185,7 +185,7 @@ export function UserDirectPasswordCard({
       <CardContent className="space-y-4">
         {/* أزرار الإنقاذ السريع بنقرة واحدة عند القفل أو انتهاء مهلة 72 ساعة */}
         {(isTemporarilyLocked || isTempPasswordExpired) && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] p-3 text-xs">
             <span className="font-semibold text-foreground">
               إجراءات إنقاذ فورية بدون تغيير كلمة المرور:
             </span>
@@ -226,13 +226,13 @@ export function UserDirectPasswordCard({
         {hasOpenShift ? (
           <div
             data-testid="open-shift-password-guard"
-            className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 space-y-2.5 text-xs"
+            className="rounded-xl border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] p-3.5 space-y-2.5 text-xs"
           >
             <div className="flex items-start gap-2">
               <ShieldAlert
                 aria-hidden
                 strokeWidth={1.75}
-                className="size-4 text-amber-600 shrink-0 mt-0.5"
+                className="size-4 text-[var(--sem-warn)] shrink-0 mt-0.5"
               />
               <div className="space-y-1">
                 <p className="font-bold text-foreground">
@@ -271,7 +271,7 @@ export function UserDirectPasswordCard({
               onChange={setDirectPassword}
               autoComplete="new-password"
             />
-            <p className="text-[11px] text-muted-foreground">{PASSWORD_POLICY_MSG}</p>
+            <p className="text-xs text-muted-foreground">{PASSWORD_POLICY_MSG}</p>
 
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
               <label className="inline-flex items-center gap-2 text-xs cursor-pointer">
@@ -455,7 +455,7 @@ export function UserDirectPasswordCard({
               >
                 {resumeCode}
               </div>
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 ينتهي {resumeExpiresAt ? fmtDateTime(resumeExpiresAt) : "خلال 10 دقائق"} أو بعد 5 محاولات خاطئة.
               </p>
             </div>
@@ -491,8 +491,8 @@ export function UserDirectPasswordCard({
           )}
 
           {isCashCustodyRole && !hasOpenShift && (
-            <p className="text-[11px] text-muted-foreground inline-flex items-center gap-1">
-              <AlertTriangle aria-hidden strokeWidth={1.75} className="size-3.5 text-amber-600 shrink-0" />
+            <p className="text-xs text-muted-foreground inline-flex items-center gap-1">
+              <AlertTriangle aria-hidden strokeWidth={1.75} className="size-3.5 text-[var(--sem-warn)] shrink-0" />
               <span>
                 لحسابات الصندوق والورديات يُنصح بإبقاء «إلزام تغيير كلمة المرور عند أول دخول» مفعّلاً لضمان سرّية كلمة الموظف.
               </span>

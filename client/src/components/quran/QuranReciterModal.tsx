@@ -181,15 +181,15 @@ export function QuranReciterModal({ open, onOpenChange }: QuranReciterModalProps
                             {reciter.name}
                           </span>
                         </div>
-                        <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                        <div className="flex items-center gap-1 text-xs text-muted-foreground">
                           <span>{reciter.style}</span>
                           {isHaramain && (
-                            <span className="px-1 py-0.2 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-medium">
+                            <span className="px-1 py-0.5 rounded bg-[var(--sem-warn-bg)] text-[var(--sem-warn)] text-2xs font-medium">
                               الحرم
                             </span>
                           )}
                           {isMujawwad && (
-                            <span className="px-1 py-0.2 rounded bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[10px] font-medium">
+                            <span className="px-1 py-0.5 rounded bg-[var(--sem-info-bg)] text-[var(--sem-info)] text-2xs font-medium">
                               مجوّد
                             </span>
                           )}
@@ -198,7 +198,7 @@ export function QuranReciterModal({ open, onOpenChange }: QuranReciterModalProps
                     </div>
 
                     {isSelected && (
-                      <span className="shrink-0 text-[10px] font-bold text-primary px-1.5 py-0.5 rounded bg-primary/10">
+                      <span className="shrink-0 text-2xs font-bold text-primary px-1.5 py-0.5 rounded bg-primary/10">
                         محدد
                       </span>
                     )}

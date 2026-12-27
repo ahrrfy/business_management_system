@@ -425,6 +425,7 @@ export function PurchaseOrderGovernance({
                 </div>
                 <div className="grid gap-2 sm:grid-cols-2">
                   <AppSelect
+                    aria-label="من مراجعة"
                     value={String(fromRevisionId)}
                     onValueChange={(value) => setFromRevisionId(Number(value))}
                   >
@@ -435,6 +436,7 @@ export function PurchaseOrderGovernance({
                     ))}
                   </AppSelect>
                   <AppSelect
+                    aria-label="إلى مراجعة"
                     value={String(toRevisionId)}
                     onValueChange={(value) => setToRevisionId(Number(value))}
                   >

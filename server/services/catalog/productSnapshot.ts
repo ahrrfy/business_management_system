@@ -53,6 +53,7 @@ export function buildProductSnapshot(doc: ProductForVariantEdit): ProductSnapsho
     isCustomizable: doc.isCustomizable,
     allowAutoCartRecommendations: doc.allowAutoCartRecommendations,
     isService: doc.isService,
+    allowZeroMaterialsWorkOrder: Boolean(doc.allowZeroMaterialsWorkOrder),
     stockUsage: doc.stockUsage ?? null,
     allowBackorder: doc.allowBackorder,
     isBundle: doc.isBundle,

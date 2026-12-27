@@ -8,7 +8,7 @@
  * رافضٌ عند الحفظ فقط ⇒ المستخدم يفاجأ. المرافق يُلمّح باستمرار فيتصحّح ذاتياً قبل الوصول لـsave.
  *
  * **بلا تدخّل عند غياب البيانات:** لا cost أو لا retail ⇒ يخفي نفسه. حصر مساحة العرض في سطرٍ
- * صغيرٍ (`text-[11px]`) — لا يزعج الشاشة الكثيفة.
+ * صغيرٍ (`text-xs`) — لا يزعج الشاشة الكثيفة.
  */
 import { cn } from "@/lib/utils";
 
@@ -78,7 +78,7 @@ export function MoneyCoach({ cost, retail, categoryStats, className }: MoneyCoac
 
   return (
     <div
-      className={cn("flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] mt-1", className)}
+      className={cn("flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs mt-1", className)}
       aria-live="polite"
     >
       {marginPct != null && (
@@ -91,7 +91,7 @@ export function MoneyCoach({ cost, retail, categoryStats, className }: MoneyCoac
         <span className={cn("tabular-nums", outOfCatRange ? "text-[var(--sem-warn)]" : "text-muted-foreground")}>
           الفئة: <span className="font-mono" dir="ltr">{fmt(minC as number)}–{fmt(maxC as number)}</span>
           <span className="text-muted-foreground/70 ms-1">(n={n})</span>
-          {outOfCatRange && <span className="ms-1 text-[10px]">— خارج المدى</span>}
+          {outOfCatRange && <span className="ms-1 text-2xs">— خارج المدى</span>}
         </span>
       )}
     </div>

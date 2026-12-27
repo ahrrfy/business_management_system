@@ -773,20 +773,20 @@ export default function StocktakeMonitor() {
                     <p className="flex flex-wrap items-center gap-1.5 font-bold">
                       {a.name}
                       {a.status === "SUBMITTED" ? (
-                        <span className="badge-status-active inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold">
+                        <span className="badge-status-active inline-flex items-center rounded-full px-2 py-0.5 text-2xs font-semibold">
                           سلّم العدّ
                         </span>
                       ) : (
-                        <span className="badge-status-pending inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold">
+                        <span className="badge-status-pending inline-flex items-center rounded-full px-2 py-0.5 text-2xs font-semibold">
                           يعدّ الآن
                         </span>
                       )}
                       {a.method === "PIN" ? (
-                        <span className="badge-stock-low inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold">
+                        <span className="badge-stock-low inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-2xs font-semibold">
                           <LinkIcon aria-hidden className="size-3" /> رابط خارجي PIN
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1 rounded-full border bg-muted px-2 py-0.5 text-[11px] font-semibold text-muted-foreground">
+                        <span className="inline-flex items-center gap-1 rounded-full border bg-muted px-2 py-0.5 text-2xs font-semibold text-muted-foreground">
                           <User aria-hidden className="size-3" /> حساب داخل النظام
                         </span>
                       )}
@@ -918,7 +918,7 @@ export default function StocktakeMonitor() {
                         <p className="text-xs text-muted-foreground">
                           {c.byName} · {rel(c.at)}
                           {c.kind !== "FIRST" && (
-                            <span className={`mr-1.5 inline-flex items-center rounded-full border px-1.5 py-0 text-[10px] font-semibold ${k.cls}`}>
+                            <span className={`mr-1.5 inline-flex items-center rounded-full border px-1.5 py-0 text-2xs font-semibold ${k.cls}`}>
                               {k.label}
                             </span>
                           )}
@@ -933,6 +933,7 @@ export default function StocktakeMonitor() {
                           size="sm"
                           variant="ghost"
                           className="text-[var(--status-done)]"
+                          aria-label={`طلب إعادة عدّ لـ ${c.variantLabel}`}
                           title="طلب إعادة عدّ لهذا المنتج (سبب إلزامي)"
                           onClick={() => {
                             setRecountReason("");
@@ -1104,8 +1105,9 @@ export default function StocktakeMonitor() {
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-1.5">
-            <Label>سبب الطلب (إلزامي — يُسجَّل في سجلّ التدقيق)</Label>
+            <Label htmlFor="monitor-recount-reason">سبب الطلب (إلزامي — يُسجَّل في سجلّ التدقيق)</Label>
             <Textarea
+              id="monitor-recount-reason"
               rows={2}
               value={recountReason}
               onChange={(e) => setRecountReason(e.target.value)}
@@ -1137,8 +1139,8 @@ export default function StocktakeMonitor() {
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-1.5">
-            <Label>سبب الإلغاء (اختياري — يُسجَّل في سجلّ التدقيق)</Label>
-            <Textarea rows={2} value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} />
+            <Label htmlFor="monitor-cancel-reason">سبب الإلغاء (اختياري — يُسجَّل في سجلّ التدقيق)</Label>
+            <Textarea id="monitor-cancel-reason" rows={2} value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} />
           </div>
           <DialogFooter>
             <Button variant="ghost" onClick={() => setCancelOpen(false)}>رجوع</Button>

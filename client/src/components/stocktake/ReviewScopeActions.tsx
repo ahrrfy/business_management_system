@@ -239,6 +239,7 @@ export function ReviewScopeActions({
           </DialogHeader>
           <div className="space-y-3">
             <Input
+              aria-label="ابحث باسم الصنف أو رمز الصنف أو الباركود"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="ابحث باسم الصنف أو رمز الصنف أو الباركود..."
@@ -264,7 +265,7 @@ export function ReviewScopeActions({
                         {item.productName}
                         {item.variantName ? ` — ${item.variantName}` : ""}
                       </div>
-                      <div className="text-[11px] text-muted-foreground font-mono" dir="ltr">
+                      <div className="text-2xs text-muted-foreground font-mono" dir="ltr">
                         {item.sku || "—"} · {formatQuantity(item.quantity)}
                       </div>
                     </div>

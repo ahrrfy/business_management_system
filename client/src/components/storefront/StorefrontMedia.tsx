@@ -80,7 +80,7 @@ export function ProductImage({
           className="size-7 text-[#0A6B53]/35 dark:text-slate-600"
         />
         {showFallbackLabel && (
-          <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+          <span className="text-2xs font-semibold text-slate-500 dark:text-slate-400">
             مكتبة ومطبعة العربية
           </span>
         )}
@@ -339,7 +339,7 @@ export function CardMediaCarousel({
         showFallbackLabel={showFallbackLabel}
       />
       {sources.length > 1 && (
-        <span className="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-[#1d1d1f]/80 px-2 py-0.5 text-[9px] font-black text-white opacity-0 transition-opacity group-hover:opacity-100">
+        <span className="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-[#1d1d1f]/80 px-2 py-0.5 text-2xs font-black text-white opacity-0 transition-opacity group-hover:opacity-100">
           {index + 1} / {sources.length}
         </span>
       )}
@@ -498,7 +498,7 @@ export function ProductGallery({
           </div>
         )}
         {currentUrl && (
-          <span className="pointer-events-none absolute bottom-3 right-3 rounded-full bg-white/90 px-2.5 py-1 text-[10px] font-black text-[#1d1d1f] opacity-0 shadow-sm transition-opacity group-hover:opacity-100">
+          <span className="pointer-events-none absolute bottom-3 right-3 rounded-full bg-white/90 px-2.5 py-1 text-2xs font-black text-[#1d1d1f] opacity-0 shadow-sm transition-opacity group-hover:opacity-100">
             مرّر أو اضغط للتكبير
           </span>
         )}
@@ -520,7 +520,7 @@ export function ProductGallery({
             >
               <ArrowRight aria-hidden className="size-4 rotate-180" />
             </button>
-            <span className="pointer-events-none absolute bottom-3 left-1/2 z-20 -translate-x-1/2 rounded-full bg-[#1d1d1f]/85 px-2.5 py-1 text-[10px] font-black text-white">
+            <span className="pointer-events-none absolute bottom-3 left-1/2 z-20 -translate-x-1/2 rounded-full bg-[#1d1d1f]/85 px-2.5 py-1 text-2xs font-black text-white">
               {index + 1} / {sources.length}
             </span>
           </>

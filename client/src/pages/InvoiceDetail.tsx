@@ -1042,8 +1042,9 @@ export default function InvoiceDetail() {
               />
             </div>
             <div className="space-y-1">
-              <Label>طريقة الدفع</Label>
+              <Label htmlFor="invoice-pay-method">طريقة الدفع</Label>
               <AppSelect
+                id="invoice-pay-method"
                 value={payMethod}
                 disabled={splitTender.active}
                 onValueChange={(value) => {

@@ -188,11 +188,13 @@ export default function JournalEntriesList() {
         <CardContent className="p-4">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-muted-foreground flex items-center gap-1">
-                <Building2 className="size-3.5" />
+              <label htmlFor="journal-entries-branch" className="text-xs font-semibold text-muted-foreground flex items-center gap-1">
+                <Building2 aria-hidden className="size-3.5" />
                 تصفية حسب الفرع
               </label>
               <AppSelect
+                id="journal-entries-branch"
+                aria-label="تصفية حسب الفرع"
                 value={branchId}
                 disabled={!canCrossAllBranches && Boolean(userBranchStr)}
                 onValueChange={(val) => {
@@ -213,11 +215,12 @@ export default function JournalEntriesList() {
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-muted-foreground flex items-center gap-1">
+              <label htmlFor="journal-from-date" className="text-xs font-semibold text-muted-foreground flex items-center gap-1">
                 <Calendar className="size-3.5" />
                 من تاريخ
               </label>
               <Input
+                id="journal-from-date"
                 type="date"
                 value={fromDate}
                 onChange={(e) => {
@@ -229,11 +232,12 @@ export default function JournalEntriesList() {
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-muted-foreground flex items-center gap-1">
+              <label htmlFor="journal-to-date" className="text-xs font-semibold text-muted-foreground flex items-center gap-1">
                 <Calendar className="size-3.5" />
                 إلى تاريخ
               </label>
               <Input
+                id="journal-to-date"
                 type="date"
                 value={toDate}
                 onChange={(e) => {

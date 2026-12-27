@@ -173,7 +173,7 @@ export default function StocktakeCountSheets() {
         </div>
       ) : (
         <Tabs value={tab} onValueChange={setTab}>
-          <TabsList className="flex-wrap">
+          <TabsList>
             {sheets.map((sh, i) => (
               <TabsTrigger key={i} value={String(i)}>
                 {sh.assignment.name}
@@ -188,7 +188,7 @@ export default function StocktakeCountSheets() {
                 {/* ترويسة الورقة */}
                 <div className="flex items-start justify-between border-b-2 border-foreground pb-3">
                   <div>
-                    <p className="text-base font-bold">الرؤية العربية — قائمة عدّ ميداني</p>
+                    <p className="text-base font-bold">مكتبة ومطبعة العربية — قائمة عدّ ميداني</p>
                     <p className="text-xs text-muted-foreground">
                       {branchName} · جلسة <span className="font-mono" dir="ltr">{code}</span> · {dOnly(sess?.createdAt)}
                       {sess?.name ? ` · ${sess.name}` : ""}
@@ -199,7 +199,7 @@ export default function StocktakeCountSheets() {
                     <p className="text-xs text-muted-foreground">
                       المنطقة: {sh.assignment.zone ?? "—"} · ورقة {fmtInt(i + 1)} من {fmtInt(sheets.length)}
                     </p>
-                    <p className="text-[10px] text-muted-foreground">رمز الدخول (PIN) لا يُطبع — يُسلَّم للعامل مباشرة</p>
+                    <p className="text-2xs text-muted-foreground">رمز الدخول (PIN) لا يُطبع — يُسلَّم للعامل مباشرة</p>
                   </div>
                 </div>
 
@@ -224,8 +224,8 @@ export default function StocktakeCountSheets() {
                         <td className="py-2.5 pl-2 text-xs text-muted-foreground">{fmtInt(idx + 1)}</td>
                         <td className="px-2 py-2.5 font-semibold">{it.productName}</td>
                         <td className="px-2 py-2.5 text-muted-foreground">{variantDescriptor(it) || it.variantName || "—"}</td>
-                        <td className="px-2 py-2.5 font-mono text-[11px] text-muted-foreground" dir="ltr">{it.sku ?? "—"}</td>
-                        <td className="px-2 py-2.5 font-mono text-[11px] text-muted-foreground" dir="ltr">{it.barcode ?? "—"}</td>
+                        <td className="px-2 py-2.5 font-mono text-2xs text-muted-foreground" dir="ltr">{it.sku ?? "—"}</td>
+                        <td className="px-2 py-2.5 font-mono text-2xs text-muted-foreground" dir="ltr">{it.barcode ?? "—"}</td>
                         <td className="px-2 py-2.5 text-center text-xs">{it.baseUnit ?? "—"}</td>
                         <td className="px-2 py-2.5"><div className="h-7 rounded border"></div></td>
                         <td className="px-2 py-2.5"><div className="h-7 rounded border"></div></td>
@@ -252,7 +252,7 @@ export default function StocktakeCountSheets() {
                   ))}
                 </div>
 
-                <p className="mt-4 text-[11px] text-muted-foreground">
+                <p className="mt-4 text-2xs text-muted-foreground">
                   تعليمات: عُدَّ ما على الرف فعلياً فقط · لا تنقل أرقاماً من النظام أو من زميل · أي منتج
                   غير موجود اكتب «0» · الكميات بوحدة الأساس المذكورة.
                 </p>

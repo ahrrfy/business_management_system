@@ -150,7 +150,7 @@ export function BannerCarousel({ banners: rawBanners, slot = "HERO", className =
 
   return (
     <section
-      className={`w-full ${isHero ? "flex flex-col justify-center" : "mb-4"} ${className}`}
+      className={`w-full rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${isHero ? "flex flex-col justify-center" : "mb-4"} ${className}`}
       aria-roledescription="carousel"
       aria-label={isHero ? "العروض الرئيسية" : "العروض الترويجية بين المنتجات"}
       tabIndex={total > 1 ? 0 : undefined}
@@ -164,6 +164,17 @@ export function BannerCarousel({ banners: rawBanners, slot = "HERO", className =
           e.preventDefault();
           goPrev();
           setAutoPlayPaused(true);
+        } else if (e.key === "Home") {
+          e.preventDefault();
+          setCur(0);
+          setAutoPlayPaused(true);
+        } else if (e.key === "End") {
+          e.preventDefault();
+          setCur(total - 1);
+          setAutoPlayPaused(true);
+        } else if ((e.key === " " || e.key === "Spacebar") && e.target === e.currentTarget) {
+          e.preventDefault();
+          setAutoPlayPaused((prev) => !prev);
         }
       }}
       onMouseEnter={() => setInteractionPaused(true)}
@@ -171,6 +182,11 @@ export function BannerCarousel({ banners: rawBanners, slot = "HERO", className =
       onFocusCapture={() => setInteractionPaused(true)}
       onBlurCapture={() => setInteractionPaused(false)}
     >
+      {total > 1 && (
+        <span className="sr-only" aria-live={autoPlayPaused ? "polite" : "off"}>
+          {`الشريحة ${active + 1} من ${total}: ${banners[active]?.title ?? ""}`}
+        </span>
+      )}
       <div
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
@@ -183,9 +199,7 @@ export function BannerCarousel({ banners: rawBanners, slot = "HERO", className =
             gestureRef.current.suppressClick = false;
           }
         }}
-        className={`group/carousel relative w-full touch-pan-y select-none overflow-hidden rounded-2xl shadow-lg ${
-          isHero ? "ring-1 ring-slate-900/10" : "ring-1 ring-black/5"
-        } ${adaptiveRatio ? "" : aspect}`}
+        className={`group/carousel relative w-full touch-pan-y select-none overflow-hidden rounded-2xl shadow-lg ring-1 ring-border/60 ${adaptiveRatio ? "" : aspect}`}
         style={adaptiveRatio ? { aspectRatio: String(adaptiveRatio) } : undefined}
       >
         <div
@@ -225,7 +239,7 @@ export function BannerCarousel({ banners: rawBanners, slot = "HERO", className =
           <>
             <span
               dir="ltr"
-              className="pointer-events-none absolute right-3 top-3 z-20 rounded-full border border-white/20 bg-black/55 px-2.5 py-1 text-[10px] font-black text-white shadow-sm backdrop-blur-md tabular-nums"
+              className="pointer-events-none absolute right-3 top-3 z-20 rounded-full border border-white/20 bg-black/55 px-2.5 py-1 text-2xs font-black text-white shadow-sm backdrop-blur-md tabular-nums"
             >
               {active + 1} / {total}
             </span>
@@ -237,7 +251,7 @@ export function BannerCarousel({ banners: rawBanners, slot = "HERO", className =
                 setAutoPlayPaused(true);
               }}
               aria-label="الشريحة السابقة"
-              className="absolute right-2.5 top-1/2 z-20 hidden size-9 -translate-y-1/2 items-center justify-center rounded-full border border-white/20 bg-black/45 text-white opacity-0 shadow backdrop-blur-md transition hover:bg-black/65 active:scale-95 sm:flex sm:group-hover/carousel:opacity-100 [@media(hover:none)]:opacity-85 focus-visible:opacity-100"
+              className="absolute right-2.5 top-1/2 z-20 hidden size-9 -translate-y-1/2 items-center justify-center rounded-full border border-white/20 bg-black/50 text-white opacity-0 shadow backdrop-blur-xl transition hover:bg-black/70 active:scale-[0.98] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex sm:group-hover/carousel:opacity-100 [@media(hover:none)]:opacity-90"
             >
               <ChevronRight aria-hidden className="size-4" />
             </button>
@@ -248,7 +262,7 @@ export function BannerCarousel({ banners: rawBanners, slot = "HERO", className =
                 setAutoPlayPaused(true);
               }}
               aria-label="الشريحة التالية"
-              className="absolute left-2.5 top-1/2 z-20 hidden size-9 -translate-y-1/2 items-center justify-center rounded-full border border-white/20 bg-black/45 text-white opacity-0 shadow backdrop-blur-md transition hover:bg-black/65 active:scale-95 sm:flex sm:group-hover/carousel:opacity-100 [@media(hover:none)]:opacity-85 focus-visible:opacity-100"
+              className="absolute left-2.5 top-1/2 z-20 hidden size-9 -translate-y-1/2 items-center justify-center rounded-full border border-white/20 bg-black/50 text-white opacity-0 shadow backdrop-blur-xl transition hover:bg-black/70 active:scale-[0.98] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex sm:group-hover/carousel:opacity-100 [@media(hover:none)]:opacity-90"
             >
               <ChevronLeft aria-hidden className="size-4" />
             </button>
@@ -257,19 +271,19 @@ export function BannerCarousel({ banners: rawBanners, slot = "HERO", className =
       </div>
 
       {total > 1 && (
-        <div className="mt-2.5 flex items-center justify-center gap-1.5" aria-label="اختيار البنر">
+        <div className="mt-2.5 flex items-center justify-center gap-1.5" role="group" aria-label="اختيار البنر">
           <button
             type="button"
             onClick={() => setAutoPlayPaused((value) => !value)}
             aria-label={autoPlayPaused ? "تشغيل تبديل البنرات تلقائياً" : "إيقاف تبديل البنرات تلقائياً"}
             aria-pressed={autoPlayPaused}
             data-carousel-dot=""
-            className="flex size-7 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-700 shadow-2xs transition hover:bg-slate-50 active:scale-95 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+            className="flex size-8 items-center justify-center rounded-full border border-border/80 bg-card/85 text-foreground shadow-2xs backdrop-blur-xl transition hover:bg-accent/80 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [@media(pointer:coarse)]:size-9"
           >
-            {autoPlayPaused ? <Play aria-hidden className="size-3" /> : <Pause aria-hidden className="size-3" />}
+            {autoPlayPaused ? <Play aria-hidden className="size-3.5" /> : <Pause aria-hidden className="size-3.5" />}
           </button>
 
-          <div className="flex items-center gap-1.5 rounded-full border border-slate-200/80 bg-white/90 px-2.5 py-1.5 shadow-2xs backdrop-blur-xs dark:border-slate-700/80 dark:bg-slate-900/90">
+          <div className="flex items-center gap-0.5 rounded-full border border-border/75 bg-card/85 px-2 py-1 shadow-2xs backdrop-blur-xl">
             {visibleIndices.map((idx) => {
               const isEdge =
                 total > maxVisibleDots &&
@@ -286,14 +300,19 @@ export function BannerCarousel({ banners: rawBanners, slot = "HERO", className =
                   }}
                   aria-current={idx === active ? "true" : undefined}
                   aria-label={`الانتقال للبنر ${idx + 1}`}
-                  className={`rounded-full transition-all duration-300 motion-reduce:transition-none ${
-                    idx === active
-                      ? "h-2 w-6 bg-[var(--store-brand)]"
-                      : isEdge
-                        ? "size-1.5 bg-slate-300"
-                        : "size-2 bg-slate-300 hover:bg-slate-400"
-                  }`}
-                />
+                  className="group/dot flex min-h-6 min-w-5 items-center justify-center rounded-full px-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`block rounded-full transition-all duration-300 motion-reduce:transition-none ${
+                      idx === active
+                        ? "h-2 w-6 bg-[var(--store-brand,var(--primary))]"
+                        : isEdge
+                          ? "size-1.5 bg-muted-foreground/35 group-hover/dot:bg-muted-foreground/60"
+                          : "size-2 bg-muted-foreground/35 group-hover/dot:bg-muted-foreground/65"
+                    }`}
+                  />
+                </button>
               );
             })}
           </div>

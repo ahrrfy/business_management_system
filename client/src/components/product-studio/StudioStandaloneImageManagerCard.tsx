@@ -147,7 +147,7 @@ export function StudioStandaloneImageManagerCard() {
                       {m.productName}
                       {m.variantName ? ` — ${m.variantName}` : ""}
                     </span>
-                    <span className="font-mono text-[11px] text-muted-foreground" dir="ltr">
+                    <span className="font-mono text-2xs text-muted-foreground" dir="ltr">
                       {[m.sku, m.barcode].filter(Boolean).join(" · ") || `#${m.productId}`}
                     </span>
                   </button>

@@ -123,7 +123,7 @@ export function CountPortalQtySheet({
         </div>
       )}
       {isVerify && (
-        <div className="mb-2 inline-flex items-start gap-1.5 rounded-lg bg-violet-50 px-3 py-2 text-xs font-semibold leading-relaxed text-violet-800 dark:bg-violet-950/50 dark:text-violet-300">
+        <div className="mb-2 inline-flex items-start gap-1.5 rounded-lg border border-[var(--sec3-chipbd)] bg-[var(--sec3-chip)] px-3 py-2 text-xs font-semibold leading-relaxed text-[var(--sec3-ink)]">
           <span className="mt-0.5 inline-flex shrink-0 items-center -space-x-1 rtl:space-x-reverse">
             <Check aria-hidden className="size-3.5" />
             <Check aria-hidden className="size-3.5" />
@@ -146,7 +146,7 @@ export function CountPortalQtySheet({
             <div key={u.unitName} className="flex items-center gap-2 rounded-xl border border-border bg-card px-3 py-2.5">
               <div className="min-w-0 flex-1">
                 <span className="block text-sm font-bold">{u.unitName}</span>
-                <span className="block text-[11px] text-muted-foreground">
+                <span className="block text-2xs text-muted-foreground">
                   {u.factor === 1 ? "وحدة الأساس" : `= ${fmtInt(u.factor)} ${baseUnit}`}
                 </span>
               </div>
@@ -195,17 +195,17 @@ export function CountPortalQtySheet({
         disabled={!valid || saving}
         onClick={handleSave}
         className={cn(
-          "mt-4 h-12 w-full rounded-xl text-base font-bold text-white transition-colors",
+          "mt-4 h-12 w-full rounded-xl text-base font-bold transition-colors",
           valid && !saving
             ? isVerify
-              ? "bg-[#007AFF] active:bg-[#0062CC] dark:bg-[#0A84FF] dark:active:bg-[#0070E0]"
-              : "bg-primary active:bg-primary/90"
+              ? "bg-[var(--macos-focus)] text-primary-foreground active:brightness-90"
+              : "bg-primary text-primary-foreground active:bg-primary/90"
             : "cursor-not-allowed bg-muted text-muted-foreground",
         )}
       >
         {saving ? ACTION_LABELS.saving : isVerify ? "تسجيل العدّ التحقّقي" : isRecount ? "تسجيل إعادة العدّ" : "تسجيل الكمية"}
       </button>
-      <p className="mt-2 text-center text-[11px] text-muted-foreground">
+      <p className="mt-2 text-center text-2xs text-muted-foreground">
         يُسجَّل الإدخال باسمك ووقته — يمكنك تعديل العدّ قبل التسليم.
       </p>
     </div>

@@ -548,7 +548,7 @@ export default function SimpleProductForm({
             className="md:col-span-3"
           >
             <div className="flex items-center gap-2">
-              <Input id="simple-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="اسم المنتج الكامل" dir="auto" />
+              <Input id="simple-name" aria-label="اسم المنتج" value={name} onChange={(e) => setName(e.target.value)} placeholder="اسم المنتج الكامل" dir="auto" />
               {composedName && composedName !== name.trim() && (
                 <Button
                   type="button"
@@ -579,13 +579,13 @@ export default function SimpleProductForm({
             />
           </Field>
           <Field label="النوع (اختياري)" hint="حقول وصفية للبحث/التصنيف — لا تغيّر الاسم تلقائياً.">
-            <Input value={productType} onChange={(e) => setProductType(e.target.value)} placeholder="كتاب مدرسي" dir="auto" />
+            <Input aria-label="النوع" value={productType} onChange={(e) => setProductType(e.target.value)} placeholder="كتاب مدرسي" dir="auto" />
           </Field>
           <Field label="الماركة/الناشر (اختياري)">
-            <Input value={brand} onChange={(e) => setBrand(e.target.value)} placeholder="دار المعارف" dir="auto" />
+            <Input aria-label="الماركة أو الناشر" value={brand} onChange={(e) => setBrand(e.target.value)} placeholder="دار المعارف" dir="auto" />
           </Field>
           <Field label="الموديل/الطبعة (اختياري)">
-            <Input value={modelName} onChange={(e) => setModelName(e.target.value)} placeholder="ط. ٢٠٢٦" dir="auto" />
+            <Input aria-label="الموديل أو الطبعة" value={modelName} onChange={(e) => setModelName(e.target.value)} placeholder="ط. ٢٠٢٦" dir="auto" />
           </Field>
           <Field label="الفئة / التصنيف">
             <AppSelect
@@ -598,7 +598,7 @@ export default function SimpleProductForm({
             </AppSelect>
           </Field>
           <Field label="رمز الصنف" hint="يُولَّد تلقائياً إن تُرك فارغاً." className="md:col-span-2">
-            <Input id="simple-sku" value={sku} onChange={(e) => setSku(e.target.value.toUpperCase())} dir="ltr" placeholder="PR-BOOK-ARB" />
+            <Input id="simple-sku" aria-label="رمز الصنف" value={sku} onChange={(e) => setSku(e.target.value.toUpperCase())} dir="ltr" placeholder="PR-BOOK-ARB" />
           </Field>
         </CardContent>
       </Card>
@@ -636,7 +636,7 @@ export default function SimpleProductForm({
                   : info.severity === "ok"
                     ? "border-[var(--sem-pos)]/60"
                     : info.severity === "info"
-                      ? "border-blue-500/40"
+                      ? "border-[var(--sem-info)]/40"
                       : "";
             const bcTitle = info.message;
             const bcHelpColor =
@@ -646,7 +646,7 @@ export default function SimpleProductForm({
                   ? "text-[var(--sem-warn)]"
                   : info.severity === "ok"
                     ? "text-[var(--sem-pos)]"
-                    : "text-blue-600 dark:text-blue-400";
+                    : "text-[var(--sem-info)]";
             // بادج نوع الترميز — يُعرض عند وجود باركود (يكشف EAN-13/UPC-A/EAN-8/ITF-14/ISBN/Code128/داخلي…).
             const symBadgeVariant =
               info.severity === "blocker" ? "destructive"
@@ -726,7 +726,7 @@ export default function SimpleProductForm({
                       sku={sku}
                     />
                     {info.symbology.label && (
-                      <Badge variant={symBadgeVariant} className="text-[10px] whitespace-nowrap px-1.5 py-0" title={`نوع الترميز: ${info.symbology.label}`}>
+                      <Badge variant={symBadgeVariant} className="text-2xs whitespace-nowrap px-1.5 py-0" title={`نوع الترميز: ${info.symbology.label}`}>
                         {info.symbology.label}
                       </Badge>
                     )}
@@ -743,13 +743,13 @@ export default function SimpleProductForm({
 
                 {/* حالة الباركود مرئيّة (لا لون الحدّ وحده) + مربوطة بـaria-describedby لقارئ الشاشة */}
                 {bcTitle && (
-                  <p id={`simple-bc-help-${u.id}`} className={cn("text-[11px] ps-0.5", bcHelpColor)}>
+                  <p id={`simple-bc-help-${u.id}`} className={cn("text-2xs ps-0.5", bcHelpColor)}>
                     {bcTitle}
                   </p>
                 )}
 
                 {/* سطر تلميح خفيف: تسمية أعمدة السعر + هامش المفرد */}
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground ps-0.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-2xs text-muted-foreground ps-0.5">
                   <span className="hidden sm:block">
                     الأسعار: مفرد · جملة · مؤسسات ودوائر (د.ع)
                     {!u.isBase && factor > 1 && parseFloat(u.retail) > 0 && (
@@ -781,7 +781,7 @@ export default function SimpleProductForm({
               required
               hint={consignment.isConsignment ? "المبلغ الذي يستحقه المودِع عند بيع القطعة." : "سعر شراء الوحدة الأساس."}
             >
-              <MoneyInput id="simple-cost" value={costPrice} onChange={setCostPrice} placeholder="150" />
+              <MoneyInput id="simple-cost" ariaLabel={consignment.isConsignment ? "حصة المودِع" : "سعر التكلفة"} value={costPrice} onChange={setCostPrice} placeholder="150" />
               <SimpleNewCostCoach
                 costPrice={costPrice}
                 baseRetail={units.find((u) => u.isBase)?.retail ?? ""}
@@ -798,7 +798,7 @@ export default function SimpleProductForm({
             </Field>
             <Field label="قابل للتخصيص" hint="للأصناف التي يُطبع عليها أو تُخصَّص حسب طلب الزبون.">
               <div className="flex items-center gap-2 h-9">
-                <Switch checked={isCustomizable} onCheckedChange={setIsCustomizable} />
+                <Switch aria-label="قابل للتخصيص" checked={isCustomizable} onCheckedChange={setIsCustomizable} />
                 <span className="text-xs text-muted-foreground">{isCustomizable ? "قابل للطباعة أو التخصيص" : "جاهز للبيع المباشر"}</span>
               </div>
             </Field>
@@ -836,6 +836,7 @@ export default function SimpleProductForm({
             >
               <div className="flex items-center gap-2 h-9">
                 <Switch
+                  aria-label="النشر في المتجر الإلكتروني"
                   checked={showInStore && isSellableStockUsage(consignment.isConsignment ? null : stockUsage)}
                   onCheckedChange={setShowInStore}
                   disabled={!isSellableStockUsage(consignment.isConsignment ? null : stockUsage)}
@@ -857,6 +858,7 @@ export default function SimpleProductForm({
             >
               <div className="flex items-center gap-2 h-9">
                 <Switch
+                  aria-label="يُباع بالطلب قبل التوريد"
                   checked={allowBackorder && !consignment.isConsignment}
                   onCheckedChange={setAllowBackorder}
                   disabled={consignment.isConsignment}
@@ -871,7 +873,7 @@ export default function SimpleProductForm({
             </div>
             <Field label="الحالة">
               <div className="flex items-center gap-2 h-9">
-                <Switch checked={isActive} onCheckedChange={setIsActive} />
+                <Switch aria-label="حالة تفعيل المنتج" checked={isActive} onCheckedChange={setIsActive} />
                 <span className="text-xs text-muted-foreground">{isActive ? "مفعّل" : "مخفي"}</span>
               </div>
             </Field>

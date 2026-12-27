@@ -10,6 +10,7 @@ import { resolveModuleIdForPath, visibleApplicationModules } from "@/lib/moduleR
 import { hasModuleAccess, moduleAccessAllowed, type PermissionMap, type RoleKey } from "@shared/permissions";
 import type { OperationPolicy, OperationUser } from "@shared/operationPermissions";
 import { resolveWorkspaceProfile } from "@/lib/workspaceProfiles";
+import { useHasActiveSaveBar } from "@/components/form/SaveBar";
 import { resolveMorningBriefRadarItems } from "./dockQueueModel";
 import { MacCommandDock, type QueueRadarItem } from "./MacCommandDock";
 
@@ -47,25 +48,22 @@ export function InternalMacAutoDock({
   const [revealed, setRevealed] = useState(false);
   const [hasOpenedOnce, setHasOpenedOnce] = useState(false);
   const [dockBusy, setDockBusy] = useState(false);
-  const [hasSaveBar, setHasSaveBar] = useState(false);
+  const registeredSaveBar = useHasActiveSaveBar();
+  const [routeDomSaveBar, setRouteDomSaveBar] = useState(false);
+  const hasSaveBar = registeredSaveBar || routeDomSaveBar;
   const hideTimerRef = useRef<number | null>(null);
 
-  // عند الانتقال إلى شاشة جديدة عبر نقرة داخل الشريط، يُطوى الشريط بنعومة ليترك الشاشة كاملةً للعمل
+  // عند الانتقال إلى شاشة جديدة عبر نقرة داخل الشريط، يُطوى الشريط بنعومة ليترك الشاشة كاملةً للعمل.
+  // استُبدل MutationObserver الشامل على document.body بمتجر SaveBar التفاعلي + فحص واحد عند تبدّل المسار.
   useEffect(() => {
     setDockBusy(false);
     setRevealed(false);
     if (typeof document === "undefined") return;
-    const check = () => setHasSaveBar(Boolean(document.querySelector('[data-slot="save-bar"]')));
+    const check = () => setRouteDomSaveBar(Boolean(document.querySelector('[data-slot="save-bar"]')));
     check();
-    const t = window.setTimeout(check, 250);
-    const obs =
-      typeof MutationObserver !== "undefined" && document.body
-        ? new MutationObserver(check)
-        : null;
-    obs?.observe(document.body, { childList: true, subtree: true });
+    const t = window.setTimeout(check, 180);
     return () => {
       window.clearTimeout(t);
-      obs?.disconnect();
     };
   }, [loc]);
 

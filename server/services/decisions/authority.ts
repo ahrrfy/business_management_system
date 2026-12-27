@@ -133,6 +133,25 @@ export const DECISION_OPERATION_PATHS: Readonly<
       (action) => `delivery.fulfillment.aftercare.${action}`,
     ),
   },
+  "cash.missedDailyCount": {
+    APPROVE: ["treasury.missedDailyCount.decide"],
+    REJECT: ["treasury.missedDailyCount.decide"],
+  },
+  "payroll.run": {
+    OPEN: ["payroll.approve"],
+  },
+  "stocktake.session": {
+    OPEN: ["stocktakes.approve"],
+  },
+  "digitalCards.lossRefund": {
+    OPEN: ["digitalCards.reversal.lossRefund", "digitalCards.reversal.rejectLossRefund"],
+  },
+  "hrEnterprise.penalty": {
+    OPEN: ["hrEnterprise.penalties.approve"],
+  },
+  "hrEnterprise.contract": {
+    OPEN: ["hrEnterprise.contracts.approve"],
+  },
 };
 
 export function currentDecisionActor(

@@ -11,6 +11,7 @@
 import { useState } from "react";
 import {
   BadgePercent,
+  Building2,
   Check,
   FolderTree,
   Image as ImageIcon,
@@ -144,6 +145,8 @@ interface BannerSubjectPickerProps {
   onChange: (next: BannerSubjectState) => void;
 }
 
+const MAX_BANNER_SUBJECT_PRODUCTS = 5;
+
 const MODE_TABS: Array<{
   id: BannerComposerMode;
   label: string;
@@ -152,8 +155,8 @@ const MODE_TABS: Array<{
 }> = [
   { id: "PRODUCTS", label: "منتج أو باقة", hint: "ادمج 1–5 منتجات بالصور", Icon: Package },
   { id: "CATEGORY", label: "فئة كاملة", hint: "يسحب منتجات الفئة تلقائياً", Icon: FolderTree },
-  { id: "PROMOTION", label: "عرض ترويجي", hint: "يربط الخصم والمنتجات", Icon: BadgePercent },
-  { id: "UPLOAD", label: "رفع تصميم جاهز", hint: "لصورة مصمّمة خارجياً", Icon: Upload },
+  { id: "PROMOTION", label: "عرض أو جملة", hint: "خصومات المتجر أو المدارس", Icon: BadgePercent },
+  { id: "UPLOAD", label: "رفع تصميم جاهز", hint: "لصورة مصممة خارجياً", Icon: Upload },
 ];
 
 export function BannerSubjectPicker({ value, onChange }: BannerSubjectPickerProps) {
@@ -206,37 +209,43 @@ export function BannerSubjectPicker({ value, onChange }: BannerSubjectPickerProp
 
   function toggleProduct(item: SelectedSubjectProduct) {
     const exists = value.products.some((p) => p.productId === item.productId);
+    if (!exists && value.products.length >= MAX_BANNER_SUBJECT_PRODUCTS) {
+      return;
+    }
     const nextProducts = exists
       ? value.products.filter((p) => p.productId !== item.productId)
-      : [...value.products.slice(0, 4), item];
+      : [...value.products, item];
     const ctaUrl = nextProducts.length
       ? buildSafeBannerDestinationUrl({ kind: "PRODUCTS", productIds: nextProducts.map((p) => p.productId) })
       : "/store";
     onChange({ ...value, mode: "PRODUCTS", products: nextProducts, specialTarget: "NONE", ctaUrl });
   }
 
+  const atProductCap = value.products.length >= MAX_BANNER_SUBJECT_PRODUCTS;
+
   return (
     <div className="space-y-3">
       {/* أزرار تحديد نوع مادة البنر الأربعة */}
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="group" aria-label="نوع مادة البنر">
         {MODE_TABS.map(({ id, label, hint, Icon }) => {
           const active = value.mode === id;
           return (
             <button
               key={id}
               type="button"
+              aria-pressed={active}
               onClick={() => switchMode(id)}
-              className={`flex flex-col items-start rounded-xl border p-2.5 text-right transition ${
+              className={`flex flex-col items-start rounded-xl border p-2.5 text-right transition duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                 active
-                  ? "border-primary bg-primary/10 text-foreground shadow-xs"
-                  : "border-border bg-background text-muted-foreground hover:bg-accent"
+                  ? "border-primary bg-primary/10 text-foreground shadow-xs backdrop-blur-md"
+                  : "border-border/80 bg-card/80 text-muted-foreground hover:bg-accent/70"
               }`}
             >
               <span className="flex items-center gap-1.5 text-xs font-bold text-foreground">
                 <Icon aria-hidden className={`size-4 shrink-0 ${active ? "text-primary" : "text-muted-foreground"}`} />
                 {label}
               </span>
-              <span className="mt-0.5 text-[11px] text-muted-foreground">{hint}</span>
+              <span className="mt-0.5 text-2xs text-muted-foreground">{hint}</span>
             </button>
           );
         })}
@@ -278,18 +287,21 @@ export function BannerSubjectPicker({ value, onChange }: BannerSubjectPickerProp
             <div className="grid max-h-56 grid-cols-1 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-2">
               {(productsQ.data ?? []).map((prod) => {
                 const selected = value.products.some((p) => p.productId === prod.productId);
+                const disabled = !selected && atProductCap;
                 return (
                   <button
                     key={prod.productId}
                     type="button"
+                    aria-pressed={selected}
+                    disabled={disabled}
                     onClick={() => toggleProduct(prod)}
-                    className={`flex items-center gap-2.5 rounded-xl border p-2 text-right transition ${
+                    className={`flex items-center gap-2.5 rounded-xl border p-2 text-right transition duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-45 ${
                       selected
                         ? "border-primary bg-primary/10 ring-1 ring-primary/30"
-                        : "border-border bg-background hover:bg-accent/60"
+                        : "border-border/80 bg-card/80 hover:bg-accent/60"
                     }`}
                   >
-                    <div className="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-white p-1">
+                    <div className="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border/80 bg-card p-1">
                       {prod.imageUrl ? (
                         <img src={prod.imageUrl} alt={prod.name} className="size-full object-contain" />
                       ) : (
@@ -298,7 +310,7 @@ export function BannerSubjectPicker({ value, onChange }: BannerSubjectPickerProp
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-xs font-bold text-foreground">{prod.name}</div>
-                      <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                      <div className="mt-0.5 flex items-center gap-1.5 text-2xs text-muted-foreground">
                         {prod.categoryName && <span className="truncate">{prod.categoryName}</span>}
                         {prod.priceText && (
                           <span className="shrink-0 font-semibold text-primary tabular-nums">
@@ -324,7 +336,7 @@ export function BannerSubjectPicker({ value, onChange }: BannerSubjectPickerProp
 
           {value.products.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-              <span className="text-[11px] font-semibold text-muted-foreground">
+              <span className="text-2xs font-semibold text-muted-foreground">
                 المحدد للبنر ({value.products.length}/5):
               </span>
               {value.products.map((p) => (
@@ -350,34 +362,43 @@ export function BannerSubjectPicker({ value, onChange }: BannerSubjectPickerProp
 
       {/* 2. وضع اختيار فئة كاملة */}
       {value.mode === "CATEGORY" && (
-        <div className="flex flex-wrap gap-1.5 max-h-44 overflow-y-auto">
-          {(catsQ.data ?? []).map((cat) => {
-            const active = value.categoryId === cat.id;
-            return (
-              <button
-                key={cat.id}
-                type="button"
-                onClick={() =>
-                  onChange({
-                    ...value,
-                    mode: "CATEGORY",
-                    categoryId: cat.id,
-                    specialTarget: "NONE",
-                    ctaUrl: buildSafeBannerDestinationUrl({ kind: "CATEGORY", categoryId: cat.id }),
-                  })
-                }
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
-                  active
-                    ? "border-primary bg-primary text-primary-foreground"
-                    : "border-border bg-background text-foreground hover:bg-accent"
-                }`}
-              >
-                <FolderTree aria-hidden className="size-3.5" />
-                {cat.name}
-              </button>
-            );
-          })}
-        </div>
+        catsQ.isLoading ? (
+          <div className="flex justify-center py-4 text-muted-foreground">
+            <Loader2 aria-hidden className="size-4 animate-spin" />
+          </div>
+        ) : (catsQ.data ?? []).length === 0 ? (
+          <p className="py-2 text-xs text-muted-foreground">لا توجد فئات متجر نشطة حالياً.</p>
+        ) : (
+          <div className="flex max-h-44 flex-wrap gap-1.5 overflow-y-auto">
+            {(catsQ.data ?? []).map((cat) => {
+              const active = value.categoryId === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() =>
+                    onChange({
+                      ...value,
+                      mode: "CATEGORY",
+                      categoryId: cat.id,
+                      specialTarget: "NONE",
+                      ctaUrl: buildSafeBannerDestinationUrl({ kind: "CATEGORY", categoryId: cat.id }),
+                    })
+                  }
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                    active
+                      ? "border-primary bg-primary text-primary-foreground shadow-xs"
+                      : "border-border/80 bg-card/80 text-foreground hover:bg-accent/70"
+                  }`}
+                >
+                  <FolderTree aria-hidden className="size-3.5" />
+                  {cat.name}
+                </button>
+              );
+            })}
+          </div>
+        )
       )}
 
       {/* 3. وضع اختيار عرض ترويجي */}
@@ -389,6 +410,7 @@ export function BannerSubjectPicker({ value, onChange }: BannerSubjectPickerProp
               <button
                 key={promo.id}
                 type="button"
+                aria-pressed={active}
                 onClick={() =>
                   onChange({
                     ...value,
@@ -398,15 +420,15 @@ export function BannerSubjectPicker({ value, onChange }: BannerSubjectPickerProp
                     ctaUrl: buildSafeBannerDestinationUrl({ kind: "PROMOTION", promotionId: promo.id }),
                   })
                 }
-                className={`flex items-start justify-between gap-2 rounded-xl border p-2.5 text-right transition ${
+                className={`flex items-start justify-between gap-2 rounded-xl border p-2.5 text-right transition duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                   active
                     ? "border-primary bg-primary/10 ring-1 ring-primary/30"
-                    : "border-border bg-background hover:bg-accent"
+                    : "border-border/80 bg-card/80 hover:bg-accent/70"
                 }`}
               >
                 <div className="min-w-0">
                   <div className="truncate text-xs font-bold text-foreground">{promo.name}</div>
-                  <div className="mt-0.5 truncate text-[11px] font-semibold text-primary">{promo.summary}</div>
+                  <div className="mt-0.5 truncate text-2xs font-semibold text-primary">{promo.summary}</div>
                 </div>
                 {active && <Check aria-hidden className="size-4 shrink-0 text-primary" />}
               </button>
@@ -414,6 +436,7 @@ export function BannerSubjectPicker({ value, onChange }: BannerSubjectPickerProp
           })}
           <button
             type="button"
+            aria-pressed={value.specialTarget === "DEALS"}
             onClick={() =>
               onChange({
                 ...value,
@@ -423,17 +446,41 @@ export function BannerSubjectPicker({ value, onChange }: BannerSubjectPickerProp
                 ctaUrl: "/store?deals=1",
               })
             }
-            className={`flex items-center justify-between gap-2 rounded-xl border p-2.5 text-right transition ${
+            className={`flex items-center justify-between gap-2 rounded-xl border p-2.5 text-right transition duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
               value.specialTarget === "DEALS"
                 ? "border-primary bg-primary/10 ring-1 ring-primary/30"
-                : "border-border bg-background hover:bg-accent"
+                : "border-border/80 bg-card/80 hover:bg-accent/70"
             }`}
           >
             <span className="flex items-center gap-1.5 text-xs font-bold">
-              <BadgePercent aria-hidden className="size-3.5 text-primary" />
+              <BadgePercent aria-hidden className="size-3.5 shrink-0 text-primary" />
               كل التخفيضات المباشرة في المتجر
             </span>
-            {value.specialTarget === "DEALS" && <Check aria-hidden className="size-4 text-primary" />}
+            {value.specialTarget === "DEALS" && <Check aria-hidden className="size-4 shrink-0 text-primary" />}
+          </button>
+          <button
+            type="button"
+            aria-pressed={value.specialTarget === "QUOTE"}
+            onClick={() =>
+              onChange({
+                ...value,
+                mode: "PROMOTION",
+                promotionId: null,
+                specialTarget: "QUOTE",
+                ctaUrl: "/store?quote=1",
+              })
+            }
+            className={`flex items-center justify-between gap-2 rounded-xl border p-2.5 text-right transition duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+              value.specialTarget === "QUOTE"
+                ? "border-primary bg-primary/10 ring-1 ring-primary/30"
+                : "border-border/80 bg-card/80 hover:bg-accent/70"
+            }`}
+          >
+            <span className="flex items-center gap-1.5 text-xs font-bold">
+              <Building2 aria-hidden className="size-3.5 shrink-0 text-primary" />
+              تجهيز المدارس والشركات بالجملة (عرض سعر)
+            </span>
+            {value.specialTarget === "QUOTE" && <Check aria-hidden className="size-4 shrink-0 text-primary" />}
           </button>
         </div>
       )}
@@ -499,6 +546,7 @@ export function BannerSubjectPicker({ value, onChange }: BannerSubjectPickerProp
             <span className="mb-1 block">المسار الداخلي المربوط</span>
             <Input
               dir="ltr"
+              aria-label="المسار الداخلي المربوط"
               value={value.ctaUrl}
               onChange={(e) => onChange({ ...value, ctaUrl: e.target.value })}
               placeholder="/store?deals=1"

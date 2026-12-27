@@ -179,7 +179,7 @@ export const StorefrontProductCard = React.memo(function StorefrontProductCard({
           {mediaComponent}
 
           {!p.inStock && (
-            <span className="absolute inset-x-0 bottom-0 bg-[#1d1d1f]/85 py-1.5 text-center text-[11px] font-bold text-white backdrop-blur-xs">
+            <span className="absolute inset-x-0 bottom-0 bg-[#1d1d1f]/85 py-1.5 text-center text-2xs font-bold text-white backdrop-blur-xs">
               نافد حالياً
             </span>
           )}
@@ -189,23 +189,23 @@ export const StorefrontProductCard = React.memo(function StorefrontProductCard({
         <div className="pointer-events-none absolute inset-x-2 top-2 z-10 flex items-start justify-between gap-1">
           <div className="pointer-events-auto flex flex-wrap items-start gap-1 max-w-[calc(100%-36px)]">
             {!p.inStock && (
-              <span className="inline-flex items-center rounded-md bg-[#1d1d1f] px-2 py-0.5 text-[10px] font-bold text-white whitespace-nowrap">
+              <span className="inline-flex items-center rounded-md bg-[#1d1d1f] px-2 py-0.5 text-2xs font-bold text-white whitespace-nowrap">
                 نافد حالياً
               </span>
             )}
             {p.inStock && onSale && pct > 0 && (
-              <span className="inline-flex items-center rounded-md bg-[var(--store-accent)] px-1.5 py-0.5 text-[10px] font-extrabold text-[#1d1d1f] whitespace-nowrap tabular-nums">
+              <span className="inline-flex items-center rounded-md bg-[var(--store-accent)] px-1.5 py-0.5 text-2xs font-extrabold text-[#1d1d1f] whitespace-nowrap tabular-nums">
                 خصم {pct}٪
               </span>
             )}
             {!onSale && p.isBundle && (
-              <span className="inline-flex items-center gap-1 rounded-md bg-slate-900/85 px-1.5 py-0.5 text-[10px] font-semibold text-white whitespace-nowrap">
+              <span className="inline-flex items-center gap-1 rounded-md bg-slate-900/85 px-1.5 py-0.5 text-2xs font-semibold text-white whitespace-nowrap">
                 <Package aria-hidden className="size-2.5" />
                 <span>مجموعة</span>
               </span>
             )}
             {p.isCustomizable && (
-              <span className="inline-flex items-center rounded-md bg-white/95 px-1.5 py-0.5 text-[10px] font-semibold text-slate-800 ring-1 ring-slate-900/10 whitespace-nowrap">
+              <span className="inline-flex items-center rounded-md bg-white/95 px-1.5 py-0.5 text-2xs font-semibold text-slate-800 ring-1 ring-slate-900/10 backdrop-blur-xs whitespace-nowrap dark:bg-slate-900/90 dark:text-slate-100 dark:ring-white/15">
                 {p.customizationKind === "PRINT"
                   ? "تخصيص وطباعة"
                   : p.customizationKind === "GIFT"
@@ -265,7 +265,7 @@ export const StorefrontProductCard = React.memo(function StorefrontProductCard({
               e.stopPropagation();
               onOpen(p.productId);
             }}
-            className="pointer-events-none group-hover:pointer-events-auto flex touch-manipulation items-center gap-1.5 rounded-full bg-slate-950/85 px-3 py-1 text-[10px] font-black text-white shadow-md backdrop-blur-[12px] transition-[transform,background-color] duration-150 ease-out hover:bg-slate-900 active:scale-[0.95]"
+            className="pointer-events-none group-hover:pointer-events-auto flex touch-manipulation items-center gap-1.5 rounded-full bg-slate-950/85 px-3 py-1 text-2xs font-black text-white shadow-md backdrop-blur-[12px] transition-[transform,background-color] duration-150 ease-out hover:bg-slate-900 active:scale-[0.95]"
           >
             <Eye aria-hidden className="size-3" />
             <span>نظرة سريعة</span>
@@ -278,7 +278,7 @@ export const StorefrontProductCard = React.memo(function StorefrontProductCard({
         {(customerMetaLabel || Boolean(p.reviewsCount)) && (
           <div className="mb-1 flex min-h-4 items-center justify-between gap-1">
             {customerMetaLabel ? (
-              <span className="truncate text-[10px] font-medium text-slate-500 no-underline dark:text-slate-400">
+              <span className="truncate text-2xs font-medium text-slate-500 no-underline dark:text-slate-400">
                 {customerMetaLabel}
               </span>
             ) : (
@@ -292,7 +292,7 @@ export const StorefrontProductCard = React.memo(function StorefrontProductCard({
                   onOpen(p.productId, { openReview: true });
                 }}
                 aria-label={`تقييمات ومراجعات ${productTitle}`}
-                className="flex items-center gap-0.5 text-[10px] font-semibold text-slate-600 shrink-0 transition-opacity hover:opacity-80 dark:text-slate-300"
+                className="flex items-center gap-0.5 text-2xs font-semibold text-slate-600 shrink-0 transition-opacity hover:opacity-80 dark:text-slate-300"
               >
                 <Star aria-hidden className="size-2.5 fill-amber-500 text-amber-500" />
                 <span className="font-mono tabular-nums">{Number(p.ratingAverage ?? 5).toFixed(1)}</span>
@@ -320,18 +320,18 @@ export const StorefrontProductCard = React.memo(function StorefrontProductCard({
               {currentPrice != null ? `${fmtInt(Number(currentPrice))} د.ع` : "غير محدد"}
             </span>
             {effectiveUnitName && unitOptions.length <= 1 && (
-              <span className="inline-flex items-center rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 no-underline whitespace-nowrap dark:bg-slate-800 dark:text-slate-300">
+              <span className="inline-flex items-center rounded-md bg-slate-100 px-1.5 py-0.5 text-2xs font-medium text-slate-600 no-underline whitespace-nowrap dark:bg-slate-800 dark:text-slate-300">
                 / {effectiveUnitName}
               </span>
             )}
             {onSale && basePrice != null && (
-              <span className="text-[10px] sm:text-[11px] font-medium text-slate-400 line-through whitespace-nowrap tabular-nums">
+              <span className="text-2xs font-medium text-slate-400 line-through whitespace-nowrap tabular-nums">
                 {fmtInt(Number(basePrice))} د.ع
               </span>
             )}
           </div>
           {onSale && savings > 0 ? (
-            <span className="mt-0.5 text-[10px] font-semibold text-[var(--store-brand)] whitespace-nowrap">
+            <span className="mt-0.5 text-2xs font-semibold text-[var(--store-brand)] whitespace-nowrap">
               توفير {fmtInt(savings)} د.ع
             </span>
           ) : null}
@@ -354,7 +354,7 @@ export const StorefrontProductCard = React.memo(function StorefrontProductCard({
                       e.stopPropagation();
                       setSelectedUnitId(u.productUnitId);
                     }}
-                    className={`rounded-md px-2 py-0.5 text-[10px] font-bold no-underline transition ${
+                    className={`rounded-md px-2 py-0.5 text-2xs font-bold no-underline transition ${
                       isActive
                         ? "bg-white text-[#0A6B53] shadow-2xs ring-1 ring-[#0A6B53]/20 dark:bg-slate-900 dark:text-emerald-400"
                         : "text-slate-600 hover:text-slate-900 dark:text-slate-300"
@@ -370,7 +370,7 @@ export const StorefrontProductCard = React.memo(function StorefrontProductCard({
           {effectiveStockLeft != null &&
             effectiveStockLeft > 0 &&
             effectiveStockLeft <= 5 && (
-              <span className="mt-1 truncate text-[10.5px] font-semibold text-[#8A6504] no-underline dark:text-amber-400">
+              <span className="mt-1 truncate text-2xs font-semibold text-[#8A6504] no-underline dark:text-amber-400">
                 متبقي {formatQuantity(effectiveStockLeft)} فقط
               </span>
             )}
@@ -393,7 +393,7 @@ export const StorefrontProductCard = React.memo(function StorefrontProductCard({
 
             <div className="flex min-w-0 flex-1 items-center justify-center gap-1 px-1 font-mono text-xs font-black tabular-nums">
               <span className="text-xs sm:text-sm shrink-0">{formatQuantity(effectiveCartQuantity)}</span>
-              <span className="truncate text-[8.5px] sm:text-[10px] font-bold text-slate-600 dark:text-slate-300">
+              <span className="truncate text-2xs font-bold text-slate-600 dark:text-slate-300">
                 {effectiveUnitName || "بالسلة"}
               </span>
             </div>

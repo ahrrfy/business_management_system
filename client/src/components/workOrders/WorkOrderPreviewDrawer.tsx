@@ -24,6 +24,7 @@ import { formatWorkOrderAsWhatsApp } from "@/lib/copy/formatters";
 import { formatQuantity, fmtAr, fmtInt } from "@/lib/money";
 import { fmtDate, fmtDateTime } from "@/lib/date";
 import { trpc } from "@/lib/trpc";
+import { useModalFocus } from "@/components/pos/useModalFocus";
 import { canLifecycleOperation } from "@/lib/lifecycleOperationAccess";
 import { canSeeGate } from "@/lib/navVisibility";
 import { RECEPTION_HANDOVER_GATE, RECEPTION_WORKFLOW_GATE } from "@/lib/receptionOperationsHub";
@@ -84,6 +85,7 @@ export function WorkOrderPreviewDrawer({
   onClaim?: (id: number) => void;
   onRelease?: (id: number) => void;
 }) {
+  const drawerRef = useModalFocus<HTMLDivElement>();
   const me = trpc.auth.me.useQuery();
   const canAssign = canLifecycleOperation(me.data, "workOrders.assign", isManager);
   const detail = trpc.workOrders.get.useQuery({ workOrderId: id });
@@ -115,7 +117,7 @@ export function WorkOrderPreviewDrawer({
   return (
     <>
       <div className="wob-scrim" onClick={onClose} />
-      <div className="wob-drawer" role="dialog" aria-modal="true" aria-label="تفاصيل طلب الخدمة">
+      <div ref={drawerRef} className="wob-drawer" role="dialog" aria-modal="true" aria-label="تفاصيل طلب الخدمة">
         <button className="wob-dr-close" onClick={onClose} aria-label="إغلاق"><X aria-hidden className="size-4" /></button>
         {detail.isPending ? (
           <div className="wob-dr-body"><LoadingState message="جارٍ تحميل أمر الشغل…" /></div>
@@ -144,7 +146,7 @@ export function WorkOrderPreviewDrawer({
                   {d.images?.[0]?.url ? <img src={d.images[0].url} alt="" /> : <span className="wob-thumb-abbr"><Printer aria-hidden size={20} /></span>}
                 </div>
                 <div style={{ minWidth: 0 }}>
-                  <div style={{ fontSize: 11, color: "var(--muted-fg)" }}>
+                  <div style={{ fontSize: 12, color: "var(--muted-fg)" }}>
                     <CopyInline value={d.orderNumber} successMessage="تم نَسخ رَقم الأَمر" />
                   </div>
                   <div style={{ fontSize: 18, fontWeight: 800, lineHeight: 1.3 }}>{d.title}</div>

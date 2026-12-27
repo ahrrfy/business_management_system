@@ -146,7 +146,7 @@ export default function KioskDevices() {
             <span className="text-xs text-muted-foreground">{d.lastSeenAt ? fmtDateTime(d.lastSeenAt) : "لم يظهر بعد"}</span>
             {d.isActive && (
               isOnline ? (
-                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--status-active)]">
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--status-active)]">
                   <span className="relative flex h-2 w-2">
                     <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[var(--status-active)] opacity-75"></span>
                     <span className="relative inline-flex rounded-full h-2 w-2 bg-[var(--status-active)]"></span>
@@ -154,7 +154,7 @@ export default function KioskDevices() {
                   متصل الآن
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
                   <span className="h-1.5 w-1.5 rounded-full bg-muted-foreground/50" />
                   غير متصل
                 </span>
@@ -310,17 +310,17 @@ export default function KioskDevices() {
 
             <div className="grid gap-3 lg:grid-cols-2 items-start">
               <div className="space-y-1">
-                <Label className="text-xs">رمز الجهاز (الصقه في المُشغّل)</Label>
+                <Label htmlFor="kiosk-raw-token" className="text-xs">رمز الجهاز (الصقه في المُشغّل)</Label>
                 <div className="flex gap-2">
-                  <Input readOnly dir="ltr" value={reveal.rawToken} className="font-mono text-xs" />
+                  <Input id="kiosk-raw-token" readOnly dir="ltr" value={reveal.rawToken} className="font-mono text-xs" />
                   <Button variant="outline" size="sm" onClick={() => copy(reveal.rawToken, "نُسخ الرمز")}>نسخ</Button>
                 </div>
               </div>
 
               <div className="space-y-1">
-                <Label className="text-xs">رابط الكشك المباشر (بديل يدوي — يحوي الرمز)</Label>
+                <Label htmlFor="kiosk-direct-url" className="text-xs">رابط الكشك المباشر (بديل يدوي — يحوي الرمز)</Label>
                 <div className="flex gap-2">
-                  <Input readOnly dir="ltr" value={kioskUrl(origin, reveal.rawToken)} className="font-mono text-xs" />
+                  <Input id="kiosk-direct-url" readOnly dir="ltr" value={kioskUrl(origin, reveal.rawToken)} className="font-mono text-xs" />
                   <Button variant="outline" size="sm" onClick={() => copy(kioskUrl(origin, reveal.rawToken), "نُسخ الرابط")}>نسخ</Button>
                 </div>
               </div>
@@ -334,8 +334,9 @@ export default function KioskDevices() {
         <CardHeader className="px-4 py-0"><CardTitle className="text-sm font-semibold">إضافة جهاز جديد</CardTitle></CardHeader>
         <CardContent className="px-4 py-0 flex flex-wrap items-end gap-3">
           <div className="space-y-1">
-            <Label className="text-xs">الفرع</Label>
+            <Label htmlFor="kiosk-new-branch" className="text-xs">الفرع</Label>
             <AppSelect
+              id="kiosk-new-branch"
               value={String(branchId)}
               onValueChange={(next) => setBranchId(next ? Number(next) : "")}
               className="h-9 border-input px-3 text-sm min-w-[180px]"
@@ -345,8 +346,8 @@ export default function KioskDevices() {
             </AppSelect>
           </div>
           <div className="space-y-1">
-            <Label className="text-xs">اسم الجهاز</Label>
-            <Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="شاشة المدخل" className="min-w-[200px]" />
+            <Label htmlFor="kiosk-new-label" className="text-xs">اسم الجهاز</Label>
+            <Input id="kiosk-new-label" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="شاشة المدخل" className="min-w-[200px]" />
           </div>
           <Button onClick={submitCreate} disabled={create.isPending}>
             {create.isPending ? "…" : "إنشاء + رمز"}
@@ -421,16 +422,18 @@ export default function KioskDevices() {
           </DialogHeader>
           <div className="space-y-4 py-2">
             <div className="space-y-1.5">
-              <Label className="text-xs">اسم الجهاز</Label>
+              <Label htmlFor="kiosk-edit-label" className="text-xs">اسم الجهاز</Label>
               <Input
+                id="kiosk-edit-label"
                 value={editLabel}
                 onChange={(e) => setEditLabel(e.target.value)}
                 placeholder="اسم الجهاز..."
               />
             </div>
             <div className="space-y-1.5">
-              <Label className="text-xs">الفرع</Label>
+              <Label htmlFor="kiosk-edit-branch" className="text-xs">الفرع</Label>
               <AppSelect
+                id="kiosk-edit-branch"
                 value={String(editBranchId)}
                 onValueChange={(next) => setEditBranchId(next ? Number(next) : "")}
                 className="h-9 border-input px-3 text-sm w-full"

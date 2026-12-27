@@ -34,14 +34,14 @@ export function SalesReturnInspectionBody({
   return (
     <CardContent className="p-3 space-y-3">
       {inspectedInvoice.isOtherBranch && (
-        <div className="p-3 rounded-lg border-2 border-amber-600 bg-amber-500/10 text-amber-800 dark:text-amber-200 flex items-center gap-2.5">
-          <AlertCircle className="size-5 shrink-0 text-amber-600" />
+        <div className="p-3 rounded-lg border-2 border-[var(--sem-warn)] bg-[var(--sem-warn-bg)] text-foreground flex items-center gap-2.5">
+          <AlertCircle className="size-5 shrink-0 text-[var(--sem-warn)]" />
           <div className="text-xs">
             <span className="font-bold">
               تنبيه حوكمة: الفاتورة صادرة من فرع آخر (#
               {inspectedInvoice.originBranchId})!
             </span>
-            <span className="block text-[11px] text-muted-foreground mt-0.5">
+            <span className="block text-2xs text-muted-foreground mt-0.5">
               يُحظر إرجاع فواتير الفروع الأخرى على مستوى الكاشير منعاً لاختلال
               الصناديق وتكرار الصرف. يرجى توجيه العميل للفرع المصدِر أو مراجعة
               المدير العام.
@@ -56,7 +56,7 @@ export function SalesReturnInspectionBody({
             <span className="font-bold">
               تنبيه: تم إرجاع هذه الفاتورة بالكامل مسبقاً!
             </span>
-            <span className="block text-[11px] text-muted-foreground mt-0.5">
+            <span className="block text-2xs text-muted-foreground mt-0.5">
               لا يمكن إضافة بنود أو تنفيذ أي عمليات استرداد إضافية على هذه
               الفاتورة (إجمالي المرتجع: {fmt(inspectedInvoice.returnedTotal)}{" "}
               د.ع).
@@ -68,7 +68,7 @@ export function SalesReturnInspectionBody({
       {/* المؤشرات المالية للفاتورة */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs">
         <div className="p-2 rounded-lg bg-background border shadow-2xs">
-          <div className="text-[10px] text-muted-foreground">
+          <div className="text-2xs text-muted-foreground">
             إجمالي الفاتورة
           </div>
           <div className="font-bold font-mono text-foreground mt-0.5">
@@ -76,23 +76,23 @@ export function SalesReturnInspectionBody({
           </div>
         </div>
         <div className="p-2 rounded-lg bg-background border shadow-2xs">
-          <div className="text-[10px] text-muted-foreground">
+          <div className="text-2xs text-muted-foreground">
             المدفوع نقداً/بطاقة
           </div>
-          <div className="font-bold font-mono text-emerald-700 dark:text-emerald-400 mt-0.5">
+          <div className="font-bold font-mono text-money-positive mt-0.5">
             {fmt(inspectedInvoice.paidAmount)} د.ع
           </div>
         </div>
         <div className="p-2 rounded-lg bg-background border shadow-2xs">
-          <div className="text-[10px] text-muted-foreground">
+          <div className="text-2xs text-muted-foreground">
             المرتجع سابقاً
           </div>
           <div className="font-bold font-mono text-muted-foreground mt-0.5">
             {fmt(inspectedInvoice.returnedTotal)} د.ع
           </div>
         </div>
-        <div className="p-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30 shadow-2xs">
-          <div className="text-[10px] text-emerald-800 dark:text-emerald-300 font-bold">
+        <div className="p-2 rounded-lg bg-[var(--sem-pos-bg)] border border-[var(--sem-pos)]/30 shadow-2xs">
+          <div className="text-2xs text-[var(--sem-pos)] font-bold">
             {settlementMethod === "CREDIT_OFFSET"
               ? noCashNoAccount
                 ? "سقف تخفيض المتبقي على الفاتورة"
@@ -101,7 +101,7 @@ export function SalesReturnInspectionBody({
                 ? "سقف رصيد المتجر (المتبقي)"
                 : "سقف الاسترداد المتاح"}
           </div>
-          <div className="font-black font-mono text-emerald-700 dark:text-emerald-400 mt-0.5">
+          <div className="font-black font-mono text-[var(--sem-pos)] mt-0.5">
             {fmt(
               settlementMethod === "CREDIT_OFFSET" ||
                 salesRefundMethod === "STORE_CREDIT"
@@ -145,7 +145,7 @@ export function SalesReturnInspectionBody({
                           {it.isBundle && (
                             <Badge
                               variant="secondary"
-                              className="text-[9px] px-1 py-0 bg-blue-100 dark:bg-blue-950 text-blue-800 dark:text-blue-300 border-blue-300"
+                              className="text-2xs px-1 py-0 bg-[var(--sem-info-bg)] text-[var(--sem-info)] border-[var(--sem-info)]/30"
                             >
                               بكج مركب
                             </Badge>
@@ -153,14 +153,14 @@ export function SalesReturnInspectionBody({
                           {it.isService && (
                             <Badge
                               variant="secondary"
-                              className="text-[9px] px-1 py-0 bg-purple-100 dark:bg-purple-950 text-purple-800 dark:text-purple-300 border-purple-300"
+                              className="text-2xs px-1 py-0 bg-primary/10 text-primary border-primary/30"
                             >
                               خدمة
                             </Badge>
                           )}
                         </div>
                         {it.barcode && (
-                          <span className="font-mono text-[10px] text-muted-foreground">
+                          <span className="font-mono text-2xs text-muted-foreground">
                             {it.barcode}
                           </span>
                         )}
@@ -177,12 +177,12 @@ export function SalesReturnInspectionBody({
                       <td className="p-2 font-mono">{fmt(it.unitPrice)} د.ع</td>
                       <td className="p-2 text-center">
                         {inspectedInvoice.isOtherBranch ? (
-                          <span className="text-[10px] text-amber-600 font-semibold">
+                          <span className="text-2xs text-[var(--sem-warn)] font-semibold">
                             محظور (فرع آخر)
                           </span>
                         ) : isInvoiceFullyReturned ||
                           it.remainingQuantity <= 0 ? (
-                          <span className="text-[10px] text-muted-foreground">
+                          <span className="text-2xs text-muted-foreground">
                             مرتجع بالكامل
                           </span>
                         ) : (
@@ -191,7 +191,7 @@ export function SalesReturnInspectionBody({
                             size="sm"
                             variant="outline"
                             onClick={() => handleAddInspectedItemToCart(it)}
-                            className="h-6 text-[11px] px-2 gap-1 text-emerald-700 dark:text-emerald-300 border-emerald-500/40 hover:bg-emerald-50"
+                            className="h-6 text-2xs px-2 gap-1 text-[var(--sem-pos)] border-[var(--sem-pos)]/40 hover:bg-[var(--sem-pos-bg)]"
                           >
                             <Plus className="size-2.5" />
                             <span>
@@ -218,7 +218,7 @@ export function SalesReturnInspectionBody({
                       <td className="p-2 font-medium">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <span>{ch.description || "أجور إضافية"}</span>
-                          <Badge variant="outline" className="text-[9px] px-1 py-0">
+                          <Badge variant="outline" className="text-2xs px-1 py-0">
                             أجر إضافي
                           </Badge>
                         </div>
@@ -235,11 +235,11 @@ export function SalesReturnInspectionBody({
                       <td className="p-2 font-mono">{fmt(ch.amount)} د.ع</td>
                       <td className="p-2 text-center">
                         {inspectedInvoice.isOtherBranch ? (
-                          <span className="text-[10px] text-amber-600 font-semibold">
+                          <span className="text-2xs text-[var(--sem-warn)] font-semibold">
                             محظور (فرع آخر)
                           </span>
                         ) : !hasRem ? (
-                          <span className="text-[10px] text-muted-foreground">
+                          <span className="text-2xs text-muted-foreground">
                             مرتجع بالكامل
                           </span>
                         ) : (
@@ -254,7 +254,7 @@ export function SalesReturnInspectionBody({
                                 remainingAmount: ch.remainingAmount,
                               })
                             }
-                            className="h-6 text-[11px] px-2 gap-1"
+                            className="h-6 text-2xs px-2 gap-1"
                           >
                             <Plus className="size-2.5" />
                             <span>{inCart ? "مشمول بالسلة" : "إضافة"}</span>
@@ -300,12 +300,12 @@ export function SalesReturnInspectionBody({
                       <td className="p-2 font-mono font-bold text-destructive">
                         {ret.returnNumber}
                       </td>
-                      <td className="p-2 font-mono text-[11px] text-muted-foreground">
+                      <td className="p-2 font-mono text-2xs text-muted-foreground">
                         {fmtDateTime(ret.createdAt)}
                       </td>
                       <td className="p-2">{ret.performedByName}</td>
                       <td className="p-2">
-                        <Badge variant="outline" className="text-[10px]">
+                        <Badge variant="outline" className="text-2xs">
                           {returnMethodLabel(ret.method)}
                         </Badge>
                       </td>
@@ -321,7 +321,7 @@ export function SalesReturnInspectionBody({
                             {ret.items.map((item, idx) => (
                               <div
                                 key={idx}
-                                className="text-[11px] text-muted-foreground"
+                                className="text-2xs text-muted-foreground"
                               >
                                 • {item.name}{" "}
                                 <span className="font-mono text-foreground font-semibold">
@@ -331,7 +331,7 @@ export function SalesReturnInspectionBody({
                             ))}
                           </div>
                         ) : (
-                          <span className="text-muted-foreground text-[11px]">
+                          <span className="text-muted-foreground text-2xs">
                             —
                           </span>
                         )}

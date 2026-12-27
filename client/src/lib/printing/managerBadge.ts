@@ -326,7 +326,7 @@ export function buildManagerBadgeThermalHtml(
   <div class="thermal-slip">
     <img src="${esc(logoUrl())}" alt="شعار مكتبة ومطبعة العربية" style="height:26px;width:auto;object-fit:contain;margin:0 auto 4px;display:block" />
     <div class="org-name">مكتبة ومطبعة العربية</div>
-    <div class="doc-type">شارة اعتماد المدير (POS / الاستقبال)</div>
+    <div class="doc-type">شارة اعتماد المدير (نقطة البيع / الاستقبال)</div>
     <div class="mgr-name">${esc(data.userName)}</div>
     <div class="mgr-role">${esc(data.userRole)}</div>
     <div class="mgr-meta">${esc(data.branchName ?? "الفرع الرئيسي")} ${data.userIdentifier ? `• ${esc(data.userIdentifier)}` : ""}</div>

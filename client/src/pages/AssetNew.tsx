@@ -150,15 +150,15 @@ export default function AssetNew() {
       <Card>
         <CardHeader><CardTitle className="text-base">البيانات الأساسية</CardTitle></CardHeader>
         <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="space-y-1"><Label>اسم الأصل *</Label><Input value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="لابتوب Dell Latitude" /></div>
+          <div className="space-y-1"><Label htmlFor="asset-new-name">اسم الأصل *</Label><Input id="asset-new-name" aria-label="اسم الأصل" value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="لابتوب Dell Latitude" /></div>
           <div className="space-y-1">
-            <Label>الفئة *</Label>
-            <AppSelect className="h-9" value={form.category} onValueChange={(next) => set({ category: next, usefulLifeYears: String(categoryDefaultLife(next)) })}>
+            <Label htmlFor="asset-new-cat">الفئة *</Label>
+            <AppSelect id="asset-new-cat" aria-label="الفئة" className="h-9" value={form.category} onValueChange={(next) => set({ category: next, usefulLifeYears: String(categoryDefaultLife(next)) })}>
               {ASSET_CATEGORIES.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
             </AppSelect>
           </div>
-          <div className="space-y-1"><Label>الماركة</Label><Input value={form.brand} onChange={(e) => set({ brand: e.target.value })} dir="auto" placeholder="Dell" /></div>
-          <div className="space-y-1"><Label>الرقم التسلسلي</Label><Input value={form.serial} onChange={(e) => set({ serial: e.target.value })} dir="ltr" /></div>
+          <div className="space-y-1"><Label htmlFor="asset-new-brand">الماركة</Label><Input id="asset-new-brand" aria-label="الماركة" value={form.brand} onChange={(e) => set({ brand: e.target.value })} dir="auto" placeholder="Dell" /></div>
+          <div className="space-y-1"><Label htmlFor="asset-new-serial">الرقم التسلسلي</Label><Input id="asset-new-serial" aria-label="الرقم التسلسلي" value={form.serial} onChange={(e) => set({ serial: e.target.value })} dir="ltr" /></div>
         </CardContent>
       </Card>
 
@@ -174,15 +174,15 @@ export default function AssetNew() {
             onChange={(next) => set({ branchId: next != null ? String(next) : "" })}
             disabled={create.isPending}
           />
-          <div className="space-y-1"><Label>الموقع</Label><Input value={form.location} onChange={(e) => set({ location: e.target.value })} placeholder="مكتب الإدارة" /></div>
+          <div className="space-y-1"><Label htmlFor="asset-new-loc">الموقع</Label><Input id="asset-new-loc" aria-label="الموقع" value={form.location} onChange={(e) => set({ location: e.target.value })} placeholder="مكتب الإدارة" /></div>
           <div className="space-y-1">
-            <Label>العهدة (الموظف المسؤول)</Label>
-            <AppSelect className="h-9" value={form.custodianId} onValueChange={(next) => set({ custodianId: next })}>
+            <Label htmlFor="asset-new-custodian">العهدة (الموظف المسؤول)</Label>
+            <AppSelect id="asset-new-custodian" aria-label="الموظف المسؤول عن العهدة" className="h-9" value={form.custodianId} onValueChange={(next) => set({ custodianId: next })}>
               <option value="">— بلا عهدة —</option>
               {(opts.data?.employees ?? []).map((emp) => <option key={emp.id} value={String(emp.id)}>{emp.name}{emp.position ? ` — ${emp.position}` : ""}</option>)}
             </AppSelect>
           </div>
-          <div className="space-y-1"><Label>الحالة الفنية</Label><Input value={form.condition} onChange={(e) => set({ condition: e.target.value })} placeholder="ممتاز / جيد / متوسط" /></div>
+          <div className="space-y-1"><Label htmlFor="asset-new-cond">الحالة الفنية</Label><Input id="asset-new-cond" aria-label="الحالة الفنية" value={form.condition} onChange={(e) => set({ condition: e.target.value })} placeholder="ممتاز / جيد / متوسط" /></div>
         </CardContent>
       </Card>
 
@@ -208,7 +208,7 @@ export default function AssetNew() {
                   مقتنى ومسدد قبل تشغيل النظام؛ يُثبت مقابل حقوق الملكية بلا صرف نقدي.
                 </p>
               </div>
-              <span className="text-[11px] font-medium text-primary">لا يمس رصيد الخزينة</span>
+              <span className="text-2xs font-medium text-primary">لا يمس رصيد الخزينة</span>
             </button>
 
             <button
@@ -229,7 +229,7 @@ export default function AssetNew() {
                   يُموَّل من الخزينة بسند صرف نقدي معلّق بانتظار اعتماد مالك آخر.
                 </p>
               </div>
-              <span className="text-[11px] font-medium text-muted-foreground">يتطلب اعتماد سند صرف</span>
+              <span className="text-2xs font-medium text-muted-foreground">يتطلب اعتماد سند صرف</span>
             </button>
 
             <button
@@ -244,25 +244,25 @@ export default function AssetNew() {
               <div>
                 <div className="font-semibold text-sm flex items-center justify-between">
                   <span>شراء آجل على ذمة مورد</span>
-                  <Building2 className="size-4 text-sky-700 dark:text-sky-400 shrink-0" />
+                  <Building2 aria-hidden className="size-4 text-[var(--sem-info)] shrink-0" />
                 </div>
                 <p className="text-xs text-muted-foreground mt-1">
                   شراء على الحساب يثبت ذمة دائنة للمورّد بلا صرف نقدي فوري.
                 </p>
               </div>
-              <span className="text-[11px] font-medium text-sky-700 dark:text-sky-400">ذمم دائنة (موردون)</span>
+              <span className="text-2xs font-medium text-[var(--sem-info)]">ذمم دائنة (موردون)</span>
             </button>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
             <div className="space-y-1">
-              <Label>تاريخ الشراء / بدء الحيازة *</Label>
-              <Input type="date" dir="ltr" value={form.purchaseDate} onChange={(e) => set({ purchaseDate: e.target.value })} />
+              <Label htmlFor="asset-new-pdate">تاريخ الشراء / بدء الحيازة *</Label>
+              <Input id="asset-new-pdate" aria-label="تاريخ الشراء أو بدء الحيازة" type="date" dir="ltr" value={form.purchaseDate} onChange={(e) => set({ purchaseDate: e.target.value })} />
             </div>
 
             <div className="space-y-1">
-              <Label>تكلفة الشراء الأصلية (د.ع) *</Label>
-              <MoneyInput value={form.purchaseValue} onChange={(purchaseValue) => set({ purchaseValue })} decimals={0} placeholder="1,850,000" />
+              <Label htmlFor="asset-new-pval">تكلفة الشراء الأصلية (د.ع) *</Label>
+              <MoneyInput id="asset-new-pval" ariaLabel="تكلفة الشراء الأصلية" value={form.purchaseValue} onChange={(purchaseValue) => set({ purchaseValue })} decimals={0} placeholder="1,850,000" />
             </div>
 
             {acquisitionType === "OPENING" ? (
@@ -273,8 +273,8 @@ export default function AssetNew() {
               </div>
             ) : (
               <div className="space-y-1">
-                <Label>المورّد {acquisitionType === "NEW_PURCHASE_SUPPLIER" ? "*" : "(اختياري)"}</Label>
-                <AppSelect className="h-9" value={form.supplierId} onValueChange={(next) => set({ supplierId: next })}>
+                <Label htmlFor="asset-new-supplier">المورّد {acquisitionType === "NEW_PURCHASE_SUPPLIER" ? "*" : "(اختياري)"}</Label>
+                <AppSelect id="asset-new-supplier" aria-label="المورّد" className="h-9" value={form.supplierId} onValueChange={(next) => set({ supplierId: next })}>
                   <option value="">{acquisitionType === "NEW_PURCHASE_SUPPLIER" ? "— اختر المورّد —" : "— بلا مورّد مسجل —"}</option>
                   {(opts.data?.suppliers ?? []).map((s) => <option key={s.id} value={String(s.id)}>{s.name}</option>)}
                 </AppSelect>
@@ -282,22 +282,24 @@ export default function AssetNew() {
             )}
 
             <div className="space-y-1">
-              <Label>نهاية الكفالة</Label>
-              <Input type="date" dir="ltr" value={form.warrantyEnd} onChange={(e) => set({ warrantyEnd: e.target.value })} />
+              <Label htmlFor="asset-new-warranty">نهاية الكفالة</Label>
+              <Input id="asset-new-warranty" aria-label="نهاية الكفالة" type="date" dir="ltr" value={form.warrantyEnd} onChange={(e) => set({ warrantyEnd: e.target.value })} />
             </div>
 
             {acquisitionType === "NEW_PURCHASE_CASH" && !form.supplierId && (
               <div className="space-y-1">
-                <Label>اسم البائع الحقيقي *</Label>
-                <Input value={form.acquisitionBeneficiaryName} onChange={(e) => set({ acquisitionBeneficiaryName: e.target.value })} placeholder="اسم الشخص أو المعرض كما في المستند" />
+                <Label htmlFor="asset-new-beneficiary">اسم البائع الحقيقي *</Label>
+                <Input id="asset-new-beneficiary" aria-label="اسم البائع الحقيقي" value={form.acquisitionBeneficiaryName} onChange={(e) => set({ acquisitionBeneficiaryName: e.target.value })} placeholder="اسم الشخص أو المعرض كما في المستند" />
               </div>
             )}
 
             <div className="space-y-1">
-              <Label>
+              <Label htmlFor="asset-new-evref">
                 {acquisitionType === "OPENING" ? "مرجع محضر الجرد أو المستند القديم" : "مرجع فاتورة/عقد الاقتناء *"}
               </Label>
               <Input
+                id="asset-new-evref"
+                aria-label="مرجع مستند الاقتناء"
                 value={form.acquisitionEvidenceReference}
                 onChange={(e) => set({ acquisitionEvidenceReference: e.target.value })}
                 dir="ltr"
@@ -312,22 +314,22 @@ export default function AssetNew() {
         <CardHeader><CardTitle className="text-base">الإهلاك</CardTitle></CardHeader>
         <CardContent className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {form.category === "land" ? (
-            <div className="md:col-span-3 rounded-md border border-sky-500/25 dark:border-sky-400/30 bg-sky-500/10 dark:bg-sky-400/10 p-3.5 text-sm text-sky-900 dark:text-sky-200">
+            <div className="md:col-span-3 rounded-md border border-[var(--sem-info)]/35 bg-[var(--sem-info-bg)] p-3.5 text-sm text-[var(--sem-info)]">
               <p className="font-semibold mb-0.5">أصل غير خاضع للاستهلاك (الأراضي)</p>
-              <p className="text-xs text-sky-800/85 dark:text-sky-200/80">
+              <p className="text-xs text-foreground/85">
                 الأراضي غير قابلة للإهلاك؛ تبقى قيمتها الدفترية مساوية لتكلفة الاقتناء.
               </p>
             </div>
           ) : (
             <>
               <div className="space-y-1">
-                <Label>الطريقة</Label>
-                <AppSelect className="h-9" value={form.method} onValueChange={(next) => set({ method: next as "sl" | "db" })}>
+                <Label htmlFor="asset-new-method">الطريقة</Label>
+                <AppSelect id="asset-new-method" aria-label="طريقة الإهلاك" className="h-9" value={form.method} onValueChange={(next) => set({ method: next as "sl" | "db" })}>
                   {DEPRECIATION_METHODS.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
                 </AppSelect>
               </div>
-              <div className="space-y-1"><Label>العمر الإنتاجي (سنوات) *</Label><Input dir="ltr" inputMode="numeric" value={form.usefulLifeYears} onChange={(e) => set({ usefulLifeYears: e.target.value.replace(/\D/g, "") })} /></div>
-              <div className="space-y-1"><Label>القيمة التخريدية (د.ع)</Label><MoneyInput value={form.salvageValue} onChange={(salvageValue) => set({ salvageValue })} decimals={0} placeholder="0" /></div>
+              <div className="space-y-1"><Label htmlFor="asset-new-life">العمر الإنتاجي (سنوات) *</Label><Input id="asset-new-life" aria-label="العمر الإنتاجي بالسنوات" dir="ltr" inputMode="numeric" value={form.usefulLifeYears} onChange={(e) => set({ usefulLifeYears: e.target.value.replace(/\D/g, "") })} /></div>
+              <div className="space-y-1"><Label htmlFor="asset-new-salvage">القيمة التخريدية (د.ع)</Label><MoneyInput id="asset-new-salvage" ariaLabel="القيمة التخريدية" value={form.salvageValue} onChange={(salvageValue) => set({ salvageValue })} decimals={0} placeholder="0" /></div>
               <div className="md:col-span-3 rounded-md border bg-muted/30 p-3 flex items-center justify-between">
                 <span className="text-sm text-muted-foreground">القسط السنوي المُقدَّر ({DEPRECIATION_METHODS.find((m) => m.key === form.method)?.short})</span>
                 <span className="text-lg font-bold tabular-nums" dir="ltr">{iqd(annual)} د.ع</span>

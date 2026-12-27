@@ -103,11 +103,11 @@ export function QuranSidebarCard() {
             <button
               type="button"
               onClick={toggleMinimized}
-              className="min-w-0 flex-1 flex items-center justify-between gap-1 text-start truncate text-[11px] text-white/90 hover:text-white"
+              className="min-w-0 flex-1 flex items-center justify-between gap-1 text-start truncate text-xs text-white/90 hover:text-white"
               title="اضغط لتوسيع مشغل القرآن الكريم"
             >
               <span className="font-bold truncate">إذاعة القرآن</span>
-              <span className="text-[10px] text-white/75 truncate">
+              <span className="text-2xs text-white/75 truncate">
                 {currentSurah.name} · {currentReciter.name.split(" ")[0]}
               </span>
             </button>
@@ -159,9 +159,9 @@ export function QuranSidebarCard() {
 
                 {isPlaying && (
                   <div className="flex items-end gap-0.5 h-3 ms-0.5" aria-hidden>
-                    <span className="w-0.5 bg-emerald-500 rounded-full animate-[pulse_0.6s_ease-in-out_infinite] h-2" />
-                    <span className="w-0.5 bg-emerald-500 rounded-full animate-[pulse_0.4s_ease-in-out_infinite] h-3" />
-                    <span className="w-0.5 bg-emerald-500 rounded-full animate-[pulse_0.8s_ease-in-out_infinite] h-1.5" />
+                    <span className="w-0.5 bg-primary rounded-full animate-[pulse_0.6s_ease-in-out_infinite] h-2" />
+                    <span className="w-0.5 bg-primary rounded-full animate-[pulse_0.4s_ease-in-out_infinite] h-3" />
+                    <span className="w-0.5 bg-primary rounded-full animate-[pulse_0.8s_ease-in-out_infinite] h-1.5" />
                   </div>
                 )}
               </div>
@@ -205,7 +205,7 @@ export function QuranSidebarCard() {
                   title="اضغط لتغيير السورة من الفهرس"
                 >
                   {currentSurah.name}
-                  <span className="text-[10px] font-normal text-muted-foreground ms-0.5">
+                  <span className="text-2xs font-normal text-muted-foreground ms-0.5">
                     ({currentSurah.type})
                   </span>
                 </button>
@@ -213,10 +213,10 @@ export function QuranSidebarCard() {
                   <button
                     type="button"
                     onClick={resumeFromBookmark}
-                    className="inline-flex items-center gap-0.5 px-1 py-0.2 text-[9px] font-bold rounded bg-primary/15 text-primary hover:bg-primary/25 transition-colors cursor-pointer shrink-0"
+                    className="inline-flex items-center gap-0.5 px-1 py-0.5 text-2xs font-bold rounded bg-primary/15 text-primary hover:bg-primary/25 transition-colors cursor-pointer shrink-0 tabular-nums"
                     title={`استئناف التلاوة من الدقيقة ${formatTime(savedPosition)}`}
                   >
-                    <RotateCcw className="size-2" aria-hidden />
+                    <RotateCcw className="size-2.5" aria-hidden />
                     <span>{formatTime(savedPosition)}</span>
                   </button>
                 )}
@@ -226,7 +226,7 @@ export function QuranSidebarCard() {
               <button
                 type="button"
                 onClick={() => setReciterModalOpen(true)}
-                className="flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-muted/60 hover:bg-primary/15 hover:text-primary text-muted-foreground text-[10px] font-medium transition-colors truncate max-w-[110px]"
+                className="flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-muted/60 hover:bg-primary/15 hover:text-primary text-muted-foreground text-2xs font-medium transition-colors truncate max-w-[110px]"
                 title="اضغط لتغيير القارئ (17 قارئاً معتمداً)"
               >
                 <Mic2 className="size-2.5 text-primary shrink-0" aria-hidden />
@@ -330,7 +330,7 @@ export function QuranSidebarCard() {
                 />
               </div>
 
-              <div className="flex items-center justify-between text-[9px] text-muted-foreground font-mono tabular-nums px-0.5">
+              <div className="flex items-center justify-between text-2xs text-muted-foreground font-mono tabular-nums px-0.5">
                 <span>{formatTime(currentTime)}</span>
                 <span>{formatTime(duration)}</span>
               </div>

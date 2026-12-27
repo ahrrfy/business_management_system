@@ -263,7 +263,7 @@ export function MaterialSubstitutionDialog({
                   <input type="radio" name="substitutionScope" value="adhoc" checked={scope === "adhoc"} onChange={() => setScope("adhoc")} className="mt-0.5" />
                   <div>
                     <div className="font-semibold text-foreground">تطبيق على أمر التشغيل الحالي فقط</div>
-                    <div className="text-[11px] text-muted-foreground">دفعة إسعافية مؤقتة دون تغيير بطاقة الوصفة</div>
+                    <div className="text-2xs text-muted-foreground">دفعة إسعافية مؤقتة دون تغيير بطاقة الوصفة</div>
                   </div>
                 </label>
 
@@ -274,7 +274,7 @@ export function MaterialSubstitutionDialog({
                       <span>اعتماد دائم وتحديث الوصفة</span>
                       {!canUpdatePermanently && <Lock aria-hidden className="size-3 text-muted-foreground" />}
                     </div>
-                    <div className="text-[11px] text-muted-foreground">حفظ ذري وتحديث شجرة المواد ومزامنة البكجات</div>
+                    <div className="text-2xs text-muted-foreground">حفظ ذري وتحديث شجرة المواد ومزامنة البكجات</div>
                   </div>
                 </label>
               </div>
@@ -284,13 +284,13 @@ export function MaterialSubstitutionDialog({
                   <Check aria-hidden className="size-3.5 text-primary" />
                   <span>اعتماد دائم وتحديث بطاقة الوصفة الرسمية</span>
                 </div>
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-2xs text-muted-foreground">
                   سيتم استبدال المادة بشكل دائم في بنية الوصفة مع أقفال 2PL ومزامنة تكاليف البكجات.
                 </p>
               </div>
             )}
             {canAdHoc && !canUpdatePermanently && (
-              <p className="text-[11px] text-muted-foreground flex items-center gap-1">
+              <p className="text-2xs text-muted-foreground flex items-center gap-1">
                 <Info aria-hidden className="size-3 text-muted-foreground shrink-0" />
                 <span>التحديث الدائم للوصفة مقصور على دور مدير فأعلى لحماية التكاليف والتسعير.</span>
               </p>
@@ -323,7 +323,7 @@ export function MaterialSubstitutionDialog({
                   <span className="text-muted-foreground">المتاح: {formatQuantity(substituteVariant.stockBase)} {substituteVariant.unitName}</span>
                 </div>
                 <div className="font-medium text-xs">{substituteVariant.productName}</div>
-                <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
+                <div className="flex items-center gap-3 text-2xs text-muted-foreground">
                   <span dir="ltr">SKU: {substituteVariant.sku}</span>
                   <span>كلفة الأساس: {fmt(substituteVariant.costPriceBase)} د.ع</span>
                 </div>
@@ -338,17 +338,17 @@ export function MaterialSubstitutionDialog({
           {/* الكمية والوحدة */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-end">
             <div className="space-y-1">
-              <Label className="text-xs font-semibold">
+              <Label htmlFor="mat-sub-qty" className="text-xs font-semibold">
                 كمية البديل لكل وحدة ناتج ({selectedUnit?.unitName ?? substituteVariant?.unitName ?? originalUnitName ?? "وحدة"})
               </Label>
-              <Input dir="ltr" value={qty} onChange={(e) => setQty(e.target.value)} placeholder="الكمية المعيارية" />
-              <p className="text-[10px] text-muted-foreground">يُحوَّل الرقم تلقائياً عند تبديل وحدة القياس.</p>
+              <Input id="mat-sub-qty" dir="ltr" value={qty} onChange={(e) => setQty(e.target.value)} placeholder="الكمية المعيارية" />
+              <p className="text-xs text-muted-foreground">يُحوَّل الرقم تلقائياً عند تبديل وحدة القياس.</p>
             </div>
 
             {substituteUnits.length > 0 && (
               <div className="space-y-1">
-                <Label className="text-xs font-semibold">وحدة القياس للبديل</Label>
-                <AppSelect className="h-9" value={selectedUnitId} onValueChange={handleUnitChange}>
+                <Label htmlFor="mat-sub-unit" className="text-xs font-semibold">وحدة القياس للبديل</Label>
+                <AppSelect id="mat-sub-unit" className="h-9" value={selectedUnitId} onValueChange={handleUnitChange}>
                   {substituteUnits.map((u) => (
                     <option key={u.productUnitId} value={String(u.productUnitId)}>
                       {u.unitName}{u.isBaseUnit ? " (أساس)" : ` × ${u.conversionFactor}`}
@@ -356,7 +356,7 @@ export function MaterialSubstitutionDialog({
                   ))}
                 </AppSelect>
                 {selectedUnit && (
-                  <p className="text-[10px] text-muted-foreground">
+                  <p className="text-2xs text-muted-foreground">
                     عدد القطع بالعبوة: {selectedUnit.conversionFactor}
                     {Number(selectedUnit.conversionFactor) > 1 && (
                       <span className="text-primary font-semibold ms-1">
@@ -384,12 +384,12 @@ export function MaterialSubstitutionDialog({
           {scope === "permanent" && (
             <div className="space-y-2 border-t pt-2.5">
               <div className="space-y-1">
-                <Label className="text-xs font-semibold">سبب الاستبدال (للتوثيق والتدقيق)</Label>
-                <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="مثلاً: انقطاع المادة من المورّد" />
+                <Label htmlFor="mat-sub-reason" className="text-xs font-semibold">سبب الاستبدال (للتوثيق والتدقيق)</Label>
+                <Input id="mat-sub-reason" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="مثلاً: انقطاع المادة من المورّد" />
               </div>
               <div className="space-y-1">
-                <Label className="text-xs font-semibold">ملاحظة إضافية (اختياري)</Label>
-                <Input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="أي تفاصيل فنية عن البديل" />
+                <Label htmlFor="mat-sub-notes" className="text-xs font-semibold">ملاحظة إضافية (اختياري)</Label>
+                <Input id="mat-sub-notes" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="أي تفاصيل فنية عن البديل" />
               </div>
             </div>
           )}

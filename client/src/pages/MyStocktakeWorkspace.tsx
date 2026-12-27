@@ -848,7 +848,7 @@ export default function MyStocktakeWorkspace() {
                       </span>
                     ) : null}
                   </span>
-                  <span className="block truncate text-[11px] font-normal text-muted-foreground">
+                  <span className="block truncate text-2xs font-normal text-muted-foreground">
                     السبب: {task.reason}
                   </span>
                 </span>

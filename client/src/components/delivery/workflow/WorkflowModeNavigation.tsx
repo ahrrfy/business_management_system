@@ -37,15 +37,21 @@ const MODE_ICONS = {
 } as const;
 
 const MODE_TAB_ACTIVE_CLS: Record<WorkflowMode, string> = {
-  assignment: "border-primary bg-primary/10 text-primary",
-  money: "border-[var(--sem-pos)] bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]",
-  returns: "border-[var(--sem-warn)] bg-[var(--sem-warn-bg)] text-[var(--sem-warn)]",
+  assignment:
+    "border-border/80 bg-[var(--macos-pill-bg,var(--card))] text-primary shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]",
+  money:
+    "border-border/80 bg-[var(--macos-pill-bg,var(--card))] text-[var(--sem-pos)] shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]",
+  returns:
+    "border-border/80 bg-[var(--macos-pill-bg,var(--card))] text-[var(--sem-warn)] shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]",
 };
 
 const MODE_ACTION_ACTIVE_CLS: Record<WorkflowMode, string> = {
-  assignment: "border-primary bg-primary text-primary-foreground",
-  money: "border-[var(--sem-pos)] bg-[var(--sem-pos)] text-background",
-  returns: "border-[var(--sem-warn)] bg-[var(--sem-warn)] text-background",
+  assignment:
+    "border-border/80 bg-[var(--macos-pill-bg,var(--card))] text-primary shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]",
+  money:
+    "border-border/80 bg-[var(--macos-pill-bg,var(--card))] text-[var(--sem-pos)] shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]",
+  returns:
+    "border-border/80 bg-[var(--macos-pill-bg,var(--card))] text-[var(--sem-warn)] shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]",
 };
 
 const OPERATION_ICONS = {
@@ -89,11 +95,12 @@ export function WorkflowModeNavigation({
 
   return (
     <div
-      className="shrink-0 border-b bg-card"
+      role="region"
+      className="shrink-0 space-y-1.5 border-b border-border/80 bg-card/88 px-2.5 py-2 backdrop-blur-xl"
       aria-label="أوضاع سير عمل التوصيل"
     >
       <div
-        className="grid grid-cols-3 border-b"
+        className="flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] backdrop-blur-lg [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         role="tablist"
         aria-label="المحطات الرئيسية"
       >
@@ -110,14 +117,15 @@ export function WorkflowModeNavigation({
               aria-controls="workflow-active-panel"
               disabled={disabled}
               title={disabled ? `${disabledReason} ${nextStep}` : mode.tooltip}
+              onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
               onClick={() => {
                 if (!selected) onModeChange(mode.key);
               }}
               className={cn(
-                "flex min-h-10 items-center justify-center gap-2 border-s-2 border-transparent px-3 py-1.5 text-sm font-extrabold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset disabled:cursor-not-allowed disabled:opacity-55 sm:border-s-0 sm:border-b-2",
+                "flex min-h-10 flex-1 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-transparent px-3 py-1.5 text-sm font-extrabold transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring)] disabled:cursor-not-allowed disabled:opacity-55",
                 selected
                   ? MODE_TAB_ACTIVE_CLS[mode.key]
-                  : "text-muted-foreground hover:bg-muted/50 hover:text-foreground",
+                  : "text-muted-foreground hover:text-foreground",
               )}
             >
               <Icon aria-hidden className="size-4" />
@@ -127,81 +135,85 @@ export function WorkflowModeNavigation({
         })}
       </div>
 
-      <div
-        className="flex min-h-9 flex-wrap items-center gap-1.5 px-3 py-1"
-        role="tablist"
-        aria-label="إجراءات المحطة المختارة"
-      >
-        <span className="text-xs font-bold text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="shrink-0 whitespace-nowrap ps-1 text-xs font-bold text-muted-foreground">
           الإجراء:
         </span>
-        {currentMode.operations.map((operation) => {
-          const Icon = OPERATION_ICONS[operation.section];
-          const selected =
-            activeSection === operation.section &&
-            (!showCollectSubActions || !activeCollectAction);
-          return (
-            <button
-              key={operation.section}
-              id={`workflow-tab-${operation.section}`}
-              type="button"
-              role="tab"
-              aria-selected={selected}
-              aria-controls="workflow-active-panel"
-              disabled={disabled}
-              title={
-                disabled ? `${disabledReason} ${nextStep}` : operation.tooltip
-              }
-              onClick={() => {
-                if (
-                  operation.section === "collect" &&
-                  showCollectSubActions &&
-                  activeCollectAction
-                ) {
-                  onCollectActionChange(null);
-                  return;
-                }
-                onSectionChange(operation.section);
-              }}
-              className={cn(
-                "inline-flex min-h-8 items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-55",
-                selected
-                  ? MODE_ACTION_ACTIVE_CLS[activeMode]
-                  : "border-border bg-background text-foreground hover:bg-muted",
-              )}
-            >
-              <Icon aria-hidden className="size-3.5" />
-              {operation.label}
-            </button>
-          );
-        })}
-        {showCollectSubActions &&
-          COLLECT_SUB_ACTIONS.map((sub) => {
-            const SubIcon = sub.Icon;
-            const selected = activeCollectAction === sub.action;
+        <div
+          className="inline-flex min-h-9 max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] backdrop-blur-lg [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          role="tablist"
+          aria-label="إجراءات المحطة المختارة"
+        >
+          {currentMode.operations.map((operation) => {
+            const Icon = OPERATION_ICONS[operation.section];
+            const selected =
+              activeSection === operation.section &&
+              (!showCollectSubActions || !activeCollectAction);
             return (
               <button
-                key={sub.action}
-                id={`workflow-tab-collect-${sub.action}`}
+                key={operation.section}
+                id={`workflow-tab-${operation.section}`}
                 type="button"
                 role="tab"
                 aria-selected={selected}
                 aria-controls="workflow-active-panel"
                 disabled={disabled}
-                title={disabled ? `${disabledReason} ${nextStep}` : sub.tooltip}
-                onClick={() => onCollectActionChange(sub.action)}
+                title={
+                  disabled ? `${disabledReason} ${nextStep}` : operation.tooltip
+                }
+                onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
+                onClick={() => {
+                  if (
+                    operation.section === "collect" &&
+                    showCollectSubActions &&
+                    activeCollectAction
+                  ) {
+                    onCollectActionChange(null);
+                    return;
+                  }
+                  onSectionChange(operation.section);
+                }}
                 className={cn(
-                  "inline-flex min-h-8 items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-55",
+                  "inline-flex min-h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1 text-xs font-bold transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring)] disabled:cursor-not-allowed disabled:opacity-55",
                   selected
                     ? MODE_ACTION_ACTIVE_CLS[activeMode]
-                    : "border-border bg-background text-foreground hover:bg-muted",
+                    : "border-transparent text-muted-foreground hover:text-foreground",
                 )}
               >
-                <SubIcon aria-hidden className="size-3.5" />
-                {sub.label}
+                <Icon aria-hidden className="size-3.5" />
+                {operation.label}
               </button>
             );
           })}
+          {showCollectSubActions &&
+            COLLECT_SUB_ACTIONS.map((sub) => {
+              const SubIcon = sub.Icon;
+              const selected = activeCollectAction === sub.action;
+              return (
+                <button
+                  key={sub.action}
+                  id={`workflow-tab-collect-${sub.action}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  aria-controls="workflow-active-panel"
+                  disabled={disabled}
+                  title={disabled ? `${disabledReason} ${nextStep}` : sub.tooltip}
+                  onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
+                  onClick={() => onCollectActionChange(sub.action)}
+                  className={cn(
+                    "inline-flex min-h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1 text-xs font-bold transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring)] disabled:cursor-not-allowed disabled:opacity-55",
+                    selected
+                      ? MODE_ACTION_ACTIVE_CLS[activeMode]
+                      : "border-transparent text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <SubIcon aria-hidden className="size-3.5" />
+                  {sub.label}
+                </button>
+              );
+            })}
+        </div>
         {disabled && (
           <p className="basis-full text-xs text-destructive" role="status">
             {disabledReason} <span className="font-bold">الخطوة التالية:</span>{" "}

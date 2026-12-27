@@ -304,7 +304,7 @@ export default function StocktakeReview() {
     <>
       {row.productName}
       {variantDescriptor(row) ? " — " + variantDescriptor(row) : ""}
-      <span className="ms-1 font-mono text-[10px] text-muted-foreground" dir="ltr">
+      <span className="ms-1 font-mono text-2xs text-muted-foreground" dir="ltr">
         {row.sku}
       </span>
     </>
@@ -746,16 +746,16 @@ export default function StocktakeReview() {
           {isApproved ? (
             <Link href={`/stocktakes/${sessionId}/report`}>
               <Button
+                variant="success"
                 size="lg"
-                className="bg-[var(--money-positive)] text-white hover:opacity-90"
               >
                 المحضر والتقرير ←
               </Button>
             </Link>
           ) : (
             <Button
+              variant="success"
               size="lg"
-              className="bg-[var(--money-positive)] text-white hover:opacity-90"
               disabled={approveDisabled}
               title={approveTitle}
               onClick={onApproveClick}
@@ -977,7 +977,7 @@ export default function StocktakeReview() {
           </div>
         )}
       {barriers.requiresDualSign && !isApproved && (
-        <div className="flex flex-wrap items-start gap-1.5 rounded-lg border border-violet-200 bg-violet-50 px-4 py-2.5 text-sm text-violet-800">
+        <div className="flex flex-wrap items-start gap-1.5 rounded-lg border border-[var(--sec3-chipbd)] bg-[var(--sec3-chip)] px-4 py-2.5 text-sm text-[var(--sec3-ink)]">
           <Pen aria-hidden className="mt-0.5 size-4 shrink-0" />
           <span>
             <span className="font-bold">اعتماد مزدوج (توقيعان):</span>{" "}
@@ -1066,16 +1066,22 @@ export default function StocktakeReview() {
       {/* أدوات الجدول + الجدول */}
       <Card className="gap-0 py-0">
         <div className="flex flex-wrap items-center gap-3 border-b p-3">
-          <div className="flex flex-wrap rounded-lg border bg-muted p-0.5">
+          <div
+            role="tablist"
+            aria-label="تصفية بنود مراجعة الجرد"
+            className="inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
             {FILTERS.map(([k, l]) => (
               <button
                 key={k}
                 type="button"
+                role="tab"
+                aria-selected={filter === k}
                 onClick={() => setFilter(k)}
-                className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                className={`inline-flex min-h-8 shrink-0 items-center whitespace-nowrap rounded-lg border px-3 py-1 text-xs font-semibold transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] ${
                   filter === k
-                    ? "bg-card shadow-sm"
-                    : "text-muted-foreground hover:text-foreground"
+                    ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+                    : "border-transparent text-muted-foreground hover:text-foreground"
                 }`}
               >
                 {l}
@@ -1093,8 +1099,8 @@ export default function StocktakeReview() {
                 تحديد الجاهز المعروض ({nf(Math.min(shownReady.length, 500))})
               </Button>
               <Button
+                variant="success"
                 size="sm"
-                className="bg-[var(--stock-ok)] text-white hover:opacity-90"
                 disabled={!canOperation("stocktakes.approveItems") || (selectedReady.length === 0 || approveItems.isPending)}
                 onClick={() => void approveSelectedItems()}
               >

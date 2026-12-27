@@ -139,7 +139,7 @@ export function ReviewApprovalDialogs({
                 maxLength={500}
                 placeholder="مثال: ثُبت من وحدة اللتر عامل 12,500 ومن الكتالوج أن 0.92 هي تكلفة وحدة الأساس"
               />
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-2xs text-muted-foreground">
                 يُحفظ السبب والإجماليان وأكبر الفروقات في سجل تدقيق ذري.
               </p>
             </div>
@@ -297,7 +297,7 @@ export function ReviewApprovalDialogs({
             )}
             <NegativeSettlementBanner count={negativeSettleCount} />
             {barriers.requiresDualSign && s.firstSign && (
-              <p className="flex items-start gap-1.5 rounded-md bg-violet-50 px-3 py-2 text-xs text-violet-800">
+              <p className="flex items-start gap-1.5 rounded-md border border-[var(--sec3-chipbd)] bg-[var(--sec3-chip)] px-3 py-2 text-xs text-[var(--sec3-ink)]">
                 <Pen aria-hidden className="mt-0.5 size-3.5 shrink-0" />
                 <span>
                   اعتماد مزدوج: التوقيع الأول {s.firstSign.byName} ·{" "}
@@ -316,7 +316,7 @@ export function ReviewApprovalDialogs({
               رجوع
             </Button>
             <Button
-              className="bg-[var(--money-positive)] text-white hover:opacity-90"
+              variant="success"
               disabled={
                 !canOperation("stocktakes.approve") || approve.isPending
               }

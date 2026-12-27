@@ -321,6 +321,7 @@ export function ConsignmentsTab({
           aria-label="بحث إرساليات الشركة"
         />
         <AppSelect
+          aria-label="تصفية حسب حالة الإرسالية"
           value={state}
           onValueChange={(value) => onState(value as OrderState)}
         >

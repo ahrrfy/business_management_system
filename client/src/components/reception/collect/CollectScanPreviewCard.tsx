@@ -50,7 +50,7 @@ function BarcodeCustomerCollection({
         <div className="flex flex-wrap items-center gap-2">
           <p className="text-sm font-bold">تحصيل العميل</p>
           {shipmentInvoiceCount > 1 && (
-            <Badge variant="outline" className="text-[11px] font-bold tabular-nums">
+            <Badge variant="outline" className="text-2xs font-bold tabular-nums">
               شحنة مجمعة · {shipmentInvoiceCount} فواتير
             </Badge>
           )}
@@ -128,7 +128,7 @@ export function CollectScanPreviewCard(p: CollectScanPreviewCardProps) {
           scanContext.preview.group?.consignmentIds?.length ??
           0) > 1 && (
           <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="outline" className="text-[11px] font-bold tabular-nums">
+            <Badge variant="outline" className="text-2xs font-bold tabular-nums">
               شحنة مجمعة ·{" "}
               {scanContext.preview.group?.invoiceIds?.length ??
                 scanContext.preview.group?.consignmentIds?.length}{" "}

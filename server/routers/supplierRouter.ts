@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isSafeAttachmentUrl } from "@shared/attachmentUrl";
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
 import { isElevated, maskBankFields, maskSupplierSensitive } from "../lib/redact";
@@ -126,7 +127,10 @@ export const supplierRouter = router({
         abandonedAfterMonths: z.number().int().min(1).max(120).nullish(),
         autoSettleThreshold: z.string().max(20).nullish(),
         agreementNotes: z.string().nullish(),
-        agreementAttachmentUrl: z.string().nullish(),
+        agreementAttachmentUrl: z.string().max(3_000_000).nullish().refine(
+          (v) => isSafeAttachmentUrl(v, { allowPdf: true }),
+          "رابط مرفق الاتفاقية غير آمن أو بصيغة غير مدعومة.",
+        ),
         // رصيد افتتاحي اختياري + اتجاه الدين (المورّد: موجب افتراضاً = «علينا له»).
         openingBalance: z.string().nullish(),
         openingBalanceDirection: z.enum(["OWED_TO_US", "OWED_BY_US"]).optional(),
@@ -176,7 +180,10 @@ export const supplierRouter = router({
         abandonedAfterMonths: z.number().int().min(1).max(120).nullish(),
         autoSettleThreshold: z.string().max(20).nullish(),
         agreementNotes: z.string().nullish(),
-        agreementAttachmentUrl: z.string().nullish(),
+        agreementAttachmentUrl: z.string().max(3_000_000).nullish().refine(
+          (v) => isSafeAttachmentUrl(v, { allowPdf: true }),
+          "رابط مرفق الاتفاقية غير آمن أو بصيغة غير مدعومة.",
+        ),
         // تصحيح الرصيد الافتتاحي (إدخال أوّليّ خاطئ) — حقلٌ ماليّ للأدمن/المدير وحدهما (يُجرَّد أدناه).
         openingBalance: z.string().nullish(),
         openingBalanceDirection: z.enum(["OWED_TO_US", "OWED_BY_US"]).optional(),

@@ -507,7 +507,7 @@ export default function MonthlyClosePack() {
 
       <div className="flex flex-wrap items-center gap-3">
         <div className="flex items-center gap-1.5">
-          <span className="text-[11px] text-muted-foreground">الشهر</span>
+          <span className="text-2xs text-muted-foreground">الشهر</span>
           <MonthPicker
             value={month}
             onChange={setMonth}
@@ -517,8 +517,10 @@ export default function MonthlyClosePack() {
         </div>
         {canChooseBranch && (
           <div className="flex items-center gap-1.5">
-            <label className="text-[11px] text-muted-foreground">الفرع</label>
+            <label htmlFor="monthly-close-branch" className="text-2xs text-muted-foreground">الفرع</label>
             <AppSelect
+              id="monthly-close-branch"
+              aria-label="الفرع"
               className="h-8"
               value={String(branchId)}
               onValueChange={(next) =>
@@ -889,7 +891,7 @@ export default function MonthlyClosePack() {
             </CardContent>
           </Card>
 
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-2xs text-muted-foreground">
             {hist
               ? "ذمم العملاء/الموردين أعلاه مبنيّة من الدفتر حتى نهاية الشهر المختار (لا الآن)."
               : posAsOf.isLoading

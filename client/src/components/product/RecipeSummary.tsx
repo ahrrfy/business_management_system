@@ -28,7 +28,7 @@ export function RecipeSummary({
       {/* بطاقات الإحصاء والتكلفة المحسوبة وهامش الربحية والطاقة الإنتاجية */}
       <div className="grid grid-cols-1 min-[420px]:grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-2.5">
         <div className="p-3 rounded-lg border bg-card text-card-foreground">
-          <span className="text-[11px] text-muted-foreground block font-medium">
+          <span className="text-2xs text-muted-foreground block font-medium">
             تكلفة المواد الخام
           </span>
           <span
@@ -37,13 +37,13 @@ export function RecipeSummary({
           >
             {formatIqd(calculatedCosts.materialsTotal.toString())}
           </span>
-          <span className="text-[10px] text-muted-foreground">
+          <span className="text-2xs text-muted-foreground">
             لكل وحدة ناتج أساسية
           </span>
         </div>
 
         <div className="p-3 rounded-lg border bg-card text-card-foreground">
-          <span className="text-[11px] text-muted-foreground block font-medium">
+          <span className="text-2xs text-muted-foreground block font-medium">
             أجور العمالة المباشرة
           </span>
           <span
@@ -52,13 +52,13 @@ export function RecipeSummary({
           >
             {formatIqd(calculatedCosts.labor.toString())}
           </span>
-          <span className="text-[10px] text-muted-foreground">
+          <span className="text-2xs text-muted-foreground">
             لكل وحدة ناتج
           </span>
         </div>
 
         <div className="p-3 rounded-lg border bg-card text-card-foreground">
-          <span className="text-[11px] text-muted-foreground block font-medium">
+          <span className="text-2xs text-muted-foreground block font-medium">
             نسبة الهدر المعياري
           </span>
           <span
@@ -67,13 +67,13 @@ export function RecipeSummary({
           >
             {calculatedCosts.wastePct.mul(100).toFixed(1)}%
           </span>
-          <span className="text-[10px] text-muted-foreground">
+          <span className="text-2xs text-muted-foreground">
             تُمتص في كلفة الوحدة
           </span>
         </div>
 
         <div className="p-3 rounded-lg border bg-primary/5 border-primary/20 text-primary">
-          <span className="text-[11px] text-primary/80 block font-medium">
+          <span className="text-2xs text-primary/80 block font-medium">
             كلفة الوحدة المعيارية
           </span>
           <span
@@ -82,7 +82,7 @@ export function RecipeSummary({
           >
             {formatIqd(calculatedCosts.totalUnitCost.toString())}
           </span>
-          <span className="text-[10px] text-primary/70">
+          <span className="text-2xs text-primary/70">
             المواد + العمالة + الهدر
           </span>
         </div>
@@ -92,14 +92,14 @@ export function RecipeSummary({
           className={cn(
             "p-3 rounded-lg border",
             stockCheckQ.isError
-              ? "bg-amber-50/60 border-amber-500/30 text-amber-950 dark:bg-amber-950/20 dark:text-amber-300"
+              ? "bg-[var(--sem-warn-bg)] border-[var(--sem-warn)]/30 text-[var(--sem-warn)]"
               : !stockCheckQ.isError && stockData && stockData.maxCapacity > 0
-                ? "bg-emerald-50/60 border-emerald-500/30 text-emerald-950 dark:bg-emerald-950/20 dark:text-emerald-300"
+                ? "bg-[var(--sem-pos-bg)] border-[var(--sem-pos)]/30 text-[var(--sem-pos)]"
                 : "bg-muted/30 border-border text-foreground",
           )}
         >
           <div className="flex items-center justify-between">
-            <span className="text-[11px] text-muted-foreground block font-medium">
+            <span className="text-2xs text-muted-foreground block font-medium">
               الطاقة الإنتاجية الفورية
             </span>
             <Gauge className="size-3.5 text-muted-foreground" />
@@ -120,14 +120,14 @@ export function RecipeSummary({
                       ? "جارٍ الفحص..."
                       : "حدد الفرع"}
           </span>
-          <span className="text-[10px] text-muted-foreground block truncate">
+          <span className="text-2xs text-muted-foreground block truncate">
             {activeLinesForCheck.length === 0 ? (
               "أضف مواداً أولية للوصفة"
             ) : stockCheckQ.isError ? (
               <button
                 type="button"
                 onClick={() => void stockCheckQ.refetch()}
-                className="text-amber-700 dark:text-amber-400 font-medium underline cursor-pointer"
+                className="text-[var(--sem-warn)] font-medium underline cursor-pointer"
               >
                 فشل فحص الرصيد — انقر للإعادة
               </button>
@@ -157,14 +157,14 @@ export function RecipeSummary({
               ? profitability.isLoss
                 ? "bg-destructive/10 border-destructive/30 text-destructive"
                 : profitability.isLowMargin
-                  ? "bg-amber-50/60 border-amber-500/30 text-amber-900 dark:bg-amber-950/20 dark:text-amber-300"
-                  : "bg-emerald-50/60 border-emerald-500/30 text-emerald-950 dark:bg-emerald-950/20 dark:text-emerald-300"
+                  ? "bg-[var(--sem-warn-bg)] border-[var(--sem-warn)]/30 text-[var(--sem-warn)]"
+                  : "bg-[var(--sem-pos-bg)] border-[var(--sem-pos)]/30 text-[var(--sem-pos)]"
               : "bg-muted/30 border-border text-foreground",
           )}
         >
           <div className="flex items-center justify-between gap-1">
             <div className="flex items-center gap-1.5 flex-wrap min-w-0">
-              <span className="text-[11px] text-muted-foreground block font-medium truncate">
+              <span className="text-2xs text-muted-foreground block font-medium truncate">
                 هامش الربح{" "}
                 {profitability?.priceTier === "WHOLESALE" ? "(جملة)" : "(مفرق)"}
               </span>
@@ -176,7 +176,12 @@ export function RecipeSummary({
                       prev === "RETAIL" ? "WHOLESALE" : "RETAIL",
                     )
                   }
-                  className="text-[9px] px-1 py-0.5 rounded border border-primary/30 text-primary hover:bg-primary/10 transition-colors"
+                  aria-label={
+                    profitability.priceTier === "RETAIL"
+                      ? "التبديل إلى سعر الجملة"
+                      : "التبديل إلى سعر المفرق"
+                  }
+                  className="text-2xs px-1 py-0.5 rounded border border-primary/30 text-primary hover:bg-primary/10 transition-colors"
                   title="التبديل بين سعر المفرق وسعر الجملة"
                 >
                   {profitability.priceTier === "RETAIL" ? "جملة" : "مفرق"}
@@ -194,7 +199,7 @@ export function RecipeSummary({
               : "غير محدد"}
           </span>
           <span
-            className="text-[10px] text-muted-foreground block truncate"
+            className="text-2xs text-muted-foreground block truncate"
             dir="ltr"
           >
             {profitability
@@ -226,7 +231,7 @@ export function RecipeSummary({
       )}
 
       {profitability?.isLowMargin && !profitability?.isLoss && (
-        <div className="p-3 rounded-lg border border-amber-500/40 bg-amber-50/70 text-amber-800 dark:bg-amber-950/30 dark:text-amber-300 flex items-start gap-2.5 text-xs">
+        <div className="p-3 rounded-lg border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] text-[var(--sem-warn)] flex items-start gap-2.5 text-xs">
           <AlertTriangle className="size-4 shrink-0 mt-0.5" />
           <div className="space-y-0.5">
             <span className="font-bold block">تنبيه: هامش ربح منخفض</span>
@@ -244,7 +249,7 @@ export function RecipeSummary({
         stockData &&
         stockData.maxCapacity === 0 &&
         activeLinesForCheck.length > 0 && (
-          <div className="p-3 rounded-lg border border-amber-500/30 bg-amber-50/50 text-amber-800 dark:bg-amber-950/20 dark:text-amber-300 flex items-start gap-2.5 text-xs">
+          <div className="p-3 rounded-lg border border-[var(--sem-warn)]/30 bg-[var(--sem-warn-bg)] text-[var(--sem-warn)] flex items-start gap-2.5 text-xs">
             <AlertTriangle className="size-4 shrink-0 mt-0.5" />
             <div className="space-y-0.5">
               <span className="font-bold block">

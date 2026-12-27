@@ -377,9 +377,9 @@ export function PredictiveConsignmentSearchInput({
               aria-label="نتائج البحث والتوقع الذكي"
               className="max-h-96 overflow-y-auto divide-y divide-border/60"
             >
-              <div className="px-3 py-1.5 bg-muted/40 text-[11px] font-bold text-muted-foreground flex items-center justify-between">
+              <div className="px-3 py-1.5 bg-muted/40 text-2xs font-bold text-muted-foreground flex items-center justify-between">
                 <span>نتائج التوقع الذكي ({combinedResults.length})</span>
-                <span className="text-[10px]">استخدم الأسهم و Enter للاختيار</span>
+                <span className="text-2xs">استخدم الأسهم و Enter للاختيار</span>
               </div>
 
               {combinedResults.map((item, index) => (

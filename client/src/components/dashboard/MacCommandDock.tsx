@@ -366,7 +366,7 @@ export function MacCommandDock({
                     <div className="text-xs font-extrabold text-foreground">
                       مبيعات اليوم والوردية
                     </div>
-                    <div className="text-[11px] text-muted-foreground">
+                    <div className="text-xs text-muted-foreground">
                       {shiftData
                         ? `الوردية #${shiftData.id} مفتوحة منذ ${fmtTime(shiftData.openedAt)}`
                         : branchScope !== undefined && canViewTreasury
@@ -378,7 +378,7 @@ export function MacCommandDock({
                 {canViewReports && (
                   <Link
                     href="/reports"
-                    className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold bg-[#0A6B53]/10 text-[#0A6B53] dark:bg-[#3FB950]/15 dark:text-[#3FB950] hover:opacity-85 transition-opacity"
+                    className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold bg-[#0A6B53]/10 text-[#0A6B53] dark:bg-[#3FB950]/15 dark:text-[#3FB950] hover:opacity-85 transition-opacity"
                   >
                     <span>التقارير</span>
                     <ArrowUpLeft className="size-3" aria-hidden />
@@ -390,13 +390,13 @@ export function MacCommandDock({
                 <div className="grid grid-cols-2 gap-2.5 pt-3">
                   <div className="rounded-xl border border-border/70 bg-background/70 px-3 py-2.5 flex items-start justify-between gap-1">
                     <div>
-                      <div className="text-[11px] text-muted-foreground font-semibold">
+                      <div className="text-xs text-muted-foreground font-semibold">
                         مبيعات اليوم
                       </div>
                       <div className="mt-0.5 text-base font-black tabular-nums text-foreground">
                         {todaySalesValue}{" "}
                         {!metricsLoading && !todaySalesUnavailable && (
-                          <span className="text-[11px] font-bold text-muted-foreground">
+                          <span className="text-xs font-bold text-muted-foreground">
                             د.ع
                           </span>
                         )}
@@ -412,13 +412,13 @@ export function MacCommandDock({
                   </div>
 
                   <div className="rounded-xl border border-border/70 bg-background/70 px-3 py-2.5">
-                    <div className="text-[11px] text-muted-foreground font-semibold">
+                    <div className="text-xs text-muted-foreground font-semibold">
                       فواتير اليوم
                     </div>
                     <div className="mt-0.5 text-base font-black tabular-nums text-foreground">
                       {todayInvoicesValue}{" "}
                       {!metricsLoading && !todaySalesUnavailable && (
-                        <span className="text-[11px] font-bold text-muted-foreground">
+                        <span className="text-xs font-bold text-muted-foreground">
                           فاتورة
                         </span>
                       )}
@@ -487,7 +487,7 @@ export function MacCommandDock({
                   {(!isSearchFresh && !globalSearchQ.isError) ||
                   (globalSearchQ.isLoading && searchHits.length === 0) ? (
                     <div className="py-5 flex items-center justify-center gap-2 text-xs text-muted-foreground font-semibold">
-                      <Loader2 className="size-4 animate-spin text-[#0A6B53]" />
+                      <Loader2 className="size-4 animate-spin text-[#0A6B53] dark:text-[#3FB950]" />
                       <span>جارٍ البحث…</span>
                     </div>
                   ) : searchHits.length > 0 ? (
@@ -525,7 +525,7 @@ export function MacCommandDock({
                                     <div className="text-xs font-extrabold text-foreground truncate group-hover:underline">
                                       {hit.title}
                                     </div>
-                                    <div className="text-[11px] text-muted-foreground truncate">
+                                    <div className="text-xs text-muted-foreground truncate">
                                       {[hit.subtitle, stock, barcode]
                                         .filter(Boolean)
                                         .join(" · ")}
@@ -547,7 +547,7 @@ export function MacCommandDock({
                                       setActivePopover(null);
                                       setIslandExpanded(false);
                                     }}
-                                    className="h-7 px-2.5 rounded-lg bg-[#0A6B53] dark:bg-[#15803D] text-white text-[11px] font-bold inline-flex items-center gap-1 hover:opacity-90"
+                                    className="h-7 px-2.5 rounded-lg bg-[#0A6B53] dark:bg-[#15803D] text-white text-xs font-bold inline-flex items-center gap-1 hover:opacity-90"
                                   >
                                     <ShoppingCart className="size-3" aria-hidden />
                                     <span>بيع بالكاشير</span>
@@ -560,7 +560,7 @@ export function MacCommandDock({
                                       setActivePopover(null);
                                       setIslandExpanded(false);
                                     }}
-                                    className="h-7 px-2.5 rounded-lg border border-border bg-background hover:bg-accent text-foreground text-[11px] font-bold inline-flex items-center gap-1"
+                                    className="h-7 px-2.5 rounded-lg border border-border bg-background hover:bg-accent text-foreground text-xs font-bold inline-flex items-center gap-1"
                                   >
                                     <Tag className="size-3" aria-hidden />
                                     <span>ملصق سعر</span>
@@ -575,7 +575,7 @@ export function MacCommandDock({
                                       setActivePopover(null);
                                       setIslandExpanded(false);
                                     }}
-                                    className="h-7 px-2.5 rounded-lg border border-border bg-background hover:bg-accent text-foreground text-[11px] font-bold inline-flex items-center gap-1"
+                                    className="h-7 px-2.5 rounded-lg border border-border bg-background hover:bg-accent text-foreground text-xs font-bold inline-flex items-center gap-1"
                                   >
                                     <Camera className="size-3" aria-hidden />
                                     <span>تصوير</span>
@@ -612,12 +612,12 @@ export function MacCommandDock({
                                   <span className="text-xs font-bold text-foreground truncate">
                                     {hit.title}
                                   </span>
-                                  <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-[10px] font-bold text-muted-foreground">
+                                  <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-2xs font-bold text-muted-foreground">
                                     {ENTITY_SHORT_LABEL[hit.type] ?? hit.type}
                                   </span>
                                 </div>
                                 {hit.subtitle && (
-                                  <div className="text-[11px] text-muted-foreground truncate">
+                                  <div className="text-xs text-muted-foreground truncate">
                                     {hit.subtitle}
                                   </div>
                                 )}
@@ -627,7 +627,7 @@ export function MacCommandDock({
                               {hit.meta && (
                                 <span
                                   dir="ltr"
-                                  className="text-[11px] font-bold tabular-nums text-muted-foreground"
+                                  className="text-xs font-bold tabular-nums text-muted-foreground"
                                 >
                                   {hit.meta}
                                 </span>
@@ -672,7 +672,7 @@ export function MacCommandDock({
                 <span className="text-xs font-extrabold text-foreground">
                   بانتظار الإجراء
                 </span>
-                <span className="text-[11px] font-bold text-muted-foreground tabular-nums">
+                <span className="text-xs font-bold text-muted-foreground tabular-nums">
                   {fmtAr(queueItems.length)} بنود
                 </span>
               </div>
@@ -700,14 +700,14 @@ export function MacCommandDock({
                             {item.label}
                           </div>
                           {item.subText && (
-                            <div className="text-[10px] text-muted-foreground truncate">
+                            <div className="text-2xs text-muted-foreground truncate">
                               {item.subText}
                             </div>
                           )}
                         </div>
                       </div>
                       <span
-                        className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-extrabold tabular-nums ${pillColor}`}
+                        className={`shrink-0 rounded-full border px-2 py-0.5 text-xs font-extrabold tabular-nums ${pillColor}`}
                       >
                         {item.countText}
                       </span>
@@ -774,7 +774,7 @@ export function MacCommandDock({
                     className={`absolute -top-0.5 -right-0.5 size-2 rounded-full ring-2 ring-[#FAF8F3] dark:ring-[#131924] ${
                       shiftData || Number(todaySalesRawTotal) > 0
                         ? "bg-[#10B981]"
-                        : "bg-slate-400"
+                        : "bg-muted-foreground/50"
                     }`}
                   />
                 </span>
@@ -784,7 +784,7 @@ export function MacCommandDock({
                       {todaySalesValue}
                     </span>
                     {!metricsLoading && !todaySalesUnavailable && (
-                      <span className="text-[10px] font-bold text-muted-foreground">
+                      <span className="text-2xs font-bold text-muted-foreground">
                         د.ع
                       </span>
                     )}
@@ -812,7 +812,7 @@ export function MacCommandDock({
             }}
             className={`h-10 rounded-2xl flex items-center gap-2 px-3 transition-colors cursor-text ${
               islandExpanded
-                ? "w-[260px] sm:w-[310px] lg:w-[350px] bg-white dark:bg-[#0B0F15] border border-[#0A6B53]/55 dark:border-[#3FB950]/55 ring-[3px] ring-[#0A6B53]/12 dark:ring-[#3FB950]/16"
+                ? "w-[260px] sm:w-[310px] lg:w-[350px] bg-[var(--macos-well-bg,var(--card))] shadow-[var(--macos-well-shadow)] border border-[#0A6B53]/55 dark:border-[#3FB950]/55 ring-[3px] ring-[#0A6B53]/12 dark:ring-[#3FB950]/16"
                 : "w-[185px] sm:w-[215px] lg:w-[250px] bg-black/[0.035] dark:bg-white/[0.05] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] border border-transparent"
             }`}
           >
@@ -852,6 +852,7 @@ export function MacCommandDock({
                   ref={inputRef}
                   type="text"
                   dir="auto"
+                  aria-label="البحث السريع أو مسح الباركود"
                   value={query}
                   onChange={(e) => {
                     setScannedBarcode(null);
@@ -915,7 +916,7 @@ export function MacCommandDock({
                   للمتابعة
                 </span>
                 <span
-                  className={`min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-black tabular-nums inline-flex items-center justify-center ${
+                  className={`min-w-[20px] h-5 px-1.5 rounded-full text-xs font-black tabular-nums inline-flex items-center justify-center ${
                     urgentCount > 0
                       ? "bg-[var(--sem-neg)] text-background"
                       : "bg-[#C8940A]/18 text-[#B45309] dark:text-[#FBBF24]"

@@ -128,7 +128,7 @@ export default function SupplierPicker({ supplierId, onSupplierChange, label = "
                           {s.name}
                           {balanceOptionText(s.currentBalance, "supplier")}
                         </span>
-                        {s.phone && <span className="text-[11px] text-muted-foreground shrink-0" dir="ltr">{s.phone}</span>}
+                        {s.phone && <span className="text-2xs text-muted-foreground shrink-0" dir="ltr">{s.phone}</span>}
                       </button>
                     </li>
                   ))}

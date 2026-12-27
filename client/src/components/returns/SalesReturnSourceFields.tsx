@@ -54,7 +54,7 @@ export function SalesReturnSourceFields({
           {/* حقل الفاتورة الأصلية (اختياري) */}
           <div className="min-w-0 space-y-1">
             <div className="flex items-center justify-between">
-              <label className="text-[11px] font-semibold text-foreground">
+              <label htmlFor="sales-return-invoice-no" className="text-xs font-semibold text-foreground">
                 رقم الفاتورة (اختياري)
               </label>
               {salesInvoiceNo && (
@@ -64,7 +64,7 @@ export function SalesReturnSourceFields({
                     setSalesInvoiceNo("");
                     setInspectedInvoice(null);
                   }}
-                  className="text-[10px] text-muted-foreground hover:text-destructive"
+                  className="text-2xs text-muted-foreground hover:text-destructive"
                 >
                   مسح
                 </button>
@@ -72,6 +72,7 @@ export function SalesReturnSourceFields({
             </div>
             <div className="flex min-w-0 gap-1">
               <Input
+                id="sales-return-invoice-no"
                 value={salesInvoiceNo}
                 onChange={(e) => setSalesInvoiceNo(e.target.value)}
                 onKeyDown={(e) => {
@@ -99,7 +100,7 @@ export function SalesReturnSourceFields({
           {/* حقل العميل وسجل الزبائن */}
           <div className="min-w-0 space-y-1">
             <div className="flex items-center justify-between">
-              <label className="text-[11px] font-semibold text-foreground">
+              <label className="text-xs font-semibold text-foreground">
                 العميل / سجل الزبائن (اختياري)
               </label>
               {salesCustomerId && (
@@ -110,7 +111,7 @@ export function SalesReturnSourceFields({
                     setSalesCustomerName("");
                     setSalesCustomerPhone("");
                   }}
-                  className="text-[10px] text-muted-foreground hover:text-destructive"
+                  className="text-2xs text-muted-foreground hover:text-destructive"
                 >
                   إلغاء
                 </button>
@@ -148,7 +149,7 @@ export function SalesReturnSourceFields({
                         className="w-full text-right p-1.5 text-xs rounded hover:bg-muted flex items-center justify-between"
                       >
                         <span className="font-semibold">{c.name}</span>
-                        <span className="text-muted-foreground font-mono text-[11px]">
+                        <span className="text-muted-foreground font-mono text-2xs">
                           {c.phone || "—"}
                         </span>
                       </button>
@@ -160,35 +161,43 @@ export function SalesReturnSourceFields({
 
           {/* المسار المخزني للصنف: رجوع للرف أو تالف */}
           <div className="min-w-0 space-y-1">
-            <label className="text-[11px] font-semibold text-foreground">
+            <span id="sales-return-disposition-label" className="block text-xs font-semibold text-foreground">
               المسار المخزني للصنف
-            </label>
-            <div className="grid grid-cols-2 gap-1 bg-muted/40 p-0.5 rounded-lg border">
+            </span>
+            <div
+              role="radiogroup"
+              aria-labelledby="sales-return-disposition-label"
+              className="grid grid-cols-2 gap-1 rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-0.5 shadow-[var(--macos-trough-shadow)]"
+            >
               <button
                 type="button"
+                role="radio"
+                aria-checked={salesDisposition === "RESTOCK"}
                 onClick={() => setSalesDisposition("RESTOCK")}
                 className={cn(
-                  "h-7 px-2 rounded-md text-[11px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer",
+                  "h-8 px-2.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer outline-none focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]",
                   salesDisposition === "RESTOCK"
                     ? "bg-[var(--sem-pos)] text-background shadow-xs"
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                <RotateCcw className="size-3" aria-hidden />
+                <RotateCcw className="size-3.5" aria-hidden />
                 <span>رجوع للرف</span>
               </button>
 
               <button
                 type="button"
+                role="radio"
+                aria-checked={salesDisposition === "DAMAGED"}
                 onClick={() => setSalesDisposition("DAMAGED")}
                 className={cn(
-                  "h-7 px-2 rounded-md text-[11px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer",
+                  "h-8 px-2.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer outline-none focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]",
                   salesDisposition === "DAMAGED"
                     ? "bg-[var(--sem-warn)] text-background shadow-xs"
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                <AlertTriangle className="size-3" aria-hidden />
+                <AlertTriangle className="size-3.5" aria-hidden />
                 <span>تالف (خسارة)</span>
               </button>
             </div>
@@ -196,10 +205,11 @@ export function SalesReturnSourceFields({
 
           {/* سبب الإرجاع */}
           <div className="min-w-0 space-y-1">
-            <label className="text-[11px] font-semibold text-foreground">
+            <label htmlFor="sales-return-reason" className="text-xs font-semibold text-foreground">
               سبب الإرجاع / ملاحظة
             </label>
             <Input
+              id="sales-return-reason"
               value={salesReason}
               onChange={(e) => setSalesReason(e.target.value)}
               placeholder="رغبة العميل، مقاس، عيب مصنعي..."

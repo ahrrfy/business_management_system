@@ -131,7 +131,7 @@ export function GlobalNetworkBanner({
         type="button"
         size="sm"
         variant={severe ? "secondary" : "outline"}
-        className="h-6 px-2.5 text-[11px]"
+        className="h-6 px-2.5 text-xs"
         onClick={onRetry}
       >
         <RotateCcw aria-hidden className="ml-1 size-3" /> إعادة المحاولة الآن

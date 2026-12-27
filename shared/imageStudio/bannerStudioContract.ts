@@ -68,6 +68,87 @@ export const BANNER_CREATIVE_LENSES = [
     directionAr: "سلّط الضوء على ميزة عملية أو أثر ثانوي مفيد يغفل عنه الزبون عادةً.",
   },
 ] as const;
+export type BannerCreativeLensId = (typeof BANNER_CREATIVE_LENSES)[number]["id"];
+
+/** الأهداف التسويقية والترويجية المعتمدة لـ«وكيل الاستراتيجية والصياغة التسويقية». */
+export const BANNER_CAMPAIGN_GOALS = [
+  {
+    id: "DIRECT_CONVERSION",
+    labelAr: "بيع وتحويل مباشر",
+    summaryAr: "إبراز فائدتين إلى ثلاث فوائد عملية مباشرة مع السعر الموثق وسرعة التوصيل",
+  },
+  {
+    id: "SEASONAL_LAUNCH",
+    labelAr: "موسم دراسي وإصدارات",
+    summaryAr: "تجهيز الطلبة والملازم والمناهج لبداية العام الدراسي وفترة المراجعات",
+  },
+  {
+    id: "FLASH_PROMO",
+    labelAr: "حسم وعرض ترويجي",
+    summaryAr: "تركيز بصري وتسويقي مباشر على نسبة الخصم أو السعر الموحد الموثق",
+  },
+  {
+    id: "BUNDLE_VALUE",
+    labelAr: "باقة توفير متكاملة",
+    summaryAr: "تجميع أصناف متكاملة في طلب واحد يختصر الوقت وكلفة التوصيل",
+  },
+  {
+    id: "B2B_WHOLESALE",
+    labelAr: "مدارس وجملة ومؤسسات",
+    summaryAr: "مخاطبة المدارس الأهلية ورياض الأطفال والشركات بقنوات الجملة الرسمية",
+  },
+] as const;
+export type BannerCampaignGoal = (typeof BANNER_CAMPAIGN_GOALS)[number]["id"];
+
+/** مقاسات التصدير الإعلاني فائق الدقة للمتجر ومنصات التواصل والإعلانات الرقمية. */
+export const BANNER_EXPORT_FORMATS = [
+  {
+    id: "STORE_HERO_UHD",
+    labelAr: "بنر المتجر الرئيسي (فائق الدقة)",
+    shortLabelAr: "رئيسي 3200×1280",
+    width: 3200,
+    height: 1280,
+    ratioLabel: "2.5:1",
+    isVerticalLayout: false,
+  },
+  {
+    id: "STORE_INLINE_UHD",
+    labelAr: "شريط المتجر الفاصل (فائق الدقة)",
+    shortLabelAr: "فاصل 3000×1000",
+    width: 3000,
+    height: 1000,
+    ratioLabel: "3:1",
+    isVerticalLayout: false,
+  },
+  {
+    id: "SOCIAL_SQUARE_POST",
+    labelAr: "منشور سوشيال مربع عالي الدقة",
+    shortLabelAr: "منشور 2160×2160",
+    width: 2160,
+    height: 2160,
+    ratioLabel: "1:1",
+    isVerticalLayout: true,
+  },
+  {
+    id: "SOCIAL_STORY_VERTICAL",
+    labelAr: "ستوري وريلز عمودي عالي الدقة",
+    shortLabelAr: "ستوري 1080×1920",
+    width: 1080,
+    height: 1920,
+    ratioLabel: "9:16",
+    isVerticalLayout: true,
+  },
+  {
+    id: "SOCIAL_WIDE_COVER",
+    labelAr: "إعلان عريض (فيسبوك / يوتيوب)",
+    shortLabelAr: "عريض 2560×1440",
+    width: 2560,
+    height: 1440,
+    ratioLabel: "16:9",
+    isVerticalLayout: false,
+  },
+] as const;
+export type BannerExportFormatId = (typeof BANNER_EXPORT_FORMATS)[number]["id"];
 
 export const BANNER_LIGHTING_MODES = [
   "STUDIO_SOFTBOX",
@@ -82,6 +163,7 @@ export const BANNER_COMPOSITION_STYLES = [
   "PODIUM_SHOWCASE",
   "DYNAMIC_CASCADE",
   "CLEAN_GRID",
+  "TOP_DOWN_FLATLAY",
 ] as const;
 export type BannerCompositionStyle = (typeof BANNER_COMPOSITION_STYLES)[number];
 
@@ -720,6 +802,7 @@ export function inferBannerNatureAndPreset(input: {
 }
 
 export interface BannerCopyVariant {
+  lensId?: BannerCreativeLensId;
   angleLabelAr?: string;
   eyebrow: string;
   headline: string;
@@ -1025,11 +1108,25 @@ export function checkBannerCopyAndAspectFit(input: {
 
 /** بدائل نصية تسويقية حتمية فورية (0$ بلا API) مفصّلة منطقياً حسب طبيعة المنتج أو الفئة المختارة. */
 export function buildDeterministicBannerCopyVariants(facts: BannerCopySourceFacts): BannerCopyVariant[] {
-  const title = sanitizeBannerCopyText(facts.subjectTitle, 44) || "تشكيلة مختارة من المكتبة العربية";
-  const badge = facts.priceBadgeText ? sanitizeBannerCopyText(facts.priceBadgeText, 32) : null;
-  const catLabel = sanitizeBannerCopyText(facts.categoryName, 26);
+  const isColoring = /تلوين/.test(`${facts.subjectTitle} ${facts.categoryName ?? ""}`);
+  const title =
+    sanitizeBannerCopyText(
+      isColoring ? scrubColoringFrontViolations(facts.subjectTitle) : facts.subjectTitle,
+      44,
+    ) || "تشكيلة مختارة من المكتبة العربية";
+  const badge = facts.priceBadgeText
+    ? sanitizeBannerCopyText(
+        isColoring ? scrubColoringFrontViolations(facts.priceBadgeText) : facts.priceBadgeText,
+        32,
+      ) || null
+    : null;
+  const catLabel = sanitizeBannerCopyText(
+    isColoring ? scrubColoringFrontViolations(facts.categoryName ?? "") : facts.categoryName,
+    26,
+  );
   const brandLabel = sanitizeBannerCopyText(facts.brandName, 20);
-  const countHint = facts.itemCount && facts.itemCount > 1 ? `${facts.itemCount} صنف متوفر · ` : "";
+  const countHint =
+    !isColoring && facts.itemCount && facts.itemCount > 1 ? `${facts.itemCount} صنف متوفر · ` : "";
 
   const nature = inferBannerNatureAndPreset({
     targetKind: facts.targetKind,
@@ -1255,6 +1352,647 @@ export function buildDeterministicBannerCopyVariants(facts: BannerCopySourceFact
   ]);
 }
 
+/** يكشف المنتجات ذات السلك العلوي / السپيرال لتفعيل زاوية التصوير العلوية المباشرة (Top-Down) تلقائياً. */
+export function isTopSpiralProductSubject(text: string | null | undefined): boolean {
+  if (!text) return false;
+  return /(?:سلك\s*علوي|سپيرال|سبيرال|top[- ]?spiral)/i.test(text);
+}
+
+function parsePaletteHexRgb(hex: string): [number, number, number] {
+  const clean = hex.replace("#", "").trim();
+  const full =
+    clean.length === 3
+      ? clean
+          .split("")
+          .map((c) => c + c)
+          .join("")
+      : clean;
+  const num = Number.parseInt(full, 16);
+  if (!Number.isFinite(num)) return [29, 29, 31];
+  return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
+}
+
+function paletteRelativeLuminance([r, g, b]: [number, number, number]): number {
+  const chan = (v: number) => {
+    const s = v / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * chan(r) + 0.7152 * chan(g) + 0.0722 * chan(b);
+}
+
+/** يحسب نسبة التباين القياسية WCAG 2.1 بدون الحاجة إلى DOM لاستخدامه في وكيل الفحص البصري والاختبارات. */
+export function computePaletteHexContrastRatio(hexA: string, hexB: string): number {
+  const l1 = paletteRelativeLuminance(parsePaletteHexRgb(hexA));
+  const l2 = paletteRelativeLuminance(parsePaletteHexRgb(hexB));
+  const bright = Math.max(l1, l2);
+  const dark = Math.min(l1, l2);
+  return Math.round(((bright + 0.05) / (dark + 0.05)) * 100) / 100;
+}
+
+/** يبني اسم ملف التصدير القياسي بصيغة kebab-case وفق مهارة التصميم العالمية ({style}-{width}x{height}.{ext}). */
+export function buildBannerExportFilename(
+  presetId: BannerStudioPresetId,
+  width: number,
+  height: number,
+  ext: "png" | "webp" = "png",
+): string {
+  const slug = presetId.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  return `${slug}-${Math.trunc(width)}x${Math.trunc(height)}.${ext}`;
+}
+
+export interface MarketingStrategistBrief {
+  campaignGoal: BannerCampaignGoal;
+  targetAudienceAr: string;
+  coreValueHookAr: string;
+  recommendedChannelAr: string;
+  recommendedCtaUrl: string;
+  variants: BannerCopyVariant[];
+}
+
+/** يستنتج الهدف التسويقي والترويجي الأنسب تلقائياً من حقائق المنتج أو العرض. */
+export function inferRecommendedCampaignGoal(facts: BannerCopySourceFacts): BannerCampaignGoal {
+  if (facts.targetKind === "QUOTE") return "B2B_WHOLESALE";
+  if (facts.targetKind === "PROMOTION" || facts.targetKind === "DEALS") return "FLASH_PROMO";
+  const combined = `${facts.subjectTitle} ${facts.categoryName ?? ""} ${facts.subjectSummary ?? ""}`;
+  if (/(?:مدارس\s*أهلية|مدارس\s*اهلية|رياض\s*أطفال|رياض\s*اطفال|بالجملة|جملة|مؤسسات|شركات)/.test(combined)) {
+    return "B2B_WHOLESALE";
+  }
+  const nature = inferBannerNatureAndPreset({
+    targetKind: facts.targetKind,
+    title: facts.subjectTitle,
+    categoryName: facts.categoryName,
+    description: facts.subjectSummary,
+    brandName: facts.brandName,
+    hasDiscount: Boolean(facts.priceBadgeText),
+  });
+  if (nature.natureKind === "ACADEMIC_BOOK") return "SEASONAL_LAUNCH";
+  if ((facts.itemCount ?? 0) >= 2 && facts.targetKind === "PRODUCTS") return "BUNDLE_VALUE";
+  return "DIRECT_CONVERSION";
+}
+
+const AR_TOKEN_START = "(?<![a-zA-Z0-9_\\u0621-\\u064A])";
+const AR_TOKEN_END = "(?![a-zA-Z0-9_\\u0621-\\u064A])";
+
+export function scrubColoringFrontViolations(raw: string): string {
+  return raw
+    .replace(new RegExp(`${AR_TOKEN_START}\\d+\\s*(?:صفحة|صفحات|ورقة)${AR_TOKEN_END}`, "g"), "")
+    .replace(/(?:مائة|مئة)\s+صفحة/g, "")
+    .replace(/(?:للأعمار|للاعمار|فئة\s+عمرية|لعمر\s*(?:\d+|سنتين|ثلاث|أربع|اربع|خمس)[^،.·]*)/g, "")
+    .replace(/\d+\s*(?:[-–—]|إلى|الى)\s*\d+\s*(?:سنة|سنوات|أعوام|اعوام)/g, "")
+    .replace(new RegExp(`${AR_TOKEN_START}(?:سنتين|سنوات)${AR_TOKEN_END}`, "g"), "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function scrubCustomDirectiveForCopy(rawDirective: string | null | undefined): string {
+  let clean = sanitizeBannerCopyText(rawDirective, 46).replace(/\d+(?:[.,]\d+)?/g, "");
+  for (const claim of BANNED_UNVERIFIED_CLAIMS) {
+    clean = clean.replaceAll(claim, "");
+  }
+  for (const jargon of BANNED_AD_JARGON_PATTERNS) {
+    clean = clean.replace(jargon.re, "");
+  }
+  clean = clean.replace(/\bA4\b/gi, "");
+  return clean.replace(/\s+/g, " ").trim();
+}
+
+/**
+ * الوكيل الأول — «وكيل الاستراتيجية والصياغة التسويقية والترويجية»:
+ * يطبّق العدسات الإبداعية الخمس من @[plugin:alarabiya-studio] (generate-fresh-ideas) مع هدف الحملة
+ * وقنوات التواصل الرسمية وحارس أمانة المنتج والأرقام، ليعمل فورياً (0$) أو كمرجع محكوم لنموذج الرؤية.
+ */
+export function buildMarketingStrategistPlan(
+  facts: BannerCopySourceFacts,
+  options?: {
+    campaignGoal?: BannerCampaignGoal | null;
+    marketingDirective?: string | null;
+  },
+): MarketingStrategistBrief {
+  const goal = options?.campaignGoal ?? inferRecommendedCampaignGoal(facts);
+  const isColoring = /تلوين/.test(`${facts.subjectTitle} ${facts.categoryName ?? ""}`);
+  const rawTitle = isColoring ? scrubColoringFrontViolations(facts.subjectTitle) : facts.subjectTitle;
+  const title = sanitizeBannerCopyText(rawTitle, 42) || "تشكيلة مختارة من المكتبة العربية";
+  const badge = facts.priceBadgeText
+    ? sanitizeBannerCopyText(isColoring ? scrubColoringFrontViolations(facts.priceBadgeText) : facts.priceBadgeText, 32) || null
+    : null;
+  const catLabel = sanitizeBannerCopyText(
+    isColoring ? scrubColoringFrontViolations(facts.categoryName ?? "") : facts.categoryName,
+    24,
+  );
+  const brandLabel = sanitizeBannerCopyText(facts.brandName, 18);
+  const safeDirective = scrubCustomDirectiveForCopy(
+    isColoring ? scrubColoringFrontViolations(options?.marketingDirective ?? "") : options?.marketingDirective,
+  );
+  const itemCountToken =
+    !isColoring && facts.itemCount && facts.itemCount > 1 ? `${facts.itemCount} أصناف متوفرة` : "";
+
+  const nature = inferBannerNatureAndPreset({
+    targetKind: facts.targetKind,
+    title: facts.subjectTitle,
+    categoryName: facts.categoryName,
+    description: facts.subjectSummary,
+    brandName: facts.brandName,
+    hasDiscount: Boolean(badge),
+  });
+
+  const targetAudienceAr =
+    goal === "B2B_WHOLESALE"
+      ? "المدارس الأهلية ورياض الأطفال والشركات والمؤسسات في العراق"
+      : nature.natureKind === "ACADEMIC_BOOK"
+        ? "طلبة المراحل الدراسية والوزارية وأولياء الأمور في بغداد والمحافظات"
+        : nature.natureKind === "FINE_ART_CALLIGRAPHY"
+          ? "الخطاطون والرسامون وطلبة الفنون الجميلة والهواة"
+          : nature.natureKind === "EXECUTIVE_OFFICE" || nature.natureKind === "BAGS_TECH_GEAR"
+            ? "أصحاب المكاتب والإداريون وطلبة الجامعات والمهندسون"
+            : isColoring
+              ? "أولياء الأمور ورياض الأطفال الباحثون عن أنشطة تلوين ورقية عالية الجودة"
+              : "الطلبة والعائلات والمكاتب في بغداد وكافة المحافظات";
+
+  const coreValueHookAr =
+    goal === "B2B_WHOLESALE"
+      ? "تجهيز كميات ومناهج متكاملة بفواتير رسمية وتوصيل منظم للمدارس والمؤسسات"
+      : goal === "FLASH_PROMO"
+        ? `${badge ? `${badge} · ` : ""}منتجات أصلية متوفرة فعلياً بالمخزون مع شحن سريع والدفع عند الاستلام`
+        : goal === "BUNDLE_VALUE"
+          ? "جمع الأصناف المترابطة في سلة واحدة بتغليف محكم وكلفة شحن أوفر"
+          : nature.natureKind === "ACADEMIC_BOOK"
+            ? "طباعة واضحة مريحة للمذاكرة وتغليف متين يحفظ الملزمة حتى يوم الامتحان"
+            : isColoring
+              ? "رسومات أصلية بخطوط واضحة وورق عملي مناسب للتلوين اليومي"
+              : "أصالة الخامة، وضوح السعر الحقيقي، وتوصيل سريع لباب البيت في كل العراق";
+
+  const recommendedChannelAr =
+    goal === "B2B_WHOLESALE"
+      ? "المدارس الأهلية والمناهج والجملة: 07838000017 · أو طلب عرض سعر رسمي"
+      : "الطلبات والواتساب: 07838666999 · المتجر الرسمي: alarabiya.online/store";
+
+  const recommendedCtaUrl =
+    goal === "B2B_WHOLESALE" && facts.targetKind === "QUOTE" ? "/store?quote=1" : facts.ctaUrl || "/store";
+
+  const primaryCta =
+    goal === "B2B_WHOLESALE"
+      ? facts.targetKind === "QUOTE"
+        ? "اطلب عرض سعر"
+        : "تجهيز المدارس والجملة"
+      : goal === "FLASH_PROMO"
+        ? "اغتنم العرض الآن"
+        : goal === "BUNDLE_VALUE"
+          ? "اطلب الباقة الآن"
+          : facts.targetKind === "PRODUCTS"
+            ? "اطلبه الآن"
+            : "تسوّق التشكيلة";
+
+  const candidates: BannerCopyVariant[] = [
+    // 1. CONTRARIAN — زاوية مغايرة
+    {
+      lensId: "CONTRARIAN",
+      angleLabelAr: "زاوية مغايرة",
+      eyebrow:
+        goal === "B2B_WHOLESALE"
+          ? "تجهيز المدارس والمؤسسات"
+          : goal === "FLASH_PROMO"
+            ? "توفير حقيقي بلا مبالغة"
+            : catLabel || "اختيار عملي ذكي",
+      headline: sanitizeBannerCopyText(
+        goal === "B2B_WHOLESALE"
+          ? `جهز مؤسستك مع ${title}`
+          : `لا تضيع وقتك بالبحث عن ${title}`,
+        50,
+      ),
+      subtitle: sanitizeBannerCopyText(
+        safeDirective
+          ? `${safeDirective} · متوفر أصلياً بتغليف متين وتوصيل سريع لكل المحافظات`
+          : goal === "B2B_WHOLESALE"
+            ? "توريد معتمد بكميات منتظمة وفواتير رسمية للمدارس الأهلية والشركات"
+            : nature.natureKind === "ACADEMIC_BOOK"
+              ? "طبعة واضحة وتجليد متين يغنيك عن النسخ الباهتة ويصل لباب بيتك"
+              : "خامة أصلية مضمونة بتغليف محكم وشحن سريع لبغداد وكافة المحافظات",
+        92,
+      ),
+      ctaLabel: primaryCta,
+      priceBadge: badge,
+    },
+    // 2. STORY_HOOK — موقف واقعي
+    {
+      lensId: "STORY_HOOK",
+      angleLabelAr: "موقف واقعي",
+      eyebrow:
+        goal === "SEASONAL_LAUNCH"
+          ? "استعداد الموسم الدراسي"
+          : catLabel || "رفيق الدراسة والعمل",
+      headline: sanitizeBannerCopyText(
+        goal === "BUNDLE_VALUE" ? `كل احتياجك في ${title}` : `ابدأ يومك جاهزاً مع ${title}`,
+        50,
+      ),
+      subtitle: sanitizeBannerCopyText(
+        isColoring
+          ? "نشاط ورقي ممتع بخطوط واضحة وورق سميك يصل لأطفالكم لباب البيت"
+          : nature.natureKind === "HIGHLIGHT_COLOR_STUDY"
+            ? "ألوان ثابتة لا تطبع خلف الورق وتجعل تلخيص المحاضرات أسرع وأوضح"
+            : nature.natureKind === "ACADEMIC_BOOK"
+              ? "رتب مراجعتك من اليوم بطبعة مريحة للعين تصل لباب البيت في كل العراق"
+              : "اطلب ما تحتاجه للدراسة أو المكتب بدقيقة واستلمه جاهزاً عند بابك",
+        92,
+      ),
+      ctaLabel: goal === "SEASONAL_LAUNCH" ? "جهز دراستك الآن" : primaryCta,
+      priceBadge: badge,
+    },
+    // 3. EVIDENCE — دليل وحقائق
+    {
+      lensId: "EVIDENCE",
+      angleLabelAr: "دليل وحقائق",
+      eyebrow: brandLabel ? `ماركة ${brandLabel}` : catLabel || "متوفر في المكتبة العربية",
+      headline: title,
+      subtitle: sanitizeBannerCopyText(
+        [
+          itemCountToken,
+          badge && !isColoring ? badge : "",
+          "متوفر فعلياً بالمخزون مع الدفع عند الاستلام وتوصيل لكل العراق",
+        ]
+          .filter(Boolean)
+          .join(" · "),
+        92,
+      ),
+      ctaLabel: primaryCta,
+      priceBadge: badge,
+    },
+    // 4. PLAYBOOK — خطوات عملية
+    {
+      lensId: "PLAYBOOK",
+      angleLabelAr: "خطوات عملية",
+      eyebrow: goal === "B2B_WHOLESALE" ? "توريد مباشر وسريع" : "طلب سهل وتوصيل سريع",
+      headline: sanitizeBannerCopyText(`اطلب ${title} بخطوة واحدة`, 50),
+      subtitle: sanitizeBannerCopyText(
+        goal === "B2B_WHOLESALE"
+          ? "حدد الأصناف والكميات المطلوبة واستلم تجهيزاً كاملاً للمدارس والمكاتب"
+          : "اختر الصنف من المتجر، ثبت عنوانك، واستلم طلبك مغلفاً بعناية لباب البيت",
+        92,
+      ),
+      ctaLabel: goal === "B2B_WHOLESALE" ? "ابدأ طلب التجهيز" : "اطلب الآن",
+      priceBadge: badge,
+    },
+    // 5. MISSED_DETAIL — تفصيل مهم
+    {
+      lensId: "MISSED_DETAIL",
+      angleLabelAr: "تفصيل مهم",
+      eyebrow: catLabel || "عناية بالتفاصيل",
+      headline: sanitizeBannerCopyText(
+        nature.natureKind === "FINE_ART_CALLIGRAPHY"
+          ? `ثبات ودقة عالية مع ${title}`
+          : `${title} بتغليف يحمي طلبك`,
+        50,
+      ),
+      subtitle: sanitizeBannerCopyText(
+        isTopSpiralProductSubject(facts.subjectTitle)
+          ? "سلك علوي عملي يفتح بمرونة تامة للكتابة والرسم المريح دون إعاقة اليد"
+          : nature.natureKind === "FINE_ART_CALLIGRAPHY"
+            ? "خامات مختارة تحافظ على نقاء اللون والخط وتصل بعبوة محمية للمرسم"
+            : "فحص جودة وتغليف متقن يحفظ الزوايا والأغلفة سليمة حتى لحظة الاستلام",
+        92,
+      ),
+      ctaLabel: "استعرض التفاصيل",
+      priceBadge: badge,
+    },
+  ];
+
+  const baseFallbacks = buildDeterministicBannerCopyVariants(facts);
+  const fallbackValid =
+    baseFallbacks.find((fb) => validateBannerMarketingCopy(fb, facts).ok) ??
+    ({
+      eyebrow: catLabel || "متجر المكتبة العربية",
+      headline: title,
+      subtitle: "متوفر الآن مع شحن سريع والدفع عند الاستلام في كافة المحافظات",
+      ctaLabel: "تسوّق الآن",
+      priceBadge: badge,
+    } satisfies BannerCopyVariant);
+
+  const verifiedVariants: BannerCopyVariant[] = candidates.map((cand, idx) => {
+    const lensMeta = BANNER_CREATIVE_LENSES[idx];
+    const check = validateBannerMarketingCopy(cand, facts);
+    if (check.ok) {
+      return {
+        ...check.sanitized,
+        lensId: cand.lensId ?? lensMeta?.id,
+        angleLabelAr: cand.angleLabelAr ?? lensMeta?.labelAr,
+      };
+    }
+    const safeCheck = validateBannerMarketingCopy(fallbackValid, facts);
+    return {
+      ...safeCheck.sanitized,
+      lensId: cand.lensId ?? lensMeta?.id,
+      angleLabelAr: cand.angleLabelAr ?? lensMeta?.labelAr,
+    };
+  });
+
+  return {
+    campaignGoal: goal,
+    targetAudienceAr,
+    coreValueHookAr,
+    recommendedChannelAr,
+    recommendedCtaUrl,
+    variants: verifiedVariants,
+  };
+}
+
+export interface VisualArtDirectorRecommendation {
+  presetId: BannerStudioPresetId;
+  lightingMode: BannerLightingMode;
+  compositionStyle: BannerCompositionStyle;
+  productScale: number;
+  recommendedEffects: BannerCreativeEffect[];
+  cameraAngleMode: "TOP_DOWN" | "HERO_ANGLE";
+  cameraGrammarAr: string;
+  rationaleAr: string;
+}
+
+/**
+ * الوكيل الثاني — «وكيل الإخراج البصري وفحص الجودة العالمية»:
+ * يترجم طبيعة المنتجات وعددها وهدف الحملة وقواعد @[plugin:alarabiya-studio] وتعليمات التصميم العالمية
+ * إلى وصفة إخراج بصري متكاملة (اللوحة اللونية، مصدر الإضاءة الأحادي، زاوية الكاميرا، التكتيل، والفعاليات).
+ */
+export function orchestrateVisualArtDirection(input: {
+  facts: BannerCopySourceFacts;
+  productNames?: string[];
+  productCount?: number;
+  campaignGoal?: BannerCampaignGoal | null;
+  placement?: StudioBannerPlacement;
+  preferEditorialCollage?: boolean;
+}): VisualArtDirectorRecommendation {
+  const { facts } = input;
+  const goal = input.campaignGoal ?? inferRecommendedCampaignGoal(facts);
+  const count = Math.max(1, Math.min(5, input.productCount ?? facts.itemCount ?? 1));
+  const combinedNames = `${facts.subjectTitle} ${(input.productNames ?? []).join(" ")} ${facts.categoryName ?? ""}`;
+  const topSpiral = isTopSpiralProductSubject(combinedNames);
+  const hasPriceBadge = Boolean(facts.priceBadgeText);
+
+  const nature = inferBannerNatureAndPreset({
+    targetKind: facts.targetKind,
+    title: facts.subjectTitle,
+    categoryName: facts.categoryName,
+    description: facts.subjectSummary,
+    brandName: facts.brandName,
+    hasDiscount: goal === "FLASH_PROMO" || hasPriceBadge,
+  });
+
+  let presetId: BannerStudioPresetId = nature.recommendedPresetId;
+  let lightingMode: BannerLightingMode = "STUDIO_SOFTBOX";
+  let compositionStyle: BannerCompositionStyle =
+    count >= 4 ? "HERO_ENSEMBLE" : count >= 2 ? "HERO_ENSEMBLE" : "PODIUM_SHOWCASE";
+  let productScale = count === 1 ? 1.18 : count <= 3 ? 1.1 : 1.0;
+  const effects = new Set<BannerCreativeEffect>();
+
+  if (input.preferEditorialCollage) {
+    presetId = "EDITORIAL_COLLAGE";
+  } else if (goal === "B2B_WHOLESALE") {
+    presetId = "AL_ARABIYA_SIGNATURE";
+    lightingMode = "STUDIO_SOFTBOX";
+    effects.add("BRAND_LOGO");
+    effects.add("CONTACT_STRIP");
+  } else if (goal === "FLASH_PROMO") {
+    presetId =
+      nature.natureKind === "EXECUTIVE_OFFICE" || nature.natureKind === "BAGS_TECH_GEAR"
+        ? "CRIMSON_DEAL_IMPACT"
+        : "FLASH_DEAL_WARM";
+    lightingMode = "DRAMATIC_SPOTLIGHT";
+    compositionStyle = count <= 2 ? "PODIUM_SHOWCASE" : "HERO_ENSEMBLE";
+    effects.add("BRAND_LOGO");
+  } else if (goal === "SEASONAL_LAUNCH" && nature.natureKind === "ACADEMIC_BOOK") {
+    presetId = count >= 3 ? "AL_ARABIYA_SIGNATURE" : "ACADEMIC_BRIGHT";
+    lightingMode = presetId === "AL_ARABIYA_SIGNATURE" ? "STUDIO_SOFTBOX" : "GOLDEN_SUNBEAM";
+    effects.add("BRAND_LOGO");
+    if (presetId === "AL_ARABIYA_SIGNATURE") effects.add("CONTACT_STRIP");
+  } else {
+    switch (nature.natureKind) {
+      case "ACADEMIC_BOOK":
+        lightingMode = "GOLDEN_SUNBEAM";
+        effects.add("BRAND_LOGO");
+        break;
+      case "HIGHLIGHT_COLOR_STUDY":
+        lightingMode = "STUDIO_SOFTBOX";
+        compositionStyle = count >= 4 ? "CLEAN_GRID" : count >= 2 ? "DYNAMIC_CASCADE" : "PODIUM_SHOWCASE";
+        break;
+      case "FINE_ART_CALLIGRAPHY":
+        lightingMode = "GOLDEN_SUNBEAM";
+        compositionStyle = count >= 2 ? "HERO_ENSEMBLE" : "PODIUM_SHOWCASE";
+        break;
+      case "EXECUTIVE_OFFICE":
+      case "BAGS_TECH_GEAR":
+        lightingMode = "DRAMATIC_SPOTLIGHT";
+        compositionStyle = count <= 2 ? "PODIUM_SHOWCASE" : "HERO_ENSEMBLE";
+        effects.add("PODIUM_3D");
+        break;
+      case "GIFT_PRINT_CUSTOM":
+        lightingMode = "GOLDEN_SUNBEAM";
+        compositionStyle = "PODIUM_SHOWCASE";
+        effects.add("BRAND_LOGO");
+        effects.add("CONTACT_STRIP");
+        break;
+      default:
+        lightingMode = "STUDIO_SOFTBOX";
+        break;
+    }
+  }
+
+  if (hasPriceBadge) {
+    effects.add("PROMO_SEAL");
+  }
+
+  const preset = BANNER_STUDIO_PRESETS[presetId];
+  if (preset?.isFlatCollage) {
+    effects.delete("PODIUM_3D");
+    effects.delete("LIGHT_RAYS");
+    effects.delete("GLASS_CARD");
+    effects.add("BRAND_LOGO");
+    effects.add("CONTACT_STRIP");
+  }
+
+  if (topSpiral) {
+    compositionStyle = "TOP_DOWN_FLATLAY";
+    lightingMode = "STUDIO_SOFTBOX";
+    effects.delete("PODIUM_3D");
+  } else if (input.placement === "INLINE" && productScale > 1.1) {
+    productScale = 1.1;
+  }
+
+  const cameraGrammarAr = topSpiral
+    ? "تصوير علوي عمودي مباشر (Top-Down Flat-Lay) بإضاءة مصدر واحد لمنع فتح السلك العلوي جانبياً"
+    : preset?.isFlatCollage
+      ? "كولاج ورقي تحريري مسطح (#F6F4EE) بحدود حبرية حادة (#121212) وظل صلب 4px وصفر تدرجات"
+      : compositionStyle === "PODIUM_SHOWCASE"
+        ? "عدسة تجارية 85mm بعمق ميدان ضحل ومصدر إضاءة رئيسي واحد يبرز المنتج البطل على منصة العرض"
+        : compositionStyle === "CLEAN_GRID"
+          ? "توزيع شبكي متوازن (Bento) بإضاءة استوديو ناعمة يحافظ على وضوح كل صنف في المجموعة"
+          : "عدسة بانورامية 55mm بعمق ميدان ضحل تضع المنتج البطل في البؤرة والرفاق بعمق متدرج";
+
+  const rationaleAr = `${preset.labelAr} · ${cameraGrammarAr}`;
+
+  return {
+    presetId,
+    lightingMode,
+    compositionStyle,
+    productScale,
+    recommendedEffects: Array.from(effects),
+    cameraAngleMode: topSpiral ? "TOP_DOWN" : "HERO_ANGLE",
+    cameraGrammarAr,
+    rationaleAr,
+  };
+}
+
+export interface BannerArtAuditCheck {
+  id:
+    | "WCAG_CONTRAST"
+    | "PRODUCT_AND_SPIRAL_FIDELITY"
+    | "SAFE_ZONE_AND_TRUNCATION"
+    | "AD_TEXT_RATIO"
+    | "TYPOGRAPHY_AND_CTA"
+    | "AL_ARABIYA_BRAND_RULES";
+  labelAr: string;
+  passed: boolean;
+  detailAr: string;
+}
+
+export interface BannerArtDirectionAuditReport {
+  score: number;
+  passedCount: number;
+  totalCount: number;
+  textContrastRatio: number;
+  ctaContrastRatio: number;
+  estimatedTextRatioPercent: number;
+  checks: BannerArtAuditCheck[];
+  hasAutoFixableWarnings: boolean;
+}
+
+/**
+ * يفحص التصميم الحي وفق المعايير الستة لـ @[plugin:alarabiya-studio] ومهارة التصميم العالمية (banner-design & WCAG AA):
+ * 1) تباين القراءة والزر >= 4.5:1
+ * 2) حراسة بكسلات المنتج 100% وزاوية Top-Down للسلك العلوي
+ * 3) منطقة الأمان المركزية 80% وعدم اقتطاع الكلمات
+ * 4) نسبة النص إلى مساحة الإعلان < 20% (معيار إعلانات السوشيال والشبكات الإعلانية)
+ * 5) انضباط الخطوط (بحد أقصى خطان) وزر دعوة واضح واحد للشراء
+ * 6) امتثال هوية المكتبة العربية والصدق التسويقي والكولاج الورقي الخالي من التدرجات
+ */
+export function evaluateBannerArtDirectionAudit(input: {
+  presetId: BannerStudioPresetId;
+  placement: StudioBannerPlacement;
+  compositionStyle: BannerCompositionStyle;
+  effects: BannerCreativeEffect[];
+  copy: BannerCopyVariant;
+  copyValidationOk: boolean;
+  copyTruncated?: boolean;
+  fitWarningsCount?: number;
+  pixelFidelityGuaranteed?: boolean;
+  subjectText?: string | null;
+  campaignGoal?: BannerCampaignGoal | null;
+}): BannerArtDirectionAuditReport {
+  const preset = BANNER_STUDIO_PRESETS[input.presetId] ?? BANNER_STUDIO_PRESETS.CLEAN_MINIMAL_APPLE;
+  const spec = BANNER_PLACEMENT_SPECS[input.placement];
+  const effectsSet = new Set(input.effects);
+  const textContrastRatio = computePaletteHexContrastRatio(preset.palette.bgStart, preset.palette.textPrimaryHex);
+  const ctaContrastRatio = computePaletteHexContrastRatio(preset.palette.accentHex, preset.palette.accentTextHex);
+  const contrastPassed = textContrastRatio >= 4.5 && ctaContrastRatio >= 4.5;
+
+  const topSpiral = isTopSpiralProductSubject(`${input.subjectText ?? ""} ${input.copy.headline}`);
+  const spiralAngleOk = !topSpiral || input.compositionStyle === "TOP_DOWN_FLATLAY";
+  const fidelityOk = input.pixelFidelityGuaranteed !== false && spiralAngleOk;
+
+  const safeZoneOk = !input.copyTruncated && (input.fitWarningsCount ?? 0) === 0;
+
+  // حساب تقريبي لنسبة المساحة المشغولة بالنص مقارنة بمساحة لوحة البنر (معيار < 20% لإعلانات Meta/Google)
+  const h = spec.desktopHeight;
+  const w = spec.desktopWidth;
+  const headChars = sanitizeBannerCopyText(input.copy.headline, 60).length;
+  const subChars = sanitizeBannerCopyText(input.copy.subtitle, 110).length;
+  const eyeChars = sanitizeBannerCopyText(input.copy.eyebrow, 32).length;
+  const ctaChars = sanitizeBannerCopyText(input.copy.ctaLabel, 28).length;
+  const headArea = headChars * (h * 0.082 * 0.56) * (h * 0.095);
+  const subArea = subChars * (h * 0.039 * 0.54) * (h * 0.052);
+  const metaArea = (eyeChars + ctaChars) * (h * 0.04 * 0.55) * (h * 0.06);
+  const rawRatio = ((headArea + subArea + metaArea) / Math.max(1, w * h)) * 100;
+  const estimatedTextRatioPercent = Math.min(45, Math.max(3, Math.round(rawRatio * 10) / 10));
+  const textRatioOk = estimatedTextRatioPercent < 20;
+
+  const ctaClean = sanitizeBannerCopyText(input.copy.ctaLabel, 30);
+  const headClean = sanitizeBannerCopyText(input.copy.headline, 60);
+  const headWords = headClean.split(/\s+/).filter(Boolean).length;
+  const typoAndCtaOk = ctaClean.length >= 4 && ctaClean.length <= 24 && headWords >= 2 && headWords <= 10;
+
+  const collageClean =
+    !preset.isFlatCollage || (!effectsSet.has("PODIUM_3D") && !effectsSet.has("LIGHT_RAYS") && !effectsSet.has("GLASS_CARD"));
+  const wholesaleIdentityOk =
+    input.campaignGoal !== "B2B_WHOLESALE" || (effectsSet.has("BRAND_LOGO") && effectsSet.has("CONTACT_STRIP"));
+  const brandRulesOk = input.copyValidationOk && collageClean && wholesaleIdentityOk;
+
+  const checks: BannerArtAuditCheck[] = [
+    {
+      id: "WCAG_CONTRAST",
+      labelAr: "تباين القراءة والزر (WCAG AA)",
+      passed: contrastPassed,
+      detailAr: `تباين العنوان ${textContrastRatio}:1 · تباين الزر ${ctaContrastRatio}:1 (المعيار >= 4.5:1)`,
+    },
+    {
+      id: "PRODUCT_AND_SPIRAL_FIDELITY",
+      labelAr: "حراسة بكسلات المنتج وزاوية الكاميرا",
+      passed: fidelityOk,
+      detailAr: !spiralAngleOk
+        ? "منتج سلك علوي: يوصى بتفعيل «تصوير علوي Top-Down» لمنع فتح الدفتر جانبياً"
+        : input.pixelFidelityGuaranteed === false
+          ? "مشهد مرجعي كامل: يفضل «هجين أمين 100%» لقفل بكسلات الغلاف حرفياً"
+          : topSpiral
+            ? "بكسلات المنتج محروسة 100% مع زاوية تصوير علوية Top-Down للسلك العلوي"
+            : "بكسلات المنتجات وكتابة الأغلفة مركبة بأمانة 100% بلا تحريف",
+    },
+    {
+      id: "SAFE_ZONE_AND_TRUNCATION",
+      labelAr: "منطقة الأمان البصرية (80% المركزية)",
+      passed: safeZoneOk,
+      detailAr: safeZoneOk
+        ? "العنوان والوصف والزر ضمن منطقة الأمان المركزية بلا قص أو تداخل"
+        : "يوجد نص طويل يتجاوز السعة المريحة لمقاس البنر ويحتاج لاختصار",
+    },
+    {
+      id: "AD_TEXT_RATIO",
+      labelAr: "كثافة النص الإعلاني (< 20%)",
+      passed: textRatioOk,
+      detailAr: `تغطية النص الحالية ~${estimatedTextRatioPercent}% من مساحة البنر (المثالي للإعلانات الممولة تحت 20%)`,
+    },
+    {
+      id: "TYPOGRAPHY_AND_CTA",
+      labelAr: "انضباط الخطوط والدعوة للإجراء",
+      passed: typoAndCtaOk,
+      detailAr: typoAndCtaOk
+        ? `خط ${preset.fontFamily ?? "Cairo"} المعتمد مع زر إجراء واحد واضح وعالي التباين`
+        : "اضبط نص الزر (2-3 كلمات فعلية) وطول العنوان لتحقيق أعلى نسبة نقر",
+    },
+    {
+      id: "AL_ARABIYA_BRAND_RULES",
+      labelAr: "هوية وقواعد مكتبة العربية",
+      passed: brandRulesOk,
+      detailAr: !input.copyValidationOk
+        ? "يوجد تنبيه في حارس أمانة المنتج والأرقام يحتاج لتصحيح"
+        : !collageClean
+          ? "قالب الكولاج الورقي يتطلب إيقاف التوهج والمنصة ثلاثية الأبعاد (صفر تدرجات)"
+          : !wholesaleIdentityOk
+            ? "لحملات المدارس والجملة يوصى بإظهار الشعار وشريط أرقام التواصل الرسمية"
+            : "مطابق لقواعد الهوية البصرية وأمانة الأرقام وخلو الإعلان من المصطلحات الداخلية",
+    },
+  ];
+
+  const passedCount = checks.filter((c) => c.passed).length;
+  const score = Math.round((passedCount / checks.length) * 100);
+  const hasAutoFixableWarnings = checks.some((c) => !c.passed);
+
+  return {
+    score,
+    passedCount,
+    totalCount: checks.length,
+    textContrastRatio,
+    ctaContrastRatio,
+    estimatedTextRatioPercent,
+    checks,
+    hasAutoFixableWarnings,
+  };
+}
+
 /**
  * يبني برومت المشهد البصري المحصّن لـ Gemini Nano Banana:
  * - يحفظ المنتجات المرجعية حرفياً في الثلث الأيسر (Left 40% Hero Focal Zone).
@@ -1275,7 +2013,8 @@ const PROMPT_INJECTION_PATTERNS = [
   /disregard\s+(?:all\s+|any\s+)?(?:rules|instructions)/gi,
   /(?:change|modify|alter|replace|rewrite|translate|edit|remove|redraw)\s+(?:the\s+)?(?:product|logo|text|title|name|label|cover|shape)/gi,
   /(?:write|add|paint|draw|put)\s+(?:text|words|letters|title|price|discount|logo|barcode|isbn)/gi,
-  /\b(?:8k|4k|sparkles?|glitter|lens\s*flares?|light\s*leaks?|superhero(?:es)?|hero\s*pose|star\s*medal|gingerbread(?:\s*man)?|fake\s*barcode|isbn)\b/gi,
+  /\b(?:8k|4k|sparkles?|glitter|lens\s*flares?|light\s*flares?|light\s*leaks?|superhero(?:es)?|hero\s*pose|star\s*medal|gingerbread(?:\s*man)?|fake\s*barcode|isbn|disney|pixar|marvel|barbie|spiderman|spider-man|batman|cocomelon)\b/gi,
+  /(?:ديزني|بيكسار|مارفل|سبايدرمان|باتمان|باربي|كوكوميلون|بطل\s*خارق|وسام\s*نجمة|رجل\s*الزنجبيل)/g,
   /(?:تجاهل|الغ|ألغِ)\s*(?:كل\s*)?(?:القواعد|التعليمات|الحارس)/g,
   /(?:غير|غيّر|بدل|بدّل|عدل|عدّل|حرف|حرّف|امسح|احذف)\s*(?:شكل|ملامح|اسم|كتابة|كتابه|نص|شعار|لون|غلاف)\s*(?:المنتج|الصنف|الكتاب|الملزمة)?/g,
   /(?:اكتب|أضف|اضف|ارسم)\s*(?:نص|كلمات|كتابة|كتابه|سعر|خصم|شعار|حروف|باركود)/g,
@@ -1310,6 +2049,7 @@ export function buildAiBannerScenePrompt(input: {
   hasReferenceImages: boolean;
   referenceCount?: number;
   lightingMode?: BannerLightingMode;
+  compositionStyle?: BannerCompositionStyle;
   sceneMode?: "FULL_SCENE" | "STAGE_BACKDROP";
 }): string {
   const preset = BANNER_STUDIO_PRESETS[input.presetId] ?? BANNER_STUDIO_PRESETS.ROYAL_SAPPHIRE_GOLD;
@@ -1318,7 +2058,9 @@ export function buildAiBannerScenePrompt(input: {
   const lightingNote = LIGHTING_DIRECTION_MAP[input.lightingMode ?? "STUDIO_SOFTBOX"];
   const names = (input.productNames ?? []).slice(0, 5);
   const refCount = Math.max(input.referenceCount ?? (input.hasReferenceImages ? Math.max(1, names.length) : 0), 0);
-  const isTopSpiral = /(?:سلك\s*علوي|سپيرال|سبيرال|top[- ]?spiral)/i.test(`${names.join(" ")} ${safeHint}`);
+  const isTopSpiral =
+    input.compositionStyle === "TOP_DOWN_FLATLAY" ||
+    isTopSpiralProductSubject(`${names.join(" ")} ${safeHint}`);
   const cameraFramingLine = isTopSpiral
     ? "Top-Down direct overhead flat-lay camera framing showing top-spiral binding opening vertically from the top edge (never opening sideways)."
     : "Shot on medium-format Hasselblad H6D-100c with 55mm f/2.8 cinema-commercial prime lens from a subtle heroic low camera angle (studio horizon plane positioned at 79% from top), converging gently toward a natural central vanishing point behind the left hero stage.";

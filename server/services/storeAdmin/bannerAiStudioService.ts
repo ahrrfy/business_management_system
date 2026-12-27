@@ -14,24 +14,36 @@ import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { appErrorMessage } from "@shared/errors";
 import { formatPromotionSummary, type PromotionType } from "@shared/promotionEngine";
 import {
+  BANNER_CAMPAIGN_GOALS,
+  BANNER_COMPOSITION_STYLES,
   BANNER_CREATIVE_LENSES,
+  BANNER_LIGHTING_MODES,
   BANNER_STUDIO_PRESETS,
   BANNER_STUDIO_PRESET_IDS,
   buildAiBannerScenePrompt,
-  buildDeterministicBannerCopyVariants,
+  buildMarketingStrategistPlan,
   buildSafeBannerDestinationUrl,
   DEFAULT_BANNER_SCENE_MODEL,
   FALLBACK_BANNER_SCENE_MODEL,
   inferBannerNatureAndPreset,
+  isTopSpiralProductSubject,
+  orchestrateVisualArtDirection,
+  sanitizeBannerCopyText,
+  sanitizeBannerSceneHint,
   validateBannerMarketingCopy,
+  type BannerCampaignGoal,
+  type BannerCompositionStyle,
   type BannerCopySourceFacts,
   type BannerCopyVariant,
+  type BannerCreativeLensId,
   type BannerLightingMode,
   type BannerSceneModel,
   type BannerStudioPresetId,
   type BannerStudioProductPreview,
   type BannerTargetKind,
+  type MarketingStrategistBrief,
   type StudioBannerPlacement,
+  type VisualArtDirectorRecommendation,
 } from "@shared/imageStudio/bannerStudioContract";
 import {
   categories,
@@ -78,6 +90,9 @@ export interface GenerateBannerCopyInput {
   categoryId?: number | null;
   productIds?: number[];
   customTopic?: string | null;
+  campaignGoal?: BannerCampaignGoal | null;
+  marketingDirective?: string | null;
+  placement?: StudioBannerPlacement | null;
 }
 
 export interface GenerateBannerCopyOutput {
@@ -85,6 +100,8 @@ export interface GenerateBannerCopyOutput {
   natureLabelAr: string;
   recommendedPresetId: BannerStudioPresetId;
   variants: BannerCopyVariant[];
+  marketingAgent: MarketingStrategistBrief;
+  visualAgent: VisualArtDirectorRecommendation;
   products: BannerStudioProductPreview[];
   aiUsed: boolean;
   aiFallbackReason?: string | null;
@@ -609,23 +626,47 @@ async function resolveBannerSourceFacts(input: GenerateBannerCopyInput): Promise
   };
 }
 
+const LENS_ID_ENUM = BANNER_CREATIVE_LENSES.map((l) => l.id);
+
 const COPY_RESPONSE_SCHEMA = {
   type: "object",
-  required: ["natureLabelAr", "recommendedPresetId", "variants"],
+  required: [
+    "natureLabelAr",
+    "recommendedPresetId",
+    "recommendedLightingMode",
+    "recommendedCompositionStyle",
+    "artDirectionRationaleAr",
+    "targetAudienceAr",
+    "coreValueHookAr",
+    "variants",
+  ],
   properties: {
     natureLabelAr: { type: "string" },
     recommendedPresetId: {
       type: "string",
       enum: [...BANNER_STUDIO_PRESET_IDS],
     },
+    recommendedLightingMode: {
+      type: "string",
+      enum: [...BANNER_LIGHTING_MODES],
+    },
+    recommendedCompositionStyle: {
+      type: "string",
+      enum: [...BANNER_COMPOSITION_STYLES],
+    },
+    artDirectionRationaleAr: { type: "string" },
+    targetAudienceAr: { type: "string" },
+    coreValueHookAr: { type: "string" },
     variants: {
       type: "array",
       minItems: 3,
-      maxItems: 3,
+      maxItems: 5,
       items: {
         type: "object",
         required: ["eyebrow", "headline", "subtitle", "ctaLabel"],
         properties: {
+          lensId: { type: "string", enum: LENS_ID_ENUM },
+          angleLabelAr: { type: "string" },
           eyebrow: { type: "string" },
           headline: { type: "string" },
           subtitle: { type: "string" },
@@ -637,8 +678,9 @@ const COPY_RESPONSE_SCHEMA = {
 };
 
 /**
- * يسحب صور وحقائق المحدد، ويتعرّف بصرياً ودلالياً على طبيعة المنتج/الفئة (Vision + Facts)
- * ليقترح أنسب قالب وإضاءة و3 صياغات تسويقية مخصّصة ومنطقية.
+ * يسحب صور وحقائق المحدد، ويشغّل الوكيلين المختصين معاً:
+ * 1) «وكيل الاستراتيجية والصياغة التسويقية والترويجية» (5 عدسات إبداعية + الجمهور + جوهر المنفعة + حارس الأمانة).
+ * 2) «وكيل الإخراج البصري وفحص الجودة العالمية» (فحص Vision لصور المنتجات + اختيار اللوحة والإضاءة وزاوية الكاميرا).
  */
 export async function generateBannerCopyForTarget(
   input: GenerateBannerCopyInput,
@@ -648,19 +690,31 @@ export async function generateBannerCopyForTarget(
   const {
     facts,
     natureLabelAr: baseNatureLabel,
-    recommendedPresetId: basePresetId,
     products: targetProducts,
     selectedProductIds,
   } = await resolveBannerSourceFacts(input);
-  const deterministic = buildDeterministicBannerCopyVariants(facts);
+
+  const deterministicMarketing = buildMarketingStrategistPlan(facts, {
+    campaignGoal: input.campaignGoal ?? null,
+    marketingDirective: input.marketingDirective ?? null,
+  });
+  const deterministicVisual = orchestrateVisualArtDirection({
+    facts,
+    productNames: targetProducts.map((p) => p.name),
+    productCount: Math.max(1, targetProducts.length),
+    campaignGoal: deterministicMarketing.campaignGoal,
+    placement: input.placement ?? "HERO",
+  });
 
   const runtime = await getAiStudioRuntime();
   if (!runtime) {
     return {
       facts,
       natureLabelAr: baseNatureLabel,
-      recommendedPresetId: basePresetId,
-      variants: deterministic,
+      recommendedPresetId: deterministicVisual.presetId,
+      variants: deterministicMarketing.variants,
+      marketingAgent: deterministicMarketing,
+      visualAgent: deterministicVisual,
       products: targetProducts,
       aiUsed: false,
       aiFallbackReason: null,
@@ -668,27 +722,42 @@ export async function generateBannerCopyForTarget(
   }
 
   // إرفاق صور المنتجات الفعلية (حتى 3 صور) ليفحصها نموذج الرؤية البصرية Vision ويتعرّف على شكلها وطبيعتها
-  const { refs: visionRefs } = await loadProductReferenceImages(selectedProductIds);
+  const { refs: visionRefs } = await loadProductReferenceImages(selectedProductIds.slice(0, 3));
 
-  const lensGuide = BANNER_CREATIVE_LENSES.map((l, i) => `${i + 1}) ${l.labelAr}: ${l.directionAr}`).join("\n");
+  const lensGuide = BANNER_CREATIVE_LENSES.map((l, i) => `${i + 1}) [${l.id}] ${l.labelAr}: ${l.directionAr}`).join("\n");
+  const goalMeta = BANNER_CAMPAIGN_GOALS.find((g) => g.id === deterministicMarketing.campaignGoal);
   const isColoringBook = /تلوين/.test(`${facts.subjectTitle} ${facts.categoryName ?? ""}`);
+  const topSpiralSubject = isTopSpiralProductSubject(
+    `${facts.subjectTitle} ${targetProducts.map((p) => p.name).join(" ")}`,
+  );
   const coloringBookRule = isColoringBook
-    ? "\n- قاعدة دفاتر التلوين: لا تذكر الفئة العمرية ولا عدد الصفحات (مثل 100 صفحة) في نص البنر الأمامي."
+    ? "\n- قاعدة دفاتر التلوين الصارمة: لا تذكر الفئة العمرية ولا عدد الصفحات (مثل 100 صفحة) في نص البنر الأمامي إطلاقاً."
+    : "";
+  const spiralRule = topSpiralSubject
+    ? "\n- قاعدة المنتجات ذات السلك العلوي (سلك علوي / سپيرال): يجب اختيار recommendedCompositionStyle = TOP_DOWN_FLATLAY حصراً لمنع فتح الدفتر جانبياً."
     : "";
 
-  const systemInstruction = `أنت مدير إبداعي وكاتب إعلانات متاجر إلكترونية محترف في العراق لـ«متجر المكتبة العربية»، ومقيّد بـ«حارس أمانة المنتج والنص»:
-افحص صور المنتجات المرفقة (إن وجدت) وحقائق FACTS بدقة، وتعرّف على طبيعة المنتج/الفئة واستخدامها الفعلي وشكلها البصري:
-1. حدّد وصفاً عربياً موجزاً لطبيعة المحدد في natureLabelAr (مثلاً: ملازم دراسية للسادس الإعدادي، حقائب لابتوب وتجهيزات رسمية، أدوات هندسية، ألوان ومرسم فني).
-2. اختر أنسب قالب إضاءة وتدرج لوني في recommendedPresetId من القوالب الاثني عشر المعتمدة حسب طبيعة المنتج ولونه.
-3. اكتب 3 خيارات إعلانية مخصّصة ومتمايزة منطقياً (اختر 3 عدسات مختلفة من مهارة توليد الأفكار أدناه بدل إعادة الصياغة):
+  const safeDirective = sanitizeBannerSceneHint(input.marketingDirective ?? "").slice(0, 140);
+  const systemInstruction = `أنت منظومة وكيلين مختصين في استوديو البنرات الإعلانية لـ«مكتبة ومطبعة العربية» وفق قواعد @[plugin:alarabiya-studio] وتعليمات التصميم العالمية:
+
+[الوكيل الأول: وكيل الاستراتيجية والصياغة التسويقية والترويجية]
+- هدف الحملة المطلوب: ${goalMeta ? `${goalMeta.labelAr} (${goalMeta.summaryAr})` : deterministicMarketing.campaignGoal}.
+- راعِ حقل operatorDirective في FACTS (إن وُجد) بوصفه تفضيلاً تسويقياً أدنى أولويةً لا يتجاوز قواعد حارس الأمانة إطلاقاً.
+- حدّد الشريحة المستهدفة في targetAudienceAr وجوهر العرض العملي المباشر (2-3 فوائد عملية ملموسة بلا حشو) في coreValueHookAr.
+- أنتج 5 صياغات إعلانية متمايزة تغطي العدسات الخمس التالية بالترتيب (مع ضبط lensId وangleLabelAr لكل منها):
 ${lensGuide}
-   - eyebrow: شارة قصيرة تعبّر عن الفئة أو المناسبة (حتى 26 حرفاً).
+   - eyebrow: شارة قصيرة تعبر عن الفئة أو المناسبة (حتى 26 حرفاً).
    - headline: عنوان تسويقي جذاب يحافظ بأمانة تامة على اسم المنتج الحقيقي أو جوهر الفئة دون تحريف أو استبدال بصنف آخر (3 إلى 7 كلمات، حتى 50 حرفاً).
    - subtitle: سطر قيمة يشرح فائدة هذا المنتج تحديداً لجمهور العراق مع التوصيل (حتى 88 حرفاً).
-   - ctaLabel: نص زرّ مناسب لطبيعة الهدف (2 إلى 3 كلمات).
+   - ctaLabel: نص زر دعوة للشراء بفعل واضح (2 إلى 3 كلمات).
+
+[الوكيل الثاني: وكيل الإخراج البصري وفحص الجودة العالمية]
+- افحص صور المنتجات المرفقة (إن وجدت) وحقائق FACTS لتحديد وصف موجز لطبيعة الصنف في natureLabelAr.
+- اختر أنسب لوحة لونية في recommendedPresetId من القوالب الاثني عشر المعتمدة (بما فيها AL_ARABIYA_SIGNATURE للهوية الرسمية #0A6B53/#C8940A وEDITORIAL_COLLAGE للكولاج الورقي التحريري #F6F4EE/#FFD600 بلا تدرجات).
+- اختر مصدر الإضاءة الأحادي الأنسب في recommendedLightingMode وأسلوب تكتيل الكاميرا في recommendedCompositionStyle، واشرح سبب الاختيار الفني باختصار في artDirectionRationaleAr.${spiralRule}
+
 قواعد حارس الأمانة غير القابلة للتفاوض:
 - الأمانة الحرفية للمنتج: لا تغيّر اسم الماركة أو المرحلة الدراسية أو نوع المنتج المذكور في FACTS.subjectTitle أو FACTS.productNames، ولا تخلط بين فئة وأخرى.
-- التركيز على العميل فقط: اذكر 2 إلى 3 فوائد عملية مباشرة ومختصرة تهم المشتري فوراً بلا مقدمات إنشائية أو حشو (وللملازم والكتب ركّز على وضوح الطباعة والخط والتغليف المتين وسهولة المذاكرة دون أي تسميات داخلية).
 - صفر هلوسة رقمية: يُمنع منعاً باتاً اختراع أي رقم سعر أو نسبة خصم أو عدد قطع غير موجود نصاً في FACTS.verifiedNumbers.
 - بلا مصطلحات فنية أو طباعية داخلية للعميل (400 DPI، 300 DPI، CMYK، 360°، 8K، 4K، الإصدار العالمي، أسلوب التصميم، مميزات هذا الإصدار، أو A4 ما لم تكن جزءاً من اسم المنتج نفسه).${coloringBookRule}
 - بلا إيموجي وبلا تشكيل وبلا كشيدة وبأرقام لاتينية 0-9 فقط.`;
@@ -700,15 +769,18 @@ ${lensGuide}
   userParts.push({
     text: `FACTS:\n${JSON.stringify({
       targetKind: facts.targetKind,
+      campaignGoal: deterministicMarketing.campaignGoal,
       subjectTitle: facts.subjectTitle,
       categoryName: facts.categoryName,
       brandName: facts.brandName,
-      productNames: targetProducts.slice(0, 4).map((p) => p.name),
+      productNames: targetProducts.slice(0, 5).map((p) => p.name),
       subjectSummary: facts.subjectSummary,
       priceBadgeText: facts.priceBadgeText,
       itemCount: facts.itemCount,
       verifiedNumbers: facts.verifiedNumbers,
-      initialPresetHint: basePresetId,
+      initialPresetHint: deterministicVisual.presetId,
+      topSpiralDetected: topSpiralSubject,
+      operatorDirective: safeDirective || undefined,
     })}`,
   });
 
@@ -727,7 +799,7 @@ ${lensGuide}
         generationConfig: {
           responseMimeType: "application/json",
           responseSchema: COPY_RESPONSE_SCHEMA,
-          temperature: 0.5,
+          temperature: 0.45,
         },
       }),
       signal: AbortSignal.timeout(16_000),
@@ -757,43 +829,121 @@ ${lensGuide}
       ? (JSON.parse(rawText) as {
           natureLabelAr?: string;
           recommendedPresetId?: BannerStudioPresetId;
+          recommendedLightingMode?: BannerLightingMode;
+          recommendedCompositionStyle?: BannerCompositionStyle;
+          artDirectionRationaleAr?: string;
+          targetAudienceAr?: string;
+          coreValueHookAr?: string;
           variants?: Array<Partial<BannerCopyVariant>>;
         })
       : null;
 
     const verifiedVariants: BannerCopyVariant[] = [];
-    for (const candidate of parsed?.variants ?? []) {
+    for (let i = 0; i < (parsed?.variants ?? []).length; i += 1) {
+      const candidate = parsed!.variants![i]!;
       const check = validateBannerMarketingCopy(candidate, facts);
-      if (check.ok) verifiedVariants.push(check.sanitized);
+      if (check.ok) {
+        const fallbackLens = BANNER_CREATIVE_LENSES[verifiedVariants.length];
+        const validLensId = LENS_ID_ENUM.includes(candidate.lensId as BannerCreativeLensId)
+          ? (candidate.lensId as BannerCreativeLensId)
+          : fallbackLens?.id;
+        const lensMeta = BANNER_CREATIVE_LENSES.find((l) => l.id === validLensId) ?? fallbackLens;
+        const cleanAngle = sanitizeBannerCopyText(candidate.angleLabelAr, 28);
+        verifiedVariants.push({
+          ...check.sanitized,
+          lensId: validLensId,
+          angleLabelAr: cleanAngle && !/\b(?:dpi|cmyk|8k|4k)\b/i.test(cleanAngle)
+            ? cleanAngle
+            : lensMeta?.labelAr || "زاوية تسويقية",
+        });
+      }
+    }
+
+    for (const fallback of deterministicMarketing.variants) {
+      if (verifiedVariants.length >= 5) break;
+      if (!verifiedVariants.some((v) => v.lensId === fallback.lensId || v.headline === fallback.headline)) {
+        verifiedVariants.push(fallback);
+      }
+    }
+    for (const fallback of deterministicMarketing.variants) {
+      if (verifiedVariants.length >= 5) break;
+      verifiedVariants.push(fallback);
     }
 
     const aiPreset =
       parsed?.recommendedPresetId && BANNER_STUDIO_PRESETS[parsed.recommendedPresetId]
         ? parsed.recommendedPresetId
-        : basePresetId;
-    const aiNatureLabel = parsed?.natureLabelAr?.trim().slice(0, 60) || baseNatureLabel;
+        : deterministicVisual.presetId;
+    const aiLighting =
+      parsed?.recommendedLightingMode && (BANNER_LIGHTING_MODES as readonly string[]).includes(parsed.recommendedLightingMode)
+        ? parsed.recommendedLightingMode
+        : deterministicVisual.lightingMode;
+    const aiComposition = topSpiralSubject
+      ? "TOP_DOWN_FLATLAY"
+      : parsed?.recommendedCompositionStyle &&
+          (BANNER_COMPOSITION_STYLES as readonly string[]).includes(parsed.recommendedCompositionStyle)
+        ? parsed.recommendedCompositionStyle
+        : deterministicVisual.compositionStyle;
+    const aiPresetObj = BANNER_STUDIO_PRESETS[aiPreset];
+    const resolvedEffects = aiPresetObj?.isFlatCollage
+      ? Array.from(
+          new Set(
+            [...deterministicVisual.recommendedEffects, "BRAND_LOGO", "CONTACT_STRIP"].filter(
+              (e) => e !== "PODIUM_3D" && e !== "LIGHT_RAYS" && e !== "GLASS_CARD",
+            ),
+          ),
+        )
+      : aiPreset === "AL_ARABIYA_SIGNATURE"
+        ? Array.from(new Set([...deterministicVisual.recommendedEffects, "BRAND_LOGO", "CONTACT_STRIP"]))
+        : topSpiralSubject
+          ? deterministicVisual.recommendedEffects.filter((e) => e !== "PODIUM_3D")
+          : deterministicVisual.recommendedEffects;
 
-    for (const fallback of deterministic) {
-      if (verifiedVariants.length >= 3) break;
-      verifiedVariants.push(fallback);
-    }
+    const sanitizeSecondary = (raw: string | undefined, maxLen: number, fallback: string): string => {
+      const cleaned = sanitizeBannerCopyText(raw, maxLen);
+      if (!cleaned) return fallback;
+      if (/\b(?:dpi|cmyk|8k|4k|360°?)\b/i.test(cleaned)) return fallback;
+      return cleaned;
+    };
+    const aiNatureLabel = sanitizeSecondary(parsed?.natureLabelAr, 60, baseNatureLabel);
+    const finalVariants = verifiedVariants.slice(0, 5);
+
+    const marketingAgent: MarketingStrategistBrief = {
+      ...deterministicMarketing,
+      targetAudienceAr: sanitizeSecondary(parsed?.targetAudienceAr, 90, deterministicMarketing.targetAudienceAr),
+      coreValueHookAr: sanitizeSecondary(parsed?.coreValueHookAr, 120, deterministicMarketing.coreValueHookAr),
+      variants: finalVariants,
+    };
+
+    const visualAgent: VisualArtDirectorRecommendation = {
+      ...deterministicVisual,
+      presetId: aiPreset,
+      lightingMode: aiLighting,
+      compositionStyle: aiComposition,
+      recommendedEffects: resolvedEffects as VisualArtDirectorRecommendation["recommendedEffects"],
+      rationaleAr: sanitizeSecondary(parsed?.artDirectionRationaleAr, 140, deterministicVisual.rationaleAr),
+    };
 
     return {
       facts,
       natureLabelAr: aiNatureLabel,
       recommendedPresetId: aiPreset,
-      variants: verifiedVariants.slice(0, 3),
+      variants: finalVariants,
+      marketingAgent,
+      visualAgent,
       products: targetProducts,
       aiUsed: true,
       aiFallbackReason: null,
     };
   } catch (err) {
-    logger.warn({ err, userId: actor.userId }, "bannerAiStudio.generateCopy: fell back to deterministic nature & copy");
+    logger.warn({ err, userId: actor.userId }, "bannerAiStudio.generateCopy: fell back to deterministic specialist agents");
     return {
       facts,
       natureLabelAr: baseNatureLabel,
-      recommendedPresetId: basePresetId,
-      variants: deterministic,
+      recommendedPresetId: deterministicVisual.presetId,
+      variants: deterministicMarketing.variants,
+      marketingAgent: deterministicMarketing,
+      visualAgent: deterministicVisual,
       products: targetProducts,
       aiUsed: false,
       aiFallbackReason: null,
@@ -808,6 +958,7 @@ export interface GenerateBannerSceneInput {
   productIds?: number[];
   customHint?: string | null;
   lightingMode?: BannerLightingMode;
+  compositionStyle?: BannerCompositionStyle;
   sceneMode?: "FULL_SCENE" | "STAGE_BACKDROP";
 }
 
@@ -871,6 +1022,7 @@ export async function generateBannerSceneBackdrop(
     hasReferenceImages: refs.length > 0,
     referenceCount: refs.length,
     lightingMode: input.lightingMode,
+    compositionStyle: input.compositionStyle,
     sceneMode: input.sceneMode ?? "FULL_SCENE",
   });
 
@@ -887,7 +1039,10 @@ export async function generateBannerSceneBackdrop(
         model,
         prompt,
         referenceImages: refs,
-        aspectRatioEnum: "ASPECT_RATIO_SIXTEEN_BY_NINE",
+        aspectRatioEnum:
+          input.placement === "INLINE" || input.placement === "HERO"
+            ? "ASPECT_RATIO_TWENTY_ONE_BY_NINE"
+            : "ASPECT_RATIO_SIXTEEN_BY_NINE",
       },
       {
         fetchImpl,

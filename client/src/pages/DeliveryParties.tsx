@@ -201,7 +201,7 @@ export default function DeliveryParties() {
 
 function Modal({ title, children, onClose }: { title: string; children: React.ReactNode; onClose: () => void }) {
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" dir="rtl" onClick={onClose}>
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[var(--pos-overlay)] backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-label={title} dir="rtl" onClick={onClose}>
       <div className="w-full max-w-md rounded-2xl bg-card p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <h3 className="mb-4 text-lg font-extrabold">{title}</h3>
         {children}
@@ -222,19 +222,19 @@ function CreatePartyDialog({ onClose, onDone }: { onClose: () => void; onDone: (
   const m = trpc.delivery.createParty.useMutation({ onSuccess: () => { notify.ok("أُضيفت الجهة"); onDone(); }, onError: (e) => notify.err(e) });
   return (
     <Modal title="جهة توصيل جديدة" onClose={onClose}>
-      <label className="mb-1.5 block text-sm font-bold">النوع</label>
-      <AppSelect className="mb-3 h-11 px-3 text-sm" value={partyType} onValueChange={(next) => setPartyType(next as typeof partyType)}>
+      <label htmlFor="create-party-type" className="mb-1.5 block text-sm font-bold">النوع</label>
+      <AppSelect id="create-party-type" aria-label="النوع" className="mb-3 h-11 px-3 text-sm" value={partyType} onValueChange={(next) => setPartyType(next as typeof partyType)}>
         <option value="INDIVIDUAL">مندوب فرد</option>
         <option value="COMPANY">شركة توصيل</option>
       </AppSelect>
-      <label className="mb-1.5 block text-sm font-bold">الاسم</label>
-      <Input value={name} onChange={(e) => setName(e.target.value)} className="mb-3 h-11" />
+      <label htmlFor="create-party-name" className="mb-1.5 block text-sm font-bold">الاسم</label>
+      <Input id="create-party-name" aria-label="اسم جهة التوصيل" value={name} onChange={(e) => setName(e.target.value)} className="mb-3 h-11" />
       <label className="mb-1.5 block text-sm font-bold">الهاتف</label>
       <IntlPhoneInput value={phone} onChange={setPhone} className="mb-3" ariaLabel="هاتف جهة التوصيل" />
       <label className="mb-1.5 block text-sm font-bold">أجرة توصيل افتراضية (د.ع)</label>
       <MoneyInput value={defaultFee} onChange={setDefaultFee} className="mb-3 h-11 text-end tabular-nums" ariaLabel="الأجرة الافتراضية" />
-      <label className="mb-1.5 block text-sm font-bold">حساب بوابة الجهة (اختياري)</label>
-      <AppSelect className="mb-1 h-11 px-3 text-sm" value={String(userId ?? "")} onValueChange={(next) => setUserId(next ? Number(next) : null)}>
+      <label htmlFor="create-party-user" className="mb-1.5 block text-sm font-bold">حساب بوابة الجهة (اختياري)</label>
+      <AppSelect id="create-party-user" aria-label="حساب بوابة الجهة" className="mb-1 h-11 px-3 text-sm" value={String(userId ?? "")} onValueChange={(next) => setUserId(next ? Number(next) : null)}>
         <option value="">بلا حساب دخول</option>
         {available.map((a) => (
           <option key={a.id} value={a.id}>{a.name}{a.username ? ` (${a.username})` : ""}</option>
@@ -391,8 +391,10 @@ function WriteOffDialog({ party, defaultBranchId, onClose, onDone }: { party: Pa
   return (
     <Modal title={`طلب شطب عجز «${party.name}»`} onClose={onClose}>
       <p className="mb-3 text-sm text-destructive">هذا مستند طلب فقط؛ لا يتغير الرصيد ولا الإرسالية قبل اعتماد مراجع توصيل مستقل ومخوّل.</p>
-      <label className="mb-1.5 block text-sm font-bold">ما الذي يُشطب؟</label>
+      <label htmlFor="writeoff-consignment" className="mb-1.5 block text-sm font-bold">ما الذي يُشطب؟</label>
       <AppSelect
+        id="writeoff-consignment"
+        aria-label="ما الذي يُشطب"
         className="mb-3 h-11 px-3 text-sm"
         value={consignmentId}
         onValueChange={(next) => setConsignmentId(next)}
@@ -415,12 +417,12 @@ function WriteOffDialog({ party, defaultBranchId, onClose, onDone }: { party: Pa
       {chosenRemaining != null && (
         <p className="mb-2 text-xs text-muted-foreground">شطب الإرسالية يكون بكامل متبقّيها — تُقفل وتُقيَّد فاتورتها مسدَّدة وتُبرَّأ ذمّة العميل.</p>
       )}
-      <label className="mb-1.5 block text-sm font-bold">السبب</label>
-      <Input value={reason} onChange={(e) => setReason(e.target.value)} className="mb-3 h-11" placeholder="سبب الشطب (3 أحرف فأكثر)" />
-      <label className="mb-1.5 block text-sm font-bold">وصف الإثبات</label>
-      <Input value={evidenceNote} onChange={(e) => setEvidenceNote(e.target.value)} className="mb-3 h-11" placeholder="محضر فقد/مطابقة أو مرجع المراجعة" />
-      <label className="mb-1.5 block text-sm font-bold">رابط المرفق (بديل عن الوصف)</label>
-      <Input value={attachmentUrl} onChange={(e) => setAttachmentUrl(e.target.value)} className="mb-4 h-11" placeholder="https://..." dir="ltr" />
+      <label htmlFor="writeoff-reason" className="mb-1.5 block text-sm font-bold">السبب</label>
+      <Input id="writeoff-reason" aria-label="سبب الشطب" value={reason} onChange={(e) => setReason(e.target.value)} className="mb-3 h-11" placeholder="سبب الشطب (3 أحرف فأكثر)" />
+      <label htmlFor="writeoff-evidence" className="mb-1.5 block text-sm font-bold">وصف الإثبات</label>
+      <Input id="writeoff-evidence" aria-label="وصف الإثبات" value={evidenceNote} onChange={(e) => setEvidenceNote(e.target.value)} className="mb-3 h-11" placeholder="محضر فقد/مطابقة أو مرجع المراجعة" />
+      <label htmlFor="writeoff-attachment" className="mb-1.5 block text-sm font-bold">رابط المرفق (بديل عن الوصف)</label>
+      <Input id="writeoff-attachment" aria-label="رابط المرفق" value={attachmentUrl} onChange={(e) => setAttachmentUrl(e.target.value)} className="mb-4 h-11" placeholder="https://..." dir="ltr" />
       <div className="flex gap-2.5">
         <Button variant="outline" className="flex-1" onClick={onClose}>إلغاء</Button>
         <Button className="flex-1 bg-destructive text-destructive-foreground hover:bg-destructive/90" disabled={m.isPending || !/^\d+(\.\d{1,2})?$/.test(effAmount) || Number(effAmount) <= 0 || reason.trim().length < 3 || (!evidenceNote.trim() && !attachmentUrl.trim())} onClick={submit}>{m.isPending ? ACTION_LABELS.sending : "إرسال طلب الشطب"}</Button>
@@ -501,6 +503,7 @@ function WriteOffApprovalQueue({ userId, onChanged }: { userId: number; onChange
                 </div>
                 <div className="mt-3 grid gap-2 md:grid-cols-[1fr_auto_auto]">
                   <Input
+                    aria-label={`سبب رفض طلب الشطب رقم ${row.id}`}
                     value={reason}
                     onChange={(e) => setRejectReasons((old) => ({ ...old, [Number(row.id)]: e.target.value }))}
                     placeholder="سبب الرفض (عند الرفض)"

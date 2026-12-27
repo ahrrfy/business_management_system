@@ -568,6 +568,7 @@ export async function cancelPendingCashDrop(
       approvedAt: now,
       partyType: "OTHER",
       description: `إلغاء سحب نقدي معلّق ${inRec.referenceNumber} وإعادته للوردية #${sourceShift.id} — ${reason}`,
+      internalNote: `CASH_DROP_CANCEL_REVERSAL:${Number(inRec.id)}:${Number(outRec.id)}`,
       createdBy: actor.userId,
     });
     const compensatingInReceiptId = extractInsertId(compInsert);

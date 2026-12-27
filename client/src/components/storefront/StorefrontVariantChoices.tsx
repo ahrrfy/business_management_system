@@ -47,7 +47,7 @@ export function StorefrontVariantChoices({
               ? "اختر الماركة أو النوع والكمية"
               : "اختر اللون أو القياس والكمية"}
           </p>
-          <p className="mb-2 text-[11px] text-slate-500">
+          <p className="mb-2 text-xs text-slate-500">
             {product.hasAlternatives
               ? "تُباع تحت اسمٍ واحد ماركاتٌ/أنواعٌ مختلفة، لكلٍّ مخزونه وسعره — اختر ما يناسبك."
               : "يمكنك اختيار أكثر من لون أو قياس، ولكل اختيار كمية مستقلة."}
@@ -72,17 +72,17 @@ export function StorefrontVariantChoices({
                         {variant.color || variant.label}
                       </span>
                       {variant.variantKind === "ALTERNATIVE" && (
-                        <span className="shrink-0 rounded-md bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-700 dark:bg-slate-600 dark:text-slate-100">
+                        <span className="shrink-0 rounded-md bg-slate-200 px-1.5 py-0.5 text-2xs font-bold text-slate-700 dark:bg-slate-600 dark:text-slate-100">
                           ماركة مختلفة
                         </span>
                       )}
                       {variant.size && (
-                        <span className="shrink-0 rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500 dark:bg-slate-700 dark:text-slate-300">
+                        <span className="shrink-0 rounded-md bg-slate-100 px-1.5 py-0.5 text-2xs text-slate-500 dark:bg-slate-700 dark:text-slate-300">
                           المقاس {variant.size}
                         </span>
                       )}
                     </div>
-                    <span className="shrink-0 text-[10px] text-slate-400">
+                    <span className="shrink-0 text-xs text-slate-400">
                       {variant.inStock
                         ? formatArabicOptionsCount(
                             variant.units.filter((unit) => unit.inStock).length,
@@ -119,7 +119,7 @@ export function StorefrontVariantChoices({
                               if (quantity === 0)
                                 setVariantQuantity(unit.productUnitId, 1);
                             }}
-                            className="min-w-0 flex-1 text-right text-[11px] font-bold text-slate-700 disabled:cursor-not-allowed dark:text-slate-200"
+                            className="min-w-0 flex-1 text-right text-xs font-bold text-slate-700 disabled:cursor-not-allowed dark:text-slate-200"
                           >
                             <span className="block truncate">
                               {unit.unitName}
@@ -128,7 +128,7 @@ export function StorefrontVariantChoices({
                             <span className="mt-0.5 flex flex-wrap items-center gap-x-1 text-xs font-extrabold text-[var(--sem-pos)]">
                               <span dir="ltr">{unitPriceText}</span>
                               <span aria-hidden>·</span>
-                              <span className="text-[10.5px] font-bold text-slate-500 dark:text-slate-400">
+                              <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
                                 {stockStatusText}
                               </span>
                             </span>
@@ -197,7 +197,7 @@ export function StorefrontVariantChoices({
                   {variantDescriptor({ productName: "", ...detailVariant })}
                 </span>
                 {detailVariant.variantKind === "ALTERNATIVE" && (
-                  <span className="rounded-md bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-700 dark:bg-slate-600 dark:text-slate-100">
+                  <span className="rounded-md bg-slate-200 px-1.5 py-0.5 text-2xs font-bold text-slate-700 dark:bg-slate-600 dark:text-slate-100">
                     ماركة مختلفة
                   </span>
                 )}

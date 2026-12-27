@@ -161,7 +161,7 @@ export function ReviewDecisionDialogs({
               </div>
               <Button
                 variant="ghost"
-                className="w-full text-violet-700"
+                className="w-full text-[var(--sec3-ink)]"
                 disabled={
                   !canOperation("stocktakes.requestRecount") ||
                   !isOperational ||
@@ -203,8 +203,9 @@ export function ReviewDecisionDialogs({
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-1.5">
-            <Label>سبب إعادة الفتح (إلزامي — محفوظ داخل معاملة الجرد)</Label>
+            <Label htmlFor="stocktake-reopen-reason">سبب إعادة الفتح (إلزامي — محفوظ داخل معاملة الجرد)</Label>
             <Textarea
+              id="stocktake-reopen-reason"
               rows={2}
               value={reopenReason}
               onChange={(e) => setReopenReason(e.target.value)}
@@ -249,8 +250,9 @@ export function ReviewDecisionDialogs({
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-1.5">
-            <Label>سبب الطلب (إلزامي — يُسجَّل في سجلّ التدقيق)</Label>
+            <Label htmlFor="stocktake-recount-reason">سبب الطلب (إلزامي — يُسجَّل في سجلّ التدقيق)</Label>
             <Textarea
+              id="stocktake-recount-reason"
               rows={2}
               value={recountReason}
               onChange={(e) => setRecountReason(e.target.value)}

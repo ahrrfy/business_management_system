@@ -36,6 +36,9 @@ export function DateRangeFilter({
   className?: string;
 }) {
   const { from, to } = value;
+  const baseId = React.useId();
+  const fromId = `${baseId}-from`;
+  const toId = `${baseId}-to`;
 
   function applyPreset(preset: "today" | "week" | "month" | "all") {
     if (preset === "all") {
@@ -63,9 +66,11 @@ export function DateRangeFilter({
   return (
     <div className={cn("flex flex-wrap items-end gap-2", className)}>
       <div className="space-y-1">
-        <Label className="text-xs text-muted-foreground">من تاريخ</Label>
+        <Label htmlFor={fromId} className="text-xs text-muted-foreground">من تاريخ</Label>
         <Input
+          id={fromId}
           type="date"
+          aria-label="من تاريخ"
           dir="ltr"
           className="h-8 w-40"
           value={from}
@@ -74,9 +79,11 @@ export function DateRangeFilter({
         />
       </div>
       <div className="space-y-1">
-        <Label className="text-xs text-muted-foreground">إلى تاريخ</Label>
+        <Label htmlFor={toId} className="text-xs text-muted-foreground">إلى تاريخ</Label>
         <Input
+          id={toId}
           type="date"
+          aria-label="إلى تاريخ"
           dir="ltr"
           className="h-8 w-40"
           value={to}

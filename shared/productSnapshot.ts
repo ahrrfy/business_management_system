@@ -96,6 +96,7 @@ export type ProductSnapshotDocument = {
   isCustomizable: boolean;
   allowAutoCartRecommendations: boolean;
   isService: boolean;
+  allowZeroMaterialsWorkOrder?: boolean;
   stockUsage?: StockUsage | null;
   allowBackorder: boolean;
   isBundle: boolean;

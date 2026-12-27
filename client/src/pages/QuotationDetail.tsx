@@ -115,7 +115,7 @@ const STATUS_CLS: Record<string, string> = {
   SENT: "bg-[var(--sem-info-bg)] text-[var(--sem-info)]",
   ACCEPTED: "bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]",
   REJECTED: "bg-[var(--sem-neg-bg)] text-[var(--sem-neg)]",
-  CONVERTED: "bg-violet-100 text-violet-800 dark:bg-violet-500/20 dark:text-violet-300",
+  CONVERTED: "bg-primary/15 text-primary",
   EXPIRED: "bg-[var(--sem-warn-bg)] text-[var(--sem-warn)]",
 };
 /**
@@ -450,8 +450,10 @@ export default function QuotationDetail() {
               قبول العرض يثبت موافقة العميل فقط؛ لا ينشئ فاتورة ولا يحجز مخزوناً. أنشئ البيع صراحةً من هذا القسم عند الجاهزية.
             </p>
             <div className="space-y-1">
-              <Label>دفعة عند التحويل (اختياري)</Label>
+              <Label htmlFor="quote-convert-pay-amount">دفعة عند التحويل (اختياري)</Label>
               <MoneyInput
+                id="quote-convert-pay-amount"
+                ariaLabel="دفعة عند التحويل"
                 value={splitTender.active ? splitTender.tendered : payAmount}
                 onChange={setPayAmount}
                 disabled={splitTender.active}
@@ -459,8 +461,9 @@ export default function QuotationDetail() {
               />
             </div>
             <div className="space-y-1">
-              <Label>طريقة الدفع</Label>
+              <Label htmlFor="quote-convert-pay-method">طريقة الدفع</Label>
               <AppSelect
+                id="quote-convert-pay-method"
                 value={payMethod}
                 disabled={splitTender.active}
                 onValueChange={(value) => {

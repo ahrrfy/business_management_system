@@ -58,7 +58,8 @@ vi.mock("../tx", () => ({
                   : []
                 : name === "returnRequests" ||
                     name === "salesControlRequests" ||
-                    name === "purchaseReturnRequests"
+                    name === "purchaseReturnRequests" ||
+                    name === "accountingEntries"
                   ? []
                   : (domainRows[offset++] ?? []);
             return query;

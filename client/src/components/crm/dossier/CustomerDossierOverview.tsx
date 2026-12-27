@@ -60,21 +60,21 @@ export function CustomerDossierOverview({
         <Button
           size="sm"
           variant="outline"
-          className="gap-1.5 text-xs justify-start border-amber-300 dark:border-amber-700/50 bg-amber-500/10 text-amber-900 dark:text-amber-300 hover:bg-amber-500/20"
+          className="gap-1.5 text-xs justify-start border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)]/60 text-foreground hover:bg-[var(--sem-warn-bg)]"
           onClick={() => {
             setTargetFeedbackId(undefined);
             setGiftModalOpen(true);
           }}
           disabled={!can("customers.issueInstantGift")}
         >
-          <Gift aria-hidden className="size-3.5 text-amber-600 shrink-0" />
+          <Gift aria-hidden className="size-3.5 text-[var(--sem-warn)] shrink-0" />
           <span>إهداء فوري</span>
         </Button>
 
         <Button
           size="sm"
           variant="outline"
-          className="gap-1.5 text-xs justify-start border-rose-300 dark:border-rose-700/50 bg-rose-500/10 text-rose-900 dark:text-rose-300 hover:bg-rose-500/20"
+          className="gap-1.5 text-xs justify-start border-destructive/35 bg-destructive/10 text-foreground hover:bg-destructive/15"
           onClick={() => {
             setTargetFeedbackId(undefined);
             setTargetWorkOrderId(undefined);
@@ -84,7 +84,7 @@ export function CustomerDossierOverview({
         >
           <AlertTriangle
             aria-hidden
-            className="size-3.5 text-rose-600 shrink-0"
+            className="size-3.5 text-destructive shrink-0"
           />
           <span>تسجيل تقييم</span>
         </Button>
@@ -98,7 +98,7 @@ export function CustomerDossierOverview({
             >
               <FileText
                 aria-hidden
-                className="size-3.5 text-blue-600 shrink-0"
+                className="size-3.5 text-[var(--sem-info)] shrink-0"
               />
               <span>كشف الحساب</span>
             </Button>
@@ -122,7 +122,7 @@ export function CustomerDossierOverview({
         <Button
           size="sm"
           variant="outline"
-          className="gap-1.5 text-xs justify-start border-emerald-300 dark:border-emerald-700/50 bg-emerald-500/10 text-emerald-900 dark:text-emerald-300 hover:bg-emerald-500/20"
+          className="gap-1.5 text-xs justify-start border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)]/60 text-foreground hover:bg-[var(--sem-pos-bg)]"
           onClick={() =>
             handleSendGoogleReviewInvite(latestFiveStarFeedback?.id)
           }
@@ -133,7 +133,7 @@ export function CustomerDossierOverview({
         >
           <Star
             aria-hidden
-            className="size-3.5 text-emerald-600 fill-emerald-500 shrink-0"
+            className="size-3.5 text-[var(--sem-pos)] fill-[var(--sem-pos)] shrink-0"
           />
           <span>دعوة Google</span>
         </Button>
@@ -144,7 +144,7 @@ export function CustomerDossierOverview({
         <CardHeader className="py-2.5 px-3 border-b bg-muted/30">
           <CardTitle className="text-xs font-semibold text-muted-foreground flex items-center justify-between">
             <span>بيانات الاتصال والعناوين</span>
-            <span className="text-[11px] font-normal">
+            <span className="text-2xs font-normal">
               {customer.city || "بغداد"}{" "}
               {customer.district ? `· ${customer.district}` : ""}
             </span>
@@ -159,6 +159,7 @@ export function CustomerDossierOverview({
                 <div className="flex items-center gap-1 mr-1">
                   <a
                     href={`tel:${customer.phone}`}
+                    aria-label="اتصال هاتفي"
                     className="p-1 rounded hover:bg-muted text-primary"
                     title="اتصال هاتفي"
                   >
@@ -166,8 +167,9 @@ export function CustomerDossierOverview({
                   </a>
                   <button
                     type="button"
+                    aria-label="مراسلة عبر واتساب"
                     onClick={() => openWhatsApp(customer.phone, "")}
-                    className="p-1 rounded hover:bg-emerald-500/10 text-emerald-600"
+                    className="p-1 rounded hover:bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]"
                     title="مراسلة عبر واتساب"
                   >
                     <MessageSquare aria-hidden="true" className="size-3.5" />
@@ -178,12 +180,14 @@ export function CustomerDossierOverview({
 
             {customer.phone2 && (
               <div className="flex items-center gap-1.5">
-                <span className="text-muted-foreground text-[11px]">
+                <span className="text-muted-foreground text-2xs">
                   هاتف إضافي:
                 </span>
                 <span className="font-mono text-xs">{customer.phone2}</span>
                 <a
                   href={`tel:${customer.phone2}`}
+                  aria-label="اتصال بالهاتف الإضافي"
+                  title="اتصال بالهاتف الإضافي"
                   className="p-1 rounded hover:bg-muted text-primary"
                 >
                   <PhoneCall aria-hidden="true" className="size-3.5" />
@@ -193,14 +197,16 @@ export function CustomerDossierOverview({
 
             {customer.whatsapp && customer.whatsapp !== customer.phone && (
               <div className="flex items-center gap-1.5">
-                <span className="text-muted-foreground text-[11px]">
+                <span className="text-muted-foreground text-2xs">
                   واتساب مخصص:
                 </span>
                 <span className="font-mono text-xs">{customer.whatsapp}</span>
                 <button
                   type="button"
+                  aria-label="مراسلة عبر واتساب المخصص"
+                  title="مراسلة عبر واتساب المخصص"
                   onClick={() => openWhatsApp(customer.whatsapp!, "")}
-                  className="p-1 rounded hover:bg-emerald-500/10 text-emerald-600"
+                  className="p-1 rounded hover:bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]"
                 >
                   <MessageSquare aria-hidden="true" className="size-3.5" />
                 </button>
@@ -220,7 +226,7 @@ export function CustomerDossierOverview({
       {/* بطاقات المؤشرات المالية والنشاط الكلي */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
         <Card className="border shadow-none p-3 space-y-1">
-          <div className="text-[11px] text-muted-foreground flex items-center justify-between">
+          <div className="text-2xs text-muted-foreground flex items-center justify-between">
             <span>القيمة الدائمة (LTV)</span>
             <Receipt aria-hidden className="size-3.5 text-primary" />
           </div>
@@ -229,28 +235,28 @@ export function CustomerDossierOverview({
               ? `${fmt(metrics.lifetimeValue)} د.ع`
               : "—"}
           </div>
-          <div className="text-[10px] text-muted-foreground">
+          <div className="text-2xs text-muted-foreground">
             {metrics.completedInvoicesCount} فاتورة مكتملة
           </div>
         </Card>
 
         <Card className="border shadow-none p-3 space-y-1">
-          <div className="text-[11px] text-muted-foreground flex items-center justify-between">
+          <div className="text-2xs text-muted-foreground flex items-center justify-between">
             <span>الرصيد المالي الحالي</span>
-            <AlertCircle aria-hidden className="size-3.5 text-amber-500" />
+            <AlertCircle aria-hidden className="size-3.5 text-[var(--sem-warn)]" />
           </div>
           <div
             className={`text-sm font-bold tabular-nums ${
               metrics.balance != null
                 ? Number(metrics.balance) > 0
-                  ? "text-rose-600 dark:text-rose-400"
-                  : "text-emerald-600 dark:text-emerald-400"
+                  ? "text-money-negative"
+                  : "text-money-positive"
                 : "text-muted-foreground"
             }`}
           >
             {metrics.balance != null ? `${fmt(metrics.balance)} د.ع` : "محجوب"}
           </div>
-          <div className="text-[10px] text-muted-foreground">
+          <div className="text-2xs text-muted-foreground">
             {metrics.balance != null
               ? Number(metrics.balance) > 0
                 ? "مستحق على العميل"
@@ -260,16 +266,16 @@ export function CustomerDossierOverview({
         </Card>
 
         <Card className="border shadow-none p-3 space-y-1">
-          <div className="text-[11px] text-muted-foreground flex items-center justify-between">
+          <div className="text-2xs text-muted-foreground flex items-center justify-between">
             <span>سقف الائتمان</span>
-            <CheckCircle2 aria-hidden className="size-3.5 text-blue-500" />
+            <CheckCircle2 aria-hidden className="size-3.5 text-[var(--sem-info)]" />
           </div>
           <div className="text-sm font-bold tabular-nums">
             {metrics.creditLimit != null
               ? `${fmt(metrics.creditLimit)} د.ع`
               : metrics.creditStatus || "مسموح بالآجل"}
           </div>
-          <div className="text-[10px] text-muted-foreground">
+          <div className="text-2xs text-muted-foreground">
             {metrics.creditLimit != null
               ? `استهلاك ${metrics.creditUsagePercent}%`
               : "شارة الائتمان"}
@@ -277,14 +283,14 @@ export function CustomerDossierOverview({
         </Card>
 
         <Card className="border shadow-none p-3 space-y-1">
-          <div className="text-[11px] text-muted-foreground flex items-center justify-between">
+          <div className="text-2xs text-muted-foreground flex items-center justify-between">
             <span>أوامر الشغل الإجمالية</span>
-            <Clock aria-hidden className="size-3.5 text-purple-500" />
+            <Clock aria-hidden className="size-3.5 text-primary" />
           </div>
           <div className="text-sm font-bold tabular-nums">
             {metrics.workOrdersCount} طلب
           </div>
-          <div className="text-[10px] text-muted-foreground">
+          <div className="text-2xs text-muted-foreground">
             {metrics.avgInvoiceValue != null
               ? `معدل الفاتورة: ${fmt(metrics.avgInvoiceValue)} د.ع`
               : "نشاط مستمر"}

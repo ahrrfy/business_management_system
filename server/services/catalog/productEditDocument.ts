@@ -219,6 +219,7 @@ export async function getProductForVariantEdit(productId: number, exec?: ReadDb)
       isCustomizable: !!p.isCustomizable,
       allowAutoCartRecommendations: p.allowAutoCartRecommendations !== false,
       isService: !!p.isService,
+      allowZeroMaterialsWorkOrder: !!p.allowZeroMaterialsWorkOrder,
       stockUsage: (p.stockUsage as StockUsage | null) ?? null,
       allowBackorder: !!p.allowBackorder,
       isBundle: !!p.isBundle,

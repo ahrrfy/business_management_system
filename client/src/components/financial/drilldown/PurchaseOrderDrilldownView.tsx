@@ -27,15 +27,15 @@ export function PurchaseOrderDrilldownView({ poId }: { poId: number }) {
     <div className="space-y-4 pt-2 text-sm">
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-lg bg-muted/20 p-3 border">
         <div>
-          <span className="text-[11px] text-muted-foreground">رقم أمر الشراء</span>
+          <span className="text-2xs text-muted-foreground">رقم أمر الشراء</span>
           <p className="font-mono font-bold text-base" dir="ltr">{po.poNumber ?? `#${po.id}`}</p>
         </div>
         <div>
-          <span className="text-[11px] text-muted-foreground">تاريخ الشراء</span>
+          <span className="text-2xs text-muted-foreground">تاريخ الشراء</span>
           <p className="font-medium">{fmtDate(po.orderDate)}</p>
         </div>
         <div>
-          <span className="text-[11px] text-muted-foreground">حالة السداد</span>
+          <span className="text-2xs text-muted-foreground">حالة السداد</span>
           <p className="font-semibold flex items-center gap-1">
             {costHidden ? (
               <span className="text-muted-foreground">—</span>
@@ -53,7 +53,7 @@ export function PurchaseOrderDrilldownView({ poId }: { poId: number }) {
           </p>
         </div>
         <div>
-          <span className="text-[11px] text-muted-foreground">المورد</span>
+          <span className="text-2xs text-muted-foreground">المورد</span>
           <p className="font-medium truncate">{po.supplierName ?? "غير محدد"}</p>
         </div>
       </div>
@@ -103,7 +103,7 @@ export function PurchaseOrderDrilldownView({ poId }: { poId: number }) {
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="font-medium">{item.productName ?? `صنف #${item.productId}`}</span>
                         {desc ? (
-                          <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                          <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">
                             {item.colorHex && /^#[0-9a-fA-F]{6}$/.test(item.colorHex) ? (
                               <span
                                 aria-hidden="true"
@@ -116,7 +116,7 @@ export function PurchaseOrderDrilldownView({ poId }: { poId: number }) {
                         ) : null}
                       </div>
                       {item.sku ? (
-                        <span className="text-[10px] font-mono text-muted-foreground" dir="ltr">
+                        <span className="text-2xs font-mono text-muted-foreground" dir="ltr">
                           {item.sku}
                         </span>
                       ) : null}

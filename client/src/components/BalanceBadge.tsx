@@ -123,7 +123,7 @@ export function BalanceCell({
     >
       {fmtNum(Math.abs(num))}
       {dir && (
-        <span className="me-1 text-[10px] font-normal opacity-70">
+        <span className="me-1 text-2xs font-normal opacity-70">
           {dir.label}
         </span>
       )}

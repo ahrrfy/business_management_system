@@ -379,7 +379,7 @@ describe("PR8 — الورديات الممتدة لعدة أيام، المطا
           operation: "توريد فرق غير ممول",
           allowClosedShiftCorrection: true,
         }),
-      ).rejects.toThrow(/أقل من المطلوب/);
+      ).rejects.toThrow(/رصيد الدرج غير كافٍ/);
 
       // ٤) إعادة العدّ بالنقصان (TREASURY -> CLOSED DRAWER عبر SHR-*) تنجح ذرياً
       const treasuryToClosedDrawer = await assertCashTransferAvailable(txForRecount, {

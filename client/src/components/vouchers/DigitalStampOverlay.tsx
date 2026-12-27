@@ -1,4 +1,4 @@
-import { motion, AnimatePresence } from "framer-motion";
+import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { CheckCircle2, ShieldCheck } from "lucide-react";
 import { useEffect } from "react";
 import { fmtDate, fmtTime } from "@/lib/date";
@@ -24,26 +24,40 @@ export function DigitalStampOverlay({
   variant = "approved",
   durationMs = 2400,
 }: DigitalStampOverlayProps) {
+  const reduceMotion = Boolean(useReducedMotion());
+
   useEffect(() => {
     if (!isOpen) return;
     const timer = setTimeout(() => {
       onClose();
     }, durationMs);
-    return () => clearTimeout(timer);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("keydown", onKeyDown);
+    };
   }, [isOpen, durationMs, onClose]);
 
   const isGreen = variant === "approved" || variant === "completed";
-  const primaryColor = isGreen ? "#15803d" : "#0284c7";
-  const bgBadge = isGreen ? "rgba(240, 253, 244, 0.95)" : "rgba(240, 249, 255, 0.95)";
-  const borderColor = isGreen ? "#16a34a" : "#0284c7";
+  const primaryColor = isGreen ? "var(--sem-pos)" : "var(--sem-info)";
+  const bgBadge = isGreen
+    ? "color-mix(in oklch, var(--card) 92%, var(--sem-pos-bg))"
+    : "color-mix(in oklch, var(--card) 92%, var(--sem-info-bg))";
+  const borderColor = isGreen ? "var(--sem-pos)" : "var(--sem-info)";
 
   return (
     <AnimatePresence>
       {isOpen && (
         <motion.div
-          initial={{ opacity: 0 }}
+          role="status"
+          aria-live="polite"
+          aria-label={`${title} — ${subtitle}`}
+          initial={reduceMotion ? false : { opacity: 0 }}
           animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
+          exit={reduceMotion ? { opacity: 1 } : { opacity: 0 }}
           onClick={onClose}
           style={{
             position: "fixed",
@@ -52,7 +66,7 @@ export function DigitalStampOverlay({
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
-            background: "rgba(15, 23, 42, 0.45)",
+            background: "var(--pos-overlay, rgba(15, 23, 42, 0.45))",
             backdropFilter: "blur(4px)",
             cursor: "pointer",
             direction: "rtl",
@@ -61,23 +75,27 @@ export function DigitalStampOverlay({
         >
           {/* الختم الرقمي الدائري المنطبع بقوة */}
           <motion.div
-            initial={{ scale: 2.5, rotate: -25, opacity: 0 }}
+            initial={reduceMotion ? false : { scale: 2.5, rotate: -25, opacity: 0 }}
             animate={{ scale: 1, rotate: -8, opacity: 1 }}
-            exit={{ scale: 0.85, opacity: 0 }}
-            transition={{
-              type: "spring",
-              stiffness: 280,
-              damping: 14,
-              mass: 0.8,
-            }}
+            exit={reduceMotion ? { opacity: 0 } : { scale: 0.85, opacity: 0 }}
+            transition={
+              reduceMotion
+                ? { duration: 0 }
+                : {
+                    type: "spring",
+                    stiffness: 440,
+                    damping: 35,
+                    mass: 0.85,
+                  }
+            }
             onClick={(e) => e.stopPropagation()}
             style={{
               position: "relative",
-              width: 260,
-              height: 260,
+              width: 264,
+              height: 264,
               borderRadius: "50%",
               border: `5px double ${borderColor}`,
-              boxShadow: `0 0 0 4px rgba(22, 163, 74, 0.15), 0 20px 40px rgba(0, 0, 0, 0.35)`,
+              boxShadow: `0 0 0 4px color-mix(in oklch, ${borderColor} 18%, transparent), 0 20px 40px rgba(0, 0, 0, 0.35)`,
               background: bgBadge,
               display: "flex",
               flexDirection: "column",
@@ -102,11 +120,11 @@ export function DigitalStampOverlay({
 
             <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 4 }}>
               {isGreen ? (
-                <CheckCircle2 size={24} strokeWidth={2.5} />
+                <CheckCircle2 aria-hidden size={22} strokeWidth={2.5} />
               ) : (
-                <ShieldCheck size={24} strokeWidth={2.5} />
+                <ShieldCheck aria-hidden size={22} strokeWidth={2.5} />
               )}
-              <span style={{ fontSize: 11, fontWeight: 800, letterSpacing: "0.05em" }}>
+              <span style={{ fontSize: 12, fontWeight: 800, letterSpacing: "0.02em" }}>
                 {subtitle}
               </span>
             </div>
@@ -116,7 +134,7 @@ export function DigitalStampOverlay({
                 fontSize: 22,
                 fontWeight: 900,
                 lineHeight: 1.1,
-                letterSpacing: "0.08em",
+                letterSpacing: "0.04em",
                 margin: "4px 0",
                 textTransform: "uppercase",
                 borderTop: `2px solid ${borderColor}`,
@@ -135,7 +153,7 @@ export function DigitalStampOverlay({
                   fontFamily: "monospace",
                   fontWeight: 800,
                   marginTop: 6,
-                  color: "#0f172a",
+                  color: "var(--foreground)",
                   direction: "ltr",
                 }}
               >
@@ -144,12 +162,12 @@ export function DigitalStampOverlay({
             )}
 
             {actorName && (
-              <div style={{ fontSize: 10.5, fontWeight: 700, color: "#475569", marginTop: 4 }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: "var(--muted-foreground)", marginTop: 4 }}>
                 المعتمِد: {actorName}
               </div>
             )}
 
-            <div style={{ fontSize: 9.5, color: "#64748b", marginTop: 4 }}>
+            <div style={{ fontSize: 12, color: "var(--muted-foreground)", marginTop: 2 }} className="tabular-nums">
               {fmtDate(new Date())} • {fmtTime(new Date())}
             </div>
           </motion.div>

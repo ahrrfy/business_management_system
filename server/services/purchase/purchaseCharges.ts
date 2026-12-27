@@ -187,7 +187,7 @@ export async function createPurchaseCharge(input: CreatePurchaseChargeInput, act
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.expenseDate)) throw new TRPCError({ code: "BAD_REQUEST", message: "تاريخ المصروف غير صالح" });
   if (!input.allocations.length) throw new TRPCError({ code: "BAD_REQUEST", message: "أضف مصدر توزيع واحداً على الأقل" });
   const allocations = input.allocations.map((row) => {
-    if (![row.purchaseOrderId, row.goodsReceiptId, row.supplierInvoiceId].some((id) => id != null)) throw new TRPCError({ code: "BAD_REQUEST", message: "كل توزيع يحتاج PO أو GRN أو فاتورة مورد" });
+    if (![row.purchaseOrderId, row.goodsReceiptId, row.supplierInvoiceId].some((id) => id != null)) throw new TRPCError({ code: "BAD_REQUEST", message: "كل توزيع يجب ربطه بأمر شراء أو سند استلام مخزني أو فاتورة مورد" });
     return { purchaseOrderId: row.purchaseOrderId ?? null, goodsReceiptId: row.goodsReceiptId ?? null, supplierInvoiceId: row.supplierInvoiceId ?? null, allocatedAmount: toDbMoney(row.allocatedAmount) };
   }).sort((a, b) => (a.purchaseOrderId ?? 0) - (b.purchaseOrderId ?? 0) || (a.goodsReceiptId ?? 0) - (b.goodsReceiptId ?? 0) || (a.supplierInvoiceId ?? 0) - (b.supplierInvoiceId ?? 0));
   assertChargeAllocationTotal(input.amount, allocations);

@@ -144,6 +144,78 @@ body {
   }
 }
 
+/* احترام تفضيلات النظام لتقليل الشفافية ورفع التباين (macOS Accessibility Parity) */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :is(
+      [data-workspace-bar],
+      [data-slot="tabs-list"],
+      [data-slot="page-tabs-bar"],
+      [role="tablist"],
+      [data-slot="save-bar"],
+      [data-slot="dialog-content"],
+      [data-slot="alert-dialog-content"],
+      [data-slot="popover-content"],
+      [data-slot="hover-card-content"],
+      [data-slot="dropdown-menu-content"],
+      [data-slot="context-menu-content"],
+      [data-slot="context-menu-sub-content"],
+      [data-slot="select-content"],
+      [data-slot="sheet-content"]
+    ) {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+  :is([data-workspace-bar], [data-slot="save-bar"]) {
+    background-color: var(--card) !important;
+  }
+  :is([data-slot="tabs-list"], [data-slot="page-tabs-bar"], [role="tablist"]) {
+    background-color: var(--muted) !important;
+  }
+  :is(
+      [data-slot="dialog-content"],
+      [data-slot="alert-dialog-content"],
+      [data-slot="popover-content"],
+      [data-slot="hover-card-content"],
+      [data-slot="dropdown-menu-content"],
+      [data-slot="context-menu-content"],
+      [data-slot="context-menu-sub-content"],
+      [data-slot="select-content"],
+      [data-slot="sheet-content"]
+    ) {
+    background-color: var(--popover) !important;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :is(
+      [data-workspace-bar],
+      [data-slot="tabs-list"],
+      [data-slot="page-tabs-bar"],
+      [role="tablist"],
+      [data-slot="save-bar"],
+      [data-slot="card"],
+      [data-slot="input"],
+      [data-slot="textarea"],
+      [data-slot="select-trigger"],
+      [data-slot="checkbox"],
+      [data-slot="switch"],
+      [data-slot="radio-group-item"]
+    ) {
+    border-color: var(--input) !important;
+  }
+}
+
+/* حلقة تركيز أزرق ماك موحّدة للحقول الأصلية غير المغلّفة داخل مساحات العمل */
+.app-main
+  :is(
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="hidden"]):not([data-slot]),
+    textarea:not([data-slot])
+  ):focus-visible {
+  outline: none;
+  border-color: var(--macos-focus, #007aff);
+  box-shadow: 0 0 0 3px var(--macos-focus-ring, rgb(0 122 255 / 0.24));
+}
+
 /* روابط السجلات والمستندات داخل الجداول بلون أزرق ماك التفاعلي الواضح */
 .app-main tbody td a[href]:not([data-slot="button"]):not([class*="bg-"]) {
   color: #0066cc;
@@ -251,7 +323,7 @@ body {
 }
 
 .pos-modebar :is(button, a[href]) {
-  min-height: var(--ui-control);
+  min-height: max(36px, var(--ui-control));
 }
 
 /* رؤوس أوضاع الكاشير اليدوية تحتوي أزراراً لا تمر عبر Button المشترك. */

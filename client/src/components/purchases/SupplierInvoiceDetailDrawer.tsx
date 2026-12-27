@@ -258,7 +258,7 @@ export function SupplierInvoiceDetailDrawer({
             </Card>
 
             <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as "items" | "governance")} className="w-full">
-              <TabsList className="grid w-full grid-cols-2">
+              <TabsList className="w-full [&>[role=tab]]:flex-1">
                 <TabsTrigger value="items" className="flex items-center gap-1.5">
                   <FileText aria-hidden className="size-4" />
                   <span>بنود الفاتورة ({lines.length})</span>
@@ -321,17 +321,17 @@ export function SupplierInvoiceDetailDrawer({
                         <div key={req.id} className="p-3 rounded-md border text-xs space-y-1.5 bg-muted/10">
                           <div className="flex items-center justify-between font-semibold">
                             <span>{req.kind === "REVERSE_INVOICE" ? "طلب عكس فاتورة مورد" : "طلب ترحيل فاتورة"}</span>
-                            <span className={cn("px-2 py-0.5 rounded text-[11px]", req.status === "APPROVED" ? "badge-status-active" : req.status === "REJECTED" ? "badge-status-cancelled" : "badge-status-pending")}>
+                            <span className={cn("px-2 py-0.5 rounded text-2xs", req.status === "APPROVED" ? "badge-status-active" : req.status === "REJECTED" ? "badge-status-cancelled" : "badge-status-pending")}>
                               {req.status === "APPROVED" ? "معتمد" : req.status === "REJECTED" ? "مرفوض" : "بانتظار الاعتماد"}
                             </span>
                           </div>
                           <div className="text-muted-foreground">{req.reason}</div>
-                          <div className="flex items-center justify-between text-[11px] text-muted-foreground pt-1 border-t">
+                          <div className="flex items-center justify-between text-2xs text-muted-foreground pt-1 border-t">
                             <span>بواسطة: {req.requestedByName ?? `#${req.requestedBy}`}</span>
                             <span dir="ltr">{fmtDate(req.requestedAt)}</span>
                           </div>
                           {req.reviewReason && (
-                            <div className="text-[11px] text-muted-foreground">
+                            <div className="text-2xs text-muted-foreground">
                               قرار المراجع: {req.reviewReason} ({req.reviewedByName ?? `#${req.reviewedBy ?? ""}`})
                             </div>
                           )}
@@ -355,11 +355,11 @@ export function SupplierInvoiceDetailDrawer({
                           <div key={m.id} className="p-2.5 rounded-md border text-xs flex items-center justify-between bg-muted/10">
                             <div className="space-y-0.5">
                               <div className="font-semibold">دورة مطابقة #{m.runNo}</div>
-                              <div className="text-muted-foreground font-mono text-[11px]">{fmtDate(m.performedAt)}</div>
+                              <div className="text-muted-foreground font-mono text-2xs">{fmtDate(m.performedAt)}</div>
                             </div>
                             <span
                               className={cn(
-                                "px-2 py-0.5 rounded font-medium text-[11px]",
+                                "px-2 py-0.5 rounded font-medium text-2xs",
                                 isMatchOk
                                   ? "badge-status-active"
                                   : "badge-status-pending",
@@ -380,7 +380,7 @@ export function SupplierInvoiceDetailDrawer({
                         <div key={rev.id} className="p-2.5 rounded-md border text-xs space-y-1 bg-muted/10">
                           <div className="flex items-center justify-between font-semibold">
                             <span>{rev.action === "VOID_DRAFT" ? `الغاء مسودة (#${rev.revisionNo})` : `تعديل مسودة (#${rev.revisionNo})`}</span>
-                            <span className="font-mono text-[11px] text-muted-foreground">{fmtDate(rev.actedAt)}</span>
+                            <span className="font-mono text-2xs text-muted-foreground">{fmtDate(rev.actedAt)}</span>
                           </div>
                           <div className="text-muted-foreground">{rev.reason}</div>
                         </div>

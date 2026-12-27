@@ -215,7 +215,7 @@ function CustomerDossierSession({
               />
               <CustomerDossierOverview model={model} />
               <Tabs defaultValue="timeline" className="w-full">
-                <TabsList className="flex h-auto w-full flex-wrap justify-start gap-1 [&>button]:whitespace-normal [&>button]:h-auto">
+                <TabsList className="w-full justify-start">
                   <TabsTrigger value="timeline" className="text-xs">
                     الخط الزمني والمعاملات
                   </TabsTrigger>

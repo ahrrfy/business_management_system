@@ -146,6 +146,8 @@
   .text-stock-out { color: var(--stock-out); }
 
   /* شارات الحالة — خلفية خفيفة + نصّ بلون الحالة (color-mix للشفافية). */
+  html.dark [class~="text-primary"] { color: #34d399; }
+  html.dark [class~="text-destructive"] { color: #ff7b72; }
   .badge-stock-ok { color: var(--stock-ok); background: color-mix(in oklch, var(--stock-ok) 15%, transparent); }
   .badge-stock-low { color: var(--stock-low); background: color-mix(in oklch, var(--stock-low) 18%, transparent); }
   .badge-stock-out { color: var(--stock-out); background: color-mix(in oklch, var(--stock-out) 18%, transparent); }

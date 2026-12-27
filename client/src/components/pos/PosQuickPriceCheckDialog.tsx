@@ -102,6 +102,7 @@ export function PosQuickPriceCheckDialog({
           <input
             ref={inputRef}
             type="text"
+            aria-label="بحث فحص السعر والرصيد السريع"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="امسح الباركود أو اكتب اسم المادة / الرمز…"
@@ -152,7 +153,7 @@ export function PosQuickPriceCheckDialog({
                           size: p.size,
                           sku: p.sku,
                         })}
-                        <span className="mr-1.5 rounded bg-primary/10 px-1.5 py-0.5 text-[11px] font-bold text-primary">
+                        <span className="mr-1.5 rounded bg-primary/10 px-1.5 py-0.5 text-2xs font-bold text-primary">
                           {p.unitName}
                         </span>
                       </div>
@@ -180,15 +181,15 @@ export function PosQuickPriceCheckDialog({
                           <>
                             <div className="text-base font-black text-primary" dir="ltr">
                               {fmt(Number(p.promotionEffectivePrice ?? p.price))}{" "}
-                              <span className="text-[11px] font-semibold text-muted-foreground">د.ع</span>
+                              <span className="text-2xs font-semibold text-muted-foreground">د.ع</span>
                             </div>
                             {p.promotionEffectivePrice != null && p.promotionEffectivePrice !== p.price && (
-                              <div className="text-[11px] font-bold text-muted-foreground line-through" dir="ltr">
+                              <div className="text-2xs font-bold text-muted-foreground line-through" dir="ltr">
                                 قبل العرض: {fmt(Number(p.price))} د.ع
                               </div>
                             )}
                             {!p.isBaseUnit && Number(p.conversionFactor) > 1 && (
-                              <div className="text-[11px] font-bold text-muted-foreground">
+                              <div className="text-2xs font-bold text-muted-foreground">
                                 {formatQuantity(Number(p.conversionFactor))} قطعة بالعبوة
                               </div>
                             )}

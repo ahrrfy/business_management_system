@@ -96,15 +96,15 @@ export default function StoreAnalytics() {
                 </div>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                   <div className="rounded-xl bg-muted/50 p-3">
-                    <div className="text-[11px] text-muted-foreground">إجمالي مشاهدات البنرات</div>
+                    <div className="text-2xs text-muted-foreground">إجمالي مشاهدات البنرات</div>
                     <div className="mt-1 text-xl font-bold tabular-nums">{fmtInt(bm.totalImpressions)}</div>
                   </div>
                   <div className="rounded-xl bg-muted/50 p-3">
-                    <div className="text-[11px] text-muted-foreground">إجمالي نقرات البنرات</div>
+                    <div className="text-2xs text-muted-foreground">إجمالي نقرات البنرات</div>
                     <div className="mt-1 text-xl font-bold tabular-nums">{fmtInt(bm.totalClicks)}</div>
                   </div>
                   <div className="rounded-xl bg-muted/50 p-3">
-                    <div className="text-[11px] text-muted-foreground">نسبة النقر والتفاعل</div>
+                    <div className="text-2xs text-muted-foreground">نسبة النقر والتفاعل</div>
                     <div className="mt-1 text-xl font-bold tabular-nums">{(bm.overallCtr * 100).toFixed(1)}%</div>
                   </div>
                 </div>
@@ -149,9 +149,9 @@ export default function StoreAnalytics() {
                 <div className="space-y-1.5">
                   {d.topProducts.map((p, i) => (
                     <div key={p.productId} className="flex items-center gap-2 text-sm">
-                      <span className={`flex size-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${i === 0 ? "bg-[#C8940A]/15 text-[#C8940A]" : "bg-[#0A6B53]/12 text-[#0A6B53] dark:text-[#28B491]"}`}>{i + 1}</span>
+                      <span className={`flex size-5 shrink-0 items-center justify-center rounded-full text-2xs font-bold ${i === 0 ? "bg-[#C8940A]/15 text-[#C8940A]" : "bg-[#0A6B53]/12 text-[#0A6B53] dark:text-[#28B491]"}`}>{i + 1}</span>
                       <span className="min-w-0 flex-1 truncate">{p.name}</span>
-                      <span className="shrink-0 text-[11px] text-muted-foreground">{formatQuantity(p.qty)} قطعة</span>
+                      <span className="shrink-0 text-2xs text-muted-foreground">{formatQuantity(p.qty)} قطعة</span>
                       <span className="w-24 shrink-0 text-left font-bold tabular-nums text-xs">{fmt(p.revenue)} د.ع</span>
                     </div>
                   ))}
@@ -169,7 +169,7 @@ export default function StoreAnalytics() {
               <div className="space-y-1.5">
                 {d.recommendationClicks.map((item, i) => (
                   <div key={item.recommendedProductId} className="flex items-center gap-2 text-sm">
-                    <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-[#0A6B53]/12 text-[10px] font-bold text-[#0A6B53] dark:text-[#28B491]">{i + 1}</span>
+                    <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-[#0A6B53]/12 text-2xs font-bold text-[#0A6B53] dark:text-[#28B491]">{i + 1}</span>
                     <span className="min-w-0 flex-1 truncate">{item.name}</span>
                     <span className="shrink-0 text-xs font-bold tabular-nums">{fmtInt(item.clicks)} نقرة</span>
                   </div>
@@ -219,9 +219,9 @@ function ConversionFunnel({ funnel, pct }: { funnel: { productViews: number; car
       <div className="grid gap-2 sm:grid-cols-4">
         {steps.map(({ label, value, icon: Icon, hint }) => (
           <div key={label} className="rounded-xl bg-muted/50 p-3">
-            <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground"><Icon aria-hidden className="size-3.5" /> {label}</div>
+            <div className="flex items-center gap-1.5 text-2xs font-medium text-muted-foreground"><Icon aria-hidden className="size-3.5" /> {label}</div>
             <div className="mt-1 text-xl font-bold tabular-nums">{fmtInt(value)}</div>
-            <div className="mt-0.5 text-[10px] text-muted-foreground">{hint}</div>
+            <div className="mt-0.5 text-2xs text-muted-foreground">{hint}</div>
           </div>
         ))}
       </div>
@@ -234,14 +234,14 @@ function Kpi({ icon: Icon, label, value, unit, hint, tone = "muted" }: { icon: R
   const toneCls = tone === "primary" ? "text-[#0A6B53] dark:text-[#28B491]" : tone === "positive" ? "text-[var(--sem-pos)]" : tone === "danger" ? "text-[#DC2626] dark:text-[var(--sem-neg)]" : "text-foreground";
   return (
     <div className="rounded-2xl border border-border/70 bg-card p-3 shadow-2xs">
-      <div className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+      <div className="mb-1 flex items-center gap-1.5 text-2xs font-medium text-muted-foreground">
         <Icon aria-hidden className="size-3.5" /> {label}
       </div>
       <div className={`flex items-baseline gap-1 ${toneCls}`}>
         <span className="text-xl font-bold tabular-nums">{value}</span>
-        {unit && <span className="text-[11px] font-medium opacity-70">{unit}</span>}
+        {unit && <span className="text-2xs font-medium opacity-70">{unit}</span>}
       </div>
-      {hint && <div className="mt-0.5 text-[10px] text-muted-foreground">{hint}</div>}
+      {hint && <div className="mt-0.5 text-2xs text-muted-foreground">{hint}</div>}
     </div>
   );
 }
@@ -288,7 +288,7 @@ function TrendChart({ trend }: { trend: { ymd: string; orders: number; revenue: 
           );
         })}
       </div>
-      <div className="mt-1.5 flex justify-between text-[10px] text-muted-foreground tabular-nums" dir="ltr">
+      <div className="mt-1.5 flex justify-between text-2xs text-muted-foreground tabular-nums" dir="ltr">
         <span>{trend[0]?.ymd}</span>
         <span>{trend[trend.length - 1]?.ymd}</span>
       </div>

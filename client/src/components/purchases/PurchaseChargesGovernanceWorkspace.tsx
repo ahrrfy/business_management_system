@@ -569,8 +569,8 @@ export function PurchaseChargesGovernanceWorkspace({
               ) : null}
             </div>
             <div className="space-y-2">
-              <Label>مصادر التوزيع</Label>
-              <div className="max-h-72 space-y-2 overflow-y-auto rounded-md border p-3">
+              <span id="purchase-charges-sources-label" className="block text-sm font-medium leading-none">مصادر التوزيع</span>
+              <div role="group" aria-labelledby="purchase-charges-sources-label" className="max-h-72 space-y-2 overflow-y-auto rounded-md border p-3">
                 {sources.map((source) => (
                   <div
                     key={source.key}

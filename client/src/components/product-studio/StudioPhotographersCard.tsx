@@ -430,17 +430,17 @@ export function StudioPhotographersCard() {
                           {p.username}
                         </code>
                         {!p.isActive && (
-                          <Badge variant="destructive" className="text-[10px]">
+                          <Badge variant="destructive" className="text-2xs">
                             معطّل
                           </Badge>
                         )}
                         {p.trustedAutoPublish ? (
-                          <Badge variant="secondary" className="gap-1 text-[11px] text-emerald-700 dark:text-emerald-400">
+                          <Badge variant="secondary" className="gap-1 text-2xs text-[var(--sem-pos)]">
                             <CheckCircle2 aria-hidden strokeWidth={1.75} className="size-3" />
                             <span>نشر فوري</span>
                           </Badge>
                         ) : (
-                          <Badge variant="outline" className="text-[11px]">
+                          <Badge variant="outline" className="text-2xs">
                             يمر بطابور المراجعة
                           </Badge>
                         )}
@@ -502,6 +502,7 @@ export function StudioPhotographersCard() {
                 <Input
                   value={tempName}
                   onChange={(e) => setTempName(e.target.value)}
+                  aria-label="اسم المصوّر المؤقت"
                   placeholder="اسم المصوّر المؤقت (مثال: أحمد علي)"
                   className="h-10 flex-1 text-xs sm:text-sm"
                   minLength={3}

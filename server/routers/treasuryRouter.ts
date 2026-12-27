@@ -38,6 +38,7 @@ const cashBreakdownSchema = z.record(z.string(), z.number().int().min(0).max(10_
 // إنفاذ وحدة «الخزينة» (treasury) فَوق عَزل الفرع: قراءة. الكاشير (treasury=READ) يَصل ويَرى
 // دَرْجه فقط (getDashboard يُمرّر الدور)؛ أدوار غَير مالية (مخزن/مشتريات…) = NONE ⇒ تُحجَب فِعلياً.
 const treasuryRead = branchScopedProcedure.use(requireModule("treasury", "READ"));
+const treasuryWrite = branchScopedProcedure.use(requireModule("treasury", "FULL"));
 const treasuryDailyRead = reportViewerProcedure.use(requireModule("treasury", "READ"));
 
 export const treasuryRouter = router({
@@ -157,7 +158,7 @@ export const treasuryRouter = router({
     }),
 
   /** قبول صريح من المستلم نفسه؛ بعده فقط يصبح النقد جزءاً من رصيد الخزينة. */
-  acceptHandoverReceipt: treasuryRead
+  acceptHandoverReceipt: treasuryWrite
     .input(z.object({
       receiptId: z.number().int().positive(),
       countedCash: z.string().regex(/^\d+(\.\d{1,2})?$/, "النقد المعدود غير صالح"),

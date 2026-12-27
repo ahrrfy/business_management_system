@@ -93,6 +93,7 @@ function UnitSelector({
 
   return (
     <select
+      aria-label="وحدة القياس"
       value={currentUnitId}
       disabled={disabled}
       data-compact-control=""
@@ -102,7 +103,7 @@ function UnitSelector({
         const match = units.find((u) => u.productUnitId === id);
         if (match) onUnitChange(match);
       }}
-      className="h-7 max-w-[110px] rounded border border-border bg-card px-1 text-[11px] font-extrabold text-foreground outline-none transition-colors hover:border-primary focus:border-primary"
+      className="h-7 max-w-[110px] rounded border border-border bg-card px-1 text-xs font-extrabold text-foreground outline-none transition-colors hover:border-primary focus:border-primary"
       title="تبديل وحدة القياس للصنف مع رفع السعر والمخزون تلقائياً"
     >
       {units.map((u) => (
@@ -172,7 +173,7 @@ export function CartTable({
           </div>
         ) : (
           <table className="w-full border-collapse text-sm">
-            <thead className="sticky top-0 bg-muted/50 text-[11px] text-muted-foreground">
+            <thead className="sticky top-0 bg-muted/50 text-2xs text-muted-foreground">
               <tr>
                 <th className="w-8 px-2 py-2 text-center font-bold">#</th>
                 <th className="px-2 py-2 text-right font-bold">المنتج</th>
@@ -201,12 +202,12 @@ export function CartTable({
                     className={cn(
                       "cursor-pointer border-b align-top",
                       isCustom
-                        ? "border-s-[3px] border-s-violet-500"
+                        ? "border-s-[3px] border-s-[var(--chan-reception)]"
                         : stock.isOut
                           ? "border-s-[3px] border-s-destructive bg-destructive/5"
                           : stock.isShort
                             ? "border-s-[3px] border-s-[var(--sem-warn)] bg-[var(--sem-warn-bg)]"
-                            : "border-s-[3px] border-s-emerald-500",
+                            : "border-s-[3px] border-s-[var(--sem-pos)]",
                       selected && "bg-primary/5",
                     )}
                   >
@@ -215,8 +216,12 @@ export function CartTable({
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span
                           className={cn(
-                            "rounded-full px-2 py-0.5 text-[10px] font-black",
-                            l.digital ? "bg-blue-100 text-blue-700" : isCustom ? "bg-violet-100 text-violet-700" : "bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]",
+                            "rounded-full px-2 py-0.5 text-2xs font-black",
+                            l.digital
+                              ? "bg-[var(--sem-info-bg)] text-[var(--sem-info)]"
+                              : isCustom
+                                ? "bg-[var(--chan-reception-bg)] text-[var(--chan-reception)]"
+                                : "bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]",
                           )}
                         >
                           {l.digital ? "بطاقة رقمية" : isCustom ? "تخصيص" : "جاهز"}
@@ -229,23 +234,23 @@ export function CartTable({
                           const promoInfo = officialReceptionPromoInfo(l);
                           if (!promoInfo || !promoInfo.promoDiscountD.gt(0)) return null;
                           return (
-                            <span className="inline-flex items-center gap-1 rounded-md border border-[var(--sem-pos)]/30 bg-[var(--sem-pos-bg)] px-2 py-0.5 text-[10px] font-extrabold text-[var(--sem-pos)]">
+                            <span className="inline-flex items-center gap-1 rounded-md border border-[var(--sem-pos)]/30 bg-[var(--sem-pos-bg)] px-2 py-0.5 text-2xs font-extrabold text-[var(--sem-pos)]">
                               {promoInfo.promotionName ?? "عرض ترويجي"} · خصم {fmt(promoInfo.promoDiscountD.toNumber())}
                             </span>
                           );
                         })()}
                         {!isCustom && l.row.allowBackorder && (l.row.availableBase ?? 0) <= 0 && (
-                          <span className="inline-flex items-center gap-1 rounded-md bg-[var(--sem-warn)] px-2 py-0.5 text-[10px] font-extrabold text-background">
+                          <span className="inline-flex items-center gap-1 rounded-md bg-[var(--sem-warn)] px-2 py-0.5 text-2xs font-extrabold text-background">
                             يُباع بالطلب — يُورَّد لاحقاً
                           </span>
                         )}
                         {!isCustom && stock.isOut && (
-                          <span className="inline-flex items-center gap-1 rounded-md bg-destructive px-2 py-0.5 text-[10px] font-extrabold text-destructive-foreground">
+                          <span className="inline-flex items-center gap-1 rounded-md bg-destructive px-2 py-0.5 text-2xs font-extrabold text-destructive-foreground">
                             نافذ — لا مخزون
                           </span>
                         )}
                         {!isCustom && stock.isShort && (
-                          <span className="inline-flex items-center gap-1 rounded-md bg-[var(--sem-warn)] px-2 py-0.5 text-[10px] font-extrabold text-background">
+                          <span className="inline-flex items-center gap-1 rounded-md bg-[var(--sem-warn)] px-2 py-0.5 text-2xs font-extrabold text-background">
                             {stock.availInUnit === 0
                               ? "لا يكفي لوحدة"
                               : `المتاح ${formatQuantity(stock.availInUnit)} فقط`}
@@ -253,7 +258,7 @@ export function CartTable({
                         )}
                       </div>
                       {!isCustom && !l.row.isService && (
-                        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-muted-foreground">
+                        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-2xs text-muted-foreground">
                           <span>فعلي {formatQuantity(l.row.stockBase ?? 0)}</span>
                           <span className={(l.row.reservedBase ?? 0) > 0 ? "font-bold text-[var(--sem-warn)]" : ""}>
                             محجوز {formatQuantity(l.row.reservedBase ?? 0)}
@@ -266,7 +271,7 @@ export function CartTable({
                           {allocations.map((allocation) => (
                             <span
                               key={allocation.reservationId}
-                              className="rounded border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--sem-warn)]"
+                              className="rounded border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-1.5 py-0.5 text-2xs font-bold text-[var(--sem-warn)]"
                             >
                               حجز باسم {allocation.customerName} · {formatQuantity(allocation.remainingBase)} وحدة أساس
                             </span>
@@ -278,7 +283,7 @@ export function CartTable({
                           {(l.recipeSelections ?? []).map((sel) => (
                             <span
                               key={`${sel.recipeLineId}-${sel.variantId}`}
-                              className="inline-flex items-center gap-1 rounded-md border bg-card px-2 py-0.5 text-[11px] font-bold"
+                              className="inline-flex items-center gap-1 rounded-md border bg-card px-2 py-0.5 text-2xs font-bold"
                             >
                               {sel.colorHex ? (
                                 <span
@@ -297,7 +302,7 @@ export function CartTable({
                                 e.stopPropagation();
                                 onChangeRecipeSelections(l);
                               }}
-                              className="inline-flex items-center rounded-md border border-dashed border-primary/50 px-2 py-0.5 text-[11px] font-semibold text-primary hover:bg-primary/5"
+                              className="inline-flex items-center rounded-md border border-dashed border-primary/50 px-2 py-0.5 text-2xs font-semibold text-primary hover:bg-primary/5"
                             >
                               تغيير اللون
                             </button>
@@ -305,12 +310,12 @@ export function CartTable({
                         </div>
                       )}
                       {isCustom && (
-                        <div className="mt-2 rounded-lg border border-violet-200 bg-violet-50/50 p-2.5">
+                        <div className="mt-2 rounded-lg border border-[var(--chan-reception)]/30 bg-[var(--chan-reception-bg)] p-2.5">
                           <div className="flex flex-wrap gap-1.5">
                             {(canCarryReceptionRecipeSelections(l) ? (l.custom!.recipeSelections ?? []) : []).map((sel) => (
                               <span
                                 key={`${sel.recipeLineId}-${sel.variantId}`}
-                                className="inline-flex items-center gap-1 rounded-md border bg-card px-2 py-0.5 text-[11px] font-bold"
+                                className="inline-flex items-center gap-1 rounded-md border bg-card px-2 py-0.5 text-2xs font-bold"
                               >
                                 {sel.colorHex ? (
                                   <span
@@ -323,22 +328,22 @@ export function CartTable({
                               </span>
                             ))}
                             {l.custom!.size && (
-                              <span className="inline-flex items-center gap-1 rounded-md border bg-card px-2 py-0.5 text-[11px] font-bold">
+                              <span className="inline-flex items-center gap-1 rounded-md border bg-card px-2 py-0.5 text-2xs font-bold">
                                 <Ruler aria-hidden className="size-3" /> {l.custom!.size}
                               </span>
                             )}
                             {l.custom!.material && (
-                              <span className="inline-flex items-center gap-1 rounded-md border bg-card px-2 py-0.5 text-[11px] font-bold">
+                              <span className="inline-flex items-center gap-1 rounded-md border bg-card px-2 py-0.5 text-2xs font-bold">
                                 <Layers aria-hidden className="size-3" /> {l.custom!.material}
                               </span>
                             )}
                             {l.custom!.dueDate && (
-                              <span className="inline-flex items-center gap-1 rounded-md border bg-card px-2 py-0.5 text-[11px] font-bold" dir="ltr">
+                              <span className="inline-flex items-center gap-1 rounded-md border bg-card px-2 py-0.5 text-2xs font-bold" dir="ltr">
                                 {l.custom!.dueDate}
                               </span>
                             )}
                             {l.custom!.hasDelivery && (
-                              <span className="inline-flex items-center gap-1 rounded-md border bg-card px-2 py-0.5 text-[11px] font-bold">
+                              <span className="inline-flex items-center gap-1 rounded-md border bg-card px-2 py-0.5 text-2xs font-bold">
                                 <Truck aria-hidden className="size-3" /> توصيل
                                 {Number(l.custom!.deliveryCost) > 0 && (
                                   <span dir="ltr">+{fmt(l.custom!.deliveryCost)}</span>
@@ -347,7 +352,7 @@ export function CartTable({
                             )}
                             <span
                               className={cn(
-                                "rounded-md border px-2 py-0.5 text-[11px] font-bold",
+                                "rounded-md border px-2 py-0.5 text-2xs font-bold",
                                 l.custom!.priority === "URGENT" && "bg-destructive/10 text-destructive border-destructive/30",
                                 l.custom!.priority === "NORMAL" && "bg-[var(--sem-info)]/10 text-[var(--sem-info)] border-[var(--sem-info)]/30",
                                 l.custom!.priority === "LOW" && "bg-[var(--sem-pos-bg)] text-[var(--sem-pos)] border-[var(--sem-pos)]/30",
@@ -357,20 +362,20 @@ export function CartTable({
                             </span>
                           </div>
                           {l.custom!.customizationText && (
-                            <div className="mt-2 line-clamp-2 inline-flex items-start gap-1 text-[11px] leading-relaxed text-muted-foreground">
+                            <div className="mt-2 line-clamp-2 inline-flex items-start gap-1 text-2xs leading-relaxed text-muted-foreground">
                               <FileText aria-hidden className="size-3 mt-0.5 flex-shrink-0" />
                               <span>{l.custom!.customizationText}</span>
                             </div>
                           )}
-                          <p className="mt-2 text-[11px] text-muted-foreground">
+                          <p className="mt-2 text-2xs text-muted-foreground">
                             قطع مخصصة: {formatQuantity(l.qty)} · أجرة التخصيص للقطعة: {fmt(l.custom!.unitPrice)} د.ع
                           </p>
-                          {l.customBasePrice === null && !l.manualService && <p className="mt-1 text-[11px] text-muted-foreground">سعر المسودة القديمة غير مفصول؛ أضف القطعة الجاهزة من البحث</p>}
+                          {l.customBasePrice === null && !l.manualService && <p className="mt-1 text-xs text-muted-foreground">سعر المسودة القديمة غير مفصول؛ أضف القطعة الجاهزة من البحث</p>}
                           <div className="mt-2 flex flex-wrap items-center gap-2">
                             <Button
                               size="sm"
                               variant="outline"
-                              className="h-7 text-[11px] inline-flex items-center gap-1"
+                              className="h-7 text-xs inline-flex items-center gap-1"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 onEditCustomization(l.row, l.key);
@@ -379,14 +384,14 @@ export function CartTable({
                               <Pencil aria-hidden className="size-3" /> تعديل التخصيص
                             </Button>
                             {canAddPlainCustomizationPiece(l) && (
-                              <Button type="button" size="sm" variant="outline" className="h-7 text-[11px] inline-flex items-center gap-1"
+                              <Button type="button" size="sm" variant="outline" className="h-7 text-xs inline-flex items-center gap-1"
                                 onClick={(e) => { e.stopPropagation(); onAddPlainCustomizationPiece(l.key); }}
                                 title={l.qty > 1 ? "نقل قطعة واحدة إلى صف جاهز وإلغاء أجرة تخصيصها" : "إضافة قطعة أخرى من المنتج نفسه بسعره دون أجرة تخصيص"}
                               >
                                 <Package aria-hidden className="size-3" /> {l.qty > 1 ? "فصل قطعة بلا تخصيص" : "إضافة قطعة جاهزة"}
                               </Button>
                             )}
-                            <span className="inline-flex items-center gap-1 rounded-md border bg-card px-2 py-1 text-[11px] font-bold text-muted-foreground">
+                            <span className="inline-flex items-center gap-1 rounded-md border bg-card px-2 py-1 text-2xs font-bold text-muted-foreground">
                               <ImageIcon aria-hidden className="size-3" /> صور: {l.custom!.designImages.length}
                             </span>
                           </div>
@@ -428,7 +433,7 @@ export function CartTable({
                           >
                             <span>{fmt(effectivePrice(l))}</span>
                             {l.disc ? (
-                              <span className="text-[10px] font-bold text-[var(--sem-warn)]">−{formatDiscountPct(l.disc)}%</span>
+                              <span className="text-2xs font-bold text-[var(--sem-warn)]">−{formatDiscountPct(l.disc)}%</span>
                             ) : (
                               <Percent aria-hidden className="size-2.5 text-primary/70" strokeWidth={2.5} />
                             )}
@@ -456,7 +461,7 @@ export function CartTable({
                       {isCustom || l.digital ? "—" : l.row.isService ? "∞" : (
                         <span className="inline-flex flex-col items-center leading-tight">
                           <span dir="ltr">{formatQuantity(stock.availInUnit)}</span>
-                          <span className="text-[9px] font-semibold text-muted-foreground">{l.row.unitName}</span>
+                          <span className="text-2xs font-semibold text-muted-foreground">{l.row.unitName}</span>
                         </span>
                       )}
                     </td>
@@ -573,12 +578,12 @@ function LineDiscountPopover({ line, isElevated, onApply, onClose }: {
       onClick={(e) => e.stopPropagation()}
     >
       <div className="mb-1.5 flex items-center justify-between gap-1.5">
-        <span className="inline-flex items-center gap-1 text-[11px] font-extrabold"><Percent aria-hidden className="size-3" /> خصم الصفّ</span>
+        <span className="inline-flex items-center gap-1 text-2xs font-extrabold"><Percent aria-hidden className="size-3" /> خصم الصفّ</span>
         <div className="flex items-center gap-1.5">
           <div
             role="group"
             aria-label="نوع خصم الصفّ"
-            className="inline-flex items-center rounded border bg-muted/40 p-0.5 text-[10px] font-bold"
+            className="inline-flex items-center rounded border bg-muted/40 p-0.5 text-2xs font-bold"
           >
             <button
               type="button"
@@ -630,7 +635,7 @@ function LineDiscountPopover({ line, isElevated, onApply, onClose }: {
           type="button"
           onClick={() => onApply(null)}
           disabled={line.disc == null}
-          className="min-h-[36px] flex-1 rounded-lg border bg-card text-[11px] font-bold text-muted-foreground hover:bg-muted disabled:opacity-40"
+          className="min-h-[36px] flex-1 rounded-lg border bg-card text-xs font-bold text-muted-foreground hover:bg-muted disabled:opacity-40"
         >
           إزالة
         </button>
@@ -672,13 +677,13 @@ function LineDiscountPopover({ line, isElevated, onApply, onClose }: {
         <Button size="sm" className="h-9" disabled={pctNum <= 0} onClick={() => onApply(pctNum)}>تطبيق</Button>
       </div>
       {pctNum > 0 && (
-        <div className="mt-1.5 rounded-md bg-muted/50 px-2 py-1 text-[11px] tabular-nums" dir="ltr">
+        <div className="mt-1.5 rounded-md bg-muted/50 px-2 py-1 text-xs tabular-nums" dir="ltr">
           {fmt(base)} ← <span className="font-extrabold">{fmt(preview)}</span>
           <span className="ms-1 text-money-positive">وفّر {fmt(base - preview)} ({formatDiscountPct(pctNum)}%)</span>
         </div>
       )}
       {pctNum > 10 && !isElevated && (
-        <p className="mt-1.5 text-[10px] font-bold text-[var(--sem-warn)]">فوق ١٠٪ — سيُطلَب اعتماد المدير.</p>
+        <p className="mt-1.5 text-2xs font-bold text-[var(--sem-warn)]">فوق ١٠٪ — سيُطلَب اعتماد المدير.</p>
       )}
     </div>
   );

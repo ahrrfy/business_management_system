@@ -5,6 +5,7 @@ import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
  * retain their strict remaining-amount guard. No cash, GL or AR is posted here.
  */
 import { createHash } from "node:crypto";
+import { getInvoiceBadDebtWriteOffTotalTx } from "../commissions/badDebtWriteOff";
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
@@ -133,7 +134,11 @@ export async function allocateVoucherToInvoiceTx(
     .orderBy(asc(fulfillmentCharges.id))
     .for("update");
 
-  const goodsRemaining = Decimal.max(0, net.minus(paid));
+  const priorWrittenOff =
+    isCredit && !input.restoreReversedRefund
+      ? await getInvoiceBadDebtWriteOffTotalTx(tx, inv.id)
+      : money(0);
+  const goodsRemaining = Decimal.max(0, net.minus(paid).minus(priorWrittenOff));
   const openCharges = invoiceCharges
     .map((ch) => ({
       row: ch,

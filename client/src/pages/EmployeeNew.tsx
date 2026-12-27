@@ -8,6 +8,7 @@ import { IntlPhoneInput } from "@/components/form/IntlPhoneInput";
 import { Label } from "@/components/ui/label";
 import { WagePackageFields, defaultWageSchedule, wageValueFromEmployee, type WageDayValue } from "@/components/form/WagePackageFields";
 import { ImageUploader, type ImageItem } from "@/components/form/ImageUploader";
+import { SaveBar } from "@/components/form/SaveBar";
 import { LoadingState } from "@/components/PageState";
 import { PageHeader } from "@/components/PageHeader";
 import {
@@ -18,7 +19,6 @@ import { CredentialsShare } from "@/components/form/CredentialsShare";
 import { confirm } from "@/lib/confirm";
 import { notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
-import { useSaveShortcuts } from "@/hooks/useSaveShortcuts";
 import { useUnsavedGuard } from "@/hooks/useUnsavedGuard";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import {
@@ -402,8 +402,27 @@ export default function EmployeeNew() {
   const isDirty = !!initialSnapshotRef.current && dirtySnapshot() !== initialSnapshotRef.current;
   useUnsavedGuard(isDirty && !createdInfo);
 
-  // اختصار: Ctrl+S حفظ — بلا Esc (النموذج مكتظّ بقوائم منسدلة، راجع تحذير الهوك).
-  useSaveShortcuts({ onSave: submit, enabled: canSaveEmployee });
+  const accountValidationError =
+    !isEdit && isAdmin && accountMode === "new" ? validateAccount(account) : null;
+  const employeeBlockedBy = [
+    ...(!form.firstName.trim() ? ["أدخل الاسم الأول"] : []),
+    ...(!form.lastName.trim() ? ["أدخل اللقب"] : []),
+    ...(!payLocked && form.payType === "monthly" && !form.salary.trim()
+      ? ["أدخل الراتب الأساس لذوي الراتب الشهري"]
+      : []),
+    ...(!isEdit && isAdmin && accountMode === "link" && !linkUser.userId
+      ? ["اختر حساباً موجوداً للربط أو اختر «بلا حساب»"]
+      : []),
+    ...(accountValidationError ? [accountValidationError] : []),
+  ];
+  const employeeDisabledReason =
+    !can(isEdit ? "employees.update" : "employees.create") || applicantConversionUnauthorized
+      ? "العملية غير مفوضة لحسابك"
+      : alreadyConvertedEmployeeId != null
+        ? "تم تعيين هذا المتقدّم مسبقاً كموظف"
+        : !applicantConversionReady
+          ? "انتظر اكتمال تحميل بيانات المتقدّم"
+          : null;
 
   /** يبني حقول الحساب الجديد للإرسال (الاسم من الموظف؛ الفرع/الهاتف/المسمّى تُؤخذ من الموظف خادمياً). */
   function accountNewPayload() {
@@ -500,7 +519,7 @@ export default function EmployeeNew() {
   }
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-3 pb-28">
       <PageHeader
         title={isEdit ? "تعديل موظف" : "إضافة موظف"}
         backHref="/hr/employees"
@@ -706,16 +725,23 @@ export default function EmployeeNew() {
         <Card className="lg:col-span-2">
           <CardHeader><CardTitle className="text-base">حساب النظام</CardTitle></CardHeader>
           <CardContent className="space-y-3">
-            <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-border/75 bg-muted/55 p-1">
+            <div
+              role="tablist"
+              aria-label="خيارات حساب النظام للموظف"
+              className="inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] backdrop-blur-lg [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            >
               {([["none", "بلا حساب — موظف فقط"], ["new", "إنشاء حساب جديد"], ["link", "ربط بحساب موجود"]] as const).map(([k, lbl]) => (
                 <button
                   key={k}
                   type="button"
+                  role="tab"
+                  aria-selected={accountMode === k}
+                  onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
                   onClick={() => pickMode(k)}
-                  className={`inline-flex h-7.5 cursor-pointer select-none items-center rounded-lg border px-3 text-xs font-bold transition-all duration-150 ${
+                  className={`inline-flex min-h-8 shrink-0 cursor-pointer select-none items-center whitespace-nowrap rounded-lg border px-3 text-xs font-bold transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring)] ${
                     accountMode === k
-                      ? "border-border/80 bg-background text-foreground shadow-xs"
-                      : "border-transparent text-muted-foreground hover:bg-background/60 hover:text-foreground"
+                      ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+                      : "border-transparent text-muted-foreground hover:text-foreground"
                   }`}
                 >
                   {lbl}
@@ -729,7 +755,7 @@ export default function EmployeeNew() {
               <div className="space-y-1 max-w-md">
                 <Label>ربط بحساب موجود</Label>
                 <SmartUserInput value={linkUser} onChange={setLinkUser} placeholder="ابحث باسم المستخدم أو البريد — يعرض الحسابات غير المرتبطة" />
-                <p className="text-[11px] text-muted-foreground">تُعرض فقط الحسابات غير المرتبطة بموظف آخر.</p>
+                <p className="text-2xs text-muted-foreground">تُعرض فقط الحسابات غير المرتبطة بموظف آخر.</p>
               </div>
             )}
           </CardContent>
@@ -746,7 +772,7 @@ export default function EmployeeNew() {
                 <span className="flex items-center gap-2 min-w-0">
                   <span className="text-muted-foreground">الحساب المرتبط:</span>
                   <span dir="ltr" className="truncate">{existing.data.linkedUser.username || existing.data.linkedUser.email || existing.data.linkedUser.name || `#${existing.data.linkedUser.id}`}</span>
-                  <Badge variant="outline" className="text-[10px]" title={existing.data.linkedUser.customRoleLabel ? `دور مخصّص — الفئة الأساس: ${roleLabelOf(existing.data.linkedUser.role)}` : undefined}>
+                  <Badge variant="outline" className="text-2xs" title={existing.data.linkedUser.customRoleLabel ? `دور مخصّص — الفئة الأساس: ${roleLabelOf(existing.data.linkedUser.role)}` : undefined}>
                     {existing.data.linkedUser.customRoleLabel ?? roleLabelOf(existing.data.linkedUser.role)}
                   </Badge>
                 </span>
@@ -770,16 +796,23 @@ export default function EmployeeNew() {
             ) : (
               <>
                 <p className="text-xs text-muted-foreground">لا حساب مرتبط بهذا الموظف.</p>
-                <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-border/75 bg-muted/55 p-1">
+                <div
+                  role="tablist"
+                  aria-label="خيارات ربط حساب النظام"
+                  className="inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] backdrop-blur-lg [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                >
                   {([["new", "إنشاء حساب جديد"], ["link", "ربط بحساب موجود"]] as const).map(([k, lbl]) => (
                     <button
                       key={k}
                       type="button"
+                      role="tab"
+                      aria-selected={editAccountMode === k}
+                      onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
                       onClick={() => { setEditAccountMode(k); if (k === "new") setAutoSuggestSignal((n) => n + 1); }}
-                      className={`inline-flex h-7.5 cursor-pointer select-none items-center rounded-lg border px-3 text-xs font-bold transition-all duration-150 ${
+                      className={`inline-flex min-h-8 shrink-0 cursor-pointer select-none items-center whitespace-nowrap rounded-lg border px-3 text-xs font-bold transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring)] ${
                         editAccountMode === k
-                          ? "border-border/80 bg-background text-foreground shadow-xs"
-                          : "border-transparent text-muted-foreground hover:bg-background/60 hover:text-foreground"
+                          ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+                          : "border-transparent text-muted-foreground hover:text-foreground"
                       }`}
                     >
                       {lbl}
@@ -794,7 +827,7 @@ export default function EmployeeNew() {
                 ) : (
                   <div className="space-y-2 max-w-md">
                     <SmartUserInput value={linkUser} onChange={setLinkUser} employeeId={editId ?? undefined} placeholder="ابحث باسم المستخدم أو البريد — يعرض الحسابات غير المرتبطة" />
-                    <p className="text-[11px] text-muted-foreground">تُعرض فقط الحسابات غير المرتبطة بموظف آخر.</p>
+                    <p className="text-2xs text-muted-foreground">تُعرض فقط الحسابات غير المرتبطة بموظف آخر.</p>
                     <Button onClick={linkAccountForEdit} disabled={!can("employees.linkAccount") || (linkAccountM.isPending)}>{linkAccountM.isPending ? "جارٍ…" : "ربط الحساب"}</Button>
                   </div>
                 )}
@@ -816,11 +849,11 @@ export default function EmployeeNew() {
               <div className="space-y-1"><Label className="text-xs">الشهادة</Label>
                 <AppSelect aria-label="الشهادة" value={e.degree} onValueChange={(next) => patchEdu(e.key, { degree: next })}>{DEGREES.map((d) => <option key={d} value={d}>{d}</option>)}</AppSelect>
               </div>
-              <div className="space-y-1"><Label className="text-xs">التخصص</Label><Input value={e.major ?? ""} onChange={(ev) => patchEdu(e.key, { major: ev.target.value })} /></div>
-              <div className="space-y-1 md:col-span-2"><Label className="text-xs">الجهة</Label><Input value={e.school ?? ""} onChange={(ev) => patchEdu(e.key, { school: ev.target.value })} /></div>
-              <div className="space-y-1"><Label className="text-xs">السنة</Label><Input dir="ltr" inputMode="numeric" value={e.year ? String(e.year) : ""} onChange={(ev) => patchEdu(e.key, { year: Number(ev.target.value.replace(/\D/g, "")) || undefined })} /></div>
+              <div className="space-y-1"><Label className="text-xs">التخصص</Label><Input aria-label="التخصص" value={e.major ?? ""} onChange={(ev) => patchEdu(e.key, { major: ev.target.value })} /></div>
+              <div className="space-y-1 md:col-span-2"><Label className="text-xs">الجهة</Label><Input aria-label="الجهة التعليمية" value={e.school ?? ""} onChange={(ev) => patchEdu(e.key, { school: ev.target.value })} /></div>
+              <div className="space-y-1"><Label className="text-xs">السنة</Label><Input aria-label="سنة التخرج" dir="ltr" inputMode="numeric" value={e.year ? String(e.year) : ""} onChange={(ev) => patchEdu(e.key, { year: Number(ev.target.value.replace(/\D/g, "")) || undefined })} /></div>
               <div className="flex items-end gap-1">
-                <div className="space-y-1 flex-1"><Label className="text-xs">التقدير</Label><Input value={e.gpa ?? ""} onChange={(ev) => patchEdu(e.key, { gpa: ev.target.value })} /></div>
+                <div className="space-y-1 flex-1"><Label className="text-xs">التقدير</Label><Input aria-label="التقدير" value={e.gpa ?? ""} onChange={(ev) => patchEdu(e.key, { gpa: ev.target.value })} /></div>
                 <Button variant="ghost" size="sm" onClick={() => removeEdu(e.key)} aria-label="حذف"><X aria-hidden className="size-4" /></Button>
               </div>
             </div>
@@ -843,10 +876,14 @@ export default function EmployeeNew() {
           <span className="whitespace-pre-wrap break-words">{error}</span>
         </div>
       )}
-      <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 border-t bg-background/95 py-3 backdrop-blur supports-[backdrop-filter]:bg-background/80">
-        <Button onClick={submit} disabled={!canSaveEmployee} title="Ctrl+S">{pending ? ACTION_LABELS.saving : isEdit ? "حفظ التعديلات" : "حفظ الموظف"}</Button>
-        <Link href="/hr/employees"><Button variant="outline">إلغاء</Button></Link>
-      </div>
+      <SaveBar
+        onSave={submit}
+        isPending={pending}
+        blockedBy={employeeBlockedBy}
+        disabledReason={employeeDisabledReason}
+        deferBlockers={!isEdit && !isDirty}
+        saveLabel={isEdit ? "حفظ التعديلات" : "حفظ الموظف"}
+      />
     </div>
   );
 }

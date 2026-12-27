@@ -1,6 +1,13 @@
+import { expandIraqPhoneLookupForms, normalizeIraqPhoneE164 } from "../../lib/phone";
+
+export { expandIraqPhoneLookupForms };
+
 type PartyFields = {
   name: string;
   phone?: string | null;
+  phone2?: string | null;
+  phone3?: string | null;
+  whatsapp?: string | null;
   legacyCode?: string | null;
 };
 export type PartyIdentity = PartyFields & { id: number };
@@ -8,12 +15,33 @@ export type PartyIdentity = PartyFields & { id: number };
 const legacyKey = (value?: string | null) =>
   value?.trim().toLowerCase() || null;
 
+export function canonicalPartyPhone(value?: string | null): string | null {
+  const trimmed = value?.trim();
+  if (!trimmed) return null;
+  return normalizeIraqPhoneE164(trimmed);
+}
+
 /** Shared phone numbers are legitimate; only the whole name/phone pair identifies a party. */
 export function canonicalPartyKey(party: PartyFields): string {
   return JSON.stringify([
-    party.phone?.trim() || null,
+    canonicalPartyPhone(party.phone),
     party.name.trim().toLowerCase(),
   ]);
+}
+
+function partyCanonicalKeys(party: PartyFields): string[] {
+  const normalizedName = party.name.trim().toLowerCase();
+  const phones = Array.from(
+    new Set(
+      [party.phone, party.phone2, party.phone3, party.whatsapp]
+        .map((p) => canonicalPartyPhone(p))
+        .filter((p): p is string => Boolean(p)),
+    ),
+  );
+  if (phones.length === 0) {
+    return [JSON.stringify([null, normalizedName])];
+  }
+  return phones.map((p) => JSON.stringify([p, normalizedName]));
 }
 
 export function partyIdentityIndex(candidates: PartyIdentity[]) {
@@ -25,8 +53,9 @@ export function partyIdentityIndex(candidates: PartyIdentity[]) {
   )) {
     const legacy = legacyKey(party.legacyCode);
     if (legacy) byLegacy.set(legacy, [...(byLegacy.get(legacy) ?? []), party]);
-    const canonical = canonicalPartyKey(party);
-    byCanonical.set(canonical, [...(byCanonical.get(canonical) ?? []), party]);
+    for (const canonical of partyCanonicalKeys(party)) {
+      byCanonical.set(canonical, [...(byCanonical.get(canonical) ?? []), party]);
+    }
   }
   return { byLegacy, byCanonical };
 }

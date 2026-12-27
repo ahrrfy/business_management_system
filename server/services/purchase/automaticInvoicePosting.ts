@@ -719,7 +719,7 @@ export async function postApprovedPurchaseInvoiceInTx(
       : [];
     throw new TRPCError({
       code: "CONFLICT",
-      message: `فشلت المطابقة التلقائية${holdCodes.length ? `: ${holdCodes.join(", ")}` : ""}`,
+      message: `فشلت المطابقة التلقائية${holdCodes.length ? ` — راجع أسباب التعليق (${holdCodes.length}): ${holdCodes.map((c) => c === "PRICE_VARIANCE" ? "فرق سعر" : c === "QTY_VARIANCE" ? "فرق كمية" : c === "MISSING_GRN" ? "غياب سند استلام" : c === "DUPLICATE_EXTERNAL" ? "رقم فاتورة مكرّر" : c).join("، ")}` : ""}`,
     });
   }
 

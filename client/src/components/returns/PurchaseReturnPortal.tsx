@@ -573,7 +573,7 @@ function PurchaseReturnPortalScoped({
                 purchaseReason.trim().length > 0 ||
                 purchaseCart.length > 0) && (
                 <div className="flex items-center justify-between gap-2 pb-1 border-b border-border/50">
-                  <span className="text-[11px] text-muted-foreground">
+                  <span className="text-2xs text-muted-foreground">
                     بيانات المورد ومرجع امر الشراء / الاقرار الحالية
                   </span>
                   <Button
@@ -582,7 +582,7 @@ function PurchaseReturnPortalScoped({
                     size="sm"
                     onClick={handleResetPortalSelection}
                     data-testid="purchase-return-clear-selection"
-                    className="h-6 px-2 text-[11px] text-muted-foreground hover:text-foreground"
+                    className="h-6 px-2 text-2xs text-muted-foreground hover:text-foreground"
                   >
                     مسح التحديد وتغيير المورد او الامر
                   </Button>
@@ -592,7 +592,7 @@ function PurchaseReturnPortalScoped({
                 {/* قائمة الموردين */}
                 <div className="space-y-1">
                   <div className="flex items-center justify-between">
-                    <label className="text-[11px] font-semibold text-foreground">
+                    <label className="text-xs font-semibold text-foreground">
                       المورد المطلوب إرجاع البضاعة له *
                     </label>
                     {selectedSupplier && (
@@ -602,7 +602,7 @@ function PurchaseReturnPortalScoped({
                             ? "destructive"
                             : "secondary"
                         }
-                        className="font-mono text-[10px] px-1.5 py-0"
+                        className="font-mono text-2xs px-1.5 py-0"
                       >
                         رصيده:{" "}
                         {fmt(String(selectedSupplier.currentBalance || "0"))}{" "}
@@ -611,6 +611,7 @@ function PurchaseReturnPortalScoped({
                     )}
                   </div>
                   <AppSelect
+                    aria-label="اختر المورد"
                     value={selectedSupplierId ? String(selectedSupplierId) : ""}
                     onValueChange={(val) => {
                       if (!submittedInput.current && !inFlight.current)
@@ -631,10 +632,11 @@ function PurchaseReturnPortalScoped({
 
                 {/* الرقم المرجعي لفاتورة الشراء */}
                 <div className="space-y-1">
-                  <label className="text-[11px] font-semibold text-foreground">
+                  <label htmlFor="purchase-return-ref" className="text-xs font-semibold text-foreground">
                     مرجع إقرار المورد (إلزامي)
                   </label>
                   <Input
+                    id="purchase-return-ref"
                     value={purchaseRef}
                     onChange={(e) => setPurchaseRef(e.target.value)}
                     placeholder="PO-5432 أو 5432..."
@@ -644,10 +646,11 @@ function PurchaseReturnPortalScoped({
 
                 {/* سبب الإرجاع */}
                 <div className="space-y-1">
-                  <label className="text-[11px] font-semibold text-foreground">
+                  <label htmlFor="purchase-return-reason" className="text-xs font-semibold text-foreground">
                     سبب الإرجاع للمورد
                   </label>
                   <Input
+                    id="purchase-return-reason"
                     value={purchaseReason}
                     onChange={(e) => setPurchaseReason(e.target.value)}
                     placeholder="عيب مصنعي، صلاحية، زائد عن الحاجة..."
@@ -668,7 +671,7 @@ function PurchaseReturnPortalScoped({
                   {purchaseTotalPieces > 0 && (
                     <Badge
                       variant="secondary"
-                      className="text-[11px] font-normal px-2 py-0"
+                      className="text-2xs font-normal px-2 py-0"
                     >
                       إجمالي القطع: {purchaseTotalPieces}
                     </Badge>
@@ -706,7 +709,7 @@ function PurchaseReturnPortalScoped({
             <CardContent className="p-3 pt-0">
               {purchaseCart.length === 0 ? (
                 <div className="py-10 border-2 border-dashed rounded-xl text-center flex flex-col items-center justify-center gap-2 text-muted-foreground bg-muted/10">
-                  <Building2 className="size-9 text-muted-foreground/40" />
+                  <Building2 className="size-9 text-muted-foreground/70" aria-hidden />
                   <p className="font-semibold text-sm">
                     سلة مرتجع الشراء فارغة
                   </p>
@@ -749,14 +752,14 @@ function PurchaseReturnPortalScoped({
                                   {item.unit &&
                                     item.conversionFactor &&
                                     item.conversionFactor > 1 && (
-                                      <span className="text-[10px] font-normal px-1.5 py-0.5 rounded bg-muted text-muted-foreground border">
+                                      <span className="text-2xs font-normal px-1.5 py-0.5 rounded bg-muted text-muted-foreground border">
                                         {item.unit} ({item.conversionFactor}{" "}
                                         قطعة)
                                       </span>
                                     )}
                                 </div>
                                 {item.barcode && (
-                                  <span className="font-mono text-[10px] text-muted-foreground">
+                                  <span className="font-mono text-2xs text-muted-foreground">
                                     {item.barcode}
                                   </span>
                                 )}
@@ -765,6 +768,7 @@ function PurchaseReturnPortalScoped({
                                 <div className="flex items-center justify-center gap-1.5">
                                   <button
                                     type="button"
+                                    aria-label={`إنقاص كمية ${item.productName}`}
                                     onClick={() => {
                                       setPurchaseCart((prev) =>
                                         prev.map((it, i) =>
@@ -787,6 +791,7 @@ function PurchaseReturnPortalScoped({
                                   <Input
                                     type="number"
                                     min={1}
+                                    aria-label={`كمية إرجاع ${item.productName}`}
                                     value={item.quantity}
                                     onChange={(e) => {
                                       const q = Math.max(
@@ -805,6 +810,7 @@ function PurchaseReturnPortalScoped({
                                   />
                                   <button
                                     type="button"
+                                    aria-label={`زيادة كمية ${item.productName}`}
                                     onClick={() => {
                                       setPurchaseCart((prev) =>
                                         prev.map((it, i) =>
@@ -845,6 +851,7 @@ function PurchaseReturnPortalScoped({
                               <td className="p-2.5 text-center">
                                 <button
                                   type="button"
+                                  aria-label={`حذف ${item.productName} من سلة المرتجع`}
                                   onClick={() => {
                                     setPurchaseCart((prev) =>
                                       prev.filter((_, i) => i !== idx),
@@ -866,7 +873,7 @@ function PurchaseReturnPortalScoped({
                     <button
                       type="button"
                       onClick={() => setPurchaseCart([])}
-                      className="text-muted-foreground hover:text-destructive text-[11px]"
+                      className="text-muted-foreground hover:text-destructive text-2xs"
                     >
                       تفريغ السلة
                     </button>
@@ -910,7 +917,7 @@ function PurchaseReturnPortalScoped({
                   {fmt(String(purchaseTotal))}{" "}
                   <span className="text-sm font-bold">د.ع</span>
                 </div>
-                <span className="text-[11px] text-muted-foreground">
+                <span className="text-2xs text-muted-foreground">
                   الأصناف: {purchaseCart.length} ({purchaseTotalPieces} قطعة)
                 </span>
               </div>
@@ -935,7 +942,7 @@ function PurchaseReturnPortalScoped({
                       <Scale className="size-4 text-primary" />
                       <div>
                         <div>معادلة ذمم (تقليل الذمة علينا)</div>
-                        <div className="text-[10px] text-muted-foreground font-normal">
+                        <div className="text-2xs text-muted-foreground font-normal">
                           يُخصم مباشرة من رصيد المورد المستحق لدينا
                         </div>
                       </div>
@@ -959,7 +966,7 @@ function PurchaseReturnPortalScoped({
                       <Wallet className="size-4 text-primary" />
                       <div>
                         <div>مردود نقدي (توريد نقد للصندوق)</div>
-                        <div className="text-[10px] text-muted-foreground font-normal">
+                        <div className="text-2xs text-muted-foreground font-normal">
                           استلام نقد كاش من المورد وتوريده للدرج
                         </div>
                       </div>
@@ -978,7 +985,7 @@ function PurchaseReturnPortalScoped({
                           <span>اختيار درج الوردية المودع بها النقد:</span>
                         </div>
                         {openDrawers.length > 0 && (
-                          <span className="text-[10px] text-muted-foreground font-normal font-mono">
+                          <span className="text-2xs text-muted-foreground font-normal font-mono">
                             {openDrawers.length} درج متاح
                           </span>
                         )}
@@ -989,7 +996,7 @@ function PurchaseReturnPortalScoped({
                           type="button"
                           size="sm"
                           variant={cashTarget === "DRAWER" ? "default" : "outline"}
-                          className="h-7 text-[11px] flex-1"
+                          className="h-7 text-2xs flex-1"
                           onClick={() => setCashTarget("DRAWER")}
                         >
                           درج وردية مفتوحة
@@ -998,28 +1005,28 @@ function PurchaseReturnPortalScoped({
                           type="button"
                           size="sm"
                           variant={cashTarget === "TREASURY" ? "default" : "outline"}
-                          className="h-7 text-[11px] flex-1"
+                          className="h-7 text-2xs flex-1"
                           onClick={() => setCashTarget("TREASURY")}
                         >
                           الخزينة الادارية
                         </Button>
                       </div>
                       {cashTarget === "TREASURY" ? (
-                        <div className="p-2 rounded border bg-muted/30 text-[11px] text-muted-foreground">
+                        <div className="p-2 rounded border bg-muted/30 text-2xs text-muted-foreground">
                           سيودع النقد المسترد مباشرة في الخزينة الادارية للفرع بعد اعتماد المالك.
                         </div>
                       ) : openDrawersQ.isLoading ? (
-                        <div className="text-[11px] text-muted-foreground p-2 text-center">
+                        <div className="text-2xs text-muted-foreground p-2 text-center">
                           {ACTION_LABELS.loading}
                         </div>
                       ) : openDrawers.length === 0 ? (
-                        <div className="p-2.5 rounded border border-border bg-muted/40 text-foreground text-[11px] flex items-start gap-2">
+                        <div className="p-2.5 rounded border border-border bg-muted/40 text-foreground text-2xs flex items-start gap-2">
                           <AlertTriangle className="size-4 shrink-0 text-primary mt-0.5" />
                           <div>
                             <div className="font-bold">
                               لا توجد وردية كاشير مفتوحة حالياً
                             </div>
-                            <div className="text-[10px] text-muted-foreground">
+                            <div className="text-2xs text-muted-foreground">
                               يجب فتح وردية في هذا الفرع لاستلام النقد في الدرج، او اختيار الخزينة الادارية اعلاه.
                             </div>
                           </div>
@@ -1054,12 +1061,12 @@ function PurchaseReturnPortalScoped({
                                     <span>{dr.userName}</span>
                                     <Badge
                                       variant="outline"
-                                      className="text-[9px] py-0 px-1 font-normal"
+                                      className="text-2xs py-0 px-1 font-normal"
                                     >
                                       {shiftTypeLabel}
                                     </Badge>
                                     {dr.isMine && (
-                                      <Badge className="text-[9px] py-0 px-1 bg-primary text-primary-foreground hover:bg-primary/90 font-normal">
+                                      <Badge className="text-2xs py-0 px-1 bg-primary text-primary-foreground hover:bg-primary/90 font-normal">
                                         درجي
                                       </Badge>
                                     )}
@@ -1068,7 +1075,7 @@ function PurchaseReturnPortalScoped({
                                     <CheckCircle2 className="size-3.5 text-[#007AFF] dark:text-[#0A84FF]" />
                                   )}
                                 </div>
-                                <div className="flex items-center justify-between text-[11px] font-normal">
+                                <div className="flex items-center justify-between text-2xs font-normal">
                                   <span className="text-muted-foreground">
                                     النقد الحالي بالدرج:
                                   </span>
@@ -1077,7 +1084,7 @@ function PurchaseReturnPortalScoped({
                                       {fmt(dr.expectedCash)} د.ع
                                     </span>
                                   ) : (
-                                    <span className="text-[10px] font-medium text-muted-foreground">
+                                    <span className="text-2xs font-medium text-muted-foreground">
                                       محمي بالجرد الأعمى
                                     </span>
                                   )}
@@ -1104,7 +1111,7 @@ function PurchaseReturnPortalScoped({
                       <CreditCard className="size-4 text-primary" />
                       <div>
                         <div>حوالة بنكية</div>
-                        <div className="text-[10px] text-muted-foreground font-normal">
+                        <div className="text-2xs text-muted-foreground font-normal">
                           استلام حوالة من المورد على الحساب المصرفي
                         </div>
                       </div>
@@ -1115,7 +1122,7 @@ function PurchaseReturnPortalScoped({
                   </button>
                   {purchaseSettlement === "CARD_TRANSFER" && (
                     <div className="p-2.5 rounded-lg border bg-muted/20 space-y-1.5">
-                      <label className="text-[11px] font-semibold text-foreground">
+                      <label className="text-xs font-semibold text-foreground">
                         وسيلة التحصيل غير النقدي
                       </label>
                       <AppSelect

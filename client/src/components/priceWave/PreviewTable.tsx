@@ -14,6 +14,7 @@ import {
 } from "@shared/priceWaveRule";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { priceTierLabel } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
@@ -115,11 +116,10 @@ export function PreviewTable({
         <thead className="sticky top-0 z-[2] bg-muted/95 text-xs text-muted-foreground backdrop-blur">
           <tr>
             <th className={cn(th, "w-10")}>
-              <input
-                type="checkbox"
+              <Checkbox
                 aria-label={allExcluded ? "أعِد كل الصفوف" : "استثنِ كل الصفوف"}
                 checked={allExcluded}
-                onChange={(e) => onSetMany(allKeys, e.target.checked)}
+                onCheckedChange={(checked) => onSetMany(allKeys, checked === true)}
                 title="استثناء الكل / إعادة الكل"
               />
             </th>
@@ -149,10 +149,9 @@ export function PreviewTable({
                 )}
               >
                 <td className={td}>
-                  <input
-                    type="checkbox"
+                  <Checkbox
                     checked={isOut}
-                    onChange={() => onToggle(key)}
+                    onCheckedChange={() => onToggle(key)}
                     aria-label={
                       isOut
                         ? `أعِد ${r.productName}`
@@ -170,13 +169,13 @@ export function PreviewTable({
                     {r.productName}
                   </span>
                   {r.isBundle && (
-                    <Badge variant="outline" className="mr-1 text-[10px]">
+                    <Badge variant="outline" className="mr-1 text-2xs">
                       <Package aria-hidden className="size-3" />
                       بكج
                     </Badge>
                   )}
                   {r.belowCost && (
-                    <Badge variant="destructive" className="mr-1 text-[10px]">
+                    <Badge variant="destructive" className="mr-1 text-2xs">
                       تحت التكلفة
                     </Badge>
                   )}

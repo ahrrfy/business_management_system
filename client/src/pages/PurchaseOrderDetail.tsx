@@ -1044,7 +1044,7 @@ export default function PurchaseOrderDetail() {
                       </div>
                     ) : null}
 
-                    <p className="text-[11px] leading-relaxed text-muted-foreground border-t pt-2">
+                    <p className="text-2xs leading-relaxed text-muted-foreground border-t pt-2">
                       يسجل هذا المبلغ مصروف نقل على الشركة عند الاستلام، ولا يضاف إلى تكلفة المخزون أو ذمة المورد.
                       مصدر النقد هو درج منفذ الدفع الموثق، وليس وردية المعتمد أو المدقق.
                     </p>

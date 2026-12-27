@@ -83,7 +83,14 @@ function formatCurrencyAmount(amount: string | number | null | undefined): strin
 
 function formatValidUntil(val: string | Date | null | undefined): string | null {
   if (!val) return null;
-  if (val instanceof Date) return val.toISOString().slice(0, 10);
+  if (val instanceof Date) {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Baghdad",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(val);
+  }
   const str = String(val).trim();
   if (!str || str === "—") return null;
   return str;

@@ -44,7 +44,7 @@ export function LongOpenShiftsBanner({
             return (
               <span
                 key={s.id}
-                className="inline-flex items-center gap-1.5 rounded-md border border-[var(--sem-warn)]/30 bg-background/80 px-2 py-0.5 text-[11px]"
+                className="inline-flex items-center gap-1.5 rounded-md border border-[var(--sem-warn)]/30 bg-background/80 px-2 py-0.5 text-2xs"
               >
                 <span className="font-mono font-semibold" dir="ltr">
                   #{s.id}
@@ -87,13 +87,13 @@ export function ShiftRowLifecycleBadges({
   return (
     <div className="mt-1 flex flex-wrap items-center gap-1">
       {carryoverBadge && (
-        <span className="inline-flex items-center gap-1 rounded border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--sem-warn)]">
+        <span className="inline-flex items-center gap-1 rounded border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-1.5 py-0.5 text-2xs font-semibold text-[var(--sem-warn)]">
           <Clock aria-hidden className="size-2.5 shrink-0" />
           {carryoverBadge}
         </span>
       )}
       {longOpen && (
-        <span className="inline-flex items-center gap-1 rounded border border-destructive/40 bg-destructive/10 px-1.5 py-0.5 text-[10px] font-semibold text-destructive">
+        <span className="inline-flex items-center gap-1 rounded border border-destructive/40 bg-destructive/10 px-1.5 py-0.5 text-2xs font-semibold text-destructive">
           <AlertTriangle aria-hidden className="size-2.5 shrink-0" />
           {LONG_OPEN_SHIFT_ALERT_BANNER} ({shiftOpenDurationHours(openedAt)} س)
         </span>

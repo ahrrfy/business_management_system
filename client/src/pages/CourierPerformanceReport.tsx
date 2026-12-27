@@ -71,10 +71,10 @@ export default function CourierPerformanceReport() {
           <>
             <span className="font-medium">{row.original.partyName}</span>
             {!row.original.isActive && (
-              <span className="ms-1.5 rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">معطَّلة</span>
+              <span className="ms-1.5 rounded-full bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">معطَّلة</span>
             )}
             {row.original.linkedUser && (
-              <div className="text-[11px] text-muted-foreground">{row.original.linkedUser}</div>
+              <div className="text-2xs text-muted-foreground">{row.original.linkedUser}</div>
             )}
           </>
         ),
@@ -296,16 +296,16 @@ export default function CourierPerformanceReport() {
       filters={
         <div className="flex flex-wrap items-end gap-4">
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground">من</label>
-            <Input type="date" className={dateCls} value={from} max={to} onChange={(e) => setFrom(e.target.value)} />
+            <label htmlFor="courier-perf-from" className="text-2xs text-muted-foreground">من</label>
+            <Input id="courier-perf-from" type="date" className={dateCls} value={from} max={to} onChange={(e) => setFrom(e.target.value)} />
           </div>
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground">إلى</label>
-            <Input type="date" className={dateCls} value={to} min={from} onChange={(e) => setTo(e.target.value)} />
+            <label htmlFor="courier-perf-to" className="text-2xs text-muted-foreground">إلى</label>
+            <Input id="courier-perf-to" type="date" className={dateCls} value={to} min={from} onChange={(e) => setTo(e.target.value)} />
           </div>
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground">الفرع</label>
-            <AppSelect className="h-9" value={String(branchId)} onValueChange={(next) => setBranchId(next ? Number(next) : "")}>
+            <label htmlFor="courier-perf-branch" className="text-2xs text-muted-foreground">الفرع</label>
+            <AppSelect id="courier-perf-branch" aria-label="الفرع" className="h-9" value={String(branchId)} onValueChange={(next) => setBranchId(next ? Number(next) : "")}>
               <option value="">الكل</option>
               {branches.data?.map((b) => (<option key={b.id} value={b.id}>{b.name}</option>))}
             </AppSelect>

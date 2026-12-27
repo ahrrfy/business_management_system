@@ -23,6 +23,7 @@ import {
 } from "../../../drizzle/schema";
 import type { DB, Tx } from "../../db";
 import { money, round2, toDbMoney } from "../money";
+import { invoiceBadDebtWrittenOffSql } from "../commissions/badDebtWriteOff";
 
 export const COD_TRANSIT_GRACE_DAYS = 7;
 
@@ -111,7 +112,7 @@ export async function getCustomerInTransitCodExposure(
   const queryBase = runner
     .select({
       customerId: invoices.customerId,
-      invRemaining: sql<string>`GREATEST(0, COALESCE(${invoices.total}, 0) - COALESCE(${invoices.paidAmount}, 0) - COALESCE(${invoices.returnedTotal}, 0))`,
+      invRemaining: sql<string>`GREATEST(0, COALESCE(${invoices.total}, 0) - COALESCE(${invoices.paidAmount}, 0) - COALESCE(${invoices.returnedTotal}, 0) - ${invoiceBadDebtWrittenOffSql(invoices.id)})`,
       codPending: sql<string>`GREATEST(0, COALESCE(${deliveryConsignments.codAmount}, 0) - COALESCE(${deliveryConsignments.collectedAmount}, 0) - COALESCE(${deliveryConsignments.counterSettledAmount}, 0))`,
       ageDays: sql<number>`TIMESTAMPDIFF(DAY, COALESCE(${deliveryConsignments.dispatchedAt}, ${deliveryConsignments.createdAt}), UTC_TIMESTAMP())`,
     })

@@ -239,7 +239,7 @@ export function ReceptionOrderDeliveryDialog({
             </AppSelect>
           </div>
         </div>
-        <p className="text-[11px] text-muted-foreground">{DELIVERY_FEE_COLLECTION_HINT_AR[feeCollection]}</p>
+        <p className="text-2xs text-muted-foreground">{DELIVERY_FEE_COLLECTION_HINT_AR[feeCollection]}</p>
 
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           <div className="space-y-1">

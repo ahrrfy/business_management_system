@@ -1,6 +1,7 @@
 import React from "react";
 import { UserCheck } from "lucide-react";
 import { Label } from "@/components/ui/label";
+import { selectClsFull as selectCls } from "@/lib/ui/formStyles";
 import { trpc } from "@/lib/trpc";
 
 export interface UnlinkedHrEmployeeOption {
@@ -19,9 +20,6 @@ export interface UserEmployeeLinkFieldProps {
   onSelectEmployee: (employee: UnlinkedHrEmployeeOption | null) => void;
   disabled?: boolean;
 }
-
-const selectCls =
-  "h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
 
 export function UserEmployeeLinkField({
   value,
@@ -72,7 +70,7 @@ export function UserEmployeeLinkField({
           </option>
         ))}
       </select>
-      <p className="text-[11px] text-muted-foreground">
+      <p className="text-xs text-muted-foreground">
         يربط حساب الدخول بملف الموظف في الموارد البشرية لاحتساب العمولات والسلف وبصمة الحضور تلقائياً دون إنشاء سجل مكرر.
       </p>
     </div>

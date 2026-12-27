@@ -192,7 +192,7 @@ export default function GeneralLedger() {
                 ? `يومية #${row.original.journalId}`
                 : `#${row.original.entryId}`}
             </p>
-            <p className="text-[10px] text-muted-foreground">
+            <p className="text-2xs text-muted-foreground">
               {ENTRY_LABEL[row.original.entryType] ?? row.original.entryType}
             </p>
           </div>
@@ -229,7 +229,7 @@ export default function GeneralLedger() {
                 row.original.entryType}
             </p>
             {(row.original.customerName || row.original.supplierName) && (
-              <p className="text-[10px] text-muted-foreground">
+              <p className="text-2xs text-muted-foreground">
                 {row.original.customerName ?? row.original.supplierName}
               </p>
             )}
@@ -258,7 +258,7 @@ export default function GeneralLedger() {
             <span className="font-semibold">
               {fmtAr(row.original.runningBalance)}
             </span>
-            <span className="ms-1 text-[10px] text-muted-foreground">
+            <span className="ms-1 text-2xs text-muted-foreground">
               {SIDE_LABEL[row.original.runningSide]}
             </span>
           </div>
@@ -532,7 +532,7 @@ export default function GeneralLedger() {
       printDisabled={!result || accountId == null || q.isLoading || q.isError}
       filters={
         <div className="flex flex-wrap items-end gap-3">
-          <label className="flex min-w-64 flex-col gap-1 text-[11px] text-muted-foreground">
+          <label className="flex min-w-64 flex-col gap-1 text-2xs text-muted-foreground">
             الحساب
             <AppSelect
               className="h-9"
@@ -556,7 +556,7 @@ export default function GeneralLedger() {
           </label>
           <PeriodFilter value={period} onChange={changePeriod} />
           {canChooseBranch && (
-            <label className="flex flex-col gap-1 text-[11px] text-muted-foreground">
+            <label className="flex flex-col gap-1 text-2xs text-muted-foreground">
               الفرع
               <AppSelect
                 className="h-9"

@@ -33,10 +33,14 @@ export interface SmartCustomerValue {
 }
 
 export interface SmartCustomerInputProps {
+  id?: string;
   value: SmartCustomerValue;
   onChange: (v: SmartCustomerValue) => void;
   placeholder?: string;
   className?: string;
+  ariaLabel?: string;
+  "aria-label"?: string;
+  "aria-describedby"?: string;
   /** وضع «الاسم فقط» (طلب المالك): حين يُدار الهاتف خارجياً (قناة واتساب/اتصال عبر حقل ١١ خانة
    *  منفصل)، يعرض هذا المكوّن حقلَ **اسمٍ واحداً** نظيفاً (بمسافات) بلا بحثٍ ولا حقلٍ ثانٍ مكرّر —
    *  يزيل ازدواج «حقلين بنفس الاسم». المطابقة بالهاتف تتمّ خارجياً في شاشة الاستقبال. */
@@ -61,7 +65,17 @@ const looksLikePhone = (text: string) => {
   return /^\d{6,15}$/.test(compact);
 };
 
-export function SmartCustomerInput({ value, onChange, placeholder, className, nameOnly }: SmartCustomerInputProps) {
+export function SmartCustomerInput({
+  id,
+  value,
+  onChange,
+  placeholder,
+  className,
+  ariaLabel,
+  "aria-label": ariaLabelAttr,
+  "aria-describedby": ariaDescribedBy,
+  nameOnly,
+}: SmartCustomerInputProps) {
   const [q, setQ] = useState(value.name || "");
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -150,9 +164,12 @@ export function SmartCustomerInput({ value, onChange, placeholder, className, na
   return (
     <div ref={wrapRef} className={cn("relative", className)}>
       <UnifiedSearchInput
+        id={id}
         barcode={false}
         value={q}
         debounceMs={0}
+        aria-label={ariaLabel ?? ariaLabelAttr}
+        aria-describedby={ariaDescribedBy}
         onChange={(v) => {
           setQ(v);
           setOpen(true);
@@ -191,13 +208,13 @@ export function SmartCustomerInput({ value, onChange, placeholder, className, na
                   >
                     <div className="flex flex-col items-start min-w-0">
                       <span className="text-sm font-medium truncate max-w-[200px]">{renderName(s.name)}</span>
-                      {s.phone && <span className="text-[11px] text-muted-foreground" dir="ltr">{s.phone}</span>}
+                      {s.phone && <span className="text-xs text-muted-foreground tabular-nums" dir="ltr">{s.phone}</span>}
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
-                      {s.isVip && <Badge variant="default" className="text-[10px] bg-[var(--sem-warn-bg)]0 hover:bg-[var(--sem-warn-bg)]0">VIP</Badge>}
-                      {s.isFrequent && !s.isVip && <Badge variant="secondary" className="text-[10px]">متكرّر</Badge>}
+                      {s.isVip && <Badge variant="outline" className="text-2xs border-[var(--sem-warn)]/35 bg-[var(--sem-warn-bg)] text-[var(--sem-warn)]">مميز</Badge>}
+                      {s.isFrequent && !s.isVip && <Badge variant="secondary" className="text-2xs">متكرّر</Badge>}
                       {typeof s.orderCount === "number" && (
-                        <Badge variant="outline" className="text-[10px]" dir="ltr">
+                        <Badge variant="outline" className="text-2xs tabular-nums" dir="ltr">
                           {s.orderCount} طلب
                         </Badge>
                       )}
@@ -217,7 +234,7 @@ export function SmartCustomerInput({ value, onChange, placeholder, className, na
               <span>
                 لا يوجد عميل بهذا الاسم — <span className="text-primary font-medium">إنشاء «{trimmed}» كعميل جديد</span>
               </span>
-              <Badge variant="outline" className="text-[10px]">جديد</Badge>
+              <Badge variant="outline" className="text-2xs">جديد</Badge>
             </button>
           )}
         </div>
@@ -250,7 +267,7 @@ export function SmartCustomerInput({ value, onChange, placeholder, className, na
           يُحفظ عميلٌ جديد باسم هو رقم هاتفه فعلياً. */}
       {!nameOnly && value.isNew && !value.customerId && value.phone && (
         <div className="mt-2 space-y-1">
-          <label htmlFor="smart-customer-name" className="text-[11px] font-medium text-muted-foreground">
+          <label htmlFor="smart-customer-name" className="text-xs font-medium text-muted-foreground">
             اسم العميل (اختياري)
           </label>
           <Input
@@ -264,7 +281,7 @@ export function SmartCustomerInput({ value, onChange, placeholder, className, na
       )}
 
       {value.isNew && !value.customerId && trimmed && (
-        <div className="mt-2 text-[11px] text-primary">
+        <div className="mt-2 text-xs text-primary">
           سيُحفظ «{value.name}» تلقائياً كعميل جديد عند حفظ الأمر.
         </div>
       )}

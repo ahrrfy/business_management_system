@@ -186,7 +186,7 @@ export function ReceiptOverlay({ C, receipt, onDismiss, onPrint, onPrintLabel }:
               position: "relative",
             }}
           >
-            <div style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 11, fontWeight: 700, color: "#94a3b8" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 7, fontSize: "var(--text-xs)", fontWeight: 700, color: "#94a3b8" }}>
               <motion.span
                 animate={{ opacity: [0.3, 1, 0.3], scale: [0.85, 1.15, 0.85] }}
                 transition={{ duration: 1.1, repeat: Infinity, ease: "easeInOut" }}
@@ -201,7 +201,7 @@ export function ReceiptOverlay({ C, receipt, onDismiss, onPrint, onPrintLabel }:
               />
               <span>طابعة الإيصالات الحرارية</span>
             </div>
-            <span style={{ fontSize: 10, fontFamily: "monospace", color: "#64748b" }}>ESC/POS 80mm</span>
+            <span style={{ fontSize: "var(--text-2xs)", fontFamily: "monospace", color: "#64748b" }}>ESC/POS 80mm</span>
             {/* شق خروج الورقة في المنتصف */}
             <div
               style={{

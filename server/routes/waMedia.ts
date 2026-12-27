@@ -50,7 +50,12 @@ export function waMediaRouter(): Router {
   const r = Router();
 
   r.get("/:messageId", async (req: Request, res: Response) => {
-    const auth = await authenticateExpressRequest(req);
+    let auth;
+    try {
+      auth = await authenticateExpressRequest(req);
+    } catch {
+      return res.status(503).json({ error: "تعذّر التحقق من الجلسة حالياً." });
+    }
     if (!auth.ok) {
       return res.status(auth.status).json({ error: auth.error });
     }

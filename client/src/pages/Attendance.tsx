@@ -70,7 +70,7 @@ function StatCard({ label, value, sub, icon, accent }: { label: string; value: s
         <div>
           <div className="text-xs text-muted-foreground">{label}</div>
           <div className="text-2xl font-bold tabular-nums mt-1" dir="ltr" style={accent ? { color: accent } : undefined}>{value}</div>
-          {sub && <div className="text-[11px] text-muted-foreground mt-0.5">{sub}</div>}
+          {sub && <div className="text-2xs text-muted-foreground mt-0.5">{sub}</div>}
         </div>
         <span className="shrink-0 text-muted-foreground" style={accent ? { color: accent } : undefined}>{icon}</span>
       </CardContent>
@@ -455,15 +455,15 @@ export default function Attendance() {
           <div>
             <button onClick={() => navigate(`/hr/employees/${r.employeeId}`)} className="flex items-center gap-2 hover:text-primary">
               <EmpAvatar name={r.employeeName} color={r.colorTag} photoUrl={r.photoUrl} sizePx={28} />
-              <span className="text-[13px] font-medium">{r.employeeName}</span>
+              <span className="text-sm font-medium">{r.employeeName}</span>
             </button>
             {r.cleanNotes && (
-              <div className="mt-0.5 text-[11px] text-muted-foreground">{r.cleanNotes}</div>
+              <div className="mt-0.5 text-2xs text-muted-foreground">{r.cleanNotes}</div>
             )}
             {/* يومٌ ينقصه إغلاق: لا يُخمَّن أجره — يُصحَّح يدوياً قبل إغلاق الشهر. */}
             {r.needsReview && (
               <div
-                className="mt-1 inline-flex items-center gap-1 rounded-full border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-1.5 py-0.5 text-[10px] text-[var(--sem-warn)]"
+                className="mt-1 inline-flex items-center gap-1 rounded-full border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-1.5 py-0.5 text-2xs text-[var(--sem-warn)]"
                 title={r.reviewReason ?? "ينقص تسجيل خروج"}
               >
                 <TriangleAlert aria-hidden className="size-3" />
@@ -474,7 +474,7 @@ export default function Attendance() {
         );
       },
     },
-    { id: "dayName", header: "اليوم", accessorFn: (r) => r.dayName ?? "", cell: ({ row }) => <span className="text-[13px]">{row.original.dayName}</span> },
+    { id: "dayName", header: "اليوم", accessorFn: (r) => r.dayName ?? "", cell: ({ row }) => <span className="text-sm">{row.original.dayName}</span> },
     { id: "attendanceDate", header: "التاريخ", accessorFn: (r) => String(r.attendanceDate ?? ""), meta: { kind: "date" }, cell: ({ row }) => <span className="text-xs">{row.original.attendanceDate}</span> },
     {
       id: "checkIn",
@@ -496,7 +496,7 @@ export default function Attendance() {
         return (
           <span>
             {outHm}
-            {nextDay ? <span className="ms-1 text-[10px] text-muted-foreground">(+1)</span> : null}
+            {nextDay ? <span className="ms-1 text-2xs text-muted-foreground">(+1)</span> : null}
           </span>
         );
       },
@@ -515,7 +515,7 @@ export default function Attendance() {
             <div className="font-medium tabular-nums" dir="ltr">{hrs}</div>
             {r.hasMultipleSessions && r.sessions && (
               <div
-                className="inline-flex items-center gap-1 rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary"
+                className="inline-flex items-center gap-1 rounded bg-primary/10 px-1.5 py-0.5 text-2xs text-primary"
                 title={`دوام مجزّأ (${r.sessions.length} فترات)`}
               >
                 <Split aria-hidden className="size-2.5" />
@@ -525,13 +525,13 @@ export default function Attendance() {
               </div>
             )}
             {(r.breakMinutes ?? 0) > 0 && (
-              <div className="block text-[10px] text-muted-foreground">
+              <div className="block text-2xs text-muted-foreground">
                 <Coffee aria-hidden className="inline size-2.5 me-0.5" />
                 استراحة/زمنية: {formatDurationArabic(r.breakMinutes)}
               </div>
             )}
             {r.hasMultipleSessions && r.hasOpenSession && r.openSessionCheckIn && (
-              <div className="block text-[10px] text-[var(--sem-warn)]">
+              <div className="block text-2xs text-[var(--sem-warn)]">
                 فترة ثانية مفتوحة ({r.openSessionCheckIn}←؟)
               </div>
             )}
@@ -552,12 +552,12 @@ export default function Attendance() {
           <span className={weekend ? "text-[var(--stock-low)] font-medium" : undefined}>
             {iqd(r.hourlyRate)}
             {r.rateStale && (
-              <span className="block text-[10px] text-[var(--sem-warn)] line-through" title="السعر المخزَّن قديم — أعد الاحتساب">
+              <span className="block text-2xs text-[var(--sem-warn)] line-through" title="السعر المخزَّن قديم — أعد الاحتساب">
                 {iqd(r.storedHourlyRate)}
               </span>
             )}
             {r.rateBasis === "none" && (
-              <span className="block text-[10px] text-[var(--sem-warn)]" title="لا سعر ساعةٍ ولا راتب في ملفّ هذا الموظف">
+              <span className="block text-2xs text-[var(--sem-warn)]" title="لا سعر ساعةٍ ولا راتب في ملفّ هذا الموظف">
                 بلا سعر في الملف
               </span>
             )}
@@ -575,7 +575,7 @@ export default function Attendance() {
         <span className="font-semibold">
           {iqd(row.original.amount)}
           {row.original.rateStale && (
-            <span className="block text-[10px] font-normal text-[var(--sem-warn)] line-through">{iqd(row.original.storedAmount)}</span>
+            <span className="block text-2xs font-normal text-[var(--sem-warn)] line-through">{iqd(row.original.storedAmount)}</span>
           )}
         </span>
       ),
@@ -587,9 +587,9 @@ export default function Attendance() {
       meta: { kind: "status" },
       cell: ({ row }) =>
         row.original.source === "fingerprint" ? (
-          <span className="text-[11px] text-muted-foreground inline-flex items-center gap-1"><Fingerprint className="size-3.5" /> بصمة</span>
+          <span className="text-2xs text-muted-foreground inline-flex items-center gap-1"><Fingerprint className="size-3.5" /> بصمة</span>
         ) : (
-          <span className="text-[11px] text-[var(--stock-low)] inline-flex items-center gap-1"><PenLine className="size-3.5" /> يدوي</span>
+          <span className="text-2xs text-[var(--stock-low)] inline-flex items-center gap-1"><PenLine className="size-3.5" /> يدوي</span>
         ),
     },
     {
@@ -598,11 +598,11 @@ export default function Attendance() {
       cell: ({ row }) => {
         const r = row.original;
         if (r.periodLocked) {
-          return <span className="text-[11px] text-muted-foreground">مقفل</span>;
+          return <span className="text-2xs text-muted-foreground">مقفل</span>;
         }
         if (!canRecordAttendance) return null;
         if (isSelfEmployee(r.employeeUserId)) {
-          return <span className="text-[11px] text-muted-foreground" title="فصل المهام يمنع تعديل حضورك الشخصي">ذاتي</span>;
+          return <span className="text-2xs text-muted-foreground" title="فصل المهام يمنع تعديل حضورك الشخصي">ذاتي</span>;
         }
         return (
           <button
@@ -651,30 +651,32 @@ export default function Attendance() {
       {/* شريط المؤشرات والفلاتر السريعة */}
       <div className="flex flex-wrap items-center gap-1.5 rounded-lg border bg-card/80 px-2.5 py-1.5 text-xs">
         <div className="inline-flex items-center gap-1.5 rounded-md border bg-background px-2.5 py-1">
-          <Clock className="size-3.5 text-muted-foreground" />
+          <Clock aria-hidden className="size-3.5 text-muted-foreground" />
           <span className="text-muted-foreground">صافي ساعات {rangeLabel}:</span>
           <strong className="font-semibold tabular-nums">{approx(totalHours.toNumber().toLocaleString("en-US"))}</strong>
         </div>
-        <div className="inline-flex items-center gap-1.5 rounded-md border border-[var(--status-active,#16a34a)]/40 bg-background px-2.5 py-1">
-          <Wallet className="size-3.5 text-[var(--status-active,#16a34a)]" />
+        <div className="inline-flex items-center gap-1.5 rounded-md border border-[var(--sem-pos)]/40 bg-background px-2.5 py-1">
+          <Wallet aria-hidden className="size-3.5 text-[var(--sem-pos)]" />
           <span className="text-muted-foreground">المبلغ المستحق:</span>
           <strong className="font-semibold tabular-nums">{approx(iqd(totalAmount.toFixed(2)))} د.ع</strong>
         </div>
         <button
           type="button"
+          aria-pressed={f.source === "fingerprint"}
           onClick={() => setF({ source: f.source === "fingerprint" ? "" : "fingerprint" })}
           className={`inline-flex items-center gap-1.5 rounded-md border bg-background px-2.5 py-1 transition-colors hover:bg-accent/60 ${f.source === "fingerprint" ? "ring-2 ring-primary/40 bg-accent" : ""}`}
         >
-          <Fingerprint className="size-3.5 text-muted-foreground" />
+          <Fingerprint aria-hidden className="size-3.5 text-muted-foreground" />
           <span className="text-muted-foreground">سجلات بصمة:</span>
           <strong className="font-semibold tabular-nums">{fingerprintCount.toLocaleString("en-US")}</strong>
         </button>
         <button
           type="button"
+          aria-pressed={f.source === "manual"}
           onClick={() => setF({ source: f.source === "manual" ? "" : "manual" })}
-          className={`inline-flex items-center gap-1.5 rounded-md border border-[var(--stock-low,#d97706)]/45 bg-background px-2.5 py-1 transition-colors hover:bg-accent/60 ${f.source === "manual" ? "ring-2 ring-primary/40 bg-accent" : ""}`}
+          className={`inline-flex items-center gap-1.5 rounded-md border border-[var(--sem-warn)]/45 bg-background px-2.5 py-1 transition-colors hover:bg-accent/60 ${f.source === "manual" ? "ring-2 ring-primary/40 bg-accent" : ""}`}
         >
-          <PenLine className="size-3.5 text-[var(--stock-low,#d97706)]" />
+          <PenLine aria-hidden className="size-3.5 text-[var(--sem-warn)]" />
           <span className="text-muted-foreground">إدخالات يدوية:</span>
           <strong className="font-semibold tabular-nums">{manualCount.toLocaleString("en-US")}</strong>
         </button>
@@ -852,8 +854,10 @@ export default function Attendance() {
                 <Input id="att-date" type="date" dir="ltr" value={form.attendanceDate} onChange={(e) => setForm({ ...form, attendanceDate: e.target.value })} />
               </div>
               <div className="space-y-1">
-                <Label>حالة اليوم</Label>
+                <Label htmlFor="att-status">حالة اليوم</Label>
                 <AppSelect
+                  id="att-status"
+                  aria-label="حالة اليوم"
                   className="h-9 border-input px-2 text-sm"
                   value={form.status}
                   onValueChange={(v) => {
@@ -882,10 +886,17 @@ export default function Attendance() {
             {isPaidFormStatus && (
               <div className="space-y-1">
                 <Label>نمط دوام اليوم</Label>
-                <div className="grid grid-cols-2 gap-1.5 rounded-md border bg-muted/30 p-1">
+                <div
+                  role="tablist"
+                  aria-label="نمط دوام اليوم"
+                  className="flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] backdrop-blur-lg [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                >
                   <button
                     type="button"
-                    className={`rounded px-2 py-1.5 text-xs font-medium transition-colors ${form.mode === "single" ? "bg-background shadow-sm text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+                    role="tab"
+                    aria-selected={form.mode === "single"}
+                    onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
+                    className={`min-h-8 flex-1 shrink-0 whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-bold transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring)] ${form.mode === "single" ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]" : "border-transparent text-muted-foreground hover:text-foreground"}`}
                     onClick={() => {
                       const auto = spanHours(form.checkIn, form.checkOut, { crossMidnight: form.crossMidnight });
                       const rawBrk = Math.max(0, Number(form.breakMinutes) || 0);
@@ -898,7 +909,10 @@ export default function Attendance() {
                   </button>
                   <button
                     type="button"
-                    className={`rounded px-2 py-1.5 text-xs font-medium transition-colors ${form.mode === "split" ? "bg-background shadow-sm text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+                    role="tab"
+                    aria-selected={form.mode === "split"}
+                    onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
+                    className={`min-h-8 flex-1 shrink-0 whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-bold transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring)] ${form.mode === "split" ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]" : "border-transparent text-muted-foreground hover:text-foreground"}`}
                     onClick={() => {
                       setForm((cur) => {
                         const existing = computeSessionsSummary(cur.sessions);
@@ -945,7 +959,7 @@ export default function Attendance() {
                         {[{ label: "بلا", val: "" }, { label: "٣٠ د", val: "30" }, { label: "١ س", val: "60" }, { label: "٢ س", val: "120" }].map((preset) => (
                           <button
                             key={preset.label} type="button"
-                            className={`rounded border px-1.5 py-0.5 text-[11px] ${form.breakMinutes === preset.val ? "border-primary bg-primary/10 text-primary font-medium" : "text-muted-foreground hover:text-foreground"}`}
+                            className={`rounded border px-1.5 py-0.5 text-2xs ${form.breakMinutes === preset.val ? "border-primary bg-primary/10 text-primary font-medium" : "text-muted-foreground hover:text-foreground"}`}
                             onClick={() => applyBreakMinutes(preset.val)}
                           >
                             {preset.label}
@@ -976,15 +990,15 @@ export default function Attendance() {
                     <div key={idx} className="grid grid-cols-[auto_1fr_1fr_auto] items-center gap-2">
                       <span className="text-xs text-muted-foreground">فترة {idx + 1}:</span>
                       <div className="flex items-center gap-1">
-                        <span className="text-[11px] text-muted-foreground">من</span>
-                        <Input type="time" dir="ltr" className="h-8 text-xs" value={s.checkIn ?? ""} onChange={(e) => applySplitSessions(form.sessions.map((item, i) => (i === idx ? { ...item, checkIn: e.target.value } : item)))} />
+                        <span className="text-2xs text-muted-foreground">من</span>
+                        <Input aria-label={`وقت الدخول للفترة ${idx + 1}`} type="time" dir="ltr" className="h-8 text-xs" value={s.checkIn ?? ""} onChange={(e) => applySplitSessions(form.sessions.map((item, i) => (i === idx ? { ...item, checkIn: e.target.value } : item)))} />
                       </div>
                       <div className="flex items-center gap-1">
-                        <span className="text-[11px] text-muted-foreground">إلى</span>
-                        <Input type="time" dir="ltr" className="h-8 text-xs" value={s.checkOut ?? ""} onChange={(e) => { const val = e.target.value; applySplitSessions(form.sessions.map((item, i) => (i === idx ? { ...item, checkOut: val, crossMidnight: Boolean(item.checkIn && val && val <= item.checkIn) } : item))); }} />
+                        <span className="text-2xs text-muted-foreground">إلى</span>
+                        <Input aria-label={`وقت الخروج للفترة ${idx + 1}`} type="time" dir="ltr" className="h-8 text-xs" value={s.checkOut ?? ""} onChange={(e) => { const val = e.target.value; applySplitSessions(form.sessions.map((item, i) => (i === idx ? { ...item, checkOut: val, crossMidnight: Boolean(item.checkIn && val && val <= item.checkIn) } : item))); }} />
                       </div>
                       {form.sessions.length > 2 ? (
-                        <button type="button" className="text-muted-foreground hover:text-[var(--sem-neg)] p-1" onClick={() => applySplitSessions(form.sessions.filter((_, i) => i !== idx))} title="حذف الفترة">
+                        <button type="button" className="text-muted-foreground hover:text-[var(--sem-neg)] p-1" onClick={() => applySplitSessions(form.sessions.filter((_, i) => i !== idx))} aria-label={`حذف الفترة ${idx + 1}`} title="حذف الفترة">
                           <Trash2 aria-hidden className="size-3.5" />
                         </button>
                       ) : <span className="w-5" />}

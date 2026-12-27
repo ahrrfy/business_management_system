@@ -103,12 +103,12 @@ export function StorefrontProductInformation({
               <span className="font-mono text-xs font-black text-slate-800 dark:text-slate-100">
                 {Number(product.ratingAverage ?? 0).toFixed(1)}
               </span>
-              <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+              <span className="text-2xs font-bold text-slate-500 dark:text-slate-400">
                 {`(${formatQuantity(product.reviewsCount)} تقييم معتمد)`}
               </span>
             </>
           ) : (
-            <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+            <span className="text-2xs font-bold text-slate-500 dark:text-slate-400">
               لا توجد تقييمات بعد — كن أول من يقيّم المنتج
             </span>
           )}
@@ -125,7 +125,7 @@ export function StorefrontProductInformation({
               .getElementById("storefront-product-reviews")
               ?.scrollIntoView({ behavior: "smooth" });
           }}
-          className="inline-flex items-center gap-1 rounded-lg bg-[#1d1d1f] px-2.5 py-1 text-[11px] font-black text-white shadow-xs transition hover:bg-slate-800 active:scale-95 dark:bg-white dark:text-[#1d1d1f]"
+          className="inline-flex items-center gap-1 rounded-lg bg-[#1d1d1f] px-2.5 py-1 text-2xs font-black text-white shadow-xs transition hover:bg-slate-800 active:scale-95 dark:bg-white dark:text-[#1d1d1f]"
         >
           <Star aria-hidden className="size-3 fill-current" />
           <span>اكتب تقييمك</span>
@@ -147,7 +147,7 @@ export function StorefrontProductInformation({
             setSelectedId(null);
             selectCategory(product!.categoryId!);
           }}
-          className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-[#f5f5f7] px-3 py-1.5 text-[11px] font-bold text-slate-800 transition hover:border-[var(--store-brand)] hover:text-[var(--store-brand)] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+          className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-[#f5f5f7] px-3 py-1.5 text-2xs font-bold text-slate-800 transition hover:border-[var(--store-brand)] hover:text-[var(--store-brand)] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
           aria-label={`تصفح منتجات فئة ${product.category}`}
         >
           <Store aria-hidden className="size-3.5" /> تصفح منتجات «
@@ -184,7 +184,7 @@ export function StorefrontProductInformation({
               <p className="text-xs font-bold text-slate-900 dark:text-white">
                 {customizationConfig.title}
               </p>
-              <p className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+              <p className="mt-1 text-2xs leading-relaxed text-slate-500 dark:text-slate-400">
                 {customizationConfig.description ??
                   "أكمل الحقول المطلوبة قبل إضافة المنتج للسلة."}
               </p>
@@ -282,7 +282,7 @@ export function StorefrontProductInformation({
           )}
       </div>
       {!product.isCustomizable && detailUnit?.promotionName && (
-        <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-700 dark:bg-amber-500/15 dark:text-amber-400">
+        <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-2xs font-bold text-amber-700 dark:bg-amber-500/15 dark:text-amber-400">
           <Tag aria-hidden className="size-3" /> {detailUnit.promotionName}
         </span>
       )}

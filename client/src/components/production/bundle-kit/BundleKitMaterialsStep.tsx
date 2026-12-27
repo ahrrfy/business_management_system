@@ -177,14 +177,14 @@ export function BundleKitMaterialsStep({
                       <div className="flex flex-col gap-0.5">
                         <span>{m.materialName}</span>
                         {m.isSubstituted && m.originalMaterialName && (
-                          <span className="text-[10px] text-muted-foreground flex items-center gap-1 whitespace-nowrap">
+                          <span className="text-2xs text-muted-foreground flex items-center gap-1 whitespace-nowrap">
                             <ArrowLeftRight aria-hidden className="size-2.5 text-primary" />
                             بديل عن «{m.originalMaterialName}»
                           </span>
                         )}
                       </div>
                     </td>
-                    <td className="p-2.5 font-mono text-[11px] text-muted-foreground tabular-nums" dir="ltr">
+                    <td className="p-2.5 font-mono text-xs text-muted-foreground tabular-nums" dir="ltr">
                       {m.sku}
                     </td>
                     <td className="p-2.5 text-center whitespace-nowrap">{m.unitName}</td>
@@ -206,14 +206,14 @@ export function BundleKitMaterialsStep({
                       {m.isSufficient ? (
                         <Badge
                           variant="secondary"
-                          className="bg-[var(--sem-pos-bg)] text-[var(--sem-pos)] border-none text-[10px] whitespace-nowrap shrink-0"
+                          className="bg-[var(--sem-pos-bg)] text-[var(--sem-pos)] border-none text-2xs whitespace-nowrap shrink-0"
                         >
                           متوفر بكفاية
                         </Badge>
                       ) : (
                         <Badge
                           variant="secondary"
-                          className="bg-[var(--sem-neg-bg)] text-[var(--sem-neg)] border-none text-[10px] whitespace-nowrap shrink-0"
+                          className="bg-[var(--sem-neg-bg)] text-[var(--sem-neg)] border-none text-2xs whitespace-nowrap shrink-0"
                         >
                           غير كافٍ
                         </Badge>
@@ -233,7 +233,7 @@ export function BundleKitMaterialsStep({
                         <div className="flex items-center justify-center gap-1.5 whitespace-nowrap">
                           <Badge
                             variant="secondary"
-                            className="bg-primary/10 text-primary border-primary/20 text-[10px] gap-1 py-0.5 whitespace-nowrap shrink-0"
+                            className="bg-primary/10 text-primary border-primary/20 text-2xs gap-1 py-0.5 whitespace-nowrap shrink-0"
                           >
                             <ArrowLeftRight aria-hidden className="size-3" />
                             مادة بديلة

@@ -95,15 +95,30 @@ export default function StoreCatalog() {
       <div className="space-y-2 rounded-2xl border border-border bg-card p-3">
         <div className="flex flex-col gap-2 sm:flex-row">
           <UnifiedSearchInput barcode={false} debounceMs={0} value={q} onChange={(v) => { setQ(v); setOffset(0); }} placeholder="ابحث عن منتج بالاسم…" className="flex-1" />
-          <AppSelect value={String(categoryId)} onValueChange={(value) => { setCategoryId(value === "" ? "" : Number(value)); setOffset(0); }} className="sm:w-52">
+          <AppSelect aria-label="تصفية حسب القسم" value={String(categoryId)} onValueChange={(value) => { setCategoryId(value === "" ? "" : Number(value)); setOffset(0); }} className="sm:w-52">
             <option value="">كل الأقسام</option>
             <option value="0">بلا قسم</option>
             {cats.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </AppSelect>
         </div>
-        <div className="flex flex-wrap gap-1.5">
+        <div
+          role="tablist"
+          aria-label="تصفية حالة منتجات المتجر"
+          className="inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
           {chips.map((ch) => (
-            <button key={ch.key} onClick={() => { setFilter(ch.key); setOffset(0); }} className={`rounded-full px-3 py-1 text-xs font-bold transition ${filter === ch.key ? "bg-primary text-primary-foreground" : "border border-border text-muted-foreground hover:bg-accent"}`}>
+            <button
+              key={ch.key}
+              type="button"
+              role="tab"
+              aria-selected={filter === ch.key}
+              onClick={() => { setFilter(ch.key); setOffset(0); }}
+              className={`whitespace-nowrap rounded-lg px-3 py-1 text-xs font-bold transition ${
+                filter === ch.key
+                  ? "bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)]"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
               {ch.label}
             </button>
           ))}
@@ -144,18 +159,18 @@ export default function StoreCatalog() {
                       <p className="break-words text-sm font-bold">{p.name}</p>
                       {/* نجمة «مميّز» كهرمانيّةٌ هويّةً لا تحذيراً؛ توكنها في هذا المستودع `--sem-warn`
                           (سابقة ReportsCenter وContact360Panel) فلا يبقى لون نجمةٍ خامّاً ينجرف وحده. */}
-                      {p.isFeatured && <span className="flex items-center gap-0.5 rounded-full bg-[var(--sem-warn-bg)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--sem-warn)]"><Star aria-hidden className="size-2.5" /> مميّز</span>}
-                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${p.inStock ? "bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]" : p.publishable ? "bg-[var(--sem-warn-bg)] text-[var(--sem-warn)]" : "bg-[var(--sem-neg-bg)] text-[var(--sem-neg)]"}`}>
+                      {p.isFeatured && <span className="flex items-center gap-0.5 rounded-full bg-[var(--sem-warn-bg)] px-1.5 py-0.5 text-2xs font-bold text-[var(--sem-warn)]"><Star aria-hidden className="size-2.5" /> مميّز</span>}
+                      <span className={`rounded-full px-2 py-0.5 text-2xs font-bold ${p.inStock ? "bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]" : p.publishable ? "bg-[var(--sem-warn-bg)] text-[var(--sem-warn)]" : "bg-[var(--sem-neg-bg)] text-[var(--sem-neg)]"}`}>
                         {p.inStock ? "قابل للشراء" : p.publishable ? "منشور — غير متاح" : "غير جاهز للنشر"}
                       </span>
                     </div>
-                    <p className="mt-0.5 text-[11px] text-muted-foreground">
+                    <p className="mt-0.5 text-2xs text-muted-foreground">
                       {p.categoryName ?? "بلا قسم"}
                       {p.retailPrice != null && <> · <span className="font-medium tabular-nums text-foreground">{fmt(p.retailPrice)}</span> د.ع{p.saleUnitName ? ` / ${p.saleUnitName}` : ""}</>}
                     </p>
                     {p.readinessReasons.length > 0 && (
                       <div className="mt-1 flex flex-wrap gap-1">
-                        {p.readinessReasons.map((reason) => <span key={reason} className="inline-flex items-center gap-1 rounded-md bg-[var(--sem-neg-bg)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--sem-neg)]"><AlertTriangle aria-hidden className="size-2.5" />{READINESS_LABELS[reason] ?? reason}</span>)}
+                        {p.readinessReasons.map((reason) => <span key={reason} className="inline-flex items-center gap-1 rounded-md bg-[var(--sem-neg-bg)] px-1.5 py-0.5 text-2xs font-medium text-[var(--sem-neg)]"><AlertTriangle aria-hidden className="size-2.5" />{READINESS_LABELS[reason] ?? reason}</span>)}
                       </div>
                     )}
                   </div>
@@ -182,21 +197,21 @@ export default function StoreCatalog() {
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
                             <p className="truncate text-xs font-bold">{variant.label}</p>
-                            <p className="text-[10px] text-muted-foreground">SKU: {variant.sku}</p>
+                            <p className="text-2xs text-muted-foreground">رمز الصنف: {variant.sku}</p>
                           </div>
                           {p.isService ? (
-                            <span className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-border px-2 py-1 text-[11px] font-bold text-muted-foreground">
+                            <span className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-border px-2 py-1 text-2xs font-bold text-muted-foreground">
                               خدمة بلا مخزون
                             </span>
                           ) : (
-                            <button onClick={() => setStockFor({ variantId: variant.variantId, name: `${p.name} — ${variant.label}`, stockBase: variant.stockBase })} disabled={!variant.isActive} className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-border px-2 py-1 text-[11px] font-bold hover:bg-accent disabled:opacity-50" title="إنشاء طلب تسوية لهذا المتغيّر تحديداً">
+                            <button onClick={() => setStockFor({ variantId: variant.variantId, name: `${p.name} — ${variant.label}`, stockBase: variant.stockBase })} disabled={!variant.isActive} className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-border px-2 py-1 text-2xs font-bold hover:bg-accent disabled:opacity-50" title="إنشاء طلب تسوية لهذا المتغيّر تحديداً">
                               <Boxes aria-hidden className="size-3" /> {formatQuantity(variant.stockBase)} أساس
                             </button>
                           )}
                         </div>
                         <div className="mt-2 flex flex-wrap gap-1">
-                          {saleUnits.length === 0 ? <span className="text-[10px] text-[var(--sem-neg)]">لا وحدة بيع متجر نشطة</span> : saleUnits.map((unit) => (
-                            <span key={unit.productUnitId} className={`rounded-md px-1.5 py-0.5 text-[10px] font-medium ${unit.inStock && variant.isActive ? "bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]" : "bg-muted text-muted-foreground"}`} title={`المعامل: ${unit.conversionFactor} من الوحدة الأساس`}>
+                          {saleUnits.length === 0 ? <span className="text-2xs text-[var(--sem-neg)]">لا وحدة بيع متجر نشطة</span> : saleUnits.map((unit) => (
+                            <span key={unit.productUnitId} className={`rounded-md px-1.5 py-0.5 text-2xs font-medium ${unit.inStock && variant.isActive ? "bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]" : "bg-muted text-muted-foreground"}`} title={`المعامل: ${unit.conversionFactor} من الوحدة الأساس`}>
                               {unit.unitName}: {!variant.isActive ? "المتغيّر معطّل" : p.isService ? "خدمة متاحة" : unit.inStock ? `${formatQuantity(unit.availableUnits)} متاح` : READINESS_LABELS[unit.readinessReasons[0] ?? "OUT_OF_STOCK"]}
                             </span>
                           ))}
@@ -242,7 +257,7 @@ function StockDialog({ target, onClose, onDone }: { target: { variantId: number;
         <span className="mb-1 block font-medium text-muted-foreground">الكمية المستهدفة (بالوحدة الأساس)</span>
         <input type="number" min={0} step={1} value={qty} onChange={(e) => setQty(e.target.value)} autoFocus className="w-full rounded-lg border border-border bg-background px-3 py-2 text-lg font-bold tabular-nums outline-none focus:ring-2 focus:ring-primary/30" />
       </label>
-      <p className="mt-1 text-[11px] text-muted-foreground">الحالي: {formatQuantity(target.stockBase)} — يُسجَّل الفرق كتسوية مخزون (قيد محاسبي ذرّي).</p>
+      <p className="mt-1 text-2xs text-muted-foreground">الحالي: {formatQuantity(target.stockBase)} — يُسجَّل الفرق كتسوية مخزون (قيد محاسبي ذرّي).</p>
       <div className="mt-4 flex justify-end gap-2">
         <button onClick={onClose} className="rounded-xl border border-border px-4 py-2 text-sm font-medium hover:bg-accent">إلغاء</button>
         <button onClick={() => setM.mutate({ variantId: target.variantId, targetQuantity: n })} disabled={invalid || setM.isPending} className="flex items-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-bold text-primary-foreground transition hover:opacity-90 disabled:opacity-50">

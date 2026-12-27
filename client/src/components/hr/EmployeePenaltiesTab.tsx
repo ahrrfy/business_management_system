@@ -247,6 +247,7 @@ export function EmployeePenaltiesTab({
                               variant="ghost"
                               size="sm"
                               className="h-7 px-2 text-xs"
+                              aria-label="طباعة إشعار القرار"
                               title="طباعة إشعار القرار"
                               onClick={() =>
                                 printHrDecisionNotice({

@@ -73,7 +73,7 @@ const invoiceColumns: ColumnDef<ReportRow, unknown>[] = [
     cell: (c) => (
       <div className="leading-tight">
         <div>{fmtDate(c.getValue() as string)}</div>
-        <div className="mt-0.5 text-[10px] text-muted-foreground" dir="ltr">
+        <div className="mt-0.5 text-2xs text-muted-foreground" dir="ltr">
           {new Date(c.getValue() as string).toLocaleTimeString("ar-IQ-u-nu-latn", { hour: "2-digit", minute: "2-digit" })}
         </div>
       </div>
@@ -283,7 +283,31 @@ export default function SalesReport() {
       />
 
       {/* تبويبات */}
-      <div className="flex gap-1 border-b" role="tablist">
+      <div
+        className="inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] backdrop-blur-lg [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        role="tablist"
+        aria-label="أقسام تقارير المبيعات"
+        onKeyDown={(e) => {
+          const ids = ["invoices", "top", "slow", "category"] as const;
+          const idx = ids.indexOf(tab);
+          const nextIdx =
+            e.key === "ArrowLeft"
+              ? (idx + 1) % ids.length
+              : e.key === "ArrowRight"
+                ? (idx - 1 + ids.length) % ids.length
+                : e.key === "Home"
+                  ? 0
+                  : e.key === "End"
+                    ? ids.length - 1
+                    : -1;
+          if (nextIdx >= 0) {
+            e.preventDefault();
+            setTab(ids[nextIdx]);
+            const btns = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+            btns[nextIdx]?.focus();
+          }
+        }}
+      >
         {([
           ["invoices", "الفواتير"],
           ["top", "أكثر مبيعاً"],
@@ -292,12 +316,15 @@ export default function SalesReport() {
         ] as const).map(([id, label]) => (
           <button
             key={id}
+            type="button"
             role="tab"
+            tabIndex={tab === id ? 0 : -1}
             aria-selected={tab === id}
-            className={`px-4 py-2 text-sm border-b-2 transition-colors ${
+            onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
+            className={`inline-flex min-h-8 shrink-0 items-center rounded-lg border px-3.5 py-1 text-sm whitespace-nowrap transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring)] ${
               tab === id
-                ? "border-primary text-foreground font-medium"
-                : "border-transparent text-muted-foreground hover:text-foreground"
+                ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] font-semibold text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+                : "border-transparent font-medium text-muted-foreground hover:text-foreground"
             }`}
             onClick={() => setTab(id)}
           >
@@ -320,7 +347,7 @@ export default function SalesReport() {
           )}
           <div className="flex flex-wrap gap-3 items-end">
             <FilterField label="الفرع" className="w-40">
-              <AppSelect value={f.branch} onValueChange={(v) => setF({ branch: v })}>
+              <AppSelect aria-label="الفرع" value={f.branch} onValueChange={(v) => setF({ branch: v })}>
                 <option value="">الكل</option>
                 {branches.data?.map((b) => (
                   <option key={b.id} value={String(b.id)}>{b.name}</option>
@@ -330,7 +357,7 @@ export default function SalesReport() {
             {tab === "invoices" && (
               <>
                 <FilterField label="نوع الفاتورة" className="w-36">
-                  <AppSelect value={f.source} onValueChange={(v) => setF({ source: v })}>
+                  <AppSelect aria-label="نوع الفاتورة" value={f.source} onValueChange={(v) => setF({ source: v })}>
                     <option value="">الكل</option>
                     {SOURCE_OPTIONS.map((s) => (
                       <option key={s} value={s}>{sourceTypeLabel(s)}</option>
@@ -338,7 +365,7 @@ export default function SalesReport() {
                   </AppSelect>
                 </FilterField>
                 <FilterField label="الحالة" className="w-36">
-                  <AppSelect value={f.status} onValueChange={(v) => setF({ status: v })}>
+                  <AppSelect aria-label="الحالة" value={f.status} onValueChange={(v) => setF({ status: v })}>
                     <option value="">الكل</option>
                     {STATUS_OPTIONS.map((s) => (
                       <option key={s} value={s}>{invoiceStatusLabel(s)}</option>
@@ -346,7 +373,7 @@ export default function SalesReport() {
                   </AppSelect>
                 </FilterField>
                 <FilterField label="طريقة الدفع" className="w-40">
-                  <AppSelect value={f.method} onValueChange={(v) => setF({ method: v })}>
+                  <AppSelect aria-label="طريقة الدفع" value={f.method} onValueChange={(v) => setF({ method: v })}>
                     <option value="">الكل</option>
                     {/* طرق الفاتورة وحدها — EXCHANGE طريقةُ سندِ صيرفةٍ لا تُكتب على فاتورة ويرفضها عقد التقرير. */}
                     {INVOICE_FILTER_METHODS.map((m) => (
@@ -356,7 +383,7 @@ export default function SalesReport() {
                   </AppSelect>
                 </FilterField>
                 <FilterField label="الكاشير / البائع" className="w-44">
-                  <AppSelect value={f.seller} onValueChange={(v) => setF({ seller: v })}>
+                  <AppSelect aria-label="الكاشير / البائع" value={f.seller} onValueChange={(v) => setF({ seller: v })}>
                     <option value="">— كل الموظفين —</option>
                     {(salespeople.data ?? []).map((u) =>
                       u.id != null ? (
@@ -369,7 +396,7 @@ export default function SalesReport() {
             )}
             {tab === "top" && (
               <FilterField label="الترتيب" className="w-32">
-                <AppSelect value={topBy} onValueChange={(v) => setTopBy(v as "revenue" | "qty")}>
+                <AppSelect aria-label="الترتيب" value={topBy} onValueChange={(v) => setTopBy(v as "revenue" | "qty")}>
                   <option value="revenue">بالإيراد</option>
                   <option value="qty">بالكمية</option>
                 </AppSelect>
@@ -377,8 +404,9 @@ export default function SalesReport() {
             )}
             {tab === "slow" && (
               <div className="flex flex-col gap-1">
-                <label className="text-xs text-muted-foreground">منذ (يوم)</label>
+                <label htmlFor="sales-report-since-days" className="text-xs text-muted-foreground">منذ (يوم)</label>
                 <input
+                  id="sales-report-since-days"
                   type="number"
                   min={7}
                   max={365}
@@ -504,7 +532,7 @@ function InvoicesTab({
         const items = (c.row.original as ReportRow & { items?: StatementLineItem[] }).items;
         if (!items?.length) return <span className="text-xs text-muted-foreground">—</span>;
         return (
-          <div className="space-y-0.5 text-[11px]">
+          <div className="space-y-0.5 text-2xs">
             {items.map((it, idx) => (
               <div key={idx} className="flex items-center justify-between gap-2">
                 <span>{it.productName}{it.unitName ? ` (${it.unitName})` : ""}</span>

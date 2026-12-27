@@ -10,6 +10,8 @@ const INTERNAL_10MB_PROCEDURES = new Set([
   "catalog.updateProductVariants",
   "hrEnterprise.documents.add",
   "hrEnterprise.documents.update",
+  "storeAdmin.banners.create",
+  "storeAdmin.banners.update",
 ]);
 
 const INTERNAL_4MB_PROCEDURES = new Set([

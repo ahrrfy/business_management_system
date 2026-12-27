@@ -93,7 +93,7 @@ export function MobileDataCard({
               <Badge
                 variant={badge.variant === "success" || badge.variant === "warning" ? "outline" : (badge.variant || "secondary")}
                 className={cn(
-                  "text-[11px] px-2 py-0.5 font-medium rounded-md",
+                  "text-xs px-2 py-0.5 font-medium rounded-md",
                   badge.variant === "success" && "border-[var(--sem-pos)]/30 bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]",
                   badge.variant === "warning" && "border-[var(--sem-warn)]/30 bg-[var(--sem-warn-bg)] text-[var(--sem-warn)]",
                   badge.className
@@ -110,22 +110,22 @@ export function MobileDataCard({
 
         {/* المبلغ المالي البارز */}
         {amount && (
-          <div className="text-end shrink-0">
+          <div className="text-end shrink-0 tabular-nums">
             {amount.label && (
-              <div className="text-[10px] text-muted-foreground font-medium leading-none mb-1">
+              <div className="text-2xs text-muted-foreground font-medium leading-none mb-1">
                 {amount.label}
               </div>
             )}
             <div
               className={cn(
-                "font-bold text-base tracking-tight leading-tight",
+                "font-bold text-base tracking-tight leading-tight tabular-nums",
                 amount.positive && "text-[var(--sem-pos)]",
                 amount.negative && "text-destructive",
                 !amount.positive && !amount.negative && "text-foreground"
               )}
             >
               {typeof amount.value === "number" ? amount.value.toLocaleString("en-US") : amount.value}
-              <span className="text-[11px] font-normal text-muted-foreground ms-1">
+              <span className="text-xs font-normal text-muted-foreground ms-1">
                 {amount.currency ?? "د.ع"}
               </span>
             </div>
@@ -141,7 +141,7 @@ export function MobileDataCard({
             return (
               <div key={index} className="flex items-center gap-1.5 min-w-0 text-muted-foreground">
                 {Icon && <Icon className="size-3.5 shrink-0 opacity-70" aria-hidden />}
-                <span className="text-[11px] opacity-75 shrink-0">{meta.label}:</span>
+                <span className="text-xs opacity-80 shrink-0">{meta.label}:</span>
                 <span className="font-medium text-foreground truncate">{meta.value}</span>
               </div>
             );

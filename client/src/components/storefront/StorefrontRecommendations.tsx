@@ -164,7 +164,7 @@ export function RelatedProductStrip({
           <h3 className="text-sm font-extrabold text-slate-800 dark:text-slate-200">
             قد يعجبك أيضاً
           </h3>
-          <span className="text-[10px] font-bold text-slate-400">
+          <span className="text-2xs font-bold text-slate-400">
             {filteredProducts.length} اقتراح
           </span>
         </div>
@@ -176,7 +176,7 @@ export function RelatedProductStrip({
           >
             <SelectTrigger
               aria-label="تصفية التوصيات حسب السعر"
-              className="!h-7 !min-h-0 rounded-full border-slate-200 bg-white px-2.5 text-[10px] font-bold text-slate-600 shadow-none focus-visible:border-[var(--store-brand)] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+              className="!h-7 !min-h-0 rounded-full border-slate-200 bg-white px-2.5 text-2xs font-bold text-slate-600 shadow-none focus-visible:border-[var(--store-brand)] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
             >
               <SelectValue />
             </SelectTrigger>
@@ -196,7 +196,7 @@ export function RelatedProductStrip({
             <button
               type="button"
               onClick={() => move(1)}
-              className="flex size-7 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 transition hover:border-[var(--store-brand)] hover:text-[var(--store-brand)] active:scale-95"
+              className="flex size-9 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 transition hover:border-[var(--store-brand)] hover:text-[var(--store-brand)] active:scale-95 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
               aria-label="مرر المنتجات المقترحة إلى اليسار"
             >
               <ArrowRight aria-hidden className="size-3.5 rotate-180" />
@@ -204,7 +204,7 @@ export function RelatedProductStrip({
             <button
               type="button"
               onClick={() => move(-1)}
-              className="flex size-7 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 transition hover:border-[var(--store-brand)] hover:text-[var(--store-brand)] active:scale-95"
+              className="flex size-9 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 transition hover:border-[var(--store-brand)] hover:text-[var(--store-brand)] active:scale-95 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
               aria-label="مرر المنتجات المقترحة إلى اليمين"
             >
               <ArrowRight aria-hidden className="size-3.5" />
@@ -260,7 +260,7 @@ export function RelatedProductStrip({
                     onRecommendationClick(rp.productId);
                     onSelect(rp.productId);
                   }}
-                  className="line-clamp-2 min-h-[2.2em] text-right text-[11px] font-bold leading-tight"
+                  className="line-clamp-2 min-h-[2.2em] text-right text-2xs font-bold leading-tight"
                   aria-label={`فتح تفاصيل ${rp.productName}`}
                 >
                   {rp.productName}

@@ -268,6 +268,7 @@ export default function StocktakeRemaining() {
           />
           <FilterField label="العامل / المنطقة" className="min-w-52">
             <AppSelect
+              aria-label="العامل / المنطقة"
               value={assignmentId}
               onValueChange={setAssignmentId}
             >

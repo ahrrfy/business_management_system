@@ -451,7 +451,7 @@ export function SupplierInvoiceApprovalGovernanceWorkspace({
             </div>
             {row.original.externalInvoiceNumber && (
               <div
-                className="text-[11px] text-muted-foreground font-mono"
+                className="text-2xs text-muted-foreground font-mono"
                 dir="ltr"
               >
                 فاتورة المورد: {row.original.externalInvoiceNumber}
@@ -470,7 +470,7 @@ export function SupplierInvoiceApprovalGovernanceWorkspace({
             </div>
             {row.original.supplierPhone && (
               <div
-                className="text-[11px] text-muted-foreground font-mono"
+                className="text-2xs text-muted-foreground font-mono"
                 dir="ltr"
               >
                 {row.original.supplierPhone}
@@ -523,7 +523,7 @@ export function SupplierInvoiceApprovalGovernanceWorkspace({
           <div className="space-y-0.5 text-xs">
             <div className="font-mono">{fmtDate(row.original.invoiceDate)}</div>
             {row.original.dueDate && (
-              <div className="text-[11px] text-muted-foreground font-mono">
+              <div className="text-2xs text-muted-foreground font-mono">
                 الاستحقاق: {fmtDate(row.original.dueDate)}
               </div>
             )}
@@ -547,12 +547,12 @@ export function SupplierInvoiceApprovalGovernanceWorkspace({
           <div className="space-y-0.5 text-xs">
             <div>انشاها: {row.original.createdByName ?? "—"}</div>
             {row.original.approvedByName && (
-              <div className="text-[11px] text-muted-foreground">
+              <div className="text-2xs text-muted-foreground">
                 اعتمدها: {row.original.approvedByName}
               </div>
             )}
             {(row.original.postedByName || row.original.isAutoPostedFromPo) && (
-              <div className="text-[11px] text-muted-foreground">
+              <div className="text-2xs text-muted-foreground">
                 رحلها:{" "}
                 {row.original.postedByName ?? "ترحيل الي عند الاعتماد"}
               </div>
@@ -1023,7 +1023,7 @@ export function SupplierInvoiceApprovalGovernanceWorkspace({
                   {duplicateExternalConflict && (
                     <p
                       role="alert"
-                      className="flex items-start gap-1.5 rounded border border-destructive/40 bg-destructive/10 px-2 py-1 text-[11px] font-semibold text-destructive"
+                      className="flex items-start gap-1.5 rounded border border-destructive/40 bg-destructive/10 px-2 py-1 text-2xs font-semibold text-destructive"
                     >
                       <AlertTriangle aria-hidden className="mt-0.5 size-3.5 shrink-0" />
                       <span>
@@ -1087,8 +1087,9 @@ export function SupplierInvoiceApprovalGovernanceWorkspace({
                   <div key={line.purchaseOrderRevisionItemId} className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-end border-b pb-2 last:border-b-0 last:pb-0">
                     <div className="text-xs font-medium truncate">{line.description}</div>
                     <div className="space-y-1">
-                      <Label className="text-[11px]">الكمية بالوحدة الاساس</Label>
+                      <Label htmlFor={`sinv-edit-qty-${line.purchaseOrderRevisionItemId}`} className="text-2xs">الكمية بالوحدة الاساس</Label>
                       <Input
+                        id={`sinv-edit-qty-${line.purchaseOrderRevisionItemId}`}
                         type="number"
                         min={1}
                         value={line.invoicedBaseQuantity}
@@ -1101,8 +1102,9 @@ export function SupplierInvoiceApprovalGovernanceWorkspace({
                       />
                     </div>
                     <div className="space-y-1">
-                      <Label className="text-[11px]">سعر الوحدة ({editCurrencyCode})</Label>
+                      <Label htmlFor={`supplier-inv-edit-price-${index}`} className="text-2xs">سعر الوحدة ({editCurrencyCode})</Label>
                       <MoneyInput
+                        id={`supplier-inv-edit-price-${index}`}
                         value={line.unitPrice}
                         decimals={editDetailQuery.data?.invoice.currency === "USD" ? 4 : 2}
                         ariaLabel="سعر الوحدة"

@@ -39,7 +39,7 @@ export function SalesReturnCart({
             {salesTotalPieces > 0 && (
               <Badge
                 variant="secondary"
-                className="text-[11px] font-normal px-2 py-0"
+                className="text-2xs font-normal px-2 py-0"
               >
                 إجمالي القطع: {salesTotalPieces}
               </Badge>
@@ -118,7 +118,7 @@ export function SalesReturnCart({
                             {item.isBundle && (
                               <Badge
                                 variant="secondary"
-                                className="text-[9px] px-1 py-0 bg-[var(--sem-info-bg)] text-[var(--sem-info)] border-[var(--sem-info)]/30"
+                                className="text-2xs px-1 py-0 bg-[var(--sem-info-bg)] text-[var(--sem-info)] border-[var(--sem-info)]/30"
                               >
                                 بكج
                               </Badge>
@@ -126,19 +126,19 @@ export function SalesReturnCart({
                             {item.unit &&
                               item.conversionFactor &&
                               item.conversionFactor > 1 && (
-                                <span className="text-[10px] font-normal px-1.5 py-0.5 rounded bg-muted text-muted-foreground border">
+                                <span className="text-2xs font-normal px-1.5 py-0.5 rounded bg-muted text-muted-foreground border">
                                   {item.unit} ({item.conversionFactor} قطعة)
                                 </span>
                               )}
                           </div>
                           <div className="flex items-center gap-2 flex-wrap mt-0.5">
                             {item.barcode && (
-                              <span className="font-mono text-[10px] text-muted-foreground">
+                              <span className="font-mono text-2xs text-muted-foreground">
                                 {item.barcode}
                               </span>
                             )}
                             {item.maxAllowedQuantity != null && (
-                              <span className="text-[10px] text-muted-foreground font-mono">
+                              <span className="text-2xs text-muted-foreground font-mono">
                                 (المتبقي بالفاتورة:{" "}
                                 {formatQuantity(item.maxAllowedQuantity)})
                               </span>
@@ -149,6 +149,7 @@ export function SalesReturnCart({
                           <div className="flex items-center justify-center gap-1.5">
                             <button
                               type="button"
+                              aria-label={`إنقاص كمية ${item.productName}`}
                               onClick={() => {
                                 setSalesCart((prev) =>
                                   prev.map((it, i) =>
@@ -172,6 +173,7 @@ export function SalesReturnCart({
                               type="number"
                               min={1}
                               max={item.maxAllowedQuantity}
+                              aria-label={`كمية إرجاع ${item.productName}`}
                               value={item.quantity}
                               onChange={(e) => {
                                 let q = Math.max(
@@ -197,6 +199,7 @@ export function SalesReturnCart({
                             />
                             <button
                               type="button"
+                              aria-label={`زيادة كمية ${item.productName}`}
                               onClick={() => {
                                 if (
                                   item.maxAllowedQuantity != null &&
@@ -248,7 +251,7 @@ export function SalesReturnCart({
                             ariaLabel="سعر الوحدة"
                           />
                           {item.originalUnitPrice && (
-                            <div className="text-[9px] text-muted-foreground font-mono mt-0.5">
+                            <div className="text-2xs text-muted-foreground font-mono mt-0.5">
                               سعر الفاتورة: {fmt(item.originalUnitPrice)}
                             </div>
                           )}
@@ -259,6 +262,7 @@ export function SalesReturnCart({
                         <td className="p-2.5 text-center">
                           <button
                             type="button"
+                            aria-label={`حذف ${item.productName} من سلة المرتجع`}
                             onClick={() => {
                               setSalesCart((prev) =>
                                 prev.filter((_, i) => i !== idx),
@@ -280,7 +284,7 @@ export function SalesReturnCart({
               <button
                 type="button"
                 onClick={() => setSalesCart([])}
-                className="text-muted-foreground hover:text-destructive text-[11px]"
+                className="text-muted-foreground hover:text-destructive text-2xs"
               >
                 تفريغ السلة
               </button>

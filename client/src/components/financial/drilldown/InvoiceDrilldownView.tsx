@@ -29,15 +29,15 @@ export function InvoiceDrilldownView({ invoiceId }: { invoiceId: number }) {
       {/* رأس الفاتورة والمعلومات الأساسية */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-lg bg-muted/20 p-3 border">
         <div>
-          <span className="text-[11px] text-muted-foreground">رقم الفاتورة</span>
+          <span className="text-2xs text-muted-foreground">رقم الفاتورة</span>
           <p className="font-mono font-bold text-base" dir="ltr">{inv.invoiceNumber}</p>
         </div>
         <div>
-          <span className="text-[11px] text-muted-foreground">تاريخ الإصدار</span>
+          <span className="text-2xs text-muted-foreground">تاريخ الإصدار</span>
           <p className="font-medium">{fmtDate(inv.invoiceDate)}</p>
         </div>
         <div>
-          <span className="text-[11px] text-muted-foreground">الحالة</span>
+          <span className="text-2xs text-muted-foreground">الحالة</span>
           <div className="mt-0.5">
             <span
               className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold ${
@@ -50,7 +50,7 @@ export function InvoiceDrilldownView({ invoiceId }: { invoiceId: number }) {
           </div>
         </div>
         <div>
-          <span className="text-[11px] text-muted-foreground">المصدر</span>
+          <span className="text-2xs text-muted-foreground">المصدر</span>
           <p className="font-medium">{sourceTypeLabel(inv.sourceType)}</p>
         </div>
       </div>
@@ -61,7 +61,7 @@ export function InvoiceDrilldownView({ invoiceId }: { invoiceId: number }) {
           <span className="text-xs text-muted-foreground">المبلغ الإجمالي</span>
           <p className="text-lg font-bold tabular-nums" dir="ltr">{fmt(inv.total)} د.ع</p>
         </div>
-        <div className="rounded p-2 bg-money-positive/5 border border-money-positive/20">
+        <div className="rounded p-2 bg-[var(--sem-pos-bg)] border border-[var(--sem-pos)]/25">
           <span className="text-xs text-muted-foreground">المدفوع المسدد</span>
           <p className="text-lg font-bold text-money-positive tabular-nums" dir="ltr">{fmt(inv.paidAmount)} د.ع</p>
         </div>
@@ -72,7 +72,7 @@ export function InvoiceDrilldownView({ invoiceId }: { invoiceId: number }) {
         <div
           className={`rounded p-2 border ${
             remaining.gt(0)
-              ? "bg-money-negative/5 border-money-negative/30 text-money-negative"
+              ? "bg-[var(--sem-neg-bg)] border-[var(--sem-neg)]/35 text-money-negative"
               : "bg-muted/10 text-muted-foreground"
           }`}
         >
@@ -98,7 +98,7 @@ export function InvoiceDrilldownView({ invoiceId }: { invoiceId: number }) {
                 >
                   <div className="flex-1 min-w-0">
                     <p className="font-medium truncate">{it.productName ?? "بند خدمة / منتج"}</p>
-                    <p className="text-[11px] text-muted-foreground">
+                    <p className="text-2xs text-muted-foreground">
                       الكمية: <span className="font-mono">{formatQuantity(it.quantity)}</span> ×{" "}
                       <span className="font-mono" dir="ltr">{fmt(it.unitPrice)}</span> د.ع
                     </p>

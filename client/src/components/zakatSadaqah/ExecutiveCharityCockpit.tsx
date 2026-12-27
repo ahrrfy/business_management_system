@@ -75,14 +75,14 @@ export function ExecutiveCharityCockpit({
       <Card className="py-2 gap-0 border-border/75 shadow-2xs">
         <CardContent className="px-3 py-0 flex flex-col justify-between gap-1 h-full">
           <div className="flex items-center justify-between gap-1.5">
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground truncate">
+            <span className="inline-flex items-center gap-1.5 text-2xs font-semibold text-muted-foreground truncate">
               <HeartHandshake className="size-3.5 text-primary shrink-0" aria-hidden />
               <span className="truncate">صندوق صدقة {formatSadaqahMonthAr(data.month)}</span>
             </span>
             {canDisburseSadaqah && netPayableD.gt(0) && (
               <Button
                 size="sm"
-                className="h-6 px-2 text-[11px] shrink-0"
+                className="h-6 px-2 text-2xs shrink-0"
                 onClick={onDisburseSadaqah}
               >
                 تسجيل صدقة
@@ -94,12 +94,12 @@ export function ExecutiveCharityCockpit({
               {fmtAr(data.sadaqahKpi.monthNetPayable)}
             </span>
             {data.sadaqahKpi.currentRunStatus && (
-              <Badge variant="secondary" className="text-[10px] px-1.5 py-0">
+              <Badge variant="secondary" className="text-2xs px-1.5 py-0">
                 {sadaqahRunStatusCompact(data.sadaqahKpi.currentRunStatus)}
               </Badge>
             )}
           </div>
-          <div className="text-[11px] text-muted-foreground leading-tight truncate">
+          <div className="text-2xs text-muted-foreground leading-tight truncate">
             <span>{data.sadaqahKpi.qualifiedInvoicesCount} فاتورة مؤهلة</span>
             <span>
               {" · "}
@@ -120,7 +120,7 @@ export function ExecutiveCharityCockpit({
         <CardContent className="px-3 py-0 flex flex-col justify-between gap-1 h-full">
           <div className="flex items-center justify-between gap-1.5">
             <span
-              className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground truncate"
+              className="inline-flex items-center gap-1.5 text-2xs font-semibold text-muted-foreground truncate"
               title={ZAKAT_SADAQAH_UI_TERMS.PROFIT_GUARD_BADGE.tooltip}
             >
               <ShieldCheck className="size-3.5 text-primary shrink-0" aria-hidden />
@@ -130,7 +130,7 @@ export function ExecutiveCharityCockpit({
               <Button
                 variant="outline"
                 size="sm"
-                className="h-6 px-2 text-[11px] shrink-0"
+                className="h-6 px-2 text-2xs shrink-0"
                 onClick={onOpenRuleSheet}
               >
                 ضبط القاعدة
@@ -140,15 +140,15 @@ export function ExecutiveCharityCockpit({
           <div className="flex flex-wrap items-center gap-1.5">
             <Badge
               variant={data.rule.isActive ? "default" : "outline"}
-              className="text-[10px] px-1.5 py-0"
+              className="text-2xs px-1.5 py-0"
             >
               {data.rule.isActive ? "مفعلة تلقائيا" : "متوقفة حاليا"}
             </Badge>
-            <Badge variant="secondary" className="text-[10px] px-1.5 py-0">
+            <Badge variant="secondary" className="text-2xs px-1.5 py-0">
               {sadaqahModeCompact(data.rule.mode)}
             </Badge>
           </div>
-          <div className="text-[11px] text-muted-foreground leading-tight truncate">
+          <div className="text-2xs text-muted-foreground leading-tight truncate">
             <span>
               فوق {fmtAr(data.rule.minInvoiceAmount)} · محمي:{" "}
               {data.sadaqahKpi.protectedInvoicesCount}
@@ -169,14 +169,14 @@ export function ExecutiveCharityCockpit({
         <Card className="py-2 gap-0 border-border/75 shadow-2xs">
           <CardContent className="px-3 py-0 flex flex-col justify-between gap-1 h-full">
             <div className="flex items-center justify-between gap-1.5">
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground truncate">
+              <span className="inline-flex items-center gap-1.5 text-2xs font-semibold text-muted-foreground truncate">
                 <Scale className="size-3.5 text-primary shrink-0" aria-hidden />
                 <span className="truncate">فريضة الزكاة السنوية</span>
               </span>
               {canQuickDisburseZakat ? (
                 <Button
                   size="sm"
-                  className="h-6 px-2 text-[11px] shrink-0"
+                  className="h-6 px-2 text-2xs shrink-0"
                   onClick={onDisburseZakat}
                 >
                   تسجيل زكاة
@@ -185,7 +185,7 @@ export function ExecutiveCharityCockpit({
                 <Button
                   variant="outline"
                   size="sm"
-                  className="h-6 px-2 text-[11px] shrink-0"
+                  className="h-6 px-2 text-2xs shrink-0"
                   onClick={() => onSwitchTab("zakat")}
                 >
                   ورقة الزكاة
@@ -208,7 +208,7 @@ export function ExecutiveCharityCockpit({
                   variant={zakatCycleBadgeVariant(
                     data.zakatKpi.annualSchedule.cycleState,
                   )}
-                  className="text-[10px] px-1.5 py-0"
+                  className="text-2xs px-1.5 py-0"
                   title={
                     ZAKAT_CYCLE_STATE_TERMS[
                       data.zakatKpi.annualSchedule.cycleState
@@ -221,7 +221,7 @@ export function ExecutiveCharityCockpit({
                 </Badge>
               )}
             </div>
-            <div className="text-[11px] text-muted-foreground leading-tight truncate">
+            <div className="text-2xs text-muted-foreground leading-tight truncate">
               {data.zakatKpi.latestAssessmentNumber ? (
                 <span>
                   {data.zakatKpi.latestAssessmentNumber} (
@@ -246,7 +246,7 @@ export function ExecutiveCharityCockpit({
       <Card className="py-2 gap-0 border-border/75 shadow-2xs">
         <CardContent className="px-3 py-0 flex flex-col justify-between gap-1 h-full">
           <div className="flex items-center justify-between gap-1.5">
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground truncate">
+            <span className="inline-flex items-center gap-1.5 text-2xs font-semibold text-muted-foreground truncate">
               <Coins className="size-3.5 text-primary shrink-0" aria-hidden />
               <span className="truncate">إجمالي المنصرف الموثق للعام</span>
             </span>
@@ -254,7 +254,7 @@ export function ExecutiveCharityCockpit({
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-6 px-2 text-[11px] shrink-0"
+                className="h-6 px-2 text-2xs shrink-0"
                 onClick={() => onSwitchTab("ledger")}
               >
                 سندات الصرف
@@ -264,7 +264,7 @@ export function ExecutiveCharityCockpit({
           <div className="text-base font-extrabold tabular-nums text-money-positive leading-tight">
             {fmtAr(data.ytdDisbursed.totalCharityPaidYtd)}
           </div>
-          <div className="text-[11px] text-muted-foreground leading-tight truncate">
+          <div className="text-2xs text-muted-foreground leading-tight truncate">
             صدقات: {fmtAr(data.ytdDisbursed.sadaqahPaidYtd)} · زكاة:{" "}
             {fmtAr(data.ytdDisbursed.zakatPaidYtd)}
           </div>

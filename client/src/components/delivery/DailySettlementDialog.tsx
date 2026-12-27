@@ -181,7 +181,7 @@ export function DailySettlementDialog({ party, open, onOpenChange, preview, prev
               <dt className="font-black">الصافي المتوقَّع في يدك</dt><dd className="text-end text-base font-black tabular-nums text-primary" dir="ltr">{fmt(preview.net)} د.ع</dd>
             </dl>
 
-            <div className="text-[11px] text-muted-foreground">
+            <div className="text-2xs text-muted-foreground">
               {totals.lines} طرد · COD {fmt(totals.codTotal)} · مُحصَّل {fmt(totals.collectedTotal)} · متبقٍّ على الزبائن {fmt(totals.remainingTotal)}
               {preview.returnsAwaitingReceipt > 0 && (
                 <span className="ms-2 inline-flex items-center gap-1 rounded bg-[var(--sem-warn-bg)] px-1.5 py-0.5 font-bold text-[var(--sem-warn)]" title={DELIVERY_TERMS.returned.tooltip}>
@@ -192,7 +192,7 @@ export function DailySettlementDialog({ party, open, onOpenChange, preview, prev
 
             {preview.lines.length > 0 && (
               <div className="max-h-40 overflow-y-auto rounded-md border">
-                <table className="w-full text-[11px]">
+                <table className="w-full text-xs">
                   <thead className="sticky top-0 bg-muted/60 text-muted-foreground">
                     <tr><th className="p-1.5 text-start">الطرد</th><th className="p-1.5 text-start">الزبون</th><th className="p-1.5 text-end">COD</th><th className="p-1.5 text-end" title="ما قبضه المندوب من الزبون">محصل</th></tr>
                   </thead>

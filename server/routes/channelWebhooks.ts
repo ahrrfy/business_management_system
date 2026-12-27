@@ -231,7 +231,13 @@ export function channelWebhooksRouter(): Router {
     if (mode !== "subscribe" || !token) {
       return res.status(403).send("forbidden");
     }
-    const match = await findIntegrationByVerifyToken("WHATSAPP", token);
+    let match;
+    try {
+      match = await findIntegrationByVerifyToken("WHATSAPP", token);
+    } catch (err) {
+      log.error({ err }, "WhatsApp webhook GET: verify_token lookup failed");
+      return res.status(503).send("unavailable");
+    }
     if (!match) {
       log.warn({ ip: req.ip }, "WhatsApp webhook GET: verify_token لا يُطابِق");
       return res.status(403).send("forbidden");
@@ -357,7 +363,13 @@ export function channelWebhooksRouter(): Router {
   r.get("/instagram", async (req: Request, res: Response) => {
     const token = String(req.query["hub.verify_token"] ?? "");
     if (req.query["hub.mode"] !== "subscribe" || !token) return res.status(403).send("forbidden");
-    const match = await findIntegrationByVerifyToken("INSTAGRAM", token);
+    let match;
+    try {
+      match = await findIntegrationByVerifyToken("INSTAGRAM", token);
+    } catch (err) {
+      log.error({ err }, "Instagram webhook GET: verify_token lookup failed");
+      return res.status(503).send("unavailable");
+    }
     if (!match) return res.status(403).type("text/plain").send("forbidden");
     return res.status(200).type("text/plain").send(String(req.query["hub.challenge"] ?? "").slice(0, 256));
   });

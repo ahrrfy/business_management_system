@@ -303,19 +303,19 @@ export function UnifiedProductSearch({
                     )}
 
                     {p.isService && (
-                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[var(--sem-info-bg,#e0f2fe)] text-[var(--sem-info,#0369a1)]">
+                      <span className="text-2xs font-bold px-1.5 py-0.5 rounded bg-[var(--sem-info-bg,#e0f2fe)] text-[var(--sem-info,#0369a1)]">
                         خِدمة
                       </span>
                     )}
 
                     {p.isConsignment && (
-                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[var(--sem-warn-bg,#fef3c7)] text-[var(--sem-warn,#b45309)]">
+                      <span className="text-2xs font-bold px-1.5 py-0.5 rounded bg-[var(--sem-warn-bg,#fef3c7)] text-[var(--sem-warn,#b45309)]">
                         أمانة
                       </span>
                     )}
 
                     {p.isBundle && (
-                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-primary/10 text-primary">
+                      <span className="text-2xs font-bold px-1.5 py-0.5 rounded bg-primary/10 text-primary">
                         بكج
                       </span>
                     )}
@@ -346,11 +346,11 @@ export function UnifiedProductSearch({
                         {fmtAr(Number(effectivePrice))}
                       </span>
                       {hasPromo && (
-                        <span className="text-[10px] text-muted-foreground line-through font-mono" dir="ltr">
+                        <span className="text-2xs text-muted-foreground line-through font-mono tabular-nums" dir="ltr">
                           {fmtAr(Number(p.price))}
                         </span>
                       )}
-                      <span className="text-[10px] text-muted-foreground -mt-0.5">د.ع</span>
+                      <span className="text-2xs text-muted-foreground -mt-0.5">د.ع</span>
                     </div>
                   )}
                 </div>

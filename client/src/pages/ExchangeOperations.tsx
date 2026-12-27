@@ -211,8 +211,8 @@ export default function ExchangeOperations() {
         )}
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
-            <label className="text-xs text-muted-foreground mb-1 block">الصيرفة</label>
-            <AppSelect className={`${selectCls} w-full`} value={String(houseId)} onValueChange={(value) => setHouseId(Number(value))}>
+            <label htmlFor="exchange-ops-house" className="text-xs text-muted-foreground mb-1 block">الصيرفة</label>
+            <AppSelect id="exchange-ops-house" aria-label="الصيرفة" className={`${selectCls} w-full`} value={String(houseId)} onValueChange={(value) => setHouseId(Number(value))}>
               <option value={0}>— اختر —</option>
               {rows.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}
             </AppSelect>
@@ -241,7 +241,33 @@ export default function ExchangeOperations() {
         )}
 
         {/* اختيار العملية */}
-        <div className="flex flex-wrap gap-1 rounded-md border bg-background p-0.5 w-fit">
+        <div
+          role="tablist"
+          aria-label="نوع عملية الصيرفة"
+          onKeyDown={(e) => {
+            const actions = ["deposit", "withdraw", "buyUsd"] as const;
+            const idx = actions.indexOf(action);
+            const nextIdx =
+              e.key === "ArrowLeft"
+                ? (idx + 1) % actions.length
+                : e.key === "ArrowRight"
+                  ? (idx - 1 + actions.length) % actions.length
+                  : e.key === "Home"
+                    ? 0
+                    : e.key === "End"
+                      ? actions.length - 1
+                      : -1;
+            if (nextIdx >= 0) {
+              e.preventDefault();
+              setAction(actions[nextIdx]);
+              setCurrency("IQD");
+              reset();
+              const btns = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+              btns[nextIdx]?.focus();
+            }
+          }}
+          className="inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] backdrop-blur-lg [scrollbar-width:none] [&::-webkit-scrollbar]:hidden w-fit"
+        >
           {([
             ["deposit", "إيداع", ArrowDownToLine],
             ["withdraw", "سحب", ArrowUpFromLine],
@@ -249,20 +275,55 @@ export default function ExchangeOperations() {
           ] as const).map(([a, lbl, Icon]) => (
             <button
               key={a}
+              type="button"
+              role="tab"
+              tabIndex={action === a ? 0 : -1}
+              aria-selected={action === a}
+              onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
               onClick={() => { setAction(a); setCurrency("IQD"); reset(); }}
-              className={action === a ? "px-3 py-1.5 rounded-sm bg-primary text-primary-foreground text-sm flex items-center gap-1.5" : "px-3 py-1.5 rounded-sm text-muted-foreground hover:text-foreground text-sm flex items-center gap-1.5"}
+              className={
+                action === a
+                  ? "inline-flex min-h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-border/80 bg-[var(--macos-pill-bg,var(--card))] px-3 py-1.5 text-sm font-semibold text-foreground shadow-[var(--macos-pill-shadow)] transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))] dark:border-[#2a3850]"
+                  : "inline-flex min-h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-transparent px-3 py-1.5 text-sm text-muted-foreground transition-[color,background-color,border-color,box-shadow,transform] duration-150 hover:text-foreground active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]"
+              }
             >
-              <Icon className="h-3.5 w-3.5" />{lbl}
+              <Icon className="h-3.5 w-3.5" aria-hidden />{lbl}
             </button>
           ))}
         </div>
 
         {/* اختيار العملة — إيداع/سحب دولار مباشر معزول تماماً عن الدينار (رصيدان مستقلّان). */}
         {(action === "deposit" || action === "withdraw") && (
-          <div className="flex gap-1 rounded-md border bg-background p-0.5 w-fit">
+          <div
+            role="tablist"
+            aria-label="عملة العملية"
+            onKeyDown={(e) => {
+              if (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "Home" || e.key === "End") {
+                e.preventDefault();
+                const next = e.key === "Home" ? "IQD" : e.key === "End" ? "USD" : currency === "IQD" ? "USD" : "IQD";
+                setCurrency(next);
+                setWarn(null);
+                const btns = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+                btns[next === "IQD" ? 0 : 1]?.focus();
+              }
+            }}
+            className="inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] backdrop-blur-lg [scrollbar-width:none] [&::-webkit-scrollbar]:hidden w-fit"
+          >
             {(["IQD", "USD"] as const).map((c) => (
-              <button key={c} onClick={() => { setCurrency(c); setWarn(null); }}
-                className={currency === c ? "px-4 py-1.5 rounded-sm bg-primary text-primary-foreground text-sm" : "px-4 py-1.5 rounded-sm text-muted-foreground hover:text-foreground text-sm"}>
+              <button
+                key={c}
+                type="button"
+                role="tab"
+                tabIndex={currency === c ? 0 : -1}
+                aria-selected={currency === c}
+                onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
+                onClick={() => { setCurrency(c); setWarn(null); }}
+                className={
+                  currency === c
+                    ? "inline-flex min-h-8 shrink-0 items-center whitespace-nowrap rounded-lg border border-border/80 bg-[var(--macos-pill-bg,var(--card))] px-4 py-1.5 text-sm font-semibold text-foreground shadow-[var(--macos-pill-shadow)] transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))] dark:border-[#2a3850]"
+                    : "inline-flex min-h-8 shrink-0 items-center whitespace-nowrap rounded-lg border border-transparent px-4 py-1.5 text-sm text-muted-foreground transition-[color,background-color,border-color,box-shadow,transform] duration-150 hover:text-foreground active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]"
+                }
+              >
                 {c === "IQD" ? "بالدينار" : "بالدولار"}
               </button>
             ))}
@@ -273,19 +334,19 @@ export default function ExchangeOperations() {
         {action === "deposit" && (
           <div className="grid gap-4 sm:grid-cols-2 items-end">
             <div>
-              <label className="text-xs text-muted-foreground mb-1 block">مبلغ الإيداع ({currency === "USD" ? "$" : "د.ع"})</label>
-              <MoneyInput value={amount} onChange={setAmount} placeholder="0.00" />
+              <label htmlFor="exch-dep-amount" className="text-xs text-muted-foreground mb-1 block">مبلغ الإيداع ({currency === "USD" ? "$" : "د.ع"})</label>
+              <MoneyInput id="exch-dep-amount" ariaLabel="مبلغ الإيداع" value={amount} onChange={setAmount} placeholder="0.00" />
             </div>
             <div>
-              <label className="text-xs text-muted-foreground mb-1 block">ملاحظات</label>
-              <Input value={notes} onChange={(e) => setNotes(e.target.value)} />
+              <label htmlFor="exch-dep-notes" className="text-xs text-muted-foreground mb-1 block">ملاحظات</label>
+              <Input id="exch-dep-notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
             </div>
             <div className="sm:col-span-2">
               <Button onClick={doDeposit} disabled={pending || !canDeposit} className="gap-1.5">
                 <ArrowDownToLine className="h-4 w-4" />
                 {pending ? "جارٍ…" : currency === "IQD" ? "رفع طلب الإيداع" : "تنفيذ الإيداع"}
               </Button>
-              <p className="text-[11px] text-muted-foreground mt-1.5">
+              <p className="text-2xs text-muted-foreground mt-1.5">
                 {currency === "USD"
                   ? "دولار مباشر من حيازة الفرع الدولارية إلى محفظة الصيرفة الدولارية بمتوسط الكلفة المرجّح الدفتري دون المساس بالرصيد الديناري."
                   : "يُنشئ طلب صرف من خزينة الفرع. لا يخرج النقد ولا يزيد رصيد الصيرفة قبل اعتماد مالكٍ آخر من شاشة سندات الصرف."}
@@ -297,18 +358,18 @@ export default function ExchangeOperations() {
         {action === "withdraw" && (
           <div className="grid gap-4 sm:grid-cols-2 items-end">
             <div>
-              <label className="text-xs text-muted-foreground mb-1 block">مبلغ السحب ({currency === "USD" ? "$" : "د.ع"})</label>
-              <MoneyInput value={amount} onChange={setAmount} placeholder="0.00" />
+              <label htmlFor="exch-wdr-amount" className="text-xs text-muted-foreground mb-1 block">مبلغ السحب ({currency === "USD" ? "$" : "د.ع"})</label>
+              <MoneyInput id="exch-wdr-amount" ariaLabel="مبلغ السحب" value={amount} onChange={setAmount} placeholder="0.00" />
             </div>
             <div>
-              <label className="text-xs text-muted-foreground mb-1 block">ملاحظات</label>
-              <Input value={notes} onChange={(e) => setNotes(e.target.value)} />
+              <label htmlFor="exch-wdr-notes" className="text-xs text-muted-foreground mb-1 block">ملاحظات</label>
+              <Input id="exch-wdr-notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
             </div>
             <div className="sm:col-span-2">
               <Button onClick={() => doWithdraw(false)} disabled={pending || !canWithdraw} className="gap-1.5">
                 <ArrowUpFromLine className="h-4 w-4" />{pending ? "جارٍ…" : "تنفيذ السحب"}
               </Button>
-              <p className="text-[11px] text-muted-foreground mt-1.5">
+              <p className="text-2xs text-muted-foreground mt-1.5">
                 {currency === "USD"
                   ? "دولار مباشر من محفظة الصيرفة الدولارية (لا يمسّ رصيدنا الديناري إطلاقاً)."
                   : "يعود النقد من رصيدنا لدى الصيرفة إلى خزينة الفرع."}
@@ -320,12 +381,12 @@ export default function ExchangeOperations() {
         {action === "buyUsd" && (
           <div className="grid gap-4 sm:grid-cols-3 items-end">
             <div>
-              <label className="text-xs text-muted-foreground mb-1 block">مبلغ الدولار ($)</label>
-              <MoneyInput value={usdAmount} onChange={setUsdAmount} placeholder="0.00" />
+              <label htmlFor="exch-buy-usd" className="text-xs text-muted-foreground mb-1 block">مبلغ الدولار ($)</label>
+              <MoneyInput id="exch-buy-usd" ariaLabel="مبلغ الدولار" value={usdAmount} onChange={setUsdAmount} placeholder="0.00" />
             </div>
             <div>
-              <label className="text-xs text-muted-foreground mb-1 block">سعر الصرف (دينار/دولار)</label>
-              <MoneyInput value={rate} onChange={setRate} decimals={4} placeholder="1450" />
+              <label htmlFor="exch-buy-rate" className="text-xs text-muted-foreground mb-1 block">سعر الصرف (دينار/دولار)</label>
+              <MoneyInput id="exch-buy-rate" ariaLabel="سعر الصرف" value={rate} onChange={setRate} decimals={4} placeholder="1450" />
             </div>
             <div>
               <label className="text-xs text-muted-foreground mb-1 block">القيمة الدينارية المعادلة</label>
@@ -342,7 +403,7 @@ export default function ExchangeOperations() {
               <Button onClick={() => doBuyUsd(false)} disabled={pending || !canBuyUsd} className="gap-1.5">
                 <DollarSign className="h-4 w-4" />{pending ? "جارٍ…" : "تنفيذ الشراء"}
               </Button>
-              <p className="text-[11px] text-muted-foreground mt-1.5">
+              <p className="text-2xs text-muted-foreground mt-1.5">
                 الصيرفة تُسلِّمكم الدولار فوراً نقداً — يزيد هذا ذمّتكم الدولارية عليها (لا يمسّ رصيدكم الديناري) ويحدّث متوسط سعر الكلفة المرجّح للدَّين.
               </p>
             </div>

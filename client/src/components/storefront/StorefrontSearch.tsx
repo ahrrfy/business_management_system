@@ -201,17 +201,17 @@ export function StorefrontSearch({
               : undefined,
         }}
         className="min-w-0 w-full"
-        inputClassName="h-10 rounded-xl border-slate-200/90 bg-[#f5f5f7] pr-10 pl-10 text-sm font-semibold text-slate-900 placeholder:text-slate-400 focus:border-[var(--store-brand)] focus:bg-white focus:ring-[var(--store-brand)]/10"
+        inputClassName="h-10 rounded-xl border-slate-400/90 bg-[#f5f5f7] pr-10 pl-10 text-sm font-semibold text-slate-900 placeholder:text-slate-500 focus:border-[var(--store-brand)] focus:bg-white focus:ring-[var(--store-brand)]/10 dark:border-slate-500 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-400 dark:focus:bg-slate-950"
       />
       {open && (
         <div
           id={`${id}-list`}
           role="listbox"
           aria-label="اقتراحات البحث"
-          className="absolute inset-x-0 top-[calc(100%+.5rem)] z-50 max-h-[min(65dvh,460px)] overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg"
+          className="absolute inset-x-0 top-[calc(100%+.5rem)] z-50 max-h-[min(65dvh,460px)] overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg dark:border-slate-700 dark:bg-slate-900"
         >
           {suggestions.isError && (
-            <p role="status" className="px-3 py-2 text-xs text-slate-600">
+            <p role="status" className="px-3 py-2 text-xs text-slate-600 dark:text-slate-300">
               تعذّر تحميل المقترحات؛ يمكنك عرض جميع النتائج.
             </p>
           )}
@@ -220,7 +220,7 @@ export function StorefrontSearch({
               {option.group && option.group !== options[index - 1]?.group && (
                 <div
                   role="presentation"
-                  className="px-3 pt-2 text-[10px] font-bold text-slate-500"
+                  className="px-3 pt-2 text-2xs font-bold text-slate-500 dark:text-slate-400"
                 >
                   {option.group}
                 </div>
@@ -233,14 +233,14 @@ export function StorefrontSearch({
                 tabIndex={-1}
                 onPointerDown={(event) => event.preventDefault()}
                 onClick={option.run}
-                className={`flex min-h-11 w-full min-w-0 items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-right hover:bg-slate-50 ${index === active ? "bg-slate-100" : ""}`}
+                className={`flex min-h-11 w-full min-w-0 items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-right hover:bg-slate-50 dark:hover:bg-slate-800 ${index === active ? "bg-slate-100 dark:bg-slate-800" : ""}`}
               >
                 <span className="min-w-0">
-                  <span className="line-clamp-2 text-xs font-bold text-slate-800">
+                  <span className="line-clamp-2 text-xs font-bold text-slate-800 dark:text-slate-100">
                     {option.label}
                   </span>
                   {option.detail && (
-                    <span className="mt-1 block text-[10px] text-slate-500">
+                    <span className="mt-1 block text-2xs text-slate-500 dark:text-slate-400">
                       {option.detail}
                     </span>
                   )}
@@ -320,12 +320,12 @@ export function StorefrontSearchAlternatives({
   if (!effectiveCorrection && !effectiveSimilar.length) return null;
   return (
     <div
-      className="mt-4 w-full max-w-xl rounded-2xl border border-slate-200 bg-slate-50/80 p-4 text-right shadow-2xs"
+      className="mt-4 w-full max-w-xl rounded-2xl border border-slate-200 bg-slate-50/80 p-4 text-right shadow-2xs dark:border-slate-800 dark:bg-slate-900/80"
       aria-label="اقتراحات بديلة للبحث"
     >
       {(scope.categoryId != null || Boolean(scope.categoryIds?.length)) && globalHits.length > 0 && (
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-500/30 bg-sky-50 px-3.5 py-2.5">
-          <span className="text-xs font-bold text-slate-800">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-500/30 bg-sky-50 px-3.5 py-2.5 dark:bg-sky-950/40">
+          <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
             البحث مقيّد بالقسم الحالي — وجدنا نتائج في أقسام المتجر الأخرى:
           </span>
           <button
@@ -338,8 +338,8 @@ export function StorefrontSearchAlternatives({
         </div>
       )}
       {effectiveCorrection && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-50 px-3.5 py-2.5">
-          <span className="text-xs font-bold text-slate-700">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-50 px-3.5 py-2.5 dark:bg-amber-950/40">
+          <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
             أقرب عبارة مطابقة في المتجر:
           </span>
           <button
@@ -353,7 +353,7 @@ export function StorefrontSearchAlternatives({
       )}
       {effectiveSimilar.length > 0 && (
         <>
-          <p className="mt-3 text-xs font-extrabold text-slate-700">
+          <p className="mt-3 text-xs font-extrabold text-slate-700 dark:text-slate-200">
             منتجات قريبة ومطابقة لبحثك في الكتالوج:
           </p>
           <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -362,18 +362,18 @@ export function StorefrontSearchAlternatives({
                 type="button"
                 key={product.productId}
                 onClick={() => onSelectProduct(product.productId)}
-                className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-right text-xs font-bold text-slate-900 shadow-2xs transition hover:border-[var(--store-brand)]/40 hover:bg-slate-50"
+                className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-right text-xs font-bold text-slate-900 shadow-2xs transition hover:border-[var(--store-brand)]/40 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
               >
                 <span className="line-clamp-2 flex-1">
                   {product.productName}
                   {!product.inStock && (
-                    <span className="mr-1.5 inline-block rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                    <span className="mr-1.5 inline-block rounded bg-slate-200 px-1.5 py-0.5 text-2xs font-semibold text-slate-600 dark:bg-slate-700 dark:text-slate-300">
                       نافد حالياً
                     </span>
                   )}
                 </span>
                 {(product.salePrice ?? product.price) && (
-                  <span className="shrink-0 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-extrabold text-[var(--store-brand)] tabular-nums">
+                  <span className="shrink-0 rounded-md bg-slate-100 px-2 py-0.5 text-2xs font-extrabold text-[var(--store-brand)] tabular-nums dark:bg-slate-900">
                     {fmtInt(product.salePrice ?? product.price!)} د.ع
                   </span>
                 )}

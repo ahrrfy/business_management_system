@@ -31,7 +31,7 @@ export function HrDeviceGuideDialog({
         <DialogHeader>
           <DialogTitle>توجيه الجهاز إلى خادمك</DialogTitle>
         </DialogHeader>
-        <ol className="text-[13px] leading-relaxed space-y-2 list-decimal pr-5">
+        <ol className="text-sm leading-relaxed space-y-2 list-decimal pr-5">
           <li>
             من شاشة الجهاز: <b>Menu ← Comm set / Server</b>.
           </li>
@@ -68,7 +68,7 @@ export function HrDeviceGuideDialog({
             النطاق والمنفذ.
           </li>
         </ol>
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-2xs text-muted-foreground">
           بديلٌ للنطاق:{" "}
           <span dir="ltr" className="font-mono text-xs">
             Use domainNm = No
@@ -81,7 +81,7 @@ export function HrDeviceGuideDialog({
           عنوان الخادم الرقمي — لكن النطاق أفضل (تغيّر عنوان الخادم يُحلّ
           بتحديث DNS واحد بلا لمس الأجهزة).
         </p>
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-2xs text-muted-foreground">
           يحتفظ الجهاز بالسجلات الموجودة في ذاكرته، ويعيد إرسالها تلقائياً بعد
           الاتصال. ويمكن طلب السجل كاملاً من قائمة إجراءات الجهاز.
         </p>

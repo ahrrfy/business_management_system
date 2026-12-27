@@ -395,21 +395,21 @@ export function LiveReceiptPreview({ data }: LiveReceiptPreviewProps) {
           <span>إيصال نقطة البيع الحراري (عرض 80 مم)</span>
         </div>
         {!isMinSpendMet ? (
-          <Badge variant="destructive" className="text-[10px]">
+          <Badge variant="destructive" className="text-2xs">
             <span className="flex items-center gap-1">
               <AlertTriangle className="size-3" />
               <span>دون الحد الأدنى</span>
             </span>
           </Badge>
         ) : !calculation.hasEligibleItems ? (
-          <Badge variant="secondary" className="text-[10px] text-amber-600 dark:text-amber-400 border-amber-300 dark:border-amber-800">
+          <Badge variant="secondary" className="text-2xs text-[var(--sem-warn)] border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)]">
             <span className="flex items-center gap-1">
               <AlertTriangle className="size-3" />
               <span>غير مشمول بالسلة</span>
             </span>
           </Badge>
         ) : (
-          <Badge variant="outline" className="text-[10px]">
+          <Badge variant="outline" className="text-2xs">
             <span className="flex items-center gap-1">
               <CheckCircle2 className="size-3 text-primary" />
               <span>مؤهل للخصم</span>
@@ -429,15 +429,16 @@ export function LiveReceiptPreview({ data }: LiveReceiptPreviewProps) {
             {formatIqd(simulatedSubtotal)}
           </span>
         </div>
-        <div className="flex gap-1.5 pt-1">
+        <div className="flex gap-1.5 pt-1" role="group" aria-label="محاكاة قيمة سلة المشتريات">
           {[25000, 50000, 100000, 250000].map((amount) => (
             <button
               key={amount}
               type="button"
-              className={`flex-1 rounded py-1 px-1.5 text-[10px] font-medium border transition-colors ${
+              aria-pressed={simulatedSubtotal === amount}
+              className={`flex-1 min-h-8 rounded-lg py-1 px-1.5 text-2xs font-semibold border transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring)] ${
                 simulatedSubtotal === amount
-                  ? "bg-primary text-primary-foreground border-primary"
-                  : "bg-background hover:bg-muted text-muted-foreground"
+                  ? "bg-primary text-primary-foreground border-primary shadow-xs"
+                  : "bg-card hover:bg-muted text-muted-foreground border-border/80"
               }`}
               onClick={() => setSimulatedSubtotal(amount)}
             >
@@ -447,21 +448,24 @@ export function LiveReceiptPreview({ data }: LiveReceiptPreviewProps) {
         </div>
       </div>
 
-      {/* محاكاة ورقة الإيصال الحراري 80 مم بتباين عالي جداً */}
-      <Card className="w-full max-w-[340px] bg-white text-black font-sans text-xs border-2 border-black/20 shadow-xl rounded-none border-t-4 border-t-black">
+      {/* محاكاة ورقة الإيصال الحراري الفيزيائي 80 مم (تظل بيضاء بحبر أسود عمداً في الفاتح والداكن) */}
+      <Card
+        data-print-paper="thermal-80mm"
+        className="w-full max-w-[340px] bg-white text-black font-sans text-xs border-2 border-black/20 shadow-xl rounded-none border-t-4 border-t-black"
+      >
         <CardContent className="p-4 space-y-3">
           {/* ترويسة الإيصال */}
           <div className="text-center space-y-1 border-b-2 border-black border-dashed pb-3">
             <div className="font-black text-base tracking-wide text-black">{CO.short}</div>
-            <div className="text-[11px] font-extrabold text-black">{CO.subtitle}</div>
-            <div className="text-[10.5px] font-bold text-black">فرع المنصور الرئيسي · كاشير #1</div>
-            <div className="text-[10px] font-mono font-bold text-black">فاتورة تجريبية: POS-2026-9041</div>
+            <div className="text-xs font-extrabold text-black">{CO.subtitle}</div>
+            <div className="text-2xs font-bold text-black">فرع المنصور الرئيسي · كاشير #1</div>
+            <div className="text-2xs font-mono font-bold text-black">فاتورة تجريبية: POS-2026-9041</div>
           </div>
 
           {/* صندوق القسيمة الترويجية البارز داخل الإيصال (Promotional Voucher Box) */}
           {data.archetype === "DIRECT_PROMO" ? (
             <div className="border-2 border-solid border-black rounded-lg p-3 bg-zinc-50 text-center space-y-1.5 my-2">
-              <div className="text-[10px] uppercase font-black tracking-widest text-black border-b border-black pb-1 mb-1">
+              <div className="text-2xs font-black tracking-wide text-black border-b border-black pb-1 mb-1">
                 *** خصم ترويجي مباشر تلقائي ***
               </div>
               <div className="font-black text-sm text-black leading-tight">
@@ -470,13 +474,13 @@ export function LiveReceiptPreview({ data }: LiveReceiptPreviewProps) {
               <div className="font-black text-xl text-black tracking-tight my-1 inline-block border-2 border-black rounded px-3 py-1 bg-white">
                 {data.type === "PERCENT" ? `خصم ${data.discountPercent || "0"}٪` : `خصم ${formatIqd(data.discountAmount || "0")}`}
               </div>
-              <div className="text-[10px] font-bold text-black text-center pt-0.5">
+              <div className="text-2xs font-bold text-black text-center pt-0.5">
                 مطبق آلياً على بنود الفاتورة في الكاشير والمتجر دون الحاجة لكود كوبون
               </div>
             </div>
           ) : (
             <div className="border-2 border-dashed border-black rounded-lg p-3 bg-white text-center space-y-1.5 my-2">
-              <div className="text-[10px] uppercase font-black tracking-widest text-black border-b border-black pb-1 mb-1">
+              <div className="text-2xs font-black tracking-wide text-black border-b border-black pb-1 mb-1">
                 *** قسيمة خصم ترويجية معتمدة ***
               </div>
               <div className="font-black text-sm text-black leading-tight">
@@ -489,13 +493,13 @@ export function LiveReceiptPreview({ data }: LiveReceiptPreviewProps) {
               </div>
 
               {data.type === "PERCENT" && moneyInput(data.maxDiscountAmount).greaterThan(0) && (
-                <div className="text-[10.5px] font-extrabold text-black">
+                <div className="text-2xs font-extrabold text-black">
                   سقف التوفير الأقصى: {formatIqd(data.maxDiscountAmount)}
                 </div>
               )}
 
               {moneyInput(data.minOrderSpend).greaterThan(0) && (
-                <div className="text-[10.5px] font-extrabold text-black">
+                <div className="text-2xs font-extrabold text-black">
                   الحد الأدنى للفاتورة: {formatIqd(data.minOrderSpend)}
                 </div>
               )}
@@ -515,7 +519,7 @@ export function LiveReceiptPreview({ data }: LiveReceiptPreviewProps) {
                     dangerouslySetInnerHTML={{ __html: qrSvg }}
                     aria-label={`رمز QR للكوبون ${previewCode}`}
                   />
-                  <span className="text-[9.5px] font-black text-black mt-1">
+                  <span className="text-2xs font-black text-black mt-1">
                     امسح للطلب أونلاين أو أبرز الرمز للكاشير
                   </span>
                 </div>
@@ -525,7 +529,7 @@ export function LiveReceiptPreview({ data }: LiveReceiptPreviewProps) {
 
           {/* بنود الفاتورة والمجاميع */}
           <div className="space-y-1.5 text-xs border-t-2 border-black border-dashed pt-2">
-            <div className="flex justify-between font-black text-black text-[11px] border-b border-black pb-1">
+            <div className="flex justify-between font-black text-black text-xs border-b border-black pb-1">
               <span>الصنف / البند</span>
               <span>المبلغ</span>
             </div>
@@ -540,7 +544,7 @@ export function LiveReceiptPreview({ data }: LiveReceiptPreviewProps) {
                   </span>
                 </div>
                 {calculation.unrelatedAmount.gt(0) && (
-                  <div className="flex justify-between font-bold text-black text-[11px]">
+                  <div className="flex justify-between font-bold text-black text-xs">
                     <span>أصناف عامة غير مشمولة بالعرض</span>
                     <span className="tabular-nums">
                       {formatIqd(calculation.unrelatedAmount.toString())}
@@ -573,7 +577,7 @@ export function LiveReceiptPreview({ data }: LiveReceiptPreviewProps) {
                   <div className="flex flex-col">
                     <span>خصم كوبون ({previewCode})</span>
                     {calculation.isCapped && (
-                      <span className="text-[10px] font-extrabold text-black">
+                      <span className="text-2xs font-extrabold text-black">
                         (تم تفعيل سقف الخصم الأقصى)
                       </span>
                     )}
@@ -583,12 +587,12 @@ export function LiveReceiptPreview({ data }: LiveReceiptPreviewProps) {
                   </span>
                 </div>
               ) : isScoped && !calculation.hasEligibleItems ? (
-                <div className="text-[10px] font-bold text-amber-800 bg-amber-50 p-1.5 rounded border border-amber-300">
+                <div className="text-2xs font-bold text-[#92400E] bg-[#FEF3C7] p-1.5 rounded border border-[#F59E0B]">
                   لم يتم احتساب خصم (يرجى اختيار {data.scope === "CATEGORIES" ? "التصنيفات" : "المنتجات"} المشمولة أولاً)
                 </div>
               ) : null
             ) : (
-              <div className="text-[10px] font-bold text-red-700 bg-red-50 p-1.5 rounded border border-red-300">
+              <div className="text-2xs font-bold text-[#991B1B] bg-[#FEE2E2] p-1.5 rounded border border-[#EF4444]">
                 لم يتم تطبيق الكوبون (الحد الأدنى للسلة هو {formatIqd(minSpend.toString())})
               </div>
             )}
@@ -612,18 +616,18 @@ export function LiveReceiptPreview({ data }: LiveReceiptPreviewProps) {
                   aria-label={`باركود الكوبون ${previewCode}`}
                 />
               ) : (
-                <div className="py-2 text-[10px] font-bold text-black">
+                <div className="py-2 text-2xs font-bold text-black">
                   رمز الباركود: {previewCode}
                 </div>
               )}
-              <div className="text-[10px] font-black text-black mt-1">
+              <div className="text-2xs font-black text-black mt-1">
                 مسح فوري عبر قارئ الباركود الضوئي (1D Code128)
               </div>
             </div>
           )}
 
           {/* تذييل الإيصال */}
-          <div className="text-center pt-2 text-[10px] font-bold text-black border-t-2 border-black border-dashed space-y-0.5">
+          <div className="text-center pt-2 text-2xs font-bold text-black border-t-2 border-black border-dashed space-y-0.5">
             <div>شكراً لتعاملكم معنا · للاستفسار: {CO.phones[0]?.n ?? ""}</div>
             <div>{data.design.terms || "الكوبون يخضع لشروط العرض الترويجي"}</div>
             <div>متجرنا الإلكتروني: <span className="font-mono font-bold text-black">{displayStoreHost}</span></div>

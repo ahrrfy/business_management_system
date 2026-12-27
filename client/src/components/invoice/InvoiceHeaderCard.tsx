@@ -97,7 +97,7 @@ export function InvoiceHeaderCard({
               </Link>
             )}
             {(data.status === "RETURNED" || (D(data.returnedTotal ?? "0").gte(D(data.total)) && D(data.total).gt(0))) && (
-              <Badge variant="destructive" className="text-xs font-bold gap-1 bg-red-600 text-white hover:bg-red-700">
+              <Badge variant="destructive" className="text-xs font-bold gap-1">
                 تم إرجاع هذه الفاتورة
               </Badge>
             )}
@@ -354,7 +354,7 @@ export function InvoiceHeaderCard({
                     <div className="text-xs">
                       {ex.requestedByName ?? `#${ex.requestedBy}`} ← {ex.approvedByName ?? `#${ex.approvedBy}`}
                     </div>
-                    <div className="text-[11px] text-muted-foreground">{fmtDateTime(ex.executedAt)}</div>
+                    <div className="text-xs text-muted-foreground tabular-nums">{fmtDateTime(ex.executedAt)}</div>
                   </div>
                 </div>
               );

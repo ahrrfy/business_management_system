@@ -182,6 +182,7 @@ export function OfferRuleValueFields({ activeRule, onUpdateRule }: OfferRuleValu
                     <Input
                       type="number"
                       min="1"
+                      aria-label={`أقل كمية للشريحة ${idx + 1}`}
                       value={tr.minQuantity}
                       onChange={(e) => {
                         const val = e.target.value;
@@ -195,6 +196,7 @@ export function OfferRuleValueFields({ activeRule, onUpdateRule }: OfferRuleValu
                     />
                     <span>قطعة فأكثر:</span>
                     <AppSelect
+                      aria-label={`نوع خصم الشريحة ${idx + 1}`}
                       value={tr.tierType}
                       onValueChange={(tt) =>
                         onUpdateRule({
@@ -219,6 +221,7 @@ export function OfferRuleValueFields({ activeRule, onUpdateRule }: OfferRuleValu
                       <option value="FIXED_PRICE">سعر موحد</option>
                     </AppSelect>
                     <Input
+                      aria-label={`قيمة خصم الشريحة ${idx + 1}`}
                       value={
                         tr.tierType === "PERCENT"
                           ? tr.discountPercent ?? ""
@@ -250,6 +253,7 @@ export function OfferRuleValueFields({ activeRule, onUpdateRule }: OfferRuleValu
                       type="button"
                       variant="ghost"
                       size="icon"
+                      aria-label={`حذف الشريحة ${idx + 1}`}
                       onClick={() =>
                         onUpdateRule({
                           tiers: activeRule.tiers.filter((_, i) => i !== idx),
@@ -276,7 +280,7 @@ export function OfferRuleValueFields({ activeRule, onUpdateRule }: OfferRuleValu
           <p className="text-muted-foreground leading-relaxed">
             تصير أجرة التوصيل مجاناً للزبون تلقائياً عند إتمام البيع في الكاشير والاستقبال والفواتير والمتجر الإلكتروني، وتُسجَّل «على المكتبة» مع طباعة التوصيل المجاني وقيمته في الفاتورة وملصق الطلب.
           </p>
-          <p className="text-[11px] text-[var(--sem-info)] font-medium">
+          <p className="text-xs text-[var(--sem-info)] font-medium">
             يمكنك تحديد مواد أو أقسام معينة بالخطوة 3، أو اشتراط أقل مبلغ للفاتورة بالخطوة 4، كما يمكنك دمج التوصيل المجاني مع أي خصم سعري آخر بنفس العرض.
           </p>
         </div>

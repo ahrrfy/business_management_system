@@ -49,18 +49,18 @@ export function PaymentActions({ C, dense, ultra, fluid, total, cartLen, payInpu
         <>
           <span style={{ fontSize: 13.5, color: C.mutedFg, fontWeight: 600 }}>الباقي للعميل</span>
           <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-            <span style={{ fontSize: 22, fontWeight: 900, color: C.success, direction: "ltr" }}>{fmt(change)} <span style={{ fontSize: 12.5, fontWeight: 500, color: C.mutedFg }}>د.ع</span></span>
+            <span style={{ fontSize: 22, fontWeight: 900, color: "var(--pos-primary-ink, var(--pos-success))", direction: "ltr" }}>{fmt(change)} <span style={{ fontSize: 12.5, fontWeight: 500, color: C.mutedFg }}>د.ع</span></span>
             <CopyButton value={change} title="نسخ الباقي" successMessage="تم نسخ الباقي" />
           </span>
         </>
       )}
       {cartLen > 0 && !!payInput && isOwing && (
         <>
-          <span style={{ fontSize: 13.5, color: isCreditBlocked && !codMode ? C.danger : C.amber, fontWeight: 600 }}>
+          <span style={{ fontSize: 13.5, color: isCreditBlocked && !codMode ? "var(--pos-danger-ink, var(--pos-danger))" : "var(--pos-amber-ink, var(--pos-amber))", fontWeight: 600 }}>
             {codMode ? "المتبقّي يُحصَّل عند التسليم" : (isCreditBlocked ? "العميل نقديّ فقط (لا يقبل الآجل وفق بطاقته)" : (isZeroPay ? "كامل الفاتورة ذمة على العميل" : "المتبقي للدفع"))}
           </span>
           <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-            <span style={{ fontSize: 22, fontWeight: 900, color: isCreditBlocked && !codMode ? C.danger : C.amber, direction: "ltr" }}>{fmt(credit)} <span style={{ fontSize: 12.5, fontWeight: 500 }}>د.ع</span></span>
+            <span style={{ fontSize: 22, fontWeight: 900, color: isCreditBlocked && !codMode ? "var(--pos-danger-ink, var(--pos-danger))" : "var(--pos-amber-ink, var(--pos-amber))", direction: "ltr" }}>{fmt(credit)} <span style={{ fontSize: 12.5, fontWeight: 500 }}>د.ع</span></span>
             <CopyButton value={credit} title="نسخ المتبقي" successMessage="تم نسخ المتبقي" />
           </span>
         </>
@@ -84,7 +84,7 @@ export function PaymentActions({ C, dense, ultra, fluid, total, cartLen, payInpu
             borderRadius: 7,
             border: `1.5px solid ${C.primary}`,
             background: C.primarySoft,
-            color: C.primary,
+            color: "var(--pos-primary-ink, var(--pos-primary))",
             fontFamily: "inherit",
             fontSize: dense ? 11.5 : 12.5,
             fontWeight: 800,

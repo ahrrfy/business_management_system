@@ -249,7 +249,7 @@ export function VoucherDetailDrawer({ voucherId, open, onOpenChange, onActionSuc
                   <div>
                     <div className="text-xs text-muted-foreground">تاريخ السند</div>
                     <div className="font-medium">{fmtDate(v.voucherDate ?? v.createdAt)}</div>
-                    <div className="text-[11px] text-muted-foreground">{fmtDateTime(v.createdAt)}</div>
+                    <div className="text-2xs text-muted-foreground">{fmtDateTime(v.createdAt)}</div>
                   </div>
                 </CardContent>
               </Card>

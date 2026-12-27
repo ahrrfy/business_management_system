@@ -135,6 +135,7 @@ export default function DesignFileCard({
           <Input
             value={note}
             onChange={(e) => setNote(e.target.value)}
+            aria-label="سبب إنشاء النسخة الجديدة"
             placeholder="سبب إنشاء النسخة الجديدة (3 محارف على الأقل)"
             aria-invalid={note.length > 0 && !validReason}
           />

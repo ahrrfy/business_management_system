@@ -74,12 +74,12 @@ export function PayslipDocument({ dto }: PayslipDocumentProps) {
           {vm.showZeroNetGreenBadge && (
             <div
               role="status"
-              className="flex items-center gap-2 rounded-md border border-[var(--status-done,#059669)]/40 bg-[var(--status-done,#059669)]/10 px-3 py-2 text-xs font-semibold text-money-positive"
+              className="flex items-center gap-2 rounded-md border border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] px-3 py-2 text-xs font-semibold text-money-positive"
             >
               <ShieldCheck aria-hidden className="size-4 shrink-0" />
               <span>{vm.zeroNetBadgeLabel}</span>
               {dto.settledZeroNetAt && (
-                <span className="ms-auto text-[11px] font-normal text-muted-foreground" dir="ltr">
+                <span className="ms-auto text-xs font-normal text-muted-foreground" dir="ltr">
                   {fmtDate(dto.settledZeroNetAt)}
                 </span>
               )}
@@ -118,7 +118,7 @@ export function PayslipDocument({ dto }: PayslipDocumentProps) {
                   </>
                 )}
                 {dto.workedDays != null && dto.scheduledDays != null ? (
-                  <span className="block text-[11px] text-muted-foreground">
+                  <span className="block text-xs text-muted-foreground">
                     الدوام: {dto.workedDays}/{dto.scheduledDays} يوم
                   </span>
                 ) : null}
@@ -161,12 +161,12 @@ export function PayslipDocument({ dto }: PayslipDocumentProps) {
                     -{iqd(row.amount)} د.ع
                   </span>
                 </div>
-                {row.subNote && <div className="text-[11px] text-muted-foreground">{row.subNote}</div>}
+                {row.subNote && <div className="text-xs text-muted-foreground">{row.subNote}</div>}
               </div>
             ))}
 
             {!dto.penaltyDeductionKnown && (
-              <p className="text-[11px] text-muted-foreground">تفصيل العقوبات لهذا المسير غير موثّق.</p>
+              <p className="text-xs text-muted-foreground">تفصيل العقوبات لهذا المسير غير موثّق.</p>
             )}
 
             {vm.showAdvanceTable && (
@@ -188,12 +188,12 @@ export function PayslipDocument({ dto }: PayslipDocumentProps) {
                           <TableCell className="text-xs py-1.5">
                             <span className="font-medium">{adv.label}</span>
                             {adv.voucherNumber ? (
-                              <span className="ms-1 font-mono text-[11px] text-muted-foreground" dir="ltr">
+                              <span className="ms-1 font-mono text-xs text-muted-foreground" dir="ltr">
                                 ({adv.voucherNumber})
                               </span>
                             ) : null}
                             {adv.carryoverNote ? (
-                              <div className="text-[11px] text-muted-foreground mt-0.5">
+                              <div className="text-xs text-muted-foreground mt-0.5">
                                 ترحيل متبقٍ: {adv.carryoverNote}
                               </div>
                             ) : null}

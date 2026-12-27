@@ -217,7 +217,7 @@ export function StocktakeDetailDrawer({
                             <p className="font-semibold text-foreground">
                               {a.name}
                             </p>
-                            <p className="text-[11px] text-muted-foreground">
+                            <p className="text-2xs text-muted-foreground">
                               {a.method === "USER"
                                 ? "حساب نظام"
                                 : "رمز PIN للجرد"}
@@ -229,7 +229,7 @@ export function StocktakeDetailDrawer({
                               {fmtInt(a.counted)} {a.total > 0 ? `/ ${fmtInt(a.total)}` : "مادة معدودة"}
                             </span>
                             {aPct != null && (
-                              <span className="text-[11px] text-muted-foreground mr-2">
+                              <span className="text-2xs text-muted-foreground mr-2">
                                 ({aPct}%)
                               </span>
                             )}
@@ -294,7 +294,7 @@ export function StocktakeDetailDrawer({
 
         {/* أزرار الإجراءات السريعة في الأسفل */}
         {session && (
-          <div className="p-4 border-t bg-card sticky bottom-0 z-10 flex flex-wrap gap-2 justify-end">
+          <div className="p-4 border-t border-border/80 bg-card/88 backdrop-blur-xl supports-[backdrop-filter]:bg-card/82 sticky bottom-0 z-10 flex flex-wrap gap-2 justify-end">
             <Button variant="outline" size="sm" onClick={onClose}>
               إغلاق
             </Button>

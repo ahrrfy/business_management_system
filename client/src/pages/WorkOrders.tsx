@@ -658,7 +658,7 @@ export default function WorkOrders() {
             <div className="flex items-center justify-between border-b pb-1.5">
               <span className="text-xs font-extrabold">الفلاتر وتخصيص اللوحة</span>
               {anyFilter && (
-                <button type="button" className="text-2xs font-bold text-destructive hover:underline" onClick={resetF}>
+                <button type="button" className="text-xs font-bold text-destructive hover:underline" onClick={resetF}>
                   إعادة ضبط
                 </button>
               )}
@@ -666,7 +666,7 @@ export default function WorkOrders() {
             <div className="grid grid-cols-2 gap-2">
               {view === "board" && (
                 <div className="space-y-1">
-                  <Label className="text-2xs text-muted-foreground">تجميع البطاقات</Label>
+                  <Label className="text-xs text-muted-foreground">تجميع البطاقات</Label>
                   <AppSelect
                     value={f.gb}
                     onValueChange={(v) => setF({ gb: v })}
@@ -682,7 +682,7 @@ export default function WorkOrders() {
               )}
               {view === "board" && (
                 <div className="space-y-1">
-                  <Label className="text-2xs text-muted-foreground">كثافة العرض</Label>
+                  <Label className="text-xs text-muted-foreground">كثافة العرض</Label>
                   <AppSelect
                     value={f.d}
                     onValueChange={(v) => setF({ d: v })}
@@ -697,7 +697,7 @@ export default function WorkOrders() {
               )}
               {canCrossBranches && (
                 <div className="space-y-1 col-span-2">
-                  <Label className="text-2xs text-muted-foreground">الفرع</Label>
+                  <Label className="text-xs text-muted-foreground">الفرع</Label>
                   <AppSelect
                     value={f.branch}
                     onValueChange={(v) => setF({ branch: v })}
@@ -712,14 +712,14 @@ export default function WorkOrders() {
                 </div>
               )}
               <div className="space-y-1">
-                <Label className="text-2xs text-muted-foreground">الأولوية</Label>
+                <Label className="text-xs text-muted-foreground">الأولوية</Label>
                 <AppSelect value={f.pri} onValueChange={(v) => setF({ pri: v })} className="w-full" aria-label="فلتر الأولوية">
                   <option value="all">كل الأولويات</option>
                   {Object.entries(PRIORITIES).map(([k, p]: [string, { label: string }]) => <option key={k} value={k}>{p.label}</option>)}
                 </AppSelect>
               </div>
               <div className="space-y-1">
-                <Label className="text-2xs text-muted-foreground">القناة</Label>
+                <Label className="text-xs text-muted-foreground">القناة</Label>
                 <AppSelect value={f.ch} onValueChange={(v) => setF({ ch: v })} className="w-full" aria-label="فلتر القناة">
                   <option value="all">كل القنوات</option>
                   {receptionChannelOptions(WORK_ORDER_CHANNELS).map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
@@ -727,7 +727,7 @@ export default function WorkOrders() {
               </div>
               {canReadStaff && (assignableStaff.data?.length ?? 0) > 0 && (
                 <div className="space-y-1 col-span-2">
-                  <Label className="text-2xs text-muted-foreground">الفنّي المسؤول</Label>
+                  <Label className="text-xs text-muted-foreground">الفنّي المسؤول</Label>
                   <AppSelect value={f.tech} onValueChange={(v) => setF({ tech: v })} className="w-full" aria-label="فلتر الفنّي">
                     <option value="all">كل الفنّيين</option>
                     {(assignableStaff.data ?? []).map((s) => (
@@ -737,7 +737,7 @@ export default function WorkOrders() {
                 </div>
               )}
               <div className="space-y-1">
-                <Label className="text-2xs text-muted-foreground">من تاريخ الاستلام</Label>
+                <Label className="text-xs text-muted-foreground">من تاريخ الاستلام</Label>
                 <Input
                   type="date"
                   className="wob-sel wob-date w-full"
@@ -748,7 +748,7 @@ export default function WorkOrders() {
                 />
               </div>
               <div className="space-y-1">
-                <Label className="text-2xs text-muted-foreground">إلى تاريخ الاستلام</Label>
+                <Label className="text-xs text-muted-foreground">إلى تاريخ الاستلام</Label>
                 <Input
                   type="date"
                   className="wob-sel wob-date w-full"

@@ -115,12 +115,24 @@ export default function StockStatus() {
         enableSorting: false,
         cell: ({ row }) => (
           <div className="flex items-center gap-1">
-            <Button asChild variant="ghost" size="sm" title="حركات المخزون لهذا الصنف">
+            <Button
+              asChild
+              variant="ghost"
+              size="sm"
+              title="حركات المخزون لهذا الصنف"
+              aria-label={`حركات المخزون للصنف ${row.original.productName}`}
+            >
               <Link href={`/inventory-movements?variantId=${row.original.variantId}`}>
                 <ArrowUpRight aria-hidden className="size-3.5" />
               </Link>
             </Button>
-            <Button asChild variant="ghost" size="sm" title="بطاقة حركة الصنف">
+            <Button
+              asChild
+              variant="ghost"
+              size="sm"
+              title="بطاقة حركة الصنف"
+              aria-label={`بطاقة حركة الصنف ${row.original.productName}`}
+            >
               <Link href={`/reports/item-ledger?variantId=${row.original.variantId}`}>
                 <ListTree aria-hidden className="size-3.5" />
               </Link>
@@ -193,7 +205,7 @@ export default function StockStatus() {
       filters={
         <div className="flex flex-wrap items-end gap-4">
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground">الفرع</label>
+            <label className="text-2xs text-muted-foreground">الفرع</label>
             <ScopedBranchSelect
               className="h-9"
               user={me.data}
@@ -213,7 +225,31 @@ export default function StockStatus() {
             <span>التنبيهات فقط</span>
           </label>
           {/* فصل نفد/منخفض/طبيعي بوضوح — بدل قراءة عمود «الحالة» صفّاً صفّاً في جدولٍ طويل. */}
-          <div className="flex h-9 items-center gap-1 rounded-md border p-0.5">
+          <div
+            role="tablist"
+            aria-label="تصفية حالة المخزون"
+            onKeyDown={(e) => {
+              const keys: StatusTab[] = ["all", "out", "low", "ok"];
+              const idx = keys.indexOf(statusTab);
+              const nextIdx =
+                e.key === "ArrowLeft"
+                  ? (idx + 1) % keys.length
+                  : e.key === "ArrowRight"
+                    ? (idx - 1 + keys.length) % keys.length
+                    : e.key === "Home"
+                      ? 0
+                      : e.key === "End"
+                        ? keys.length - 1
+                        : -1;
+              if (nextIdx >= 0) {
+                e.preventDefault();
+                setStatusTab(keys[nextIdx]);
+                const btns = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+                btns[nextIdx]?.focus();
+              }
+            }}
+            className="inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] backdrop-blur-lg [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
             {([
               ["all", "الكل"],
               ["out", "نفد"],
@@ -223,9 +259,15 @@ export default function StockStatus() {
               <button
                 key={key}
                 type="button"
+                role="tab"
+                tabIndex={statusTab === key ? 0 : -1}
+                aria-selected={statusTab === key}
+                onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
                 onClick={() => setStatusTab(key)}
-                className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
-                  statusTab === key ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"
+                className={`inline-flex min-h-7 shrink-0 items-center whitespace-nowrap rounded-lg border px-2.5 py-1 text-xs font-medium transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))] ${
+                  statusTab === key
+                    ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] font-semibold text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+                    : "border-transparent text-muted-foreground hover:text-foreground"
                 }`}
               >
                 {label}

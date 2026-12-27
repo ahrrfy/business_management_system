@@ -316,7 +316,7 @@ export function OfferLivePreviewSimulator({
                         {isCeilingAlert && (
                           <Badge
                             variant="outline"
-                            className="border-[var(--sem-warn)]/30 bg-[var(--sem-warn-bg)] text-[var(--sem-warn)] text-[10px] py-0 px-1"
+                            className="border-[var(--sem-warn)]/30 bg-[var(--sem-warn-bg)] text-[var(--sem-warn)] text-2xs py-0 px-1"
                           >
                             يبقى على سعره الأرخص
                           </Badge>
@@ -324,7 +324,7 @@ export function OfferLivePreviewSimulator({
                         {preview.winningRuleNamesByLineKey[String(rowKey)] && (
                           <Badge
                             variant="outline"
-                            className="border-[var(--sem-pos)]/30 bg-[var(--sem-pos-bg)] text-[var(--sem-pos)] text-[10px] py-0 px-1"
+                            className="border-[var(--sem-pos)]/30 bg-[var(--sem-pos-bg)] text-[var(--sem-pos)] text-2xs py-0 px-1"
                           >
                             العرض المطبق: {preview.winningRuleNamesByLineKey[String(rowKey)]}
                           </Badge>
@@ -339,6 +339,7 @@ export function OfferLivePreviewSimulator({
                         <Button
                           size="icon"
                           variant="outline"
+                          aria-label="إنقاص الكمية"
                           className="size-6 h-6 w-6"
                           onClick={() => updateQuantity(rowKey, -1)}
                           disabled={item.quantity.lte(0)}
@@ -348,6 +349,7 @@ export function OfferLivePreviewSimulator({
                         <Input
                           type="number"
                           min="0"
+                          aria-label="كمية المحاكاة"
                           value={item.quantity.toString()}
                           onChange={(e) => setExactQuantity(rowKey, e.target.value)}
                           className="h-6 w-12 text-center text-xs p-1 tabular-nums"
@@ -355,6 +357,7 @@ export function OfferLivePreviewSimulator({
                         <Button
                           size="icon"
                           variant="outline"
+                          aria-label="زيادة الكمية"
                           className="size-6 h-6 w-6"
                           onClick={() => updateQuantity(rowKey, 1)}
                         >

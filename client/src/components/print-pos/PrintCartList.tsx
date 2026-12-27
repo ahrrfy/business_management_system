@@ -80,7 +80,7 @@ export function PrintCartList({
           <span style={{ fontWeight: 800, fontSize: 13, color: C.fg, display: "inline-flex", alignItems: "center", gap: 5 }}>
             <ReceiptIcon aria-hidden size={15} /> الفاتورة
           </span>
-          {cart.length > 0 && <span style={{ background: C.primary, color: C.primaryFg, borderRadius: 10, padding: "1px 7px", fontSize: 11, fontWeight: 700 }}>{cart.length} · {items}</span>}
+          {cart.length > 0 && <span style={{ background: C.primary, color: C.primaryFg, borderRadius: 10, padding: "1px 7px", fontSize: "var(--text-2xs)", fontWeight: 700 }}>{cart.length} · {items}</span>}
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
           {cart.length > 0 && (
@@ -95,8 +95,8 @@ export function PrintCartList({
                 border: `1px solid ${C.border}`,
                 borderRadius: 5,
                 cursor: "pointer",
-                fontSize: 11,
-                color: C.danger,
+                fontSize: "var(--text-xs)",
+                color: "var(--pos-danger-ink, var(--sem-neg))",
                 fontFamily: "inherit",
                 fontWeight: 700,
                 transition: "all 0.15s ease",
@@ -112,8 +112,8 @@ export function PrintCartList({
           <div style={{ padding: "40px 0", textAlign: "center", color: C.mutedFg }}>
             <div style={{ marginBottom: 8, display: "flex", justifyContent: "center", opacity: 0.55 }}><ReceiptIcon aria-hidden size={36} strokeWidth={1.5} /></div>
             <div style={{ fontSize: 13.5, fontWeight: 700 }}>الفاتورة فارغة</div>
-            <div style={{ fontSize: 11.5, marginTop: 5, display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 4, flexWrap: "wrap" }}>
-              اضغط <kbd style={{ background: C.muted, borderRadius: 4, padding: "1px 5px", fontFamily: "monospace", fontSize: 10, fontWeight: 700, color: C.fg }}>F2</kbd> للبحث السريع، أو اختر خدمة من الشبكة
+            <div style={{ fontSize: "var(--text-xs)", marginTop: 5, display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 4, flexWrap: "wrap" }}>
+              اضغط <kbd style={{ background: C.muted, borderRadius: 4, padding: "1px 5px", fontFamily: "monospace", fontSize: "var(--text-2xs)", fontWeight: 700, color: C.fg }}>F2</kbd> للبحث السريع، أو اختر خدمة من الشبكة
             </div>
           </div>
         ) : (
@@ -128,11 +128,11 @@ export function PrintCartList({
                     <div style={{ fontSize: 13.5, fontWeight: 800, color: C.fg, lineHeight: 1.25, display: "flex", alignItems: "center", gap: 5, minWidth: 0, overflow: "hidden" }}>
                       {(() => { const SIcon = serviceIcon(c.svc.sku); return <SIcon aria-hidden size={14} style={{ flexShrink: 0, color: C.primary }} />; })()}
                       <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.svc.productName}</span>
-                      <span style={{ fontSize: 11, color: C.mutedFg, fontWeight: 500, flexShrink: 0 }}>/ {c.svc.unitName}</span>
+                      <span style={{ fontSize: "var(--text-2xs)", color: C.mutedFg, fontWeight: 500, flexShrink: 0 }}>/ {c.svc.unitName}</span>
                     </div>
                     <div style={{ display: "flex", alignItems: "center", gap: 5, flexShrink: 0 }}>
                       <span style={{ direction: "ltr", fontWeight: 900, fontSize: 14, color: C.fg }}>
-                        {fmt(c.price * c.qty)} <span style={{ fontSize: 10, fontWeight: 500, color: C.mutedFg }}>د.ع</span>
+                        {fmt(c.price * c.qty)} <span style={{ fontSize: "var(--text-2xs)", fontWeight: 500, color: C.mutedFg }}>د.ع</span>
                       </span>
                       <button onClick={(e) => { e.stopPropagation(); removeRow(c.uid); }} aria-label="حذف السطر" style={{ width: 32, height: 32, flexShrink: 0, background: "none", border: `1px solid ${C.border}`, borderRadius: 6, cursor: "pointer", color: C.mutedFg, display: "inline-flex", alignItems: "center", justifyContent: "center", touchAction: "manipulation" }}><X aria-hidden size={15} /></button>
                     </div>
@@ -150,7 +150,7 @@ export function PrintCartList({
                             borderRadius: 5,
                             border: `1px solid ${C.border}`,
                             background: C.muted,
-                            fontSize: 11,
+                            fontSize: "var(--text-xs)",
                             fontWeight: 700,
                             color: C.fg,
                           }}
@@ -186,8 +186,8 @@ export function PrintCartList({
                             borderRadius: 5,
                             border: `1px dashed ${C.primary}`,
                             background: "transparent",
-                            color: C.primary,
-                            fontSize: 11,
+                            color: "var(--pos-primary-ink, var(--pos-primary))",
+                            fontSize: "var(--text-xs)",
                             fontWeight: 700,
                             cursor: "pointer",
                             fontFamily: "inherit",
@@ -202,14 +202,14 @@ export function PrintCartList({
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
                     <div onClick={(e) => { e.stopPropagation(); setSelUid(c.uid); setEditPriceUid(c.uid); }} style={{ minWidth: 70 }}>
                       {editing ? (
-                        <input autoFocus dir="ltr" inputMode="numeric" defaultValue={c.price}
+                        <input autoFocus dir="ltr" inputMode="numeric" defaultValue={c.price} aria-label={`سعر ${c.svc.productName}`}
                           onClick={(e) => e.stopPropagation()}
                           onChange={(e) => setPrice(c.uid, Math.max(0, parseInt(e.target.value.replace(/[^0-9]/g, ""), 10) || 0))}
                           onKeyDown={(e) => { if (e.key === "Enter" || e.key === "Escape") setEditPriceUid(null); }}
                           onBlur={() => setEditPriceUid(null)}
                           style={{ width: 72, height: 32, textAlign: "center", border: `1.5px solid ${C.primary}`, borderRadius: 6, background: C.card, color: C.fg, fontFamily: "inherit", fontSize: 12.5, fontWeight: 800, outline: "none", direction: "ltr" }} />
                       ) : (
-                        <span style={{ display: "inline-flex", alignItems: "center", gap: 3.5, direction: "ltr", color: isCustomPriceSku(c.svc.sku) ? C.amber : C.mutedFg, fontWeight: isCustomPriceSku(c.svc.sku) ? 800 : 600, fontSize: 11.5, padding: "4px 8px", borderRadius: 6, border: `1px dashed ${isCustomPriceSku(c.svc.sku) ? C.amber : C.border}` }}>
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: 3.5, direction: "ltr", color: isCustomPriceSku(c.svc.sku) ? "var(--pos-amber-ink, var(--pos-amber))" : C.mutedFg, fontWeight: isCustomPriceSku(c.svc.sku) ? 800 : 600, fontSize: "var(--text-xs)", padding: "4px 8px", borderRadius: 6, border: `1px dashed ${isCustomPriceSku(c.svc.sku) ? C.amber : C.border}` }}>
                           {fmt(c.price)}<Pencil aria-hidden size={10} style={{ opacity: 0.7 }} />
                         </span>
                       )}

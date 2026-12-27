@@ -143,9 +143,9 @@ export function BroadcastTicker() {
   const current = announcements[currentIndex] || announcements[0];
 
   const priorityStyles = {
-    CRITICAL: { badgeBg: "bg-gradient-to-r from-red-600 via-rose-600 to-red-700", badgeText: "عاجل وطارئ", tickerBorder: "border-red-500/40 dark:border-red-500/50", glow: "shadow-[0_0_15px_-3px_rgba(239,68,68,0.3)]", barBg: "bg-red-500/5 dark:bg-red-950/20", Icon: Flame, pulse: "animate-pulse" },
-    IMPORTANT: { badgeBg: "bg-gradient-to-r from-amber-600 via-orange-600 to-amber-700", badgeText: "توجيه إداري", tickerBorder: "border-amber-500/40 dark:border-amber-500/50", glow: "shadow-[0_0_15px_-3px_rgba(245,158,11,0.25)]", barBg: "bg-amber-500/5 dark:bg-amber-950/20", Icon: AlertCircle, pulse: "" },
-    NORMAL: { badgeBg: "bg-gradient-to-r from-blue-700 via-indigo-600 to-sky-700", badgeText: "إعلان داخلي", tickerBorder: "border-blue-500/30 dark:border-blue-500/40", glow: "shadow-[0_0_15px_-3px_rgba(59,130,246,0.2)]", barBg: "bg-blue-500/5 dark:bg-blue-950/20", Icon: Radio, pulse: "" },
+    CRITICAL: { badgeBg: "bg-[var(--sem-danger)]", badgeText: "عاجل وطارئ", tickerBorder: "border-[var(--sem-danger)]/35", glow: "", barBg: "bg-[var(--sem-danger-bg)]/80 backdrop-blur-md", Icon: Flame, pulse: "" },
+    IMPORTANT: { badgeBg: "bg-[var(--sem-warn)]", badgeText: "توجيه إداري", tickerBorder: "border-[var(--sem-warn)]/35", glow: "", barBg: "bg-[var(--sem-warn-bg)]/80 backdrop-blur-md", Icon: AlertCircle, pulse: "" },
+    NORMAL: { badgeBg: "bg-[var(--sem-info)]", badgeText: "إعلان داخلي", tickerBorder: "border-[var(--sem-info)]/35", glow: "", barBg: "bg-[var(--sem-info-bg)]/80 backdrop-blur-md", Icon: Radio, pulse: "" },
   }[current.priority] || { badgeBg: "bg-muted", badgeText: "إعلان", tickerBorder: "border-border", glow: "", barBg: "bg-card", Icon: Info, pulse: "" };
 
   const BadgeIcon = priorityStyles.Icon;
@@ -190,11 +190,11 @@ export function BroadcastTicker() {
           )}
         >
           <div className="flex items-center justify-between min-h-[30px] px-2.5 py-0.5 gap-2">
-          {/* شارة السبتلايت الإخبارية الفضائية (Spotlight Badge) */}
+          {/* شارة التبليغ الإداري */}
           <div className="flex items-center shrink-0">
             <div
               className={cn(
-                "flex items-center gap-1.5 px-2.5 py-1 rounded-md text-white font-black text-xs tracking-wide shadow-xs",
+                "flex items-center gap-1.5 px-2.5 py-1 rounded-md text-background font-black text-xs tracking-wide shadow-xs",
                 priorityStyles.badgeBg,
                 priorityStyles.pulse
               )}
@@ -224,7 +224,7 @@ export function BroadcastTicker() {
                   — {current.body.replace(/\n+/g, " ")}
                 </span>
                 {current.requiresAck && !current.acknowledgedAt && (
-                  <span className="shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+                  <span className="shrink-0 text-2xs font-bold px-1.5 py-0.5 rounded bg-[var(--sem-warn-bg)] text-[var(--sem-warn)] border border-[var(--sem-warn)]/35">
                     مطلوب إقرارك
                   </span>
                 )}
@@ -236,7 +236,7 @@ export function BroadcastTicker() {
           <div className="flex items-center gap-1 shrink-0 text-muted-foreground">
             {/* عداد الإعلانات */}
             {announcements.length > 1 && (
-              <span className="text-[11px] font-mono tabular-nums px-1.5 py-0.5 rounded bg-muted/60 text-foreground font-semibold">
+              <span className="text-xs font-mono tabular-nums px-1.5 py-0.5 rounded bg-muted/60 text-foreground font-semibold">
                 {currentIndex + 1} / {announcements.length}
               </span>
             )}

@@ -121,14 +121,15 @@ export function DeactivateProductDialog({
                 </li>
               ))}
             </ul>
-            <div className="pt-1 text-[11px]">
+            <div className="pt-1 text-2xs">
               فكّ ارتباط الصنف من البكجات أو أكمل الطلبات المفتوحة المرتبطة به أولاً ثم أعد المحاولة.
             </div>
           </div>
         ) : (
           <div className="space-y-2 text-xs">
-            <label className="block font-medium">سبب تعطيل الصنف (إلزامي لسجل الرقابة) *</label>
+            <label htmlFor="deactivate-product-reason" className="block font-medium">سبب تعطيل الصنف (إلزامي لسجل الرقابة) *</label>
             <Input
+              id="deactivate-product-reason"
               value={reason}
               onChange={(e) => setReason(e.target.value)}
               placeholder="مثال: نفاد طبعة الموسم / إيقاف مؤقت لحين مراجعة السعر"

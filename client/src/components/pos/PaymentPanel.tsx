@@ -114,13 +114,14 @@ export function PaymentPanel({ C, total, subtotal, invoiceDiscountAmount, invoic
 
   const payMethodStyle = (kind: "CASH" | "CARD", active: boolean, disabled = false): React.CSSProperties => {
     const tone = kind === "CASH" ? C.cash : C.cardPay;
+    const ink = kind === "CASH" ? "var(--sem-pos)" : "var(--sem-info)";
     const soft = kind === "CASH" ? C.cashSoft : C.cardPaySoft;
     return {
       flex: 1, minWidth: 0, display: "flex", flexDirection: "row" as const, alignItems: "center", justifyContent: "center",
       gap: 6, height: fluid(34, 4.4, 42), fontSize: dense ? 13 : 13.5, fontWeight: 900,
       border: `2px solid ${active ? tone : `color-mix(in oklch, ${tone} 42%, ${C.border})`}`,
       borderRadius: 9, cursor: disabled ? "not-allowed" : "pointer", fontFamily: "inherit",
-      background: active ? tone : soft, color: active ? "#ffffff" : tone,
+      background: active ? tone : soft, color: active ? "#ffffff" : ink,
       transition: "background .12s, color .12s, border-color .12s, box-shadow .12s", userSelect: "none" as const,
       boxShadow: active ? `0 3px 10px color-mix(in oklch, ${tone} 35%, transparent)` : "none",
       opacity: disabled ? 0.55 : 1,
@@ -187,7 +188,7 @@ export function PaymentPanel({ C, total, subtotal, invoiceDiscountAmount, invoic
           </button>
         </div>
         {method !== "CASH" && (
-          <div id="pos-external-payment-proof" role="status" style={{ marginTop: 4, display: "flex", alignItems: "flex-start", gap: 5, color: C.mutedFg, fontSize: 11, fontWeight: 700, lineHeight: 1.4 }}>
+          <div id="pos-external-payment-proof" role="status" style={{ marginTop: 4, display: "flex", alignItems: "flex-start", gap: 5, color: C.mutedFg, fontSize: "var(--text-xs)", fontWeight: 700, lineHeight: 1.4 }}>
             <AlertTriangle aria-hidden size={13} style={{ marginTop: 1, flexShrink: 0 }} />
             <span>{POS_EXTERNAL_PAYMENT_PROOF_HINT}</span>
           </div>
@@ -249,7 +250,7 @@ export function PaymentPanel({ C, total, subtotal, invoiceDiscountAmount, invoic
                 borderRadius: 6,
                 background: numpadOpen ? C.primary : C.card,
                 color: numpadOpen ? C.primaryFg : C.mutedFg,
-                fontFamily: "inherit", fontSize: 11, fontWeight: 800, cursor: "pointer",
+                fontFamily: "inherit", fontSize: 12, fontWeight: 800, cursor: "pointer",
                 flexShrink: 0,
               }}
             >
@@ -270,20 +271,20 @@ export function PaymentPanel({ C, total, subtotal, invoiceDiscountAmount, invoic
         <div style={{ padding: "2px 11px 0", display: "flex", gap: 3, flexWrap: "wrap", flexShrink: 0 }}>
           {QUICK_AMTS.map((a) => (
             <button key={a} type="button" onClick={() => setPayInput(String(a))}
-              style={{ height: fluid(24, 3.4, 29), padding: "0 7px", background: C.card, border: `1px solid ${C.border}`, borderRadius: 6, cursor: "pointer", fontSize: 11.5, fontWeight: 800, color: C.fg, fontFamily: "inherit", touchAction: "manipulation" }}>
+              style={{ height: fluid(24, 3.4, 29), padding: "0 7px", background: C.card, border: `1px solid ${C.border}`, borderRadius: 6, cursor: "pointer", fontSize: "var(--text-xs)", fontWeight: 800, color: C.fg, fontFamily: "inherit", touchAction: "manipulation" }}>
               {fmt(a)}
             </button>
           ))}
           {(cartLen > 0 || extraChargeAmount > 0) && (
             <button type="button" onClick={() => setPayInput(D(total).plus(extraChargeAmount).plus(chargeOnlyDue ? 0 : deliveryFeeHeld).toDecimalPlaces(2).toString())}
-              style={{ height: fluid(24, 3.4, 29), padding: "0 7px", background: C.card, border: `1px solid ${C.primary}`, borderRadius: 6, cursor: "pointer", fontSize: 11.5, fontWeight: 800, color: C.primary, fontFamily: "inherit", touchAction: "manipulation" }}>
+              style={{ height: fluid(24, 3.4, 29), padding: "0 7px", background: C.card, border: `1px solid ${C.primary}`, borderRadius: 6, cursor: "pointer", fontSize: "var(--text-xs)", fontWeight: 800, color: "var(--pos-primary-ink, var(--pos-primary))", fontFamily: "inherit", touchAction: "manipulation" }}>
               = الكل
             </button>
           )}
           {cartLen > 0 && hasCustomer && (
             <button type="button" disabled={isCreditBlocked} onClick={() => { if (!isCreditBlocked) setPayInput("0"); }}
               title={isCreditBlocked ? "هذا الزبون نقديّ فقط (لا يقبل الآجل وفق بطاقته)" : "بيع آجل بالكامل (المقبوض = صفر)"}
-              style={{ height: fluid(24, 3.4, 29), padding: "0 7px", background: isCreditBlocked ? C.muted : C.card, border: `1px solid ${isCreditBlocked ? C.border : C.amber}`, borderRadius: 6, cursor: isCreditBlocked ? "not-allowed" : "pointer", fontSize: 11.5, fontWeight: 800, color: isCreditBlocked ? C.mutedFg : C.amber, fontFamily: "inherit", opacity: isCreditBlocked ? 0.65 : 1, touchAction: "manipulation" }}>
+              style={{ height: fluid(24, 3.4, 29), padding: "0 7px", background: isCreditBlocked ? C.muted : C.card, border: `1px solid ${isCreditBlocked ? C.border : C.amber}`, borderRadius: 6, cursor: isCreditBlocked ? "not-allowed" : "pointer", fontSize: "var(--text-xs)", fontWeight: 800, color: isCreditBlocked ? C.mutedFg : "var(--pos-amber-ink, var(--pos-amber))", fontFamily: "inherit", opacity: isCreditBlocked ? 0.65 : 1, touchAction: "manipulation" }}>
               = آجل كامل
             </button>
           )}
@@ -316,7 +317,7 @@ export function PaymentPanel({ C, total, subtotal, invoiceDiscountAmount, invoic
       {/* تاريخ استحقاق الآجل (اختياري) — يظهر مع دفعة جزئية فقط */}
       {isOwing && (
         <div style={{ padding: blockPad, flexShrink: 0, display: "flex", alignItems: "center", gap: 8 }}>
-          <label htmlFor="pos-due-date" style={{ fontSize: 11.5, color: C.mutedFg, fontWeight: 700, whiteSpace: "nowrap" }}>
+          <label htmlFor="pos-due-date" style={{ fontSize: "var(--text-xs)", color: C.mutedFg, fontWeight: 700, whiteSpace: "nowrap" }}>
             تاريخ استحقاق الآجل (اختياري)
           </label>
           <input
@@ -337,35 +338,36 @@ export function PaymentPanel({ C, total, subtotal, invoiceDiscountAmount, invoic
           <button
             type="button"
             onClick={() => setCouponOpen(true)}
-            style={{ display: "inline-flex", alignItems: "center", gap: 4, background: "none", border: "none", padding: "2px 0", cursor: "pointer", fontFamily: "inherit", fontSize: 11.5, fontWeight: 700, color: C.primary }}
+            style={{ display: "inline-flex", alignItems: "center", gap: 4, background: "none", border: "none", padding: "2px 0", cursor: "pointer", fontFamily: "inherit", fontSize: "var(--text-xs)", fontWeight: 700, color: "var(--pos-primary-ink, var(--pos-primary))" }}
           >
             <ChevronDown aria-hidden size={12} /> هل لديك كوبون خصم؟
           </button>
         ) : (
           <div>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 2 }}>
-              <span style={{ fontSize: 11, color: C.mutedFg, fontWeight: 700 }}>كوبون خصم</span>
+              <span style={{ fontSize: 12, color: C.mutedFg, fontWeight: 700 }}>كوبون خصم</span>
               {!couponCode && (
-                <button type="button" onClick={() => setCouponOpen(false)} style={{ background: "none", border: "none", cursor: "pointer", color: C.mutedFg, fontSize: 11, fontFamily: "inherit" }}>إغلاق</button>
+                <button type="button" onClick={() => setCouponOpen(false)} style={{ background: "none", border: "none", cursor: "pointer", color: C.mutedFg, fontSize: 12, fontFamily: "inherit" }}>إغلاق</button>
               )}
             </div>
             <div style={{ display: "flex", gap: 4 }}>
               <input
+                aria-label="رمز كوبون الخصم"
                 value={couponInput}
                 onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
                 onKeyDown={(e) => { if (e.key === "Enter") onApplyCoupon(); }}
                 placeholder="رمز الكوبون"
                 disabled={!cartLen || couponPending}
-                style={{ minWidth: 0, flex: 1, height: 28, border: `1.5px solid ${couponCode ? C.success : C.border}`, borderRadius: 6, background: C.muted, color: C.fg, padding: "0 8px", fontFamily: "inherit", fontSize: 11.5, fontWeight: 800, direction: "ltr" }}
+                style={{ minWidth: 0, flex: 1, height: 28, border: `1.5px solid ${couponCode ? C.success : C.border}`, borderRadius: 6, background: C.muted, color: C.fg, padding: "0 8px", fontFamily: "inherit", fontSize: 12, fontWeight: 800, direction: "ltr" }}
               />
               {couponCode ? (
-                <button type="button" onClick={onClearCoupon} style={{ height: 28, padding: "0 8px", border: `1px solid ${C.danger}`, borderRadius: 6, background: C.dangerSoft, color: C.danger, fontFamily: "inherit", fontSize: 11.5, fontWeight: 800, cursor: "pointer" }}>إزالة</button>
+                <button type="button" onClick={onClearCoupon} style={{ height: 28, padding: "0 8px", border: `1px solid ${C.danger}`, borderRadius: 6, background: C.dangerSoft, color: "var(--pos-danger-ink, var(--pos-danger))", fontFamily: "inherit", fontSize: 12, fontWeight: 800, cursor: "pointer" }}>إزالة</button>
               ) : (
-                <button type="button" disabled={!cartLen || !couponInput.trim() || couponPending} onClick={onApplyCoupon} style={{ height: 28, padding: "0 10px", border: 0, borderRadius: 6, background: C.primary, color: C.primaryFg, fontFamily: "inherit", fontSize: 11.5, fontWeight: 800, cursor: "pointer" }}>{couponPending ? "…" : "تطبيق"}</button>
+                <button type="button" disabled={!cartLen || !couponInput.trim() || couponPending} onClick={onApplyCoupon} style={{ height: 28, padding: "0 10px", border: 0, borderRadius: 6, background: C.primary, color: C.primaryFg, fontFamily: "inherit", fontSize: 12, fontWeight: 800, cursor: "pointer" }}>{couponPending ? "…" : "تطبيق"}</button>
               )}
             </div>
             {couponCode && (
-              <div style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 11, color: C.success, fontWeight: 800, marginTop: 2 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 12, color: "var(--pos-primary-ink, var(--pos-success))", fontWeight: 800, marginTop: 2 }}>
                 <Check size={12} aria-hidden="true" />
                 <span>{couponLabel ?? couponCode}</span>
               </div>

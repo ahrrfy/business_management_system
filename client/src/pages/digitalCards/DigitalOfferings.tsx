@@ -564,12 +564,12 @@ export default function DigitalOfferings() {
             <div className="min-w-0">
               <div className="font-medium">{o.productName}</div>
               {o.hasCustomImage && (
-                <span className="inline-block rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                <span className="inline-block rounded-full bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">
                   صورة مخصّصة
                 </span>
               )}
               {!o.hasCustomImage && o.inheritsProviderLogo && (
-                <span className="inline-block rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                <span className="inline-block rounded-full bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">
                   شعار المزوّد
                 </span>
               )}
@@ -929,8 +929,10 @@ export default function DigitalOfferings() {
             </div>
 
             <div className="space-y-1">
-              <label className="text-sm font-medium">اسم البطاقة</label>
+              <label htmlFor="do-offering-name" className="text-sm font-medium">اسم البطاقة</label>
               <Input
+                id="do-offering-name"
+                aria-label="اسم البطاقة"
                 value={fName}
                 onChange={(e) => setFName(e.target.value)}
                 placeholder="كارت آسياسيل 10 آلاف"

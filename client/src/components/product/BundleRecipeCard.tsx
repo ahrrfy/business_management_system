@@ -218,7 +218,7 @@ export default function BundleRecipeCard({ bundleVariantId }: { bundleVariantId:
                   <th className="px-3 py-2 text-right font-medium">الكميّة (بالوحدة الأساس)</th>
                   <th className="px-3 py-2 text-right font-medium">كلفة الوحدة</th>
                   <th className="px-3 py-2 text-right font-medium">إجمالي الكلفة</th>
-                  {editing && <th className="px-3 py-2"></th>}
+                  {editing && <th className="px-3 py-2"><span className="sr-only">إجراءات</span></th>}
                 </tr>
               </thead>
               <tbody>
@@ -235,6 +235,7 @@ export default function BundleRecipeCard({ bundleVariantId }: { bundleVariantId:
                             type="number"
                             min={1}
                             step={1}
+                            aria-label={`كمية المكوّن ${r.productName ?? r.componentVariantId}`}
                             value={r.componentBaseQuantity}
                             onChange={(e) => updateQty(r.componentVariantId, parseInt(e.target.value || "1", 10))}
                             className="w-24"

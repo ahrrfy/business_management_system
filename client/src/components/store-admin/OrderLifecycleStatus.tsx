@@ -29,7 +29,7 @@ export function OrderLifecycleStatus({
         {lifecycle?.label ?? orderStatusLabel(status)}
       </span>
       {(lifecycle?.collectionLabel || lifecycle?.remittanceLabel) && (
-        <div className="flex flex-wrap justify-center gap-1 text-[11px] text-muted-foreground">
+        <div className="flex flex-wrap justify-center gap-1 text-2xs text-muted-foreground">
           {lifecycle.collectionLabel && (
             <span>{lifecycle.collectionLabel}</span>
           )}
@@ -43,13 +43,13 @@ export function OrderLifecycleStatus({
       )}
       {lifecycle?.feeLabel && (
         <div
-          className={`text-[11px] ${lifecycle.financialComplete ? "text-muted-foreground" : "text-[var(--sem-warn)]"}`}
+          className={`text-2xs ${lifecycle.financialComplete ? "text-muted-foreground" : "text-[var(--sem-warn)]"}`}
         >
           {lifecycle.feeLabel}
         </div>
       )}
       {latest && (
-        <div className="max-w-56 text-[11px] text-muted-foreground">
+        <div className="max-w-56 text-2xs text-muted-foreground">
           <div>آخر حركة: {latest.label}</div>
           <div>
             <span dir="ltr">{fmtDateTime(latest.occurredAt)}</span>

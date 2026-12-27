@@ -105,17 +105,17 @@ export function ReviewItemRow({
             </span>
           )}
         </p>
-        <p className="font-mono text-[11px] text-muted-foreground" dir="ltr">
+        <p className="font-mono text-2xs text-muted-foreground" dir="ltr">
           {r.sku}
         </p>
         {isOperational && <StocktakeOverlapRow row={r} />}
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-2xs text-muted-foreground">
           الوحدة: {r.baseUnit}
           {r.zone ? ` · المنطقة: ${r.zone}` : ""}
           {r.assignmentName ? ` · ${r.assignmentName}` : ""}
         </p>
         {recDone && r.recount && (
-          <p className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-violet-700">
+          <p className="mt-1 inline-flex items-center gap-1 text-2xs font-semibold text-[var(--sec3-ink)]">
             <Undo2 aria-hidden className="size-3" />
             <span>
               أُعيد عدّه وتأكدت الكمية{" "}
@@ -127,20 +127,20 @@ export function ReviewItemRow({
           </p>
         )}
         {recPending && r.recount && (
-          <p className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-violet-700">
+          <p className="mt-1 inline-flex items-center gap-1 text-2xs font-semibold text-[var(--sec3-ink)]">
             <RefreshCw aria-hidden className="size-3" />
             إعادة عدّ معلّقة (طلبها {r.recount.requestedByName} —{" "}
             {r.recount.reason})
           </p>
         )}
         {r.verify && r.verify.match && !conflictOpen && (
-          <p className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--sem-pos)]">
+          <p className="mt-1 inline-flex items-center gap-1 text-2xs font-semibold text-[var(--sem-pos)]">
             <CheckCheck aria-hidden className="size-3" />
             عدّ تحقّقي مطابق من {r.verify.byName}
           </p>
         )}
         {conflictOpen && r.conflict && (
-          <p className="mt-1 inline-flex items-center gap-1 rounded-md bg-[var(--sem-neg-bg)] px-1.5 py-0.5 text-[11px] font-bold text-[var(--sem-neg)]">
+          <p className="mt-1 inline-flex items-center gap-1 rounded-md bg-[var(--sem-neg-bg)] px-1.5 py-0.5 text-2xs font-bold text-[var(--sem-neg)]">
             <AlertTriangle aria-hidden className="size-3" />
             تعارض: {r.conflict.by1} عدّ{" "}
             <span dir="ltr">{nf(r.conflict.qty1)}</span> — {r.conflict.by2} عدّ{" "}
@@ -148,7 +148,7 @@ export function ReviewItemRow({
           </p>
         )}
         {r.conflict?.resolvedPick && (
-          <p className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-violet-700">
+          <p className="mt-1 inline-flex items-center gap-1 text-2xs font-semibold text-[var(--sec3-ink)]">
             <Scale aria-hidden className="size-3" />
             فُصل في تعارض العدَّين: اعتُمد عدّ{" "}
             {r.conflict.resolvedPick === "FIRST"
@@ -157,7 +157,7 @@ export function ReviewItemRow({
           </p>
         )}
         {r.hasPreCountWorkOrderMove && (
-          <p className="mt-1 inline-flex items-center gap-1 rounded-md bg-[var(--sem-warn-bg)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--sem-warn)]">
+          <p className="mt-1 inline-flex items-center gap-1 rounded-md bg-[var(--sem-warn-bg)] px-1.5 py-0.5 text-2xs font-semibold text-[var(--sem-warn)]">
             <AlertTriangle aria-hidden className="size-3 shrink-0" />
             <span>
               تنبيه قطع زمني: بدء تنفيذ امر شغل بعد العد لامر استلم قبل العد — تحقق هل سحبت القطعة قبل العد لمنع الخصم المزدوج
@@ -205,7 +205,7 @@ export function ReviewItemRow({
         )}
         {r.netAfter !== 0 && (
           <p
-            className={`mt-0.5 text-[10px] ${autoAdjust ? "text-[var(--sem-info)]" : "font-bold text-money-negative"}`}
+            className={`mt-0.5 text-2xs ${autoAdjust ? "text-[var(--sem-info)]" : "font-bold text-money-negative"}`}
           >
             {autoAdjust ? "مُصحَّحة آلياً" : "غير محتسبة!"}
           </p>
@@ -235,7 +235,7 @@ export function ReviewItemRow({
       >
         {r.diff == null ? "—" : signed(r.diff)}
         {r.pct != null && r.diff != null && r.diff !== 0 && (
-          <p className="text-[10px] font-normal text-muted-foreground">
+          <p className="text-2xs font-normal text-muted-foreground">
             ({r.pct.toFixed(1)}٪)
           </p>
         )}
@@ -293,7 +293,7 @@ export function ReviewItemRow({
               type="button"
               size="sm"
               variant="ghost"
-              className="h-6 px-2 text-[11px] text-[var(--sem-neg)]"
+              className="h-6 px-2 text-2xs text-[var(--sem-neg)]"
               onClick={() => {
                 setReopenFor({
                   variantId: r.variantId,

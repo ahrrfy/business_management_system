@@ -223,23 +223,23 @@ export default function ExchangeReconcile() {
 
       <div className="flex flex-wrap items-end gap-2 rounded-xl border border-border/75 bg-muted/35 px-3 py-2">
         <div className="min-w-44 flex-1">
-          <label className="text-[11px] text-muted-foreground mb-0.5 block">الصيرفة</label>
-          <AppSelect className={`${selectCls} w-full h-8 text-xs`} value={String(houseId)} onValueChange={(value) => setHouseId(Number(value))}>
+          <label htmlFor="exchange-rec-house" className="text-2xs text-muted-foreground mb-0.5 block">الصيرفة</label>
+          <AppSelect id="exchange-rec-house" aria-label="الصيرفة" className={`${selectCls} w-full h-8 text-xs`} value={String(houseId)} onValueChange={(value) => setHouseId(Number(value))}>
             <option value={0}>— اختر —</option>
             {houseRows.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}
           </AppSelect>
         </div>
         <div className="w-36">
-          <label className="text-[11px] text-muted-foreground mb-0.5 block">رصيد كشفهم (دينار)</label>
-          <MoneyInput value={statedIqd} onChange={setStatedIqd} allowNegative placeholder="0.00" className="h-8 text-xs" />
+          <label htmlFor="exch-rec-iqd" className="text-2xs text-muted-foreground mb-0.5 block">رصيد كشفهم (دينار)</label>
+          <MoneyInput id="exch-rec-iqd" ariaLabel="رصيد كشفهم بالدينار" value={statedIqd} onChange={setStatedIqd} allowNegative placeholder="0.00" className="h-8 text-xs" />
         </div>
         <div className="w-36">
-          <label className="text-[11px] text-muted-foreground mb-0.5 block">رصيد كشفهم (دولار)</label>
-          <MoneyInput value={statedUsd} onChange={setStatedUsd} allowNegative placeholder="0.00" className="h-8 text-xs" />
+          <label htmlFor="exch-rec-usd" className="text-2xs text-muted-foreground mb-0.5 block">رصيد كشفهم (دولار)</label>
+          <MoneyInput id="exch-rec-usd" ariaLabel="رصيد كشفهم بالدولار" value={statedUsd} onChange={setStatedUsd} allowNegative placeholder="0.00" className="h-8 text-xs" />
         </div>
         <div className="w-36">
-          <label className="text-[11px] text-muted-foreground mb-0.5 block">حتى تاريخ (اختياري)</label>
-          <Input type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} className="h-8 text-xs" dir="ltr" />
+          <label htmlFor="exch-rec-asof" className="text-2xs text-muted-foreground mb-0.5 block">حتى تاريخ (اختياري)</label>
+          <Input id="exch-rec-asof" type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} className="h-8 text-xs" dir="ltr" />
         </div>
         <Button onClick={run} disabled={rec.isFetching} size="sm" className="gap-1.5 h-8 text-xs">
           <ScaleIcon className="h-3.5 w-3.5" aria-hidden />{rec.isFetching ? "جارٍ…" : "تحقق من المطابقة"}
@@ -255,7 +255,7 @@ export default function ExchangeReconcile() {
 
       {r && (
         <>
-          <Card className={`py-2 px-3 gap-1.5 ${r.matched ? "border-money-positive/40" : "border-money-negative/40"}`}>
+          <Card className={`py-2 px-3 gap-1.5 ${r.matched ? "border-[var(--sem-pos)]/40" : "border-[var(--sem-neg)]/40"}`}>
             <div className="flex items-center gap-1.5 text-xs font-semibold">
               {r.matched ? (
                 <><CheckCircle2 className="h-3.5 w-3.5 text-money-positive shrink-0" aria-hidden /> الأرصدة مطابقة</>
@@ -266,7 +266,7 @@ export default function ExchangeReconcile() {
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-x-3 gap-y-1.5 border-t border-border/60 pt-1.5">
               {metrics.map((m) => (
                 <div key={m.label} className="min-w-0">
-                  <div className="text-[11px] text-muted-foreground truncate leading-tight">{m.label}</div>
+                  <div className="text-2xs text-muted-foreground truncate leading-tight">{m.label}</div>
                   <div
                     className={`text-sm font-bold tabular-nums leading-snug ${m.negative ? "text-money-negative" : "text-foreground"}`}
                     dir="ltr"

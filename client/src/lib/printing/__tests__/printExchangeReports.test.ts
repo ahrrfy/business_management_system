@@ -188,7 +188,7 @@ describe("مطبوعات وتقارير وحدة الصيرفة (A4 الرسمي
       expect(openPrintWindow).toHaveBeenCalledOnce();
       const html = vi.mocked(openPrintWindow).mock.calls[0]?.[0] ?? "";
       expect(html).toContain("إيداعات الدولار المعلّقة");
-      expect(html).toContain("REP-PENDING-USD-DEP");
+      expect(html).toContain("تقرير-إيداعات-دولار-معلقة");
       expect(html).toContain("صيرفة المنصور");
       expect(html).toContain("EX-DEP-101");
       expect(html).toContain("5,000");

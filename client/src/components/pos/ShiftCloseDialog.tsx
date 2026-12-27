@@ -332,16 +332,16 @@ export function ShiftCloseDialog({ C, shift, branchId, onClose, onClosed, me, br
                         </span>
                         <span style={{ color: C.mutedFg }}>{p.direction === "IN" ? "وارد" : "صادر"} ({p.count})</span>
                       </span>
-                      <span style={{ fontWeight: 700, color: p.direction === "OUT" ? C.danger : C.fg, direction: "ltr" }}>{fmt(Number(p.total))} د.ع</span>
+                      <span style={{ fontWeight: 700, color: p.direction === "OUT" ? "var(--pos-danger-ink, var(--pos-danger))" : C.fg, direction: "ltr" }}>{fmt(Number(p.total))} د.ع</span>
                     </div>
                   ))}
                   {hasCard && (
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 6, paddingTop: 6, borderTop: `1px dashed ${C.border}`, fontSize: 12.5, fontWeight: 800, color: C.fg }}>
                       <span>صافي البطاقة</span>
-                      <span style={{ direction: "ltr", color: "var(--pos-card-pay)" }}>{fmt(cardIn.minus(cardOut).toNumber())} د.ع</span>
+                      <span style={{ direction: "ltr", color: "var(--pos-card-pay-ink, var(--pos-card-pay))" }}>{fmt(cardIn.minus(cardOut).toNumber())} د.ع</span>
                     </div>
                   )}
-                  <div style={{ marginTop: 6, fontSize: 11.5, color: C.mutedFg, lineHeight: 1.5 }}>
+                  <div style={{ marginTop: 6, fontSize: "var(--text-xs)", color: C.mutedFg, lineHeight: 1.5 }}>
                     مبيعات البطاقة تُحوَّل مباشرة للحساب المصرفي ولا تدخل في عدّ نقد الدرج؛ عدّ النقد الورقي الموجود أمامك فقط.
                   </div>
                 </div>
@@ -368,7 +368,7 @@ export function ShiftCloseDialog({ C, shift, branchId, onClose, onClosed, me, br
                 </div>
               )}
               {diff !== null && (
-                <div style={{ marginTop: 7, fontSize: 14, fontWeight: 700, color: diff >= 0 ? C.success : C.danger, display: "inline-flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
+                <div style={{ marginTop: 7, fontSize: 14, fontWeight: 700, color: diff >= 0 ? "var(--pos-primary-ink, var(--pos-success))" : "var(--pos-danger-ink, var(--pos-danger))", display: "inline-flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
                   <span>الفرق: {diff >= 0 ? "+" : ""}{fmt(diff)} د.ع</span>
                   {diff === 0 && <span style={{ display: "inline-flex", alignItems: "center", gap: 3 }}><Check aria-hidden size={14} strokeWidth={3} /> مطابق تماماً</span>}
                   {diff > 0  && <span>(زيادة)</span>}
@@ -452,10 +452,11 @@ export function ShiftCloseDialog({ C, shift, branchId, onClose, onClosed, me, br
                   </div>
 
                   <div>
-                    <label style={{ display: "block", fontSize: 12, fontWeight: 700, marginBottom: 4, color: C.fg }}>
+                    <label htmlFor="pos-variance-reason-text" style={{ display: "block", fontSize: 12, fontWeight: 700, marginBottom: 4, color: C.fg }}>
                       بيان وتبرير الفرق:
                     </label>
                     <input
+                      id="pos-variance-reason-text"
                       type="text"
                       value={varianceReason}
                       onChange={(e) => setVarianceReason(e.target.value)}

@@ -61,7 +61,7 @@ export function LeaderboardPodium({ rows, period, onRefresh, isRefetching }: Lea
       {/* الرأس والتحكم */}
       <div className="flex items-center justify-between border-b border-border/60 pb-3 mb-4">
         <div className="flex items-center gap-2">
-          <div className="grid size-8 place-items-center rounded-xl bg-amber-500/10 text-amber-500">
+          <div className="grid size-8 place-items-center rounded-xl bg-[var(--sem-warn-bg)] text-[var(--sem-warn)]">
             <Crown aria-hidden className="size-5" />
           </div>
           <div>
@@ -83,6 +83,7 @@ export function LeaderboardPodium({ rows, period, onRefresh, isRefetching }: Lea
               onClick={() => onRefresh()}
               disabled={isRefetching}
               className="h-8 gap-1.5 text-xs font-bold border-border"
+              aria-label="تحديث بيانات الصدارة لحظياً"
               title="تحديث بيانات الصدارة لحظياً"
             >
               <RotateCw aria-hidden className={cn("size-3.5", isRefetching && "animate-spin text-primary")} />
@@ -120,8 +121,8 @@ export function LeaderboardPodium({ rows, period, onRefresh, isRefetching }: Lea
           <PodiumCard
             row={second}
             rank={2}
-            medalColor="border-slate-300 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200"
-            badgeColor="bg-slate-400 text-white"
+            medalColor="border-border bg-muted/65 text-foreground"
+            badgeColor="bg-secondary text-secondary-foreground"
             medalLabel="المركز الثاني"
             cardHeight="md:min-h-[260px]"
             className="order-2 md:order-1"
@@ -135,8 +136,8 @@ export function LeaderboardPodium({ rows, period, onRefresh, isRefetching }: Lea
           <PodiumCard
             row={first}
             rank={1}
-            medalColor="border-amber-400 bg-amber-50/80 dark:bg-amber-950/30 text-amber-800 dark:text-amber-200 shadow-md"
-            badgeColor="bg-amber-500 text-white shadow-xs"
+            medalColor="border-[var(--sem-warn)]/60 bg-[var(--sem-warn-bg)] text-foreground shadow-md"
+            badgeColor="bg-[var(--sem-warn)] text-background shadow-xs"
             medalLabel="بطل الصدارة"
             cardHeight="md:min-h-[300px]"
             isChampion
@@ -149,8 +150,8 @@ export function LeaderboardPodium({ rows, period, onRefresh, isRefetching }: Lea
           <PodiumCard
             row={third}
             rank={3}
-            medalColor="border-amber-700/30 bg-amber-900/5 text-amber-800 dark:text-amber-300"
-            badgeColor="bg-amber-700 text-white"
+            medalColor="border-[var(--sec4-chipbd)] bg-[var(--sec4-chip)]/65 text-foreground"
+            badgeColor="bg-[var(--sec4-icon)] text-background"
             medalLabel="المركز الثالث"
             cardHeight="md:min-h-[240px]"
             className="order-3 md:order-3"
@@ -191,14 +192,19 @@ function PodiumCard({
         "relative flex flex-col items-center justify-between rounded-2xl border-2 p-4 text-center transition-all hover:scale-[1.02]",
         medalColor,
         cardHeight,
-        isChampion && "ring-2 ring-amber-400/40",
+        isChampion && "ring-2 ring-[var(--sem-warn)]/35",
         className,
       )}
     >
       {/* تاج أو شارة المركز */}
-      <div className="absolute -top-3.5 flex items-center gap-1 rounded-full px-3 py-0.5 text-xs font-black shadow-xs tracking-wider" style={{ background: isChampion ? "#f59e0b" : undefined }}>
+      <div
+        className={cn(
+          "absolute -top-3.5 flex items-center gap-1 rounded-full px-3 py-0.5 text-xs font-black shadow-xs tracking-wider",
+          isChampion ? "bg-[var(--sem-warn)] text-background" : "border border-border bg-card text-foreground",
+        )}
+      >
         <span className={badgeColor + " rounded-full px-2 py-0.2"}>{rank}</span>
-        <span className="text-[11px] font-bold">{medalLabel}</span>
+        <span className="text-2xs font-bold">{medalLabel}</span>
       </div>
 
       {/* صورة الموظف */}
@@ -206,7 +212,7 @@ function PodiumCard({
         <div
           className={cn(
             "size-20 sm:size-24 overflow-hidden rounded-full border-4 bg-card shadow-md mx-auto",
-            isChampion ? "border-amber-400" : rank === 2 ? "border-slate-300" : "border-amber-700/40",
+            isChampion ? "border-[var(--sem-warn)]" : rank === 2 ? "border-border" : "border-[var(--sec4-chipbd)]",
           )}
         >
           {photo && !imgError ? (
@@ -223,7 +229,7 @@ function PodiumCard({
           )}
         </div>
         {isChampion && (
-          <div className="absolute -bottom-1 -right-1 grid size-7 place-items-center rounded-full bg-amber-500 text-white shadow-xs">
+          <div className="absolute -bottom-1 -right-1 grid size-7 place-items-center rounded-full bg-[var(--sem-warn)] text-background shadow-xs">
             <Crown aria-hidden className="size-4" />
           </div>
         )}

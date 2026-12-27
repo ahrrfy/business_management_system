@@ -165,7 +165,7 @@ export function ReceptionCustomerSection({
                 size="sm"
                 data-compact-control=""
                 onClick={() => setShowDossier(true)}
-                className="h-6 gap-1 px-2 text-[10px] font-bold border-primary/30 text-primary hover:bg-primary/10 hover:text-primary shrink-0"
+                className="h-6 gap-1 px-2 text-2xs font-bold border-primary/30 text-primary hover:bg-primary/10 hover:text-primary shrink-0"
                 title="فتح ملف العميل الشامل"
               >
                 <User className="size-3" aria-hidden />
@@ -178,7 +178,7 @@ export function ReceptionCustomerSection({
               size="sm"
               data-compact-control=""
               onClick={() => setShowPicker(true)}
-              className="h-6 gap-1 px-2 text-[10px] font-bold border-primary/30 text-primary hover:bg-primary/10 hover:text-primary shrink-0"
+              className="h-6 gap-1 px-2 text-2xs font-bold border-primary/30 text-primary hover:bg-primary/10 hover:text-primary shrink-0"
               title="بحث في السجل واختيار عميل أو تسجيل عميل جديد"
             >
               <Users className="size-3" aria-hidden />
@@ -188,7 +188,7 @@ export function ReceptionCustomerSection({
         }
         identityHeaderExtra={
           <div className="flex items-center gap-1">
-            <span className="text-[9px] font-semibold text-muted-foreground">
+            <span className="text-2xs font-semibold text-muted-foreground">
               فئة السعر
             </span>
             <AppSelect
@@ -199,7 +199,7 @@ export function ReceptionCustomerSection({
                 clearCouponIfApplied();
               }}
               aria-label="فئة السعر"
-              className="h-6 w-20 text-[10px] font-bold"
+              className="h-6 w-20 text-2xs font-bold"
             >
               <option value="RETAIL">مفرد</option>
               <option value="WHOLESALE">جملة</option>

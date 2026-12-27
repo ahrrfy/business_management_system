@@ -268,7 +268,7 @@ function RelatedProductsSession({
           </>
         )}
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-2xs text-muted-foreground">
             تظهر التوصيات في السلة بعنوان «أكمل تجهيزك» وبحد أقصى 4 منتجات
             متاحة.
           </p>

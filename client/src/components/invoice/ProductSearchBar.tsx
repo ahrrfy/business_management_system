@@ -553,22 +553,22 @@ export function ProductSearchBar({
               compact ? "h-9 text-xs" : "h-11 text-sm",
               "pe-10 transition-all duration-200",
               barcodeSearchInputClass,
-              scanStatus === "success" && "border-emerald-500 ring-2 ring-emerald-500/40 bg-emerald-50/20 dark:bg-emerald-950/20",
+              scanStatus === "success" && "border-[var(--sem-pos)] ring-2 ring-[var(--sem-pos)]/35 bg-[var(--sem-pos-bg)]/40",
               scanStatus === "error" && "border-destructive ring-2 ring-destructive/40 bg-destructive/10 animate-pulse",
               inputClassName
             )}
             aria-label="بحث المنتجات"
           />
           {scanStatus === "success" && (
-            <span className="pointer-events-none absolute end-10 top-1/2 -translate-y-1/2 text-emerald-600 font-bold text-xs flex items-center gap-1 bg-emerald-100/90 dark:bg-emerald-950/90 px-1.5 py-0.5 rounded shadow-xs animate-in fade-in zoom-in-95">
-              <CheckCircle2 className="size-3.5 text-emerald-600 dark:text-emerald-400" />
-              <span className="text-[11px]">تمت الإضافة</span>
+            <span className="pointer-events-none absolute end-10 top-1/2 -translate-y-1/2 text-[var(--sem-pos)] font-bold text-xs flex items-center gap-1 bg-[var(--sem-pos-bg)] px-1.5 py-0.5 rounded shadow-xs animate-in fade-in zoom-in-95">
+              <CheckCircle2 className="size-3.5 text-[var(--sem-pos)]" />
+              <span className="text-xs">تمت الإضافة</span>
             </span>
           )}
           {scanStatus === "error" && (
             <span className="pointer-events-none absolute end-10 top-1/2 -translate-y-1/2 text-destructive font-bold text-xs flex items-center gap-1 bg-destructive/15 dark:bg-destructive/30 px-1.5 py-0.5 rounded shadow-xs animate-in fade-in zoom-in-95">
               <AlertCircle className="size-3.5 text-destructive" />
-              <span className="text-[11px]">غير موجود</span>
+              <span className="text-xs">غير موجود</span>
             </span>
           )}
           {query && scanStatus === "idle" && (
@@ -591,9 +591,9 @@ export function ProductSearchBar({
           <div
             className={cn(
               "flex flex-1 items-center justify-center gap-1.5 rounded-lg border font-bold sm:flex-none transition-colors",
-              compact ? "h-9 px-2.5 text-[11px]" : "h-11 px-3 text-xs",
+              compact ? "h-9 px-2.5 text-xs" : "h-11 px-3 text-xs",
               scanStatus === "success"
-                ? "border-emerald-500 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300"
+                ? "border-[var(--sem-pos)] bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]"
                 : scanStatus === "error"
                 ? "border-destructive bg-destructive/10 text-destructive"
                 : "border-primary/50 bg-primary/10 text-primary"
@@ -604,7 +604,7 @@ export function ProductSearchBar({
           <div
             className={cn(
               "flex shrink-0 items-center rounded-md bg-muted px-2 py-1 font-semibold text-muted-foreground",
-              compact ? "text-[10px]" : "text-[11px]"
+              compact ? "text-2xs" : "text-xs"
             )}
           >
             F2 للبحث
@@ -639,13 +639,13 @@ export function ProductSearchBar({
                   <div className="text-sm font-bold text-foreground">
                     {p.name}
                     {p.isService && (
-                      <span className="ms-2 rounded-full bg-[var(--sem-pos-bg)] px-2 py-0.5 text-[10px] font-bold text-[var(--sem-pos)]">خدمة</span>
+                      <span className="ms-2 rounded-full bg-[var(--sem-pos-bg)] px-2 py-0.5 text-2xs font-bold text-[var(--sem-pos)]">خدمة</span>
                     )}
                     {p.isBundle && (
-                      <span className="ms-2 rounded-full bg-[var(--sem-info-bg)] px-2 py-0.5 text-[10px] font-bold text-[var(--sem-info)]">بكج</span>
+                      <span className="ms-2 rounded-full bg-[var(--sem-info-bg)] px-2 py-0.5 text-2xs font-bold text-[var(--sem-info)]">بكج</span>
                     )}
                   </div>
-                  <div className="mt-1 flex flex-wrap gap-2 text-[11px] text-muted-foreground">
+                  <div className="mt-1 flex flex-wrap gap-2 text-xs text-muted-foreground">
                     <span>{p.sku}</span>
                     <span>•</span>
                     <span>{p.unitName}</span>
@@ -678,15 +678,15 @@ export function ProductSearchBar({
                   </div>
                 </div>
                 <div className="flex shrink-0 flex-col items-end justify-center">
-                  <div dir="ltr" className="text-base font-extrabold text-primary">
+                  <div dir="ltr" className="text-base font-extrabold text-primary tabular-nums">
                     {fmtNum(p.price)}
                   </div>
-                  <div className="text-[10px] text-muted-foreground">
+                  <div className="text-2xs text-muted-foreground">
                     د.ع / {p.unitName}
                     {/* PUR-UNIT-01: على جانب الشراء السعر مشتقٌّ من آخر تكلفةٍ × معامل الوحدة —
                         ليست ورقة المورّد. الوسم يُعلم المستعمل أنّه قابل للتعديل قبل الإرسال. */}
                     {isPurchase && (
-                      <span className="ms-1 rounded bg-muted px-1 py-0.5 text-[9px] font-bold text-muted-foreground">
+                      <span className="ms-1 rounded bg-muted px-1 py-0.5 text-2xs font-bold text-muted-foreground">
                         تقديريّ
                       </span>
                     )}

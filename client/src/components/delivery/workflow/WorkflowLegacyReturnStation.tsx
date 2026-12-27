@@ -541,6 +541,7 @@ function LegacyReturnContext({
               onSubmit={(value) => {
                 if (value.trim()) void onLookup(value.trim());
               }}
+              aria-label="امسح أو أدخل رقم الطلب أو الفاتورة"
               placeholder="امسح أو أدخل رقم الطلب أو الفاتورة"
               className="flex-1"
               inputClassName="text-center font-mono font-bold placeholder:font-sans placeholder:font-normal"

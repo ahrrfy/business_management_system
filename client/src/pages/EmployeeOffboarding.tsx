@@ -50,8 +50,10 @@ export default function EmployeeOffboarding() {
           <CardTitle className="text-base">اختر الموظّف</CardTitle>
         </CardHeader>
         <CardContent className="max-w-md space-y-1">
-          <Label className="text-xs">الموظّف</Label>
+          <Label htmlFor="offboarding-employee" className="text-xs">الموظّف</Label>
           <AppSelect
+            id="offboarding-employee"
+            aria-label="الموظّف"
             value={employeeId == null ? "" : String(employeeId)}
             onValueChange={(v) => setEmployeeId(v ? Number(v) : null)}
             className="h-10"
@@ -148,7 +150,7 @@ export default function EmployeeOffboarding() {
                       </CardTitle>
                       <span
                         className={cn(
-                          "shrink-0 rounded-md px-2 py-0.5 text-[10px] font-extrabold",
+                          "shrink-0 rounded-md px-2 py-0.5 text-2xs font-extrabold",
                           isHardBlocker
                             ? "bg-destructive/15 text-destructive"
                             : isSettledInTerm

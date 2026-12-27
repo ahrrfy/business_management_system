@@ -73,11 +73,11 @@ export function AttendanceTimeFields({
                   htmlFor="fx-break"
                   className="text-xs flex items-center gap-1.5"
                 >
-                  <Coffee aria-hidden className="size-3.5 text-amber-600" />
+                  <Coffee aria-hidden className="size-3.5 text-[var(--sem-warn)]" />
                   استراحة / زمنية أثناء الدوام (دقائق — تُطرح من المدى)
                 </Label>
                 {Number(fix.breakMinutes) > 0 && (
-                  <span className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                  <span className="text-2xs font-medium text-[var(--sem-warn)]">
                     {formatDurationArabic(Number(fix.breakMinutes))}
                   </span>
                 )}
@@ -101,7 +101,7 @@ export function AttendanceTimeFields({
                       key={p.label}
                       type="button"
                       onClick={() => setFixTime({ breakMinutes: p.mins })}
-                      className={`rounded border px-2 py-1 text-[10px] transition-colors ${
+                      className={`rounded border px-2 py-1 text-2xs transition-colors ${
                         fix.breakMinutes === p.mins
                           ? "border-primary bg-primary/10 font-medium text-primary"
                           : "bg-background hover:bg-muted"
@@ -155,7 +155,7 @@ export function AttendanceTimeFields({
                   </span>
                   <div className="flex items-center gap-2">
                     {sSpan != null && (
-                      <span className="text-[11px] text-primary font-medium">
+                      <span className="text-2xs text-primary font-medium">
                         <bdi dir="ltr" className="tabular-nums">
                           {sSpan.toFixed(2)}
                         </bdi>{" "}
@@ -171,6 +171,7 @@ export function AttendanceTimeFields({
                           )
                         }
                         className="text-destructive hover:opacity-80"
+                        aria-label="حذف الفترة"
                         title="حذف الفترة"
                       >
                         <Trash2 aria-hidden className="size-3.5" />
@@ -180,10 +181,12 @@ export function AttendanceTimeFields({
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <Label className="text-[10px] text-muted-foreground">
+                    <Label htmlFor={`fx-session-in-${idx}`} className="text-xs text-muted-foreground">
                       وقت الدخول
                     </Label>
                     <Input
+                      id={`fx-session-in-${idx}`}
+                      aria-label={`وقت الدخول للفترة ${idx + 1}`}
                       type="time"
                       dir="ltr"
                       className="h-8 text-xs"
@@ -197,10 +200,12 @@ export function AttendanceTimeFields({
                     />
                   </div>
                   <div>
-                    <Label className="text-[10px] text-muted-foreground">
+                    <Label htmlFor={`fx-session-out-${idx}`} className="text-xs text-muted-foreground">
                       وقت الانصراف
                     </Label>
                     <Input
+                      id={`fx-session-out-${idx}`}
+                      aria-label={`وقت الانصراف للفترة ${idx + 1}`}
                       type="time"
                       dir="ltr"
                       className="h-8 text-xs"
@@ -224,7 +229,7 @@ export function AttendanceTimeFields({
                   </div>
                 </div>
                 {idx === fix.sessions.length - 1 && (
-                  <label className="flex items-center gap-2 text-[11px] text-muted-foreground pt-0.5">
+                  <label className="flex items-center gap-2 text-2xs text-muted-foreground pt-0.5">
                     <input
                       type="checkbox"
                       className="size-3"
@@ -246,7 +251,7 @@ export function AttendanceTimeFields({
           })}
 
           {splitSummary && splitSummary.breaks.length > 0 && (
-            <div className="rounded border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-800 dark:text-amber-200 flex items-center justify-between">
+            <div className="flex items-center justify-between rounded border border-[var(--sem-warn)]/35 bg-[var(--sem-warn-bg)] px-2.5 py-1.5 text-xs text-[var(--sem-warn)]">
               <span className="inline-flex items-center gap-1.5">
                 <Coffee aria-hidden className="size-3.5" />
                 استراحة / زمنية بين الفترات (

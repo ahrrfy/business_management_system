@@ -661,7 +661,7 @@ export default function ReservationsHub({ embedded = false, fixedBranchId, curre
                         <div className="flex items-center gap-1.5">
                           <Badge variant={STATUS_VARIANT[st]} className="whitespace-nowrap px-2.5">{STATUS_LABEL[st] ?? st}</Badge>
                           {expiringSoon && (
-                            <Badge variant="outline" className="border-[var(--sem-warn)] text-[var(--sem-warn)] font-bold text-[10px]">
+                            <Badge variant="outline" className="border-[var(--sem-warn)] text-[var(--sem-warn)] font-bold text-2xs">
                               ينتهي قريباً
                             </Badge>
                           )}
@@ -848,7 +848,7 @@ export default function ReservationsHub({ embedded = false, fixedBranchId, curre
                 <SplitTenderButton draft={splitTender} due={convertSplitDueStr} disabled={isConversionBusy || convert.isPending || !D(convertSplitDueStr).gt(0)} />
                 {splitTender.active && <span className="text-xs font-bold text-primary">{summarizeTenderLegs(splitTender.parts).compactSummaryAr}</span>}
               </div>
-              <p className="text-[11px] text-muted-foreground">النقد يُضاف إلى مبلغ الدرج. البطاقة تُسجّل منفصلة بإثبات الجهاز.</p>
+              <p className="text-2xs text-muted-foreground">النقد يُضاف إلى مبلغ الدرج. البطاقة تُسجّل منفصلة بإثبات الجهاز.</p>
             </div>
 
             {!splitTender.active && convertAmount.trim() && D(convertAmount.trim() || "0").gt(0) ? (

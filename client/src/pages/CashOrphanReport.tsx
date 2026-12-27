@@ -291,7 +291,7 @@ export default function CashOrphanReport() {
         <div className="flex flex-wrap items-end gap-3">
           <PeriodFilter value={period} onChange={setPeriod} />
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground">الفرع</label>
+            <label className="text-2xs text-muted-foreground">الفرع</label>
             <ScopedBranchSelect
               className="h-9"
               user={me.data}
@@ -305,7 +305,31 @@ export default function CashOrphanReport() {
       }
     >
       {/* تبويبات الفئات */}
-      <div className="flex gap-1">
+      <div
+        role="tablist"
+        aria-label="تصنيف الحركات النقدية غير المربوطة"
+        onKeyDown={(e) => {
+          const keys: Tab[] = ["all", "TREASURY", "TRUE_ORPHAN"];
+          const idx = keys.indexOf(tab);
+          const nextIdx =
+            e.key === "ArrowLeft"
+              ? (idx + 1) % keys.length
+              : e.key === "ArrowRight"
+                ? (idx - 1 + keys.length) % keys.length
+                : e.key === "Home"
+                  ? 0
+                  : e.key === "End"
+                    ? keys.length - 1
+                    : -1;
+          if (nextIdx >= 0) {
+            e.preventDefault();
+            setTab(keys[nextIdx]);
+            const btns = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+            btns[nextIdx]?.focus();
+          }
+        }}
+        className="inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] backdrop-blur-lg [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
         {([
           { key: "all" as Tab, label: "الكلّ" as ReactNode },
           { key: "TREASURY" as Tab, label: (<span className="inline-flex items-center gap-1"><Building2 aria-hidden className="size-3.5" />خزينة إدارية</span>) as ReactNode },
@@ -314,11 +338,15 @@ export default function CashOrphanReport() {
           <button
             key={t.key}
             type="button"
+            role="tab"
+            tabIndex={tab === t.key ? 0 : -1}
+            aria-selected={tab === t.key}
+            onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
             onClick={() => setTab(t.key)}
-            className={`rounded-md px-3 py-1.5 text-xs transition ${
+            className={`inline-flex min-h-8 shrink-0 items-center whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))] ${
               tab === t.key
-                ? "bg-primary text-primary-foreground font-medium"
-                : "bg-muted/60 text-foreground/70 hover:bg-accent"
+                ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] font-semibold text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+                : "border-transparent font-medium text-muted-foreground hover:text-foreground"
             }`}
           >
             {t.label}

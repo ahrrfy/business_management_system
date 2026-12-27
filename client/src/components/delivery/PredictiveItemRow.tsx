@@ -96,7 +96,7 @@ export const PredictiveItemRow = React.memo(function PredictiveItemRow({
         </div>
 
         {/* شارة حالة الطرد */}
-        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border bg-background/80 text-foreground">
+        <span className="text-2xs font-bold px-2 py-0.5 rounded-full border bg-background/80 text-foreground">
           {statusMeta.label}
         </span>
       </div>
@@ -124,7 +124,7 @@ export const PredictiveItemRow = React.memo(function PredictiveItemRow({
       </div>
 
       {/* السطر الثالث: جهة التوصيل والمبلغ المطلوب وشارات التطابق */}
-      <div className="flex items-center justify-between gap-2 pt-1 border-t border-border/40 text-[11px]">
+      <div className="flex items-center justify-between gap-2 pt-1 border-t border-border/40 text-2xs">
         <div className="flex items-center gap-2 flex-wrap">
           <span className="inline-flex items-center gap-1 text-muted-foreground">
             {isCompany ? (
@@ -139,42 +139,42 @@ export const PredictiveItemRow = React.memo(function PredictiveItemRow({
           {item.matchedOn?.map((kind) => {
             if (kind === "PHONE") {
               return (
-                <span key={kind} className="text-[10px] font-bold bg-emerald-500/10 text-emerald-700 px-1.5 py-0.2 rounded border border-emerald-500/30">
+                <span key={kind} className="text-2xs font-bold bg-[var(--sem-pos-bg)] text-[var(--sem-pos)] px-1.5 py-0.5 rounded border border-[var(--sem-pos)]/30">
                   تطابق هاتف
                 </span>
               );
             }
             if (kind === "CUSTOMER_NAME") {
               return (
-                <span key={kind} className="text-[10px] font-bold bg-blue-500/10 text-blue-700 px-1.5 py-0.2 rounded border border-blue-500/30">
+                <span key={kind} className="text-2xs font-bold bg-[var(--sem-info-bg)] text-[var(--sem-info)] px-1.5 py-0.5 rounded border border-[var(--sem-info)]/30">
                   تطابق اسم
                 </span>
               );
             }
             if (kind === "INVOICE_NUMBER") {
               return (
-                <span key={kind} className="text-[10px] font-bold bg-purple-500/10 text-purple-700 px-1.5 py-0.2 rounded border border-purple-500/30">
+                <span key={kind} className="rounded border border-[var(--sec3-chipbd)] bg-[var(--sec3-chip)] px-1.5 py-0.5 text-2xs font-bold text-[var(--sec3-ink)]">
                   تطابق فاتورة
                 </span>
               );
             }
             if (kind === "CONSIGNMENT_NUMBER") {
               return (
-                <span key={kind} className="text-[10px] font-bold bg-amber-500/10 text-amber-700 px-1.5 py-0.2 rounded border border-amber-500/30">
+                <span key={kind} className="text-2xs font-bold bg-[var(--sem-warn-bg)] text-[var(--sem-warn)] px-1.5 py-0.5 rounded border border-[var(--sem-warn)]/30">
                   تطابق إرسالية
                 </span>
               );
             }
             if (kind === "ADDRESS") {
               return (
-                <span key={kind} className="text-[10px] font-bold bg-indigo-500/10 text-indigo-700 px-1.5 py-0.2 rounded border border-indigo-500/30">
+                <span key={kind} className="rounded border border-[var(--sec1-chipbd)] bg-[var(--sec1-chip)] px-1.5 py-0.5 text-2xs font-bold text-[var(--sec1-ink)]">
                   تطابق عنوان
                 </span>
               );
             }
             if (kind === "ORDER_NUMBER") {
               return (
-                <span key={kind} className="text-[10px] font-bold bg-sky-500/10 text-sky-700 px-1.5 py-0.2 rounded border border-sky-500/30">
+                <span key={kind} className="text-2xs font-bold bg-[var(--sem-info-bg)] text-[var(--sem-info)] px-1.5 py-0.5 rounded border border-[var(--sem-info)]/30">
                   تطابق طلب
                 </span>
               );

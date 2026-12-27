@@ -105,9 +105,9 @@ export default function StoreCategories() {
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <p className="truncate text-sm font-bold">{c.name}</p>
-                  {!c.showInStore && <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-bold text-muted-foreground">مخفيّ</span>}
+                  {!c.showInStore && <span className="rounded-full bg-muted px-2 py-0.5 text-2xs font-bold text-muted-foreground">مخفيّ</span>}
                 </div>
-                <p className="text-[11px] text-muted-foreground">{c.productCount} منتج{c.description ? ` · ${c.description}` : ""}</p>
+                <p className="text-2xs text-muted-foreground">{c.productCount} منتج{c.description ? ` · ${c.description}` : ""}</p>
               </div>
               <button onClick={() => visM.mutate({ id: c.id, showInStore: !c.showInStore })} title={c.showInStore ? "إخفاء من المتجر" : "إظهار في المتجر"} aria-label="إظهار/إخفاء" className={`flex size-8 items-center justify-center rounded-lg border border-border transition hover:bg-accent ${c.showInStore ? "text-[var(--sem-pos)]" : "text-muted-foreground"}`}>
                 {c.showInStore ? <Eye aria-hidden className="size-4" /> : <EyeOff aria-hidden className="size-4" />}
@@ -168,7 +168,7 @@ function AssignDialog({ category, onClose, onDone }: { category: { id: number; n
                 <button key={p.id} onClick={() => toggle(p.id)} className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-right text-sm transition hover:bg-accent ${on ? "bg-primary/10" : ""}`}>
                   <span className={`flex size-5 shrink-0 items-center justify-center rounded border ${on ? "border-primary bg-primary text-primary-foreground" : "border-border"}`}>{on && <Check aria-hidden className="size-3.5" />}</span>
                   <span className="min-w-0 flex-1 truncate">{p.name}</span>
-                  {p.categoryName && <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] text-muted-foreground">{p.categoryName}</span>}
+                  {p.categoryName && <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-2xs text-muted-foreground">{p.categoryName}</span>}
                 </button>
               );
             })

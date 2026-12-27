@@ -24,7 +24,7 @@ export function CountPortalPinScreen({
       <div className="relative w-full max-w-sm overflow-hidden rounded-3xl border border-border/85 bg-card p-6 text-center shadow-[0_18px_42px_-16px_rgba(15,23,42,0.16)]">
         <span
           aria-hidden
-          className="absolute inset-x-0 top-0 h-1 bg-gradient-to-l from-[#0A6B53] via-[#0E8A6B] to-[#C8940A]"
+          className="absolute inset-x-0 top-0 h-1 bg-gradient-to-l from-primary via-primary/85 to-[var(--chart-3)]"
         />
 
         <div className="mb-4 flex flex-col items-center gap-2">
@@ -33,12 +33,12 @@ export function CountPortalPinScreen({
             alt="مكتبة ومطبعة العربية"
             className="h-12 w-auto object-contain"
           />
-          <span className="text-xs font-extrabold text-[#0A6B53] dark:text-[#34D399]">
+          <span className="text-xs font-extrabold text-primary">
             مكتبة ومطبعة العربية
           </span>
         </div>
 
-        <div className="mx-auto mb-3 grid size-14 place-items-center rounded-2xl border border-[#0A6B53]/20 bg-gradient-to-b from-background to-[#0A6B53]/10 shadow-2xs">
+        <div className="mx-auto mb-3 grid size-14 place-items-center rounded-2xl border border-primary/20 bg-gradient-to-b from-background to-primary/10 shadow-2xs">
           <img
             src="/icons/home/inventory.webp"
             alt=""
@@ -60,13 +60,14 @@ export function CountPortalPinScreen({
         </div>
 
         <p className="mt-3.5 flex items-center justify-center gap-1.5 text-xs font-bold text-foreground">
-          <KeyRound aria-hidden className="size-3.5 text-[#C8940A]" />
+          <KeyRound aria-hidden className="size-3.5 text-[var(--chart-3)]" />
           <span>أدخل رمز الدخول (PIN) المكوّن من 4 أرقام</span>
         </p>
 
         <div dir="ltr" className="my-4">
           <InputOTP
             maxLength={4}
+            aria-label="رمز الدخول (PIN) المكوّن من 4 أرقام"
             value={pin}
             onChange={onPinChange}
             onComplete={(v: string) => onSubmitPin(v)}
@@ -81,7 +82,7 @@ export function CountPortalPinScreen({
                 <InputOTPSlot
                   key={idx}
                   index={idx}
-                  className="h-14 w-14 rounded-2xl border-2 border-border/90 bg-muted/35 text-2xl font-black tabular-nums shadow-2xs transition-all first:rounded-l-2xl last:rounded-r-2xl data-[active=true]:border-[#0A6B53] data-[active=true]:bg-background data-[active=true]:ring-4 data-[active=true]:ring-[#0A6B53]/15"
+                  className="h-14 w-14 rounded-2xl border-2 border-border/90 bg-muted/35 text-2xl font-black tabular-nums shadow-2xs transition-all first:rounded-l-2xl last:rounded-r-2xl data-[active=true]:border-primary data-[active=true]:bg-background data-[active=true]:ring-4 data-[active=true]:ring-primary/15"
                 />
               ))}
             </InputOTPGroup>
@@ -99,15 +100,15 @@ export function CountPortalPinScreen({
 
         <Button
           size="lg"
-          className="h-12 w-full rounded-xl bg-[#0A6B53] text-base font-extrabold text-white shadow-[0_8px_18px_-6px_rgba(10,107,83,0.45)] hover:bg-[#085743]"
+          className="h-12 w-full rounded-xl text-base font-extrabold"
           disabled={pin.length !== 4 || isPending}
           onClick={() => onSubmitPin(pin)}
         >
           {isPending ? ACTION_LABELS.verifying : "دخول"}
         </Button>
 
-        <p className="mt-4 flex items-center justify-center gap-1 text-[11px] leading-relaxed text-muted-foreground">
-          <ShieldCheck aria-hidden className="size-3.5 shrink-0 text-[#0A6B53] dark:text-[#34D399]" />
+        <p className="mt-4 flex items-center justify-center gap-1 text-2xs leading-relaxed text-muted-foreground">
+          <ShieldCheck aria-hidden className="size-3.5 shrink-0 text-primary" />
           <span>جلسة مقيّدة بمنطقتك — كل عدّة تُوثَّق باسمك ووقتها.</span>
         </p>
       </div>

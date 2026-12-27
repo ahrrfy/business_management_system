@@ -109,18 +109,18 @@ export function OperationalRadarCard({
                 <CardTitle className="text-base font-semibold text-foreground">
                   مراقبة العمليات والمخالفات المالية
                 </CardTitle>
-                <span className="inline-flex items-center rounded-full bg-destructive/15 px-2 py-0.5 text-[11px] font-semibold text-destructive">
+                <span className="inline-flex items-center rounded-full bg-destructive/15 px-2 py-0.5 text-xs font-semibold text-destructive tabular-nums">
                   {fmtAr(radarAlerts.length)} مؤشرات
                 </span>
                 {criticalCount > 0 && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-destructive/20 px-2 py-0.5 text-[11px] font-medium text-destructive">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-destructive/20 px-2 py-0.5 text-xs font-medium text-destructive tabular-nums">
                     <AlertTriangle className="size-3" aria-hidden />
                     {fmtAr(criticalCount)} حرج
                   </span>
                 )}
                 {isDegraded && (
                   <span
-                    className="inline-flex items-center rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground"
+                    className="inline-flex items-center rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground"
                     title="تعذّر استكمال بعض مصادر الفحص"
                   >
                     فحص جزئي
@@ -159,7 +159,7 @@ export function OperationalRadarCard({
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
                       <span
-                        className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                        className={`inline-flex items-center rounded px-1.5 py-0.5 text-2xs font-medium ${
                           isCritical
                             ? "bg-destructive/10 text-destructive"
                             : "bg-[var(--sem-warn-bg)] text-[var(--sem-warn)]"
@@ -176,7 +176,7 @@ export function OperationalRadarCard({
                     </p>
                   </div>
 
-                  <div className="mt-2.5 flex items-center justify-between border-t border-border/40 pt-2 text-[11px] text-muted-foreground">
+                  <div className="mt-2.5 flex items-center justify-between border-t border-border/40 pt-2 text-xs text-muted-foreground">
                     <div>
                       الحالات:{" "}
                       <span className="font-semibold text-foreground tabular-nums" dir="ltr">

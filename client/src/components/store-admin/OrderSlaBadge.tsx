@@ -25,7 +25,7 @@ export function OrderSlaBadge({
   const createdDate = new Date(createdAt);
   const createdTime = createdDate.getTime();
   if (isNaN(createdTime)) {
-    return <span className="text-[11px] text-muted-foreground">—</span>;
+    return <span className="text-2xs text-muted-foreground">—</span>;
   }
 
   const now = Date.now();
@@ -39,7 +39,7 @@ export function OrderSlaBadge({
         : `جُهّز في ${fulfillmentDurationMinutes} دقيقة`;
     return (
       <div
-        className="inline-flex items-center gap-1 rounded-md border border-[var(--sem-pos)]/30 bg-[var(--sem-pos-bg)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--sem-pos)]"
+        className="inline-flex items-center gap-1 rounded-md border border-[var(--sem-pos)]/30 bg-[var(--sem-pos-bg)] px-1.5 py-0.5 text-2xs font-semibold text-[var(--sem-pos)]"
         title={durationLabel}
       >
         <CheckCircle2 className="size-3 shrink-0" aria-hidden />
@@ -53,7 +53,7 @@ export function OrderSlaBadge({
     const hours = Math.floor(diffMinutes / 60);
     const timeLabel = hours > 24 ? `${Math.floor(hours / 24)} يوم` : hours > 0 ? `${hours} ساعة` : `${diffMinutes} د`;
     return (
-      <span className="text-[11px] text-muted-foreground" title={createdDate.toLocaleString("ar-IQ-u-nu-latn")}>
+      <span className="text-2xs text-muted-foreground" title={createdDate.toLocaleString("ar-IQ-u-nu-latn")}>
         منذ {timeLabel}
       </span>
     );
@@ -99,12 +99,12 @@ export function OrderSlaBadge({
   if (diffMinutes < 15) {
     return (
       <div className="flex flex-col items-start gap-0.5">
-        <span className="inline-flex items-center gap-1 rounded-md border border-[var(--sem-pos)]/30 bg-[var(--sem-pos-bg)] px-1.5 py-0.5 text-[11px] font-bold text-[var(--sem-pos)]" title="طلب جديد وصل تواً">
+        <span className="inline-flex items-center gap-1 rounded-md border border-[var(--sem-pos)]/30 bg-[var(--sem-pos-bg)] px-1.5 py-0.5 text-2xs font-bold text-[var(--sem-pos)]" title="طلب جديد وصل تواً">
           <Clock className="size-3 shrink-0" aria-hidden />
           <span>جديد (منذ {diffMinutes} د)</span>
         </span>
         {expiryLabel && (
-          <span className={`text-[10px] ${isExpired ? "font-bold text-[var(--sem-neg)]" : "text-muted-foreground"}`}>
+          <span className={`text-2xs ${isExpired ? "font-bold text-[var(--sem-neg)]" : "text-muted-foreground"}`}>
             {expiryLabel}
           </span>
         )}
@@ -115,12 +115,12 @@ export function OrderSlaBadge({
   if (diffMinutes < 45) {
     return (
       <div className="flex flex-col items-start gap-0.5">
-        <span className="inline-flex items-center gap-1 rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-1.5 py-0.5 text-[11px] font-bold text-[var(--sem-warn)]" title="طلب بحاجة لمتابعة وتثبيت">
+        <span className="inline-flex items-center gap-1 rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-1.5 py-0.5 text-2xs font-bold text-[var(--sem-warn)]" title="طلب بحاجة لمتابعة وتثبيت">
           <Timer className="size-3 shrink-0" aria-hidden />
           <span>متأخر (منذ {diffMinutes} د)</span>
         </span>
         {expiryLabel && (
-          <span className={`text-[10px] ${isExpired ? "font-bold text-[var(--sem-neg)]" : "text-muted-foreground"}`}>
+          <span className={`text-2xs ${isExpired ? "font-bold text-[var(--sem-neg)]" : "text-muted-foreground"}`}>
             {expiryLabel}
           </span>
         )}
@@ -135,12 +135,12 @@ export function OrderSlaBadge({
 
   return (
     <div className="flex flex-col items-start gap-0.5">
-      <span className={`inline-flex items-center gap-1 rounded-md border border-[var(--sem-neg)]/50 bg-[var(--sem-neg-bg)] px-1.5 py-0.5 text-[11px] font-bold text-[var(--sem-neg)] ${isUrgentPending ? "animate-pulse" : ""}`} title={isUrgentPending ? "طلب حرج مهمل لأكثر من 45 دقيقة!" : `قيد المعالجة منذ ${displayTime}`}>
+      <span className={`inline-flex items-center gap-1 rounded-md border border-[var(--sem-neg)]/50 bg-[var(--sem-neg-bg)] px-1.5 py-0.5 text-2xs font-bold text-[var(--sem-neg)] ${isUrgentPending ? "animate-pulse" : ""}`} title={isUrgentPending ? "طلب حرج مهمل لأكثر من 45 دقيقة!" : `قيد المعالجة منذ ${displayTime}`}>
         <Flame className="size-3 shrink-0" aria-hidden />
         <span>عاجل! منذ {displayTime}</span>
       </span>
       {expiryLabel && (
-        <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-[var(--sem-neg)]">
+        <span className="inline-flex items-center gap-0.5 text-2xs font-bold text-[var(--sem-neg)]">
           <AlertCircle className="size-2.5 shrink-0" aria-hidden />
           {expiryLabel}
         </span>

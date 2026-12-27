@@ -176,7 +176,7 @@ export function StudioPreviewSubmitBar({
             </span>
             <div className="flex items-center gap-1.5">
               {isAiActive && (
-                <Badge variant="outline" className="text-[11px] text-primary border-primary/30">
+                <Badge variant="outline" className="text-2xs text-primary border-primary/30">
                   معالجة الاستوديو
                 </Badge>
               )}
@@ -223,10 +223,10 @@ export function StudioPreviewSubmitBar({
           {fallbackApplied && !isAiEnhancing && (
             <div
               data-testid="ai-fallback-badge"
-              className="mt-2 text-[11px] text-muted-foreground bg-muted/50 rounded-lg p-2 px-3 flex items-center justify-between"
+              className="mt-2 text-2xs text-muted-foreground bg-muted/50 rounded-lg p-2 px-3 flex items-center justify-between"
             >
               <span>تم تفعيل المعالجة المحلية السريعة (حفظ الأصل بأمان ودون تعطيل)</span>
-              <Badge variant="outline" className="text-[10px] font-normal">
+              <Badge variant="outline" className="text-2xs font-normal">
                 بديل محلي آمن
               </Badge>
             </div>

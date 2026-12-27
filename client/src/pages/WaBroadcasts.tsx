@@ -295,8 +295,8 @@ function SegmentBuilder({
 
         {isAdmin ? (
           <div className="space-y-1.5">
-            <label className="text-xs text-muted-foreground">الفرع (يحدّد أيضاً نطاق نشاط الشراء المقاس)</label>
-            <AppSelect className={`${selectCls} w-full sm:w-64`} value={value.branchId} onValueChange={(next) => set("branchId", next)}>
+            <label htmlFor="wa-seg-branch" className="text-xs text-muted-foreground">الفرع (يحدّد أيضاً نطاق نشاط الشراء المقاس)</label>
+            <AppSelect id="wa-seg-branch" aria-label="الفرع" className={`${selectCls} w-full sm:w-64`} value={value.branchId} onValueChange={(next) => set("branchId", next)}>
               <option value="">كل الفروع</option>
               {branches.map((b) => (
                 <option key={b.id} value={b.id}>{b.name}</option>
@@ -309,37 +309,37 @@ function SegmentBuilder({
 
         <div className="grid sm:grid-cols-2 gap-3">
           <div className="space-y-1.5">
-            <label className="text-xs text-muted-foreground">الرصيد الحالي — من (د.ع)</label>
-            <MoneyInput value={value.balanceMin} onChange={(v) => set("balanceMin", v)} allowNegative placeholder="بلا حدّ أدنى" />
+            <label htmlFor="wa-bal-min" className="text-xs text-muted-foreground">الرصيد الحالي — من (د.ع)</label>
+            <MoneyInput id="wa-bal-min" ariaLabel="الرصيد الحالي من" value={value.balanceMin} onChange={(v) => set("balanceMin", v)} allowNegative placeholder="بلا حدّ أدنى" />
           </div>
           <div className="space-y-1.5">
-            <label className="text-xs text-muted-foreground">الرصيد الحالي — إلى (د.ع)</label>
-            <MoneyInput value={value.balanceMax} onChange={(v) => set("balanceMax", v)} allowNegative placeholder="بلا حدّ أعلى" />
+            <label htmlFor="wa-bal-max" className="text-xs text-muted-foreground">الرصيد الحالي — إلى (د.ع)</label>
+            <MoneyInput id="wa-bal-max" ariaLabel="الرصيد الحالي إلى" value={value.balanceMax} onChange={(v) => set("balanceMax", v)} allowNegative placeholder="بلا حدّ أعلى" />
           </div>
         </div>
 
         <div className="rounded-lg border bg-muted/20 p-3 space-y-2.5">
-          <label className="text-xs font-bold text-muted-foreground">تصنيف نشاط الشراء (الحداثة والتكرار والإنفاق)</label>
-          <AppSelect className={`${selectCls} w-full sm:w-64`} value={value.rfmPreset} onValueChange={(next) => set("rfmPreset", next as SegmentFormState["rfmPreset"])}>
+          <label htmlFor="wa-rfm-preset" className="text-xs font-bold text-muted-foreground">تصنيف نشاط الشراء (الحداثة والتكرار والإنفاق)</label>
+          <AppSelect id="wa-rfm-preset" aria-label="تصنيف نشاط الشراء" className={`${selectCls} w-full sm:w-64`} value={value.rfmPreset} onValueChange={(next) => set("rfmPreset", next as SegmentFormState["rfmPreset"])}>
             {RFM_PRESET_OPTIONS.map((o) => (
               <option key={o.v} value={o.v}>{o.l}</option>
             ))}
           </AppSelect>
           <div className="grid sm:grid-cols-3 gap-3">
             <div className="space-y-1">
-              <label className="text-[11px] text-muted-foreground">اشترى خلال آخر (يوم)</label>
-              <Input type="number" min={1} inputMode="numeric" value={value.recencyDays} onChange={(e) => set("recencyDays", e.target.value)} placeholder="—" />
+              <label htmlFor="wa-recency-days" className="text-2xs text-muted-foreground">اشترى خلال آخر (يوم)</label>
+              <Input id="wa-recency-days" aria-label="اشترى خلال آخر يوم" type="number" min={1} inputMode="numeric" value={value.recencyDays} onChange={(e) => set("recencyDays", e.target.value)} placeholder="—" />
             </div>
             <div className="space-y-1">
-              <label className="text-[11px] text-muted-foreground">عدد فواتير لا يقل عن</label>
-              <Input type="number" min={1} inputMode="numeric" value={value.minInvoices} onChange={(e) => set("minInvoices", e.target.value)} placeholder="—" />
+              <label htmlFor="wa-min-invoices" className="text-2xs text-muted-foreground">عدد فواتير لا يقل عن</label>
+              <Input id="wa-min-invoices" aria-label="عدد فواتير لا يقل عن" type="number" min={1} inputMode="numeric" value={value.minInvoices} onChange={(e) => set("minInvoices", e.target.value)} placeholder="—" />
             </div>
             <div className="space-y-1">
-              <label className="text-[11px] text-muted-foreground">إجمالي شراء لا يقل عن (د.ع)</label>
-              <MoneyInput value={value.minSpend} onChange={(v) => set("minSpend", v)} placeholder="—" />
+              <label htmlFor="wa-min-spend" className="text-2xs text-muted-foreground">إجمالي شراء لا يقل عن (د.ع)</label>
+              <MoneyInput id="wa-min-spend" ariaLabel="إجمالي شراء لا يقل عن" value={value.minSpend} onChange={(v) => set("minSpend", v)} placeholder="—" />
             </div>
           </div>
-          <p className="text-[11px] text-muted-foreground">تُطبَّق الرتبة الجاهزة والمعايير اليدوية معاً عند تعبئة كلتيهما.</p>
+          <p className="text-2xs text-muted-foreground">تُطبَّق الرتبة الجاهزة والمعايير اليدوية معاً عند تعبئة كلتيهما.</p>
         </div>
 
         <div className="flex items-center gap-2.5 pt-1">
@@ -377,7 +377,7 @@ function LivePreviewCard({ criteria }: { criteria: SegmentCriteriaInput }) {
         )}
         {previewQ.isError && <span className="text-xs text-destructive">تعذر حساب المعاينة.</span>}
       </CardContent>
-      <div className="px-3 pb-3 flex items-start gap-1.5 text-[11px] text-muted-foreground">
+      <div className="px-3 pb-3 flex items-start gap-1.5 text-2xs text-muted-foreground">
         <Info aria-hidden className="size-3.5 shrink-0 mt-0.5" />
         <span>يُحسب الجمهور والكلفة التقديرية حصراً للعملاء الموثقين بالموافقة التسويقية مطابقاً للإرسال الفعلي.</span>
       </div>
@@ -505,12 +505,12 @@ function NewBroadcastDialog({
         <div className="space-y-4">
           <div className="grid sm:grid-cols-2 gap-3">
             <div className="space-y-1">
-              <label className="text-xs text-muted-foreground">اسم الحملة<span className="text-destructive"> *</span></label>
-              <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={160} placeholder="مثال: عرض القرطاسية — بداية العام الدراسي" autoFocus />
+              <label htmlFor="wa-camp-name" className="text-xs text-muted-foreground">اسم الحملة<span className="text-destructive"> *</span></label>
+              <Input id="wa-camp-name" aria-label="اسم الحملة" value={name} onChange={(e) => setName(e.target.value)} maxLength={160} placeholder="مثال: عرض القرطاسية — بداية العام الدراسي" autoFocus />
             </div>
             <div className="space-y-1">
-              <label className="text-xs text-muted-foreground">ربط بحملة إعلانية (اختياري — لقياس الأثر)</label>
-              <AppSelect className={`${selectCls} w-full`} value={crmCampaignId} onValueChange={(next) => setCrmCampaignId(next)}>
+              <label htmlFor="wa-crm-camp" className="text-xs text-muted-foreground">ربط بحملة إعلانية (اختياري — لقياس الأثر)</label>
+              <AppSelect id="wa-crm-camp" aria-label="ربط بحملة إعلانية" className={`${selectCls} w-full`} value={crmCampaignId} onValueChange={(next) => setCrmCampaignId(next)}>
                 <option value="">بلا ربط</option>
                 {(campaignsQ.data ?? []).map((c) => (
                   <option key={c.id} value={c.id}>{c.name}</option>
@@ -538,12 +538,12 @@ function NewBroadcastDialog({
 
           <div className="grid sm:grid-cols-2 gap-3">
             <div className="space-y-1">
-              <label className="text-xs text-muted-foreground flex items-center gap-1.5"><Calendar aria-hidden className="size-3.5" /> الجدولة (اختياري)</label>
-              <Input type="datetime-local" value={scheduledAt} onChange={(e) => setScheduledAt(e.target.value)} />
+              <label htmlFor="wa-scheduled-at" className="text-xs text-muted-foreground flex items-center gap-1.5"><Calendar aria-hidden className="size-3.5" /> الجدولة (اختياري)</label>
+              <Input id="wa-scheduled-at" aria-label="الجدولة" type="datetime-local" value={scheduledAt} onChange={(e) => setScheduledAt(e.target.value)} />
             </div>
             <div className="space-y-1">
-              <label className="text-xs text-muted-foreground flex items-center gap-1.5"><Gauge aria-hidden className="size-3.5" /> سرعة الإرسال (رسالة/دقيقة)</label>
-              <Input type="number" min={1} max={120} inputMode="numeric" value={throttle} onChange={(e) => setThrottle(e.target.value)} />
+              <label htmlFor="wa-throttle" className="text-xs text-muted-foreground flex items-center gap-1.5"><Gauge aria-hidden className="size-3.5" /> سرعة الإرسال (رسالة/دقيقة)</label>
+              <Input id="wa-throttle" aria-label="سرعة الإرسال" type="number" min={1} max={120} inputMode="numeric" value={throttle} onChange={(e) => setThrottle(e.target.value)} />
             </div>
           </div>
         </div>
@@ -656,7 +656,7 @@ function ResultsSection({ broadcastId }: { broadcastId: number }) {
               </div>
             );
           })}
-          <p className="text-[11px] text-muted-foreground pt-1">
+          <p className="text-2xs text-muted-foreground pt-1">
             الإجمالي: {fmtCount(resultsQ.data.totalRecipients)} من أصل {fmtCount(resultsQ.data.audienceCount)} بالجمهور المستهدَف وقت آخر حساب.
           </p>
         </div>
@@ -925,10 +925,12 @@ function BroadcastDetailDialog({
 
         {showPause && (
           <div className="rounded-lg border bg-muted/30 p-3 space-y-2">
-            <label className="text-xs text-muted-foreground">
+            <label htmlFor="wa-pause-reason" className="text-xs text-muted-foreground">
               سبب الإيقاف المؤقت<span className="text-destructive"> *</span>
             </label>
             <Input
+              id="wa-pause-reason"
+              aria-label="سبب الإيقاف المؤقت"
               value={pauseReason}
               onChange={(e) => setPauseReason(e.target.value)}
               placeholder="مثال: مراجعة محتوى القالب…"
@@ -1131,7 +1133,7 @@ export default function WaBroadcasts() {
             className="w-60"
             inputClassName="h-9 text-sm"
           />
-          <AppSelect className="h-9" value={statusFilter} onValueChange={(next) => setStatusFilter(next)}>
+          <AppSelect aria-label="تصفية حسب الحالة" className="h-9" value={statusFilter} onValueChange={(next) => setStatusFilter(next)}>
             <option value="">كل الحالات</option>
             {Object.entries(BROADCAST_STATUS_META).map(([k, m]) => <option key={k} value={k}>{m.label}</option>)}
           </AppSelect>

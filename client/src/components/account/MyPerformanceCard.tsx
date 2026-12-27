@@ -70,12 +70,12 @@ export function MyPerformanceCard() {
               {iqd(d.effectiveBase)}{" "}
               <span className="text-xs font-normal">د.ع</span>
             </div>
-            <div className="text-[11px] text-muted-foreground">
+            <div className="text-xs text-muted-foreground">
               {HINTS.base}
             </div>
             {Number(d.carryIn) !== 0 && (
               <div
-                className="text-[11px] text-money-negative tabular-nums"
+                className="text-xs text-money-negative tabular-nums"
                 dir="ltr"
               >
                 مرحَّل من الشهر السابق: {iqd(d.carryIn)}
@@ -83,7 +83,7 @@ export function MyPerformanceCard() {
             )}
             {Number(d.consignDeduction) > 0 && (
               <div
-                className="text-[11px] text-[var(--sem-warn)] tabular-nums"
+                className="text-xs text-[var(--sem-warn)] tabular-nums"
                 dir="ltr"
               >
                 يُستثنى: حصص بضاعة الأمانة −{iqd(d.consignDeduction)}
@@ -147,7 +147,7 @@ export function MyPerformanceCard() {
           </span>
         </div>
         {d.planName && (
-          <div className="text-[11px] text-muted-foreground">
+          <div className="text-xs text-muted-foreground">
             الخطة: {d.planName}
           </div>
         )}

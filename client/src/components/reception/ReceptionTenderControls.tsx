@@ -48,6 +48,7 @@ export function ReceptionTenderControls(
         <input
           type="text"
           inputMode="decimal"
+          aria-label="المبلغ المدفوع"
           data-compact-control=""
           value={displayPay}
           readOnly={splitTender?.active === true}
@@ -122,10 +123,10 @@ export function ReceptionTenderControls(
                   isCash
                     ? active
                       ? "border-[var(--pos-cash)] bg-[var(--pos-cash)] text-white shadow-sm"
-                      : "border-[var(--pos-cash)]/45 bg-[var(--pos-cash-soft)] text-[var(--pos-cash)] hover:border-[var(--pos-cash)]"
+                      : "border-[var(--pos-cash)]/45 bg-[var(--pos-cash-soft)] text-[var(--sem-pos)] hover:border-[var(--pos-cash)]"
                     : active
                       ? "border-[var(--pos-card-pay)] bg-[var(--pos-card-pay)] text-white shadow-sm"
-                      : "border-[var(--pos-card-pay)]/45 bg-[var(--pos-card-pay-soft)] text-[var(--pos-card-pay)] hover:border-[var(--pos-card-pay)]",
+                      : "border-[var(--pos-card-pay)]/45 bg-[var(--pos-card-pay-soft)] text-[var(--pos-card-pay-ink)] hover:border-[var(--pos-card-pay)]",
                 )}
               >
                 {isCash ? (
@@ -160,6 +161,7 @@ export function ReceptionTenderControls(
           <input
             type="text"
             data-compact-control=""
+            aria-label={method === "CARD" ? "رقم عملية البطاقة" : "رقم مرجع الدفع"}
             value={paymentReference}
             onChange={(e) => setPaymentReference(e.target.value)}
             placeholder={
@@ -177,6 +179,7 @@ export function ReceptionTenderControls(
             <button
               type="button"
               data-compact-control=""
+              aria-label="مسح رقم المرجع"
               onClick={() => setPaymentReference("")}
               className="inline-flex size-6 items-center justify-center rounded text-muted-foreground hover:text-foreground"
               title="مسح"

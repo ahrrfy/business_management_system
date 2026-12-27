@@ -439,8 +439,8 @@ export default function DigitalProviders() {
             </div>
 
             <div className="space-y-1">
-              <label className="text-sm font-medium">ملاحظات (اختياري)</label>
-              <Textarea rows={2} value={fNotes} onChange={(e) => setFNotes(e.target.value)} placeholder="شروط الاتفاقية، جهة الاتصال…" />
+              <label htmlFor="dpr-notes" className="text-sm font-medium">ملاحظات (اختياري)</label>
+              <Textarea id="dpr-notes" aria-label="ملاحظات المزوّد" rows={2} value={fNotes} onChange={(e) => setFNotes(e.target.value)} placeholder="شروط الاتفاقية، جهة الاتصال…" />
             </div>
           </div>
           <DialogFooter>

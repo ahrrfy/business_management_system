@@ -32,6 +32,7 @@ import {
 import { createAppNotification } from "./appNotificationService";
 import { getVoucher } from "./voucher/queries";
 import { assertValidImageDataUrl } from "../lib/imageValidation";
+import { assertSafeAttachmentUrl } from "@shared/attachmentUrl";
 import { logAuditTx } from "./auditService";
 import { loadCurrentOperationalAuthorityTx } from "./authorization/currentOperationalAuthority";
 import {
@@ -570,8 +571,11 @@ export async function requestEmployeeLoan(
     assertLegacyBranchMatchesEmployee(input.branchId, branchId);
 
     const rawAttachment = input.attachmentUrl?.trim() || null;
-    if (rawAttachment && rawAttachment.startsWith("data:")) {
-      assertValidImageDataUrl(rawAttachment, 3_000_000, false);
+    if (rawAttachment) {
+      assertSafeAttachmentUrl(rawAttachment, "مرفق السلفة", { allowPdf: true });
+      if (/^data:/i.test(rawAttachment) && /^data:image\//i.test(rawAttachment)) {
+        assertValidImageDataUrl(rawAttachment, 3_000_000, false);
+      }
     }
 
     const effectivePeriod = terms.isInstallmentLoan ? null : period;
@@ -2342,8 +2346,11 @@ export async function requestAndDisburseEmployeeLoan(
 
     const period = baghdadToday().slice(0, 7);
     const rawAttachment = input.attachmentUrl?.trim() || null;
-    if (rawAttachment && rawAttachment.startsWith("data:")) {
-      assertValidImageDataUrl(rawAttachment, 3_000_000, false);
+    if (rawAttachment) {
+      assertSafeAttachmentUrl(rawAttachment, "مرفق السلفة", { allowPdf: true });
+      if (/^data:/i.test(rawAttachment) && /^data:image\//i.test(rawAttachment)) {
+        assertValidImageDataUrl(rawAttachment, 3_000_000, false);
+      }
     }
 
     // Determine whether this call can execute 1-step atomic disbursement vs PENDING fallback

@@ -58,7 +58,7 @@ export const OperationalCapsPanel = memo(function OperationalCapsPanel({
           </h4>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[11px] text-muted-foreground">
+          <span className="text-xs text-muted-foreground">
             الحدود العليا للعمليات قبل طلب موافقة المدير
           </span>
           {inheritedCaps && !disabled && (
@@ -66,7 +66,7 @@ export const OperationalCapsPanel = memo(function OperationalCapsPanel({
               type="button"
               variant="outline"
               size="sm"
-              className="h-7 text-[11px]"
+              className="h-7 text-xs"
               onClick={() => onChange({ ...inheritedCaps })}
             >
               تعبئة السقوف الاسترشادية للدور
@@ -74,7 +74,7 @@ export const OperationalCapsPanel = memo(function OperationalCapsPanel({
           )}
         </div>
       </div>
-      <p className="rounded-md border border-border/70 bg-muted/40 px-3 py-2 text-[11px] text-muted-foreground">
+      <p className="rounded-md border border-border/70 bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
         اتركه فارغا لعدم تقييد الدور بسقف مخصص، أو أدخل القيمة لتفعيل السقف. الأرقام الاسترشادية للدور لا تقيد العمليات على الخادم تلقائيا ما لم تحفظ صراحة في الحقول أدناه.
       </p>
 
@@ -97,7 +97,7 @@ export const OperationalCapsPanel = memo(function OperationalCapsPanel({
             }
             className="h-8 text-xs font-mono"
           />
-          <p className="text-[10px] text-muted-foreground">
+          <p className="text-2xs text-muted-foreground">
             مجموع أجور الخدمة للعملية الواحدة، بلا تكلفة خارجية أو مستفيد. اتركه
             فارغاً ليبقى مفتوحاً ضمن صلاحية العملية، أو حدد سقفاً رقمياً (والصفر
             يمنع الإضافة الفورية).
@@ -130,7 +130,7 @@ export const OperationalCapsPanel = memo(function OperationalCapsPanel({
               %
             </span>
           </div>
-          <p className="text-[10px] text-muted-foreground">
+          <p className="text-2xs text-muted-foreground">
             {current.maxDiscountPercent === 0
               ? "ممنوع من الخصم كلياً (0%)"
               : current.maxDiscountPercent
@@ -153,7 +153,7 @@ export const OperationalCapsPanel = memo(function OperationalCapsPanel({
             placeholder="مثال: 50,000"
             className="h-8 text-xs font-mono"
           />
-          <p className="text-[10px] text-muted-foreground">
+          <p className="text-2xs text-muted-foreground">
             أقصى مبلغ خصم دينار للفاتورة الواحدة
           </p>
         </div>
@@ -172,7 +172,7 @@ export const OperationalCapsPanel = memo(function OperationalCapsPanel({
                 size="sm"
                 disabled={disabled}
                 onClick={() => handleUpdate("maxCreditSaleLimitIqd", "0.00")}
-                className="h-5 px-1 text-[10px] text-muted-foreground"
+                className="h-5 px-1 text-2xs text-muted-foreground"
               >
                 نقدي فقط
               </Button>
@@ -182,7 +182,7 @@ export const OperationalCapsPanel = memo(function OperationalCapsPanel({
                 size="sm"
                 disabled={disabled}
                 onClick={() => handleUpdate("maxCreditSaleLimitIqd", null)}
-                className="h-5 px-1 text-[10px] text-muted-foreground"
+                className="h-5 px-1 text-2xs text-muted-foreground"
               >
                 {inheritOnClear ? "وراثة الدور" : "بلا سقف"}
               </Button>
@@ -196,7 +196,7 @@ export const OperationalCapsPanel = memo(function OperationalCapsPanel({
             placeholder={inheritOnClear ? `يرث: ${inheritedLabel("maxCreditSaleLimitIqd")}` : "0 = نقدي فقط"}
             className="h-8 text-xs font-mono"
           />
-          <p className="text-[10px] text-muted-foreground">
+          <p className="text-2xs text-muted-foreground">
             الحد الائتماني المباشر للعميل بدون اعتماد مدير
           </p>
         </div>
@@ -219,7 +219,7 @@ export const OperationalCapsPanel = memo(function OperationalCapsPanel({
             }
             className="h-8 text-xs font-mono"
           />
-          <p className="text-[10px] text-muted-foreground">
+          <p className="text-2xs text-muted-foreground">
             الحد الاقصى للمصروف النقدي المباشر قبل تحويله لاعتماد مستقل
           </p>
         </div>
@@ -242,7 +242,7 @@ export const OperationalCapsPanel = memo(function OperationalCapsPanel({
             }
             className="h-8 text-xs font-mono"
           />
-          <p className="text-[10px] text-muted-foreground">
+          <p className="text-2xs text-muted-foreground">
             الحد الاقصى لسند الصرف المباشر قبل تحويله لاعتماد مستقل
           </p>
         </div>
@@ -261,7 +261,7 @@ export const OperationalCapsPanel = memo(function OperationalCapsPanel({
             placeholder={inheritOnClear ? `يرث: ${inheritedLabel("maxRefundAmountIqd")}` : "مثال: 25,000"}
             className="h-8 text-xs font-mono"
           />
-          <p className="text-[10px] text-muted-foreground">
+          <p className="text-2xs text-muted-foreground">
             أقصى مبلغ استرجاع نقدي فوري بدون موافقة مدير
           </p>
         </div>

@@ -18,21 +18,21 @@ interface PaymentMethodDonutProps {
   direction?: "in" | "out";
 }
 
-// لوحة الهوية البصرية لمكتبة ومطبعة العربية (زمردي #0A6B53 · ذهبي ملكي #C8940A · كحلي #1E3A5F · قرمزي الصرف #DC2626).
+// رموز الرسوم البيانية الموحّدة الداعمة للوضعين الفاتح والداكن من tokens.css.
 const INFLOW_COLORS: Record<string, string> = {
-  CASH: "#0A6B53",
-  CARD: "#1E3A5F",
-  TRANSFER: "#C8940A",
-  CHECK: "#2B6CB0",
-  WALLET: "#0F9D78",
+  CASH: "var(--chart-cash)",
+  CARD: "var(--chart-card)",
+  TRANSFER: "var(--chart-transfer)",
+  CHECK: "var(--chart-check)",
+  WALLET: "var(--chart-wallet)",
 };
 
 const OUTFLOW_COLORS: Record<string, string> = {
-  CASH: "#DC2626",
-  CARD: "#1E3A5F",
-  TRANSFER: "#C8940A",
-  CHECK: "#2B6CB0",
-  WALLET: "#9F1239",
+  CASH: "var(--chart-out)",
+  CARD: "var(--chart-card)",
+  TRANSFER: "var(--chart-transfer)",
+  CHECK: "var(--chart-check)",
+  WALLET: "var(--chart-wallet)",
 };
 
 interface DonutSliceDatum {
@@ -92,7 +92,7 @@ export function PaymentMethodDonut({
           key: d.key,
           value: Number(direction === "in" ? d.inTotal : d.outTotal),
           count: d.count,
-          fill: palette[d.key] ?? "#64748B",
+          fill: palette[d.key] ?? "var(--muted-foreground)",
         }))
         .filter((d) => d.value > 0),
     [data, direction, palette],
@@ -115,7 +115,7 @@ export function PaymentMethodDonut({
         <span
           aria-hidden
           className="size-2.5 shrink-0 rounded-full"
-          style={{ background: direction === "in" ? "#0A6B53" : "#DC2626" }}
+          style={{ background: direction === "in" ? "var(--chart-cash)" : "var(--chart-out)" }}
         />
         <h3 className="text-sm font-bold text-foreground">
           {direction === "in" ? "المقبوضات بطرق الدفع" : "المدفوعات بطرق الدفع"}

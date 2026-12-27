@@ -292,7 +292,7 @@ export function WorkOrderMaterialsEditor({
                   >
                     <span className="flex flex-col items-start">
                       <span>{suffix ? `${r.productName} — ${suffix}` : r.productName}</span>
-                      <span className="text-[11px] text-muted-foreground" dir="ltr">
+                      <span className="text-2xs text-muted-foreground" dir="ltr">
                         {r.sku} · {r.unitName}{Number(r.conversionFactor) > 1 ? ` (×${r.conversionFactor})` : ""}
                       </span>
                     </span>

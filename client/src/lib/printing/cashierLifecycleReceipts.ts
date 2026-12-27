@@ -1108,11 +1108,7 @@ export function buildPosDeliveryShippingLabelData(
     typeof window !== "undefined" ? window.location.origin : "",
   );
   const signedPayload = rec.qrPayload?.trim();
-  const waivedShipping =
-    rec.promoSummary?.waivedDeliveryAmount ??
-    (effectiveFeeCollection === "SHOP" && D(rec.delivery?.fee ?? 0).gt(0)
-      ? rec.delivery!.fee
-      : null);
+  const waivedShipping = rec.promoSummary?.waivedDeliveryAmount ?? null;
   const combinedTotalD = D(extra.combinedTotal);
   const combinedPaidD = D(extra.combinedPaid ?? rec.received);
   return {

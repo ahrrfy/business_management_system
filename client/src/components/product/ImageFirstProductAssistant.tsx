@@ -233,7 +233,7 @@ export function ImageFirstProductAssistant({ currentFields, onApply }: Props) {
                 <span className="font-semibold text-foreground">بدء من صورة</span>
                 <Badge variant="outline">{previewSizeKB}KB</Badge>
                 {anyFieldFilled && (
-                  <Badge variant="secondary" className="text-[10px]">
+                  <Badge variant="secondary" className="text-2xs">
                     يملأ الحقول الفارغة فقط
                   </Badge>
                 )}
@@ -278,7 +278,7 @@ export function ImageFirstProductAssistant({ currentFields, onApply }: Props) {
               <p className="font-semibold">{extractError.title}</p>
               <p>{extractError.message}</p>
               {extractError.action && (
-                <p className="mt-1 text-[11px] opacity-90">{extractError.action}</p>
+                <p className="mt-1 text-2xs opacity-90">{extractError.action}</p>
               )}
             </div>
           )}
@@ -364,7 +364,7 @@ function SuggestionRow({
 }) {
   return (
     <div className="space-y-0.5 rounded border bg-muted/20 p-2">
-      <div className="text-[10px] font-semibold text-muted-foreground">{label}</div>
+      <div className="text-2xs font-semibold text-muted-foreground">{label}</div>
       {value ? (
         <div className={multiline ? "text-sm leading-relaxed" : "text-sm"}>{value}</div>
       ) : (

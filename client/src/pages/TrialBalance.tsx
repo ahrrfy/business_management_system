@@ -121,7 +121,7 @@ export default function TrialBalance() {
               {row.original.name}
             </p>
             {row.original.systemRole && (
-              <p className="text-[10px] text-muted-foreground">
+              <p className="text-2xs text-muted-foreground">
                 {doubleEntryRoleLabel(row.original.systemRole)}
               </p>
             )}
@@ -381,7 +381,7 @@ export default function TrialBalance() {
             }
           />
           {canChooseBranch && (
-            <label className="flex flex-col gap-1 text-[11px] text-muted-foreground">
+            <label className="flex flex-col gap-1 text-2xs text-muted-foreground">
               الفرع
               <AppSelect
                 className="h-9"

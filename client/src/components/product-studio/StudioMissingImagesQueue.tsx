@@ -113,6 +113,7 @@ export function StudioMissingImagesQueue({
               <Input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
+                aria-label="بحث باسم المنتج أو الباركود"
                 placeholder="ابحث باسم المنتج أو الباركود..."
                 data-testid="missing-queue-search-input"
                 className="h-10 pr-9 text-xs sm:text-sm"
@@ -178,7 +179,7 @@ export function StudioMissingImagesQueue({
                           {item.productName}
                         </h4>
                         {item.isBundle && (
-                          <Badge variant="outline" className="gap-1 text-[11px] border-primary/40 text-primary">
+                          <Badge variant="outline" className="gap-1 text-2xs border-primary/40 text-primary">
                             <Layers aria-hidden strokeWidth={1.75} className="size-3" />
                             <span>بكج</span>
                           </Badge>
@@ -187,7 +188,7 @@ export function StudioMissingImagesQueue({
                       <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                         {item.categoryName && <span>{item.categoryName}</span>}
                         {item.primaryBarcode && (
-                          <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]" dir="ltr">
+                          <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-2xs" dir="ltr">
                             {item.primaryBarcode}
                           </code>
                         )}
@@ -216,7 +217,7 @@ export function StudioMissingImagesQueue({
 
                   {hasMultiVariantChips && (
                     <div className="space-y-1.5 border-t border-border/60 pt-2.5">
-                      <p className="text-[11px] font-semibold text-muted-foreground">
+                      <p className="text-xs font-semibold text-muted-foreground">
                         الألوان أو البدائل الناقصة ({item.missingVariants.length} من {totalVariants}):
                       </p>
                       <div className="flex flex-wrap gap-1.5">

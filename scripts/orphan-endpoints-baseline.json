@@ -1,13 +1,16 @@
 {
-  "generatedNote": "يتامى قائمون مسموحون مؤقّتاً (تدقيق ١٧/٧) — قلّصها بحذف الميت أو وصله بواجهة. لا تُوسِّعها.",
+  "generatedNote": "يتامى قائمون مسموحون مؤقّتاً (مسار منقط كامل من الكتالوج المولَّد) — قلّصها بحذف الميت أو وصله بواجهة. لا تُوسِّعها.",
   "orphans": [
+    "delivery.documents.completePrint",
+    "delivery.documents.prepareShipmentPrintBundle",
+    "delivery.documents.requestPrint",
     "hrDevices.commandsList",
-    "hrEnterprise.executePending",
-    "hrEnterprise.expiryAlerts",
-    "hrEnterprise.probationAlerts",
-    "hrEnterprise.update",
+    "hrEnterprise.contracts.probationAlerts",
+    "hrEnterprise.transfers.executePending",
     "productStudio.approve",
     "productStudio.reject",
+    "storeAdmin.customers.list",
+    "storeAdmin.orders.autoAssignRoundRobin",
     "suppliers.autoSettleAll"
   ]
 }

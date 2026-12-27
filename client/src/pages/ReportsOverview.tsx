@@ -174,7 +174,7 @@ function Leaderboard<T>({
               return (
                 <li key={i} className="flex items-center justify-between gap-2 text-sm">
                   <span className="flex min-w-0 items-center gap-2">
-                    <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-muted text-[10px] tabular-nums text-muted-foreground">{fmtAr(i + 1)}</span>
+                    <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-muted text-2xs tabular-nums text-muted-foreground">{fmtAr(i + 1)}</span>
                     {x.rowHref ? (
                       <Link href={x.rowHref} className="truncate hover:text-primary hover:underline">
                         {x.name}
@@ -185,7 +185,7 @@ function Leaderboard<T>({
                   </span>
                   <span className="shrink-0 text-left">
                     <span className="block tabular-nums text-money-negative" dir="ltr">{formatIqd(x.amount)}</span>
-                    <span className="block text-[10px] text-muted-foreground">{x.sub}</span>
+                    <span className="block text-2xs text-muted-foreground">{x.sub}</span>
                   </span>
                 </li>
               );
@@ -266,11 +266,11 @@ export default function ReportsOverview() {
         description="نظرة واحدة تجيب: أين الخطر؟ أين الربح؟ أين النقد؟ من المتأخر؟"
         actions={
           <div className="flex items-center gap-2">
-            <AppSelect className="h-9" value={String(branchId)} onValueChange={(next) => setBranchId(next ? Number(next) : "")}>
+            <AppSelect aria-label="الفرع" className="h-9" value={String(branchId)} onValueChange={(next) => setBranchId(next ? Number(next) : "")}>
               <option value="">كل الفروع</option>
               {branches.data?.map((b) => (<option key={b.id} value={b.id}>{b.name}</option>))}
             </AppSelect>
-            <AppSelect className="h-9" value={period} onValueChange={(next) => setPeriod(next as Period)}>
+            <AppSelect aria-label="الفترة الزمنية" className="h-9" value={period} onValueChange={(next) => setPeriod(next as Period)}>
               {(["today", "month", "last30"] as Period[]).map((p) => (<option key={p} value={p}>{PERIOD_AR[p]}</option>))}
             </AppSelect>
           </div>

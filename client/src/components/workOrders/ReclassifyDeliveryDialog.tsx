@@ -275,7 +275,7 @@ export function ReclassifyDeliveryDialog({
             </p>
             {needShiftPick && (
               <div className="space-y-1">
-                <Label className="text-[11px] text-[var(--sem-warn)]">
+                <Label className="text-xs text-[var(--sem-warn)]">
                   أكثر من درجٍ مفتوح — من أيّ درجٍ يخرج النقد؟
                 </Label>
                 <AppSelect

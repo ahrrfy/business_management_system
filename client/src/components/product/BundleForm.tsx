@@ -444,7 +444,7 @@ export default function BundleForm() {
             className="md:col-span-3"
           >
             <div className="flex items-center gap-2">
-              <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="اسم البكج الكامل" dir="auto" />
+              <Input aria-label="اسم البكج" value={name} onChange={(e) => setName(e.target.value)} placeholder="اسم البكج الكامل" dir="auto" />
               {composedName && composedName !== name.trim() && (
                 <Button type="button" variant="outline" size="sm" className="shrink-0 whitespace-nowrap" onClick={() => setName(composedName)}>
                   ↻ تركيب من الحقول
@@ -453,13 +453,13 @@ export default function BundleForm() {
             </div>
           </Field>
           <Field label="النوع (اختياري)" hint="حقل وصفي.">
-            <Input value={productType} onChange={(e) => setProductType(e.target.value)} placeholder="طقم مدرسي" />
+            <Input aria-label="النوع" value={productType} onChange={(e) => setProductType(e.target.value)} placeholder="طقم مدرسي" />
           </Field>
           <Field label="الماركة (اختياري)">
-            <Input value={brand} onChange={(e) => setBrand(e.target.value)} placeholder="…" />
+            <Input aria-label="الماركة" value={brand} onChange={(e) => setBrand(e.target.value)} placeholder="…" />
           </Field>
           <Field label="الموديل (اختياري)">
-            <Input value={modelName} onChange={(e) => setModelName(e.target.value)} placeholder="…" />
+            <Input aria-label="الموديل" value={modelName} onChange={(e) => setModelName(e.target.value)} placeholder="…" />
           </Field>
           <Field label="الفئة" className="md:col-span-2">
             <AppSelect
@@ -473,12 +473,12 @@ export default function BundleForm() {
           </Field>
           <Field label="التفعيل">
             <div className="flex items-center gap-2 h-9">
-              <Switch checked={isActive} onCheckedChange={setIsActive} />
+              <Switch aria-label="تفعيل البكج" checked={isActive} onCheckedChange={setIsActive} />
               <span className="text-xs text-muted-foreground">{isActive ? "نشط" : "معطّل"}</span>
             </div>
           </Field>
           <Field label="الوصف (اختياري)" className="md:col-span-3">
-            <Textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={2} />
+            <Textarea aria-label="الوصف" value={description} onChange={(e) => setDescription(e.target.value)} rows={2} />
           </Field>
         </CardContent>
       </Card>
@@ -598,7 +598,7 @@ export default function BundleForm() {
                     <th className="px-3 py-2 text-right font-medium">التكلفة (لكل قطعة)</th>
                     <th className="px-3 py-2 text-right font-medium">الكميّة</th>
                     <th className="px-3 py-2 text-right font-medium">المجموع</th>
-                    <th className="px-3 py-2"></th>
+                    <th className="px-3 py-2"><span className="sr-only">إجراءات</span></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -614,6 +614,7 @@ export default function BundleForm() {
                             type="number"
                             min={1}
                             step={1}
+                            aria-label={`كمية المكوّن ${c.sku || c.componentVariantId}`}
                             value={c.componentBaseQuantity}
                             onChange={(e) => updateQty(c.componentVariantId, parseInt(e.target.value || "1", 10))}
                             className="w-20"
@@ -647,11 +648,12 @@ export default function BundleForm() {
         </CardHeader>
         <CardContent className="grid grid-cols-1 md:grid-cols-4 gap-4">
           <Field label="الوحدة">
-            <Input value={unitName} onChange={(e) => setUnitName(e.target.value)} placeholder="قطعة" />
+            <Input aria-label="الوحدة" value={unitName} onChange={(e) => setUnitName(e.target.value)} placeholder="قطعة" />
           </Field>
           <Field label="الباركود" hint="امسحه بالقارئ أو اكتبه، أو ولّد EAN-13.">
             <div className="flex items-center gap-2">
               <Input
+                aria-label="باركود البكج"
                 value={barcode}
                 onChange={(e) => setBarcode(e.target.value.slice(0, 64))}
                 inputMode="text"
@@ -684,13 +686,13 @@ export default function BundleForm() {
             )}
           </Field>
           <Field label="سعر المفرد" required hint="سعر البيع الرئيسي للبكج.">
-            <MoneyInput value={retail} onChange={setRetail} placeholder="0" />
+            <MoneyInput ariaLabel="سعر المفرد" value={retail} onChange={setRetail} placeholder="0" />
           </Field>
           <Field label="سعر الجملة">
-            <MoneyInput value={wholesale} onChange={setWholesale} placeholder="0" />
+            <MoneyInput ariaLabel="سعر الجملة" value={wholesale} onChange={setWholesale} placeholder="0" />
           </Field>
           <Field label="سعر الحكومي">
-            <MoneyInput value={government} onChange={setGovernment} placeholder="0" />
+            <MoneyInput ariaLabel="سعر الحكومي" value={government} onChange={setGovernment} placeholder="0" />
           </Field>
           <Field label="هامش الربح (على المفرد)" className="md:col-span-3">
             <div className="flex items-center gap-2 h-9">

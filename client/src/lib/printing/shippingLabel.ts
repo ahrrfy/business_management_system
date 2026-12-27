@@ -225,7 +225,7 @@ export async function shippingLabelHtml(
     !isClosed && o.freeShippingPromo
       ? `<tr data-testid="shipping-label-free-shipping-strip" style="background:#000;color:#fff;"><td colspan="2" style="border-top:1.5px solid #000;padding:0.35mm 0.8mm;text-align:center;font-size:6.2pt;font-weight:900;">عرض التوصيل المجاني${o.promoTitle ? ` (${esc(o.promoTitle)})` : ""} · عرض توصيل مجاني — لا تقبض أجرة توصيل من الزبون${waivedShipD.gt(0) ? ` (وفّر العميل ${fmt(waivedShipD.toFixed(2))} د.ع على حساب المكتبة)` : " (على حساب المكتبة)"}</td></tr>`
       : !isClosed && o.shopBorneDelivery
-        ? `<tr data-testid="shipping-label-free-shipping-strip" style="background:#000;color:#fff;"><td colspan="2" style="border-top:1.5px solid #000;padding:0.35mm 0.8mm;text-align:center;font-size:6.2pt;font-weight:900;">التوصيل على حساب المكتبة — لا تُحصَّل أجرة توصيل من الزبون${waivedShipD.gt(0) ? ` (أجرة الجهة: ${fmt(waivedShipD.toFixed(2))} د.ع)` : ""}</td></tr>`
+        ? `<tr data-testid="shipping-label-free-shipping-strip" style="background:#000;color:#fff;"><td colspan="2" style="border-top:1.5px solid #000;padding:0.35mm 0.8mm;text-align:center;font-size:6.2pt;font-weight:900;">التوصيل على حساب المكتبة — لا تُحصَّل أجرة توصيل من الزبون</td></tr>`
         : isCounterPaidShip
           ? `<tr data-testid="shipping-label-counter-paid-strip" style="background:#000;color:#fff;"><td colspan="2" style="border-top:1.5px solid #000;padding:0.35mm 0.8mm;text-align:center;font-size:6.2pt;font-weight:900;">أجرة التوصيل (${fmt((paidShipD.gt(0) ? paidShipD : moneyInput(o.shippingFee)).toFixed(2))} د.ع) مدفوعة مسبقا في المكتبة : لا تطلب أجرة توصيل من الزبون</td></tr>`
           : "";

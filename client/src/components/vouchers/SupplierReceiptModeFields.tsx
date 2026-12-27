@@ -60,7 +60,7 @@ export function SupplierReceiptModeFields({ model }: SupplierReceiptFieldsProps)
               }`}
             >
               <div>{SUPPLIER_RECEIPT_PURPOSE_LABELS.CREDIT_OBLIGATION}</div>
-              <div className="mt-0.5 text-[11px] font-normal text-muted-foreground">
+              <div className="mt-0.5 text-2xs font-normal text-muted-foreground">
                 يزيد مستحق المورد (له علينا) مباشرة دون اشتراط ربط بدفعة سابقة.
               </div>
             </button>
@@ -77,7 +77,7 @@ export function SupplierReceiptModeFields({ model }: SupplierReceiptFieldsProps)
               }`}
             >
               <div>{SUPPLIER_RECEIPT_PURPOSE_LABELS.ADVANCE_REFUND}</div>
-              <div className="mt-0.5 text-[11px] font-normal text-muted-foreground">
+              <div className="mt-0.5 text-2xs font-normal text-muted-foreground">
                 {noRefundSources
                   ? "لا توجد دفعة سابقة مفتوحة للاسترداد حاليا."
                   : `ربط بسند صرف سابق (${sources.length} متاح) مع إعادة فتح التخصيص عند اللزوم.`}

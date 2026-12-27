@@ -38,9 +38,9 @@ interface Branch {
 function cellStyle(info: BarcodeInfo): { cls: string; title: string } {
   const cls =
     info.severity === "blocker" ? "border-destructive ring-1 ring-destructive"
-    : info.severity === "warn"    ? "border-[var(--sem-warn)] ring-1 ring-amber-500"
+    : info.severity === "warn"    ? "border-[var(--sem-warn)] ring-1 ring-[var(--sem-warn)]"
     : info.severity === "ok"      ? "border-[var(--sem-pos)]/60"
-    : info.severity === "info"    ? "border-blue-500/40"
+    : info.severity === "info"    ? "border-[var(--sem-info)]/40"
     : "";
   // التلميح: نوع الترميز + الرسالة (يظهر عند التحويم على خلية صغيرة لا تسع بادج).
   const title = info.symbology.label
@@ -126,7 +126,7 @@ export function VariantsTable({
     <div className="overflow-x-auto rounded-lg border">
       <table className="w-full text-right" style={{ minWidth: minW }}>
         <thead>
-          <tr className="bg-muted/60 text-[11px] font-semibold text-muted-foreground">
+          <tr className="bg-muted/60 text-2xs font-semibold text-muted-foreground">
             <th className="px-3 py-2 w-9">#</th>
             <th className="px-3 py-2">اللون</th>
             <th className="px-3 py-2">القياس</th>
@@ -141,7 +141,7 @@ export function VariantsTable({
             <th className="px-2 py-2">حد أدنى</th>
             <th className="px-3 py-2">السعر</th>
             <th className="px-2 py-2">نشط</th>
-            <th className="px-2 py-2" />
+            <th className="px-2 py-2"><span className="sr-only">إجراءات</span></th>
           </tr>
         </thead>
         <tbody className="bg-card">
@@ -251,6 +251,7 @@ function VariantRow({
             value={v.sku}
             onChange={(e) => patch({ sku: e.target.value })}
             dir="ltr"
+            aria-label={`رمز الصنف للمتغيّر ${idx + 1}`}
             title={skuBad ? "رمز الصنف مكرّر داخل المنتج" : ""}
             className={cn("h-8 font-mono text-xs w-32", skuBad && "border-destructive ring-1 ring-destructive")}
           />
@@ -266,6 +267,7 @@ function VariantRow({
                   value={code}
                   onChange={(e) => setBc(u.id, e.target.value)}
                   dir="ltr"
+                  aria-label={`باركود ${u.name || "الوحدة"} للمتغيّر ${idx + 1}`}
                   placeholder={`باركود ${u.name || ""}`.trim()}
                   title={st.title}
                   aria-invalid={info.severity === "blocker"}
@@ -274,7 +276,7 @@ function VariantRow({
                 {code && info.symbology.label && (
                   <Badge
                     variant={info.severity === "blocker" ? "destructive" : info.severity === "warn" ? "outline" : info.severity === "ok" ? "default" : "secondary"}
-                    className="text-[9px] whitespace-nowrap px-1 py-0 leading-tight"
+                    className="text-2xs whitespace-nowrap px-1 py-0 leading-tight"
                     title={`نوع الترميز المكتشف: ${info.symbology.label}`}
                   >
                     {info.symbology.label}
@@ -298,6 +300,7 @@ function VariantRow({
             <Input
               value={v.stockByBranch[branchId] || "0"}
               readOnly
+              aria-label={`رصيد الفرع للمتغيّر ${idx + 1}`}
               title="الرصيد الافتتاحي صفري عند التعريف، ويدار الرصيد الفعلي عبر فواتير الشراء والجرد والحركات"
               dir="ltr"
               inputMode="numeric"
@@ -361,7 +364,7 @@ function VariantRow({
             <div className="rounded-lg border bg-card p-4 grid grid-cols-1 lg:grid-cols-3 gap-5">
               {/* نوع المتغيّر (م٣): تنويعة لون/قياس أو بديلٌ مستقلّ (منتجٌ حقيقيٌّ تحت الاسم الجامع). */}
               <div className="lg:col-span-3 border-b pb-3">
-                <p className="text-[11px] font-semibold text-muted-foreground mb-2">نوع المتغيّر</p>
+                <p className="text-2xs font-semibold text-muted-foreground mb-2">نوع المتغيّر</p>
                 <div className="flex flex-wrap items-center gap-3">
                   <div className="inline-flex overflow-hidden rounded-md border text-xs">
                     <button
@@ -400,7 +403,7 @@ function VariantRow({
                   )}
                 </div>
                 {v.variantKind === "ALTERNATIVE" && (
-                  <p className="mt-1.5 text-[11px] text-muted-foreground">
+                  <p className="mt-1.5 text-2xs text-muted-foreground">
                     البديل منتجٌ حقيقيٌّ مستقلّ: يلزمه اسمٌ مميّز وباركود، ويُعدّ ويُعرض بمخزونه وتكلفته وباركوده منفصلاً.
                   </p>
                 )}
@@ -408,8 +411,8 @@ function VariantRow({
               {/* ملصقات الباركود لكل وحدة + الهامش */}
               <div className="lg:col-span-3">
                 <div className="flex items-center justify-between mb-2">
-                  <p className="text-[11px] font-semibold text-muted-foreground">باركود كل وحدة (معاينة) + هامش الربح</p>
-                  <span className="text-[11px] text-muted-foreground">{fullName}</span>
+                  <p className="text-2xs font-semibold text-muted-foreground">باركود كل وحدة (معاينة) + هامش الربح</p>
+                  <span className="text-2xs text-muted-foreground">{fullName}</span>
                 </div>
                 <div className="flex flex-wrap gap-3">
                   {units.map((u) => {
@@ -425,10 +428,10 @@ function VariantRow({
                       <div key={u.id} className="rounded-lg border bg-muted/20 p-3 w-[210px] flex flex-col gap-2">
                         <div className="flex items-center gap-2">
                           <span className="text-xs font-semibold">{u.name || "وحدة"}</span>
-                          <span className="text-[10px] text-muted-foreground">×{u.isBase ? "1" : u.factor || "?"}</span>
+                          <span className="text-2xs text-muted-foreground">×{u.isBase ? "1" : u.factor || "?"}</span>
                           <MarginBadge cost={unitCost} sell={unitSell} className="ms-auto" />
                         </div>
-                        <div className="bg-white rounded p-2 flex justify-center min-h-[52px] items-center">
+                        <div className={cn("rounded p-2 flex justify-center min-h-[52px] items-center", code ? "bg-white text-black" : "bg-muted/40")}>
                           <MiniBarcode value={code} />
                         </div>
                         {localAliases && (
@@ -456,7 +459,7 @@ function VariantRow({
 
               {/* مخزون كل فرع + نقطة إعادة الطلب */}
               <div className="lg:col-span-2 border-t pt-3">
-                <p className="text-[11px] font-semibold text-muted-foreground mb-2">
+                <p className="text-2xs font-semibold text-muted-foreground mb-2">
                   {stockEditable ? "المخزون الافتتاحي لكل فرع" : "الرصيد لكل فرع (يثبت ويدار عبر فواتير الشراء والجرد والحركات)"}
                 </p>
                 <div className="flex flex-wrap gap-3">
@@ -472,6 +475,7 @@ function VariantRow({
                         />
                       ) : (
                         <Input
+                          aria-label={`رصيد الفرع — ${b.name}`}
                           value={v.stockByBranch[b.id] || "0"}
                           readOnly
                           dir="ltr"
@@ -526,7 +530,7 @@ function VariantRow({
                         />
                         استثناء بسعر خاص لهذا اللون
                         {isSwitchDisabled && (
-                          <span className="text-[10px] text-muted-foreground">
+                          <span className="text-2xs text-muted-foreground">
                             (لا يمكن إلغاؤه لاختلاف التكلفة عن التكلفة المشتركة مع وجود رصيد)
                           </span>
                         )}
@@ -557,7 +561,7 @@ function VariantRow({
 
               {/* عرض/إزالة إرثية فقط؛ إضافة صورة اللون واستبدالها عبر Product Studio. */}
               <div className="border-t pt-3">
-                <p className="text-[11px] font-semibold text-muted-foreground mb-2">صورة هذا اللون</p>
+                <p className="text-2xs font-semibold text-muted-foreground mb-2">صورة هذا اللون</p>
                 {v.image ? (
                   <div className="flex flex-wrap items-center gap-3">
                     <img src={v.imageDisplayUrl || v.image} alt={`صورة ${v.color || v.sku}`} className="size-20 rounded-md border object-cover" />

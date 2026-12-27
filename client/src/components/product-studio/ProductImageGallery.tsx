@@ -186,6 +186,7 @@ export function ProductImageGallery({
           ref={replaceInputRef}
           type="file"
           accept="image/*"
+          aria-label="استبدال صورة المنتج"
           className="hidden"
           onChange={handleBuiltInReplaceFile}
         />
@@ -219,7 +220,7 @@ export function ProductImageGallery({
                     img.isPrimary
                       ? "border-primary"
                       : isCurrentVariant
-                        ? "border-sky-500/50 bg-sky-500/5"
+                        ? "border-[var(--sem-info)]/50 bg-[var(--sem-info-bg)]"
                         : ""
                   }`}
                 >
@@ -244,11 +245,11 @@ export function ProductImageGallery({
                     {variantId !== undefined && (
                       <Badge
                         variant="outline"
-                        className={`absolute bottom-1 start-1 bg-background/90 text-[10px] ${
+                        className={`absolute bottom-1 start-1 bg-background/90 text-2xs ${
                           isCurrentVariant
-                            ? "border-sky-500 text-sky-700"
+                            ? "border-[var(--sem-info)] text-[var(--sem-info)]"
                             : isSiblingVariant
-                              ? "border-amber-500/50 text-amber-700"
+                              ? "border-[var(--sem-warn)]/50 text-[var(--sem-warn)]"
                               : ""
                         }`}
                       >
@@ -271,10 +272,10 @@ export function ProductImageGallery({
                   </div>
                   {!readOnly && (
                     <div className="mt-2 flex flex-wrap gap-1">
-                      <Button type="button" size="sm" variant="ghost" className="min-h-10 px-2" title="حرّك لأعلى" disabled={!studioCan.reorderImages || isMutating || index === 0} onClick={() => moveLocal(index, -1)}>
+                      <Button type="button" size="sm" variant="ghost" className="min-h-10 px-2" aria-label="تحريك الصورة لأعلى" title="حرّك لأعلى" disabled={!studioCan.reorderImages || isMutating || index === 0} onClick={() => moveLocal(index, -1)}>
                         <ArrowUp aria-hidden className="size-4" />
                       </Button>
-                      <Button type="button" size="sm" variant="ghost" className="min-h-10 px-2" title="حرّك لأسفل" disabled={!studioCan.reorderImages || isMutating || index === displayImages.length - 1} onClick={() => moveLocal(index, 1)}>
+                      <Button type="button" size="sm" variant="ghost" className="min-h-10 px-2" aria-label="تحريك الصورة لأسفل" title="حرّك لأسفل" disabled={!studioCan.reorderImages || isMutating || index === displayImages.length - 1} onClick={() => moveLocal(index, 1)}>
                         <ArrowDown aria-hidden className="size-4" />
                       </Button>
                       {!img.isPrimary && (

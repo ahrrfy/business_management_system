@@ -126,8 +126,9 @@ export function ShelfBeneficiariesAnalytics({ branches, defaultBranchId = "" }: 
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 p-4 bg-card rounded-xl border shadow-xs">
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2">
-            <span className="text-xs font-semibold text-muted-foreground whitespace-nowrap">الفترة:</span>
+            <label htmlFor="shelf-analytics-range" className="text-xs font-semibold text-muted-foreground whitespace-nowrap">الفترة:</label>
             <AppSelect
+              id="shelf-analytics-range"
               value={range}
               onValueChange={(v) => setRange(v as any)}
               className="w-36 h-9 text-xs"
@@ -140,8 +141,9 @@ export function ShelfBeneficiariesAnalytics({ branches, defaultBranchId = "" }: 
           </div>
 
           <div className="flex items-center gap-2">
-            <span className="text-xs font-semibold text-muted-foreground whitespace-nowrap">الفرع:</span>
+            <label htmlFor="shelf-analytics-branch" className="text-xs font-semibold text-muted-foreground whitespace-nowrap">الفرع:</label>
             <AppSelect
+              id="shelf-analytics-branch"
               value={selectedBranchId}
               onValueChange={setSelectedBranchId}
               className="w-44 h-9 text-xs"
@@ -198,7 +200,7 @@ export function ShelfBeneficiariesAnalytics({ branches, defaultBranchId = "" }: 
             </div>
             <div>
               <h4 className="text-xs font-bold text-foreground">تعذّر تحديث بعض المؤشرات اللحظية</h4>
-              <p className="text-[11px] text-muted-foreground mt-0.5">
+              <p className="text-xs text-muted-foreground mt-0.5">
                 يرجى التأكد من اتصال الخادم ثم الضغط على إعادة المحاولة.
               </p>
             </div>
@@ -247,7 +249,7 @@ export function ShelfBeneficiariesAnalytics({ branches, defaultBranchId = "" }: 
                 <span className="text-xs font-semibold text-muted-foreground mr-1.5">زبون مستفيد</span>
               </div>
               <div className="flex items-center gap-1.5 mt-2 text-xs text-muted-foreground">
-                <Badge variant="outline" className="px-1.5 py-0 text-[10px] bg-primary/10 text-primary border-primary/20">
+                <Badge variant="outline" className="px-1.5 py-0 text-2xs bg-primary/10 text-primary border-primary/20">
                   +{fmtAr(stats?.todayBeneficiaries ?? 0)} اليوم
                 </Badge>
                 <span>أجهزة زوار فريدة ممسوحة</span>
@@ -271,7 +273,7 @@ export function ShelfBeneficiariesAnalytics({ branches, defaultBranchId = "" }: 
               <div className="flex items-center gap-1.5 mt-2 text-xs text-muted-foreground">
                 <Badge
                   variant="outline"
-                  className="px-1.5 py-0 text-[10px] bg-[var(--sem-info)]/10 text-[var(--sem-info)] border-[var(--sem-info)]/30"
+                  className="px-1.5 py-0 text-2xs bg-[var(--sem-info)]/10 text-[var(--sem-info)] border-[var(--sem-info)]/30"
                 >
                   +{fmtAr(stats?.todayScans ?? 0)} اليوم
                 </Badge>
@@ -387,7 +389,7 @@ export function ShelfBeneficiariesAnalytics({ branches, defaultBranchId = "" }: 
                     const heightPercent = Math.max(12, Math.round((item.scans / maxTimelineScans) * 100));
                     return (
                       <div key={idx} className="flex flex-col items-center gap-1.5 flex-1 h-full justify-end group">
-                        <div className="text-[10px] font-bold text-primary opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap tabular-nums">
+                        <div className="text-2xs font-bold text-primary opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap tabular-nums">
                           {fmtAr(item.scans)}
                         </div>
                         <div
@@ -401,7 +403,7 @@ export function ShelfBeneficiariesAnalytics({ branches, defaultBranchId = "" }: 
                             }}
                           />
                         </div>
-                        <div className="text-[10px] text-muted-foreground font-medium truncate max-w-full text-center">
+                        <div className="text-2xs text-muted-foreground font-medium truncate max-w-full text-center">
                           {item.label}
                         </div>
                       </div>
@@ -420,7 +422,7 @@ export function ShelfBeneficiariesAnalytics({ branches, defaultBranchId = "" }: 
                       <span>إجمالي المسح</span>
                     </div>
                   </div>
-                  <span className="text-[11px]">البيانات تتجدد آلياً مع كل مسح باركود بالهاتف</span>
+                  <span className="text-xs">البيانات تتجدد آلياً مع كل مسح باركود بالهاتف</span>
                 </div>
               </div>
             ) : (
@@ -458,7 +460,7 @@ export function ShelfBeneficiariesAnalytics({ branches, defaultBranchId = "" }: 
                         <Store aria-hidden="true" className="size-4 text-primary" />
                         <span className="font-bold text-foreground">{b.branchName}</span>
                         {b.branchCode && (
-                          <Badge variant="outline" className="text-[10px] px-1.5 py-0">
+                          <Badge variant="outline" className="text-2xs px-1.5 py-0">
                             {b.branchCode}
                           </Badge>
                         )}
@@ -472,7 +474,7 @@ export function ShelfBeneficiariesAnalytics({ branches, defaultBranchId = "" }: 
                       <div className="bg-primary h-2 rounded-full transition-all" style={{ width: `${pct}%` }} />
                     </div>
 
-                    <div className="flex items-center justify-between text-[11px] text-muted-foreground pt-0.5 tabular-nums">
+                    <div className="flex items-center justify-between text-xs text-muted-foreground pt-0.5 tabular-nums">
                       <span>{fmtAr(b.beneficiaryCount)} زبون فريد</span>
                       <span>معدل {b.beneficiaryCount > 0 ? Math.round((b.scanCount / b.beneficiaryCount) * 10) / 10 : 0} مسح/زبون</span>
                     </div>
@@ -495,7 +497,7 @@ export function ShelfBeneficiariesAnalytics({ branches, defaultBranchId = "" }: 
             <div>
               <CardTitle className="text-base flex items-center gap-2">
                 <ShoppingBag aria-hidden="true" className="size-4 text-primary" />
-                <span>أكثر الأصناف استعلاماً وبحثاً من قِبل الزبائن (Top Scanned Products)</span>
+                <span>أكثر الأصناف استعلاماً وبحثاً من قِبل الزبائن</span>
               </CardTitle>
               <CardDescription>
                 المنتجات التي مسحها الزبائن على الرفوف بأعلى معدل لمعرفة الأسعار والعروض الترويجية
@@ -560,7 +562,7 @@ export function ShelfBeneficiariesAnalytics({ branches, defaultBranchId = "" }: 
                         </span>
                       </div>
 
-                      <div className="flex items-center gap-2 text-[10px] text-muted-foreground">
+                      <div className="flex items-center gap-2 text-2xs text-muted-foreground">
                         {p.brand && <span>{p.brand}</span>}
                         {p.brand && p.category && <span>•</span>}
                         {p.category && <span>{p.category}</span>}
@@ -575,7 +577,7 @@ export function ShelfBeneficiariesAnalytics({ branches, defaultBranchId = "" }: 
                             style={{ width: `${relativeWidth}%` }}
                           />
                         </div>
-                        <span className="text-[11px] font-bold text-foreground shrink-0 tabular-nums">
+                        <span className="text-xs font-bold text-foreground shrink-0 tabular-nums">
                           {fmtAr(p.scanCount)} مسح
                         </span>
                       </div>
@@ -599,7 +601,7 @@ export function ShelfBeneficiariesAnalytics({ branches, defaultBranchId = "" }: 
             <div>
               <CardTitle className="text-base flex items-center gap-2">
                 <Clock aria-hidden="true" className="size-4 text-primary" />
-                <span>سجل النشاط المباشر واللحظي (Live Activity Feed)</span>
+                <span>سجل النشاط المباشر واللحظي</span>
               </CardTitle>
               <CardDescription>
                 آخر عمليات الاستعلام التي نفذها زوار المعرض بكاميرات هواتفهم
@@ -651,11 +653,11 @@ export function ShelfBeneficiariesAnalytics({ branches, defaultBranchId = "" }: 
                           <span className="font-bold text-foreground truncate">
                             {scan.productName || "صنف غير مسجل بالباركود"}
                           </span>
-                          <span className="font-mono text-[10px] text-muted-foreground bg-muted px-1 rounded">
+                          <span className="font-mono text-2xs text-muted-foreground bg-muted px-1 rounded">
                             {scan.barcode}
                           </span>
                         </div>
-                        <div className="flex items-center gap-2 text-[10px] text-muted-foreground mt-0.5">
+                        <div className="flex items-center gap-2 text-2xs text-muted-foreground mt-0.5">
                           <span>{scan.branchName || "عام"}</span>
                           <span>•</span>
                           <span className="capitalize">{scan.deviceType}</span>
@@ -664,10 +666,10 @@ export function ShelfBeneficiariesAnalytics({ branches, defaultBranchId = "" }: 
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0 text-muted-foreground">
-                      <span className="text-[11px] font-mono tabular-nums">{timeString}</span>
+                      <span className="text-xs font-mono tabular-nums">{timeString}</span>
                       <Badge
                         variant={scan.found ? "default" : "destructive"}
-                        className="text-[10px] px-1.5 py-0"
+                        className="text-2xs px-1.5 py-0"
                       >
                         {scan.found ? "مطابق" : "غير موجود"}
                       </Badge>

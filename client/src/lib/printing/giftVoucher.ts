@@ -79,7 +79,7 @@ export async function printGiftVoucherA4(d: GiftVoucherPrintData): Promise<boole
   const table = docTableV2(
     [
       { key: "name", label: "المنتج", width: 250 },
-      { key: "sku", label: "SKU", width: 120 },
+      { key: "sku", label: "رمز الصنف", width: 120 },
       { key: "unit", label: "الوحدة", width: 90 },
       { key: "qty", label: "الكمية", width: 90, emphasize: true },
     ],
@@ -105,6 +105,6 @@ export async function printGiftVoucherA4(d: GiftVoucherPrintData): Promise<boole
         ],
   });
 
-  const body = `${pageBodyOpen()}${header}${cards}${table}${note}${sig}${pageBodyClose()}${pageFooter(d.settings, { rightText: `REF ${esc(d.giftNumber)}` })}`;
+  const body = `${pageBodyOpen()}${header}${cards}${table}${note}${sig}${pageBodyClose()}${pageFooter(d.settings, { rightText: `مرجع: ${esc(d.giftNumber)}` })}`;
   return openPrintWindow(wrapA4Doc(`سند هدية ${d.giftNumber}`, body));
 }

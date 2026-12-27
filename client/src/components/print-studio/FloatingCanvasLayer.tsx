@@ -181,7 +181,7 @@ export function FloatingCanvasLayer({
               <div
                 dir="rtl"
                 onPointerDown={(e) => e.stopPropagation()}
-                className="absolute -top-7 right-0 z-30 flex items-center gap-0.5 whitespace-nowrap rounded-md bg-slate-900 px-1.5 py-0.5 text-[10px] font-bold text-white shadow-md"
+                className="absolute -top-7 right-0 z-30 flex items-center gap-0.5 whitespace-nowrap rounded-md border border-border/80 bg-popover/95 px-1.5 py-0.5 text-xs font-bold text-popover-foreground shadow-md backdrop-blur-md"
               >
                 <span className="max-w-[82px] truncate px-0.5">{el.label}</span>
                 <button
@@ -191,7 +191,8 @@ export function FloatingCanvasLayer({
                     onChange(el.id, { xPct: centerPct }, true);
                   }}
                   disabled={el.locked}
-                  className="inline-flex size-5 items-center justify-center rounded hover:bg-white/15 disabled:opacity-35"
+                  className="inline-flex size-5 items-center justify-center rounded hover:bg-muted disabled:opacity-35"
+                  aria-label="توسيط أفقي تلقائي"
                   title="توسيط أفقي تلقائي"
                 >
                   <AlignCenterHorizontal className="size-3" />
@@ -200,7 +201,8 @@ export function FloatingCanvasLayer({
                   type="button"
                   onPointerDown={(e) => startRotate(el, e)}
                   disabled={el.locked}
-                  className="inline-flex size-5 cursor-ew-resize items-center justify-center rounded hover:bg-white/15 disabled:opacity-35"
+                  className="inline-flex size-5 cursor-ew-resize items-center justify-center rounded hover:bg-muted disabled:opacity-35"
+                  aria-label="اسحب للتدوير"
                   title="اسحب للتدوير"
                 >
                   <RotateCw className="size-3" />
@@ -208,15 +210,17 @@ export function FloatingCanvasLayer({
                 <button
                   type="button"
                   onClick={() => onChange(el.id, { locked: !el.locked }, true)}
-                  className="inline-flex size-5 items-center justify-center rounded hover:bg-white/15"
+                  className="inline-flex size-5 items-center justify-center rounded hover:bg-muted"
+                  aria-label={el.locked ? "فتح القفل" : "قفل الموضع"}
                   title={el.locked ? "فتح القفل" : "قفل الموضع"}
                 >
-                  {el.locked ? <Lock className="size-3 text-amber-300" /> : <Unlock className="size-3" />}
+                  {el.locked ? <Lock className="size-3 text-[var(--sem-warn)]" /> : <Unlock className="size-3" />}
                 </button>
                 <button
                   type="button"
                   onClick={() => onDuplicate(el)}
-                  className="inline-flex size-5 items-center justify-center rounded hover:bg-white/15"
+                  className="inline-flex size-5 items-center justify-center rounded hover:bg-muted"
+                  aria-label="تكرار العنصر"
                   title="تكرار العنصر"
                 >
                   <Copy className="size-3" />
@@ -224,7 +228,8 @@ export function FloatingCanvasLayer({
                 <button
                   type="button"
                   onClick={() => onDelete(el.id)}
-                  className="inline-flex size-5 items-center justify-center rounded text-rose-300 hover:bg-rose-500/25"
+                  className="inline-flex size-5 items-center justify-center rounded text-[var(--sem-neg)] hover:bg-[var(--sem-neg-bg)]"
+                  aria-label="حذف العنصر"
                   title="حذف العنصر"
                 >
                   <Trash2 className="size-3" />
@@ -249,6 +254,7 @@ export function FloatingCanvasLayer({
                   <input
                     type="text"
                     autoFocus
+                    aria-label={el.label}
                     value={el.text ?? ""}
                     onChange={(e) => onChange(el.id, { text: e.target.value }, false)}
                     onBlur={() => {
@@ -284,6 +290,7 @@ export function FloatingCanvasLayer({
                   <input
                     type="text"
                     autoFocus
+                    aria-label={el.label}
                     value={el.text ?? ""}
                     onChange={(e) => onChange(el.id, { text: e.target.value }, false)}
                     onBlur={() => {
@@ -365,6 +372,7 @@ export function FloatingCanvasLayer({
                       }
                     }}
                     className="w-full bg-transparent text-center text-white outline-none"
+                    aria-label={el.label}
                   />
                 ) : (
                   <span>{resolvedText}</span>
@@ -412,9 +420,31 @@ export function FloatingCanvasLayer({
             {selected && (
               <button
                 type="button"
+                aria-label={`تحجيم ${el.label}`}
                 onPointerDown={(e) => startResize(el, e)}
-                title="اسحب لتغيير العرض والارتفاع"
-                className="absolute -bottom-1.5 -right-1.5 z-30 size-3.5 cursor-nwse-resize rounded-sm border-2 border-white bg-sky-600 shadow-sm"
+                onKeyDown={(e) => {
+                  if (el.locked) return;
+                  const step = e.shiftKey ? 12 : 4;
+                  if (e.key === "ArrowRight") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onChange(el.id, { widthPx: Math.min(580, el.widthPx + step) }, true);
+                  } else if (e.key === "ArrowLeft") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onChange(el.id, { widthPx: Math.max(24, el.widthPx - step) }, true);
+                  } else if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onChange(el.id, { heightPx: Math.min(380, el.heightPx + step) }, true);
+                  } else if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onChange(el.id, { heightPx: Math.max(20, el.heightPx - step) }, true);
+                  }
+                }}
+                title="اسحب أو استخدم الأسهم لتغيير العرض والارتفاع"
+                className="absolute -bottom-1.5 -right-1.5 z-30 size-3.5 cursor-nwse-resize rounded-sm border-2 border-white bg-sky-600 shadow-sm focus-visible:ring-2 focus-visible:ring-[#007aff]"
               />
             )}
 
@@ -422,7 +452,7 @@ export function FloatingCanvasLayer({
             {selected && liveHud && (
               <span
                 dir="ltr"
-                className="absolute -bottom-6 left-1/2 z-30 -translate-x-1/2 whitespace-nowrap rounded bg-slate-900 px-1.5 py-0.5 font-mono text-[9.5px] font-bold text-white shadow"
+                className="absolute -bottom-6 left-1/2 z-30 -translate-x-1/2 whitespace-nowrap rounded border border-border/80 bg-popover px-1.5 py-0.5 font-mono text-xs font-bold text-popover-foreground shadow"
               >
                 {liveHud}
               </span>

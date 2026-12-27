@@ -53,7 +53,7 @@ const BADGE: Record<string, string> = {
 
 function Badge({ status, remittance = false }: { status: string; remittance?: boolean }) {
   return (
-    <span className={`inline-flex rounded-full px-2 py-0.5 text-[11px] ${BADGE[status] ?? "bg-muted text-muted-foreground"}`}>
+    <span className={`inline-flex rounded-full px-2 py-0.5 text-2xs ${BADGE[status] ?? "bg-muted text-muted-foreground"}`}>
       {remittance ? (REMITTANCE_STATUS_LABEL[status] ?? status) : (OBLIGATION_STATUS_LABEL[status] ?? status)}
     </span>
   );
@@ -170,7 +170,7 @@ export function PayrollAccrualOperations({
               <div key={row.kind} className="rounded-md border p-3">
                 <div className="text-xs text-muted-foreground">{OBLIGATION_KIND_LABEL[row.kind]}</div>
                 <div className="mt-1 text-lg font-bold tabular-nums" dir="ltr">{iqd(row.remaining)} د.ع</div>
-                <div className="mt-1 text-[11px] text-muted-foreground">الأصل {iqd(row.original)} · {row.openCount} مفتوح من {row.count}</div>
+                <div className="mt-1 text-2xs text-muted-foreground">الأصل {iqd(row.original)} · {row.openCount} مفتوح من {row.count}</div>
               </div>
             ))}
           </div>

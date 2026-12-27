@@ -438,17 +438,17 @@ export default function StorePromotionsManager() {
                 <div className="flex items-center gap-1.5">
                   <span className="font-bold text-foreground">{promo.name}</span>
                   {promo.storeOwned ? (
-                    <Badge variant="outline" className="border-primary/30 bg-primary/5 text-primary text-[10px] px-1.5 py-0">
+                    <Badge variant="outline" className="border-primary/30 bg-primary/5 text-primary text-2xs px-1.5 py-0">
                       متجر إلكتروني
                     </Badge>
                   ) : (
-                    <Badge variant="outline" className="border-border text-muted-foreground text-[10px] px-1.5 py-0">
+                    <Badge variant="outline" className="border-border text-muted-foreground text-2xs px-1.5 py-0">
                       عرض عام
                     </Badge>
                   )}
                 </div>
                 {promo.description && (
-                  <p className="mt-0.5 max-w-xs truncate text-[11px] text-muted-foreground">
+                  <p className="mt-0.5 max-w-xs truncate text-2xs text-muted-foreground">
                     {promo.description}
                   </p>
                 )}
@@ -508,7 +508,7 @@ export default function StorePromotionsManager() {
         cell: ({ row }) => {
           const promo = row.original;
           return (
-            <div className="flex flex-col text-[11px] tabular-nums text-muted-foreground">
+            <div className="flex flex-col text-2xs tabular-nums text-muted-foreground">
               <span className="flex items-center gap-1">
                 <Calendar aria-hidden className="size-3" /> من: {promo.effectiveFrom}
               </span>
@@ -527,7 +527,7 @@ export default function StorePromotionsManager() {
         cell: ({ row }) => {
           const promo = row.original;
           return (
-            <div className="flex flex-col text-[11px]">
+            <div className="flex flex-col text-2xs">
               {Number(promo.minLineAmount) > 0 ? (
                 <span className="tabular-nums text-muted-foreground">
                   حد أدنى: {formatIqd(Number(promo.minLineAmount))}
@@ -535,7 +535,7 @@ export default function StorePromotionsManager() {
               ) : (
                 <span className="text-muted-foreground/60">بلا حد أدنى</span>
               )}
-              <span className="text-[10px] text-muted-foreground">الأولوية: {promo.priority}</span>
+              <span className="text-2xs text-muted-foreground">الأولوية: {promo.priority}</span>
             </div>
           );
         },
@@ -547,20 +547,20 @@ export default function StorePromotionsManager() {
           const promo = row.original;
           if (!promo.isActive) {
             return (
-              <Badge variant="outline" className="border-border bg-muted/50 text-muted-foreground text-[10px]">
+              <Badge variant="outline" className="border-border bg-muted/50 text-muted-foreground text-2xs">
                 معطّل
               </Badge>
             );
           }
           if (promo.liveNow) {
             return (
-              <Badge variant="outline" className="border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] text-[var(--sem-pos)] text-[10px]">
+              <Badge variant="outline" className="border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] text-[var(--sem-pos)] text-2xs">
                 سارٍ الآن
               </Badge>
             );
           }
           return (
-            <Badge variant="outline" className="border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] text-[var(--sem-warn)] text-[10px]">
+            <Badge variant="outline" className="border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] text-[var(--sem-warn)] text-2xs">
               خارج النافذة
             </Badge>
           );
@@ -576,8 +576,10 @@ export default function StorePromotionsManager() {
             <div className="flex items-center justify-center gap-1">
               {canManageStorePromotions && promo.isActive && (
                 <Button
+                  type="button"
                   variant="ghost"
                   size="sm"
+                  aria-label={`تصميم بنر إعلاني لعرض ${promo.name}`}
                   onClick={() => {
                     const basePath = loc.split("?")[0] || "/store-admin";
                     navigate(`${basePath}?tab=banners&studioPromo=${promo.id}`);
@@ -593,7 +595,7 @@ export default function StorePromotionsManager() {
                   variant="ghost"
                   size="sm"
                   asChild
-                  className="h-8 gap-1 px-2 text-[11px] text-primary hover:bg-primary/10"
+                  className="h-8 gap-1 px-2 text-xs text-primary hover:bg-primary/10"
                   title="هذا العرض يتضمن أهدافا متقدمة أو شريحة مخصصة — افتحه في المحرر المتقدم"
                 >
                   <Link href={`/crm?tab=offers&promoId=${promo.id}`}>
@@ -603,8 +605,10 @@ export default function StorePromotionsManager() {
                 </Button>
               ) : canManageStorePromotions && promo.storeOwned ? (
                 <Button
+                  type="button"
                   variant="ghost"
                   size="sm"
+                  aria-label={`تعديل عرض ${promo.name}`}
                   onClick={() => openEditModal(promo)}
                   className="size-8 p-0 text-muted-foreground hover:text-foreground"
                   title="تعديل العرض"
@@ -659,29 +663,29 @@ export default function StorePromotionsManager() {
               </span>
               <div>
                 <CardTitle className="text-sm font-bold">عتبات التوصيل المجاني للطلبات الإلكترونية</CardTitle>
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-2xs text-muted-foreground">
                   تحديد حد الفاتورة للإعفاء من أجور التوصيل في بغداد والمحافظات.
                 </p>
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
               {currentThresholdBaghdad ? (
-                <Badge variant="outline" className="border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] text-[var(--sem-pos)] text-[11px] font-semibold">
+                <Badge variant="outline" className="border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] text-[var(--sem-pos)] text-2xs font-semibold">
                   <CheckCircle2 aria-hidden className="mr-1 size-3" />
                   بغداد: فوق {formatIqd(Number(currentThresholdBaghdad))}
                 </Badge>
               ) : (
-                <Badge variant="outline" className="border-border text-muted-foreground text-[11px]">
+                <Badge variant="outline" className="border-border text-muted-foreground text-2xs">
                   بغداد: معطّل
                 </Badge>
               )}
               {currentThresholdGov ? (
-                <Badge variant="outline" className="border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] text-[var(--sem-pos)] text-[11px] font-semibold">
+                <Badge variant="outline" className="border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] text-[var(--sem-pos)] text-2xs font-semibold">
                   <CheckCircle2 aria-hidden className="mr-1 size-3" />
                   المحافظات: فوق {formatIqd(Number(currentThresholdGov))}
                 </Badge>
               ) : (
-                <Badge variant="outline" className="border-border text-muted-foreground text-[11px]">
+                <Badge variant="outline" className="border-border text-muted-foreground text-2xs">
                   المحافظات: معطّل
                 </Badge>
               )}
@@ -692,10 +696,11 @@ export default function StorePromotionsManager() {
           <div className="flex flex-col gap-2.5">
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               <div>
-                <label className="block text-xs font-medium text-muted-foreground mb-1">
+                <label htmlFor="store-promo-baghdad-threshold" className="block text-xs font-medium text-muted-foreground mb-1">
                   عتبة الشحن المجاني (داخل بغداد):
                 </label>
                 <MoneyInput
+                  id="store-promo-baghdad-threshold"
                   value={activeThresholdBaghdad}
                   onChange={(val) => setThresholdBaghdadInput(val)}
                   decimals={0}
@@ -703,15 +708,16 @@ export default function StorePromotionsManager() {
                   placeholder="مثال: 35,000 (فارغ للتعطيل)"
                   ariaLabel="حد الشحن المجاني داخل بغداد"
                 />
-                <span className="mt-0.5 block text-[11px] text-muted-foreground">
+                <span className="mt-0.5 block text-xs text-muted-foreground">
                   يشمل بغداد المركز والعامرية وكافة أحياء العاصمة.
                 </span>
               </div>
               <div>
-                <label className="block text-xs font-medium text-muted-foreground mb-1">
+                <label htmlFor="store-promo-gov-threshold" className="block text-xs font-medium text-muted-foreground mb-1">
                   عتبة الشحن المجاني (كافة المحافظات):
                 </label>
                 <MoneyInput
+                  id="store-promo-gov-threshold"
                   value={activeThresholdGov}
                   onChange={(val) => setThresholdGovInput(val)}
                   decimals={0}
@@ -719,7 +725,7 @@ export default function StorePromotionsManager() {
                   placeholder="مثال: 60,000 (فارغ للتعطيل)"
                   ariaLabel="حد الشحن المجاني لكافة المحافظات"
                 />
-                <span className="mt-0.5 block text-[11px] text-muted-foreground">
+                <span className="mt-0.5 block text-xs text-muted-foreground">
                   يطبق على باقي المحافظات (البصرة، نينوى، أربيل، كركوك...).
                 </span>
               </div>
@@ -768,7 +774,7 @@ export default function StorePromotionsManager() {
         <Card>
           <CardContent className="flex items-center justify-between p-2.5">
             <div>
-              <p className="text-[11px] font-medium text-muted-foreground">إجمالي العروض</p>
+              <p className="text-xs font-medium text-muted-foreground">إجمالي العروض</p>
               <p className="mt-0.5 text-lg font-bold tabular-nums">{totalCount}</p>
             </div>
             <div className="flex size-8 items-center justify-center rounded-lg bg-muted text-muted-foreground">
@@ -780,7 +786,7 @@ export default function StorePromotionsManager() {
         <Card>
           <CardContent className="flex items-center justify-between p-2.5">
             <div>
-              <p className="text-[11px] font-medium text-muted-foreground">العروض السارية الآن</p>
+              <p className="text-xs font-medium text-muted-foreground">العروض السارية الآن</p>
               <p className="mt-0.5 text-lg font-bold tabular-nums text-[var(--sem-pos)]">{liveCount}</p>
             </div>
             <div className="flex size-8 items-center justify-center rounded-lg bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]">
@@ -792,7 +798,7 @@ export default function StorePromotionsManager() {
         <Card>
           <CardContent className="flex items-center justify-between p-2.5">
             <div>
-              <p className="text-[11px] font-medium text-muted-foreground">عروض غير نشطة / معطلة</p>
+              <p className="text-xs font-medium text-muted-foreground">عروض غير نشطة / معطلة</p>
               <p className="mt-0.5 text-lg font-bold tabular-nums text-muted-foreground">{inactiveCount}</p>
             </div>
             <div className="flex size-8 items-center justify-center rounded-lg bg-muted text-muted-foreground">
@@ -899,8 +905,9 @@ export default function StorePromotionsManager() {
           <div className="space-y-4 py-2 text-xs">
             {/* اسم العرض */}
             <div>
-              <label className="mb-1 block font-medium text-muted-foreground">اسم العرض الترويجي *</label>
+              <label htmlFor="store-promo-name" className="mb-1 block font-medium text-muted-foreground">اسم العرض الترويجي *</label>
               <Input
+                id="store-promo-name"
                 value={form.name}
                 onChange={(e) => setForm({ ...form, name: e.target.value })}
                 placeholder="مثال: خصم موسم العودة للمدارس"
@@ -910,8 +917,9 @@ export default function StorePromotionsManager() {
 
             {/* الوصف */}
             <div>
-              <label className="mb-1 block font-medium text-muted-foreground">الوصف الترويجي (اختياري)</label>
+              <label htmlFor="store-promo-desc" className="mb-1 block font-medium text-muted-foreground">الوصف الترويجي (اختياري)</label>
               <Textarea
+                id="store-promo-desc"
                 value={form.description}
                 onChange={(e) => setForm({ ...form, description: e.target.value })}
                 placeholder="تفاصيل تظهر لزبائن المتجر أو توضيحات داخلية..."
@@ -923,8 +931,9 @@ export default function StorePromotionsManager() {
             {/* نوع وقيمة الخصم */}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
-                <label className="mb-1 block font-medium text-muted-foreground">نوع العرض والتسعير</label>
+                <label htmlFor="store-promo-type" className="mb-1 block font-medium text-muted-foreground">نوع العرض والتسعير</label>
                 <AppSelect
+                  id="store-promo-type"
                   value={form.type}
                   onValueChange={(val) => setForm({ ...form, type: val as "PERCENT" | "AMOUNT" | "FIXED_PRICE" })}
                   aria-label="نوع الخصم"
@@ -936,7 +945,7 @@ export default function StorePromotionsManager() {
               </div>
 
               <div>
-                <label className="mb-1 block font-medium text-muted-foreground">
+                <label htmlFor="store-promo-discount-val" className="mb-1 block font-medium text-muted-foreground">
                   {form.type === "PERCENT"
                     ? "نسبة الخصم (%) *"
                     : form.type === "FIXED_PRICE"
@@ -945,6 +954,7 @@ export default function StorePromotionsManager() {
                 </label>
                 {form.type === "PERCENT" ? (
                   <Input
+                    id="store-promo-discount-val"
                     type="number"
                     min="1"
                     max="100"
@@ -1031,6 +1041,7 @@ export default function StorePromotionsManager() {
                         {t.label}
                         <button
                           type="button"
+                          aria-label={`إزالة القسم ${t.label}`}
                           onClick={() => handleRemoveTarget(idx)}
                           className="hover:text-destructive"
                         >
@@ -1066,7 +1077,7 @@ export default function StorePromotionsManager() {
                         className="flex w-full items-center justify-between rounded px-2 py-1 text-right text-xs hover:bg-muted"
                       >
                         <span className="font-medium">{prod.name}</span>
-                        <span className="text-[10px] text-muted-foreground">{prod.categoryName ?? "بلا قسم"}</span>
+                        <span className="text-2xs text-muted-foreground">{prod.categoryName ?? "بلا قسم"}</span>
                       </button>
                     ))}
                   </div>
@@ -1083,6 +1094,7 @@ export default function StorePromotionsManager() {
                         {t.label}
                         <button
                           type="button"
+                          aria-label={`إزالة القسم ${t.label}`}
                           onClick={() => handleRemoveTarget(idx)}
                           className="hover:text-destructive"
                         >
@@ -1098,8 +1110,9 @@ export default function StorePromotionsManager() {
             {/* تواريخ الصلاحية */}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
-                <label className="mb-1 block font-medium text-muted-foreground">تاريخ البدء *</label>
+                <label htmlFor="store-promo-from" className="mb-1 block font-medium text-muted-foreground">تاريخ البدء *</label>
                 <Input
+                  id="store-promo-from"
                   type="date"
                   value={form.effectiveFrom}
                   onChange={(e) => setForm({ ...form, effectiveFrom: e.target.value })}
@@ -1108,8 +1121,9 @@ export default function StorePromotionsManager() {
               </div>
 
               <div>
-                <label className="mb-1 block font-medium text-muted-foreground">تاريخ الانتهاء (اختياري)</label>
+                <label htmlFor="store-promo-to" className="mb-1 block font-medium text-muted-foreground">تاريخ الانتهاء (اختياري)</label>
                 <Input
+                  id="store-promo-to"
                   type="date"
                   value={form.effectiveTo}
                   onChange={(e) => setForm({ ...form, effectiveTo: e.target.value })}
@@ -1121,10 +1135,11 @@ export default function StorePromotionsManager() {
             {/* الحد الأدنى للسطر والأولوية */}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
-                <label className="mb-1 block font-medium text-muted-foreground">
+                <label htmlFor="store-promo-min-line" className="mb-1 block font-medium text-muted-foreground">
                   حد أدنى لقيمة السطر (د.ع - اختياري)
                 </label>
                 <MoneyInput
+                  id="store-promo-min-line"
                   value={form.minLineAmount}
                   onChange={(val) => setForm({ ...form, minLineAmount: val })}
                   decimals={0}
@@ -1134,8 +1149,9 @@ export default function StorePromotionsManager() {
               </div>
 
               <div>
-                <label className="mb-1 block font-medium text-muted-foreground">الأولوية (الأعلى يُطبَّق أولاً)</label>
+                <label htmlFor="store-promo-priority" className="mb-1 block font-medium text-muted-foreground">الأولوية (الأعلى يُطبَّق أولاً)</label>
                 <Input
+                  id="store-promo-priority"
                   type="number"
                   min="0"
                   max="999"

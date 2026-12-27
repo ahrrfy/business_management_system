@@ -186,7 +186,7 @@ export default function AttendanceReport() {
         <div className="flex flex-wrap items-end gap-3">
           <PeriodFilter value={period} onChange={setPeriod} />
           <div className="relative flex flex-col gap-1" ref={empWrapRef}>
-            <label className="text-[11px] text-muted-foreground">الموظف</label>
+            <label className="text-2xs text-muted-foreground">الموظف</label>
             {employeeId !== "" ? (
               <div className="flex h-9 w-56 items-center justify-between gap-2 rounded-md border border-input bg-transparent px-3 text-sm">
                 <span className="truncate">{empLabel}</span>
@@ -233,7 +233,7 @@ export default function AttendanceReport() {
             )}
           </div>
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground" id="att-report-branch-label">الفرع</label>
+            <label className="text-2xs text-muted-foreground" id="att-report-branch-label">الفرع</label>
             <ScopedBranchSelect
               ariaLabel="الفرع"
               className="h-9 w-40"

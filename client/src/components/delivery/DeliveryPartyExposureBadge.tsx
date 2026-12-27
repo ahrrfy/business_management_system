@@ -124,7 +124,7 @@ export function DeliveryPartyExposureBadge({ party, compact = false }: Props) {
         <span className="text-muted-foreground">·</span>
         <span className="font-bold text-foreground font-mono">{fmt(totalExposureAmount)} د.ع</span>
         {(cashInHandAmount > 0 || shortfallOwedAmount > 0) && streetAmount > 0 && (
-          <span className="text-[10px] text-muted-foreground font-mono">
+          <span className="text-2xs text-muted-foreground font-mono">
             (
             {cashInHandAmount > 0 ? `بيده ${fmt(cashInHandAmount)}` : ""}
             {cashInHandAmount > 0 && shortfallOwedAmount > 0 ? " · " : ""}
@@ -133,13 +133,13 @@ export function DeliveryPartyExposureBadge({ party, compact = false }: Props) {
           </span>
         )}
         {isOverLimit && (
-          <Badge variant="destructive" className="h-5 px-1.5 text-[10px] gap-1 font-bold animate-pulse">
+          <Badge variant="destructive" className="h-5 px-1.5 text-2xs gap-1 font-bold animate-pulse">
             <ShieldAlert aria-hidden className="size-3 shrink-0" />
             تجاوز السقف
           </Badge>
         )}
         {isNearLimit && (
-          <Badge variant="outline" className="h-5 px-1.5 text-[10px] gap-1 font-bold border-[var(--sem-warn)] text-[var(--sem-warn)]">
+          <Badge variant="outline" className="h-5 px-1.5 text-2xs gap-1 font-bold border-[var(--sem-warn)] text-[var(--sem-warn)]">
             <AlertTriangle aria-hidden className="size-3 shrink-0" />
             قريب من السقف
           </Badge>
@@ -161,7 +161,7 @@ export function DeliveryPartyExposureBadge({ party, compact = false }: Props) {
           <span className="text-muted-foreground font-medium">· إجمالي COD المفتوح:</span>
           <span className="font-mono font-bold">{fmt(totalExposureAmount)} د.ع</span>
           {(cashInHandAmount > 0 || shortfallOwedAmount > 0) && (
-            <span className="text-[11px] text-muted-foreground font-mono">
+            <span className="text-2xs text-muted-foreground font-mono">
               (
               {cashInHandAmount > 0 ? `نقد بيده: ${fmt(cashInHandAmount)}` : ""}
               {cashInHandAmount > 0 && shortfallOwedAmount > 0 ? " · " : ""}
@@ -173,7 +173,7 @@ export function DeliveryPartyExposureBadge({ party, compact = false }: Props) {
       </div>
 
       {isOverLimit && (
-        <div className="flex items-center gap-1.5 text-[11px] font-bold text-destructive rounded-lg bg-destructive/10 px-2 py-1">
+        <div className="flex items-center gap-1.5 text-2xs font-bold text-destructive rounded-lg bg-destructive/10 px-2 py-1">
           <ShieldAlert aria-hidden className="size-3.5 shrink-0" />
           <span>
             تنبيه تجاوز السقف: إجمالي العهدة المفتوحة تجاوزت سقف المندوب المحدد ({fmt(floatLimit)} د.ع).
@@ -182,7 +182,7 @@ export function DeliveryPartyExposureBadge({ party, compact = false }: Props) {
       )}
 
       {isNearLimit && (
-        <div className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--sem-warn)] rounded-lg bg-[var(--sem-warn-bg)]/30 px-2 py-1">
+        <div className="flex items-center gap-1.5 text-2xs font-bold text-[var(--sem-warn)] rounded-lg bg-[var(--sem-warn-bg)]/30 px-2 py-1">
           <AlertTriangle aria-hidden className="size-3.5 shrink-0" />
           <span>
             تنبيه: اقتراب من سقف العهدة المحدد ({fmt(floatLimit)} د.ع).

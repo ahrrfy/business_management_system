@@ -181,7 +181,7 @@ export function ReceptionInvoiceQueue({
 
   const chip = (active: boolean) =>
     cn(
-      "inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-[11px] font-bold transition-colors",
+      "inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-2xs font-bold transition-colors",
       active ? "border-primary bg-primary/10 text-primary" : "bg-card hover:bg-muted",
     );
 
@@ -255,7 +255,7 @@ export function ReceptionInvoiceQueue({
           />
         ) : (
           <table className="w-full border-collapse text-xs">
-            <thead className="sticky top-0 z-10 bg-muted/60 text-[10px] text-muted-foreground">
+            <thead className="sticky top-0 z-10 bg-muted/60 text-2xs text-muted-foreground">
               <tr>
                 <th className="px-2 py-2 text-right font-bold">الفاتورة</th>
                 <th className="px-2 py-2 text-right font-bold">الوقت</th>
@@ -298,7 +298,7 @@ export function ReceptionInvoiceQueue({
                     <td className="px-2 py-2 font-bold" dir="ltr">
                       {row.invoiceNumber}
                       {row.offlineReceiptNumber && (
-                        <div className="text-[9px] font-medium text-muted-foreground">{row.offlineReceiptNumber}</div>
+                        <div className="text-2xs font-medium text-muted-foreground">{row.offlineReceiptNumber}</div>
                       )}
                     </td>
                     <td className="px-2 py-2 text-muted-foreground" dir="ltr">
@@ -309,7 +309,7 @@ export function ReceptionInvoiceQueue({
                         {row.customerName ?? row.contactName ?? "عميل نقدي"}
                       </div>
                       {(row.customerPhone ?? row.contactPhone) && (
-                        <div className="text-[10px] text-muted-foreground" dir="ltr">{row.customerPhone ?? row.contactPhone}</div>
+                        <div className="text-2xs text-muted-foreground" dir="ltr">{row.customerPhone ?? row.contactPhone}</div>
                       )}
                     </td>
                     <td className="px-2 py-2 text-center font-bold tabular-nums" dir="ltr">{fmt(row.total)}</td>
@@ -318,13 +318,13 @@ export function ReceptionInvoiceQueue({
                       {fmt(remaining)}
                     </td>
                     <td className="px-2 py-2 text-center">
-                      <Badge variant={invoiceStatusBadgeVariant(row.status)} className="text-[10px]">
+                      <Badge variant={invoiceStatusBadgeVariant(row.status)} className="text-2xs">
                         {invoiceStatusLabel(row.status)}
                       </Badge>
                     </td>
                     <td className="px-2 py-2">
                       {row.consignmentNumber && row.consignmentStatus !== "CANCELLED" ? (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-bold">
+                        <span className="inline-flex items-center gap-1 text-2xs font-bold">
                           <Truck aria-hidden className="size-3" />
                           {row.consignmentNumber}
                           <span className="text-muted-foreground">· {row.partyName ?? "مندوب"}</span>
@@ -341,26 +341,26 @@ export function ReceptionInvoiceQueue({
                           </span>
                         </span>
                       ) : parsedWorkOrderId != null ? (
-                        <Link href={`/work-orders/${parsedWorkOrderId}`} className="text-[10px] text-primary hover:underline">
+                        <Link href={`/work-orders/${parsedWorkOrderId}`} className="text-2xs text-primary hover:underline">
                           طلب {row.workOrderNumber ?? `#${parsedWorkOrderId}`}
                         </Link>
                       ) : (
-                        <span className="text-[10px] text-muted-foreground">مباشر</span>
+                        <span className="text-2xs text-muted-foreground">مباشر</span>
                       )}
                     </td>
-                    <td className="px-2 py-2 text-[10px] text-muted-foreground">
+                    <td className="px-2 py-2 text-xs text-muted-foreground">
                       {row.lastCollectorName ?? row.createdByName ?? "—"}
                     </td>
                     <td className="px-2 py-2">
                       <div className="flex flex-wrap items-center justify-center gap-1">
                         {isLiveRow && actions.canCollect && remaining > 0 && (
-                          <Button size="sm" className="h-7 px-2 text-[10px]" onClick={() => setCollectTarget(row)}>
+                          <Button size="sm" className="h-7 px-2 text-xs" onClick={() => setCollectTarget(row)}>
                             <HandCoins aria-hidden className="size-3 me-1" />
                             تسديد
                           </Button>
                         )}
                         {remaining > 0 && (row.consignmentStatus === "DISPATCHED" || row.consignmentStatus === "PARTIAL") && (
-                          <span className="inline-flex h-7 items-center rounded-md border border-dashed px-1.5 text-[10px] text-muted-foreground" title="الفاتورة مع المندوب">
+                          <span className="inline-flex h-7 items-center rounded-md border border-dashed px-1.5 text-2xs text-muted-foreground" title="الفاتورة مع المندوب">
                             مع المندوب
                           </span>
                         )}
@@ -381,7 +381,7 @@ export function ReceptionInvoiceQueue({
                           <Button
                             size="sm"
                             variant="outline"
-                            className="h-7 gap-1 px-2 text-[10px] font-bold"
+                            className="h-7 gap-1 px-2 text-xs font-bold"
                             onClick={() => setInlineReturnId(Number(row.id))}
                           >
                             <RotateCcw aria-hidden className="size-3" />
@@ -392,7 +392,7 @@ export function ReceptionInvoiceQueue({
                           <Button
                             size="sm"
                             variant="outline"
-                            className="h-7 gap-1 px-2 text-[10px]"
+                            className="h-7 gap-1 px-2 text-xs"
                             onClick={() => setReturnTarget(row)}
                           >
                             <RotateCcw aria-hidden className="size-3" />
@@ -403,7 +403,7 @@ export function ReceptionInvoiceQueue({
                           <Button
                             size="sm"
                             variant="destructive"
-                            className="h-7 gap-1 px-2 text-[10px] font-bold"
+                            className="h-7 gap-1 px-2 text-xs font-bold"
                             onClick={() => setCancelInvoiceId(Number(row.id))}
                           >
                             <FileWarning aria-hidden className="size-3" />
@@ -419,7 +419,7 @@ export function ReceptionInvoiceQueue({
                         {canCorrect && isLiveRow && !isWorkOrderInvoice && (
                           <a
                             href={`/reception/workflow?section=edit&invoice=${encodeURIComponent(row.invoiceNumber)}`}
-                            className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--sem-warn)]/50 bg-[var(--sem-warn-bg)] px-1.5 text-[10px] font-bold text-[var(--sem-warn)] hover:bg-muted"
+                            className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--sem-warn)]/50 bg-[var(--sem-warn-bg)] px-1.5 text-2xs font-bold text-[var(--sem-warn)] hover:bg-muted"
                             title="تعديل أصناف الفاتورة"
                             aria-label={`تعديل الفاتورة ${row.invoiceNumber}`}
                           >
@@ -436,7 +436,7 @@ export function ReceptionInvoiceQueue({
                           <Button
                             size="sm"
                             variant="ghost"
-                            className="h-7 px-1.5 text-[10px] font-bold"
+                            className="h-7 px-1.5 text-xs font-bold"
                             onClick={() => setDetailInvoiceId(Number(row.id))}
                           >
                             تفاصيل
@@ -618,7 +618,7 @@ export function StaffReturnRequestForm({ row, onClose }: { row: { id: number; in
             <div key={it.id} className="flex items-center gap-2 rounded-lg border p-2">
               <div className="min-w-0 flex-1">
                 <div className="truncate text-xs font-bold">{it.name}</div>
-                <div className="text-[10px] text-muted-foreground">المتبقّي: {it.remaining}</div>
+                <div className="text-2xs text-muted-foreground">المتبقّي: {it.remaining}</div>
               </div>
               <Input
                 type="number"
@@ -642,7 +642,7 @@ export function StaffReturnRequestForm({ row, onClose }: { row: { id: number; in
               <div key={`extra-${ch.id}`} className="flex items-center justify-between gap-2 rounded-lg border bg-muted/20 p-2">
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-xs font-bold">أجر إضافي: {ch.description}</div>
-                  <div className="text-[10px] text-muted-foreground tabular-nums">المبلغ: {fmt(ch.remaining.toFixed(2))} د.ع</div>
+                  <div className="text-2xs text-muted-foreground tabular-nums">المبلغ: {fmt(ch.remaining.toFixed(2))} د.ع</div>
                 </div>
                 <Button
                   type="button"

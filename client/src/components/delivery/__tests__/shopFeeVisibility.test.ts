@@ -110,8 +110,7 @@ describe("SHOP (التوصيل على المكتبة) end-to-end visibility & se
       items: [{ productName: "كتاب", unitName: "قطعة", quantity: "1" }],
     });
     expect(html).toContain("التوصيل على حساب المكتبة — لا تُحصَّل أجرة توصيل من الزبون");
-    expect(html).toContain("5,000");
-    expect(html).toContain("على حساب المكتبة");
+    expect(html).not.toContain("5,000");
     expect(html).not.toContain("عرض التوصيل المجاني");
   });
 

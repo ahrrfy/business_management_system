@@ -45,7 +45,7 @@ export function DisplayScaleControl() {
           </DropdownMenuItem>
         ))}
         <DropdownMenuSeparator />
-        <div className="px-2 py-1.5 text-[11px] leading-relaxed text-muted-foreground">
+        <div className="px-2 py-1.5 text-xs leading-relaxed text-muted-foreground">
           لتكبير الصفحة كاملة استخدم تقريب المتصفح؛ هذا الخيار يضبط قراءة النظام فقط.
         </div>
       </DropdownMenuContent>

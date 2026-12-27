@@ -3,6 +3,7 @@ import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAcc
 import { CopyInline } from "@/components/CopyButton";
 import { FILTER_LABELS } from "@shared/uiContracts";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
 import { AppSelect } from "@/components/ui/AppSelect";
@@ -443,7 +444,7 @@ export default function Customers() {
               copyTitle="نسخ رقم الهاتف"
               secondaryBadge={
                 legacy && c.phone ? (
-                  <span className="text-[10px] text-muted-foreground font-mono" title={`الرقم القديم: ${legacy}`}>
+                  <span className="text-2xs text-muted-foreground font-mono" title={`الرقم القديم: ${legacy}`}>
                     ({legacy})
                   </span>
                 ) : undefined
@@ -468,11 +469,11 @@ export default function Customers() {
             <div className="flex items-center gap-1">
               <span className="font-medium">{TIER_LABEL[c.defaultPriceTier as keyof typeof TIER_LABEL] ?? c.defaultPriceTier}</span>
               {c.customerType && (
-                <span className="text-muted-foreground text-[11px]">({customerTypeLabel(c.customerType)})</span>
+                <span className="text-muted-foreground text-2xs">({customerTypeLabel(c.customerType)})</span>
               )}
             </div>
             {cityDistrict ? (
-              <span className="text-[11px] text-muted-foreground">{cityDistrict}</span>
+              <span className="text-2xs text-muted-foreground">{cityDistrict}</span>
             ) : null}
           </div>
         );
@@ -497,7 +498,7 @@ export default function Customers() {
           <div className="flex flex-col items-end gap-0.5">
             <BalanceCell amount={c.currentBalance} entityType="customer" />
             <span
-              className="text-[11px] text-muted-foreground tabular-nums"
+              className="text-2xs text-muted-foreground tabular-nums"
               title="سقف الائتمان المسموح به"
             >
               سقف: {isElevated && c.creditLimit == null ? "بلا حدّ" : fmt(c.creditLimit)}
@@ -529,7 +530,7 @@ export default function Customers() {
                 <Badge variant={COLLECTION_STATUS[c.collectionStatus]?.variant ?? "neutral"}>
                   {COLLECTION_STATUS[c.collectionStatus]?.label ?? c.collectionStatus}
                 </Badge>
-                {c.daysOverdue > 0 && <span className="text-[10px] text-muted-foreground">{c.daysOverdue} يوم</span>}
+                {c.daysOverdue > 0 && <span className="text-2xs text-muted-foreground">{c.daysOverdue} يوم</span>}
               </div>
             );
           },
@@ -888,7 +889,7 @@ export default function Customers() {
           </button>
 
           {!operations.isLoading && summary && (
-            <span className="ms-auto inline-flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground tabular-nums">
+            <span className="ms-auto inline-flex flex-wrap items-center gap-2 text-2xs text-muted-foreground tabular-nums">
               <span>صافي الذمم: <strong className="text-foreground">{fmt(summary.net ?? 0)} د.ع</strong></span>
               {summary.highestDebtor ? (
                 <span>· أعلى مديونية: <strong className="text-foreground">{summary.highestDebtor.customerName} ({fmt(summary.highestDebtor.amount)} د.ع)</strong></span>
@@ -1012,13 +1013,8 @@ export default function Customers() {
                   </>
                 )}
                 <FilterField label="خيارات">
-                  <label className="flex items-center gap-2 h-8 text-sm">
-                    <input
-                      type="checkbox"
-                      className="size-4"
-                      checked={includeInactive}
-                      onChange={(e) => { setIncludeInactive(e.target.checked); setPage(0); }}
-                    />
+                  <label className="flex items-center gap-2 h-8 text-sm cursor-pointer">
+                    <Checkbox checked={includeInactive} onCheckedChange={(checked) => { setIncludeInactive(checked === true); setPage(0); }} />
                     <span className="text-muted-foreground">عرض المعطّلين</span>
                   </label>
                 </FilterField>

@@ -157,7 +157,7 @@ export function PrintCustomerCombo({ C, customerId, setCustomerId }: PrintCustom
                 }}
               >
                 <div style={{ fontWeight: 700 }}>{c.name}</div>
-                <div style={{ fontSize: 11, color: C.mutedFg }}>{c.phone || "بلا هاتف"}</div>
+                <div style={{ fontSize: "var(--text-xs)", color: C.mutedFg }}>{c.phone || "بلا هاتف"}</div>
               </div>
             ))}
           </div>

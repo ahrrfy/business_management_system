@@ -24,7 +24,7 @@ export function BalanceTag({ value, unit }: { value: string | number | null | un
   return (
     <span className={positive ? "text-money-positive font-medium" : "text-money-negative font-medium"} dir="ltr">
       {fmtAr(d.abs().toFixed(2))} {unit}
-      <span className="text-[11px] mr-1">{positive ? "(لنا)" : "(علينا)"}</span>
+      <span className="text-2xs mr-1">{positive ? "(لنا)" : "(علينا)"}</span>
     </span>
   );
 }

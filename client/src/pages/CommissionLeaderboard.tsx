@@ -27,11 +27,11 @@ function StatCard({ label, value, sub, accent, icon }: { label: string; value: s
     <Card className="py-1 gap-0">
       <CardContent className="px-2.5 py-0">
         <div className="flex items-center justify-between gap-1">
-          <div className="text-muted-foreground text-[11px] font-semibold truncate">{label}</div>
+          <div className="text-muted-foreground text-2xs font-semibold truncate">{label}</div>
           <span style={{ color: accent }}>{icon}</span>
         </div>
         <div className="text-sm font-bold tabular-nums leading-tight" dir="ltr" style={{ color: accent }}>{value}</div>
-        {sub && <div className="text-muted-foreground text-[10px] leading-tight">{sub}</div>}
+        {sub && <div className="text-muted-foreground text-2xs leading-tight">{sub}</div>}
       </CardContent>
     </Card>
   );
@@ -41,11 +41,11 @@ function Bar({ pct }: { pct: number }) {
   const reached = pct >= 100;
   return (
     <div className="min-w-28">
-      <div className="text-[11px] tabular-nums" dir="ltr">
+      <div className="text-2xs tabular-nums" dir="ltr">
         <span className={reached ? "text-money-positive font-bold" : "text-muted-foreground"}>{pct.toFixed(1)}%</span>
       </div>
-      <div className="h-2 w-full overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
-        <div className={`h-full rounded-full ${reached ? "bg-[var(--money-positive,#059669)]" : "bg-primary"}`} style={{ width: `${Math.min(pct, 100)}%` }} />
+      <div className="h-2 w-full overflow-hidden rounded-full bg-muted" role="progressbar" aria-label="نسبة تحقيق الهدف" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
+        <div className={`h-full rounded-full ${reached ? "bg-[var(--money-positive)]" : "bg-primary"}`} style={{ width: `${Math.min(pct, 100)}%` }} />
       </div>
     </div>
   );
@@ -133,7 +133,7 @@ export default function CommissionLeaderboard() {
       id: "rank", header: "#", enableSorting: false,
       accessorFn: (r) => r.rank,
       cell: ({ row }) => (
-        <span className={`inline-flex size-6 items-center justify-center rounded-full text-xs font-bold ${row.original.rank === 1 ? "bg-[var(--money-positive,#059669)] text-white" : row.original.rank <= 3 ? "bg-primary/15 text-primary" : "text-muted-foreground"}`}>
+        <span className={`inline-flex size-6 items-center justify-center rounded-full text-xs font-bold ${row.original.rank === 1 ? "bg-[var(--sem-pos)] text-background" : row.original.rank <= 3 ? "bg-primary/15 text-primary" : "text-muted-foreground"}`}>
           {row.original.rank}
         </span>
       ),
@@ -151,14 +151,14 @@ export default function CommissionLeaderboard() {
               {photo ? (
                 <img src={photo} alt={r.employeeName} className="size-full object-cover" />
               ) : (
-                <div className="grid size-full place-items-center bg-primary/10 text-[10px] font-bold text-primary">
+                <div className="grid size-full place-items-center bg-primary/10 text-2xs font-bold text-primary">
                   {r.employeeName.slice(0, 2)}
                 </div>
               )}
             </div>
             <div>
               <div className="font-bold text-foreground whitespace-nowrap">{r.employeeName}</div>
-              <div className="max-w-[11rem] truncate text-[11px] text-muted-foreground" title={r.planName}>{r.planName}</div>
+              <div className="max-w-[11rem] truncate text-2xs text-muted-foreground" title={r.planName}>{r.planName}</div>
             </div>
           </div>
         );
@@ -201,7 +201,7 @@ export default function CommissionLeaderboard() {
       accessorFn: (r) => (r.achievementPct == null ? -1 : Number(r.achievementPct)),
       cell: ({ row }) => row.original.achievementPct != null
         ? <Bar pct={Number(row.original.achievementPct)} />
-        : <span className="inline-block rounded-full px-2 py-0.5 text-[11px] badge-stock-low">بلا هدف</span>,
+        : <span className="inline-block rounded-full px-2 py-0.5 text-2xs badge-stock-low">بلا هدف</span>,
       meta: { kind: "text" },
     },
     {
@@ -211,12 +211,12 @@ export default function CommissionLeaderboard() {
         <div className="space-y-0.5">
           <div className="font-bold">{iqd(row.original.projectedCommission)}</div>
           {Number(row.original.perInvoiceCommission ?? 0) > 0 && (
-            <div className="text-[10px] text-muted-foreground">
+            <div className="text-2xs text-muted-foreground">
               فواتير: {iqd(row.original.perInvoiceCommission)} ({row.original.eligibleInvoiceShareCount})
             </div>
           )}
           {me.data?.isOwner && Number(row.original.splitSuspectCount ?? 0) > 0 && (
-            <div className="text-[10px] font-semibold text-[var(--sem-warn)]">
+            <div className="text-2xs font-semibold text-[var(--sem-warn)]">
               تجزئة مشتبهة: {row.original.splitSuspectCount}
             </div>
           )}
@@ -252,22 +252,22 @@ export default function CommissionLeaderboard() {
           label="الأفضل أداءً"
           value={filteredRows[0] ? filteredRows[0].employeeName.split(" ").slice(0, 2).join(" ") : "—"}
           sub={filteredRows[0] ? `${iqd(filteredRows[0].effectiveBase)} د.ع` : undefined}
-          accent="var(--status-active, #2563eb)"
-          icon={<Crown className="size-4" />}
+          accent="var(--sem-info)"
+          icon={<Crown aria-hidden className="size-4" />}
         />
         <StatCard
           label="حقّقوا هدفهم"
           value={`${filteredStats.reached}/${filteredStats.withTarget}`}
           sub="موظف بلغ 100% من هدفه"
-          accent="var(--status-done, #059669)"
-          icon={<Wallet className="size-4" />}
+          accent="var(--sem-pos)"
+          icon={<Wallet aria-hidden className="size-4" />}
         />
         <StatCard
           label="دون 50%"
           value={String(filteredStats.below50)}
           sub="يحتاجون متابعة"
-          accent="var(--money-negative, #dc2626)"
-          icon={<TrendingDown className="size-4" />}
+          accent="var(--money-negative)"
+          icon={<TrendingDown aria-hidden className="size-4" />}
         />
       </div>
 
@@ -283,7 +283,7 @@ export default function CommissionLeaderboard() {
           <CardTitle>ترتيب شهر {period} — {filteredRows.length} بائعاً</CardTitle>
           <div className="flex flex-wrap items-center gap-2">
             <UnifiedSearchInput barcode={false} debounceMs={0} value={f.q} onChange={(val) => setF({ q: val })} placeholder="بحث بالموظف…" aria-label="بحث بالموظف" className="h-8 w-full sm:w-44" wrapperClassName="min-w-40" />
-            <AppSelect value={f.branch} onValueChange={(v) => setF({ branch: v })} className="h-8 w-36" size="sm" placeholder="كل الفروع">
+            <AppSelect aria-label="تصفية حسب الفرع" value={f.branch} onValueChange={(v) => setF({ branch: v })} className="h-8 w-36" size="sm" placeholder="كل الفروع">
               <option value="">كل الفروع</option>
               {branchOptions.map((name) => <option key={name} value={name}>{name}</option>)}
             </AppSelect>

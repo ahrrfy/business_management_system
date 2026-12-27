@@ -1,14 +1,15 @@
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
 import Decimal from "decimal.js";
-import { and, eq, inArray, like, sql } from "drizzle-orm";
+import { and, eq, inArray, like, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import {
   accountingEntries,
   customers,
   deliveryConsignments,
+  installmentPlans,
   invoices,
 } from "../../../drizzle/schema";
-import type { Tx } from "../../db";
+import type { DB, Tx } from "../../db";
 import {
   createPostingIntent,
   creditLine,
@@ -39,8 +40,15 @@ export interface BadDebtWriteOffResult {
 }
 
 /**
+ * تعبير SQL صافي شطب الديون المعدومة على فاتورة محددة (موقَّع بعد طرح أي قيد عكس شطب لاحق).
+ */
+export function invoiceBadDebtWrittenOffSql(invoiceIdExpr: SQLWrapper): SQL<string> {
+  return sql<string>`GREATEST(COALESCE((SELECT SUM(ae.amount) FROM accountingEntries ae WHERE ae.invoiceId = ${invoiceIdExpr} AND ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'AR_BAD_DEBT_WRITEOFF:%'), 0), 0)`;
+}
+
+/**
  * قراءة إجمالي شطب الديون المعدومة المسجَّل على فاتورة محددة داخل المعاملة
- * لمنع التحصيل المزدوج في `sale/payment.ts` و`customerReceiptSettlement.ts`.
+ * لمنع التحصيل المزدوج أو الخصم المزدوج للذمة في مسارات القبض والمرتجع والتقسيط والتوصيل.
  */
 export async function getInvoiceBadDebtWriteOffTotalTx(
   tx: Tx,
@@ -48,7 +56,7 @@ export async function getInvoiceBadDebtWriteOffTotalTx(
 ): Promise<Decimal> {
   const [row] = await tx
     .select({
-      total: sql<string>`COALESCE(SUM(ABS(${accountingEntries.amount})), 0)`,
+      total: sql<string>`GREATEST(COALESCE(SUM(${accountingEntries.amount}), 0), 0)`,
     })
     .from(accountingEntries)
     .where(
@@ -63,7 +71,7 @@ export async function getInvoiceBadDebtWriteOffTotalTx(
 
 /** قراءة مجمَّعة لإجمالي شطب الديون المعدومة لمجموعة فواتير بلا N+1. */
 export async function getInvoicesBadDebtWriteOffMapTx(
-  tx: Tx,
+  tx: DB | Tx,
   invoiceIds: number[],
 ): Promise<Map<number, Decimal>> {
   const ids = Array.from(new Set(invoiceIds.filter((id) => Number.isInteger(id) && id > 0)));
@@ -72,7 +80,7 @@ export async function getInvoicesBadDebtWriteOffMapTx(
   const rows = await tx
     .select({
       invoiceId: accountingEntries.invoiceId,
-      total: sql<string>`COALESCE(SUM(ABS(${accountingEntries.amount})), 0)`,
+      total: sql<string>`GREATEST(COALESCE(SUM(${accountingEntries.amount}), 0), 0)`,
     })
     .from(accountingEntries)
     .where(
@@ -89,6 +97,56 @@ export async function getInvoicesBadDebtWriteOffMapTx(
     }
   }
   return out;
+}
+
+/**
+ * عكس الجزء الفائض من شطب الدين المعدوم تلقائياً عند إرجاع أو إلغاء أو تصحيح فاتورة سبق شطبها،
+ * بحيث لا تُخصم ذمة العميل مرتين ولا يبقى قيد شطب يتيم على فاتورة مرتجعة أو مستبدَلة (SUPERSEDED).
+ */
+export async function reverseExcessInvoiceBadDebtWriteOffInTx(
+  tx: Tx,
+  params: {
+    invoiceId: number;
+    invoiceNumber: string;
+    branchId: number;
+    customerId: number;
+    maxRetainedWriteOff: Decimal;
+    reason: string;
+    dedupeSuffix: string;
+    actorUserId: number;
+  },
+): Promise<Decimal> {
+  const priorWrittenOff = await getInvoiceBadDebtWriteOffTotalTx(tx, params.invoiceId);
+  if (priorWrittenOff.lte(0)) return money(0);
+  const cap = round2(Decimal.max(0, params.maxRetainedWriteOff));
+  const excess = round2(Decimal.max(0, priorWrittenOff.minus(cap)));
+  if (excess.lte(0)) return money(0);
+
+  const postingSource = {
+    roleDebits: { AR: excess },
+    roleCredits: { LOSSES: excess },
+  };
+  await postEntry(tx, {
+    entryType: "ADJUST",
+    dedupeKey: `AR_BAD_DEBT_WRITEOFF:${params.invoiceId}:REV:${params.dedupeSuffix}`,
+    branchId: params.branchId,
+    invoiceId: params.invoiceId,
+    customerId: params.customerId,
+    amount: excess.neg(),
+    profit: excess,
+    notes: `عكس شطب دين معدوم — فاتورة ${params.invoiceNumber}: ${params.reason}`,
+    createdBy: params.actorUserId,
+    postingIntent: createPostingIntent(
+      "ADJUST_AR_BAD_DEBT_WRITEOFF_REVERSAL",
+      "ADJUST",
+      [debitLine("AR", excess), creditLine("LOSSES", excess)],
+      postingSource,
+    ),
+    postingSourceComponents: postingSource,
+  });
+
+  await adjustCustomerBalance(tx, params.customerId, excess);
+  return excess;
 }
 
 /**
@@ -222,6 +280,28 @@ export async function writeOffInvoiceBadDebtInTx(
         what: "الفاتورة ما زالت في عهدة توصيل نشطة",
         why: `توجد إرسالية COD حية (${activeCodConsignment[0]!.consignmentNumber}) لهذه الفاتورة، وشطب الدين المعدوم معزول عن عهد المندوبين`,
         doThis: "أنهِ دورة التوصيل أو استخدم تسوية/شطب عهدة المندوب من شاشة التوصيل أولاً",
+      }),
+    });
+  }
+
+  const [activeInstallmentPlan] = await tx
+    .select({ id: installmentPlans.id })
+    .from(installmentPlans)
+    .where(
+      and(
+        eq(installmentPlans.invoiceId, Number(inv.id)),
+        eq(installmentPlans.status, "ACTIVE"),
+      ),
+    )
+    .for("update")
+    .limit(1);
+  if (activeInstallmentPlan) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: appErrorMessage({
+        what: "الفاتورة مربوطة بخطة أقساط نشطة",
+        why: `توجد خطة أقساط نشطة (#${activeInstallmentPlan.id}) على هذه الفاتورة ولا يجوز إعدام الذمة مع بقاء جدول الأقساط مفتوحاً`,
+        doThis: "ألغِ أو أغلق خطة الأقساط النشطة أولاً ثم نفّذ شطب الدين المعدوم",
       }),
     });
   }

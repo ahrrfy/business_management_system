@@ -47,6 +47,7 @@ function DependencyValuesControl({
   if (!field.dependencyKey || options.length === 0) {
     return (
       <Input
+        aria-label="القيم المطلوبة لشرط التبعية"
         value={field.dependencyValues}
         onChange={(event) => onChange(event.target.value)}
         placeholder="القيم المطلوبة مفصولة بفاصلة"

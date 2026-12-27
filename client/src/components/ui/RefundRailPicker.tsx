@@ -196,10 +196,10 @@ export function RefundDrawerField({
       ) : null}
       {drawers.length > 1 && (
         <>
-          <Label className="text-[11px] font-bold text-[var(--sem-warn)]">
+          <Label className="text-xs font-bold text-[var(--sem-warn)]">
             أكثر من درج مفتوح — حدد الدرج الذي يخرج منه النقد
           </Label>
-          {hint ? <p className="text-[11px] text-muted-foreground">{hint}</p> : null}
+          {hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
           <AppSelect
             size="sm"
             className="text-xs font-bold"
@@ -223,7 +223,7 @@ export function RefundDrawerField({
 
       {/* عجزٌ متوقَّع — يُقال قبل الضغط مع بديلَيه، ولا يحجب (الخادم هو الحَكَم). */}
       {shortfall && (
-        <p className="flex items-start gap-2 rounded-md bg-[var(--sem-warn-bg)] px-2.5 py-2 text-[11px] font-bold text-[var(--sem-warn)]">
+        <p className="flex items-start gap-2 rounded-md bg-[var(--sem-warn-bg)] px-2.5 py-2 text-xs font-bold text-[var(--sem-warn)]">
           <Wallet aria-hidden className="mt-0.5 size-3.5 shrink-0" />
           <span>
             الدرج المختار يحمل{" "}

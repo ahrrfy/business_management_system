@@ -13,6 +13,7 @@ import { AlertCircle, ArrowLeft, ArrowRight, Check, Copy, Loader2, Save, X } fro
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { MoneyInput } from "@/components/form/MoneyInput";
@@ -495,7 +496,7 @@ export function OfferForm({ editingId, onSuccess, onDuplicated, onCancel }: Offe
               <Copy className="size-3.5" /> نسخ العرض
             </Button>
           )}
-          <Button variant="ghost" size="icon" onClick={onCancel} className="size-8">
+          <Button variant="ghost" size="icon" onClick={onCancel} aria-label="إغلاق نموذج العرض" className="size-8">
             <X className="size-4" />
           </Button>
         </div>
@@ -731,7 +732,7 @@ export function OfferForm({ editingId, onSuccess, onDuplicated, onCancel }: Offe
                       type="button"
                       variant="ghost"
                       size="sm"
-                      className="h-6 px-2 text-[11px]"
+                      className="h-6 px-2 text-xs"
                       onClick={() =>
                         updateScopeRule((r) => ({
                           ...r,
@@ -746,7 +747,7 @@ export function OfferForm({ editingId, onSuccess, onDuplicated, onCancel }: Offe
                         type="button"
                         variant="ghost"
                         size="sm"
-                        className="h-6 px-2 text-[11px]"
+                        className="h-6 px-2 text-xs"
                         onClick={() => updateScopeRule((r) => ({ ...r, selectedCategories: [] }))}
                       >
                         إلغاء التحديد
@@ -871,25 +872,21 @@ export function OfferForm({ editingId, onSuccess, onDuplicated, onCancel }: Offe
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-border">
               <label className="flex items-center gap-2 text-xs font-medium cursor-pointer">
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={targetScopeRule.allowBelowCost}
-                  onChange={(e) =>
-                    updateScopeRule((r) => ({ ...r, allowBelowCost: e.target.checked }))
+                  onCheckedChange={(checked) =>
+                    updateScopeRule((r) => ({ ...r, allowBelowCost: checked === true }))
                   }
-                  className="rounded border-border text-primary"
                 />
                 <span>السماح بالبيع جوا الكلفة (تحت التكلفة) بموافقة الإدارة</span>
               </label>
 
               <label className="flex items-center gap-2 text-xs font-medium cursor-pointer">
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={targetScopeRule.applyToBaseUnitOnly}
-                  onChange={(e) =>
-                    updateScopeRule((r) => ({ ...r, applyToBaseUnitOnly: e.target.checked }))
+                  onCheckedChange={(checked) =>
+                    updateScopeRule((r) => ({ ...r, applyToBaseUnitOnly: checked === true }))
                   }
-                  className="rounded border-border text-primary"
                 />
                 <span>تطبيق العرض على القطعة المفردة فقط (استثناء الدرزن والكارتون)</span>
               </label>
@@ -946,6 +943,7 @@ export function OfferForm({ editingId, onSuccess, onDuplicated, onCancel }: Offe
                 <div className="space-y-1.5">
                   <Input
                     type="date"
+                    aria-label="إلى تاريخ"
                     value={effectiveTo}
                     onChange={(e) => setEffectiveTo(e.target.value)}
                   />
@@ -960,7 +958,7 @@ export function OfferForm({ editingId, onSuccess, onDuplicated, onCancel }: Offe
                         key={preset.label}
                         type="button"
                         onClick={() => setEffectiveTo(preset.val)}
-                        className="rounded border border-border bg-muted/40 px-1.5 py-0.5 text-[10px] hover:bg-muted"
+                        className="rounded border border-border bg-muted/40 px-1.5 py-0.5 text-2xs hover:bg-muted"
                       >
                         {preset.label}
                       </button>
@@ -999,14 +997,14 @@ export function OfferForm({ editingId, onSuccess, onDuplicated, onCancel }: Offe
                     <button
                       type="button"
                       onClick={() => setActiveDays([])}
-                      className="rounded border border-border bg-muted/40 px-2 py-0.5 text-[10px] hover:bg-muted"
+                      className="rounded border border-border bg-muted/40 px-2 py-0.5 text-2xs hover:bg-muted"
                     >
                       كل الأسبوع
                     </button>
                     <button
                       type="button"
                       onClick={() => setActiveDays([4, 5, 6])}
-                      className="rounded border border-border bg-muted/40 px-2 py-0.5 text-[10px] hover:bg-muted"
+                      className="rounded border border-border bg-muted/40 px-2 py-0.5 text-2xs hover:bg-muted"
                     >
                       خميس - جمعة - سبت
                     </button>
@@ -1037,11 +1035,9 @@ export function OfferForm({ editingId, onSuccess, onDuplicated, onCancel }: Offe
 
               {editingId != null && wasInitiallyInactive && (
                 <label className="md:col-span-3 flex items-center gap-2 rounded-md border border-[var(--sem-info)]/30 bg-[var(--sem-info-bg)] p-2.5 text-xs font-medium text-[var(--sem-info)] cursor-pointer">
-                  <input
-                    type="checkbox"
+                  <Checkbox
                     checked={isActive}
-                    onChange={(e) => setIsActive(e.target.checked)}
-                    className="rounded border-border text-primary"
+                    onCheckedChange={(checked) => setIsActive(checked === true)}
                   />
                   <span>تفعيل العرض فور الحفظ (تحويل المسودة المعطَّلة إلى عرض نشط)</span>
                 </label>

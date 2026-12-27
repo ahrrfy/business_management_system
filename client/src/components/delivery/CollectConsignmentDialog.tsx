@@ -737,7 +737,7 @@ export function CollectConsignmentDialog({
       <DialogContent dir="rtl" className="sm:max-w-xl max-h-[92dvh] flex flex-col overflow-hidden p-0 gap-0" showCloseButton={!intentLocked}>
         <DialogHeader className="px-6 pt-6 pb-3 shrink-0 border-b bg-background">
           <DialogTitle className="flex items-center gap-2 text-xl font-black">
-            <Wallet aria-hidden className="size-6 text-emerald-600" />
+            <Wallet aria-hidden className="size-6 text-[var(--sem-pos)]" />
             {isCompanyParty ? "قبض النقد وتوريد شحنات شركة التوصيل" : "قبض النقد وتوريد عهدة المندوب"}
           </DialogTitle>
           <DialogDescription className="text-start leading-6">
@@ -753,12 +753,12 @@ export function CollectConsignmentDialog({
           )}
 
           {isCompanyParty && useCompanyStatement && effectivePartyId != null && (
-            <div className="rounded-xl border border-amber-500/40 bg-amber-50/50 dark:bg-amber-950/20 p-3 text-xs space-y-2.5">
+            <div className="rounded-xl border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] p-3 text-xs space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <Label htmlFor="company-statement-number" className="font-bold text-foreground">
                   رقم كشف شركة التوصيل *
                 </Label>
-                <Button size="sm" variant="ghost" className="h-6 px-2 text-[11px]" asChild onClick={() => onOpenChange(false)}>
+                <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" asChild onClick={() => onOpenChange(false)}>
                   <Link href={`/delivery?tab=settlement&party=${effectivePartyId}`}>
                     فتح كشف التسوية التفصيلي
                   </Link>
@@ -774,7 +774,7 @@ export function CollectConsignmentDialog({
                 dir={statementNumber ? "ltr" : "rtl"}
                 maxLength={64}
               />
-              <p className="text-[11px] text-muted-foreground leading-5">
+              <p className="text-2xs text-muted-foreground leading-5">
                 سيُختَم تسليم جميع فواتير الشحنة وتُحسَم أجرة التوصيل المستحقة تلقائياً ويدخل الصافي في الدرج بخطوة واحدة.
               </p>
             </div>
@@ -807,7 +807,7 @@ export function CollectConsignmentDialog({
                     {currentConsignment?.shipmentNumber ?? consignment.shipmentNumber ?? consignment.consignmentNumber ?? `#${consignment.id}`}
                   </span>
                   {isGroupedShipment && (
-                    <span className="ms-1 text-[11px] font-bold text-primary tabular-nums">
+                    <span className="ms-1 text-2xs font-bold text-primary tabular-nums">
                       (شحنة {shipmentInvoiceCount} فواتير)
                     </span>
                   )}
@@ -831,13 +831,15 @@ export function CollectConsignmentDialog({
 
           {/* خيار نطاق التوريد إذا فتح من طرد فردي أو شحنة */}
           {consignment && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div role="radiogroup" aria-label="نطاق التوريد" className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <button
                 type="button"
+                role="radio"
+                aria-checked={settleScope === "SINGLE"}
                 disabled={intentLocked}
                 className={`flex flex-col items-start p-3 rounded-xl border text-start transition-all ${
                   settleScope === "SINGLE"
-                    ? "border-emerald-600 bg-emerald-50/50 dark:bg-emerald-950/20 shadow-sm"
+                    ? "border-[var(--sem-pos)] bg-[var(--sem-pos-bg)] shadow-sm"
                     : "border-border hover:bg-muted/50"
                 }`}
                 onClick={() => setSettleScope("SINGLE")}
@@ -845,10 +847,10 @@ export function CollectConsignmentDialog({
                 <span className="text-xs font-bold text-muted-foreground">
                   {isGroupedShipment ? `تحصيل هذه الشحنة كاملة (${shipmentInvoiceCount} فواتير)` : "تحصيل هذا الطرد فقط"}
                 </span>
-                <span className="text-lg font-black text-emerald-600 mt-1 tabular-nums" dir="ltr">
+                <span className="text-lg font-black text-[var(--sem-pos)] mt-1 tabular-nums" dir="ltr">
                   {fmt(cleanMoneyStr(singleNetExpectedDec))} د.ع
                 </span>
-                <span className="text-[10px] text-muted-foreground mt-0.5">
+                <span className="text-2xs text-muted-foreground mt-0.5">
                   {isGroupedShipment
                     ? `إجمالي الفواتير: ${fmt(cleanMoneyStr(singleGrossDueDec))} د.ع${singleFeeExpectedDec.gt(0) ? ` · أجرة: ${fmt(cleanMoneyStr(singleFeeExpectedDec))} د.ع` : ""}`
                     : `طرد #${consignment.consignmentNumber ?? consignment.id}`}
@@ -857,10 +859,12 @@ export function CollectConsignmentDialog({
 
               <button
                 type="button"
+                role="radio"
+                aria-checked={settleScope === "ALL_PARTY"}
                 disabled={intentLocked}
                 className={`flex flex-col items-start p-3 rounded-xl border text-start transition-all ${
                   settleScope === "ALL_PARTY"
-                    ? "border-emerald-600 bg-emerald-50/50 dark:bg-emerald-950/20 shadow-sm"
+                    ? "border-[var(--sem-pos)] bg-[var(--sem-pos-bg)] shadow-sm"
                     : "border-border hover:bg-muted/50"
                 }`}
                 onClick={() => setSettleScope("ALL_PARTY")}
@@ -871,7 +875,7 @@ export function CollectConsignmentDialog({
                 <span className="text-lg font-black text-foreground mt-1 tabular-nums" dir="ltr">
                   {fmt(cleanMoneyStr(allPartyNetExpectedDec))} د.ع
                 </span>
-                <span className="text-[10px] text-muted-foreground mt-0.5">
+                <span className="text-2xs text-muted-foreground mt-0.5">
                   جميع الطرود الجاهزة ({effectiveAllPartyRows.length} طرد)
                 </span>
               </button>
@@ -909,14 +913,14 @@ export function CollectConsignmentDialog({
 
           {/* تأكيد التسليم المسبق للمندوب إذا لم يكن مسلماً بعد */}
           {settleScope === "SINGLE" && singleNeedsConfirmFirst && !useCompanyStatement && (
-            <div className="flex items-start gap-2.5 rounded-xl border border-amber-500/30 bg-amber-50/50 dark:bg-amber-950/20 p-3 text-xs">
+            <div className="flex items-start gap-2.5 rounded-xl border border-[var(--sem-warn)]/35 bg-[var(--sem-warn-bg)] p-3 text-xs">
               <input
                 type="checkbox"
                 id="confirm-first-check"
                 checked={confirmDeliveryFirst}
                 disabled={!canConfirmDelivery || intentLocked}
                 onChange={(e) => setConfirmDeliveryFirst(e.target.checked)}
-                className="mt-0.5 rounded border-amber-500"
+                className="mt-0.5 rounded border-[var(--sem-warn)] accent-primary"
               />
               <label htmlFor="confirm-first-check" className="cursor-pointer font-bold leading-5">
                 {isGroupedShipment
@@ -935,8 +939,10 @@ export function CollectConsignmentDialog({
           {/* تحديد الوردية والدرج */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <Label className="text-xs font-bold mb-1 block">وردية إيداع النقد</Label>
+              <Label htmlFor="collect-shift-type" className="text-xs font-bold mb-1 block">وردية إيداع النقد</Label>
               <AppSelect
+                id="collect-shift-type"
+                aria-label="وردية إيداع النقد"
                 value={shiftType}
                 disabled={intentLocked}
                 onValueChange={(val) => setShiftType(val as ShiftTypeOption)}
@@ -952,8 +958,8 @@ export function CollectConsignmentDialog({
               <Label className="text-xs font-bold mb-1 block">حالة الدرج المستلم</Label>
               <div className="h-10 px-3 flex items-center rounded-md border bg-muted/20 text-xs font-medium">
                 {activeShift.data ? (
-                  <span className="text-emerald-600 flex items-center gap-1 font-bold">
-                    <CheckCircle2 className="size-3.5" /> وردية نشطة #{activeShift.data.id} (الدرج مفتوح)
+                  <span className="text-[var(--sem-pos)] flex items-center gap-1 font-bold">
+                    <CheckCircle2 aria-hidden className="size-3.5" /> وردية نشطة #{activeShift.data.id} (الدرج مفتوح)
                   </span>
                 ) : isManager ? (
                   <span className="text-muted-foreground">الخزينة الإدارية (تلقائي للأدوار الإدارية)</span>
@@ -966,11 +972,11 @@ export function CollectConsignmentDialog({
 
           {/* معادلة المقاصة الحية ووسيلة الاستلام */}
           {expectedTotalDec.gt(0) && (
-            <div className="rounded-xl border border-emerald-600/30 bg-emerald-50/40 dark:bg-emerald-950/20 p-3 space-y-2.5">
+            <div className="rounded-xl border border-[var(--sem-pos)]/35 bg-[var(--sem-pos-bg)] p-3 space-y-2.5">
               <div className="text-xs font-bold tabular-nums">
                 تحصيل المندوب {fmt(cleanMoneyStr(activeGrossDueDec))} − أجوره المستحقة بالمقاصة{" "}
                 {fmt(cleanMoneyStr(activeFeeExpectedDec))} = الصافي المسلم{" "}
-                <span className="text-emerald-700 dark:text-emerald-400 font-extrabold">
+                <span className="text-[var(--sem-pos)] font-extrabold">
                   {fmt(expectedTotalStr)} د.ع
                 </span>
               </div>
@@ -991,7 +997,7 @@ export function CollectConsignmentDialog({
           <div className="rounded-xl border p-3.5 space-y-2 bg-card">
             <div className="flex items-center justify-between">
               <Label htmlFor="counted-cash-input" className="text-sm font-extrabold flex items-center gap-1.5">
-                <Banknote className="size-4 text-emerald-600" />
+                <Banknote aria-hidden className="size-4 text-[var(--sem-pos)]" />
                 المبلغ المقبوض وعده الكاشير (د.ع)
               </Label>
               <span className="text-xs text-muted-foreground">
@@ -1004,7 +1010,7 @@ export function CollectConsignmentDialog({
               value={countedCash}
               disabled
               onChange={setCountedCash}
-              className="h-12 text-lg font-black text-end tabular-nums border-2 border-emerald-600/30 focus-visible:border-emerald-600"
+              className="h-12 text-lg font-black text-end tabular-nums border-2 border-[var(--sem-pos)]/35 focus-visible:border-[var(--sem-pos)]"
               ariaLabel="المبلغ المقبوض"
             />
 
@@ -1023,7 +1029,7 @@ export function CollectConsignmentDialog({
           </Button>
 
           <Button
-            className="gap-2 bg-emerald-600 hover:bg-emerald-700 text-white font-black px-6"
+            className="gap-2 bg-[var(--sem-pos)] text-background hover:bg-[var(--sem-pos-hover)] font-black px-6"
             disabled={
               !canExecuteCurrentMode ||
               submittedRemittance != null ||

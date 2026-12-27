@@ -366,7 +366,7 @@ export default function ContractPrices() {
               <option value="">— اختر الفرع —</option>
               {(branches.data ?? []).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
             </AppSelect>
-            <p className="text-[11px] text-muted-foreground">يحدّد سياق معاينة السعر/المخزون أثناء البحث عن المنتج — الأسعار التعاقدية نفسها ليست مرتبطة بفرع.</p>
+            <p className="text-2xs text-muted-foreground">يحدّد سياق معاينة السعر/المخزون أثناء البحث عن المنتج — الأسعار التعاقدية نفسها ليست مرتبطة بفرع.</p>
           </CardContent>
         </Card>
       )}
@@ -467,7 +467,7 @@ export default function ContractPrices() {
                         <X aria-hidden className="size-4" />
                       </button>
                     </div>
-                    <p className="text-[11px] text-muted-foreground" dir="ltr">
+                    <p className="text-2xs text-muted-foreground" dir="ltr">
                       {fmtMoney(picked.price || "0")} د.ع — سعر فئة {TIER_LABEL[tier]} الحالي
                     </p>
                   </div>
@@ -485,7 +485,7 @@ export default function ContractPrices() {
                   </Button>
                 </div>
               )}
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-2xs text-muted-foreground">
                 إدخال سعر لوحدة لها سعر تعاقدي سابق يحدّثه (لا يُنشئ سطراً ثانياً) ويعيد تفعيله إن كان معطَّلاً.
               </p>
             </div>

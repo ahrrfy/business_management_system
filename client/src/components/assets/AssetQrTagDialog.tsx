@@ -57,7 +57,11 @@ export function AssetQrTagDialog({ open, onOpenChange, asset }: AssetQrTagDialog
 
           <div className="font-bold text-base line-clamp-2 max-w-xs">{asset.name}</div>
 
-          <div className="p-3 bg-white rounded-lg border shadow-sm my-1 flex items-center justify-center min-h-[170px] min-w-[170px]">
+          <div
+            data-print-paper="asset-qr-label"
+            style={{ backgroundColor: "#ffffff" }}
+            className="p-3 rounded-lg border shadow-sm my-1 flex items-center justify-center min-h-[170px] min-w-[170px]"
+          >
             {qrSvg ? (
               <div dangerouslySetInnerHTML={{ __html: qrSvg }} />
             ) : (

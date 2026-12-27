@@ -592,8 +592,8 @@ export default function UserEdit() {
               placeholder="مثال: marwa.ibrahim"
               className={usernameError ? "border-destructive" : usernameChecked && !usernameError ? "border-[var(--status-active)]" : ""}
             />
-            {usernameError && <p className="text-[11px] text-destructive">{usernameError}</p>}
-            {usernameChecked && !usernameError && username.trim() && <p className="text-[11px] text-money-positive inline-flex items-center gap-1"><Check aria-hidden className="size-3.5" />اسم المستخدم متاح</p>}
+            {usernameError && <p className="text-xs text-destructive">{usernameError}</p>}
+            {usernameChecked && !usernameError && username.trim() && <p className="text-xs text-money-positive inline-flex items-center gap-1"><Check aria-hidden className="size-3.5" />اسم المستخدم متاح</p>}
           </div>
               <div className="space-y-1">
                 <Label htmlFor="email">
@@ -607,8 +607,8 @@ export default function UserEdit() {
               placeholder="name@company.com"
               className={emailError ? "border-destructive" : emailChecked && !emailError ? "border-[var(--status-active)]" : ""}
             />
-                {emailError && <p className="text-[11px] text-destructive">{emailError}</p>}
-                {emailChecked && !emailError && email.trim() && <p className="text-[11px] text-money-positive inline-flex items-center gap-1"><Check aria-hidden className="size-3.5" />البريد متاح</p>}
+                {emailError && <p className="text-xs text-destructive">{emailError}</p>}
+                {emailChecked && !emailError && email.trim() && <p className="text-xs text-money-positive inline-flex items-center gap-1"><Check aria-hidden className="size-3.5" />البريد متاح</p>}
               </div>
               <div className="space-y-1">
                 <Label htmlFor="role">الدور</Label>
@@ -628,8 +628,8 @@ export default function UserEdit() {
               )}
             </AppSelect>
                 {customRoleId ? (
-              <p className="text-[11px] text-muted-foreground">دور مخصّص — صلاحياته تُدار من شاشة «الأدوار والصلاحيات».</p>
-            ) : roleInfo ? <p className="text-[11px] text-muted-foreground">{roleInfo.description}</p> : null}
+              <p className="text-xs text-muted-foreground">دور مخصّص — صلاحياته تُدار من شاشة «الأدوار والصلاحيات».</p>
+            ) : roleInfo ? <p className="text-xs text-muted-foreground">{roleInfo.description}</p> : null}
               </div>
               <div className="space-y-1">
             <Label htmlFor="branch">الفرع</Label>
@@ -643,7 +643,7 @@ export default function UserEdit() {
               {(branches.data ?? []).map((b) => <option key={Number(b.id)} value={String(b.id)}>{b.name}</option>)}
             </AppSelect>
             {branchBlocks && (
-              <p className="text-[11px] text-[var(--sem-warn)] inline-flex items-start gap-1">
+              <p className="text-xs text-[var(--sem-warn)] inline-flex items-start gap-1">
                 <AlertTriangle aria-hidden className="size-3.5 mt-px shrink-0" />
                 <span>هذا الدور لا يعبر الفروع: الحفظ سيُرفض برسالة «الحساب غير الإداري يجب أن يرتبط بفرع». اختر فرعاً قبل الحفظ.</span>
               </p>
@@ -653,9 +653,11 @@ export default function UserEdit() {
               كل اعتماد ثنائي على السندات ويحتفظ بدور admin. */}
               {meIsOwner && (
                 <div className="space-y-1 md:col-span-2">
-                  <Label className="flex items-center gap-2">
+                  <Label htmlFor="user-edit-is-owner" className="flex items-center gap-2">
                     <input
+                  id="user-edit-is-owner"
                   type="checkbox"
+                  aria-label="مالك النظام"
                   className="size-4"
                   checked={isOwner}
                   onChange={(e) => setIsOwner(e.target.checked)}
@@ -663,10 +665,10 @@ export default function UserEdit() {
                 />
                     <span>
                       مالك النظام{" "}
-                      <span className="text-[11px] text-[var(--sem-warn)] bg-[var(--sem-warn-bg)] rounded px-1.5 py-0.5 mr-1">صلاحيات خاصة</span>
+                      <span className="text-xs text-[var(--sem-warn)] bg-[var(--sem-warn-bg)] rounded px-1.5 py-0.5 mr-1">صلاحيات خاصة</span>
                     </span>
                   </Label>
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-xs text-muted-foreground">
                 يتجاوز الاعتماد الثنائي وسقوف العمليات على السندات. لا يمكنك سحب الصفة عن نفسك.
               </p>
                 </div>
@@ -675,9 +677,11 @@ export default function UserEdit() {
               {/* حقلان يملكهما نموذج الإضافة ولا يقبلهما `users.update` — يُعرضان للقراءة بسببهما
               المكتوب بدل أن يغيبا صامتَين، فالغياب الصامت هو ما يجعل الشاشة تبدو ناقصة. */}
               <div className="space-y-1 md:col-span-2 border-t pt-3">
-            <Label className="flex items-center gap-2">
+            <Label htmlFor="user-edit-must-change" className="flex items-center gap-2">
               <input
+                id="user-edit-must-change"
                 type="checkbox"
+                aria-label="إلزام تغيير كلمة المرور عند أول دخول"
                 className="size-4"
                 checked={!!(u as { mustChangePassword?: boolean }).mustChangePassword}
                 disabled
@@ -686,7 +690,7 @@ export default function UserEdit() {
               />
               <span className="text-muted-foreground">إلزام تغيير كلمة المرور عند أول دخول</span>
             </Label>
-            <p id="user-mustchange-lock" className="text-[11px] text-muted-foreground">
+            <p id="user-mustchange-lock" className="text-xs text-muted-foreground">
               يُرفَع عند إنشاء الحساب وحده، ويُخفَض تلقائياً عند تعيين المستخدم لكلمته الجديدة؛ وتُدار كلمات المرور ورموز الاستعادة من بطاقة «إدارة كلمة المرور» أسفل الصفحة.
             </p>
           </div>
@@ -780,7 +784,7 @@ export default function UserEdit() {
           <CardTitle className="text-base">
             بطاقات الصلاحيات التشغيلية والاستثناءات الفردية
             {customCount > 0 && (
-              <span className="text-[10px] font-medium text-primary mr-2 align-middle">
+              <span className="text-2xs font-medium text-primary mr-2 align-middle">
                 {customCount} مخصّص
               </span>
             )}

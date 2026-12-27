@@ -14,6 +14,7 @@ import { RowActions } from "@/components/list/RowActions";
 import { FilterField } from "@/components/list";
 import { ListToolbar } from "@/components/list/ListToolbar";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { D, fmt, formatQuantity } from "@/lib/money";
@@ -681,12 +682,10 @@ export default function GiftsHub() {
                         (approvePreviewQ.data.totalCost != null &&
                           approvePreviewQ.data.campaignRemaining != null &&
                           D(approvePreviewQ.data.totalCost).gt(D(approvePreviewQ.data.campaignRemaining)))) && (
-                          <label className="flex items-center gap-2 pt-1 text-destructive font-medium">
-                            <input
-                              type="checkbox"
-                              className="size-4"
+                          <label className="flex items-center gap-2 pt-1 text-destructive font-medium cursor-pointer">
+                            <Checkbox
                               checked={allowBudgetOverride}
-                              onChange={(e) => setAllowBudgetOverride(e.target.checked)}
+                              onCheckedChange={(checked) => setAllowBudgetOverride(checked === true)}
                             />
                             <span>أقرّ بتجاوز سقف ميزانية الحملة واعتماد السند على مسؤوليتي</span>
                           </label>
@@ -725,12 +724,12 @@ export default function GiftsHub() {
         <div className="space-y-4 rounded-lg border p-4">
           <div className="flex flex-wrap items-end gap-3">
             <div className="space-y-1">
-              <Label>من</Label>
-              <Input type="date" value={repFrom} onChange={(e) => setRepFrom(e.target.value)} className="h-9 w-40" />
+              <Label htmlFor="gift-rep-from">من</Label>
+              <Input id="gift-rep-from" type="date" value={repFrom} onChange={(e) => setRepFrom(e.target.value)} className="h-9 w-40" />
             </div>
             <div className="space-y-1">
-              <Label>إلى</Label>
-              <Input type="date" value={repTo} onChange={(e) => setRepTo(e.target.value)} className="h-9 w-40" />
+              <Label htmlFor="gift-rep-to">إلى</Label>
+              <Input id="gift-rep-to" type="date" value={repTo} onChange={(e) => setRepTo(e.target.value)} className="h-9 w-40" />
             </div>
           </div>
           {report.isLoading ? (
@@ -754,20 +753,20 @@ export default function GiftsHub() {
           {canCreateCampaign ? (
             <div className="grid gap-3 sm:grid-cols-4">
               <div className="space-y-1 sm:col-span-2">
-                <Label>اسم الحملة *</Label>
-                <Input value={campName} onChange={(e) => setCampName(e.target.value)} maxLength={120} placeholder="مثال: حملة العودة للمدارس ٢٠٢٦" />
+                <Label htmlFor="gift-camp-name">اسم الحملة *</Label>
+                <Input id="gift-camp-name" value={campName} onChange={(e) => setCampName(e.target.value)} maxLength={120} placeholder="مثال: حملة العودة للمدارس ٢٠٢٦" />
               </div>
               <div className="space-y-1">
-                <Label>الميزانيّة (اختياري)</Label>
-                <MoneyInput value={campBudget} onChange={setCampBudget} placeholder="بلا سقف" ariaLabel="ميزانية الحملة" />
+                <Label htmlFor="gift-camp-budget">الميزانيّة (اختياري)</Label>
+                <MoneyInput id="gift-camp-budget" value={campBudget} onChange={setCampBudget} placeholder="بلا سقف" ariaLabel="ميزانية الحملة" />
               </div>
               <div className="space-y-1">
-                <Label>تبدأ (اختياري)</Label>
-                <Input type="date" value={campStart} onChange={(e) => setCampStart(e.target.value)} />
+                <Label htmlFor="gift-camp-start">تبدأ (اختياري)</Label>
+                <Input id="gift-camp-start" type="date" value={campStart} onChange={(e) => setCampStart(e.target.value)} />
               </div>
               <div className="space-y-1">
-                <Label>تنتهي (اختياري)</Label>
-                <Input type="date" value={campEnd} onChange={(e) => setCampEnd(e.target.value)} />
+                <Label htmlFor="gift-camp-end">تنتهي (اختياري)</Label>
+                <Input id="gift-camp-end" type="date" value={campEnd} onChange={(e) => setCampEnd(e.target.value)} />
               </div>
               <div className="flex items-end">
                 <Button size="sm" onClick={submitCampaign} disabled={!digitalAccess.can("gifts.campaignCreate") || (!campName.trim() || createCampaign.isPending)}>
@@ -860,8 +859,10 @@ export default function GiftsHub() {
           <div className="grid gap-4 sm:grid-cols-2">
             {canCrossBranches ? (
               <div className="space-y-1">
-                <Label>الفرع *</Label>
+                <Label htmlFor="gift-form-branch">الفرع *</Label>
                 <AppSelect
+                  id="gift-form-branch"
+                  aria-label="الفرع"
                   className="h-9 px-2 text-sm"
                   value={String(formBranchId ?? "")}
                   onValueChange={(value) => setFormBranchId(value ? Number(value) : null)}
@@ -889,32 +890,34 @@ export default function GiftsHub() {
             )}
 
             <div className="space-y-1">
-              <Label>نوع الهدية (اختياري)</Label>
-              <Input value={giftType} onChange={(e) => setGiftType(e.target.value)} placeholder={mode === "in" ? "مثال: عيّنة، اشترِ واحصل" : "مثال: مجاملة، تعويض، حملة"} maxLength={32} />
+              <Label htmlFor="gift-type-input">نوع الهدية (اختياري)</Label>
+              <Input id="gift-type-input" value={giftType} onChange={(e) => setGiftType(e.target.value)} placeholder={mode === "in" ? "مثال: عيّنة، اشترِ واحصل" : "مثال: مجاملة، تعويض، حملة"} maxLength={32} />
             </div>
 
             {mode === "in" ? (
               <>
                 <div className="space-y-1">
-                  <Label>رقم عرض المورّد (اختياري)</Label>
-                  <Input value={supplierRef} onChange={(e) => setSupplierRef(e.target.value)} maxLength={64} />
+                  <Label htmlFor="gift-supplier-ref">رقم عرض المورّد (اختياري)</Label>
+                  <Input id="gift-supplier-ref" value={supplierRef} onChange={(e) => setSupplierRef(e.target.value)} maxLength={64} />
                 </div>
                 <div className="space-y-1">
-                  <Label>القيمة التقديرية (اختياري)</Label>
-                  <Input value={estimatedValue} onChange={(e) => setEstimatedValue(e.target.value)} inputMode="decimal" placeholder="للتقارير فقط — لا تدخل الدفتر" />
+                  <Label htmlFor="gift-estimated-val">القيمة التقديرية (اختياري)</Label>
+                  <Input id="gift-estimated-val" value={estimatedValue} onChange={(e) => setEstimatedValue(e.target.value)} inputMode="decimal" placeholder="للتقارير فقط — لا تدخل الدفتر" />
                 </div>
               </>
             ) : null}
 
             <div className="space-y-1">
-              <Label>السبب (اختياري)</Label>
-              <Input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={255} />
+              <Label htmlFor="gift-reason-input">السبب (اختياري)</Label>
+              <Input id="gift-reason-input" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={255} />
             </div>
 
             {mode === "out" ? (
               <div className="space-y-1">
-                <Label>الحملة (اختياري)</Label>
+                <Label htmlFor="gift-campaign-select">الحملة (اختياري)</Label>
                 <AppSelect
+                  id="gift-campaign-select"
+                  aria-label="الحملة"
                   className="h-9 px-2 text-sm"
                   value={String(campaignId ?? "")}
                   onValueChange={(value) => setCampaignId(value ? Number(value) : null)}
@@ -932,8 +935,8 @@ export default function GiftsHub() {
           </div>
 
           {mode === "in" ? (
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" checked={sellable} onChange={(e) => setSellable(e.target.checked)} className="size-4" />
+            <label className="flex items-center gap-2 text-sm cursor-pointer">
+              <Checkbox checked={sellable} onCheckedChange={(checked) => setSellable(checked === true)} />
               <span>قابل للبيع (يدخل مخزون البيع ويخفّف متوسّط الكلفة)</span>
               {!sellable ? <span className="text-muted-foreground">— للاستخدام الداخليّ/عيّنة: يُوثَّق بلا رفع مخزون</span> : null}
             </label>
@@ -970,7 +973,7 @@ export default function GiftsHub() {
                         <td className="px-3 py-2">{l.label}</td>
                         <td className="px-3 py-2">{l.unit}</td>
                         <td className="px-3 py-2">
-                          <Input value={l.quantity} onChange={(e) => setLineQty(l.key, e.target.value)} inputMode="numeric" className="h-8 w-24" />
+                          <Input aria-label={`كمية ${l.label}`} value={l.quantity} onChange={(e) => setLineQty(l.key, e.target.value)} inputMode="numeric" className="h-8 w-24" />
                         </td>
                         <td className="px-3 py-2 text-end">
                           <Button size="icon" variant="ghost" onClick={() => removeLine(l.key)} aria-label="حذف السطر">
@@ -986,8 +989,8 @@ export default function GiftsHub() {
           </div>
 
           <div className="space-y-1">
-            <Label>ملاحظات (اختياري)</Label>
-            <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} maxLength={500} />
+            <Label htmlFor="gift-notes-textarea">ملاحظات (اختياري)</Label>
+            <Textarea id="gift-notes-textarea" aria-label="ملاحظات" value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} maxLength={500} />
           </div>
 
           <div className="flex justify-end gap-2 border-t pt-3">

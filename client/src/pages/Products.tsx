@@ -84,7 +84,7 @@ function BundleCapacityNote({ capacity }: { capacity: NonNullable<Row["bundleCap
           ? `يحتاج البكج ${limiting.requiredPerBundle} من «${limiting.productName}» — المتاح ${limiting.componentAvailableBase}`
           : undefined
       }
-      className={`mt-0.5 flex items-center justify-end gap-1 text-[10px] font-semibold leading-tight ${blocking ? "text-[var(--sem-warn)]" : "text-muted-foreground"}`}
+      className={`mt-0.5 flex items-center justify-end gap-1 text-2xs font-semibold leading-tight ${blocking ? "text-[var(--sem-warn)]" : "text-muted-foreground"}`}
     >
       <AlertTriangle aria-hidden className="size-3 shrink-0" />
       <span className="truncate max-w-[13rem]">{text}</span>
@@ -421,6 +421,7 @@ export default function Products() {
                 {canPickBranch && (
                   <FilterField label="الفرع (للمخزون)">
                     <AppSelect
+                      aria-label="الفرع (للمخزون)"
                       value={branchId == null ? "" : String(branchId)}
                       onValueChange={(v) => setPickedBranch(v === "" ? "" : Number(v))}
                       className="h-8"
@@ -441,6 +442,7 @@ export default function Products() {
                 )}
                 <FilterField label="الفئة">
                   <AppSelect
+                    aria-label="الفئة"
                     value={categoryFilter}
                     onValueChange={setCategoryFilter}
                     className="h-8"
@@ -724,7 +726,7 @@ export default function Products() {
                           </span>
                         )}
                         {(r.imageCount ?? 0) > 1 && (
-                          <span className="absolute bottom-0 start-0 rounded-se bg-black/75 px-1 text-[9px] font-bold text-white tabular-nums">
+                          <span className="absolute bottom-0 start-0 rounded-se bg-black/75 px-1 text-2xs font-bold text-white tabular-nums">
                             {r.imageCount}
                           </span>
                         )}
@@ -733,7 +735,7 @@ export default function Products() {
                       <div className="flex flex-col items-start gap-0.5 min-w-[82px]">
                         {hasOwnOrShared ? (
                           <span
-                            className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-bold badge-status-active"
+                            className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-2xs font-bold badge-status-active"
                             title={hasDedicatedVariantImg ? "صورة مخصّصة لهذا المتغيّر/الصف" : "صورة مشتركة من المنتج الأب"}
                           >
                             <CheckCircle2 className="h-2.5 w-2.5 shrink-0" />
@@ -741,7 +743,7 @@ export default function Products() {
                           </span>
                         ) : hasPendingReview ? (
                           <span
-                            className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-bold badge-stock-low"
+                            className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-2xs font-bold badge-stock-low"
                             title="توجد صورة مرفوعة بانتظار اعتماد المدير في الاستوديو"
                           >
                             <ImageIcon className="h-2.5 w-2.5 shrink-0" />
@@ -749,14 +751,14 @@ export default function Products() {
                           </span>
                         ) : hasOtherVariantOnly ? (
                           <span
-                            className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-bold badge-stock-low"
+                            className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-2xs font-bold badge-stock-low"
                             title="توجد صورة لمتغيّر آخر في نفس المنتج لكن هذا الصف بلا صورة"
                           >
                             <ImageIcon className="h-2.5 w-2.5 shrink-0" />
                             صف بلا صورة
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium badge-stock-out">
+                          <span className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-2xs font-medium badge-stock-out">
                             <ImageOff className="h-2.5 w-2.5 shrink-0" />
                             بلا صورة
                           </span>
@@ -862,7 +864,7 @@ export default function Products() {
                     <div className="flex flex-col items-end">
                       <span className="font-medium tabular-nums">{formatQuantity(unitQty)} {row.original.unitName}</span>
                       {!isBase && (
-                        <span className="text-[10px] text-muted-foreground tabular-nums">
+                        <span className="text-2xs text-muted-foreground tabular-nums">
                           ({formatQuantity(row.original.stockBase)} بالأساس)
                         </span>
                       )}
@@ -883,7 +885,7 @@ export default function Products() {
                     <div className="flex flex-col items-end">
                       <span className="font-medium tabular-nums">{formatQuantity(resQty)} {row.original.unitName}</span>
                       {!isBase && (
-                        <span className="text-[10px] text-muted-foreground tabular-nums">
+                        <span className="text-2xs text-muted-foreground tabular-nums">
                           ({formatQuantity(row.original.reservedBase)} بالأساس)
                         </span>
                       )}
@@ -907,7 +909,7 @@ export default function Products() {
                         {row.original.bundleCapacity && <BundleCapacityNote capacity={row.original.bundleCapacity} />}
                       </span>
                       {!isBase && (
-                        <span className="text-[10px] text-muted-foreground tabular-nums">
+                        <span className="text-2xs text-muted-foreground tabular-nums">
                           ({formatQuantity(row.original.availableBase)} بالأساس)
                         </span>
                       )}
@@ -1066,8 +1068,10 @@ export default function Products() {
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-1">
-            <label className="text-sm font-medium">الفئة الهدف</label>
+            <label htmlFor="products-move-target" className="text-sm font-medium">الفئة الهدف</label>
             <AppSelect
+              id="products-move-target"
+              aria-label="الفئة الهدف"
               value={moveTo == null ? "" : String(moveTo)}
               onValueChange={(v) => setMoveTo(v === "" ? null : Number(v))}
             >

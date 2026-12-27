@@ -260,7 +260,7 @@ export default function CreditExposureReport() {
       filters={
         <div className="flex flex-wrap items-end gap-4">
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground">الفرع</label>
+            <label className="text-2xs text-muted-foreground">الفرع</label>
             <ScopedBranchSelect
               className="h-9"
               user={me.data}
@@ -271,8 +271,8 @@ export default function CreditExposureReport() {
             />
           </div>
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground">مستوى الخطر</label>
-            <AppSelect className="h-9" value={risk} onValueChange={(value) => setRisk(value as RiskFilter)}>
+            <label htmlFor="credit-exposure-risk" className="text-2xs text-muted-foreground">مستوى الخطر</label>
+            <AppSelect id="credit-exposure-risk" aria-label="مستوى الخطر" className="h-9" value={risk} onValueChange={(value) => setRisk(value as RiskFilter)}>
               <option value="all">الكل</option>
               <option value="high">عالٍ</option>
               <option value="medium">متوسّط</option>

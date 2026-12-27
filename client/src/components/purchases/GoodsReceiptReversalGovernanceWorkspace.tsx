@@ -202,7 +202,7 @@ export function GoodsReceiptReversalGovernanceWorkspace({
           <div className="space-y-0.5">
             <bdi dir="ltr" className="font-mono font-semibold">{row.original.receiptNumber}</bdi>
             {row.original.poNumber ? (
-              <div className="text-[11px] text-muted-foreground font-mono" dir="ltr">
+              <div className="text-2xs text-muted-foreground font-mono" dir="ltr">
                 {row.original.poNumber}
               </div>
             ) : null}

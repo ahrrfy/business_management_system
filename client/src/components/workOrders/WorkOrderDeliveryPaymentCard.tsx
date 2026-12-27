@@ -152,7 +152,7 @@ export function WorkOrderDeliveryPaymentCard({
                 <span dir="ltr" className="tabular-nums text-[var(--sem-pos)]">−{fmt(deposit)} د.ع</span>
               </div>
               {depositBreakdown && depositBreakdown.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 pt-0.5 text-[11px] text-muted-foreground">
+                <div className="flex flex-wrap gap-1.5 pt-0.5 text-2xs text-muted-foreground">
                   {depositBreakdown.map((part, idx) => (
                     <span key={idx} className="rounded bg-background/80 px-1.5 py-0.5 border">
                       {part.source === "DRAFT" ? "عربون استقبال" : "دفعة على الأمر"} ({methodLabel(part.method)}): {fmt(part.amount)} د.ع
@@ -209,7 +209,7 @@ export function WorkOrderDeliveryPaymentCard({
                 className={cn(payReference.trim() === "" && payAmountD.gt(0) && "border-[var(--sem-warn)]")}
               />
               {payReference.trim() === "" && payAmountD.gt(0) && (
-                <p className="text-[11px] text-[var(--sem-warn)]">
+                <p className="text-2xs text-[var(--sem-warn)]">
                   مطلوب لمطابقة دفعة {WO_PAYMENT_METHODS.find((m) => m.v === payMethod)?.label} مع كشف الحساب.
                 </p>
               )}
@@ -225,7 +225,7 @@ export function WorkOrderDeliveryPaymentCard({
                     {externalPaymentConfirmed ? "الدفع مؤكد" : externalPaymentPending ? ACTION_LABELS.processing : "تاكيد الدفع على الجهاز"}
                   </Button>
                   {externalPaymentError && (
-                    <span className="text-[11px] font-bold text-destructive">{externalPaymentError}</span>
+                    <span className="text-2xs font-bold text-destructive">{externalPaymentError}</span>
                   )}
                 </div>
               )}
@@ -240,12 +240,12 @@ export function WorkOrderDeliveryPaymentCard({
               <span dir="ltr" className="tabular-nums font-mono text-sm">{fmt(unpaidRemainder.toFixed(2))} د.ع</span>
             </div>
             {customerCreditPolicy === "NO_CUSTOMER" ? (
-              <p className="text-destructive font-semibold text-[11px] leading-relaxed">
+              <p className="text-destructive font-semibold text-2xs leading-relaxed">
                 الطلب غير مربوط بعميل مسجّل — حصّل كامل المبلغ الآن أو اربط الطلب بعميل أولاً.
               </p>
             ) : creditDirectAllowed ? (
               <>
-                <p className="text-muted-foreground text-[11px] leading-relaxed">
+                <p className="text-muted-foreground text-2xs leading-relaxed">
                   عميل آجل مؤهّل — يمكنك ترحيل المتبقي لحسابه الآجل مباشرةً ضمن السقف المعتمد دون الحاجة لاعتماد مدير.
                 </p>
                 {deliveryAddToDebt ? (
@@ -278,7 +278,7 @@ export function WorkOrderDeliveryPaymentCard({
               </>
             ) : (
               <>
-                <p className="text-muted-foreground text-[11px] leading-relaxed">
+                <p className="text-muted-foreground text-2xs leading-relaxed">
                   {creditBlockReason ??
                     "وفقاً لسياسة الرقابة المالية، يُمنع تسليم الطلب بمتبقٍ غير مستحصل إلا بعد استيفاء المبلغ كاملاً أو الحصول على اعتماد المسؤول لتحويله إلى ذمة العميل."}
                 </p>

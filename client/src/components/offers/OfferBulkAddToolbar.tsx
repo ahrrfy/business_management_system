@@ -23,6 +23,7 @@ import { ACTION_LABELS } from "@shared/actionLabels";
 import { MAX_PROMOTION_TARGETS } from "@shared/promotionEngine";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -242,6 +243,7 @@ export function OfferBulkAddToolbar({
         {/* Quick 1-Click Category Pull */}
         <div className="flex flex-wrap items-center gap-1.5">
           <AppSelect
+            aria-label="سحب مواد فئة كاملة"
             value={quickCatId}
             onValueChange={setQuickCatId}
             className="h-8 w-48 text-xs"
@@ -303,7 +305,7 @@ export function OfferBulkAddToolbar({
           <button
             type="button"
             onClick={() => setInlineNotice(null)}
-            className="text-[11px] underline opacity-80 hover:opacity-100"
+            className="text-xs underline opacity-80 hover:opacity-100"
           >
             إخفاء
           </button>
@@ -330,6 +332,7 @@ export function OfferBulkAddToolbar({
               barcode={false}
             />
             <AppSelect
+              aria-label="تصفية حسب القسم"
               value={browserCatId}
               onValueChange={setBrowserCatId}
               className="h-9 text-xs"
@@ -343,17 +346,38 @@ export function OfferBulkAddToolbar({
             </AppSelect>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded bg-muted/50 px-2.5 py-1.5 text-xs">
-            <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/40 px-2.5 py-1.5 text-xs">
+            <div
+              role="tablist"
+              aria-label="تصفية مواد الدليل"
+              onKeyDown={(e) => {
+                if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+                const order = ["ALL", "UNADDED", "OWNED", "CONSIGNMENT"] as const;
+                const idx = order.indexOf(browserFilter);
+                if (idx < 0) return;
+                e.preventDefault();
+                const delta = e.key === "ArrowLeft" ? 1 : -1;
+                const nextIdx = (idx + delta + order.length) % order.length;
+                setBrowserFilter(order[nextIdx]!);
+                const tabs = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+                tabs[nextIdx]?.focus();
+              }}
+              className="inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            >
               {(["ALL", "UNADDED", "OWNED", "CONSIGNMENT"] as const).map((f) => (
                 <button
                   key={f}
                   type="button"
+                  role="tab"
+                  aria-selected={browserFilter === f}
                   onClick={() => setBrowserFilter(f)}
-                  className={`rounded px-2 py-0.5 text-[11px] transition-colors ${
+                  onFocus={(e) =>
+                    e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })
+                  }
+                  className={`shrink-0 whitespace-nowrap rounded-lg border px-2.5 py-1 text-xs transition-all duration-150 outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))] ${
                     browserFilter === f
-                      ? "bg-primary text-primary-foreground font-semibold"
-                      : "bg-background text-muted-foreground hover:text-foreground border border-border"
+                      ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] font-semibold text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+                      : "border-transparent text-muted-foreground hover:text-foreground"
                   }`}
                 >
                   {f === "ALL" && "الكل"}
@@ -369,7 +393,7 @@ export function OfferBulkAddToolbar({
                 type="button"
                 size="sm"
                 variant="outline"
-                className="h-6 px-2 text-[11px]"
+                className="h-6 px-2 text-xs"
                 disabled={selectableBrowserRows.length === 0}
                 onClick={() => {
                   setPickedMap((prev) => {
@@ -416,11 +440,11 @@ export function OfferBulkAddToolbar({
                     }`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <input
-                        type="checkbox"
+                      <Checkbox
                         disabled={alreadyInOffer}
                         checked={checked}
-                        onChange={() => {
+                        aria-label={p.productName ? `تحديد ${p.productName}` : "تحديد المادة"}
+                        onCheckedChange={() => {
                           setPickedMap((prev) => {
                             const next = new Map(prev);
                             if (next.has(p.variantId)) next.delete(p.variantId);
@@ -428,7 +452,6 @@ export function OfferBulkAddToolbar({
                             return next;
                           });
                         }}
-                        className="rounded border-border text-primary shrink-0"
                       />
                       <Package className="size-4 text-muted-foreground shrink-0" />
                       <div className="min-w-0">
@@ -437,13 +460,13 @@ export function OfferBulkAddToolbar({
                           {p.isConsignment && (
                             <Badge
                               variant="outline"
-                              className="text-[10px] py-0 px-1 border-[var(--sem-warn)]/40 text-[var(--sem-warn)] bg-[var(--sem-warn-bg)]"
+                              className="text-2xs py-0 px-1 border-[var(--sem-warn)]/40 text-[var(--sem-warn)] bg-[var(--sem-warn-bg)]"
                             >
                               أمانة
                             </Badge>
                           )}
                         </div>
-                        <div className="text-[11px] text-muted-foreground flex items-center gap-2">
+                        <div className="text-xs text-muted-foreground flex items-center gap-2">
                           <span>كود المادة: {p.sku}</span>
                           {baseU?.barcode && <span>• باركود: {baseU.barcode}</span>}
                         </div>
@@ -459,7 +482,7 @@ export function OfferBulkAddToolbar({
                       {alreadyInOffer && (
                         <Badge
                           variant="outline"
-                          className="border-[var(--sem-pos)]/30 bg-[var(--sem-pos-bg)] text-[var(--sem-pos)] text-[10px]"
+                          className="border-[var(--sem-pos)]/30 bg-[var(--sem-pos-bg)] text-[var(--sem-pos)] text-2xs"
                         >
                           <Check className="size-3 ml-0.5" /> مضاف
                         </Badge>
@@ -503,6 +526,7 @@ export function OfferBulkAddToolbar({
           </DialogHeader>
 
           <Textarea
+            aria-label="قائمة الباركودات أو أكواد المواد"
             value={pasteRaw}
             onChange={(e) => setPasteRaw(e.target.value)}
             rows={6}

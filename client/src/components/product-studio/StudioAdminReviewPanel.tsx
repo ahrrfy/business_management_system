@@ -346,7 +346,7 @@ export function StudioAdminReviewPanel({
     return (
       <Badge
         variant="outline"
-        className="text-[10px] font-semibold gap-1 border-primary/30 bg-primary/5 text-primary"
+        className="text-2xs font-semibold gap-1 border-primary/30 bg-primary/5 text-primary"
       >
         <SlidersHorizontal className="size-2.5" aria-hidden />
         {label}
@@ -430,7 +430,7 @@ export function StudioAdminReviewPanel({
           data-testid="studio-review-empty-state"
           className="flex flex-col items-center justify-center p-12 text-center border rounded-lg bg-card text-card-foreground shadow-sm my-6 space-y-3"
         >
-          <div className="p-4 rounded-full bg-emerald-50 text-emerald-600 dark:bg-emerald-950/40 dark:text-emerald-400">
+          <div className="p-4 rounded-full bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]">
             <CheckCircle2 className="size-10" />
           </div>
           <h3 className="text-lg font-bold">لا توجد صور بانتظار الاعتماد حالياً</h3>
@@ -485,8 +485,8 @@ export function StudioAdminReviewPanel({
                       data-testid={`review-card-primary-btn-${task.id}`}
                       className={`p-1.5 rounded-full backdrop-blur shadow-sm transition-all ${
                         task.isPrimary || primaryTaskIds.has(task.id)
-                          ? "text-amber-500 bg-amber-50/95 dark:bg-amber-950/80 ring-1 ring-amber-400"
-                          : "text-muted-foreground bg-background/90 hover:text-amber-500 hover:bg-background"
+                          ? "text-[var(--sem-warn)] bg-[var(--sem-warn-bg)] ring-1 ring-[var(--sem-warn)]/60"
+                          : "text-muted-foreground bg-background/90 hover:text-[var(--sem-warn)] hover:bg-background"
                       }`}
                       title={
                         task.isPrimary || primaryTaskIds.has(task.id)
@@ -497,7 +497,7 @@ export function StudioAdminReviewPanel({
                     >
                       <Star
                         className={`size-4 ${
-                          task.isPrimary || primaryTaskIds.has(task.id) ? "fill-amber-400" : ""
+                          task.isPrimary || primaryTaskIds.has(task.id) ? "fill-current" : ""
                         }`}
                       />
                       <span className="sr-only">
@@ -527,15 +527,15 @@ export function StudioAdminReviewPanel({
                         data-testid={`review-card-kind-${task.id}`}
                         className={
                           task.variantKind === "ALTERNATIVE"
-                            ? "h-5 px-1.5 text-[10px] font-bold border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400"
-                            : "h-5 px-1.5 text-[10px] font-semibold border-border bg-muted/50 text-muted-foreground"
+                            ? "h-5 px-1.5 text-2xs font-bold border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] text-[var(--sem-warn)]"
+                            : "h-5 px-1.5 text-2xs font-semibold border-border bg-muted/50 text-muted-foreground"
                         }
                       >
                         {task.variantKind === "ALTERNATIVE" ? "بديل" : "أساسي"}
                       </Badge>
                       {(task.variantLabel || task.variantName) && (
                         <span
-                          className="text-[11px] text-muted-foreground line-clamp-1"
+                          className="text-xs text-muted-foreground line-clamp-1"
                           title={task.variantLabel || task.variantName || undefined}
                           data-testid={`review-card-variant-${task.id}`}
                         >
@@ -546,7 +546,7 @@ export function StudioAdminReviewPanel({
 
                     {(task.barcode || task.sku) && (
                       <div
-                        className="flex items-center justify-between gap-1 text-[11px] text-muted-foreground font-mono"
+                        className="flex items-center justify-between gap-1 text-2xs text-muted-foreground font-mono"
                         data-testid={`review-card-barcode-${task.id}`}
                       >
                         <div className="flex items-center gap-1 min-w-0">
@@ -578,7 +578,7 @@ export function StudioAdminReviewPanel({
                         type="button"
                         disabled={!task.existingImageThumbs?.length}
                         onClick={() => setGalleryTask(task)}
-                        className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground disabled:pointer-events-none"
+                        className="inline-flex items-center gap-1 text-2xs text-muted-foreground hover:text-foreground disabled:pointer-events-none"
                       >
                         <ImageIcon className="size-3 shrink-0" />
                         <span>
@@ -604,7 +604,7 @@ export function StudioAdminReviewPanel({
                             />
                           ))}
                           {(task.existingImageCount ?? 0) > 3 && (
-                            <span className="inline-flex size-6 items-center justify-center rounded border bg-muted text-[9px] font-bold text-muted-foreground">
+                            <span className="inline-flex size-6 items-center justify-center rounded border bg-muted text-2xs font-bold text-muted-foreground">
                               +{(task.existingImageCount ?? 0) - 3}
                             </span>
                           )}
@@ -624,7 +624,7 @@ export function StudioAdminReviewPanel({
 
                     {formattedTime && (
                       <div
-                        className="flex items-center gap-1.5 text-[11px]"
+                        className="flex items-center gap-1.5 text-2xs"
                         data-testid={`review-card-timestamp-${task.id}`}
                       >
                         <Clock className="size-3 shrink-0" />
@@ -678,7 +678,7 @@ export function StudioAdminReviewPanel({
               type="button"
               size="sm"
               data-testid="studio-review-bulk-approve-btn"
-              className="bg-emerald-600 hover:bg-emerald-700 text-white h-9 gap-1.5 shadow-sm"
+              className="bg-[var(--sem-pos)] hover:bg-[var(--sem-pos-hover)] text-background h-9 gap-1.5 shadow-sm"
               disabled={isApproving || isRejecting}
               onClick={handleBulkApprove}
             >
@@ -831,7 +831,7 @@ function ProductExistingGalleryDialog({
             <div key={thumb.id} className="relative aspect-square rounded-lg border bg-muted/30 overflow-hidden">
               <img src={thumb.src} alt="" className="w-full h-full object-contain p-1" />
               {thumb.isPrimary && (
-                <span className="absolute top-1 end-1 rounded bg-amber-500/90 px-1 py-0.5 text-[9px] font-bold text-white">
+                <span className="absolute top-1 end-1 rounded bg-[var(--sem-warn)] px-1 py-0.5 text-2xs font-bold text-background">
                   رئيسية
                 </span>
               )}

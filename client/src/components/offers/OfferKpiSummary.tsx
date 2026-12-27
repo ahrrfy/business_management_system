@@ -35,7 +35,7 @@ export function OfferKpiSummary({ summary, signals, canSeeCost = false }: OfferK
           <span className="text-muted-foreground">العروض الفعّالة الآن:</span>
           <span className="font-extrabold tabular-nums text-[var(--sem-pos)]">{signals.activeNow.length}</span>
           {signals.scheduled.length > 0 && (
-            <span className="text-[11px] text-muted-foreground">({signals.scheduled.length} تبدأ قريباً)</span>
+            <span className="text-xs text-muted-foreground">({signals.scheduled.length} تبدأ قريباً)</span>
           )}
         </div>
         <span className="text-border" aria-hidden>|</span>

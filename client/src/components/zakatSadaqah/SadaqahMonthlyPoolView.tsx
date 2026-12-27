@@ -293,7 +293,7 @@ export function SadaqahMonthlyPoolView({
           />
         </div>
 
-        <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground px-2 py-1 rounded-md bg-background/80 border border-border/60 shrink-0">
+        <span className="inline-flex items-center gap-1 text-2xs text-muted-foreground px-2 py-1 rounded-md bg-background/80 border border-border/60 shrink-0">
           <CalendarClock className="size-3 text-primary shrink-0" aria-hidden />
           <span>استحقاق: {dueDateStr}</span>
         </span>
@@ -317,7 +317,7 @@ export function SadaqahMonthlyPoolView({
           <h2 className="text-xs font-bold">
             تفصيل فواتير {formatSadaqahMonthAr(month)} وصمام حماية الربح
           </h2>
-          <span className="text-[11px] text-muted-foreground tabular-nums">
+          <span className="text-2xs text-muted-foreground tabular-nums">
             {filteredAllocations.length} فاتورة
           </span>
         </div>

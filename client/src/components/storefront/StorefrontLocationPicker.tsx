@@ -245,7 +245,7 @@ export function StorefrontLocationPicker({
           موقع التوصيل على الخريطة
         </span>
         {hasCoordinates && (
-          <span className="inline-flex items-center gap-1 rounded-full bg-[#eff6ff] px-2 py-0.5 text-[11px] font-bold text-[var(--store-brand)] dark:bg-blue-950 dark:text-blue-300">
+          <span className="inline-flex items-center gap-1 rounded-full bg-[#eff6ff] px-2 py-0.5 text-2xs font-bold text-[var(--store-brand)] dark:bg-blue-950 dark:text-blue-300">
             <Check className="size-3" />
             محدد بدقة
           </span>
@@ -254,7 +254,7 @@ export function StorefrontLocationPicker({
 
       {hasCoordinates ? (
         <div className="space-y-2 rounded-xl border border-slate-200 bg-[#f5f5f7] p-2.5 dark:border-slate-700 dark:bg-slate-800">
-          <div className="flex items-center justify-between text-[11px]">
+          <div className="flex items-center justify-between text-2xs">
             <span className="font-bold text-slate-800 dark:text-slate-200" dir="ltr">
               GPS: {latitude}, {longitude}
             </span>
@@ -271,7 +271,7 @@ export function StorefrontLocationPicker({
               إلغاء الموقع
             </button>
           </div>
-          <div className="flex items-center gap-3 text-[11px]">
+          <div className="flex items-center gap-3 text-2xs">
             {previewUrl && (
               <a
                 href={previewUrl}
@@ -294,7 +294,7 @@ export function StorefrontLocationPicker({
         </div>
       ) : (
         <div className="space-y-2">
-          <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+          <p className="text-2xs leading-relaxed text-slate-500 dark:text-slate-400">
             حدد موقعك ليسهل على مندوب التوصيل الوصول لباب منزلك مباشرة دون تأخير:
           </p>
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
@@ -324,7 +324,7 @@ export function StorefrontLocationPicker({
       )}
 
       {locationFeedback && !showMapModal && (
-        <p className="mt-2 text-[11px] font-bold text-slate-600 dark:text-slate-300">
+        <p className="mt-2 text-2xs font-bold text-slate-600 dark:text-slate-300">
           {locationFeedback}
         </p>
       )}
@@ -359,7 +359,7 @@ export function StorefrontLocationPicker({
             <div className="mt-4 space-y-3">
               {mapsApiKey && !mapLoadError && (
                 <div className="space-y-1.5">
-                  <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                  <p className="text-2xs font-semibold text-slate-600 dark:text-slate-300">
                     انقر على الخريطة أو اسحب الدبوس لتثبيت باب المنزل بدقة:
                   </p>
                   <div
@@ -367,7 +367,7 @@ export function StorefrontLocationPicker({
                     className="h-56 w-full overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700"
                   />
                   {draftPin && (
-                    <p className="text-[11px] font-bold text-[var(--store-brand)]" dir="ltr">
+                    <p className="text-2xs font-bold text-[var(--store-brand)]" dir="ltr">
                       الدبوس المحدد: {draftPin.lat}, {draftPin.lng}
                     </p>
                   )}
@@ -379,6 +379,7 @@ export function StorefrontLocationPicker({
               </p>
               <input
                 type="text"
+                aria-label="رابط خرائط Google أو الإحداثيات"
                 value={manualMapUrl}
                 onChange={(e) => setManualMapUrl(e.target.value)}
                 placeholder="مثال: https://maps.app.goo.gl/... أو 33.315241, 44.366067"
@@ -387,7 +388,7 @@ export function StorefrontLocationPicker({
               />
 
               {locationFeedback && (
-                <p className="rounded-lg bg-slate-100 px-2.5 py-1.5 text-[11px] font-bold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                <p className="rounded-lg bg-slate-100 px-2.5 py-1.5 text-xs font-bold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
                   {locationFeedback}
                 </p>
               )}

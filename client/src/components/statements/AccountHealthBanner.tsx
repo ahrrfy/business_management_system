@@ -317,7 +317,7 @@ export function AccountHealthBanner({
               </div>
               <p className="text-muted-foreground leading-relaxed">{a.description}</p>
               {(a.metrics.expectedAmount || a.metrics.actualAmount || a.metrics.deltaAmount) && (
-                <div className="flex flex-wrap gap-3 text-[11px] text-muted-foreground tabular-nums">
+                <div className="flex flex-wrap gap-3 text-2xs text-muted-foreground tabular-nums">
                   {a.metrics.expectedAmount && (
                     <span>
                       الموثق: <bdi dir="ltr">{fmt(a.metrics.expectedAmount)} {a.metrics.currency === "USD" ? "$" : "د.ع"}</bdi>

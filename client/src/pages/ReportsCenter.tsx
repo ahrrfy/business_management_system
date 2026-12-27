@@ -5,7 +5,6 @@ import { ErrorState } from "@/components/PageState";
 import { useMemo, useState } from "react";
 import { Link } from "wouter";
 import { trpc } from "@/lib/trpc";
-import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { PageHeader } from "@/components/PageHeader";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
@@ -290,32 +289,77 @@ export default function ReportsCenter() {
         }
       />
 
-      {/* تصنيفات وتبويب التقارير السريعة */}
-      <div className="flex flex-wrap items-center gap-1.5 border-b pb-3">
-        <Button
+      {/* تصنيفات وتبويب التقارير السريعة بنمط كبسولة macOS Sequoia ذات الصف الواحد */}
+      <div
+        role="tablist"
+        aria-label="تصنيفات التقارير"
+        onKeyDown={(e) => {
+          const catKeys = [
+            "all",
+            ...SECTIONS.filter((s) =>
+              s.items.some((it) => (!it.ownerOnly || isOwner) && canSeeGate(resolveGate(it.gate, s.key), role, permsOverride)),
+            ).map((s) => s.key),
+          ];
+          const idx = catKeys.indexOf(selectedCategory);
+          if (idx < 0) return;
+          const nextIdx =
+            e.key === "ArrowLeft"
+              ? (idx + 1) % catKeys.length
+              : e.key === "ArrowRight"
+                ? (idx - 1 + catKeys.length) % catKeys.length
+                : e.key === "Home"
+                  ? 0
+                  : e.key === "End"
+                    ? catKeys.length - 1
+                    : -1;
+          if (nextIdx >= 0) {
+            e.preventDefault();
+            setSelectedCategory(catKeys[nextIdx]);
+            const btns = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+            btns[nextIdx]?.focus();
+          }
+        }}
+        className="inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] backdrop-blur-lg [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
+        <button
           type="button"
-          size="sm"
-          variant={selectedCategory === "all" ? "default" : "outline"}
-          className="h-8 text-xs font-medium"
+          role="tab"
+          tabIndex={selectedCategory === "all" ? 0 : -1}
+          aria-selected={selectedCategory === "all"}
+          onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
           onClick={() => setSelectedCategory("all")}
+          className={cn(
+            "inline-flex min-h-8 shrink-0 cursor-pointer select-none items-center gap-1 rounded-lg border px-3 py-1 text-xs whitespace-nowrap transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]",
+            selectedCategory === "all"
+              ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] font-bold text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+              : "border-transparent font-medium text-muted-foreground hover:text-foreground",
+          )}
         >
           كل الأقسام
-        </Button>
+        </button>
         {SECTIONS.map((s) => {
           const count = s.items.filter((it) => (!it.ownerOnly || isOwner) && canSeeGate(resolveGate(it.gate, s.key), role, permsOverride)).length;
           if (count === 0) return null;
+          const isSelected = selectedCategory === s.key;
           return (
-            <Button
+            <button
               key={s.key}
               type="button"
-              size="sm"
-              variant={selectedCategory === s.key ? "default" : "outline"}
-              className="h-8 text-xs font-medium gap-1"
+              role="tab"
+              tabIndex={isSelected ? 0 : -1}
+              aria-selected={isSelected}
+              onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
               onClick={() => setSelectedCategory(s.key)}
+              className={cn(
+                "inline-flex min-h-8 shrink-0 cursor-pointer select-none items-center gap-1 rounded-lg border px-3 py-1 text-xs whitespace-nowrap transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]",
+                isSelected
+                  ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] font-bold text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+                  : "border-transparent font-medium text-muted-foreground hover:text-foreground",
+              )}
             >
-              {s.label}
-              <span className="opacity-70 text-[10px] tabular-nums">({count})</span>
-            </Button>
+              <span>{s.label}</span>
+              <span className="opacity-70 text-2xs tabular-nums">({count})</span>
+            </button>
           );
         })}
       </div>
@@ -329,7 +373,7 @@ export default function ReportsCenter() {
             <p className="text-2xl font-bold tabular-nums text-[var(--stock-low)]" dir="ltr">
               {metrics.isLoading ? "…" : metrics.isError ? "—" : (metrics.data?.lowStockCount ?? 0)}
             </p>
-            <p className="mt-0.5 text-[10px] text-muted-foreground">منتجات تحت حدّ الطلب</p>
+            <p className="mt-0.5 text-2xs text-muted-foreground">منتجات تحت حدّ الطلب</p>
           </CardContent>
         </Card>
         <Card>
@@ -338,7 +382,7 @@ export default function ReportsCenter() {
             <p className="text-xl font-bold tabular-nums text-money-negative" dir="ltr">
               {metrics.isLoading ? "…" : metrics.isError ? "—" : formatIqd(metrics.data?.overdueAR.total ?? 0)}
             </p>
-            <p className="mt-0.5 text-[10px] text-muted-foreground">{metrics.data?.overdueAR.count ?? 0} فاتورة</p>
+            <p className="mt-0.5 text-2xs text-muted-foreground">{metrics.data?.overdueAR.count ?? 0} فاتورة</p>
           </CardContent>
         </Card>
       </div>
@@ -368,7 +412,7 @@ export default function ReportsCenter() {
                 <SectionIcon aria-hidden className="size-4" />
               </span>
               <span>{s.label}</span>
-              <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] tabular-nums text-muted-foreground">{s.items.length}</span>
+              <span className="rounded-full bg-muted px-2 py-0.5 text-2xs tabular-nums text-muted-foreground">{s.items.length}</span>
             </h2>
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
               {s.items.map((it) => (
@@ -422,7 +466,7 @@ function ReportCard({
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             <span className="truncate text-sm font-semibold leading-tight" title={item.title}>{item.title}</span>
-            {soon && <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[9px] text-muted-foreground">قريباً</span>}
+            {soon && <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">قريباً</span>}
           </div>
           <p className="mt-0.5 line-clamp-1 text-xs leading-snug text-muted-foreground" title={item.desc}>{item.desc}</p>
         </div>

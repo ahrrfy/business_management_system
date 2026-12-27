@@ -184,10 +184,10 @@ export function OfferSelectedItemsTable({
                   {/* 1. Name & SKU */}
                   <td className="py-2.5 px-3">
                     <div className="font-medium text-foreground">{item.productName}</div>
-                    <div className="text-[11px] text-muted-foreground flex items-center gap-1.5 mt-0.5">
+                    <div className="text-xs text-muted-foreground flex items-center gap-1.5 mt-0.5">
                       <span>{item.sku}</span>
                       {item.variantKind === "ALTERNATIVE" && (
-                        <Badge variant="outline" className="text-[9px] py-0 px-1 border-muted-foreground/30">
+                        <Badge variant="outline" className="text-2xs py-0 px-1 border-muted-foreground/30">
                           بديل
                         </Badge>
                       )}
@@ -197,11 +197,11 @@ export function OfferSelectedItemsTable({
                   {/* 2. Ownership */}
                   <td className="py-2.5 px-3 text-center">
                     {item.isConsignment ? (
-                      <Badge variant="outline" className="text-[10px] py-0 px-1.5 border-[var(--sem-warn)]/40 text-[var(--sem-warn)] bg-[var(--sem-warn-bg)]">
+                      <Badge variant="outline" className="text-2xs py-0 px-1.5 border-[var(--sem-warn)]/40 text-[var(--sem-warn)] bg-[var(--sem-warn-bg)]">
                         أمانة (تصريف)
                       </Badge>
                     ) : (
-                      <Badge variant="outline" className="text-[10px] py-0 px-1.5 border-[var(--sem-info)]/30 text-[var(--sem-info)] bg-[var(--sem-info-bg)]">
+                      <Badge variant="outline" className="text-2xs py-0 px-1.5 border-[var(--sem-info)]/30 text-[var(--sem-info)] bg-[var(--sem-info-bg)]">
                         ملك المكتبة
                       </Badge>
                     )}
@@ -210,6 +210,7 @@ export function OfferSelectedItemsTable({
                   {/* 3. Packaging Unit Selector */}
                   <td className="py-2.5 px-3 text-center">
                     <AppSelect
+                      aria-label={`وحدة تعبئة ${item.productName}`}
                       value={String(item.productUnitId)}
                       onValueChange={(val) => onUpdateUnit(item.variantId, parseInt(val, 10))}
                       className="h-7 text-xs w-36"
@@ -270,27 +271,27 @@ export function OfferSelectedItemsTable({
                       marginResult.isBelowCost ? (
                         <Badge
                           variant="outline"
-                          className="bg-[var(--sem-neg-bg)] text-[var(--sem-neg)] border-[var(--sem-neg)]/30 text-[10px] py-0 px-1.5"
+                          className="bg-[var(--sem-neg-bg)] text-[var(--sem-neg)] border-[var(--sem-neg)]/30 text-2xs py-0 px-1.5"
                         >
                           <TriangleAlert className="size-3 ml-1" /> أقل من الكلفة
                         </Badge>
                       ) : marginResult.isCeilingViolated ? (
                         <Badge
                           variant="outline"
-                          className="bg-[var(--sem-warn-bg)] text-[var(--sem-warn)] border-[var(--sem-warn)]/30 text-[10px] py-0 px-1.5"
+                          className="bg-[var(--sem-warn-bg)] text-[var(--sem-warn)] border-[var(--sem-warn)]/30 text-2xs py-0 px-1.5"
                         >
                           <AlertCircle className="size-3 ml-1" /> سعره الأصلي أرخص
                         </Badge>
                       ) : (
                         <Badge
                           variant="outline"
-                          className="bg-[var(--sem-pos-bg)] text-[var(--sem-pos)] border-[var(--sem-pos)]/30 text-[10px] py-0 px-1.5"
+                          className="bg-[var(--sem-pos-bg)] text-[var(--sem-pos)] border-[var(--sem-pos)]/30 text-2xs py-0 px-1.5"
                         >
                           <TrendingUp className="size-3 ml-1" /> ربح سليم
                         </Badge>
                       )
                     ) : (
-                      <Badge variant="outline" className="text-[10px] py-0 px-1.5 text-muted-foreground">
+                      <Badge variant="outline" className="text-2xs py-0 px-1.5 text-muted-foreground">
                         {promoType === "FREE_SHIPPING" ? "مشمول بالتوصيل المجاني" : "حسب البكج / الكمية"}
                       </Badge>
                     )}
@@ -302,6 +303,7 @@ export function OfferSelectedItemsTable({
                       type="button"
                       variant="ghost"
                       size="icon"
+                      aria-label={`إزالة ${item.productName} من العرض`}
                       onClick={() => onRemoveItem(item.variantId)}
                       disabled={disabled}
                       className="size-7 text-muted-foreground hover:text-destructive"

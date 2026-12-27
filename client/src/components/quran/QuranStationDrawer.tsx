@@ -111,7 +111,7 @@ export function QuranStationDrawer() {
                     <Mic2 className="size-4" aria-hidden />
                   </div>
                   <div className="min-w-0 flex-1">
-                    <div className="text-[10px] text-muted-foreground font-medium leading-tight">
+                    <div className="text-2xs text-muted-foreground font-medium leading-tight">
                       القارئ المعتمد
                     </div>
                     <div className="text-xs font-bold text-foreground truncate">
@@ -135,7 +135,7 @@ export function QuranStationDrawer() {
 
               {/* أزرار التبديل السريع لأشهر القراء */}
               <div className="flex items-center gap-1 overflow-x-auto pb-0.5 scrollbar-none">
-                <span className="text-[10px] text-muted-foreground shrink-0 me-1">أشهر القراء:</span>
+                <span className="text-2xs text-muted-foreground shrink-0 me-1">أشهر القراء:</span>
                 {QUICK_RECITER_IDS.map((id) => {
                   const r = QURAN_RECITERS.find((rec) => rec.id === id);
                   if (!r) return null;
@@ -148,7 +148,7 @@ export function QuranStationDrawer() {
                         setReciter(r);
                       }}
                       className={cn(
-                        "shrink-0 px-2 py-0.5 rounded-md text-[10px] font-medium transition-colors border",
+                        "shrink-0 px-2 py-0.5 rounded-md text-2xs font-medium transition-colors border",
                         isSelected
                           ? "bg-primary text-primary-foreground border-primary"
                           : "bg-card border-border/80 text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -174,7 +174,7 @@ export function QuranStationDrawer() {
 
               {/* السور الأكثر طلباً */}
               <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 scrollbar-none">
-                <span className="text-[10px] font-medium text-muted-foreground shrink-0 flex items-center gap-1">
+                <span className="text-2xs font-medium text-muted-foreground shrink-0 flex items-center gap-1">
                   <Bookmark className="size-3 text-primary" aria-hidden />
                   المفضلة:
                 </span>
@@ -188,7 +188,7 @@ export function QuranStationDrawer() {
                       type="button"
                       onClick={() => handlePlaySurah(s)}
                       className={cn(
-                        "shrink-0 px-2 py-0.5 text-[11px] rounded-md transition font-medium border",
+                        "shrink-0 px-2 py-0.5 text-xs rounded-md transition font-medium border",
                         isCurrent
                           ? "bg-primary/10 border-primary text-primary font-bold"
                           : "bg-muted/40 border-transparent text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -236,11 +236,11 @@ export function QuranStationDrawer() {
                             <span className={cn("font-bold text-sm", isCurrent && "text-primary")}>
                               سورة {surah.name}
                             </span>
-                            <span className="text-[10px] text-muted-foreground px-1.5 py-0.2 rounded bg-muted">
+                            <span className="text-2xs text-muted-foreground px-1.5 py-0.5 rounded bg-muted">
                               {surah.type}
                             </span>
                           </div>
-                          <span className="text-[11px] text-muted-foreground tabular-nums">
+                          <span className="text-xs text-muted-foreground tabular-nums">
                             {surah.ayahCount} آية
                           </span>
                         </div>
@@ -288,7 +288,7 @@ export function QuranStationDrawer() {
                     <span className="text-xs font-bold text-foreground truncate">
                       سورة {currentSurah.name}
                     </span>
-                    <span className="text-[10px] text-muted-foreground truncate">
+                    <span className="text-2xs text-muted-foreground truncate">
                       ({currentReciter.name.split(" ")[0]})
                     </span>
                   </div>
@@ -303,8 +303,9 @@ export function QuranStationDrawer() {
                     className="size-7 rounded-lg text-muted-foreground hover:text-foreground"
                     onClick={prevSurah}
                     title="السورة السابقة"
+                    aria-label="السورة السابقة"
                   >
-                    <SkipBack className="size-3.5" />
+                    <SkipBack aria-hidden className="size-3.5" />
                   </Button>
 
                   <Button
@@ -318,11 +319,12 @@ export function QuranStationDrawer() {
                     )}
                     onClick={togglePlay}
                     title={isPlaying ? "إيقاف مؤقت" : "تشغيل"}
+                    aria-label={isPlaying ? "إيقاف مؤقت" : "تشغيل"}
                   >
                     {isPlaying ? (
-                      <Pause className="size-4 fill-current" />
+                      <Pause aria-hidden className="size-4 fill-current" />
                     ) : (
-                      <Play className="size-4 fill-current me-0.5" />
+                      <Play aria-hidden className="size-4 fill-current me-0.5" />
                     )}
                   </Button>
 
@@ -333,8 +335,9 @@ export function QuranStationDrawer() {
                     className="size-7 rounded-lg text-muted-foreground hover:text-foreground"
                     onClick={nextSurah}
                     title="السورة التالية"
+                    aria-label="السورة التالية"
                   >
-                    <SkipForward className="size-3.5" />
+                    <SkipForward aria-hidden className="size-3.5" />
                   </Button>
 
                   <Button
@@ -347,8 +350,9 @@ export function QuranStationDrawer() {
                     )}
                     onClick={toggleMute}
                     title={isMuted ? "إلغاء كتم الصوت" : "كتم الصوت"}
+                    aria-label={isMuted ? "إلغاء كتم الصوت" : "كتم الصوت"}
                   >
-                    {isMuted ? <VolumeX className="size-3.5" /> : <Volume2 className="size-3.5" />}
+                    {isMuted ? <VolumeX aria-hidden className="size-3.5" /> : <Volume2 aria-hidden className="size-3.5" />}
                   </Button>
                 </div>
               </div>
@@ -370,7 +374,7 @@ export function QuranStationDrawer() {
                     style={{ width: `${progressPercent}%` }}
                   />
                 </div>
-                <div className="flex items-center justify-between text-[9px] text-muted-foreground font-mono tabular-nums px-0.5">
+                <div className="flex items-center justify-between text-2xs text-muted-foreground font-mono tabular-nums px-0.5">
                   <span>{formatTime(currentTime)}</span>
                   <span>{formatTime(duration)}</span>
                 </div>

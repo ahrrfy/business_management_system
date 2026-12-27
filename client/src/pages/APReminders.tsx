@@ -251,8 +251,10 @@ export default function APReminders() {
       {/* منتقي الفرع — للأدمن حصراً (عبور الفروع، نظير AR). */}
       {isAdmin && (
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-sm text-muted-foreground">الفرع:</span>
+          <label htmlFor="ap-reminders-branch" className="text-sm text-muted-foreground">الفرع:</label>
           <AppSelect
+            id="ap-reminders-branch"
+            aria-label="الفرع"
             value={String(effectiveScope ?? "")}
             onValueChange={(v) => { setScope(Number(v)); setAllBranches(false); }}
             disabled={allBranches}
@@ -307,18 +309,34 @@ export default function APReminders() {
       )}
 
       {/* تبويبات */}
-      <div className="flex gap-1 rounded-lg border p-1 bg-muted/30 w-fit">
+      <div
+        role="tablist"
+        aria-label="تبويبات متابعة الموردين"
+        className="inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] backdrop-blur-lg [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
         <button
           type="button"
+          role="tab"
+          aria-selected={tab === "queue"}
           onClick={() => setTab("queue")}
-          className={tab === "queue" ? "px-4 py-1.5 text-sm font-bold rounded-md bg-background shadow-sm" : "px-4 py-1.5 text-sm text-muted-foreground"}
+          className={
+            tab === "queue"
+              ? "inline-flex min-h-8 shrink-0 items-center whitespace-nowrap rounded-lg border border-border/80 bg-[var(--macos-pill-bg,var(--card))] px-4 py-1.5 text-sm font-bold text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+              : "inline-flex min-h-8 shrink-0 items-center whitespace-nowrap rounded-lg border border-transparent px-4 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground"
+          }
         >
           قائمة اليوم
         </button>
         <button
           type="button"
+          role="tab"
+          aria-selected={tab === "history"}
           onClick={() => setTab("history")}
-          className={tab === "history" ? "px-4 py-1.5 text-sm font-bold rounded-md bg-background shadow-sm inline-flex items-center gap-1" : "px-4 py-1.5 text-sm text-muted-foreground inline-flex items-center gap-1"}
+          className={
+            tab === "history"
+              ? "inline-flex min-h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-border/80 bg-[var(--macos-pill-bg,var(--card))] px-4 py-1.5 text-sm font-bold text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+              : "inline-flex min-h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-transparent px-4 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground"
+          }
         >
           <History className="size-3.5" aria-hidden /> السجلّ (٣٠ يوماً)
         </button>
@@ -364,11 +382,12 @@ export default function APReminders() {
           </DialogHeader>
           <div className="space-y-4">
             <div className="space-y-2">
-              <label className="block text-sm font-medium">
+              <label htmlFor="ap-skip-reason" className="block text-sm font-medium">
                 سبب التخطّي
                 <span className="text-destructive"> *</span>
               </label>
               <Textarea
+                id="ap-skip-reason"
                 value={skipReason}
                 onChange={(e) => setSkipReason(e.target.value)}
                 placeholder="مثال: بانتظار كشف الحساب، أو السداد مجدوَل نهاية الشهر"
@@ -381,12 +400,13 @@ export default function APReminders() {
               </div>
             </div>
             <div className="space-y-2">
-              <label className="block text-sm font-medium inline-flex items-center gap-1.5">
+              <label htmlFor="ap-promised-date" className="block text-sm font-medium inline-flex items-center gap-1.5">
                 <CalendarClock className="size-4 text-muted-foreground" aria-hidden />
                 تاريخ وعدنا بالسداد
                 <span className="text-xs font-normal text-muted-foreground">(اختياري)</span>
               </label>
               <Input
+                id="ap-promised-date"
                 type="date"
                 value={promisedDate}
                 min={new Date().toISOString().slice(0, 10)}
@@ -529,7 +549,7 @@ function QueueTab({
                       <div className="flex items-center gap-2 flex-wrap">
                         <span>{row.supplierName}</span>
                         {row.isPromiseDue && (
-                          <span className="inline-flex items-center gap-1 rounded-md bg-[var(--sem-warn-bg)] px-2 py-0.5 text-[11px] font-bold text-[var(--sem-warn)]">
+                          <span className="inline-flex items-center gap-1 rounded-md bg-[var(--sem-warn-bg)] px-2 py-0.5 text-2xs font-bold text-[var(--sem-warn)]">
                             <CalendarClock className="size-3" aria-hidden />
                             موعود{row.promisedDate ? ` (${row.promisedDate})` : ""}
                           </span>
@@ -700,7 +720,7 @@ function HistoryTab({
                     <div className="flex flex-col gap-0.5">
                       <span>{r.skipReason ?? (r.status === "SENT" ? "متابعة داخلية" : "—")}</span>
                       {r.promisedDate && (
-                        <span className="text-[11px] text-[var(--sem-warn)] inline-flex items-center gap-1">
+                        <span className="text-2xs text-[var(--sem-warn)] inline-flex items-center gap-1">
                           <CalendarClock className="size-3" aria-hidden />
                           موعود بالسداد: <span dir="ltr" className="tabular-nums">{r.promisedDate}</span>
                         </span>

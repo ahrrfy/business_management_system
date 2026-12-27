@@ -58,6 +58,7 @@ export function CashVarianceSurplusSettleSection({
       </div>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
         <AppSelect
+          aria-label="إجراء تسوية فائض النقد"
           value={action}
           onValueChange={(v) =>
             setAction(v as "REFUND_TO_CLAIMANT" | "RECLASSIFY_TO_REVENUE")
@@ -71,12 +72,14 @@ export function CashVarianceSurplusSettleSection({
           </option>
         </AppSelect>
         <MoneyInput
+          ariaLabel="مبلغ تسوية الفائض"
           value={amount}
           onChange={setAmount}
           placeholder="المبلغ (اتركه فارغا لتسوية المتبقي كاملا)"
         />
         {needsClaimant ? (
           <Input
+            aria-label="اسم المطالب المستلم"
             value={claimantName}
             onChange={(e) => setClaimantName(e.target.value)}
             placeholder="اسم المطالب المستلم (إلزامي)"
@@ -84,6 +87,7 @@ export function CashVarianceSurplusSettleSection({
         ) : null}
       </div>
       <Textarea
+        aria-label="سبب ومستند تسوية الفائض"
         value={reason}
         onChange={(e) => setReason(e.target.value)}
         rows={2}

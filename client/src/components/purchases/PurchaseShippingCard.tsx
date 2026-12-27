@@ -128,7 +128,7 @@ export function PurchaseShippingCard({
         <Truck aria-hidden className="size-5" />
         <span className="text-sm font-extrabold">تكلفة الشحن والكمرك</span>
         {showOptionalBadge && (
-          <span className="ms-auto text-[11px] font-semibold text-muted-foreground">
+          <span className="ms-auto text-2xs font-semibold text-muted-foreground">
             اختياري
           </span>
         )}
@@ -218,14 +218,14 @@ export function PurchaseShippingCard({
                 </ul>
               </>
             )}
-            <div className={showDetailedDistribution ? "mt-1.5 border-t pt-1.5 text-[11px] text-muted-foreground" : "text-[11px] text-muted-foreground"}>
+            <div className={showDetailedDistribution ? "mt-1.5 border-t pt-1.5 text-2xs text-muted-foreground" : "text-2xs text-muted-foreground"}>
               <strong>لا تُضاف إلى ذمّة المورّد ولا إلى تكلفة الصنف.</strong>{" "}
               تُسجَّل مصروف نقلٍ على الشركة عند الدفع، أو عند اعتماد الفاتورة للشحن غير المدفوع (يظهر في المصروفات والدفتر)، وتكلفة الصنف تبقى سعر المورّد وحده.
             </div>
           </div>
         )}
         {landed.hasLanded && !landed.hasBase && (
-          <p className="text-[11px] font-semibold text-[var(--sem-warn)]">
+          <p className="text-2xs font-semibold text-[var(--sem-warn)]">
             أضِف منتجات بقيمة موجبة لتوزيع الشحن/الكمرك عليها.
           </p>
         )}

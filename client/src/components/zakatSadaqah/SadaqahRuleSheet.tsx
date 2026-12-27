@@ -293,6 +293,7 @@ export function SadaqahRuleSheet({
                   <button
                     key={m}
                     type="button"
+                    aria-pressed={mode === m}
                     onClick={() => setMode(m)}
                     className={`rounded-md border p-2.5 text-start transition-colors ${
                       mode === m

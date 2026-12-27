@@ -160,14 +160,14 @@ export function OrderDispatchDialog({
                 key={p.id}
                 className={`flex cursor-pointer items-center gap-3 rounded-xl border p-3 transition ${
                   partyId === p.id
-                    ? "border-teal-500 bg-teal-50 dark:bg-teal-500/10"
+                    ? "border-primary bg-primary/8"
                     : "border-border hover:bg-accent"
                 }`}
               >
                 <input
                   type="radio"
                   name="dispatch-party"
-                  className="size-4 accent-teal-600"
+                  className="size-4 accent-primary"
                   checked={partyId === p.id}
                   onChange={() => {
                     setPartyId(p.id);
@@ -178,11 +178,11 @@ export function OrderDispatchDialog({
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2 text-sm font-bold">
                     {p.name}
-                    <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                    <span className="rounded-full bg-muted px-2 py-0.5 text-2xs font-medium text-muted-foreground">
                       {p.partyType === "COMPANY" ? "شركة توصيل" : "مندوب"}
                     </span>
                     {isSuggestedParty(p) && govDisplayName && (
-                      <span className="rounded-full bg-teal-100 px-2 py-0.5 text-[10px] font-bold text-teal-800 dark:bg-teal-500/20 dark:text-teal-300">
+                      <span className="rounded-full bg-[var(--sem-pos-bg)] px-2 py-0.5 text-2xs font-bold text-[var(--sem-pos)]">
                         مقترح لـ {govDisplayName}
                       </span>
                     )}
@@ -257,7 +257,7 @@ export function OrderDispatchDialog({
               (selectedParty?.partyType === "COMPANY" &&
                 !externalTrackingRef.trim())
             }
-            className="flex items-center gap-1.5 rounded-lg bg-teal-600 px-4 py-2 text-sm font-bold text-white transition hover:bg-teal-700 disabled:opacity-50"
+            className="flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-sm font-bold text-primary-foreground transition hover:bg-primary/90 disabled:opacity-50"
           >
             {pending ? (
               <Loader2 aria-hidden className="size-4 animate-spin" />

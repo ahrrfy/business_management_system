@@ -357,13 +357,13 @@ export default function TransfersLog({
           <SearchField value={q} onChange={setQ} placeholder="TRF-…" />
         </FilterField>
         <FilterField label="من تاريخ">
-          <Input type="date" dir="ltr" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
+          <Input aria-label="من تاريخ" type="date" dir="ltr" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
         </FilterField>
         <FilterField label="إلى تاريخ">
-          <Input type="date" dir="ltr" value={toDate} onChange={(e) => setToDate(e.target.value)} />
+          <Input aria-label="إلى تاريخ" type="date" dir="ltr" value={toDate} onChange={(e) => setToDate(e.target.value)} />
         </FilterField>
         <FilterField label="الحالة">
-          <AppSelect value={status} onValueChange={(v) => setStatus(v as typeof status)}>
+          <AppSelect aria-label="الحالة" value={status} onValueChange={(v) => setStatus(v as typeof status)}>
             <option value="all">الكل</option>
             <option value="IN_TRANSIT">بالطريق</option>
             <option value="RECEIVED">مستلَم</option>
@@ -371,7 +371,7 @@ export default function TransfersLog({
           </AppSelect>
         </FilterField>
         <FilterField label="الاتجاه">
-          <AppSelect value={direction} onValueChange={(v) => setDirection(v as typeof direction)}>
+          <AppSelect aria-label="الاتجاه" value={direction} onValueChange={(v) => setDirection(v as typeof direction)}>
             <option value="all">الكل</option>
             <option value="in">وارد لفرعي</option>
             <option value="out">صادر من فرعي</option>
@@ -379,7 +379,7 @@ export default function TransfersLog({
         </FilterField>
         {elevated && (
           <FilterField label="الفرع">
-            <AppSelect value={pickedBranch === "" ? "" : String(pickedBranch)} onValueChange={(v) => setPickedBranch(v === "" ? "" : Number(v))}>
+            <AppSelect aria-label="الفرع" value={pickedBranch === "" ? "" : String(pickedBranch)} onValueChange={(v) => setPickedBranch(v === "" ? "" : Number(v))}>
               <option value="">كل الفروع</option>
               {(branchesQ.data ?? []).map((b) => (
                 <option key={Number(b.id)} value={Number(b.id)}>{b.name}</option>
@@ -488,15 +488,15 @@ export default function TransfersLog({
                           <td className="p-2 px-3">
                             <div className="font-medium">{variantDisplayName(l)}</div>
                             {l.isBundle && (
-                              <div className="mt-1 text-[11px] font-medium text-primary">
+                              <div className="mt-1 text-2xs font-medium text-primary">
                                 بكج كامل — {bundleComponentLabelsByLine.get(Number(l.id))}
                               </div>
                             )}
-                            <div className="text-[11px] text-muted-foreground font-mono" dir="ltr">{l.sku}</div>
+                            <div className="text-2xs text-muted-foreground font-mono" dir="ltr">{l.sku}</div>
                           </td>
                           <td className="p-2 text-center tabular-nums" dir="ltr">
                             {formatQuantity(l.quantitySent)}
-                            <div className="text-[10px] font-normal text-muted-foreground" dir="rtl">{l.unitLabel}</div>
+                            <div className="text-2xs font-normal text-muted-foreground" dir="rtl">{l.unitLabel}</div>
                           </td>
                           <td className="p-2 text-center">
                             {canReceive ? (
@@ -509,7 +509,7 @@ export default function TransfersLog({
                                   className={`h-8 text-center ${recvErrors[i] ? "border-destructive" : ""}`}
                                   aria-label={`الكمية المستلَمة بوحدة ${l.unitLabel} — ${l.productName}`}
                                 />
-                                {recvErrors[i] && <p className="text-[10px] text-destructive mt-0.5">{recvErrors[i]}</p>}
+                                {recvErrors[i] && <p className="text-2xs text-destructive mt-0.5">{recvErrors[i]}</p>}
                               </>
                             ) : (
                               <span className="tabular-nums" dir="ltr">{l.quantityReceived == null ? "—" : formatQuantity(l.quantityReceived)}</span>

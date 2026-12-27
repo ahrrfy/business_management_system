@@ -37,8 +37,8 @@ export function LivePreviewPanel({ data }: LivePreviewPanelProps) {
         <div className="flex items-center justify-between">
           <CardTitle className="text-base font-bold flex items-center gap-2">
             <span>لوحة المعاينة التفاعلية الحية</span>
-            <Badge variant="outline" className="text-[10px] font-normal gap-1 text-primary border-primary/30">
-              <RefreshCw className="size-2.5 animate-spin" />
+            <Badge variant="outline" className="text-2xs font-normal gap-1 text-primary border-primary/30">
+              <RefreshCw className="size-2.5" />
               <span>متزامن لحظياً</span>
             </Badge>
           </CardTitle>
@@ -47,44 +47,69 @@ export function LivePreviewPanel({ data }: LivePreviewPanelProps) {
           </span>
         </div>
 
-        {/* أزرار التبديل بين التبويبات الثلاثة */}
-        <div className="grid grid-cols-3 gap-1 bg-muted p-1 rounded-lg text-xs">
+        {/* أزرار التبديل بين التبويبات الثلاثة — كبسولة macOS Sequoia */}
+        <div
+          role="tablist"
+          aria-label="وضع المعاينة الحية"
+          onKeyDown={(e) => {
+            const order: PreviewTab[] = ["card", "receipt", "whatsapp"];
+            const idx = order.indexOf(activeTab);
+            if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+              e.preventDefault();
+              const delta = e.key === "ArrowLeft" ? 1 : -1;
+              const nextIdx = (idx + delta + order.length) % order.length;
+              setActiveTab(order[nextIdx]!);
+              const tabs = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+              tabs[nextIdx]?.focus();
+            }
+          }}
+          className="flex flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 text-xs shadow-[var(--macos-trough-shadow)] backdrop-blur-lg [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
           <button
             type="button"
-            className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md font-medium transition-all ${
+            role="tab"
+            aria-selected={activeTab === "card"}
+            onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
+            className={`flex flex-1 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border py-1.5 px-2 font-semibold transition-all duration-150 outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))] ${
               activeTab === "card"
-                ? "bg-background text-foreground shadow-sm"
-                : "text-muted-foreground hover:text-foreground"
+                ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+                : "border-transparent text-muted-foreground hover:text-foreground"
             }`}
             onClick={() => setActiveTab("card")}
           >
-            <CreditCard className="size-3.5" />
+            <CreditCard className="size-3.5" aria-hidden />
             <span>بطاقة 54×84</span>
           </button>
 
           <button
             type="button"
-            className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md font-medium transition-all ${
+            role="tab"
+            aria-selected={activeTab === "receipt"}
+            onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
+            className={`flex flex-1 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border py-1.5 px-2 font-semibold transition-all duration-150 outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))] ${
               activeTab === "receipt"
-                ? "bg-background text-foreground shadow-sm"
-                : "text-muted-foreground hover:text-foreground"
+                ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+                : "border-transparent text-muted-foreground hover:text-foreground"
             }`}
             onClick={() => setActiveTab("receipt")}
           >
-            <Receipt className="size-3.5" />
+            <Receipt className="size-3.5" aria-hidden />
             <span>إيصال 80 مم</span>
           </button>
 
           <button
             type="button"
-            className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md font-medium transition-all ${
+            role="tab"
+            aria-selected={activeTab === "whatsapp"}
+            onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
+            className={`flex flex-1 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border py-1.5 px-2 font-semibold transition-all duration-150 outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))] ${
               activeTab === "whatsapp"
-                ? "bg-background text-foreground shadow-sm"
-                : "text-muted-foreground hover:text-foreground"
+                ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+                : "border-transparent text-muted-foreground hover:text-foreground"
             }`}
             onClick={() => setActiveTab("whatsapp")}
           >
-            <MessageSquare className="size-3.5" />
+            <MessageSquare className="size-3.5" aria-hidden />
             <span>واتساب</span>
           </button>
         </div>
@@ -94,7 +119,7 @@ export function LivePreviewPanel({ data }: LivePreviewPanelProps) {
         {activeTab === "card" && (
           isDirectPromo ? (
             <div className="flex flex-col items-center justify-center py-12 px-4 text-center space-y-3">
-              <div className="p-3 rounded-full bg-emerald-500/10 text-emerald-600">
+              <div className="p-3 rounded-full bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]">
                 <Zap className="size-6" />
               </div>
               <div className="font-bold text-sm">عرض خصم مباشر تلقائي (بدون بطاقة كود)</div>

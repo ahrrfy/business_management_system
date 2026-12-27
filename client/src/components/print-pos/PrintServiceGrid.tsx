@@ -104,7 +104,7 @@ export function ServiceCard({
                 display: "inline-flex",
                 alignItems: "center",
                 gap: 3,
-                fontSize: 9.5,
+                fontSize: "var(--text-2xs)",
                 fontWeight: 800,
                 color: C.amber,
                 background: `color-mix(in oklch, ${C.amber} 14%, transparent)`,
@@ -118,7 +118,7 @@ export function ServiceCard({
           {custom && (
             <span
               style={{
-                fontSize: 9.5,
+                fontSize: "var(--text-2xs)",
                 fontWeight: 800,
                 color: C.amber,
                 background: `color-mix(in oklch, ${C.amber} 14%, transparent)`,
@@ -149,10 +149,10 @@ export function ServiceCard({
           {s.productName}
         </div>
         <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between" }}>
-          <span style={{ fontSize: 10, color: C.mutedFg }}>/ {s.unitName}</span>
-          <span style={{ fontSize: 16, fontWeight: 900, color: accent, direction: "ltr" }}>
+          <span style={{ fontSize: "var(--text-2xs)", color: C.mutedFg }}>/ {s.unitName}</span>
+          <span style={{ fontSize: 16, fontWeight: 900, color: hot ? C.amber : "var(--pos-primary-ink, var(--pos-primary))", direction: "ltr" }}>
             {s.price == null ? "—" : fmt(Number(s.price))}
-            <span style={{ fontSize: 9.5, color: C.mutedFg, fontWeight: 600 }}> د.ع</span>
+            <span style={{ fontSize: "var(--text-2xs)", color: C.mutedFg, fontWeight: 600 }}> د.ع</span>
           </span>
         </div>
       </div>

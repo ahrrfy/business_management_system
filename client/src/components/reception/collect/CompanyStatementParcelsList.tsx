@@ -211,12 +211,12 @@ export function CompanyStatementParcelsList({
                       <span className="font-extrabold text-sm">{deliverySourceView(row).reference}</span>
                       <span className="text-xs text-muted-foreground font-mono">{row.consignmentNumber}</span>
                       {(row.shipmentInvoiceCount ?? 0) > 1 && (
-                        <Badge variant="outline" className="text-[11px] font-bold tabular-nums">
+                        <Badge variant="outline" className="text-2xs font-bold tabular-nums">
                           شحنة · {row.shipmentInvoiceCount} فواتير
                         </Badge>
                       )}
                       {D(extraTotal ?? 0).gt(0) && (
-                        <Badge variant="secondary" className="text-[11px] font-bold tabular-nums">
+                        <Badge variant="secondary" className="text-2xs font-bold tabular-nums">
                           أجور إضافية: {fmt(String(extraTotal ?? 0))} د.ع
                         </Badge>
                       )}

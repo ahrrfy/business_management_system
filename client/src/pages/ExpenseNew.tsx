@@ -482,11 +482,43 @@ export default function ExpenseNew() {
 
       {/* مصدر الصرف: نقدي أو صرف من المخزون (نثرية/تلف) */}
       <Card className="flex-col gap-2 px-3 py-2 sm:flex-row sm:items-center sm:justify-between">
-        <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-border/75 bg-muted/55 p-1">
+        <div
+          role="tablist"
+          aria-label="مصدر الصرف"
+          onKeyDown={(e) => {
+            const idx = sourceTabs.findIndex((t) => t.value === source);
+            if (idx < 0) return;
+            const nextIdx =
+              e.key === "ArrowLeft"
+                ? (idx + 1) % sourceTabs.length
+                : e.key === "ArrowRight"
+                  ? (idx - 1 + sourceTabs.length) % sourceTabs.length
+                  : e.key === "Home"
+                    ? 0
+                    : e.key === "End"
+                      ? sourceTabs.length - 1
+                      : -1;
+            if (nextIdx >= 0) {
+              e.preventDefault();
+              const nextTab = sourceTabs[nextIdx];
+              setSource(nextTab.value);
+              setError("");
+              if (nextTab.value === "INTERNAL_USE") selectFirstCategoryOfBucket("SUPPLIES");
+              if (nextTab.value === "WASTAGE") selectFirstCategoryOfBucket("OTHER");
+              const btns = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+              btns[nextIdx]?.focus();
+            }
+          }}
+          className="inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] backdrop-blur-lg [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
           {sourceTabs.map((t) => (
             <button
               key={t.value}
               type="button"
+              role="tab"
+              tabIndex={source === t.value ? 0 : -1}
+              aria-selected={source === t.value}
+              onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
               onClick={() => {
                 setSource(t.value);
                 setError("");
@@ -494,10 +526,10 @@ export default function ExpenseNew() {
                 if (t.value === "WASTAGE") selectFirstCategoryOfBucket("OTHER");
               }}
               className={cn(
-                "inline-flex h-7.5 cursor-pointer select-none items-center rounded-lg border px-3 text-xs font-bold transition-all duration-150",
+                "inline-flex min-h-8 shrink-0 cursor-pointer select-none items-center whitespace-nowrap rounded-lg border px-3 text-xs font-bold transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]",
                 source === t.value
-                  ? "border-border/80 bg-background text-foreground shadow-xs"
-                  : "border-transparent text-muted-foreground hover:bg-background/60 hover:text-foreground",
+                  ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+                  : "border-transparent text-muted-foreground hover:text-foreground",
               )}
             >
               {t.label}
@@ -557,8 +589,9 @@ export default function ExpenseNew() {
             })()}
           </div>
           <div className="space-y-1">
-            <Label>التاريخ *</Label>
+            <Label htmlFor="expense-date">التاريخ *</Label>
             <Input
+              id="expense-date"
               type="date"
               dir="ltr"
               value={expenseDate}
@@ -588,7 +621,7 @@ export default function ExpenseNew() {
                 </optgroup>
               ))}
             </AppSelect>
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-2xs text-muted-foreground">
               {selectedCategory
                 ? `الحساب المحاسبي: ${EXPENSE_BUCKET_LABEL[selectedCategory.bucket]}`
                 : "الفئة تحدّد الحساب المحاسبي الذي يهبط فيه المصروف."}{" "}
@@ -600,8 +633,10 @@ export default function ExpenseNew() {
           {!isStock && (
             <>
               <div className="space-y-1">
-                <Label>طريقة الدفع *</Label>
+                <Label htmlFor="expense-new-payment-method">طريقة الدفع *</Label>
                 <AppSelect
+                  id="expense-new-payment-method"
+                  aria-label="طريقة الدفع"
                   className="h-9"
                   value={paymentMethod}
                   onValueChange={(value) => setPaymentMethod(value)}
@@ -711,15 +746,16 @@ export default function ExpenseNew() {
                   onChange={setAmount}
                   placeholder="0"
                 />
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-2xs text-muted-foreground">
                   النقدي دون 500,000 د.ع من درج الوردية يُنفذ فوراً؛ وما فوقه أو غير النقدي يُرفع لاعتماد المالك.
                 </p>
               </div>
             </>
           )}
           <div className="space-y-1">
-            <Label>رقم مرجعي (اختياري)</Label>
+            <Label htmlFor="expense-ref-number">رقم مرجعي (اختياري)</Label>
             <Input
+              id="expense-ref-number"
               dir="ltr"
               value={referenceNumber}
               onChange={(e) => setReferenceNumber(e.target.value)}
@@ -727,8 +763,9 @@ export default function ExpenseNew() {
             />
           </div>
           <div className="space-y-1 md:col-span-2 lg:col-span-3">
-            <Label>الوصف{category === "OTHER" ? " *" : " (اختياري)"}</Label>
+            <Label htmlFor="expense-description">الوصف{category === "OTHER" ? " *" : " (اختياري)"}</Label>
             <Textarea
+              id="expense-description"
               rows={2}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
@@ -772,6 +809,7 @@ export default function ExpenseNew() {
                   </div>
                   <div className="col-span-1 sm:col-span-3">
                     <AppSelect
+                      aria-label={`وحدة الصنف ${l.productName}`}
                       className="h-9"
                       value={String(l.productUnitId)}
                       onValueChange={(value) => {
@@ -805,6 +843,7 @@ export default function ExpenseNew() {
                   </div>
                   <div className="col-span-1 sm:col-span-2">
                     <Input
+                      aria-label="الكمية المصروفة"
                       dir="ltr"
                       value={l.qty}
                       onChange={(e) =>

@@ -64,7 +64,7 @@ export function VirtualCashDrawer({ isOpen, onToggle }: VirtualCashDrawerProps) 
               border: `1px solid ${isOpen ? "rgba(34,197,94,0.4)" : "rgba(100,116,139,0.3)"}`,
               padding: "2px 8px",
               borderRadius: 6,
-              fontSize: 11,
+              fontSize: "var(--text-xs)",
               color: isOpen ? "#4ade80" : "#94a3b8",
             }}
           >
@@ -132,7 +132,7 @@ export function VirtualCashDrawer({ isOpen, onToggle }: VirtualCashDrawerProps) 
                 />
                 <span
                   style={{
-                    fontSize: 9.5,
+                    fontSize: "var(--text-2xs)",
                     fontFamily: "monospace",
                     fontWeight: 700,
                     color: isOpen ? "#38bdf8" : "#64748b",

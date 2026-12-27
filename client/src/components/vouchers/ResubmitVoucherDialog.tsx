@@ -107,7 +107,7 @@ export function ResubmitVoucherDialog({
             maxLength={500}
             autoFocus
           />
-          <div className="text-[11px] text-muted-foreground">
+          <div className="text-2xs text-muted-foreground">
             السبب جزء ثابت من سلسلة التدقيق ولا يمكن استبداله بعد إنشاء
             المحاولة.
           </div>

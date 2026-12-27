@@ -46,12 +46,12 @@ export function StorefrontFloatingCart({
             <div className="flex items-center gap-2.5 pr-2">
               <div className="relative flex size-9 sm:size-10 shrink-0 items-center justify-center rounded-xl bg-white/12 text-white">
                 <ShoppingBag aria-hidden className="size-4 sm:size-5" />
-                <span className="absolute -top-1.5 -right-1.5 flex h-4 min-w-4 sm:h-5 sm:min-w-5 items-center justify-center rounded-full bg-[#C8940A] px-1 text-[10px] sm:text-[11px] font-extrabold text-[#1d1d1f] shadow-xs tabular-nums">
+                <span className="absolute -top-1.5 -right-1.5 flex h-4 min-w-4 sm:h-5 sm:min-w-5 items-center justify-center rounded-full bg-[#C8940A] px-1 text-2xs font-extrabold text-[#1d1d1f] shadow-xs tabular-nums">
                   {cartCount}
                 </span>
               </div>
               <div className="min-w-0">
-                <p className="truncate text-[10px] sm:text-[11px] font-medium text-emerald-100/85">
+                <p className="truncate text-2xs font-medium text-emerald-100/85">
                   {cartCount === 1
                     ? "منتج واحد"
                     : cartCount === 2

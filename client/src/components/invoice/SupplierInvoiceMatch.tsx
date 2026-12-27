@@ -96,7 +96,7 @@ export function SupplierInvoiceMatch({
         {result.message && (
           <p
             className={cn(
-              "flex items-start gap-1.5 text-[11px] leading-relaxed",
+              "flex items-start gap-1.5 text-xs leading-relaxed",
               result.verdict === "MATCH" ? "font-bold text-[var(--sem-pos)]" : "text-[var(--sem-warn)]",
             )}
           >
@@ -137,7 +137,7 @@ export function SupplierInvoiceMatch({
               <Scale aria-hidden className="size-4" /> وزّع الفرق على أسعار البنود
             </Button>
             )}
-            <p className="text-[11px] leading-relaxed text-muted-foreground">
+            <p className="text-xs leading-relaxed text-muted-foreground">
               <strong>خصمُ فاتورة</strong> يُبقي سعر المورّد الأصليّ في البنود ويُسجّل الخصم بذاته
               (يُوزَّع بنسبة القيمة فيَنقص الذمّة والتكلفة) — وهو الأنسب للخصم التجاريّ.
               و<strong>توزيعُ الفرق</strong> يُعيد تسعير البنود نفسها، والأسعار الجديدة تظهر في
@@ -147,7 +147,7 @@ export function SupplierInvoiceMatch({
         )}
 
         {result.verdict === "UNSET" && (
-          <p className="border-t pt-2 text-[11px] leading-relaxed text-muted-foreground">
+          <p className="border-t pt-2 text-xs leading-relaxed text-muted-foreground">
             اكتب الرقم المدوَّن على فاتورة المورّد ليتحقّق النظام من مطابقته لمجموع البنود قبل
             الحفظ. الحقل اختياريّ، لكنّه يمنع حفظ أمرٍ يخالف مستنده.
           </p>

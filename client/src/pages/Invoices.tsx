@@ -416,14 +416,14 @@ export default function Invoices() {
                       <span className="font-semibold">{custName(n)}</span>
                     )}
                     {r.customerPhone && (
-                      <span className="inline-flex items-center gap-0.5 font-mono text-[11px] text-muted-foreground" dir="ltr">
+                      <span className="inline-flex items-center gap-0.5 font-mono text-2xs text-muted-foreground" dir="ltr">
                         <Phone className="size-2.5 text-muted-foreground" />
                         <span>{r.customerPhone}</span>
                       </span>
                     )}
                   </span>
                   {r.customerAddress && (
-                    <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground truncate max-w-[200px]" title={r.customerAddress}>
+                    <span className="inline-flex items-center gap-1 text-2xs text-muted-foreground truncate max-w-[200px]" title={r.customerAddress}>
                       <MapPin className="size-2.5 text-muted-foreground shrink-0" />
                       <span className="truncate">{r.customerAddress}</span>
                     </span>
@@ -439,8 +439,8 @@ export default function Invoices() {
               secondaryBadge={
                 r.correctedByInvoiceId != null || r.correctionOfInvoiceId != null ? (
                   <span className="inline-flex items-center gap-1 shrink-0">
-                    {r.correctedByInvoiceId != null && <span className="rounded bg-[var(--sem-warn-bg)] px-1 py-px text-[10px] font-bold text-[var(--sem-warn)]">مُستبدَلة</span>}
-                    {r.correctionOfInvoiceId != null && <span className="rounded bg-[var(--sem-info-bg)] px-1 py-px text-[10px] font-bold text-[var(--sem-info)]">تصحيح</span>}
+                    {r.correctedByInvoiceId != null && <span className="rounded bg-[var(--sem-warn-bg)] px-1 py-px text-2xs font-bold text-[var(--sem-warn)]">مُستبدَلة</span>}
+                    {r.correctionOfInvoiceId != null && <span className="rounded bg-[var(--sem-info-bg)] px-1 py-px text-2xs font-bold text-[var(--sem-info)]">تصحيح</span>}
                   </span>
                 ) : undefined
               }
@@ -472,8 +472,8 @@ export default function Invoices() {
           return (
             <div className="flex flex-col items-end gap-0.5 whitespace-nowrap">
               <span className="font-semibold tabular-nums whitespace-nowrap" dir="ltr">{fmt(total.toFixed(2))}</span>
-              {returned.gt(0) && <span className="text-[11px] text-muted-foreground whitespace-nowrap">مرتجع: {fmt(returned.toFixed(2))} · الصافي: {fmt(total.minus(returned).toFixed(2))}</span>}
-              <div className="flex items-center gap-1.5 text-[11px] tabular-nums whitespace-nowrap">
+              {returned.gt(0) && <span className="text-2xs text-muted-foreground whitespace-nowrap">مرتجع: {fmt(returned.toFixed(2))} · الصافي: {fmt(total.minus(returned).toFixed(2))}</span>}
+              <div className="flex items-center gap-1.5 text-2xs tabular-nums whitespace-nowrap">
                 {remaining.gt(0) && paid.gt(0) && (
                   <span className="text-muted-foreground whitespace-nowrap" title="المدفوع">مدفوع: {fmt(paid.toFixed(2))}</span>
                 )}
@@ -505,10 +505,10 @@ export default function Invoices() {
               ) : (
                 <span className="text-muted-foreground text-xs">—</span>
               )}
-              {depositDue && <span className="inline-block rounded-full px-1.5 py-0.5 text-[10px] font-bold badge-stock-low">{r.paymentMode === "CREDIT" && !r.collectCreditOnDelivery ? "دفعة مسبقة — متبقٍ آجل" : "عربون — متبقٍ للتحصيل"}</span>}
-              {r.paymentMode === "CREDIT" && D(r.paidAmount).gt(0) && r.paymentMethod && <span className="text-[10px] text-muted-foreground">الدفعة: {paymentMethodLabel(r.paymentMethod)}</span>}
+              {depositDue && <span className="inline-block rounded-full px-1.5 py-0.5 text-2xs font-bold badge-stock-low">{r.paymentMode === "CREDIT" && !r.collectCreditOnDelivery ? "دفعة مسبقة — متبقٍ آجل" : "عربون — متبقٍ للتحصيل"}</span>}
+              {r.paymentMode === "CREDIT" && D(r.paidAmount).gt(0) && r.paymentMethod && <span className="text-2xs text-muted-foreground">الدفعة: {paymentMethodLabel(r.paymentMethod)}</span>}
               {codInTransit(r) && D(r.paidAmount).gt(0) && r.paymentMethod && (
-                <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground">عربون: {r.paymentMethod === "CARD" && <CardBrandLogos size="xs" />}{paymentMethodLabel(r.paymentMethod)}</span>
+                <span className="inline-flex items-center gap-1 text-2xs text-muted-foreground">عربون: {r.paymentMethod === "CARD" && <CardBrandLogos size="xs" />}{paymentMethodLabel(r.paymentMethod)}</span>
               )}
             </div>
           );
@@ -548,10 +548,10 @@ export default function Invoices() {
             <div className="flex min-w-0 flex-col items-start gap-0.5">
               <InvoiceChannelBadge row={r} />
               {r.workOrderNumber ? (canUserReadModule(me.data, "workorders")
-                ? <button type="button" onClick={() => navigate(`/work-orders/${r.workOrderId}`)} className="font-mono text-[10px] text-muted-foreground underline-offset-2 hover:underline" dir="ltr" title="فتح أمر الشغل">{r.workOrderNumber}</button>
-                : <span className="font-mono text-[10px] text-muted-foreground" dir="ltr">{r.workOrderNumber}</span>
+                ? <button type="button" onClick={() => navigate(`/work-orders/${r.workOrderId}`)} className="font-mono text-2xs text-muted-foreground underline-offset-2 hover:underline" dir="ltr" title="فتح أمر الشغل">{r.workOrderNumber}</button>
+                : <span className="font-mono text-2xs text-muted-foreground" dir="ltr">{r.workOrderNumber}</span>
               ) : r.onlineOrderNumber ? (
-                <button type="button" onClick={() => navigate(`/store-admin?tab=orders&search=${encodeURIComponent(r.onlineOrderNumber!)}`)} className="font-mono text-[10px] text-muted-foreground underline-offset-2 hover:underline" dir="ltr" title="فتح طلب المتجر">
+                <button type="button" onClick={() => navigate(`/store-admin?tab=orders&search=${encodeURIComponent(r.onlineOrderNumber!)}`)} className="font-mono text-2xs text-muted-foreground underline-offset-2 hover:underline" dir="ltr" title="فتح طلب المتجر">
                   {r.onlineOrderNumber}
                 </button>
               ) : null}
@@ -571,7 +571,7 @@ export default function Invoices() {
           return (
             <div className="flex flex-col items-start gap-0.5">
               <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-semibold ${st.cls}`}>توصيل — {deliveryLabel(r)}</span>
-              <span className="text-[11px] text-muted-foreground">{r.deliveryPartyName ?? "—"}{r.consignmentNumber ? <span className="ms-1 font-mono" dir="ltr">{r.consignmentNumber}</span> : null}</span>
+              <span className="text-2xs text-muted-foreground">{r.deliveryPartyName ?? "—"}{r.consignmentNumber ? <span className="ms-1 font-mono" dir="ltr">{r.consignmentNumber}</span> : null}</span>
             </div>
           );
         },

@@ -247,7 +247,7 @@ export function WaveHistory({
                       <td className={cn(td, "font-medium")}>
                         {w.name}
                         {isRevert && w.revertsWaveId != null && (
-                          <Badge variant="outline" className="mr-1 text-[10px]">
+                          <Badge variant="outline" className="mr-1 text-2xs">
                             <Undo2 aria-hidden className="size-3" />
                             تراجع عن #{w.revertsWaveId}
                           </Badge>
@@ -255,7 +255,7 @@ export function WaveHistory({
                         {w.isReverted && (
                           <Badge
                             variant="secondary"
-                            className="mr-1 text-[10px]"
+                            className="mr-1 text-2xs"
                           >
                             مُتراجَعٌ عنها
                           </Badge>

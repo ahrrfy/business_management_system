@@ -166,7 +166,7 @@ export function MissedDailyCountExceptionPanel({
 
         <div className="grid gap-3 rounded-md border bg-muted/20 p-3 sm:grid-cols-3">
           <div>
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-2xs text-muted-foreground">
               حركات نقدية في اليوم
             </p>
             <p className="font-bold tabular-nums" dir="ltr">
@@ -174,15 +174,15 @@ export function MissedDailyCountExceptionPanel({
             </p>
           </div>
           <div>
-            <p className="text-[11px] text-muted-foreground">ورديات اليوم</p>
+            <p className="text-2xs text-muted-foreground">ورديات اليوم</p>
             <p className="font-bold tabular-nums" dir="ltr">
               {context.evidence.shiftCount}
             </p>
           </div>
           <div>
-            <p className="text-[11px] text-muted-foreground">بصمة دليل اليوم</p>
+            <p className="text-2xs text-muted-foreground">بصمة دليل اليوم</p>
             <p
-              className="truncate font-mono text-[11px]"
+              className="truncate font-mono text-2xs"
               dir="ltr"
               title={context.evidence.evidenceHash}
             >
@@ -231,12 +231,14 @@ export function MissedDailyCountExceptionPanel({
         {context.actions.canRequest && context.carryForward && canRequest && (
           <div className="space-y-3 border-t pt-4">
             <Textarea
+              aria-label="سبب فقدان الجرد اليومي"
               value={reason}
               onChange={(event) => setReason(event.target.value)}
               maxLength={500}
               placeholder="سبب فقدان الجرد ومن كان مسؤولاً عن إجرائه (15 حرفاً على الأقل)"
             />
             <Textarea
+              aria-label="مرجع دليل استثناء الجرد"
               value={evidenceReference}
               onChange={(event) => setEvidenceReference(event.target.value)}
               maxLength={4_000}
@@ -315,8 +317,11 @@ export function MissedDailyCountExceptionPanel({
 
             {active.status === "APPROVED" &&
               !context.approvedExemptionValid && (
-                <div className="flex gap-2 rounded-md border border-money-negative/40 p-3 text-xs text-money-negative">
-                  <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                <div
+                  role="alert"
+                  className="flex gap-2 rounded-md border border-[var(--sem-neg)]/40 bg-[var(--sem-neg-bg)] p-3 text-xs text-money-negative"
+                >
+                  <AlertTriangle aria-hidden className="mt-0.5 size-4 shrink-0" />
                   مطابقة الترحيل لم تعد تطابق الإصدار والبصمة المختومين.
                   الاستثناء ظاهر للتدقيق لكنه لا يرفع حاجز إقفال الشهر.
                 </div>
@@ -333,6 +338,7 @@ export function MissedDailyCountExceptionPanel({
               canDecide && (
                 <div className="space-y-2">
                   <Textarea
+                    aria-label="ملاحظة قرار المراجعة"
                     value={decisionNote}
                     onChange={(event) => setDecisionNote(event.target.value)}
                     maxLength={500}

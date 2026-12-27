@@ -95,13 +95,13 @@ export function FinancialTraceHistory({
                     {hasValue(event.status) ? (
                       <Badge
                         variant={STATUS_VARIANT[event.tone ?? "neutral"]}
-                        className="h-5 text-[10px]"
+                        className="h-5 text-2xs"
                       >
                         {event.status}
                       </Badge>
                     ) : null}
                   </div>
-                  <div className="mt-0.5 flex flex-wrap gap-x-2 text-[11px] text-muted-foreground">
+                  <div className="mt-0.5 flex flex-wrap gap-x-2 text-2xs text-muted-foreground">
                     {hasValue(event.actor) ? <span>{event.actor}</span> : null}
                     {hasValue(event.actor) && hasValue(event.at) ? (
                       <Separator orientation="vertical" className="h-3" />

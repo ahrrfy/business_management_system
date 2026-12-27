@@ -759,8 +759,8 @@ export function SupplierPaymentsGovernanceWorkspace({
 
             {invoiceRows.length ? (
               <div className="space-y-2">
-                <Label>التخصيصات</Label>
-                <div className="space-y-3 rounded-md border p-3">
+                <span id="supplier-pay-gov-allocations-label" className="block text-sm font-medium leading-none">التخصيصات</span>
+                <div role="group" aria-labelledby="supplier-pay-gov-allocations-label" className="space-y-3 rounded-md border p-3">
                   {invoiceRows.map((row) => {
                     const id =
                       "supplierInvoiceId" in row

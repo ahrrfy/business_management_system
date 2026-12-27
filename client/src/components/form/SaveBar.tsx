@@ -53,6 +53,48 @@ import { KEYBOARD_SHORTCUTS, formatShortcut } from "@shared/keyboardShortcuts";
 import { SaveOutcomeNotice } from "./SaveOutcomeNotice";
 import type { SaveOutcome } from "./saveOutcome";
 
+let activeSaveBarCount = 0;
+const saveBarListeners = new Set<() => void>();
+
+function emitSaveBarPresence(): void {
+  saveBarListeners.forEach((fn) => fn());
+}
+
+function subscribeSaveBarPresence(listener: () => void): () => void {
+  saveBarListeners.add(listener);
+  return () => {
+    saveBarListeners.delete(listener);
+  };
+}
+
+function getSaveBarSnapshot(): boolean {
+  return activeSaveBarCount > 0;
+}
+
+function getServerSaveBarSnapshot(): boolean {
+  return false;
+}
+
+export function useRegisterSaveBarPresence(enabled = true): void {
+  React.useEffect(() => {
+    if (!enabled) return;
+    activeSaveBarCount += 1;
+    emitSaveBarPresence();
+    return () => {
+      activeSaveBarCount = Math.max(0, activeSaveBarCount - 1);
+      emitSaveBarPresence();
+    };
+  }, [enabled]);
+}
+
+export function useHasActiveSaveBar(): boolean {
+  return React.useSyncExternalStore(
+    subscribeSaveBarPresence,
+    getSaveBarSnapshot,
+    getServerSaveBarSnapshot,
+  );
+}
+
 /** «Ctrl+S» — يُشتقّ من قاموس الاختصارات لا يُكتب نصّاً ثابتاً (يتغيّر معه إن تغيّر). */
 const SAVE_SHORTCUT_HINT = formatShortcut(KEYBOARD_SHORTCUTS.saveForm);
 
@@ -109,6 +151,7 @@ export function SaveBar({
   saveLabel,
   className,
 }: SaveBarProps) {
+  useRegisterSaveBarPresence(true);
   /*
    * تنظيفُ الأسباب: نُسقط الفارغ ونُزيل التكرار مع حفظ الترتيب. مصدرُ التكرار عمليّ لا نظريّ —
    * مُتحقِّقان مختلفان (النموذج والخادم) يصوغان الشرط نفسه، فتظهر «اختر العميل» مرّتين.
@@ -221,7 +264,7 @@ export function SaveBar({
         // فـ`sticky bottom-0` على آخر عنصرٍ لا يُسحَب إلى العرض في النماذج الطويلة (تحقّقٌ بصريّ) ⇒ لا أزرارَ
         // حفظٍ ولا أسبابُ منعٍ مرئيّة حتى التمرير للنهاية. `fixed` يُبقيه ظاهراً دائماً (استعادةُ الأشرطة الثابتة
         // السابقة)؛ `lg:start-64` يُخلي الشريطَ الجانبيّ (w-64) في RTL، والحاوياتُ تحجز `pb-28` أسفلها.
-        "fixed inset-x-0 bottom-[calc(3.75rem+env(safe-area-inset-bottom,0px))] lg:bottom-0 z-40 lg:z-30 xl:start-[var(--sidebar-w,16rem)] flex flex-col gap-2 border-t bg-background/95 px-4 py-3 backdrop-blur supports-[backdrop-filter]:bg-background/80 md:px-6",
+        "fixed inset-x-0 bottom-[calc(3.75rem+env(safe-area-inset-bottom,0px))] lg:bottom-0 z-40 lg:z-30 xl:start-[var(--sidebar-w,16rem)] flex flex-col gap-2 border-t border-border/80 bg-card/90 dark:bg-[#131b28]/92 px-4 py-3 backdrop-blur-xl shadow-[0_-4px_18px_-6px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.75)] dark:shadow-[0_-8px_24px_-8px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.07)] md:px-6",
         className,
       )}
     >
@@ -249,7 +292,7 @@ export function SaveBar({
               <AlertTriangle aria-hidden className="size-4 shrink-0" />
             )}
             <span>{lockedByRecord ? "الحفظ متوقّف الآن" : "تعذّر الحفظ — شروطٌ لم تتحقّق بعد"}</span>
-            <span className="ms-auto rounded-full border border-current px-1.5 py-px text-[10px] font-black tabular-nums">
+            <span className="ms-auto rounded-full border border-current px-1.5 py-px text-2xs font-black tabular-nums">
               {reasons.length}
             </span>
           </p>
@@ -320,7 +363,7 @@ export function SaveBar({
         {/* تلميح الاختصار — يُخفى على الشاشات الضيّقة (الهاتف) حيث لا لوحة مفاتيح.
             نستعمل `sm:` لا `[@media(pointer:fine)]`: الثانية أدقّ دلالةً لكنّها بلا سابقةٍ في
             المستودع، وفشلُها في التصريف يُخفي التلميح **في كل مكان** بصمت. */}
-        <span className="ms-auto hidden items-center gap-1.5 text-[11px] text-muted-foreground sm:flex">
+        <span className="ms-auto hidden items-center gap-1.5 text-xs text-muted-foreground sm:flex">
           <Kbd>{SAVE_SHORTCUT_HINT}</Kbd>
           <span>{ACTION_LABELS.save}</span>
         </span>

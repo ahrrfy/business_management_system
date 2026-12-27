@@ -47,7 +47,7 @@ export interface DeliveryModeFieldsProps {
   freeShippingPromoName?: string | null;
 }
 
-const LABEL = "mb-1 block text-[10px] font-bold text-muted-foreground";
+const LABEL = "mb-1 block text-2xs font-bold text-muted-foreground";
 
 export function DeliveryModeFields({ branchId, draft, onChange, suggestedPartyId = null, disabledReason = null, freeShippingPromoName = null }: DeliveryModeFieldsProps) {
   const disabled = !!disabledReason;
@@ -126,7 +126,7 @@ export function DeliveryModeFields({ branchId, draft, onChange, suggestedPartyId
         <h2 className="inline-flex items-center gap-1.5 text-xs font-black">
           <Truck aria-hidden className="size-4" /> التوصيل — يُحصَّل عند التسليم
         </h2>
-        <Link href="/delivery" className="text-[10px] font-bold text-primary hover:underline">إدارة التوصيل</Link>
+        <Link href="/delivery" className="text-2xs font-bold text-primary hover:underline">إدارة التوصيل</Link>
       </div>
 
       {draft.driverRequired && (
@@ -144,13 +144,13 @@ export function DeliveryModeFields({ branchId, draft, onChange, suggestedPartyId
             {selectedDrivers.map((driver) => <option key={driver.userId} value={String(driver.userId)}>{driver.name}</option>)}
           </AppSelect>
           {!partiesQ.isLoading && selectedDrivers.length === 0 && (
-            <p className="mt-1 text-[10px] font-bold text-[var(--sem-warn)]">لا يوجد مندوب نشط ومخوّل في هذا الفرع لهذه الجهة.</p>
+            <p className="mt-1 text-2xs font-bold text-[var(--sem-warn)]">لا يوجد مندوب نشط ومخوّل في هذا الفرع لهذه الجهة.</p>
           )}
         </div>
       )}
 
       {disabledReason && (
-        <p role="status" className="rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2 py-1 text-[11px] font-bold text-[var(--sem-warn)]">
+        <p role="status" className="rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2 py-1 text-2xs font-bold text-[var(--sem-warn)]">
           {disabledReason}
         </p>
       )}
@@ -198,7 +198,7 @@ export function DeliveryModeFields({ branchId, draft, onChange, suggestedPartyId
             ))}
           </AppSelect>
           {!partiesQ.isLoading && !disabled && parties.length === 0 && draft.feeCollection !== "COUNTER" && (
-            <p className="mt-1 text-[10px] font-bold text-[var(--sem-warn)]">
+            <p className="mt-1 text-2xs font-bold text-[var(--sem-warn)]">
               لا جهات توصيل نشطة — <Link href="/delivery?tab=parties" className="underline">أضِف مندوباً أو شركة</Link> أوّلاً.
             </p>
           )}
@@ -240,7 +240,7 @@ export function DeliveryModeFields({ branchId, draft, onChange, suggestedPartyId
         <p
           role="status"
           data-testid="pos-free-shipping-promo-banner"
-          className="rounded-md border border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] px-2.5 py-1.5 text-[11px] font-bold text-[var(--sem-pos)]"
+          className="rounded-md border border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] px-2.5 py-1.5 text-2xs font-bold text-[var(--sem-pos)]"
         >
           التوصيل مجاني بالعرض ({freeShippingPromoName}) — الأجرة على حساب المكتبة ومجاناً للزبون، وتنطبع بالوصل وملصق الطلب.
         </p>
@@ -307,7 +307,7 @@ export function DeliveryModeFields({ branchId, draft, onChange, suggestedPartyId
           </AppSelect>
         </div>
       </div>
-      <p className="text-[10px] text-muted-foreground">{DELIVERY_FEE_COLLECTION_HINT_AR[draft.feeCollection]}</p>
+      <p className="text-2xs text-muted-foreground">{DELIVERY_FEE_COLLECTION_HINT_AR[draft.feeCollection]}</p>
 
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <div>
@@ -335,7 +335,7 @@ export function DeliveryModeFields({ branchId, draft, onChange, suggestedPartyId
       </div>
 
       {issues.length > 0 && (
-        <ul className="space-y-0.5 text-[10px] font-bold text-[var(--sem-warn)]" aria-live="polite">
+        <ul className="space-y-0.5 text-2xs font-bold text-[var(--sem-warn)]" aria-live="polite">
           {issues.map((issue) => <li key={issue}>{DELIVERY_ISSUE_AR[issue]}</li>)}
         </ul>
       )}

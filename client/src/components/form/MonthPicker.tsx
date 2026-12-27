@@ -21,6 +21,7 @@ export function addMonths(ym: string, n: number): string {
 }
 
 export interface MonthPickerProps {
+  id?: string;
   value: string;
   onChange: (ym: string) => void;
   /** أقصى شهر قابل للاختيار (اختياري — مثلاً الشهر الجاري للتشغيلات). */
@@ -28,9 +29,21 @@ export interface MonthPickerProps {
   disabled?: boolean;
   className?: string;
   ariaLabel?: string;
+  "aria-label"?: string;
+  "aria-describedby"?: string;
 }
 
-export function MonthPicker({ value, onChange, max, disabled, className, ariaLabel }: MonthPickerProps) {
+export function MonthPicker({
+  id,
+  value,
+  onChange,
+  max,
+  disabled,
+  className,
+  ariaLabel,
+  "aria-label": ariaLabelAttr,
+  "aria-describedby": ariaDescribedBy,
+}: MonthPickerProps) {
   const nextDisabled = disabled || (max != null && addMonths(value, 1) > max);
   return (
     <div className={cn("flex items-center gap-1", className)}>
@@ -46,12 +59,14 @@ export function MonthPicker({ value, onChange, max, disabled, className, ariaLab
         <ChevronRight className="size-4" aria-hidden />
       </Button>
       <Input
+        id={id}
         type="month"
         dir="ltr"
         className="h-9 w-40 text-center tabular-nums"
         value={value}
         max={max}
-        aria-label={ariaLabel ?? "الشهر"}
+        aria-label={ariaLabel ?? ariaLabelAttr ?? "الشهر"}
+        aria-describedby={ariaDescribedBy}
         disabled={disabled}
         onChange={(e) => {
           // متصفح يمسح الحقل يعطي "" — نتجاهلها للحفاظ على قيمة صالحة دائماً.

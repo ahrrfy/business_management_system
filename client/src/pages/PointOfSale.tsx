@@ -380,7 +380,7 @@ export default function PointOfSale() {
       {/* شريط الأوضاع العلوي — مصمّم ليتسع بوضوح تام على شاشات الكاشير اللمسية 15 بوصة (1024×768) دون قصّ أو تداخل */}
       <div className="pos-modebar flex flex-shrink-0 items-center gap-1.5 border-b border-border/80 bg-card/95 px-2 py-1 backdrop-blur-sm">
         <div
-          className="inline-flex shrink-0 items-center gap-0.5 rounded-xl border border-border/75 bg-muted/55 p-0.5"
+          className="inline-flex max-w-full shrink-0 flex-nowrap items-center gap-0.5 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-0.5 shadow-[var(--macos-trough-shadow)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           role="tablist"
           aria-label="أوضاع نقطة البيع"
         >
@@ -394,7 +394,7 @@ export default function PointOfSale() {
                 aria-selected={active}
                 onClick={() => setMode(m.v)}
                 className={cn(
-                  "inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-extrabold transition-all whitespace-nowrap",
+                  "inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-extrabold transition-all whitespace-nowrap",
                   active
                     ? m.activeCls
                     : "text-muted-foreground hover:bg-background/50 hover:text-foreground",
@@ -420,14 +420,14 @@ export default function PointOfSale() {
               className="flex shrink-0 items-center gap-1.5 rounded-lg border border-border/60 bg-muted/35 px-2 py-1"
               title={roleSummary ? `المستخدم: ${me.data.name} — ${roleSummary}` : `المستخدم: ${me.data.name}`}
             >
-              <span className="grid size-5 shrink-0 place-items-center rounded-full bg-[#0A6B53]/15 text-[10px] font-black text-[#0A6B53] dark:text-[#34D399]">
+              <span className="grid size-5 shrink-0 place-items-center rounded-full bg-[#0A6B53]/15 text-2xs font-black text-[#0A6B53] dark:text-[#34D399]">
                 {me.data.name[0] ?? "م"}
               </span>
               <span className="hidden max-w-[96px] truncate text-xs font-extrabold text-foreground md:block xl:max-w-[140px]">
                 {me.data.name}
               </span>
               {roleSummary && (
-                <span className="hidden border-s border-border/80 ps-1.5 text-[11px] font-medium text-muted-foreground 2xl:inline">
+                <span className="hidden border-s border-border/80 ps-1.5 text-2xs font-medium text-muted-foreground 2xl:inline">
                   {roleSummary}
                 </span>
               )}
@@ -673,11 +673,11 @@ function PosShiftStationGate({
 
           <div className="min-w-0 flex-1">
             <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
-              <span className="inline-flex items-center rounded-full border border-[#0A6B53]/25 bg-[#0A6B53]/10 px-2.5 py-0.5 text-[11px] font-extrabold text-[#0A6B53] dark:text-[#34D399]">
+              <span className="inline-flex items-center rounded-full border border-[#0A6B53]/25 bg-[#0A6B53]/10 px-2.5 py-0.5 text-2xs font-extrabold text-[#0A6B53] dark:text-[#34D399]">
                 {meta.badge}
               </span>
               {activeBranchName && (
-                <span className="inline-flex items-center gap-1 rounded-full border border-border/75 bg-muted/55 px-2.5 py-0.5 text-[11px] font-bold text-muted-foreground">
+                <span className="inline-flex items-center gap-1 rounded-full border border-border/75 bg-muted/55 px-2.5 py-0.5 text-2xs font-bold text-muted-foreground">
                   <Building2 aria-hidden className="size-3 shrink-0" />
                   <span className="truncate max-w-[145px]">{activeBranchName}</span>
                 </span>
@@ -752,9 +752,9 @@ function PosShiftStationGate({
                 }
               }}
               disabled={unassignedBlocked}
-              className="h-12 w-full rounded-xl border border-border/85 bg-muted/35 pl-14 pr-4 text-right text-xl font-black tabular-nums text-foreground shadow-inner transition-all focus:border-[#0A6B53] focus:bg-background focus:outline-none focus:ring-4 focus:ring-[#0A6B53]/15 disabled:opacity-50"
+              className="h-12 w-full rounded-xl border border-input bg-muted/35 pl-14 pr-4 text-right text-xl font-black tabular-nums text-foreground shadow-inner transition-all focus:border-[#0A6B53] focus:bg-background focus:outline-none focus:ring-4 focus:ring-[#0A6B53]/15 disabled:opacity-50"
             />
-            <span className="pointer-events-none absolute left-3 select-none rounded-md bg-muted px-2 py-0.5 text-[11px] font-extrabold text-muted-foreground">
+            <span className="pointer-events-none absolute left-3 select-none rounded-md bg-muted px-2 py-0.5 text-2xs font-extrabold text-muted-foreground">
               د.ع
             </span>
           </div>

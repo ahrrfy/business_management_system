@@ -347,6 +347,7 @@ export default function ARReminders() {
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm text-muted-foreground">النطاق:</span>
           <AppSelect
+            aria-label="نطاق الفروع"
             value={
               effectiveScope === "all"
                 ? "all"
@@ -414,19 +415,45 @@ export default function ARReminders() {
         </div>
       )}
 
-      {/* تبويبات */}
-      <div className="flex gap-1 rounded-lg border p-1 bg-muted/30 w-fit">
+      {/* تبويبات — كبسولة macOS Sequoia أحادية السطر */}
+      <div
+        role="tablist"
+        aria-label="تبويبات متابعة الذمم"
+        onKeyDown={(e) => {
+          if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+          e.preventDefault();
+          const nextTab = tab === "queue" ? "history" : "queue";
+          setTab(nextTab);
+          const tabs = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+          tabs[nextTab === "queue" ? 0 : 1]?.focus();
+        }}
+        className="inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] backdrop-blur-lg [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
         <button
           type="button"
+          role="tab"
+          aria-selected={tab === "queue"}
           onClick={() => setTab("queue")}
-          className={tab === "queue" ? "px-4 py-1.5 text-sm font-bold rounded-md bg-background shadow-sm" : "px-4 py-1.5 text-sm text-muted-foreground"}
+          onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
+          className={`shrink-0 whitespace-nowrap rounded-lg border px-4 py-1.5 text-sm transition-all duration-150 outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))] ${
+            tab === "queue"
+              ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] font-bold text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+              : "border-transparent text-muted-foreground hover:text-foreground"
+          }`}
         >
           قائمة اليوم
         </button>
         <button
           type="button"
+          role="tab"
+          aria-selected={tab === "history"}
           onClick={() => setTab("history")}
-          className={tab === "history" ? "px-4 py-1.5 text-sm font-bold rounded-md bg-background shadow-sm inline-flex items-center gap-1" : "px-4 py-1.5 text-sm text-muted-foreground inline-flex items-center gap-1"}
+          onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
+          className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-4 py-1.5 text-sm transition-all duration-150 outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))] ${
+            tab === "history"
+              ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] font-bold text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+              : "border-transparent text-muted-foreground hover:text-foreground"
+          }`}
         >
           <History className="size-3.5" aria-hidden /> السجلّ (٣٠ يوماً)
         </button>
@@ -475,11 +502,13 @@ export default function ARReminders() {
           </DialogHeader>
           <div className="space-y-4">
             <div className="space-y-2">
-              <label className="block text-sm font-medium">
+              <label htmlFor="ar-skip-reason" className="block text-sm font-medium">
                 سبب التخطّي
                 <span className="text-destructive"> *</span>
               </label>
               <Textarea
+                id="ar-skip-reason"
+                aria-label="سبب التخطي"
                 value={skipReason}
                 onChange={(e) => setSkipReason(e.target.value)}
                 placeholder="مثال: العميل وعد بالدفع، أو خارج البلد هذا الأسبوع"
@@ -492,13 +521,15 @@ export default function ARReminders() {
               </div>
             </div>
             <div className="space-y-2">
-              <label className="block text-sm font-medium inline-flex items-center gap-1.5">
+              <label htmlFor="ar-promised-date" className="block text-sm font-medium inline-flex items-center gap-1.5">
                 <CalendarClock className="size-4 text-muted-foreground" aria-hidden />
                 تاريخ الوعد بالدفع
                 <span className="text-xs font-normal text-muted-foreground">(اختياري)</span>
               </label>
               <Input
+                id="ar-promised-date"
                 type="date"
+                aria-label="تاريخ الوعد بالدفع"
                 value={promisedDate}
                 min={new Date().toISOString().slice(0, 10)}
                 onChange={(e) => setPromisedDate(e.target.value)}
@@ -594,13 +625,13 @@ function QueueTab({
                 <UserCheck className="size-3.5" aria-hidden />
               </Button>
               {r.isPromiseDue && (
-                <span className="inline-flex items-center gap-1 rounded-md bg-[var(--sem-warn-bg)] px-2 py-0.5 text-[11px] font-bold text-[var(--sem-warn)]">
+                <span className="inline-flex items-center gap-1 rounded-md bg-[var(--sem-warn-bg)] px-2 py-0.5 text-2xs font-bold text-[var(--sem-warn)]">
                   <CalendarClock className="size-3" aria-hidden />
                   موعود{r.promisedDate ? ` (${r.promisedDate})` : ""}
                 </span>
               )}
               {r.isOpeningBalance && (
-                <span className="inline-flex items-center gap-1 rounded-md bg-[var(--sem-info-bg)] px-2 py-0.5 text-[11px] font-bold text-[var(--sem-info)]">
+                <span className="inline-flex items-center gap-1 rounded-md bg-[var(--sem-info-bg)] px-2 py-0.5 text-2xs font-bold text-[var(--sem-info)]">
                   <Landmark className="size-3" aria-hidden />
                   رصيد مُدوَّر
                 </span>
@@ -959,7 +990,7 @@ function HistoryTab({
             <div className="flex flex-col gap-0.5 text-xs text-muted-foreground">
               <span>{r.skipReason ?? (r.status === "SENT" ? "رسالة واتساب" : "—")}</span>
               {r.promisedDate && (
-                <span className="text-[11px] text-[var(--sem-warn)] inline-flex items-center gap-1">
+                <span className="text-2xs text-[var(--sem-warn)] inline-flex items-center gap-1">
                   <CalendarClock className="size-3" aria-hidden />
                   موعود بالدفع: <span dir="ltr" className="tabular-nums">{r.promisedDate}</span>
                 </span>

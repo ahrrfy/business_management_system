@@ -533,7 +533,8 @@ function insufficientCash(
   requested: Decimal,
 ): never {
   const source = input.cashBucket === "DRAWER" ? "الدرج" : "الخزينة";
-  const redacted = input.redactAvailableInError === true;
+  // حجب رصيد الدرج المتاح افتراضياً لمنع كشف النقد المتوقع قبل الإغلاق الأعمى ما لم يطلب المستدعي إظهاره صراحةً لدور مخوّل.
+  const redacted = input.redactAvailableInError !== false;
   throw new TRPCError({
     code: "PRECONDITION_FAILED",
     message: redacted
@@ -642,7 +643,7 @@ export async function assertCashTransferAvailable(
     amount: input.amount,
     operation: input.operation,
     allowClosedShiftCorrection: input.source.allowClosedShiftCorrection === true,
-    redactAvailableInError: input.redactAvailableInError === true,
+    redactAvailableInError: input.redactAvailableInError,
   });
   if (
     input.requireFullSourceBalance &&

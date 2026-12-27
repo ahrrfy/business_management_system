@@ -64,7 +64,7 @@ export function RecipeVariantPickerDialog({
       <DialogContent dir="rtl" className="sm:max-w-lg max-h-[85vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base">
-            <Palette aria-hidden className="size-5 text-violet-600" />
+            <Palette aria-hidden className="size-5 text-primary" />
             <span>{title}</span>
           </DialogTitle>
         </DialogHeader>

@@ -33,8 +33,8 @@ const abbreviateNumber = (n: number): string => {
   return String(Math.round(n));
 };
 
-const BRAND_DRAWER = "#0A6B53";
-const BRAND_TREASURY = "#C8940A";
+const BRAND_DRAWER = "var(--chart-1)";
+const BRAND_TREASURY = "var(--chart-3)";
 
 interface TooltipPayload {
   name: string;
@@ -68,7 +68,7 @@ function FmtTooltip({
                 <span className="text-muted-foreground">{p.name}</span>
               </div>
               {hideVal ? (
-                <span className="text-[11px] font-medium text-muted-foreground">محجوب للجرد الأعمى</span>
+                <span className="text-2xs font-medium text-muted-foreground">محجوب للجرد الأعمى</span>
               ) : (
                 <span className="tabular-nums font-bold text-foreground" dir="ltr">
                   {fmtAr(p.value)}
@@ -134,7 +134,7 @@ export function BranchComparisonChart({
           <BarChart data={chartData} margin={{ top: 5, right: 8, left: -8, bottom: 0 }}>
             <CartesianGrid strokeDasharray="3 3" className="stroke-border/45" />
             <XAxis dataKey="name" tick={{ fontSize: 12, fontFamily: "Cairo, sans-serif", fill: "var(--muted-foreground)" }} axisLine={false} tickLine={false} />
-            <YAxis tickFormatter={abbreviateNumber} tick={{ fontSize: 11, fontFamily: "Cairo, sans-serif", fill: "var(--muted-foreground)" }} axisLine={false} tickLine={false} />
+            <YAxis tickFormatter={abbreviateNumber} tick={{ fontSize: 12, fontFamily: "Cairo, sans-serif", fill: "var(--muted-foreground)" }} axisLine={false} tickLine={false} />
             <Tooltip content={<FmtTooltip />} />
             <Legend wrapperStyle={{ fontSize: 12, fontFamily: "Cairo, sans-serif" }} />
             <Bar dataKey="درج" stackId="bal" fill={BRAND_DRAWER} radius={showTreasury ? [0, 0, 0, 0] : [4, 4, 0, 0]} />

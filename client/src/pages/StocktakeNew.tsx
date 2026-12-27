@@ -461,8 +461,8 @@ export default function StocktakeNew() {
             )}
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-1.5">
-                <Label>اسم الجلسة (اختياري)</Label>
-                <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="مثال: الجرد النصف سنوي" />
+                <Label htmlFor="stocktake-session-name">اسم الجلسة (اختياري)</Label>
+                <Input id="stocktake-session-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="مثال: الجرد النصف سنوي" />
               </div>
               <div className="space-y-1.5">
                 {/* الفرعُ مُستنتَجٌ من الجلسة — دورُ المخزن يراه قراءةً فقط (الخادمُ يُلزمه بفرعه)،
@@ -474,15 +474,15 @@ export default function StocktakeNew() {
                   disabled={isWarehouseOnly}
                 />
                 {isWarehouseOnly && (
-                  <p className="text-[11px] text-muted-foreground">دور المخزن مُقيَّد بفرعه — يُطبَّق خادمياً.</p>
+                  <p className="text-2xs text-muted-foreground">دور المخزن مُقيَّد بفرعه — يُطبَّق خادمياً.</p>
                 )}
               </div>
             </div>
 
             <div className="space-y-1.5">
-              <Label>نطاق الجرد</Label>
+              <span id="stocktake-scope-group" className="block text-sm font-medium leading-none">نطاق الجرد</span>
               <p className="text-xs text-muted-foreground">يُلتقط الرصيد الدفتري لحظة بدء الجلسة كأساس للمقارنة.</p>
-              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              <div role="radiogroup" aria-labelledby="stocktake-scope-group" className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
                 {(
                   [
                     ["FULL", "جرد شامل للفرع", "كل منتجات الفرع — مناسب للجرد الدوري الكبير", false],
@@ -494,6 +494,8 @@ export default function StocktakeNew() {
                   <button
                     key={key}
                     type="button"
+                    role="radio"
+                    aria-checked={scopeType === key}
                     disabled={disabled}
                     title={disabled ? "يُفعَّل فور توفّر قائمة الفئات — استعمل «منتجات مختارة يدوياً»" : ""}
                     onClick={() => setScopeType(key)}
@@ -512,8 +514,10 @@ export default function StocktakeNew() {
 
             {scopeType === "MOVING" && (
               <div className="space-y-1.5">
-                <Label>فترة الحركة</Label>
+                <Label htmlFor="stocktake-moving-days">فترة الحركة</Label>
                 <AppSelect
+                  id="stocktake-moving-days"
+                  aria-label="فترة الحركة"
                   className="max-w-xs"
                   value={movingDays}
                   onValueChange={setMovingDays}
@@ -527,13 +531,13 @@ export default function StocktakeNew() {
 
             {scopeType === "CATEGORY" && (
               <div className="space-y-1.5">
-                <Label>الفئات المشمولة</Label>
+                <span id="stocktake-categories-group" className="block text-sm font-medium leading-none">الفئات المشمولة</span>
                 {categoriesQ.isLoading ? (
                   <p className="text-xs text-muted-foreground">جارٍ تحميل الفئات…</p>
                 ) : categoryOptions.length === 0 ? (
                   <p className="text-xs text-[var(--stock-low)]">لا فئات معرّفة في النظام — استعمل «منتجات مختارة يدوياً».</p>
                 ) : (
-                  <div className="flex flex-wrap gap-2">
+                  <div role="group" aria-labelledby="stocktake-categories-group" className="flex flex-wrap gap-2">
                     {categoryOptions.map((c) => {
                       const id = Number(c.id);
                       const on = categoryIds.includes(id);
@@ -541,6 +545,7 @@ export default function StocktakeNew() {
                         <button
                           key={id}
                           type="button"
+                          aria-pressed={on}
                           onClick={() =>
                             setCategoryIds((prev) => (on ? prev.filter((x) => x !== id) : [...prev, id]))
                           }
@@ -557,7 +562,7 @@ export default function StocktakeNew() {
                     })}
                   </div>
                 )}
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-2xs text-muted-foreground">
                   منتجات الفئات تُحلّ خادمياً لحظة الإنشاء (اللقطة الدفترية) وتُوزَّع كتلاً متساوية على كل العمّال.
                 </p>
               </div>
@@ -565,9 +570,10 @@ export default function StocktakeNew() {
 
             {scopeType === "MANUAL" && (
               <div className="space-y-1.5">
-                <Label>اختيار المنتجات</Label>
+                <Label htmlFor="stocktake-manual-search">اختيار المنتجات</Label>
                 <div className="flex flex-wrap items-center gap-2">
                   <UnifiedSearchInput
+                    id="stocktake-manual-search"
                     value={pickQ}
                     onChange={(v) => { setPickQ(v); setPickPage(0); }}
                     debounceMs={0}
@@ -789,8 +795,9 @@ export default function StocktakeNew() {
                 <div key={w.key} className="space-y-3 rounded-lg border p-4">
                   <div className="flex flex-wrap items-end gap-3">
                     <div className="space-y-1.5">
-                      <Label>العامل {nf(idx + 1)}</Label>
+                      <Label htmlFor={`stocktake-worker-name-${w.key}`}>العامل {nf(idx + 1)}</Label>
                       <Input
+                        id={`stocktake-worker-name-${w.key}`}
                         value={w.name}
                         placeholder="اسم عامل الجرد"
                         className="w-56"
@@ -800,8 +807,9 @@ export default function StocktakeNew() {
                       />
                     </div>
                     <div className="space-y-1.5">
-                      <Label>طريقة الدخول</Label>
+                      <Label htmlFor={`stocktake-worker-method-${w.key}`}>طريقة الدخول</Label>
                       <AppSelect
+                        id={`stocktake-worker-method-${w.key}`}
                         className="w-64"
                         value={w.method}
                         onValueChange={(v) =>
@@ -817,8 +825,9 @@ export default function StocktakeNew() {
                       </AppSelect>
                     </div>
                     <div className="space-y-1.5">
-                      <Label>المنطقة (وصف مكاني)</Label>
+                      <Label htmlFor={`stocktake-worker-zone-${w.key}`}>المنطقة (وصف مكاني)</Label>
                       <Input
+                        id={`stocktake-worker-zone-${w.key}`}
                         value={w.zone}
                         placeholder="مثال: الرفوف الأمامية"
                         className="w-48"
@@ -847,8 +856,10 @@ export default function StocktakeNew() {
 
                   {w.method === "USER" && (
                     <div className="space-y-1.5">
-                      <Label>حساب المستخدم</Label>
+                      <Label htmlFor={`stocktake-worker-user-${w.key}`}>حساب المستخدم</Label>
                       <AppSelect
+                        id={`stocktake-worker-user-${w.key}`}
+                        aria-label="حساب المستخدم"
                         className="max-w-sm"
                         value={w.userId}
                         onValueChange={(v) =>
@@ -871,9 +882,9 @@ export default function StocktakeNew() {
                         ))}
                       </AppSelect>
                       {usersQ.isLoading ? (
-                        <p className="text-[11px] text-muted-foreground">جارٍ تحميل الحسابات…</p>
+                        <p className="text-2xs text-muted-foreground">جارٍ تحميل الحسابات…</p>
                       ) : usersQ.isError ? (
-                        <p className="text-[11px] text-[var(--stock-low)]">
+                        <p className="text-2xs text-[var(--stock-low)]">
                           تعذّر تحميل قائمة الحسابات — أعد المحاولة، أو استعمل رابط PIN الخارجي بدل الحساب.
                         </p>
                       ) : null}
@@ -915,7 +926,7 @@ export default function StocktakeNew() {
                   <div>
                     <p className="text-sm font-bold">
                       جرد أعمى (موصى به){" "}
-                      <span className="mr-1 inline-block rounded-full border bg-muted px-2 py-0.5 text-[11px] font-semibold text-muted-foreground">
+                      <span className="mr-1 inline-block rounded-full border bg-muted px-2 py-0.5 text-2xs font-semibold text-muted-foreground">
                         مُثبَّت دائماً
                       </span>
                     </p>
@@ -945,7 +956,7 @@ export default function StocktakeNew() {
                       />
                     </div>
                     {scanRequired && (
-                      <p className="inline-flex items-start gap-1.5 rounded-md badge-status-pending px-2.5 py-1.5 text-[11px] font-semibold leading-relaxed">
+                      <p className="inline-flex items-start gap-1.5 rounded-md badge-status-pending px-2.5 py-1.5 text-2xs font-semibold leading-relaxed">
                         <AlertTriangle aria-hidden className="mt-0.5 size-3.5 shrink-0" />
                         عمّال تطبيق أندرويد لا يستطيعون عدّ جلسة المسح الإلزامي حتى تحديث التطبيق —
                         استعمل بوابة العدّ (الويب) لهذه الجلسة، أو أبقِها عدّاً حرّاً.
@@ -961,7 +972,11 @@ export default function StocktakeNew() {
                       الفروقات الصغيرة تُعلَّم للاعتماد تلقائياً، وما يتجاوز الحدّ يستوجب قرار مشرف صراحةً.
                     </p>
                   </div>
-                  <Switch checked={directUnderThreshold} onCheckedChange={setDirectUnderThreshold} />
+                  <Switch
+                    aria-label="تسوية مباشرة للفروقات ضمن الحدّ"
+                    checked={directUnderThreshold}
+                    onCheckedChange={setDirectUnderThreshold}
+                  />
                 </div>
 
                 {isManagerPlus && (
@@ -988,7 +1003,11 @@ export default function StocktakeNew() {
                       للمسؤول عند تسليم العدّ واكتمال الجلسة، وللعامل عند طلب إعادة العدّ — عبر أزرار wa.me.
                     </p>
                   </div>
-                  <Switch checked={waNotify} onCheckedChange={setWaNotify} />
+                  <Switch
+                    aria-label="إشعارات واتساب"
+                    checked={waNotify}
+                    onCheckedChange={setWaNotify}
+                  />
                 </div>
               </div>
 
@@ -996,9 +1015,10 @@ export default function StocktakeNew() {
               {isManagerPlus ? (
                 <div className={`grid gap-4 sm:grid-cols-2 lg:grid-cols-3 ${!directUnderThreshold ? "pointer-events-none opacity-40" : ""}`}>
                   <div className="space-y-1.5">
-                    <Label>حدّ النسبة</Label>
+                    <Label htmlFor="stocktake-threshold-pct">حدّ النسبة</Label>
                     <div className="flex items-center gap-2">
                       <Input
+                        id="stocktake-threshold-pct"
                         value={thresholdPct}
                         onChange={(e) => setThresholdPct(e.target.value)}
                         className="w-24 text-center"
@@ -1007,14 +1027,15 @@ export default function StocktakeNew() {
                       />
                       <span className="text-sm text-muted-foreground">٪</span>
                     </div>
-                    <p className="text-[11px] text-muted-foreground">
+                    <p className="text-2xs text-muted-foreground">
                       فرق أعلى من هذه النسبة من الرصيد الدفتري = يتجاوز الحدّ
                     </p>
                   </div>
                   <div className="space-y-1.5">
-                    <Label>حدّ القيمة</Label>
+                    <Label htmlFor="stocktake-threshold-val">حدّ القيمة</Label>
                     <div className="flex items-center gap-2">
                       <Input
+                        id="stocktake-threshold-val"
                         value={thresholdValue}
                         onChange={(e) => setThresholdValue(e.target.value)}
                         className="w-32 text-center"
@@ -1023,14 +1044,15 @@ export default function StocktakeNew() {
                       />
                       <span className="text-sm text-muted-foreground">د.ع</span>
                     </div>
-                    <p className="text-[11px] text-muted-foreground">
+                    <p className="text-2xs text-muted-foreground">
                       فرق قيمته بالتكلفة أعلى من هذا المبلغ = يتجاوز الحدّ
                     </p>
                   </div>
                   <div className="space-y-1.5">
-                    <Label>حدّ الاعتماد المزدوج (توقيعان)</Label>
+                    <Label htmlFor="stocktake-dual-threshold">حدّ الاعتماد المزدوج (توقيعان)</Label>
                     <div className="flex items-center gap-2">
                       <Input
+                        id="stocktake-dual-threshold"
                         value={dualThreshold}
                         onChange={(e) => setDualThreshold(e.target.value)}
                         className="w-36 text-center"
@@ -1039,7 +1061,7 @@ export default function StocktakeNew() {
                       />
                       <span className="text-sm text-muted-foreground">د.ع</span>
                     </div>
-                    <p className="text-[11px] text-muted-foreground">
+                    <p className="text-2xs text-muted-foreground">
                       فرق تتجاوز قيمته هذا المبلغ يستوجب توقيع مسؤولَين مختلفَين قبل التنفيذ — حماية للجميع
                     </p>
                   </div>
@@ -1053,12 +1075,12 @@ export default function StocktakeNew() {
 
               {/* سياسة العدّ المكرر */}
               <div className="space-y-1.5">
-                <Label>العدّ المكرر — منتج عدّه زميل سابقاً</Label>
+                <span id="stocktake-dup-policy-group" className="block text-sm font-medium leading-none">العدّ المكرر — منتج عدّه زميل سابقاً</span>
                 <p className="text-xs text-muted-foreground">
                   العدّ التحقّقي لا يستبدل عدّ الزميل: إن تطابقا زادت الموثوقية، وإن اختلفا يُرفع تعارض يفصل فيه
                   المسؤول
                 </p>
-                <div className="grid gap-2 sm:grid-cols-2">
+                <div role="radiogroup" aria-labelledby="stocktake-dup-policy-group" className="grid gap-2 sm:grid-cols-2">
                   {(
                     [
                       [
@@ -1072,6 +1094,8 @@ export default function StocktakeNew() {
                     <button
                       key={key}
                       type="button"
+                      role="radio"
+                      aria-checked={dupPolicy === key}
                       onClick={() => setDupPolicy(key)}
                       className={`rounded-lg border p-3 text-right transition-colors ${
                         dupPolicy === key
@@ -1087,8 +1111,8 @@ export default function StocktakeNew() {
               </div>
 
               <div className="space-y-1.5">
-                <Label>ملاحظات (اختياري)</Label>
-                <Input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="ملاحظة تُحفظ مع الجلسة" />
+                <Label htmlFor="stocktake-session-notes">ملاحظات (اختياري)</Label>
+                <Input id="stocktake-session-notes" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="ملاحظة تُحفظ مع الجلسة" />
               </div>
 
               <div className="rounded-lg border bg-muted/40 p-3.5 text-sm">

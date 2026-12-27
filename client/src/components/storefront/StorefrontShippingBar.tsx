@@ -66,7 +66,7 @@ export function StorefrontShippingBar({
           <button
             type="button"
             onClick={onOpenCart}
-            className="text-[11px] font-semibold text-[var(--store-brand)] hover:underline dark:text-blue-400"
+            className="text-xs font-semibold text-[var(--store-brand)] hover:underline dark:text-blue-400"
           >
             عرض السلة
           </button>

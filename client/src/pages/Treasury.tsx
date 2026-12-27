@@ -384,7 +384,7 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
         header: "المستند والروابط",
         accessorKey: "id",
         cell: ({ row }) => (
-          <div className="min-w-32 space-y-0.5 text-[11px]" dir="rtl">
+          <div className="min-w-32 space-y-0.5 text-2xs" dir="rtl">
             <div className="font-mono font-semibold">
               {row.original.source === "RECEIPT" ? "إيصال #" : "مصروف #"}
               {row.original.rawId}
@@ -522,7 +522,7 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
               الطرف: {row.original.partyName || row.original.expensePayee || "—"}
             </p>
             {(row.original.expenseCategory || row.original.costCenter) && (
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-2xs text-muted-foreground">
                 {[row.original.expenseCategory, row.original.costCenter]
                   .filter(Boolean)
                   .join(" · ")}
@@ -544,12 +544,12 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
             />
             <div>{row.original.branchName ?? "—"}</div>
             {row.original.cashBucket === "DRAWER" ? (
-              <div className="text-[11px] text-muted-foreground">
+              <div className="text-2xs text-muted-foreground">
                 وردية #{row.original.shiftId ?? "—"} · صاحب الدرج:{" "}
                 {row.original.shiftOwnerName ?? "غير موثق"}
               </div>
             ) : (
-              <div className="text-[11px] text-muted-foreground">
+              <div className="text-2xs text-muted-foreground">
                 {row.original.cashBucket === "TREASURY"
                   ? "الخزينة الإدارية"
                   : "حساب البطاقة / المصرف"}
@@ -570,7 +570,7 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
               </span>
               {row.original.createdBy != null && (
                 <span
-                  className="font-mono text-[10px] text-muted-foreground"
+                  className="font-mono text-2xs text-muted-foreground"
                   dir="ltr"
                 >
                   {" "}
@@ -581,7 +581,7 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
             <div className="text-muted-foreground">
               اعتمد: {row.original.approvedByName ?? "—"}
             </div>
-            <div className="text-[11px] text-muted-foreground">
+            <div className="text-2xs text-muted-foreground">
               {formatApprovalLabel(row.original.approvalStatus)}
             </div>
           </div>
@@ -598,11 +598,11 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
                 ? fmtDate(row.original.documentDate)
                 : "—"}
             </div>
-            <div className="text-[11px] text-muted-foreground" dir="ltr">
+            <div className="text-2xs text-muted-foreground" dir="ltr">
               نُفذت: {fmtDT(row.original.createdAt)}
             </div>
             {row.original.approvedAt && (
-              <div className="text-[11px] text-muted-foreground" dir="ltr">
+              <div className="text-2xs text-muted-foreground" dir="ltr">
                 اعتُمدت: {fmtDT(row.original.approvedAt)}
               </div>
             )}
@@ -618,7 +618,7 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
               row.original.integrityWarnings.map((warning) => (
                 <span
                   key={warning}
-                  className="rounded-full badge-status-cancelled px-2 py-0.5 text-[10px]"
+                  className="rounded-full badge-status-cancelled px-2 py-0.5 text-2xs"
                 >
                   {MOVEMENT_WARNING_LABEL[warning] ?? warning}
                 </span>
@@ -830,28 +830,28 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
         actions={
           <div className="flex flex-wrap items-center gap-1.5">
             {!operationalOnly && canCreateVoucher && (
-              <Link href="/vouchers/receipt/new">
-                <Button size="sm" variant="default" className="h-8 gap-1 text-xs">
-                  <ArrowDownLeft className="h-3.5 w-3.5" />
+              <Button asChild size="sm" variant="default" className="h-8 gap-1 text-xs">
+                <Link href="/vouchers/receipt/new">
+                  <ArrowDownLeft className="h-3.5 w-3.5" aria-hidden />
                   سند قبض
-                </Button>
-              </Link>
+                </Link>
+              </Button>
             )}
             {!operationalOnly && canCreateVoucher && (
-              <Link href="/vouchers/payment/new">
-                <Button size="sm" variant="outline" className="h-8 gap-1 text-xs">
-                  <ArrowUpRight className="h-3.5 w-3.5" />
+              <Button asChild size="sm" variant="outline" className="h-8 gap-1 text-xs">
+                <Link href="/vouchers/payment/new">
+                  <ArrowUpRight className="h-3.5 w-3.5" aria-hidden />
                   سند صرف
-                </Button>
-              </Link>
+                </Link>
+              </Button>
             )}
             {!operationalOnly && canCreateExpense && (
-              <Link href="/expenses/new">
-                <Button size="sm" variant="outline" className="h-8 gap-1 text-xs">
-                  <ReceiptIcon className="h-3.5 w-3.5" />
+              <Button asChild size="sm" variant="outline" className="h-8 gap-1 text-xs">
+                <Link href="/expenses/new">
+                  <ReceiptIcon className="h-3.5 w-3.5" aria-hidden />
                   مصروف يومي
-                </Button>
-              </Link>
+                </Link>
+              </Button>
             )}
             {treasuryOperationAllowed(me.data, "treasury.fundTreasury", isAdmin || isManager) && (
               <Button
@@ -880,6 +880,7 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
               />
               {!operationalOnly && (
                 <AppSelect
+                  aria-label="الفترة الزمنية"
                   className="h-7 w-auto min-w-[6.75rem] shrink-0 border-0 bg-background/80 text-xs shadow-none"
                   value={period}
                   onValueChange={(value) => setPeriod(value as Period)}

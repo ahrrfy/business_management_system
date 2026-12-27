@@ -350,6 +350,8 @@ export function QuickSupplierPaymentDialog({
                   طريقة السداد
                 </Label>
                 <AppSelect
+                  id="pay-method"
+                  aria-label="طريقة السداد"
                   value={method}
                   onValueChange={(v) => setMethod(v as Method)}
                 >
@@ -447,6 +449,8 @@ export function QuickSupplierPaymentDialog({
                   نوع المستند الثبوتي
                 </Label>
                 <AppSelect
+                  id="pay-ev-type"
+                  aria-label="نوع المستند الثبوتي"
                   value={evidenceType}
                   onValueChange={(v) => setEvidenceType(v as PaymentEvidence)}
                 >

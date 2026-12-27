@@ -112,7 +112,7 @@ export function TermsAndNotes({ state, dispatch }: TermsAndNotesProps) {
           <Scroll aria-hidden className="size-3.5 text-muted-foreground" />
           الشروط والأحكام
           {hasTerms && (
-            <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-bold text-primary">
+            <span className="rounded bg-primary/10 px-1.5 py-0.5 text-2xs font-bold text-primary">
               مُضافة
             </span>
           )}
@@ -125,6 +125,7 @@ export function TermsAndNotes({ state, dispatch }: TermsAndNotesProps) {
       </button>
       <div className={cn("mt-1.5", !isOpen && "hidden print:block")}>
         <Textarea
+          aria-label="الشروط والأحكام"
           value={state.terms ?? ""}
           onChange={(e) => dispatch({ type: "SET_FIELD", field: "terms", value: e.target.value })}
           rows={2}

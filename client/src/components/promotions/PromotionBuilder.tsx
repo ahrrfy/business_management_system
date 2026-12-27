@@ -190,7 +190,7 @@ export function PromotionBuilder({ open, onOpenChange, onSuccess }: PromotionBui
         <DialogFooter className="p-4 border-t bg-card shrink-0 flex items-center justify-between gap-3">
           <div className="text-xs text-muted-foreground hidden sm:block">
             <span>اضغط </span>
-            <kbd className="px-1.5 py-0.5 text-[10px] font-mono bg-muted border rounded">Ctrl+S</kbd>
+            <kbd className="px-1.5 py-0.5 text-2xs font-mono bg-muted border rounded">Ctrl+S</kbd>
             <span> للحفظ السريع</span>
           </div>
 

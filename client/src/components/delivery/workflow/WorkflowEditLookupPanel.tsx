@@ -109,6 +109,7 @@ export function WorkflowEditLookupPanel(props: WorkflowEditLookupPanelProps) {
               onSubmit={(val: string) => {
                 if (val.trim()) void lookupInvoiceForEdit(val.trim());
               }}
+              aria-label="امسح أو أدخل رقم الفاتورة للتعديل"
               placeholder="امسح أو أدخل رقم الفاتورة"
               className="flex-1"
               inputClassName="text-center font-mono font-bold placeholder:font-sans placeholder:font-normal"

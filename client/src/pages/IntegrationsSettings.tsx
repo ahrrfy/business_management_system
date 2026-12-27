@@ -234,8 +234,9 @@ function IntegrationCard({ integ, onChanged, wide = false }: { integ: Integratio
             </div>
             <div className="grid gap-3 md:grid-cols-2 items-start">
               <div className="space-y-1">
-                <label className="text-xs font-medium">اسم العرض (اختياري)</label>
+                <label htmlFor={`integ-${integ.id}-display-name`} className="text-xs font-medium">اسم العرض (اختياري)</label>
                 <input
+                  id={`integ-${integ.id}-display-name`}
                   type="text"
                   value={draft.displayName}
                   onChange={(e) => {
@@ -243,14 +244,15 @@ function IntegrationCard({ integ, onChanged, wide = false }: { integ: Integratio
                     setPublicDirty((current) => ({ ...current, displayName: true }));
                   }}
                   placeholder={`${ch.label} — ${integ.branchName ?? ""}`}
-                  className="w-full h-9 px-3 rounded-md border border-input bg-background text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="w-full h-9 px-3 rounded-[var(--ui-radius-control)] border border-input bg-[var(--macos-well-bg,var(--card))] shadow-[var(--macos-well-shadow)] text-sm focus-visible:outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]"
                 />
               </div>
               {integ.channel === "WHATSAPP" && (
                 <div className="space-y-1">
-                  <label className="text-xs font-medium">معرّف رقم الهاتف</label>
-                  <div className="text-[11px] text-muted-foreground">من مدير واتساب الأعمال ← أرقام الهواتف ← إعداد الواجهة</div>
+                  <label htmlFor={`integ-${integ.id}-wa-number-id`} className="text-xs font-medium">معرّف رقم الهاتف</label>
+                  <div className="text-xs text-muted-foreground">من مدير واتساب الأعمال ← أرقام الهواتف ← إعداد الواجهة</div>
                   <input
+                    id={`integ-${integ.id}-wa-number-id`}
                     type="text"
                     value={draft.phoneNumberId}
                     onChange={(e) => {
@@ -259,15 +261,16 @@ function IntegrationCard({ integ, onChanged, wide = false }: { integ: Integratio
                     }}
                     placeholder="مثلاً: 123456789012345"
                     dir="ltr"
-                    className="w-full h-9 px-3 rounded-md border border-input bg-background text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="w-full h-9 px-3 rounded-[var(--ui-radius-control)] border border-input bg-[var(--macos-well-bg,var(--card))] shadow-[var(--macos-well-shadow)] text-sm focus-visible:outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]"
                   />
                 </div>
               )}
               {integ.channel === "WHATSAPP" && (
                 <div className="space-y-1">
-                  <label className="text-xs font-medium">معرّف حساب واتساب الأعمال</label>
-                  <div className="text-[11px] text-muted-foreground">من مدير واتساب الأعمال ← نظرة عامة — مطلوب لمزامنة القوالب من مركز واتساب.</div>
+                  <label htmlFor={`integ-${integ.id}-waba-id`} className="text-xs font-medium">معرّف حساب واتساب الأعمال</label>
+                  <div className="text-xs text-muted-foreground">من مدير واتساب الأعمال ← نظرة عامة — مطلوب لمزامنة القوالب من مركز واتساب.</div>
                   <input
+                    id={`integ-${integ.id}-waba-id`}
                     type="text"
                     value={draft.wabaId}
                     onChange={(e) => {
@@ -276,7 +279,7 @@ function IntegrationCard({ integ, onChanged, wide = false }: { integ: Integratio
                     }}
                     placeholder="مثلاً: 987654321098765"
                     dir="ltr"
-                    className="w-full h-9 px-3 rounded-md border border-input bg-background text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="w-full h-9 px-3 rounded-[var(--ui-radius-control)] border border-input bg-[var(--macos-well-bg,var(--card))] shadow-[var(--macos-well-shadow)] text-sm focus-visible:outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]"
                   />
                 </div>
               )}
@@ -569,8 +572,9 @@ function AutomationSettingsCard() {
       <CardContent className="space-y-5">
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="space-y-1">
-            <label className="text-xs font-medium">وضع الفرز</label>
+            <label htmlFor="wa-triage-mode" className="text-xs font-medium">وضع الفرز</label>
             <AppSelect
+              id="wa-triage-mode"
               value={draft.triageMode}
               onValueChange={(next) => setDraft({ ...draft, triageMode: next as TriageMode })}
               className="h-9 px-2 text-sm"
@@ -581,8 +585,8 @@ function AutomationSettingsCard() {
             </AppSelect>
           </div>
           <div className="flex items-center justify-between rounded-md border px-3 h-9 self-end">
-            <label className="text-xs font-medium">إنشاء مهام تلقائياً</label>
-            <Switch checked={draft.autoTaskEnabled} onCheckedChange={(v) => setDraft({ ...draft, autoTaskEnabled: v })} aria-label="إنشاء مهام تلقائياً" />
+            <label htmlFor="wa-auto-task" className="text-xs font-medium">إنشاء مهام تلقائياً</label>
+            <Switch id="wa-auto-task" checked={draft.autoTaskEnabled} onCheckedChange={(v) => setDraft({ ...draft, autoTaskEnabled: v })} aria-label="إنشاء مهام تلقائياً" />
           </div>
         </div>
 
@@ -606,37 +610,39 @@ function AutomationSettingsCard() {
             ))}
           </div>
           <div className="flex items-center gap-2">
-            <Input type="time" value={draft.hoursFrom} onChange={(e) => setDraft({ ...draft, hoursFrom: e.target.value })} className="h-9 w-32" />
+            <Input type="time" aria-label="بداية ساعات الدوام" value={draft.hoursFrom} onChange={(e) => setDraft({ ...draft, hoursFrom: e.target.value })} className="h-9 w-32" />
             <span className="text-xs text-muted-foreground">إلى</span>
-            <Input type="time" value={draft.hoursTo} onChange={(e) => setDraft({ ...draft, hoursTo: e.target.value })} className="h-9 w-32" />
+            <Input type="time" aria-label="نهاية ساعات الدوام" value={draft.hoursTo} onChange={(e) => setDraft({ ...draft, hoursTo: e.target.value })} className="h-9 w-32" />
           </div>
-          <p className="text-[11px] text-muted-foreground">اترك الأيام كلها بلا اختيار لإلغاء ساعات الدوام (كل الأوقات ضمن الدوام). توقيت بغداد (UTC+3).</p>
+          <p className="text-xs text-muted-foreground">اترك الأيام كلها بلا اختيار لإلغاء ساعات الدوام (كل الأوقات ضمن الدوام). توقيت بغداد (UTC+3).</p>
         </div>
 
         <div className="space-y-3 border-t pt-4">
           <div className="flex items-center justify-between">
-            <label className="text-xs font-medium">ردّ خارج الدوام</label>
+            <label htmlFor="wa-after-hours-reply" className="text-xs font-medium">ردّ خارج الدوام</label>
             <Switch checked={draft.autoReplyAfterHours} onCheckedChange={(v) => setDraft({ ...draft, autoReplyAfterHours: v })} aria-label="تفعيل ردّ خارج الدوام" />
           </div>
           <textarea
+            id="wa-after-hours-reply"
             value={draft.afterHoursReply}
             onChange={(e) => setDraft({ ...draft, afterHoursReply: e.target.value })}
             rows={2}
             maxLength={2000}
             placeholder="مثال: شكراً لتواصلكم، نحن خارج أوقات الدوام حالياً وسنعاود الردّ في أقرب وقت."
-            className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="w-full rounded-[var(--ui-radius-control)] border border-input bg-[var(--macos-well-bg,var(--card))] shadow-[var(--macos-well-shadow)] px-3 py-2 text-sm focus-visible:outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]"
           />
           <div className="flex items-center justify-between">
-            <label className="text-xs font-medium">ردّ الترحيب (أوّل رسالة واردة)</label>
+            <label htmlFor="wa-welcome-reply" className="text-xs font-medium">ردّ الترحيب (أوّل رسالة واردة)</label>
             <Switch checked={draft.autoReplyWelcome} onCheckedChange={(v) => setDraft({ ...draft, autoReplyWelcome: v })} aria-label="تفعيل ردّ الترحيب" />
           </div>
           <textarea
+            id="wa-welcome-reply"
             value={draft.welcomeReply}
             onChange={(e) => setDraft({ ...draft, welcomeReply: e.target.value })}
             rows={2}
             maxLength={2000}
             placeholder="مثال: أهلاً بك في مكتبة العربية للطباعة والقرطاسية! كيف يمكننا خدمتك؟"
-            className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="w-full rounded-[var(--ui-radius-control)] border border-input bg-[var(--macos-well-bg,var(--card))] shadow-[var(--macos-well-shadow)] px-3 py-2 text-sm focus-visible:outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]"
           />
         </div>
 
@@ -654,36 +660,39 @@ function AutomationSettingsCard() {
 
         <div className="grid gap-3 sm:grid-cols-2 border-t pt-4">
           <div className="space-y-1">
-            <label className="text-xs font-medium">حدّ الإرسال بالدقيقة</label>
+            <label htmlFor="wa-throttle" className="text-xs font-medium">حدّ الإرسال بالدقيقة</label>
             <input
+              id="wa-throttle"
               type="number"
               min={1}
               max={1000}
               value={draft.throttlePerMinute}
               onChange={(e) => setDraft({ ...draft, throttlePerMinute: e.target.value })}
               dir="ltr"
-              className="w-full h-9 px-3 rounded-md border border-input bg-background text-sm"
+              className="w-full h-9 px-3 rounded-[var(--ui-radius-control)] border border-input bg-[var(--macos-well-bg,var(--card))] shadow-[var(--macos-well-shadow)] text-sm tabular-nums focus-visible:outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]"
             />
           </div>
           <div className="space-y-1">
-            <label className="text-xs font-medium">سقف اعتماد الحملة (يدوياً تحته)</label>
+            <label htmlFor="wa-campaign-threshold" className="text-xs font-medium">سقف اعتماد الحملة (يدوياً تحته)</label>
             <input
+              id="wa-campaign-threshold"
               type="number"
               min={0}
               value={draft.campaignApprovalThreshold}
               onChange={(e) => setDraft({ ...draft, campaignApprovalThreshold: e.target.value })}
               dir="ltr"
-              className="w-full h-9 px-3 rounded-md border border-input bg-background text-sm"
+              className="w-full h-9 px-3 rounded-[var(--ui-radius-control)] border border-input bg-[var(--macos-well-bg,var(--card))] shadow-[var(--macos-well-shadow)] text-sm tabular-nums focus-visible:outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]"
             />
           </div>
           <div className="space-y-1 sm:col-span-2">
-            <label className="text-xs font-medium">كلمات إلغاء الاشتراك</label>
+            <label htmlFor="wa-optout-keywords" className="text-xs font-medium">كلمات إلغاء الاشتراك</label>
             <input
+              id="wa-optout-keywords"
               type="text"
               value={draft.optOutKeywords}
               onChange={(e) => setDraft({ ...draft, optOutKeywords: e.target.value })}
               placeholder="مثال: إيقاف، إلغاء"
-              className="w-full h-9 px-3 rounded-md border border-input bg-background text-sm"
+              className="w-full h-9 px-3 rounded-[var(--ui-radius-control)] border border-input bg-[var(--macos-well-bg,var(--card))] shadow-[var(--macos-well-shadow)] text-sm focus-visible:outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]"
             />
           </div>
         </div>
@@ -775,8 +784,9 @@ function TemplateSyncSection({ branches }: { branches: { id: number; name: strin
       <CardContent className="space-y-3">
         <div className="flex flex-wrap items-end gap-2">
           <div className="space-y-1">
-            <label className="text-xs font-medium">الفرع (لتحديد تكامل واتساب المصدر)</label>
+            <label htmlFor="wa-template-sync-branch" className="text-xs font-medium">الفرع (لتحديد تكامل واتساب المصدر)</label>
             <AppSelect
+              id="wa-template-sync-branch"
               value={String(branchId || "")}
               onValueChange={(next) => setBranchId(Number(next))}
               className="h-9 px-2 text-sm"
@@ -789,7 +799,7 @@ function TemplateSyncSection({ branches }: { branches: { id: number; name: strin
             مزامنة القوالب المعتمدة
           </Button>
         </div>
-        <p className="text-[11px] text-muted-foreground">يتطلّب تكامل واتساب فعّالاً على الفرع المختار مع ضبط معرّف حساب واتساب الأعمال في بطاقة التكامل أعلاه.</p>
+        <p className="text-xs text-muted-foreground">يتطلّب تكامل واتساب فعّالاً على الفرع المختار مع ضبط معرّف حساب واتساب الأعمال في بطاقة التكامل أعلاه.</p>
 
         {(templatesQ.data?.length ?? 0) === 0 && !templatesQ.isLoading && !templatesQ.isError ? (
           <div className="text-xs text-muted-foreground border border-dashed rounded-lg p-4 text-center">
@@ -927,13 +937,11 @@ export default function IntegrationsSettings() {
       </div>
 
       <Tabs value={section} onValueChange={(value) => setSection(value as CenterSection)} dir="rtl">
-        <div className="overflow-x-auto pb-1">
-          <TabsList className="min-w-max">
-            <TabsTrigger value="connections"><Cable aria-hidden />الاتصالات</TabsTrigger>
-            <TabsTrigger value="whatsapp"><MessageSquare aria-hidden />واتساب والأتمتة</TabsTrigger>
-            <TabsTrigger value="content"><Scissors aria-hidden />خدمات المحتوى</TabsTrigger>
-          </TabsList>
-        </div>
+        <TabsList>
+          <TabsTrigger value="connections"><Cable aria-hidden />الاتصالات</TabsTrigger>
+          <TabsTrigger value="whatsapp"><MessageSquare aria-hidden />واتساب والأتمتة</TabsTrigger>
+          <TabsTrigger value="content"><Scissors aria-hidden />خدمات المحتوى</TabsTrigger>
+        </TabsList>
 
         <TabsContent value="connections" forceMount className="mt-2 space-y-4 data-[state=inactive]:hidden">
           {summary.attention > 0 && !list.isLoading && (

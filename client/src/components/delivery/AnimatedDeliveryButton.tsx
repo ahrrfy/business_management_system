@@ -59,7 +59,7 @@ export function AnimatedDeliveryButton({
               initial={prefersReducedMotion ? {} : { rotate: -45, scale: 0 }}
               animate={prefersReducedMotion ? {} : { rotate: 0, scale: 1 }}
               transition={{ delay: 0.1, type: "spring", stiffness: 400 }}
-              className="rounded-full bg-white/20 p-0.5"
+              className="rounded-full bg-background/20 p-0.5"
             >
               <Check className="size-4 stroke-[3]" />
             </motion.div>
@@ -91,7 +91,7 @@ export function AnimatedDeliveryButton({
                 <motion.div
                   animate={{ opacity: [0.8, 0], x: [0, 8] }}
                   transition={{ repeat: Infinity, duration: 0.3 }}
-                  className="absolute -right-1 top-1 h-0.5 w-2 bg-white/60 rounded-full"
+                  className="absolute -right-1 top-1 h-0.5 w-2 rounded-full bg-current/60"
                 />
               </motion.div>
             ) : (

@@ -61,7 +61,7 @@ export function UnitPriceHistory({
             : "احفظ الوحدة أولاً لعرض سجل السعر"
         }
         className={cn(
-          "inline-flex items-center gap-1 rounded border border-input px-2 py-1 text-[10px] text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground disabled:cursor-not-allowed disabled:opacity-50",
+          "inline-flex items-center gap-1 rounded border border-input px-2 py-1 text-2xs text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground disabled:cursor-not-allowed disabled:opacity-50",
           className,
         )}
       >

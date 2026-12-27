@@ -68,7 +68,7 @@ export function StorefrontCatalogFilters({
             role="status"
             aria-live="polite"
             aria-atomic="true"
-            className="shrink-0 rounded-full bg-[#f5f5f7] px-2.5 py-0.5 text-[11px] font-semibold text-slate-600 tabular-nums dark:bg-slate-800 dark:text-slate-300"
+            className="shrink-0 rounded-full bg-[#f5f5f7] px-2.5 py-0.5 text-2xs font-semibold text-slate-600 tabular-nums dark:bg-slate-800 dark:text-slate-300"
           >
             {filteredItems.length} منتج
           </span>

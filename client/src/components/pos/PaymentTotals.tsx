@@ -98,10 +98,10 @@ export function PaymentTotals({
       {/* المجموع قبل الخصم */}
       {invoiceDiscountAmount > 0 && (
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 2 }}>
-          <span style={{ fontSize: 11, color: C.mutedFg, fontWeight: 600 }}>المجموع قبل الخصم</span>
+          <span style={{ fontSize: 12, color: C.mutedFg, fontWeight: 600 }}>المجموع قبل الخصم</span>
           <div style={{ display: "flex", alignItems: "baseline", gap: 4 }}>
             <span style={{ fontSize: 13, fontWeight: 700, direction: "ltr", color: C.mutedFg, textDecoration: "line-through" }}>{fmt(subtotal)}</span>
-            <span style={{ fontSize: 10.5, color: C.mutedFg }}>د.ع</span>
+            <span style={{ fontSize: "var(--text-2xs)", color: C.mutedFg }}>د.ع</span>
           </div>
         </div>
       )}
@@ -131,13 +131,13 @@ export function PaymentTotals({
             خصم الفاتورة
           </span>
           {invoiceDiscountAllowed ? (
-            <span style={{ color: C.mutedFg, fontWeight: 600, fontSize: 10.5, direction: "ltr", whiteSpace: "nowrap" }}>
+            <span style={{ color: C.mutedFg, fontWeight: 600, fontSize: "var(--text-2xs)", direction: "ltr", whiteSpace: "nowrap" }}>
               {currentType === "percent"
                 ? `(0–${Number.isInteger(effectiveHeaderCapPct) ? effectiveHeaderCapPct : effectiveHeaderCapPct.toFixed(1)}٪)`
                 : `(أقصى: ${fmt(maxDiscountAmount > 0 ? maxDiscountAmount : Math.floor(subtotal * (effectiveHeaderCapPct / 100)))})`}
             </span>
           ) : (
-            <span style={{ color: C.mutedFg, fontWeight: 500, fontSize: 11, whiteSpace: "nowrap" }}>(غير متاحٍ للكروت)</span>
+            <span style={{ color: C.mutedFg, fontWeight: 500, fontSize: "var(--text-2xs)", whiteSpace: "nowrap" }}>(غير متاحٍ للكروت)</span>
           )}
         </div>
 
@@ -145,7 +145,7 @@ export function PaymentTotals({
         <div style={{ display: "inline-flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
           {invoiceDiscountAmount > 0 && (
             <>
-              <span style={{ fontSize: 11, color: C.amber, fontWeight: 900, direction: "ltr", whiteSpace: "nowrap" }}>
+              <span style={{ fontSize: "var(--text-2xs)", color: C.amber, fontWeight: 900, direction: "ltr", whiteSpace: "nowrap" }}>
                 {currentType === "amount"
                   ? (subtotal > 0 ? `(${((invoiceDiscountAmount / subtotal) * 100).toFixed(0)}%)` : "")
                   : `−${fmt(invoiceDiscountAmount)} د.ع`}
@@ -215,7 +215,7 @@ export function PaymentTotals({
                 background: currentType === "amount" ? C.amberSoft : C.muted,
                 color: currentType === "amount" ? C.amber : C.primary,
                 fontFamily: "inherit",
-                fontSize: 10.5,
+                fontSize: "var(--text-xs)",
                 fontWeight: 900,
                 cursor: invoiceDiscountAllowed ? "pointer" : "not-allowed",
                 display: "inline-flex",
@@ -233,23 +233,23 @@ export function PaymentTotals({
           الإفصاحُ يجعل حسابَ الشاشة يطابق ما يُطبع على الإيصال (subtotal − discount ± rounding = total). */}
       {cashRoundingDelta !== 0 && (
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 3 }}>
-          <span style={{ fontSize: 11.5, color: C.mutedFg, fontWeight: 600 }}>تقريب نقديّ IQD</span>
+          <span style={{ fontSize: "var(--text-xs)", color: C.mutedFg, fontWeight: 600 }}>تقريب نقديّ IQD</span>
           <div style={{ display: "flex", alignItems: "baseline", gap: 4 }}>
             <span style={{ fontSize: 13.5, fontWeight: 700, direction: "ltr", color: C.mutedFg }}>
               {cashRoundingDelta > 0 ? "+" : ""}{fmt(cashRoundingDelta)}
             </span>
-            <span style={{ fontSize: 11, color: C.mutedFg }}>د.ع</span>
+            <span style={{ fontSize: "var(--text-2xs)", color: C.mutedFg }}>د.ع</span>
           </div>
         </div>
       )}
       {extraChargeAmount > 0 && (
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 3 }}>
-          <span style={{ fontSize: 11.5, color: C.primary, fontWeight: 700 }}>أجور إضافية</span>
+          <span style={{ fontSize: "var(--text-xs)", color: C.primary, fontWeight: 700 }}>أجور إضافية</span>
           <div style={{ display: "flex", alignItems: "baseline", gap: 4 }}>
             <span style={{ fontSize: 13.5, fontWeight: 800, direction: "ltr", color: C.primary }}>
               +{fmt(extraChargeAmount)}
             </span>
-            <span style={{ fontSize: 11, color: C.primary }}>د.ع</span>
+            <span style={{ fontSize: "var(--text-2xs)", color: C.primary }}>د.ع</span>
           </div>
         </div>
       )}

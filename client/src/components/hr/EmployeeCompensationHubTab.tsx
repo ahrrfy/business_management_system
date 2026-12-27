@@ -196,7 +196,7 @@ export function EmployeeCompensationHubTab({
                           {slip.statusLabel}
                         </span>
                         {(slip.paidAt || slip.settledZeroNetAt) && (
-                          <span className="ms-1.5 text-[11px] text-muted-foreground" dir="ltr">
+                          <span className="ms-1.5 text-2xs text-muted-foreground" dir="ltr">
                             {fmtDate(slip.paidAt ?? slip.settledZeroNetAt!)}
                           </span>
                         )}
@@ -206,7 +206,7 @@ export function EmployeeCompensationHubTab({
                           <Button variant="outline" size="sm" className="h-7 text-xs gap-1" onClick={() => setPreviewSlip(slip)}>
                             <FileText aria-hidden className="size-3" />القسيمة
                           </Button>
-                          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" title="طباعة القسيمة" onClick={() => handlePrintSlip(slip)}>
+                          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" aria-label="طباعة القسيمة" title="طباعة القسيمة" onClick={() => handlePrintSlip(slip)}>
                             <Printer aria-hidden className="size-3.5" />
                           </Button>
                         </div>

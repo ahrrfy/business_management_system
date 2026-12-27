@@ -873,8 +873,7 @@ describe("Forensic Sales Lifecycle, Reception, Offline & 14-Surface Split-Tender
         expect.arrayContaining(["WO-801", "DRF-901"]),
       );
       const woQuery = sqlLog.find((q) => q.startsWith("workOrders:"));
-      expect(woQuery).toContain('"PHONE"');
-      expect(woQuery).not.toContain('"WALK_IN"');
+      expect(woQuery).not.toContain("receptionChannel");
       expect(woQuery).toContain("channelHandle");
     });
 

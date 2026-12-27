@@ -130,7 +130,7 @@ export default function OfflineSalesReport() {
         meta: { kind: "status" },
         cell: ({ row }) =>
           row.original.lateSynced ? (
-            <span className="rounded-full bg-[var(--sem-warn-bg)] px-2 py-0.5 text-[10px] font-bold text-[var(--sem-warn)]">
+            <span className="rounded-full bg-[var(--sem-warn-bg)] px-2 py-0.5 text-2xs font-bold text-[var(--sem-warn)]">
               <AlertTriangle aria-hidden className="ms-1 inline size-3" />
               مُزامنة بعد الإغلاق
             </span>
@@ -340,13 +340,13 @@ export default function OfflineSalesReport() {
       filters={
         <div className="flex flex-wrap items-end gap-3">
           <FilterField label="من تاريخ">
-            <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="h-9 w-36" />
+            <Input aria-label="من تاريخ" type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="h-9 w-36" />
           </FilterField>
           <FilterField label="إلى تاريخ">
-            <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="h-9 w-36" />
+            <Input aria-label="إلى تاريخ" type="date" value={to} onChange={(e) => setTo(e.target.value)} className="h-9 w-36" />
           </FilterField>
           <FilterField label="الفرع" className="w-40">
-            <AppSelect value={branchId ? String(branchId) : ""} onValueChange={(v) => setBranchId(v ? Number(v) : "")}>
+            <AppSelect aria-label="الفرع" value={branchId ? String(branchId) : ""} onValueChange={(v) => setBranchId(v ? Number(v) : "")}>
               <option value="">كل الفروع</option>
               {(branches.data ?? []).map((b) => (
                 <option key={b.id} value={b.id}>{b.name}</option>

@@ -299,17 +299,45 @@ export default function CardAccount() {
       />
 
       {/* ── ش٥: تبويب نوع الحساب المشتقّ ── */}
-      <div className="flex gap-1.5" role="tablist" aria-label="نوع الحساب">
+      <div
+        className="inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] backdrop-blur-lg [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        role="tablist"
+        aria-label="نوع الحساب"
+        onKeyDown={(e) => {
+          const kinds = ["CARD", "TELECOM"] as const;
+          const idx = kinds.indexOf(accountKind);
+          const nextIdx =
+            e.key === "ArrowLeft"
+              ? (idx + 1) % kinds.length
+              : e.key === "ArrowRight"
+                ? (idx - 1 + kinds.length) % kinds.length
+                : e.key === "Home"
+                  ? 0
+                  : e.key === "End"
+                    ? kinds.length - 1
+                    : -1;
+          if (nextIdx >= 0) {
+            e.preventDefault();
+            setAccountKind(kinds[nextIdx]);
+            setPage(0);
+            const btns = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+            btns[nextIdx]?.focus();
+          }
+        }}
+      >
         {([["CARD", "بطاقة/بنك"], ["TELECOM", "رصيد زين"]] as const).map(([v, label]) => (
           <button
             key={v}
+            type="button"
             role="tab"
+            tabIndex={accountKind === v ? 0 : -1}
             aria-selected={accountKind === v}
+            onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
             onClick={() => { setAccountKind(v); setPage(0); }}
             className={
               accountKind === v
-                ? "inline-flex items-center gap-1.5 rounded-lg border-2 border-primary bg-primary px-4 py-1.5 text-xs font-extrabold text-primary-foreground"
-                : "inline-flex items-center gap-1.5 rounded-lg border-2 bg-card px-4 py-1.5 text-xs font-extrabold hover:bg-muted"
+                ? "inline-flex min-h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-border/80 bg-[var(--macos-pill-bg,var(--card))] px-4 py-1.5 text-xs font-extrabold text-foreground shadow-[var(--macos-pill-shadow)] transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring)] dark:border-[#2a3850]"
+                : "inline-flex min-h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-transparent px-4 py-1.5 text-xs font-bold text-muted-foreground transition-[color,background-color,border-color,box-shadow,transform] duration-150 hover:text-foreground active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring)]"
             }
           >
             {v === "CARD" && <CardBrandLogos size="xs" />}
@@ -329,7 +357,7 @@ export default function CardAccount() {
             <span className={`font-extrabold tabular-nums ${s && D(s.balance).lt(0) ? "text-[var(--money-negative)]" : "text-foreground"}`}>
               {formatIqd(s?.balance ?? "0")}
             </span>
-            {s?.branchId == null && <span className="text-[11px] text-muted-foreground">(كل الفروع)</span>}
+            {s?.branchId == null && <span className="text-2xs text-muted-foreground">(كل الفروع)</span>}
           </div>
           <span className="text-border">|</span>
           <div className="flex items-center gap-1.5">
@@ -351,7 +379,7 @@ export default function CardAccount() {
               <span className="mx-1 text-muted-foreground">/</span>
               <span className="text-[var(--money-negative)]">{fmtAr(s?.totalOut ?? "0")}</span>
             </span>
-            <span className="text-[11px] text-muted-foreground">({fmtAr(String(s?.movementCount ?? 0))} حركة)</span>
+            <span className="text-2xs text-muted-foreground">({fmtAr(String(s?.movementCount ?? 0))} حركة)</span>
           </div>
         </div>
       )}
@@ -434,7 +462,7 @@ export default function CardAccount() {
               </div>
               <div className="flex flex-col justify-end gap-1">
                 {settleGrossAmount.trim() !== "" && D(settleGrossAmount).gt(0) && (
-                  <div className="text-[11px] font-semibold text-muted-foreground">
+                  <div className="text-2xs font-semibold text-muted-foreground">
                     الصافي للخزينة:{" "}
                     <span className="text-foreground tabular-nums">
                       {formatIqd(D(settleGrossAmount).minus(D(settleFeeAmount || "0")).toFixed(2))}

@@ -76,14 +76,14 @@ export function RecipeHeader({
                 {effectiveIsService ? (
                   <Badge
                     variant="outline"
-                    className="border-sky-500/40 text-sky-700 bg-sky-50/70 text-[11px]"
+                    className="border-[var(--sem-info)]/35 text-[var(--sem-info)] bg-[var(--sem-info-bg)] text-2xs"
                   >
                     استهلاك خدمة
                   </Badge>
                 ) : (
                   <Badge
                     variant="outline"
-                    className="border-amber-500/40 text-amber-700 bg-amber-50/70 text-[11px]"
+                    className="border-[var(--sem-warn)]/35 text-[var(--sem-warn)] bg-[var(--sem-warn-bg)] text-2xs"
                   >
                     إنتاج مخزني
                   </Badge>
@@ -92,9 +92,9 @@ export function RecipeHeader({
                   <Badge
                     variant={currentRecipe.isActive ? "default" : "secondary"}
                     className={cn(
-                      "text-[11px]",
+                      "text-2xs",
                       currentRecipe.isActive
-                        ? "bg-emerald-600 hover:bg-emerald-700 text-white"
+                        ? "badge-status-active border-transparent"
                         : "bg-muted-foreground/30 text-muted-foreground",
                     )}
                   >
@@ -146,7 +146,7 @@ export function RecipeHeader({
               {clipboardCount > 0 && (
                 <Badge
                   variant="secondary"
-                  className="size-5 p-0 flex items-center justify-center text-[10px] font-mono bg-primary/10 text-primary"
+                  className="size-5 p-0 flex items-center justify-center text-2xs font-mono bg-primary/10 text-primary"
                 >
                   {clipboardCount}
                 </Badge>
@@ -232,10 +232,11 @@ export function RecipeHeader({
               <>
                 <Button
                   type="button"
+                  variant="success"
                   size="sm"
                   onClick={handleSave}
                   disabled={writeDisabled}
-                  className="h-8 gap-1 text-xs bg-emerald-600 hover:bg-emerald-700 text-white"
+                  className="h-8 gap-1 text-xs"
                 >
                   <Save className="size-3.5" />
                   حفظ الوصفة

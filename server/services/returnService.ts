@@ -1,4 +1,5 @@
 import { lockEconomicInventoryScope, readEconomicVariant } from "./inventory/economicOwnership";
+import { reverseExcessInvoiceBadDebtWriteOffInTx } from "./commissions/badDebtWriteOff";
 import {
   releaseRedeemedCouponsForFullReturnTx,
   voidUnusedCouponsIssuedByInvoiceTx,
@@ -3997,6 +3998,27 @@ export async function returnSaleInTx(
       Number(inv.customerId),
       balanceRelief.neg(),
     );
+    const maxRetainedWriteOff =
+      input.internalCorrectionReversal || fullyReturned
+        ? money(0)
+        : Decimal.max(0, money(inv.total).minus(newReturnedTotal).minus(newPaid));
+    await reverseExcessInvoiceBadDebtWriteOffInTx(tx, {
+      invoiceId: Number(inv.id),
+      invoiceNumber: inv.invoiceNumber,
+      branchId: Number(inv.branchId),
+      customerId: Number(inv.customerId),
+      maxRetainedWriteOff,
+      reason: input.internalCorrectionReversal
+        ? "استبدال الفاتورة بتصحيح"
+        : fullyReturned
+          ? "مرتجع/إلغاء كامل للفاتورة"
+          : "مرتجع جزئي تجاوز الرصيد غير المشطوب",
+      dedupeSuffix:
+        createdReturnEntryId != null
+          ? `RET:${createdReturnEntryId}`
+          : `RETAMT:${toDbMoney(newReturnedTotal)}`,
+      actorUserId: actor.userId,
+    });
   }
   if (partialFeeDeduction.gt(0)) {
     await postRecoupedDeliveryFeeTx(partialFeeDeduction, paidConsumedByFee);

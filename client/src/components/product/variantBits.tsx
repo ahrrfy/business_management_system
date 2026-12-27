@@ -3,6 +3,7 @@
  * كلها رقيقة وتعتمد منطق `lib/variants.ts` النقيّ المُختبَر.
  */
 import { useRef, useState, useId, cloneElement, isValidElement, type ReactNode, type ReactElement } from "react";
+import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import { code128Svg } from "@/lib/printing/barcode";
 import { marginPercent, toArabicDigits } from "@/lib/variants";
@@ -94,7 +95,7 @@ export function MarginBadge({ cost, sell, className }: { cost: number | string; 
     <span
       dir="rtl"
       className={cn(
-        "inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium tabular-nums",
+        "inline-flex items-center rounded px-1.5 py-0.5 text-2xs font-medium tabular-nums",
         m.loss ? "bg-destructive/10 text-destructive" : "bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]",
         className
       )}
@@ -111,6 +112,7 @@ export function ScanButton({ onClick, title = "توليد/مسح باركود" }
       type="button"
       onClick={onClick}
       title={title}
+      aria-label={title}
       className="h-8 w-8 shrink-0 inline-flex items-center justify-center rounded-md border bg-card hover:bg-accent text-muted-foreground hover:text-primary transition-colors"
     >
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
@@ -132,7 +134,7 @@ export function MiniBarcode({ value, height = 38 }: { value: string; height?: nu
   }
   if (!svg) {
     return (
-      <span className="font-mono text-[11px] tracking-widest text-foreground/80" dir="ltr">{value}</span>
+      <span className="font-mono text-2xs tracking-widest text-foreground/80" dir="ltr">{value}</span>
     );
   }
   return <div className="max-w-full overflow-hidden" dir="ltr" dangerouslySetInnerHTML={{ __html: svg }} />;
@@ -156,7 +158,9 @@ export function Field({
   // واستعمله في htmlFor + اربط التلميح عبر aria-describedby ⇒ نقر التسمية يُركّز، وقارئ الشاشة يُعلن الاسم.
   const autoId = useId();
   const hintId = hint ? `${autoId}-hint` : undefined;
-  const el = isValidElement(children) ? (children as ReactElement<any>) : null;
+  const rawEl = isValidElement(children) ? (children as ReactElement<any>) : null;
+  const isPlainWrapper = rawEl && typeof rawEl.type === "string" && (rawEl.type === "div" || rawEl.type === "span");
+  const el = isPlainWrapper ? null : rawEl;
   const controlId = el ? (el.props.id ?? autoId) : undefined;
   const control = el
     ? cloneElement(el, {
@@ -166,11 +170,11 @@ export function Field({
     : children;
   return (
     <div className={cn("space-y-1.5", className)}>
-      <label htmlFor={controlId} className="text-sm font-medium leading-none text-foreground/90">
+      <Label htmlFor={controlId} className="text-sm font-medium leading-none text-foreground/90">
         {label} {required && <span className="text-destructive">*</span>}
-      </label>
+      </Label>
       {control}
-      {hint && <p id={hintId} className="text-[11px] text-muted-foreground leading-snug">{hint}</p>}
+      {hint && <p id={hintId} className="text-2xs text-muted-foreground leading-snug">{hint}</p>}
     </div>
   );
 }
@@ -213,6 +217,7 @@ export function ChipInput({
           </span>
         ))}
         <input
+          aria-label={placeholder || "إضافة عنصر"}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
@@ -235,8 +240,9 @@ export function ChipInput({
               <button
                 key={p}
                 type="button"
+                aria-label={`إضافة ${p}`}
                 onClick={() => add(p)}
-                className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+                className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-2xs text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
               >
                 {withDot && <ColorDot name={p} size={10} />}+ {p}
               </button>

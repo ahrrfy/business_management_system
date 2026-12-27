@@ -72,7 +72,7 @@ export function FinancialAuditFlag({
       variant={config.variant}
       className={cn(
         "max-w-full gap-1",
-        compact ? "h-5 px-1.5 text-[10px]" : "min-h-6",
+        compact ? "h-5 px-1.5 text-2xs" : "min-h-6",
         wrap && "h-auto flex-wrap justify-start whitespace-normal",
         className,
       )}

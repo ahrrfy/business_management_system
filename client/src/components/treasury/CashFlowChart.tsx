@@ -43,9 +43,9 @@ const abbreviateNumber = (n: number): string => {
   return String(Math.round(n));
 };
 
-const BRAND_INFLOW = "#0A6B53";
-const BRAND_OUTFLOW = "#DC2626";
-const AXIS_TICK = { fontSize: 11, fontFamily: "Cairo, sans-serif", fill: "var(--muted-foreground)" } as const;
+const BRAND_INFLOW = "var(--chart-cash)";
+const BRAND_OUTFLOW = "var(--chart-out)";
+const AXIS_TICK = { fontSize: 12, fontFamily: "Cairo, sans-serif", fill: "var(--muted-foreground)" } as const;
 
 export function CashFlowChart({ data, loading, height = 300 }: CashFlowChartProps) {
   const [variant, setVariant] = useState<Variant>("area");
@@ -85,7 +85,31 @@ export function CashFlowChart({ data, loading, height = 300 }: CashFlowChartProp
     <div className="rounded-xl border border-border/70 bg-card p-4 shadow-2xs font-['Cairo',sans-serif]">
       <div className="flex items-center justify-between mb-3">
         <h3 className="text-sm font-bold text-foreground">التدفّق النقدي — {data.length} يوماً</h3>
-        <div className="flex items-center gap-0.5 text-xs rounded-lg border border-border/70 bg-muted/50 p-0.5">
+        <div
+          role="tablist"
+          aria-label="نمط مخطط التدفق النقدي"
+          onKeyDown={(e) => {
+            const opts: Variant[] = ["area", "line", "bar"];
+            const idx = opts.indexOf(variant);
+            const nextIdx =
+              e.key === "ArrowLeft"
+                ? (idx + 1) % opts.length
+                : e.key === "ArrowRight"
+                  ? (idx - 1 + opts.length) % opts.length
+                  : e.key === "Home"
+                    ? 0
+                    : e.key === "End"
+                      ? opts.length - 1
+                      : -1;
+            if (nextIdx >= 0) {
+              e.preventDefault();
+              setVariant(opts[nextIdx]);
+              const btns = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+              btns[nextIdx]?.focus();
+            }
+          }}
+          className="inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 text-xs shadow-[var(--macos-trough-shadow)] backdrop-blur-lg [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
           {[
             { k: "area", label: "منطقة" },
             { k: "line", label: "خط" },
@@ -94,11 +118,15 @@ export function CashFlowChart({ data, loading, height = 300 }: CashFlowChartProp
             <button
               key={opt.k}
               type="button"
+              role="tab"
+              tabIndex={variant === opt.k ? 0 : -1}
+              aria-selected={variant === opt.k}
+              onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
               onClick={() => setVariant(opt.k as Variant)}
               className={
                 variant === opt.k
-                  ? "px-2.5 py-1 rounded-md bg-[#0A6B53] font-bold text-white shadow-2xs"
-                  : "px-2.5 py-1 rounded-md text-muted-foreground transition-colors hover:text-foreground"
+                  ? "shrink-0 whitespace-nowrap rounded-lg border border-border/80 bg-[var(--macos-pill-bg,var(--card))] px-2.5 py-1 font-bold text-foreground shadow-[var(--macos-pill-shadow)] transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))] dark:border-[#2a3850]"
+                  : "shrink-0 whitespace-nowrap rounded-lg border border-transparent px-2.5 py-1 text-muted-foreground transition-[color,background-color,border-color,box-shadow,transform] duration-150 hover:text-foreground active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]"
               }
             >
               {opt.label}

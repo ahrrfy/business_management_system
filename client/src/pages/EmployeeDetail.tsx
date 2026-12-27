@@ -182,7 +182,7 @@ export default function EmployeeDetail() {
 
       {/* 5 تبويبات مسطّحة نظيفة (قرار المالك 6) */}
       <Tabs value={tab} onValueChange={setTab}>
-        <TabsList className="flex flex-wrap">
+        <TabsList>
           <TabsTrigger value="compensation">الراتب والسلف والعمليات</TabsTrigger>
           <TabsTrigger value="overview">نظرة عامة والحضور</TabsTrigger>
           <TabsTrigger value="contracts">العقود والتنقلات</TabsTrigger>

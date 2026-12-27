@@ -943,6 +943,7 @@ function ChargesWorkspaceContent({
         {!embedded && (
           <Field label="الفرع">
             <AppSelect
+              aria-label="الفرع"
               value={String(branchId ?? "")}
               onValueChange={(value) => {
                 onBranchChange(value);
@@ -1035,11 +1036,13 @@ function ChargesWorkspaceContent({
           <UnifiedSearchInput
             value={lookupSearch}
             onChange={setLookupSearch}
+            aria-label="بحث عن عميل أو طلب أو مستفيد"
             placeholder="بحث عن عميل أو طلب أو مستفيد"
           />
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <Field label="التصنيف">
               <AppSelect
+                aria-label="التصنيف"
                 value={category}
                 onValueChange={(v) =>
                   setCategory(v as FulfillmentChargeCategory)
@@ -1056,6 +1059,7 @@ function ChargesWorkspaceContent({
             <Field label="طلب التوصيل">
               <AppSelect
                 searchable
+                aria-label="طلب التوصيل"
                 value={request}
                 onSearchChange={setLookupSearch}
                 onValueChange={(v) => {
@@ -1086,6 +1090,7 @@ function ChargesWorkspaceContent({
               <Field label="العميل">
                 <AppSelect
                   searchable
+                  aria-label="العميل"
                   value={customer}
                   onSearchChange={setLookupSearch}
                   onValueChange={setCustomer}
@@ -1131,6 +1136,7 @@ function ChargesWorkspaceContent({
                 </Field>
                 <Field label="نوع المستفيد">
                   <AppSelect
+                    aria-label="نوع المستفيد"
                     value={payeeKind}
                     onValueChange={(v) => {
                       setPayeeKind(v);
@@ -1166,6 +1172,7 @@ function ChargesWorkspaceContent({
                   <Field label="المستفيد">
                     <AppSelect
                       searchable
+                      aria-label="المستفيد"
                       value={payeeId}
                       onSearchChange={setLookupSearch}
                       onValueChange={setPayeeId}
@@ -1266,6 +1273,7 @@ function ChargesWorkspaceContent({
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
               <Field label="الإجراء">
                 <AppSelect
+                  aria-label="الإجراء"
                   value={action}
                   onValueChange={(v) => {
                     setAction(v as Exclude<Action, "create">);
@@ -1355,6 +1363,7 @@ function ChargesWorkspaceContent({
               {["refund", "remitCourier"].includes(action) && (
                 <Field label="تخصيص القبض الأصلي">
                   <AppSelect
+                    aria-label="تخصيص القبض الأصلي"
                     value={originalPayment}
                     onValueChange={setOriginalPayment}
                     disabled={disabled}
@@ -1389,6 +1398,7 @@ function ChargesWorkspaceContent({
               {action === "refundExcess" && (
                 <Field label="إيصال فائض القبض">
                   <AppSelect
+                    aria-label="إيصال فائض القبض"
                     value={originalPayment}
                     onValueChange={setOriginalPayment}
                     disabled={disabled}
@@ -1413,6 +1423,7 @@ function ChargesWorkspaceContent({
               {action === "refundCourierExcess" && (
                 <Field label="إثبات القبض الزائد الأصلي">
                   <AppSelect
+                    aria-label="إثبات القبض الزائد الأصلي"
                     value={originalPayment}
                     onValueChange={setOriginalPayment}
                     disabled={disabled}
@@ -1449,6 +1460,7 @@ function ChargesWorkspaceContent({
                   <Field label="الناقل">
                     <AppSelect
                       searchable
+                      aria-label="الناقل"
                       value={party}
                       onValueChange={setParty}
                       disabled={disabled}
@@ -1463,6 +1475,7 @@ function ChargesWorkspaceContent({
                   </Field>
                   <Field label="الإرسالية المرتبطة بالطلب">
                     <AppSelect
+                      aria-label="الإرسالية المرتبطة بالطلب"
                       value={consignment}
                       onValueChange={setConsignment}
                       disabled={disabled}
@@ -1486,6 +1499,7 @@ function ChargesWorkspaceContent({
                 <>
                   <Field label="الوسيلة الفعلية">
                     <AppSelect
+                      aria-label="الوسيلة الفعلية"
                       value={method}
                       onValueChange={(v) => {
                         setMethod(v as typeof method);
@@ -1510,6 +1524,7 @@ function ChargesWorkspaceContent({
                     <>
                       <Field label="مصدر أو وجهة النقد">
                         <AppSelect
+                          aria-label="مصدر أو وجهة النقد"
                           value={bucket}
                           onValueChange={(v) => setBucket(v as typeof bucket)}
                           disabled={disabled}
@@ -1525,6 +1540,7 @@ function ChargesWorkspaceContent({
                       {bucket === "DRAWER" && (
                         <Field label="الوردية المفتوحة">
                           <AppSelect
+                            aria-label="الوردية المفتوحة"
                             value={shift}
                             onValueChange={setShift}
                             disabled={disabled}

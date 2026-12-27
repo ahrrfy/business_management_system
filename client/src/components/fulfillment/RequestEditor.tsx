@@ -426,6 +426,7 @@ export function RequestEditor({
         <UnifiedSearchInput
           value={search}
           onChange={setSearch}
+          aria-label="بحث باسم العميل أو رقم الفاتورة أو أمر الشغل أو الهاتف"
           placeholder="بحث باسم العميل أو رقم الفاتورة أو أمر الشغل أو الهاتف"
           barcode={false}
         />

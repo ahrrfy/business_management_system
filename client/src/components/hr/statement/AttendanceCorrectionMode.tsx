@@ -18,8 +18,10 @@ export function AttendanceCorrectionMode({
   return (
     <>
       <div className="space-y-1">
-        <Label>حالة اليوم</Label>
+        <Label htmlFor="fx-day-status">حالة اليوم</Label>
         <AppSelect
+          id="fx-day-status"
+          aria-label="حالة اليوم"
           className="h-9 border-input px-2 text-sm"
           value={fix.status}
           onValueChange={(v) => {
@@ -102,7 +104,7 @@ export function AttendanceCorrectionMode({
               }`}
             >
               <div className="font-semibold">دوام متّصل (فترة واحدة)</div>
-              <div className="text-[10px] text-muted-foreground">
+              <div className="text-2xs text-muted-foreground">
                 دخول وانصراف مع خيار طرح استراحة/زمنية
               </div>
             </button>
@@ -146,7 +148,7 @@ export function AttendanceCorrectionMode({
               <div className="font-semibold">
                 دوام مجزّأ / فترتان (خروج وعودة)
               </div>
-              <div className="text-[10px] text-muted-foreground">
+              <div className="text-2xs text-muted-foreground">
                 خروج للاستراحة أو زمنية ثم عودة لإكمال الدوام
               </div>
             </button>

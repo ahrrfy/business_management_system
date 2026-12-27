@@ -4,6 +4,7 @@
  * ========================================================================== */
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
+import { isSafeAttachmentUrl } from "@shared/attachmentUrl";
 import { EMPLOYMENT_STATUS_KEYS, PAY_TYPE_KEYS } from "@shared/hr";
 import {
   NOT_ADMIN_ERR_MSG,
@@ -101,7 +102,10 @@ const employeeInput = z.object({
   emergencyContactName: z.string().trim().max(150).optional(),
   emergencyContactPhone: z.string().trim().max(20).optional(),
   colorTag: z.string().trim().max(20).optional(),
-  photoUrl: z.string().optional(),
+  photoUrl: z.string().max(1_500_000).optional().refine(
+    (v) => isSafeAttachmentUrl(v),
+    "رابط الصورة غير آمن أو بصيغة غير مدعومة.",
+  ),
   education: z.array(educationItem).nullish(),
   annualLeaveBalance: z.number().finite().min(0).max(9999999.99).multipleOf(0.01).nullish(),
   sickLeaveBalance: z.number().finite().min(0).max(9999999.99).multipleOf(0.01).nullish(),

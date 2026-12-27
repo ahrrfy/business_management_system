@@ -285,8 +285,10 @@ export default function BalanceSheet() {
       filters={
         <div className="flex flex-wrap items-end gap-3">
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground">الفرع</label>
+            <label htmlFor="balance-sheet-branch" className="text-2xs text-muted-foreground">الفرع</label>
             <AppSelect
+              id="balance-sheet-branch"
+              aria-label="الفرع"
               className="h-9"
               value={String(branchId)}
               onValueChange={(next) => setBranchId(next ? Number(next) : "")}
@@ -300,10 +302,11 @@ export default function BalanceSheet() {
             </AppSelect>
           </div>
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground">
+            <label htmlFor="balancesheet-asof" className="text-2xs text-muted-foreground">
               كما في تاريخ
             </label>
             <Input
+              id="balancesheet-asof"
               type="date"
               dir="ltr"
               value={asOf}
@@ -313,7 +316,7 @@ export default function BalanceSheet() {
             />
             {asOf && inventoryValuation && (
               <span
-                className={`text-[10px] rounded-md px-1.5 py-0.5 font-semibold ${
+                className={`text-2xs rounded-md px-1.5 py-0.5 font-semibold ${
                   inventoryValuation.source === "SNAPSHOT"
                     ? "badge-status-active"
                     : "badge-stock-low"

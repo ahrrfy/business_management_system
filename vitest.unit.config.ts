@@ -10,6 +10,8 @@ export const UNIT_TEST_FILES: string[] = [
   "server/services/__tests__/pr2UiPrintAndCrons.unit.test.ts",
   "server/services/__tests__/pr3WorkOrderLifecycle.unit.test.ts",
   "server/services/__tests__/pr4CommissionsAndBadDebt.unit.test.ts",
+  "server/services/__tests__/bookReversalNetting.unit.test.ts",
+  "server/services/import/__tests__/partyIdentity.unit.test.ts",
   "server/services/__tests__/pr5PosReceptionReturns.unit.test.ts",
   "server/services/__tests__/waveBBlindCloseAndSecurity.unit.test.ts",
   "server/services/__tests__/waveC2AccountingCommissionsGl.unit.test.ts",
@@ -948,6 +950,10 @@ export const UNIT_TEST_FILES: string[] = [
   "shared/printDesignConfig.test.ts",
   "server/services/__tests__/printDesignAndBlindCount.unit.test.ts",
   "client/src/lib/printing/printCanvasIntegration.test.ts",
+  "client/src/components/promotions/__tests__/LiveReceiptPreview.unit.test.tsx",
+  "client/src/pages/__tests__/anomalyWatchSearchAndParity.unit.test.ts",
+  "client/src/components/store-admin/__tests__/bannerStudio.test.tsx",
+  "server/services/__tests__/deepForensicFixes.unit.test.ts",
 ];
 
 export default defineConfig({

@@ -328,17 +328,17 @@ export default function Users() {
                 {row.original.isActive ? "مفعّل" : "معطّل"}
               </span>
               {r.isTemporarilyLocked && (
-                <span className="inline-block rounded-full px-2 py-0.5 text-[11px] bg-destructive/15 text-destructive font-semibold">
+                <span className="inline-block rounded-full px-2 py-0.5 text-xs bg-destructive/15 text-destructive font-semibold">
                   مقفل مؤقتاً
                 </span>
               )}
               {r.isTempPasswordExpired && (
-                <span className="inline-block rounded-full px-2 py-0.5 text-[11px] bg-[var(--sem-warn-bg)] text-[var(--sem-warn)] font-medium">
+                <span className="inline-block rounded-full px-2 py-0.5 text-xs bg-[var(--sem-warn-bg)] text-[var(--sem-warn)] font-medium">
                   انتهت مهلة 72س
                 </span>
               )}
               {r.isAccessExpired && (
-                <span className="inline-block rounded-full px-2 py-0.5 text-[11px] bg-muted text-muted-foreground">
+                <span className="inline-block rounded-full px-2 py-0.5 text-xs bg-muted text-muted-foreground">
                   منتهي الصلاحية
                 </span>
               )}

@@ -112,7 +112,7 @@ export function ContentDraftHistory({
               </div>
               {Array.isArray((saved as { events?: Array<{ id: number; action: string; actorName: string | null; note: string | null }> }).events) &&
                 ((saved as { events?: Array<{ id: number; action: string; actorName: string | null; note: string | null }> }).events?.length ?? 0) > 0 && (
-                  <div className="border-t pt-1 text-[11px] text-muted-foreground space-y-0.5">
+                  <div className="border-t pt-1 text-2xs text-muted-foreground space-y-0.5">
                     {(saved as { events: Array<{ id: number; action: string; actorName: string | null; note: string | null }> }).events.map((ev) => (
                       <div key={ev.id} className="flex flex-wrap items-center gap-1.5">
                         <span className="font-semibold text-foreground/80">{ev.action}</span>

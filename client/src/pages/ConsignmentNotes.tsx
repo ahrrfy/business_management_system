@@ -6,6 +6,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { ImageUploader, type ImageItem } from "@/components/form/ImageUploader";
+import { SaveBar } from "@/components/form/SaveBar";
 import { FilterField } from "@/components/list/FilterField";
 import { ListToolbar } from "@/components/list/ListToolbar";
 import { PageHeader } from "@/components/PageHeader";
@@ -109,11 +110,11 @@ export default function ConsignmentNotes() {
         meta: { kind: "status" },
         cell: ({ row }) => (
           <span className="inline-flex items-center gap-1">
-            <span className={cn("rounded px-1.5 py-0.5 text-[10px] font-bold", TYPE_META[row.original.noteType as NoteType].cls)}>
+            <span className={cn("rounded px-1.5 py-0.5 text-2xs font-bold", TYPE_META[row.original.noteType as NoteType].cls)}>
               {TYPE_META[row.original.noteType as NoteType].label}
             </span>
             {row.original.isVoided ? (
-              <span className="rounded bg-destructive/10 px-1.5 py-0.5 text-[10px] font-bold text-destructive">
+              <span className="rounded bg-destructive/10 px-1.5 py-0.5 text-2xs font-bold text-destructive">
                 ملغى
               </span>
             ) : null}
@@ -142,7 +143,13 @@ export default function ConsignmentNotes() {
         meta: { kind: "actions" },
         cell: ({ row }) => (
           <div className="inline-flex items-center gap-1">
-            <Button size="sm" variant="ghost" onClick={() => printFromNote(row.original.id)} title="طباعة السند">
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label={`طباعة السند ${row.original.noteNumber}`}
+              onClick={() => printFromNote(row.original.id)}
+              title="طباعة السند"
+            >
               <Printer aria-hidden className="size-4" />
             </Button>
             {!row.original.isVoided && (
@@ -151,6 +158,7 @@ export default function ConsignmentNotes() {
                 variant="ghost"
                 className="text-destructive hover:text-destructive"
                 disabled={voidMut.isPending}
+                aria-label={`إلغاء السند ${row.original.noteNumber}`}
                 title="إلغاء السند وعكس حركات المخزون"
                 onClick={async () => {
                   const ok = await confirm({
@@ -273,10 +281,10 @@ export default function ConsignmentNotes() {
                     </FilterField>
                   )}
                   <FilterField label="من">
-                    <Input type="date" className={dateCls} value={f.from} onChange={(e) => patchFilters({ from: e.target.value })} />
+                    <Input aria-label="من تاريخ" type="date" className={dateCls} value={f.from} onChange={(e) => patchFilters({ from: e.target.value })} />
                   </FilterField>
                   <FilterField label="إلى">
-                    <Input type="date" className={dateCls} value={f.to} onChange={(e) => patchFilters({ to: e.target.value })} />
+                    <Input aria-label="إلى تاريخ" type="date" className={dateCls} value={f.to} onChange={(e) => patchFilters({ to: e.target.value })} />
                   </FilterField>
                 </div>
               }
@@ -393,10 +401,16 @@ function NoteForm({ branchId, onSaved }: { branchId: number; onSaved: () => void
     setLineSeq((n) => n + 1);
   }
 
-  function submit() {
+  function submit(): void {
     if (create.isPending) return;
-    if (!consignorId) return notify.err("اختر المودِع");
-    if (!lines.length) return notify.err("أضف منتجاً واحداً على الأقل");
+    if (!consignorId) {
+      notify.err("اختر المودِع");
+      return;
+    }
+    if (!lines.length) {
+      notify.err("أضف منتجاً واحداً على الأقل");
+      return;
+    }
     create.mutate({
       noteType, consignorId, branchId, clientRequestId,
       notes: notes.trim() || null,
@@ -430,8 +444,16 @@ function NoteForm({ branchId, onSaved }: { branchId: number; onSaved: () => void
     );
   }
 
+  const blockedBy = [
+    ...(!consignorId ? ["اختر المودِع"] : []),
+    ...(!lines.length ? ["أضف منتجاً واحداً على الأقل"] : []),
+    ...(lines.some((l) => !l.quantity || Number(l.quantity) <= 0)
+      ? ["أدخل كمية صحيحة أكبر من صفر لكل سطر"]
+      : []),
+  ];
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 pb-28">
       {/* النوع + المودِع */}
       <Card>
         <CardHeader className="pb-3"><CardTitle className="text-base flex items-center gap-2"><Handshake aria-hidden className="size-4 text-[var(--sem-warn)]" /> سند جديد</CardTitle></CardHeader>
@@ -447,7 +469,15 @@ function NoteForm({ branchId, onSaved }: { branchId: number; onSaved: () => void
             ))}
           </div>
           <div className="space-y-1.5 max-w-md">
-            <Label>المودِع <span className="text-destructive">*</span></Label>
+            {consignorId ? (
+              <span className="block text-sm font-medium leading-none">
+                المودِع <span className="text-destructive">*</span>
+              </span>
+            ) : (
+              <Label htmlFor="consignment-note-consignor">
+                المودِع <span className="text-destructive">*</span>
+              </Label>
+            )}
             {consignorId ? (
               <div className="flex items-center justify-between rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-3 py-2">
                 <span className="text-sm font-medium text-[var(--sem-warn)]">{consignorName}</span>
@@ -455,7 +485,7 @@ function NoteForm({ branchId, onSaved }: { branchId: number; onSaved: () => void
               </div>
             ) : (
               <div className="relative">
-                <UnifiedSearchInput debounceMs={0} value={q} onChange={setQ} placeholder="ابحث عن مودِع…" barcode={false} />
+                <UnifiedSearchInput id="consignment-note-consignor" debounceMs={0} value={q} onChange={setQ} placeholder="ابحث عن مودِع…" barcode={false} />
                 {(consignorSearch.data?.rows.length ?? 0) > 0 && (
                   <div className="absolute z-20 mt-1 max-h-56 w-full overflow-auto rounded-md border bg-popover shadow-md">
                     {consignorSearch.data!.rows.map((r) => (
@@ -502,14 +532,14 @@ function NoteForm({ branchId, onSaved }: { branchId: number; onSaved: () => void
             {lines.length > 0 && (
               <ScrollTableShell bordered={false} showColumnVisibility={false}>
                 <table className="w-full text-sm">
-                  <thead className="bg-muted/50"><tr><th className="p-2">الاتجاه</th><th className="p-2">المنتج</th><th className="p-2">الكمية</th><th className="p-2"></th></tr></thead>
+                  <thead className="bg-muted/50"><tr><th className="p-2">الاتجاه</th><th className="p-2">المنتج</th><th className="p-2">الكمية</th><th className="p-2"><span className="sr-only">إجراءات</span></th></tr></thead>
                   <tbody>
                     {lines.map((l) => (
                       <tr key={l.key} className="border-t">
-                        <td className="p-2"><span className={cn("rounded px-1.5 py-0.5 text-[10px] font-bold", l.direction === "IN" ? "bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]" : "bg-[var(--sem-neg-bg)] text-[var(--sem-neg)]")}>{l.direction === "IN" ? "إيداع" : "سحب"}</span></td>
+                        <td className="p-2"><span className={cn("rounded px-1.5 py-0.5 text-2xs font-bold", l.direction === "IN" ? "bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]" : "bg-[var(--sem-neg-bg)] text-[var(--sem-neg)]")}>{l.direction === "IN" ? "إيداع" : "سحب"}</span></td>
                         <td className="p-2">{l.label}</td>
                         {/* المخزون بالوحدة الأساس عدد صحيح (§٥) — يُرفَض إدخال كسور من الأصل. */}
-                        <td className="p-2 w-28"><Input dir="ltr" inputMode="numeric" value={l.quantity} onChange={(e) => setLines((ls) => ls.map((x) => x.key === l.key ? { ...x, quantity: e.target.value.replace(/[^\d]/g, "") } : x))} className="h-8" /></td>
+                        <td className="p-2 w-28"><Input aria-label={`كمية ${l.label}`} dir="ltr" inputMode="numeric" value={l.quantity} onChange={(e) => setLines((ls) => ls.map((x) => x.key === l.key ? { ...x, quantity: e.target.value.replace(/[^\d]/g, "") } : x))} className="h-8" /></td>
                         <td className="p-2"><button type="button" onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))} aria-label="حذف"><X aria-hidden className="size-4 text-muted-foreground hover:text-destructive" /></button></td>
                       </tr>
                     ))}
@@ -527,8 +557,10 @@ function NoteForm({ branchId, onSaved }: { branchId: number; onSaved: () => void
           <CardHeader className="pb-3"><CardTitle className="text-base">التوثيق</CardTitle></CardHeader>
           <CardContent className="space-y-3">
             <div className="space-y-1">
-              <Label>صورة السند الموقَّع (اختياري)</Label>
-              <ImageUploader value={images} onChange={setImages} maxItems={1} singlePrimary={false} hint="صورة السند بتوقيع المودِع — اختيارية، موصى بها للسحب/الاستبدال." />
+              <span id="consignment-signed-image-label" className="block text-sm font-medium leading-none">صورة السند الموقَّع (اختياري)</span>
+              <div role="group" aria-labelledby="consignment-signed-image-label">
+                <ImageUploader value={images} onChange={setImages} maxItems={1} singlePrimary={false} hint="صورة السند بتوقيع المودِع — اختيارية، موصى بها للسحب/الاستبدال." />
+              </div>
             </div>
             <div className="space-y-1">
               <Label htmlFor="notes">ملاحظات</Label>
@@ -538,12 +570,13 @@ function NoteForm({ branchId, onSaved }: { branchId: number; onSaved: () => void
         </Card>
       )}
 
-      <div className="sticky bottom-0 z-10 flex items-center gap-2 border-t bg-background/95 py-3 backdrop-blur">
-        <Button onClick={submit} disabled={create.isPending || !consignorId || !lines.length}>
-          {create.isPending ? ACTION_LABELS.saving : "حفظ السند"}
-        </Button>
-        <Button variant="outline" onClick={onSaved}>إلغاء</Button>
-      </div>
+      <SaveBar
+        onSave={submit}
+        onCancel={onSaved}
+        isPending={create.isPending}
+        blockedBy={blockedBy}
+        saveLabel="حفظ السند"
+      />
     </div>
   );
 }

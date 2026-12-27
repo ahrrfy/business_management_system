@@ -989,7 +989,7 @@ export default function PurchaseEdit() {
               placeholder="مثال: تعديل كمية البند الثاني وفق عرض المورد المحدّث"
               onChange={(event) => setRevisionReason(event.target.value)}
             />
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-2xs text-muted-foreground">
               مطلوب لتوثيق المراجعة ومطابقة الاعتماد.
             </p>
           </section>

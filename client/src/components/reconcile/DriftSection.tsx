@@ -42,13 +42,13 @@ export function DriftSection({
           <div className="flex items-center gap-2 min-w-0">
             <h2 className="text-xs font-semibold shrink-0">{title}</h2>
             {!isClean && (
-              <p className="text-[11px] text-muted-foreground truncate">{desc}</p>
+              <p className="text-2xs text-muted-foreground truncate">{desc}</p>
             )}
           </div>
           <div className="flex shrink-0 items-center gap-2">
             {action}
             <span
-              className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold inline-flex items-center gap-1 ${
+              className={`shrink-0 rounded-full px-2.5 py-0.5 text-2xs font-semibold inline-flex items-center gap-1 ${
                 isClean ? "badge-status-active" : "bg-[var(--sem-neg-bg)] text-[var(--sem-neg)]"
               }`}
             >
@@ -107,7 +107,7 @@ export function DriftSection({
                     {row.original.note && (
                       <span
                         dir="rtl"
-                        className="mr-2 inline-block rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-1.5 py-0.5 text-[11px] font-bold text-[var(--sem-warn)]"
+                        className="mr-2 inline-block rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-1.5 py-0.5 text-2xs font-bold text-[var(--sem-warn)]"
                       >
                         {row.original.note}
                       </span>

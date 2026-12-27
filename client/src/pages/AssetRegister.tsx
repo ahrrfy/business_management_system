@@ -72,7 +72,7 @@ const assetColumns: ColumnDef<AssetRow, unknown>[] = [
     cell: ({ row }) =>
       row.original.custodianName ? (
         <div className="flex items-center gap-1.5">
-          <span className="inline-flex size-6 items-center justify-center rounded-full bg-primary/10 text-primary text-[10px] font-semibold">
+          <span className="inline-flex size-6 items-center justify-center rounded-full bg-primary/10 text-primary text-2xs font-semibold">
             {initials(row.original.custodianName)}
           </span>
           <span className="text-xs">{row.original.custodianName}</span>

@@ -207,9 +207,15 @@ export function MarkPickedUpDialog({ order, pending, canSelfApproveDebt = false,
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" dir="rtl" onClick={onClose}>
-      <div className="w-full max-w-md rounded-2xl bg-card p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
-        <h3 className="mb-1 text-lg font-extrabold">تسليم «{order.title}» مباشرةً للعميل</h3>
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[var(--pos-overlay)] backdrop-blur-sm p-4" dir="rtl" onClick={onClose}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="mark-picked-up-dialog-title"
+        className="w-full max-w-md rounded-2xl border border-border/80 bg-card p-6 shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <h3 id="mark-picked-up-dialog-title" className="mb-1 text-lg font-extrabold">تسليم «{order.title}» مباشرةً للعميل</h3>
         <p className="mb-4 text-xs text-muted-foreground">{order.orderNumber}</p>
         <div className="mb-3 space-y-1 rounded-md border bg-muted/30 p-3 text-sm">
           <div className="flex justify-between"><span className="text-muted-foreground">إجمالي الطلب{D(order.extraTotal ?? 0).gt(0) ? " (شامل الأجور الإضافية)" : ""}</span><span dir="ltr" className="tabular-nums">{fmt(order.salePrice)} د.ع</span></div>
@@ -239,8 +245,8 @@ export function MarkPickedUpDialog({ order, pending, canSelfApproveDebt = false,
             <MoneyInput value={payAmount} onChange={(v) => { setPayTouched(true); setPayAmount(v); setExternalAttempt(null); }} placeholder="المبلغ المقبوض" ariaLabel="مبلغ الدفعة" className="h-11" />
           </div>
           <div className="space-y-1">
-            <Label>طريقة الدفع</Label>
-            <AppSelect value={payMethod} onValueChange={(v) => { setPayMethod(v as Method); setPayReference(""); setExternalAttempt(null); }} className="h-11">
+            <Label htmlFor="pickup-pay-method">طريقة الدفع</Label>
+            <AppSelect id="pickup-pay-method" aria-label="طريقة الدفع" value={payMethod} onValueChange={(v) => { setPayMethod(v as Method); setPayReference(""); setExternalAttempt(null); }} className="h-11">
               {METHODS.map((m) => <option key={m.v} value={m.v} disabled={!isPosPaymentMethodEnabled(m.v)}>{m.label}</option>)}
             </AppSelect>
           </div>
@@ -286,12 +292,12 @@ export function MarkPickedUpDialog({ order, pending, canSelfApproveDebt = false,
               <span dir="ltr" className="tabular-nums font-mono text-sm">{fmt(unpaidRemainder.toFixed(2))} د.ع</span>
             </div>
             {noCustomerLinked ? (
-              <p className="text-destructive font-semibold text-[11px] leading-relaxed">
+              <p className="text-destructive font-semibold text-2xs leading-relaxed">
                 الطلب غير مربوط بعميل مسجّل — لا يمكن ترحيل المتبقي للذمة. حصّل المبلغ كاملاً أو اربط الطلب بعميل أولاً.
               </p>
             ) : canDirectCredit ? (
               <>
-                <p className="text-muted-foreground text-[11px] leading-relaxed">
+                <p className="text-muted-foreground text-2xs leading-relaxed">
                   عميل آجل مؤهّل — يمكنك ترحيل المتبقي لحسابه الآجل مباشرةً ضمن السقف المعتمد دون الحاجة لاعتماد مدير.
                 </p>
                 {addToCustomerDebt ? (
@@ -324,7 +330,7 @@ export function MarkPickedUpDialog({ order, pending, canSelfApproveDebt = false,
               </>
             ) : (
               <>
-                <p className="text-muted-foreground text-[11px] leading-relaxed">
+                <p className="text-muted-foreground text-2xs leading-relaxed">
                   {order.creditBlockReason ??
                     "وفقاً لسياسة الرقابة المالية، يُمنع تسليم الطلب بمتبقٍ غير مستحصل إلا بعد استيفاء المبلغ كاملاً أو الحصول على اعتماد المسؤول لتحويله إلى ذمة العميل."}
                 </p>

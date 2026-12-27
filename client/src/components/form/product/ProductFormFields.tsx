@@ -242,7 +242,7 @@ export function ProductFormFields({
               className="md:col-span-3"
             >
               <div className="flex items-center gap-2">
-                <Input id="product-name" value={model.productName} onChange={(e) => set({ productName: e.target.value })} placeholder="اسم المنتج الكامل" dir="auto" />
+                <Input id="product-name" aria-label="اسم المنتج" value={model.productName} onChange={(e) => set({ productName: e.target.value })} placeholder="اسم المنتج الكامل" dir="auto" />
                 {composed && composed !== model.productName.trim() && (
                   <Button type="button" variant="outline" size="sm" className="shrink-0 whitespace-nowrap" onClick={() => set({ productName: composed })} title="تركيب الاسم من النوع/الماركة/الموديل">
                     <RefreshCw aria-hidden className="size-3.5" />
@@ -286,7 +286,7 @@ export function ProductFormFields({
                   <img src={primaryImage.displayUrl || primaryImage.dataUrl || primaryImage.url} alt={name || "صورة المنتج"} className="h-full w-full object-cover" />
                 </div>
               ) : (
-                <div className="flex aspect-[4/3] items-center justify-center bg-card px-3 text-center font-mono text-[11px] text-muted-foreground">
+                <div className="flex aspect-[4/3] items-center justify-center bg-card px-3 text-center font-mono text-xs text-muted-foreground">
                   {isEdit ? (name || "—") : "— تُضاف الصورة بعد الحفظ عبر الاستوديو —"}
                 </div>
               )}
@@ -295,7 +295,7 @@ export function ProductFormFields({
                 <div className="flex flex-wrap gap-1">{model.baseSku && <Badge variant="outline" dir="ltr">{model.baseSku}</Badge>}</div>
                 {model.variants.length > 0 && (
                   <div className="flex flex-wrap items-center gap-1.5 border-t pt-1">
-                    <span className="text-[11px] text-muted-foreground" dir="ltr">{model.variants.length} متغيّر ({activeCount} مفعّل):</span>
+                    <span className="text-xs text-muted-foreground" dir="ltr">{model.variants.length} متغيّر ({activeCount} مفعّل):</span>
                     {model.variants.slice(0, 10).map((v) => <ColorDot key={v.id} name={v.color} hex={v.colorHex} />)}
                   </div>
                 )}
@@ -323,13 +323,14 @@ export function ProductFormFields({
           >
             <MoneyInput
               id="product-cost"
+              ariaLabel={facts?.isBundle ? "تكلفة البكج (د.ع)" : costLabel}
               value={model.costPrice}
               onChange={(costPrice) => set({ costPrice })}
               placeholder={facts?.isBundle || model.isBundle ? "محسوبة آلياً" : "150"}
               disabled={sharedCostLocked}
             />
             {isEdit && hasNonOverrideDbStock && !model.consignment.isConsignment && !facts?.isConsignment && !facts?.isBundle && !model.isBundle && (
-              <p className="mt-1 text-[11px] font-medium leading-normal text-[var(--sem-warn)]">
+              <p className="mt-1 text-xs font-medium leading-normal text-[var(--sem-warn)]">
                 مقفل لوجود رصيد فعلي؛ للمتغيّرات الصفرية استعمل «استثناء بسعر خاص»، وللمخزون القائم استعمل إعادة تقييم التكلفة.
               </p>
             )}
@@ -343,6 +344,7 @@ export function ProductFormFields({
                 return (
                   <div className="mt-1.5 space-y-1.5">
                     <Input
+                      aria-label="سبب تعديل التكلفة"
                       value={model.costChangeReason}
                       onChange={(e) => set({ costChangeReason: e.target.value })}
                       placeholder={mandatory ? "سبب تعديل التكلفة الجوهري (الزامي — 10 احرف فاكثر)" : "سبب تعديل التكلفة (للتدقيق)"}
@@ -351,8 +353,9 @@ export function ProductFormFields({
                     />
                     {sev === "catastrophic" && !facts?.actorIsOwner && (
                       <div className="space-y-1 rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] p-2">
-                        <p className="text-[11px] font-bold text-[var(--sem-warn)]">تغيير تكلفة كارثي — يتطلب اعتماد مدير ثان مستقل:</p>
+                        <p className="text-xs font-bold text-[var(--sem-warn)]">تغيير تكلفة كارثي — يتطلب اعتماد مدير ثان مستقل:</p>
                         <Input
+                          aria-label="البريد او اسم المستخدم للمدير المعتمد"
                           value={model.managerApprovalEmail ?? ""}
                           onChange={(e) => set({ managerApprovalEmail: e.target.value })}
                           placeholder="البريد او اسم المستخدم للمدير المعتمد"
@@ -361,6 +364,7 @@ export function ProductFormFields({
                         />
                         <Input
                           type="password"
+                          aria-label="كلمة مرور المدير المعتمد"
                           value={model.managerApprovalPassword ?? ""}
                           onChange={(e) => set({ managerApprovalPassword: e.target.value })}
                           placeholder="كلمة مرور المدير المعتمد"
@@ -410,6 +414,7 @@ export function ProductFormFields({
               {/* Codex #1010: تفعيلُ الخدمة يمسح «يُباع بالطلب» **والأمانة** معاً — حقلُ الأمانة يختفي (لا خدمةَ أمانة)
                   لكنّ علمَه يبقى في النموذج فيرسله الحفظ ويرفضه `assertConsignmentValid`. */}
               <Switch
+                aria-label="خدمة بلا مخزون"
                 checked={model.isService}
                 onCheckedChange={(isService) =>
                   set({
@@ -438,7 +443,7 @@ export function ProductFormFields({
             }
           >
             <div className="flex h-9 items-center gap-2">
-              <Switch checked={model.allowBackorder} onCheckedChange={(allowBackorder) => set({ allowBackorder })} disabled={backorderBlocked} />
+              <Switch aria-label="يباع بالطلب قبل التوريد" checked={model.allowBackorder} onCheckedChange={(allowBackorder) => set({ allowBackorder })} disabled={backorderBlocked} />
               <span className="text-xs text-muted-foreground">{model.allowBackorder ? "مسموح" : "متوقف"}</span>
             </div>
           </Field>
@@ -449,6 +454,7 @@ export function ProductFormFields({
             >
               <div className="flex h-9 items-center gap-2">
                 <Switch
+                  aria-label="تنفيذ أمر شغل خدمي بلا خامات"
                   checked={model.allowZeroMaterialsWorkOrder}
                   onCheckedChange={(allowZeroMaterialsWorkOrder) => set({ allowZeroMaterialsWorkOrder })}
                 />
@@ -467,19 +473,19 @@ export function ProductFormFields({
             }
           >
             <div className="flex h-9 items-center gap-2">
-              <Switch checked={model.isCustomizable} onCheckedChange={(isCustomizable) => set({ isCustomizable })} />
+              <Switch aria-label="قابل للتخصيص" checked={model.isCustomizable} onCheckedChange={(isCustomizable) => set({ isCustomizable })} />
               <span className="text-xs text-muted-foreground">{model.isCustomizable ? "قابل للطباعة أو التخصيص" : "جاهز للبيع المباشر"}</span>
             </div>
           </Field>
           <Field label="التوصيات الآلية" hint="يكمل العلاقات اليدوية بمنتجات متاحة من نفس التصنيف.">
             <div className="flex h-9 items-center gap-2">
-              <Switch checked={model.allowAutoCartRecommendations} onCheckedChange={(allowAutoCartRecommendations) => set({ allowAutoCartRecommendations })} />
+              <Switch aria-label="التوصيات الآلية" checked={model.allowAutoCartRecommendations} onCheckedChange={(allowAutoCartRecommendations) => set({ allowAutoCartRecommendations })} />
               <span className="text-xs text-muted-foreground">{model.allowAutoCartRecommendations ? "مسموح" : "متوقف"}</span>
             </div>
           </Field>
           <Field label="حالة المنتج">
             <div className="flex h-9 items-center gap-2">
-              <Switch checked={model.isActive} onCheckedChange={(isActive) => set({ isActive })} />
+              <Switch aria-label="حالة المنتج" checked={model.isActive} onCheckedChange={(isActive) => set({ isActive })} />
               <span className="text-xs text-muted-foreground">{model.isActive ? "مفعّل" : "معطّل"}</span>
             </div>
           </Field>
@@ -536,6 +542,7 @@ export function ProductFormFields({
           >
             <div className="flex h-9 items-center gap-2">
               <Switch
+                aria-label="النشر في المتجر الإلكتروني"
                 checked={model.showInStore && isSellableGood}
                 onCheckedChange={(showInStore) => set({ showInStore })}
                 disabled={!isSellableGood}
@@ -558,6 +565,7 @@ export function ProductFormFields({
             {!printPosBlocked ? (
               <div className="flex h-9 items-center gap-2">
                 <Switch
+                  aria-label="نقطة الطباعة والاستنساخ"
                   checked={model.showInPrintPos}
                   onCheckedChange={(showInPrintPos) => set({ showInPrintPos })}
                 />
@@ -565,7 +573,7 @@ export function ProductFormFields({
               </div>
             ) : (
               <div className="flex h-9 items-center">
-                <Badge variant="outline" className="text-[11px]">
+                <Badge variant="outline" className="text-xs">
                   غير متاح للبكجات أو الخامات
                 </Badge>
               </div>
@@ -585,12 +593,12 @@ export function ProductFormFields({
           >
             {model.isService ? (
               <div className="flex h-9 items-center gap-2">
-                <Switch checked={model.showInReception} onCheckedChange={(showInReception) => set({ showInReception })} />
+                <Switch aria-label="كاشير الاستقبال" checked={model.showInReception} onCheckedChange={(showInReception) => set({ showInReception })} />
                 <span className="text-xs text-muted-foreground">{model.showInReception ? "يظهر" : "مخفيّ"}</span>
               </div>
             ) : (
               <div className="flex h-9 items-center">
-                <Badge variant={isSellableGood ? "secondary" : "outline"} className="text-[11px]">
+                <Badge variant={isSellableGood ? "secondary" : "outline"} className="text-xs">
                   {isSellableGood ? "يظهر تلقائياً (سلعة للبيع)" : "محجوب تلقائياً (خامة / تشغيل)"}
                 </Badge>
               </div>
@@ -610,12 +618,12 @@ export function ProductFormFields({
           >
             {model.isService ? (
               <div className="flex h-9 items-center gap-2">
-                <Switch checked={model.showInQuotations} onCheckedChange={(showInQuotations) => set({ showInQuotations })} />
+                <Switch aria-label="عروض الأسعار" checked={model.showInQuotations} onCheckedChange={(showInQuotations) => set({ showInQuotations })} />
                 <span className="text-xs text-muted-foreground">{model.showInQuotations ? "يظهر" : "مخفيّ"}</span>
               </div>
             ) : (
               <div className="flex h-9 items-center">
-                <Badge variant={isSellableGood ? "secondary" : "outline"} className="text-[11px]">
+                <Badge variant={isSellableGood ? "secondary" : "outline"} className="text-xs">
                   {isSellableGood ? "يظهر تلقائياً (سلعة للبيع)" : "محجوب تلقائياً (خامة / تشغيل)"}
                 </Badge>
               </div>
@@ -635,12 +643,12 @@ export function ProductFormFields({
           >
             {model.isService ? (
               <div className="flex h-9 items-center gap-2">
-                <Switch checked={model.showInAdvancedSales} onCheckedChange={(showInAdvancedSales) => set({ showInAdvancedSales })} />
+                <Switch aria-label="فواتير المبيعات المتقدمة" checked={model.showInAdvancedSales} onCheckedChange={(showInAdvancedSales) => set({ showInAdvancedSales })} />
                 <span className="text-xs text-muted-foreground">{model.showInAdvancedSales ? "يظهر" : "مخفيّ"}</span>
               </div>
             ) : (
               <div className="flex h-9 items-center">
-                <Badge variant={isSellableGood ? "secondary" : "outline"} className="text-[11px]">
+                <Badge variant={isSellableGood ? "secondary" : "outline"} className="text-xs">
                   {isSellableGood ? "يظهر تلقائياً (سلعة للبيع)" : "محجوب تلقائياً (خامة / تشغيل)"}
                 </Badge>
               </div>

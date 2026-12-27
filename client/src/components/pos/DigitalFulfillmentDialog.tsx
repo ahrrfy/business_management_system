@@ -331,7 +331,7 @@ export function DigitalFulfillmentDialog({
                     <span style={{ display: "block", fontSize: 12, fontWeight: 500 }}>الكمية 1 · الصافي المحصّل {fmtAr(it.chargeAmount)} د.ع</span>
                   </span>
                   {it.providerReference && (
-                    <span style={{ fontSize: 11.5, color: C.mutedFg, direction: "ltr", fontFamily: "monospace" }}>{it.providerReference}</span>
+                    <span style={{ fontSize: "var(--text-xs)", color: C.mutedFg, direction: "ltr", fontFamily: "monospace" }}>{it.providerReference}</span>
                   )}
                   <span style={{ fontSize: 12, fontWeight: 800, color: done ? C.success : bad ? C.danger : C.mutedFg, whiteSpace: "nowrap" }}>
                     {STATUS_LABEL[it.fulfillmentStatus] ?? it.fulfillmentStatus}

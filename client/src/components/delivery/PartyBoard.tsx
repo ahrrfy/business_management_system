@@ -76,7 +76,7 @@ function BucketCell({ row, col }: { row: PartyBoardRow; col: BoardBucketColumn }
       title={`${label.tooltip} — افتح طرود «${row.partyName}» في قيد التوصيل`}
     >
       <span className="text-sm font-black tabular-nums">{b.count}</span>
-      <span className="text-[10px] font-bold tabular-nums" dir="ltr">{fmt(b.amount)} د.ع</span>
+      <span className="text-2xs font-bold tabular-nums" dir="ltr">{fmt(b.amount)} د.ع</span>
     </Link>
   );
 }
@@ -101,7 +101,7 @@ export function PartyBoard({ rows, loading, isError, errorMessage = null, onRetr
             <button type="button" className="text-start font-bold text-primary hover:underline" onClick={() => onOpenDetail(row.original)}>
               {row.original.partyName}
             </button>
-            <span className="flex flex-wrap items-center gap-1 text-[10px] text-muted-foreground">
+            <span className="flex flex-wrap items-center gap-1 text-2xs text-muted-foreground">
               <span>{row.original.partyType === "COMPANY" ? "شركة" : "مندوب"}</span>
               {f.stale && (
                 <span className="inline-flex items-center gap-0.5 rounded bg-[var(--sem-neg-bg)] px-1.5 py-0.5 font-black text-[var(--sem-neg)]" title={DELIVERY_TERMS.oldestOpenAge.tooltip}>
@@ -141,7 +141,7 @@ export function PartyBoard({ rows, loading, isError, errorMessage = null, onRetr
             <span className={cn("font-bold tabular-nums", toNum(cash) > 0 ? "text-foreground" : "text-muted-foreground")} dir="ltr">{fmt(cash)}</span>
             {f.drift && (
               <span
-                className="inline-flex items-center gap-0.5 rounded bg-[var(--sem-warn-bg)] px-1.5 py-0.5 text-[10px] font-black text-[var(--sem-warn)]"
+                className="inline-flex items-center gap-0.5 rounded bg-[var(--sem-warn-bg)] px-1.5 py-0.5 text-2xs font-black text-[var(--sem-warn)]"
                 title={`انحراف: الدفتر ${fmt(r.cashInHandLedger)} ≠ المخزَّن ${fmt(r.cashInHandStored)} (الفرق ${fmt(r.cashInHandDrift)}) — يستحقّ تحقيقاً لا تسويةً صامتة`}
               >
                 <AlertTriangle aria-hidden className="size-3" /> انحراف
@@ -257,7 +257,7 @@ export function PartyBoard({ rows, loading, isError, errorMessage = null, onRetr
   return (
     <div className="space-y-3">
       {/* رأس اللوحة يُشتقّ من الصفوف المعروضة (المفلترة) — فلترةٌ تغيّر الرأسَ بصدق. */}
-      <div className="grid gap-2 text-xs sm:grid-cols-2 lg:grid-cols-4" aria-label="مجاميع اللوحة">
+      <div role="region" className="grid gap-2 text-xs sm:grid-cols-2 lg:grid-cols-4" aria-label="مجاميع اللوحة">
         <div className="rounded-lg border bg-card px-3 py-2"><span className="text-muted-foreground">{BOARD_MONEY_LABEL.cashInHand}</span><div className="text-base font-black tabular-nums" dir="ltr">{fmt(totals.cashInHand)} د.ع</div></div>
         <div className="rounded-lg border bg-card px-3 py-2"><span className="text-muted-foreground">{DELIVERY_TERMS.awaitingRemittance.compact}</span><div className="text-base font-black tabular-nums" dir="ltr">{totals.buckets.deliveredUnremitted.count} · {fmt(totals.buckets.deliveredUnremitted.amount)} د.ع</div></div>
         <div className="rounded-lg border bg-card px-3 py-2"><span className="text-muted-foreground">{BOARD_MONEY_LABEL.net}</span><div className="text-base font-black tabular-nums text-primary" dir="ltr">{fmt(totals.net)} د.ع</div></div>
@@ -283,7 +283,7 @@ export function PartyBoard({ rows, loading, isError, errorMessage = null, onRetr
           emptyFilteredState={<EmptyState icon={Wallet} title="لا ذمّة قائمة" description="كلّ الجهات مُسوّاة — لا نقد بيد أحد ولا طرود مفتوحة." />}
         />
       </div>
-      <p className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+      <p className="inline-flex items-center gap-1 text-2xs text-muted-foreground">
         <FileCheck2 aria-hidden className="size-3" /> إيقاع الشركة بالكشف: من قائمة الصفّ «استيراد كشف الشركة» ⇒ وضع الكشف في «تسوية المناديب» (مطابق/مختلف/مفقود).
       </p>
     </div>

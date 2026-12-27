@@ -1507,7 +1507,25 @@ const DIGITAL_CARDS: Record<string, DecisionSpec> = {
     href: (id) => `/invoices/${id}`,
   }),
 
-  /** [`digitalCards/reversalRouter.ts:53`](../server/routers/digitalCards/reversalRouter.ts#L53). */
+  /** [`digitalCards/reversalRouter.ts:47`](../server/routers/digitalCards/reversalRouter.ts#L47). */
+  "digitalCards.lossRefund.approve": spec({
+    kind: "digitalCards.lossRefund.approve",
+    title: "اعتماد رد خسارة بطاقة",
+    why: "رد مبلغ بطاقة رقمية متعذرة الاسترجاع يخرج مالا فعليا للعميل ويسجل خسارة مباشرة على المكتبة، فيلزم مراجعة الفاتورة والدليل وقناة الرد في شاشة الفاتورة.",
+    decidesOn: [
+      "الفاتورة والبطاقات المعنية",
+      "قيمة الخسارة وقناة الرد",
+      "سبب تعذر استرجاع البطاقة",
+      "الموظف طالب الرد",
+    ],
+    approver: "MANAGER",
+    withdrawable: false,
+    mode: "OPEN_ONLY",
+    procedure: { router: "digitalCards.reversal", name: "lossRefund" },
+    href: (id) => `/invoices/${id}`,
+  }),
+
+  /** [`digitalCards/reversalRouter.ts:61`](../server/routers/digitalCards/reversalRouter.ts#L61). */
   "digitalCards.lossRefund.reject": spec({
     kind: "digitalCards.lossRefund.reject",
     title: "رفض رد خسارة بطاقة",

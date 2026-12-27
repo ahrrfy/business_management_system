@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
 
 /** حقل secret: قناع •••• افتراضي + زر إظهار + إدخال نصّ جديد (يستبدل القديم). */
@@ -18,20 +18,22 @@ export function SecretField({
   placeholder?: string;
 }) {
   const [show, setShow] = useState(false);
+  const inputId = useId();
   return (
     <div className="space-y-1">
-      <label className="text-xs font-medium">{label}</label>
-      {hint && <div className="text-[11px] text-muted-foreground">{hint}</div>}
+      <label htmlFor={inputId} className="text-xs font-medium">{label}</label>
+      {hint && <div className="text-xs text-muted-foreground">{hint}</div>}
       <div className="flex gap-2">
         <div className="relative flex-1" dir="ltr">
           <input
+            id={inputId}
             type={show ? "text" : "password"}
             value={value}
             onChange={(e) => onChange(e.target.value)}
             placeholder={masked ? `الحالي: ${masked}` : (placeholder ?? "الصق القيمة الجديدة")}
             dir="ltr"
             aria-label={label}
-            className="w-full h-9 px-3 pe-9 rounded-md border border-input bg-background text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="w-full h-9 px-3 pe-9 rounded-[var(--ui-radius-control)] border border-input bg-[var(--macos-well-bg,var(--card))] shadow-[var(--macos-well-shadow)] text-sm focus-visible:outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]"
           />
           <button
             type="button"

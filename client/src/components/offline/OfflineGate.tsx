@@ -162,16 +162,21 @@ export function OfflineBootGate({ onRetry, children }: { onRetry: () => void; ch
         </p>
       </div>
       <div className="flex w-56 flex-col gap-2">
+        <label htmlFor="offline-pin-input" className="sr-only">
+          رمز PIN لفتح نقطة البيع دون اتصال
+        </label>
         <input
+          id="offline-pin-input"
           type="password"
           inputMode="numeric"
           dir="ltr"
           autoFocus
+          aria-label="رمز PIN لفتح نقطة البيع دون اتصال"
           value={pin}
           onChange={(e) => { setPin(e.target.value); setError(null); }}
           onKeyDown={(e) => { if (e.key === "Enter") submit(); }}
           placeholder="••••"
-          className="h-11 rounded-md border bg-background px-3 text-center text-lg font-bold tracking-widest"
+          className="h-11 rounded-[var(--ui-radius-control)] border border-input bg-[var(--macos-well-bg,var(--card))] px-3 text-center text-lg font-bold tracking-widest shadow-[var(--macos-well-shadow)] focus-visible:outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]"
         />
         <Button onClick={submit} disabled={busy || coolingDown || !pin}>
           {busy ? "جارٍ التحقق…" : coolingDown ? "انتظر قليلاً…" : "فتح"}

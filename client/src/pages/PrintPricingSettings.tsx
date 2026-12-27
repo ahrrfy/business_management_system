@@ -53,12 +53,12 @@ export default function PrintPricingSettings() {
         description="ضبط أسعار الأوجه والوسائط العريضة وخيارات التشطيب المعتمدة في الحاسبة."
         actions={
           <div className="flex items-center gap-2">
-            <Link href="/print-studio">
-              <Button variant="outline" size="sm">استوديو قوالب الطباعة</Button>
-            </Link>
-            <Link href="/work-orders?tab=print-pricing">
-              <Button variant="outline" size="sm">→ الحاسبة</Button>
-            </Link>
+            <Button asChild variant="outline" size="sm">
+              <Link href="/print-studio">استوديو قوالب الطباعة</Link>
+            </Button>
+            <Button asChild variant="outline" size="sm">
+              <Link href="/work-orders?tab=print-pricing">→ الحاسبة</Link>
+            </Button>
           </div>
         }
       />
@@ -107,8 +107,10 @@ function GeneralSettings({
       <CardHeader className="pb-2"><CardTitle className="text-sm font-bold">الإعدادات العامّة</CardTitle></CardHeader>
       <CardContent className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
         <div className="space-y-1">
-          <Label>وضع التسعير</Label>
+          <Label htmlFor="pps-pricing-mode">وضع التسعير</Label>
           <AppSelect
+            id="pps-pricing-mode"
+            aria-label="وضع التسعير"
             className="h-8"
             value={form.pricingMode}
             onValueChange={(next) => setForm({ ...form, pricingMode: next as PricingMode })}
@@ -119,8 +121,9 @@ function GeneralSettings({
           </AppSelect>
         </div>
         <div className="space-y-1">
-          <Label>نسبة الهامش الافتراضية ٪</Label>
+          <Label htmlFor="pps-default-margin">نسبة الهامش الافتراضية ٪</Label>
           <Input
+            id="pps-default-margin"
             inputMode="decimal"
             value={form.defaultMarginPercent}
             onChange={(e) => setForm({ ...form, defaultMarginPercent: e.target.value.replace(/[^\d.]/g, "") })}
@@ -389,7 +392,7 @@ function ManagedListSection({
       </CardHeader>
       <CardContent className="space-y-3">
         <div className={`grid grid-cols-1 gap-2 ${unitOptions ? "sm:grid-cols-4" : "sm:grid-cols-3"}`}>
-          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="الاسم" />
+          <Input aria-label={`${title} — الاسم`} value={name} onChange={(e) => setName(e.target.value)} placeholder="الاسم" />
           {unitOptions && (
             <AppSelect className="h-9" value={unit} onValueChange={(next) => setUnit(next)} aria-label={unitLabel}>
               {unitOptions.map((u) => <option key={u.value} value={u.value}>{u.label}</option>)}
@@ -401,7 +404,7 @@ function ManagedListSection({
               {editingId != null ? <><Check aria-hidden className="size-4 ms-1" /> حفظ</> : <><Plus aria-hidden className="size-4 ms-1" /> إضافة</>}
             </Button>
             {editingId != null && (
-              <Button variant="outline" onClick={reset} title="إلغاء"><X aria-hidden className="size-4" /></Button>
+              <Button type="button" variant="outline" aria-label="إلغاء التعديل" onClick={reset} title="إلغاء"><X aria-hidden className="size-4" /></Button>
             )}
           </div>
         </div>

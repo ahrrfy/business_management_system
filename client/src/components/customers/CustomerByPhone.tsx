@@ -62,7 +62,7 @@ export function CustomerByPhone({
   const canSubmit = canSubmitNewCustomer(api, { canCreate, pending: api.isPending });
   const submitNewCustomer = () => { void api.resolve(api.customer.name, true); };
   const stepBubble = (n: string) => (
-    <span className={cn("grid place-items-center rounded-full bg-primary font-black text-primary-foreground", compact ? "size-4 text-[9px]" : "size-5 text-[10px]")}>{n}</span>
+    <span className={cn("grid place-items-center rounded-full bg-primary font-black text-primary-foreground text-2xs", compact ? "size-4" : "size-5")}>{n}</span>
   );
   const showNoticeLine = api.resolution !== "CHECKING" && (!compact || api.resolution !== "EMPTY");
 
@@ -74,12 +74,12 @@ export function CustomerByPhone({
           <div className="flex items-center gap-1.5">
             {steps && stepBubble(steps.phone)}
             <h2 id={`${idPrefix}-phone-title`} className={cn("font-black", compact ? "text-2xs" : "text-xs")}>رقم هاتف العميل</h2>
-            <span className="rounded bg-muted px-1.5 py-0.5 text-[9px] font-bold text-muted-foreground">اختياري للنقدي</span>
+            <span className="rounded bg-muted px-1.5 py-0.5 text-2xs font-bold text-muted-foreground">اختياري للنقدي</span>
           </div>
           <div className="flex items-center gap-1">
             {phoneHeaderExtra}
             {api.resolution === "CHECKING" && (
-              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-muted-foreground">
+              <span className="inline-flex items-center gap-1 text-2xs font-bold text-muted-foreground">
                 <LoaderCircle aria-hidden className="size-3 animate-spin" /> {ACTION_LABELS.verifying}
               </span>
             )}
@@ -94,11 +94,11 @@ export function CustomerByPhone({
             className="max-w-full shrink-0"
           />
           {compact && showNoticeLine && (
-            <span className={cn("truncate text-[10px] font-semibold", TONE_CLS[notice.tone])}>{notice.text}</span>
+            <span className={cn("truncate text-2xs font-semibold", TONE_CLS[notice.tone])}>{notice.text}</span>
           )}
         </div>
         {!compact && (
-          <div className="mt-1.5 min-h-4 text-[10px] font-semibold">
+          <div className="mt-1.5 min-h-4 text-2xs font-semibold">
             {api.resolution !== "CHECKING" && <span className={TONE_CLS[notice.tone]}>{notice.text}</span>}
           </div>
         )}
@@ -124,26 +124,26 @@ export function CustomerByPhone({
                 <span className="truncate text-xs font-black">{api.customer.name}</span>
                 <BadgeCheck aria-label="عميل موثوق" className="size-3.5 shrink-0 text-money-positive" />
                 {compact && (
-                  <span className="shrink-0 text-[10px] font-semibold text-muted-foreground" dir="ltr">
+                  <span className="shrink-0 text-2xs font-semibold text-muted-foreground" dir="ltr">
                     {api.phone || api.customer.phone || "—"}
                   </span>
                 )}
               </div>
               {!compact && (
                 <>
-                  <div className="text-[10px] font-semibold text-muted-foreground" dir="ltr">{api.phone || api.customer.phone || "—"}</div>
-                  <div className="text-[9px] font-bold text-money-positive">
+                  <div className="text-2xs font-semibold text-muted-foreground" dir="ltr">{api.phone || api.customer.phone || "—"}</div>
+                  <div className="text-2xs font-bold text-money-positive">
                     مرتبط · جاهز للربط والبيع
                   </div>
                 </>
               )}
               {balance != null && (
-                <div className="text-[10px] font-bold text-muted-foreground">
+                <div className="text-2xs font-bold text-muted-foreground">
                   الرصيد: <span dir="ltr" className="tabular-nums">{fmt(balance)}</span> د.ع
                 </div>
               )}
               {(api as { creditHeadroom?: string | null }).creditHeadroom != null && (
-                <div className="mt-0.5 inline-flex items-center rounded bg-[var(--sem-pos-bg)] px-1.5 py-0.5 text-[10px] font-extrabold text-[var(--sem-pos)]">
+                <div className="mt-0.5 inline-flex items-center rounded bg-[var(--sem-pos-bg)] px-1.5 py-0.5 text-2xs font-extrabold text-[var(--sem-pos)]">
                   المتاح بالآجل:{" "}
                   <span dir="ltr" className="mx-0.5 tabular-nums">
                     {fmt((api as { creditHeadroom?: string | null }).creditHeadroom!)}
@@ -154,12 +154,12 @@ export function CustomerByPhone({
             </div>
             <div className="flex items-center gap-1 shrink-0">
               {onOpenPicker && (
-                <Button size="sm" variant="ghost" data-compact-control="" className="h-6 px-2 text-[10px]" onClick={onOpenPicker} title="اختيار عميل آخر أو تعديل الربط">
+                <Button size="sm" variant="ghost" data-compact-control="" className="h-6 px-2 text-2xs" onClick={onOpenPicker} title="اختيار عميل آخر أو تعديل الربط">
                   تغيير
                 </Button>
               )}
               {onOpenProfile && (
-                <Button size="sm" variant="ghost" data-compact-control="" className="h-6 px-2 text-[10px]" onClick={() => onOpenProfile(api.customer.customerId!)}>
+                <Button size="sm" variant="ghost" data-compact-control="" className="h-6 px-2 text-2xs" onClick={() => onOpenProfile(api.customer.customerId!)}>
                   الملف
                 </Button>
               )}
@@ -189,7 +189,7 @@ export function CustomerByPhone({
                 data-compact-control={compact ? "" : undefined}
                 disabled={!canSubmit}
                 onClick={submitNewCustomer}
-                className={cn("shrink-0 px-3 text-[11px] font-black", compact ? "h-8" : "h-9")}
+                className={cn("shrink-0 px-3 text-2xs font-black", compact ? "h-8" : "h-9")}
               >
                 حفظ وربط
               </Button>
@@ -197,7 +197,7 @@ export function CustomerByPhone({
           </div>
         )}
         {!canCreate && (
-          <p className="mt-1 text-[10px] font-bold text-destructive">صلاحية ربط عميل الاستقبال غير مفعّلة لهذا الدور.</p>
+          <p className="mt-1 text-2xs font-bold text-destructive">صلاحية ربط عميل الاستقبال غير مفعّلة لهذا الدور.</p>
         )}
       </section>
     </>

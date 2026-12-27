@@ -174,10 +174,10 @@ export function SalesCorrectionPanel(p: SalesCorrectionPanelProps) {
       </div>
 
       <div className="space-y-1">
-        <Label className="text-xs font-semibold">
+        <Label htmlFor="sales-correction-reason" className="text-xs font-semibold">
           سبب التصحيح <span className="text-destructive">*</span>
         </Label>
-        <Textarea value={p.reason} onChange={(e) => p.setReason(e.target.value)} rows={2}
+        <Textarea id="sales-correction-reason" aria-label="سبب التصحيح" value={p.reason} onChange={(e) => p.setReason(e.target.value)} rows={2}
           placeholder="مثال: صُحِّحت الكمية بعد مراجعة الطلب" className="text-sm" />
       </div>
 
@@ -318,7 +318,7 @@ export function SalesCorrectionPanel(p: SalesCorrectionPanelProps) {
             </label>
           </RadioGroup>
           {!cashRefundAllowed && (
-            <p className="text-xs text-amber-700 dark:text-amber-400">
+            <p className="text-xs text-[var(--sem-warn)]">
               الفاتورة الأصلية مدفوعة بغير النقد (بطاقة/حوالة) ولم يدخل درج النقد منها رصيدٌ يكفي للصرف؛ اختر «رصيد دائن للعميل» أو اختر أعلاه «الزبون دفع الصافي بعد التعديل/الخصم فقط» لتصحيح الإيصال بلا خروج نقدي.
             </p>
           )}

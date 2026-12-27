@@ -459,12 +459,12 @@ export default function Vouchers() {
             </Button>
             {treasuryOperationAllowed(me.data, "vouchers.create", true) && (
               <>
-                <Link href="/vouchers/receipt/new">
-                  <Button size="sm" variant="success">+ سند قبض</Button>
-                </Link>
-                <Link href="/vouchers/payment/new">
-                  <Button size="sm" variant="destructive">+ طلب صرف</Button>
-                </Link>
+                <Button asChild size="sm" variant="success">
+                  <Link href="/vouchers/receipt/new">+ سند قبض</Link>
+                </Button>
+                <Button asChild size="sm" variant="destructive">
+                  <Link href="/vouchers/payment/new">+ طلب صرف</Link>
+                </Button>
               </>
             )}
           </div>
@@ -496,14 +496,14 @@ export default function Vouchers() {
             />
           </FilterField>
           <FilterField label="النوع">
-            <AppSelect className="h-8 text-xs" value={f.type} onValueChange={(value) => applyFilter({ type: value })}>
+            <AppSelect aria-label="النوع" className="h-8 text-xs" value={f.type} onValueChange={(value) => applyFilter({ type: value })}>
               <option value="">الكل</option>
               <option value="RECEIPT">قبض</option>
               <option value="PAYMENT">صرف</option>
             </AppSelect>
           </FilterField>
           <FilterField label="الطرف">
-            <AppSelect className="h-8 text-xs" value={f.party} onValueChange={(value) => applyFilter({ party: value })}>
+            <AppSelect aria-label="الطرف" className="h-8 text-xs" value={f.party} onValueChange={(value) => applyFilter({ party: value })}>
               <option value="">الكل</option>
               <option value="CUSTOMER">عميل</option>
               <option value="SUPPLIER">مورد</option>
@@ -512,7 +512,7 @@ export default function Vouchers() {
             </AppSelect>
           </FilterField>
           <FilterField label="طريقة الدفع">
-            <AppSelect className="h-8 text-xs" value={f.method} onValueChange={(value) => applyFilter({ method: value })}>
+            <AppSelect aria-label="طريقة الدفع" className="h-8 text-xs" value={f.method} onValueChange={(value) => applyFilter({ method: value })}>
               <option value="">الكل</option>
               {[...INBOUND_ENABLED_PAYMENT_METHODS, "EXCHANGE" as const].map((m) => (
                 <option key={m} value={m}>{paymentMethodLabel(m)}</option>
@@ -520,7 +520,7 @@ export default function Vouchers() {
             </AppSelect>
           </FilterField>
           <FilterField label="الاعتماد">
-            <AppSelect className="h-8 text-xs" value={f.approval} onValueChange={(value) => applyFilter({ approval: value })}>
+            <AppSelect aria-label="الاعتماد" className="h-8 text-xs" value={f.approval} onValueChange={(value) => applyFilter({ approval: value })}>
               <option value="">الكل</option>
               <option value="APPROVED">{f.type === "PAYMENT" ? "معتمد ومصروف" : f.type === "RECEIPT" ? "معتمد" : "معتمد / مصروف"}</option>
               <option value="PENDING_APPROVAL">{f.type === "PAYMENT" ? "بانتظار الاعتماد والصرف" : f.type === "RECEIPT" ? "بانتظار الاعتماد" : "بانتظار الاعتماد / الصرف"}</option>
@@ -543,16 +543,16 @@ export default function Vouchers() {
             </FilterField>
           )}
           <FilterField label="الفئة">
-            <AppSelect className="h-8 text-xs" value={f.cat} onValueChange={(value) => applyFilter({ cat: value })}>
+            <AppSelect aria-label="الفئة" className="h-8 text-xs" value={f.cat} onValueChange={(value) => applyFilter({ cat: value })}>
               <option value="">الكل</option>
               {(categories.data ?? []).map((c) => <option key={Number(c.id)} value={String(c.id)}>{c.name}</option>)}
             </AppSelect>
           </FilterField>
           <FilterField label="من تاريخ">
-            <Input type="date" dir="ltr" className="h-8 text-xs" value={f.from} onChange={(e) => applyFilter({ from: e.target.value })} />
+            <Input aria-label="من تاريخ" type="date" dir="ltr" className="h-8 text-xs" value={f.from} onChange={(e) => applyFilter({ from: e.target.value })} />
           </FilterField>
           <FilterField label="إلى تاريخ">
-            <Input type="date" dir="ltr" className="h-8 text-xs" value={f.to} onChange={(e) => applyFilter({ to: e.target.value })} />
+            <Input aria-label="إلى تاريخ" type="date" dir="ltr" className="h-8 text-xs" value={f.to} onChange={(e) => applyFilter({ to: e.target.value })} />
           </FilterField>
           <div className="flex items-center justify-end gap-2">
             <span className="text-xs text-muted-foreground">
@@ -644,9 +644,9 @@ export default function Vouchers() {
                         copyValue={r.voucherNumber ? String(r.voucherNumber) : null}
                         copyTitle="نسخ رقم السند"
                       />
-                      {attemptLabel && <div className="text-[10px] text-muted-foreground font-sans" dir="rtl">{attemptLabel}</div>}
-                      {r.resubmitReason && <div className="max-w-52 truncate text-[10px] text-muted-foreground font-sans" title={r.resubmitReason} dir="rtl">سبب إعادة الإصدار: {r.resubmitReason}</div>}
-                      {r.resubmitLineageStatus === "BROKEN" && <div className="text-[10px] text-[var(--sem-neg)] font-sans" dir="rtl">سلسلة إعادة الإصدار غير مكتملة — يلزم تدقيق</div>}
+                      {attemptLabel && <div className="text-2xs text-muted-foreground font-sans" dir="rtl">{attemptLabel}</div>}
+                      {r.resubmitReason && <div className="max-w-52 truncate text-2xs text-muted-foreground font-sans" title={r.resubmitReason} dir="rtl">سبب إعادة الإصدار: {r.resubmitReason}</div>}
+                      {r.resubmitLineageStatus === "BROKEN" && <div className="text-2xs text-[var(--sem-neg)] font-sans" dir="rtl">سلسلة إعادة الإصدار غير مكتملة — يلزم تدقيق</div>}
                     </div>
                   );
                 },
@@ -663,7 +663,7 @@ export default function Vouchers() {
                   <span className="text-xs">
                     {fmtDate(row.original.voucherDate)}
                     {row.original.voucherDate && row.original.createdAt && (
-                      <div className="text-[10px] text-muted-foreground">أدخل: {fmtDate(row.original.createdAt)}</div>
+                      <div className="text-2xs text-muted-foreground">أدخل: {fmtDate(row.original.createdAt)}</div>
                     )}
                   </span>
                 ),
@@ -694,7 +694,7 @@ export default function Vouchers() {
                   return (
                     <div className="flex flex-col items-center gap-1">
                       <MovementTypeBadge kind={r.direction === "IN" ? "RECEIPT" : "PAYMENT"} />
-                      <Badge variant={variant} className="text-[10px]">{voucherApprovalLabel(r)}</Badge>
+                      <Badge variant={variant} className="text-2xs">{voucherApprovalLabel(r)}</Badge>
                     </div>
                   );
                 },
@@ -725,7 +725,7 @@ export default function Vouchers() {
                             <span>{partyDisplay}</span>
                           )}
                           {r.partyType !== "OTHER" && r.counterpartyName && r.counterpartyName !== partyDisplay && (
-                            <span className="text-[10px] text-muted-foreground">{r.counterpartyName}</span>
+                            <span className="text-2xs text-muted-foreground">{r.counterpartyName}</span>
                           )}
                         </div>
                       }

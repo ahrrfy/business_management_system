@@ -59,7 +59,7 @@ export function ReceptionCartHeaderBar({
       </span>
       {cartLength > 0 && (
         <div className="flex items-center gap-2">
-          <span className="hidden text-[11px] text-muted-foreground sm:inline">
+          <span className="hidden text-2xs text-muted-foreground sm:inline">
             {cartCount} وحدة
           </span>
           <Button size="sm" variant="ghost" data-compact-control="" className="h-7 px-2 text-xs text-destructive" onClick={onClearCart}>

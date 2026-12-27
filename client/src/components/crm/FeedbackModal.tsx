@@ -225,10 +225,10 @@ export function FeedbackModal({
         </DialogHeader>
 
         {workOrderId && !existingFeedback && (
-          <div className="flex items-center gap-1.5 p-2 rounded-md bg-rose-50 border border-rose-200 text-rose-800 dark:bg-rose-950/30 dark:border-rose-900 dark:text-rose-300 text-xs">
+          <div className="flex items-center gap-1.5 p-2 rounded-md bg-destructive/10 border border-destructive/30 text-destructive text-xs">
             <AlertCircle
               aria-hidden="true"
-              className="size-4 shrink-0 text-rose-600 dark:text-rose-400"
+              className="size-4 shrink-0 text-destructive"
             />
             <span>
               شكوى وملاحظة جودة مرتبطة بأمر الشغل:{" "}
@@ -285,16 +285,18 @@ export function FeedbackModal({
                     key={star}
                     type="button"
                     disabled={!!existingFeedback}
+                    aria-label={`تقييم ${star} من 5 نجوم`}
+                    aria-pressed={rating === star}
                     onClick={() => setRating(star)}
-                    className="p-1 hover:scale-110 transition-transform focus:outline-none disabled:cursor-not-allowed"
+                    className="rounded-md p-1 hover:scale-110 transition-transform outline-none focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))] disabled:cursor-not-allowed"
                     title={`${star} نجوم`}
                   >
                     <Star
                       aria-hidden="true"
                       className={`size-6 ${
                         star <= rating
-                          ? "fill-amber-400 text-amber-500"
-                          : "text-muted-foreground/30"
+                          ? "fill-[var(--sem-warn)] text-[var(--sem-warn)]"
+                          : "text-muted-foreground/55"
                       }`}
                     />
                   </button>
@@ -316,6 +318,7 @@ export function FeedbackModal({
               تصنيف التقييم أو الملاحظة:
             </Label>
             <AppSelect
+              aria-label="تصنيف التقييم أو الملاحظة"
               value={category}
               onValueChange={(val: string) => setCategory(val)}
             >
@@ -330,11 +333,12 @@ export function FeedbackModal({
           {/* محطة الخلل (تظهر عند التقييم المتوسط أو المنخفض أو وجود شكوى أو أمر شغل) */}
           {(rating <= 3 || !!workOrderId || existingFeedback) && (
             <div className="space-y-1.5">
-              <Label className="text-xs font-semibold text-rose-700 dark:text-rose-400 flex items-center gap-1">
+              <Label className="text-xs font-semibold text-destructive flex items-center gap-1">
                 <AlertCircle aria-hidden="true" className="size-3.5" />
                 <span>محطة العمل المتسببة بالعتب / الشكوى:</span>
               </Label>
               <AppSelect
+                aria-label="محطة العمل المتسببة بالعتب أو الشكوى"
                 value={rootCauseStation}
                 onValueChange={(val: string) => setRootCauseStation(val)}
               >
@@ -366,12 +370,13 @@ export function FeedbackModal({
 
           {/* دورة حياة معالجة الشكوى (عند تعديل شكوى موجودة) */}
           {existingFeedback && (
-            <div className="space-y-3 p-3 rounded-lg border bg-amber-50/30 dark:bg-amber-950/20 border-amber-200 dark:border-amber-800">
+            <div className="space-y-3 p-3 rounded-lg border bg-[var(--sem-warn-bg)]/40 border-[var(--sem-warn)]/40">
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">
                   حالة معالجة الشكوى:
                 </Label>
                 <AppSelect
+                  aria-label="حالة معالجة الشكوى"
                   value={issueStatus}
                   onValueChange={(val: string) =>
                     setIssueStatus(

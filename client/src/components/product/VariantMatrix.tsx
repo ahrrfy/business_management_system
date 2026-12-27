@@ -46,16 +46,16 @@ export function MatrixGenerator({
 
       {hasGrid && (
         <div className="space-y-1.5">
-          <p className="text-[11px] font-semibold text-muted-foreground">
+          <p className="text-2xs font-semibold text-muted-foreground">
             استبعد التركيبات غير المتوفّرة (انقر الخلية لتعطيلها — مثلاً لون لا يأتي بكل القياسات):
           </p>
           <div className="overflow-x-auto">
             <table className="text-center border-collapse">
               <thead>
                 <tr>
-                  <th className="p-1" />
+                  <th className="p-1"><span className="sr-only">اللون والقياس</span></th>
                   {sizes.map((s) => (
-                    <th key={s} className="p-1 text-[11px] font-medium text-muted-foreground min-w-[44px]" dir="ltr">
+                    <th key={s} className="p-1 text-2xs font-medium text-muted-foreground min-w-[44px]" dir="ltr">
                       {s}
                     </th>
                   ))}
@@ -64,7 +64,7 @@ export function MatrixGenerator({
               <tbody>
                 {colors.map((c) => (
                   <tr key={c}>
-                    <td className="p-1 pe-2 text-[11px] font-medium whitespace-nowrap text-right">
+                    <td className="p-1 pe-2 text-2xs font-medium whitespace-nowrap text-right">
                       <span className="inline-flex items-center gap-1">
                         <ColorDot name={c} size={10} />
                         {c}
@@ -76,9 +76,11 @@ export function MatrixGenerator({
                         <td key={s} className="p-0.5">
                           <button
                             type="button"
+                            aria-label={`${off ? "تفعيل" : "استبعاد"} ${c} — ${s}`}
+                            aria-pressed={!off}
                             onClick={() => toggleExclude(`${c}|${s}`)}
                             className={cn(
-                              "h-7 w-11 rounded text-[10px] font-medium transition-colors border",
+                              "h-7 w-11 rounded text-2xs font-medium transition-colors border",
                               off
                                 ? "bg-muted text-muted-foreground/50 line-through border-transparent"
                                 : "bg-primary/10 text-primary border-primary/20 hover:bg-primary/20"
@@ -141,7 +143,7 @@ export function BulkTools({
     <div className="flex flex-wrap items-end gap-x-5 gap-y-3 rounded-lg border bg-muted/20 p-3">
       <div className="flex items-end gap-1.5">
         <Field label="حد أدنى للكل">
-          <Input value={minV} onChange={(e) => setMinV(onlyDigits(e.target.value))} dir="ltr" className="h-8 w-20 text-center text-xs" placeholder="10" />
+          <Input aria-label="حد أدنى للكل" value={minV} onChange={(e) => setMinV(onlyDigits(e.target.value))} dir="ltr" className="h-8 w-20 text-center text-xs" placeholder="10" />
         </Field>
         <Button type="button" variant="outline" size="sm" onClick={() => minV && onMinAll(minV)}>
           تطبيق
@@ -150,7 +152,7 @@ export function BulkTools({
       {onStockAll && (
         <div className="flex items-end gap-1.5">
           <Field label={`مخزون للكل · ${branchName}`}>
-            <Input value={stockV} onChange={(e) => setStockV(onlyDigits(e.target.value))} dir="ltr" className="h-8 w-20 text-center text-xs" placeholder="0" />
+            <Input aria-label={`مخزون للكل · ${branchName}`} value={stockV} onChange={(e) => setStockV(onlyDigits(e.target.value))} dir="ltr" className="h-8 w-20 text-center text-xs" placeholder="0" />
           </Field>
           <Button type="button" variant="outline" size="sm" onClick={() => onStockAll(stockV || "0")}>
             تطبيق
@@ -161,6 +163,7 @@ export function BulkTools({
         <Field label="ترقيم باركود تسلسلي" hint="يملأ الخلايا الفارغة للوحدة تصاعدياً.">
           <div className="flex items-center gap-1.5">
             <AppSelect
+              aria-label="وحدة ترقيم الباركود التسلسلي"
               value={String(activeSeqUnit)}
               onValueChange={(next) => setSeqUnit(Number(next))}
               className="h-8 rounded-md border border-input bg-transparent px-2 text-xs"
@@ -172,6 +175,7 @@ export function BulkTools({
               ))}
             </AppSelect>
             <Input
+              aria-label="بداية ترقيم الباركود التسلسلي"
               value={seqStart}
               onChange={(e) => setSeqStart(onlyDigits(e.target.value))}
               dir="ltr"

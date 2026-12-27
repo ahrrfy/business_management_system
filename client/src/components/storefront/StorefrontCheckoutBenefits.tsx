@@ -113,7 +113,7 @@ export function StorefrontCheckoutBenefits({
                     أضف {formatQuantity(progress.remainingBaseQuantity)} قطعة
                     إضافية للوصول إلى سعر الجملة
                   </p>
-                  <p className="mt-0.5 text-[11px] font-bold leading-5 text-[var(--sem-info)]/75">
+                  <p className="mt-0.5 text-2xs font-bold leading-5 text-[var(--sem-info)]/75">
                     {progress.productName} —{" "}
                     {"تُحسب الألوان والوحدات لهذا المنتج معاً"}.
                   </p>

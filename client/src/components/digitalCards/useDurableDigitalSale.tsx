@@ -721,7 +721,7 @@ export function DigitalWorkspaceRecovery({
       : undefined);
 
   return (
-    <div className="m-3 space-y-3 rounded-xl border border-amber-500/40 bg-card p-4 shadow-sm" dir="rtl">
+    <div className="m-3 space-y-3 rounded-xl border border-[var(--sem-warn)]/40 bg-card p-4 shadow-sm" dir="rtl">
       <div className="space-y-1">
         <p className="text-sm font-extrabold text-foreground">
           {unreadable
@@ -737,8 +737,10 @@ export function DigitalWorkspaceRecovery({
 
       {unreadable && (
         <div className="space-y-1">
-          <label className="block text-xs font-bold text-foreground">سبب عزل السجل التالف (إلزامي، 5 أحرف على الأقل)</label>
+          <label htmlFor="durable-quarantine-reason" className="block text-xs font-bold text-foreground">سبب عزل السجل التالف (إلزامي، 5 أحرف على الأقل)</label>
           <Input
+            id="durable-quarantine-reason"
+            aria-label="سبب عزل السجل التالف"
             value={reason}
             disabled={busy}
             onChange={(e) => setReason(e.target.value)}

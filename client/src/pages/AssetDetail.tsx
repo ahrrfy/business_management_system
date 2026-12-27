@@ -22,6 +22,7 @@ import { confirm } from "@/lib/confirm";
 import { fmtDate } from "@/lib/date";
 import { notify } from "@/lib/notify";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
+import { sanitizeAttachmentHref } from "@shared/attachmentUrl";
 import { assetCategoryLabel, depreciationMethodLabel } from "@shared/assets";
 import { INBOUND_METHOD_OPTIONS } from "@/lib/paymentMethod";
 import type { InboundEnabledPaymentMethod } from "@shared/inboundPaymentPolicy";
@@ -369,10 +370,10 @@ export default function AssetDetail() {
 
       {/* مؤشّرات */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-        <Card className="py-1.5 gap-0.5"><CardContent className="px-2.5 py-0"><div className="text-muted-foreground text-[11px] font-semibold">القيمة الدفترية</div><div className="text-sm font-bold tabular-nums leading-tight" dir="ltr">{iqd(a.bookValue)}</div></CardContent></Card>
-        <Card className="py-1.5 gap-0.5"><CardContent className="px-2.5 py-0"><div className="text-muted-foreground text-[11px] font-semibold">قيمة الشراء</div><div className="text-sm font-bold tabular-nums leading-tight" dir="ltr">{iqd(a.purchaseValue)}</div></CardContent></Card>
-        <Card className="py-1.5 gap-0.5"><CardContent className="px-2.5 py-0"><div className="text-muted-foreground text-[11px] font-semibold">الإهلاك المتراكم</div><div className="text-sm font-bold tabular-nums leading-tight" dir="ltr">{iqd(a.accumulated)}</div></CardContent></Card>
-        <Card className="py-1.5 gap-0.5"><CardContent className="px-2.5 py-0"><div className="text-muted-foreground text-[11px] font-semibold">العمر التشغيلي</div><div className="text-sm font-bold tabular-nums leading-tight" dir="ltr">{a.ageYears} سنة</div></CardContent></Card>
+        <Card className="py-1.5 gap-0.5"><CardContent className="px-2.5 py-0"><div className="text-muted-foreground text-2xs font-semibold">القيمة الدفترية</div><div className="text-sm font-bold tabular-nums leading-tight" dir="ltr">{iqd(a.bookValue)}</div></CardContent></Card>
+        <Card className="py-1.5 gap-0.5"><CardContent className="px-2.5 py-0"><div className="text-muted-foreground text-2xs font-semibold">قيمة الشراء</div><div className="text-sm font-bold tabular-nums leading-tight" dir="ltr">{iqd(a.purchaseValue)}</div></CardContent></Card>
+        <Card className="py-1.5 gap-0.5"><CardContent className="px-2.5 py-0"><div className="text-muted-foreground text-2xs font-semibold">الإهلاك المتراكم</div><div className="text-sm font-bold tabular-nums leading-tight" dir="ltr">{iqd(a.accumulated)}</div></CardContent></Card>
+        <Card className="py-1.5 gap-0.5"><CardContent className="px-2.5 py-0"><div className="text-muted-foreground text-2xs font-semibold">العمر التشغيلي</div><div className="text-sm font-bold tabular-nums leading-tight" dir="ltr">{a.ageYears} سنة</div></CardContent></Card>
       </div>
 
       {Number((a as any).openingDepreciation || 0) > 0 && (
@@ -383,17 +384,17 @@ export default function AssetDetail() {
           </div>
           <div className="flex items-center gap-4 tabular-nums" dir="ltr">
             <div>
-              <span className="text-muted-foreground text-[11px] me-1">إهلاك ما قبل النظام:</span>
+              <span className="text-muted-foreground text-2xs me-1">إهلاك ما قبل النظام:</span>
               <span className="font-bold">{iqd((a as any).openingDepreciation)}</span>
             </div>
             <div>
-              <span className="text-muted-foreground text-[11px] me-1">إهلاك النظام:</span>
+              <span className="text-muted-foreground text-2xs me-1">إهلاك النظام:</span>
               <span className="font-bold">
                 {iqd(Math.max(0, Number(a.accumulated || 0) - Number((a as any).openingDepreciation || 0)))}
               </span>
             </div>
             <div>
-              <span className="text-muted-foreground text-[11px] me-1">الإجمالي:</span>
+              <span className="text-muted-foreground text-2xs me-1">الإجمالي:</span>
               <span className="font-bold text-primary">{iqd(a.accumulated)}</span>
             </div>
           </div>
@@ -409,12 +410,12 @@ export default function AssetDetail() {
             </span>
             <span className="tabular-nums font-medium" dir="ltr">{a.depPct}%</span>
           </div>
-          <Progress value={a.depPct} />
+          <Progress value={a.depPct} aria-label="نسبة استهلاك القيمة" />
         </CardContent>
       </Card>
 
       <Tabs value={tab} onValueChange={setTab}>
-        <TabsList className="flex flex-wrap">
+        <TabsList>
           <TabsTrigger value="overview">نظرة عامة</TabsTrigger>
           <TabsTrigger value="depreciation">الإهلاك</TabsTrigger>
           <TabsTrigger value="maintenance">الصيانة ({a.maintenance.length})</TabsTrigger>
@@ -451,9 +452,9 @@ export default function AssetDetail() {
             <CardHeader><CardTitle className="text-base">جدول الإهلاك السنوي — {depreciationMethodLabel(a.depreciationMethod)}</CardTitle></CardHeader>
             <CardContent className={a.category === "land" ? "p-6" : "p-0"}>
               {a.category === "land" ? (
-                <div className="rounded-md border border-sky-500/25 dark:border-sky-400/30 bg-sky-500/10 dark:bg-sky-400/10 p-3.5 text-sm text-sky-900 dark:text-sky-200">
+                <div className="rounded-md border border-[var(--sem-info)]/35 bg-[var(--sem-info-bg)] p-3.5 text-sm text-[var(--sem-info)]">
                   <p className="font-semibold mb-0.5">أصل غير خاضع للاستهلاك (الأراضي)</p>
-                  <p className="text-xs text-sky-800/85 dark:text-sky-200/80">
+                  <p className="text-xs text-foreground/85">
                     الأراضي غير قابلة للإهلاك؛ تبقى قيمتها الدفترية مساوية لتكلفة الاقتناء.
                   </p>
                 </div>
@@ -549,13 +550,16 @@ export default function AssetDetail() {
                         <span className="break-words">{doc.title}</span>
                       </div>
                       <div className="mt-auto flex items-center justify-between gap-2">
-                        {doc.dataUrl ? (
-                          <a href={doc.dataUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs font-bold text-primary hover:underline">
-                            <ExternalLink aria-hidden className="size-3.5" /> عرض
-                          </a>
-                        ) : (
-                          <span className="text-xs text-muted-foreground">بلا ملف</span>
-                        )}
+                        {(() => {
+                          const safeHref = sanitizeAttachmentHref(doc.dataUrl, { allowPdf: true });
+                          return safeHref ? (
+                            <a href={safeHref} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs font-bold text-primary hover:underline">
+                              <ExternalLink aria-hidden className="size-3.5" /> عرض
+                            </a>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">بلا ملف</span>
+                          );
+                        })()}
                         <button
                             type="button"
                             disabled={!can("assets.deleteDocument") || delDoc.isPending}
@@ -679,7 +683,7 @@ export default function AssetDetail() {
                 {(opts.data?.employees ?? []).map((e) => <option key={e.id} value={String(e.id)}>{e.name}{e.position ? ` — ${e.position}` : ""}</option>)}
               </AppSelect>
             </div>
-            <div className="space-y-1"><Label>ملاحظة (اختياري)</Label><Textarea rows={2} value={hNote} onChange={(e) => setHNote(e.target.value)} /></div>
+            <div className="space-y-1"><Label htmlFor="handoverNote">ملاحظة (اختياري)</Label><Textarea id="handoverNote" aria-label="ملاحظة تسليم العهدة" rows={2} value={hNote} onChange={(e) => setHNote(e.target.value)} /></div>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpenHandover(false)}>إلغاء</Button>
@@ -695,13 +699,13 @@ export default function AssetDetail() {
           <div className="space-y-3">
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1"><Label htmlFor="maintType">النوع *</Label><Input id="maintType" value={mType} onChange={(e) => setMType(e.target.value)} placeholder="صيانة دورية / استبدال قطعة" /></div>
-              <div className="space-y-1"><Label>التاريخ</Label><Input type="date" dir="ltr" value={mDate} onChange={(e) => setMDate(e.target.value)} /></div>
-              <div className="space-y-1"><Label>جهة الصيانة المسجلة</Label><AppSelect className="h-9" value={mVendorSupplierId} onValueChange={(next) => setMVendorSupplierId(next)}><option value="">— جهة خارجية غير مسجلة —</option>{(opts.data?.suppliers ?? []).map((s) => <option key={s.id} value={String(s.id)}>{s.name}</option>)}</AppSelect></div>
-              {!mVendorSupplierId && <div className="space-y-1"><Label>اسم جهة الصيانة الحقيقي *</Label><Input value={mVendor} onChange={(e) => setMVendor(e.target.value)} /></div>}
+              <div className="space-y-1"><Label htmlFor="maintDate">التاريخ</Label><Input id="maintDate" aria-label="تاريخ الصيانة" type="date" dir="ltr" value={mDate} onChange={(e) => setMDate(e.target.value)} /></div>
+              <div className="space-y-1"><Label htmlFor="maintSupplier">جهة الصيانة المسجلة</Label><AppSelect id="maintSupplier" aria-label="جهة الصيانة المسجلة" className="h-9" value={mVendorSupplierId} onValueChange={(next) => setMVendorSupplierId(next)}><option value="">— جهة خارجية غير مسجلة —</option>{(opts.data?.suppliers ?? []).map((s) => <option key={s.id} value={String(s.id)}>{s.name}</option>)}</AppSelect></div>
+              {!mVendorSupplierId && <div className="space-y-1"><Label htmlFor="maintVendorName">اسم جهة الصيانة الحقيقي *</Label><Input id="maintVendorName" aria-label="اسم جهة الصيانة الحقيقي" value={mVendor} onChange={(e) => setMVendor(e.target.value)} /></div>}
               <div className="space-y-1"><Label htmlFor="maintCost">التكلفة (د.ع)</Label><MoneyInput id="maintCost" value={mCost} onChange={setMCost} decimals={0} /></div>
-              <div className="space-y-1"><Label>مرجع فاتورة/وصل الصيانة *</Label><Input value={mEvidenceReference} onChange={(e) => setMEvidenceReference(e.target.value)} dir="ltr" /></div>
+              <div className="space-y-1"><Label htmlFor="maintRef">مرجع فاتورة/وصل الصيانة *</Label><Input id="maintRef" aria-label="مرجع فاتورة أو وصل الصيانة" value={mEvidenceReference} onChange={(e) => setMEvidenceReference(e.target.value)} dir="ltr" /></div>
             </div>
-            <div className="space-y-1"><Label>ملاحظات</Label><Textarea rows={2} value={mNote} onChange={(e) => setMNote(e.target.value)} /></div>
+            <div className="space-y-1"><Label htmlFor="maintNote">ملاحظات</Label><Textarea id="maintNote" aria-label="ملاحظات الصيانة" rows={2} value={mNote} onChange={(e) => setMNote(e.target.value)} /></div>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpenMaint(false)}>إلغاء</Button>
@@ -751,10 +755,10 @@ export default function AssetDetail() {
               </AppSelect>
             </div>
             <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1"><Label>التاريخ</Label><Input type="date" dir="ltr" value={dDate} onChange={(e) => setDDate(e.target.value)} /></div>
+              <div className="space-y-1"><Label htmlFor="disposeDate">التاريخ</Label><Input id="disposeDate" aria-label="تاريخ الاستبعاد" type="date" dir="ltr" value={dDate} onChange={(e) => setDDate(e.target.value)} /></div>
               {dKind === "disposed" && <div className="space-y-1"><Label htmlFor="disposeValue">العائد (د.ع)</Label><MoneyInput id="disposeValue" value={dValue} onChange={setDValue} decimals={0} /></div>}
             </div>
-            <div className="space-y-1"><Label>السبب</Label><Textarea rows={2} value={dReason} onChange={(e) => setDReason(e.target.value)} /></div>
+            <div className="space-y-1"><Label htmlFor="disposeReason">السبب</Label><Textarea id="disposeReason" aria-label="سبب الإخراج أو الاستبعاد" rows={2} value={dReason} onChange={(e) => setDReason(e.target.value)} /></div>
             {dKind === "disposed" && dValue.trim() && Number.isFinite(Number(dValue)) && (
               <div className="text-xs text-muted-foreground">النتيجة مقابل القيمة الدفترية ({iqd(a.bookValue)}): <span dir="ltr" className={Number(dValue) - a.bookValue >= 0 ? "text-money-positive" : "text-money-negative"}>{iqd(Number(dValue) - a.bookValue)}</span></div>
             )}

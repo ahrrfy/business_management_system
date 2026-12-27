@@ -341,7 +341,7 @@ export default function SeasonPlanning() {
                     <th className="p-2 text-start">المنتج</th>
                     <th className="p-2 text-left">المخزون الكلّيّ</th>
                     <th className="p-2 text-left">هدف الموسم</th>
-                    <th className="p-2 text-center w-24"></th>
+                    <th className="p-2 text-center w-24"><span className="sr-only">إجراءات</span></th>
                   </tr>
                 </thead>
                 <tbody>

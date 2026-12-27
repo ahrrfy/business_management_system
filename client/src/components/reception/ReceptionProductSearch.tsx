@@ -107,7 +107,7 @@ export function ReceptionProductSearch({
                   className={cn(
                     "grid size-9 flex-shrink-0 place-items-center rounded-lg",
                     r.isCustomizable
-                      ? "bg-violet-100 text-violet-700"
+                      ? "bg-[var(--chan-reception-bg)] text-[var(--chan-reception)]"
                       : "bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]",
                   )}
                 >
@@ -131,9 +131,9 @@ export function ReceptionProductSearch({
                     </span>
                     <span
                       className={cn(
-                        "shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold",
+                        "shrink-0 rounded-full px-2 py-0.5 text-2xs font-bold",
                         r.isCustomizable
-                          ? "bg-violet-100 text-violet-700"
+                          ? "bg-[var(--chan-reception-bg)] text-[var(--chan-reception)]"
                           : "bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]",
                       )}
                     >
@@ -141,7 +141,7 @@ export function ReceptionProductSearch({
                     </span>
                   </div>
                   <div
-                    className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-muted-foreground"
+                    className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground"
                     dir="rtl"
                   >
                     <bdi dir="ltr" className="font-mono">{r.sku}</bdi>
@@ -171,7 +171,7 @@ export function ReceptionProductSearch({
         type="button"
         data-compact-control=""
         onClick={addManualService}
-        className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border-2 border-violet-500 bg-violet-50 px-2.5 text-xs font-extrabold text-violet-700 transition-colors hover:bg-violet-100"
+        className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border-2 border-[var(--chan-reception)] bg-[var(--chan-reception-bg)] px-2.5 text-xs font-extrabold text-[var(--chan-reception)] transition-opacity hover:opacity-90"
       >
         <ClipboardList aria-hidden className="size-3.5" /> إضافة خدمة / أمر شغل
       </button>

@@ -202,7 +202,7 @@ export function StorefrontB2BQuoteButton({
       </button>
 
       {printBlocked && (
-        <p role="alert" className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+        <p role="alert" className="text-2xs font-bold text-slate-600 dark:text-slate-300">
           حجب المتصفح نافذة عرض السعر المنبثقة — اسمح بالنوافذ المنبثقة لهذا الموقع ثم أعد المحاولة.
         </p>
       )}

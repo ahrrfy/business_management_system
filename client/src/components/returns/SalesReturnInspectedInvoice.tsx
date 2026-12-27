@@ -42,12 +42,12 @@ export function SalesReturnInspectedInvoice({
       className={cn(
         "shadow-xs border-2 transition-all",
         inspectedInvoice.isOtherBranch
-          ? "border-amber-500/60 bg-amber-50/20 dark:bg-amber-950/10"
+          ? "border-[var(--sem-warn)]/50 bg-[var(--sem-warn-bg)]/30"
           : isInvoiceFullyReturned
             ? "border-destructive/60 bg-destructive/5"
             : inspectedInvoice.isDead
               ? "border-destructive/40 bg-destructive/5"
-              : "border-emerald-500/40 bg-emerald-50/20 dark:bg-emerald-950/10",
+              : "border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)]/25",
       )}
     >
       <SalesReturnInspectionHeader

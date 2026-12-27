@@ -18,12 +18,16 @@ export interface SmartUserValue {
 }
 
 export interface SmartUserInputProps {
+  id?: string;
   value: SmartUserValue;
   onChange: (v: SmartUserValue) => void;
   /** الموظف الجاري تعديله — يسمح بإظهار حسابه المرتبط ضمن النتائج (للتعديل). */
   employeeId?: number;
   placeholder?: string;
   className?: string;
+  ariaLabel?: string;
+  "aria-label"?: string;
+  "aria-describedby"?: string;
 }
 
 interface LinkableUser {
@@ -38,7 +42,17 @@ const roleLabel = (role: string) => ROLE_OPTIONS.find((r) => r.value === role)?.
 const userLabel = (u: { name: string | null; username: string | null; email: string | null }) =>
   `${u.name ?? ""}${u.username ? ` (${u.username})` : u.email ? ` (${u.email})` : ""}`.trim();
 
-export function SmartUserInput({ value, onChange, employeeId, placeholder, className }: SmartUserInputProps) {
+export function SmartUserInput({
+  id,
+  value,
+  onChange,
+  employeeId,
+  placeholder,
+  className,
+  ariaLabel,
+  "aria-label": ariaLabelAttr,
+  "aria-describedby": ariaDescribedBy,
+}: SmartUserInputProps) {
   const [q, setQ] = useState(value.label || "");
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -77,9 +91,12 @@ export function SmartUserInput({ value, onChange, employeeId, placeholder, class
   return (
     <div ref={wrapRef} className={cn("relative", className)}>
       <UnifiedSearchInput
+        id={id}
         barcode={false}
         value={q}
         debounceMs={0}
+        aria-label={ariaLabel ?? ariaLabelAttr}
+        aria-describedby={ariaDescribedBy}
         onChange={(v) => {
           setQ(v);
           setOpen(true);
@@ -110,9 +127,9 @@ export function SmartUserInput({ value, onChange, employeeId, placeholder, class
                   >
                     <div className="flex flex-col items-start min-w-0">
                       <span className="text-sm font-medium truncate max-w-[200px]">{u.name ?? "—"}</span>
-                      <span className="text-[11px] text-muted-foreground" dir="ltr">{u.username || u.email || ""}</span>
+                      <span className="text-xs text-muted-foreground" dir="ltr">{u.username || u.email || ""}</span>
                     </div>
-                    <Badge variant="outline" className="text-[10px] shrink-0">{roleLabel(u.role)}</Badge>
+                    <Badge variant="outline" className="text-2xs shrink-0">{roleLabel(u.role)}</Badge>
                   </button>
                 </li>
               ))}

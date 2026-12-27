@@ -198,7 +198,7 @@ function buildMovementColumns(onFocusVariant: (variantId: number) => void): Colu
           </span>
           {row.original.branchBalanceAfter != null &&
             row.original.branchBalanceAfter !== row.original.balanceAfter && (
-              <div className="text-[11px] text-muted-foreground">
+              <div className="text-2xs text-muted-foreground">
                 فرع الحركة:{" "}
                 <span className="tabular-nums" dir="ltr">
                   {formatQuantity(row.original.branchBalanceAfter)}
@@ -580,6 +580,7 @@ export default function InventoryMovements() {
           </FilterField>
           <FilterField label="نوع الحركة">
             <AppSelect
+              aria-label="نوع الحركة"
               value={movementType}
               onValueChange={(v) => {
                 setMovementType(v as MovementType | "");
@@ -609,6 +610,7 @@ export default function InventoryMovements() {
             <Input
               type="date"
               dir="ltr"
+              aria-label="من تاريخ"
               value={fromDate}
               onChange={(e) => {
                 setFromDate(e.target.value);
@@ -620,6 +622,7 @@ export default function InventoryMovements() {
             <Input
               type="date"
               dir="ltr"
+              aria-label="إلى تاريخ"
               value={toDate}
               onChange={(e) => {
                 setToDate(e.target.value);
@@ -629,6 +632,7 @@ export default function InventoryMovements() {
           </FilterField>
           <FilterField label="نوع المرجع">
             <AppSelect
+              aria-label="نوع المرجع"
               value={referenceType}
               onValueChange={(v) => {
                 setReferenceType(v as typeof referenceType);
@@ -667,7 +671,7 @@ export default function InventoryMovements() {
               >
                 <Package aria-hidden className="size-3.5" />
                 <span>{item.label}</span>
-                {item.sku ? <span className="font-mono text-[10px] opacity-75">({item.sku})</span> : null}
+                {item.sku ? <span className="font-mono text-2xs opacity-75">({item.sku})</span> : null}
               </button>
             ))}
           </CardContent>
@@ -749,7 +753,7 @@ export default function InventoryMovements() {
                             size: comp.size,
                           })}
                         </span>
-                        <span className="text-[10px] opacity-80">(×{comp.quantity})</span>
+                        <span className="text-2xs opacity-80">(×{comp.quantity})</span>
                       </button>
                     ))}
                   </div>

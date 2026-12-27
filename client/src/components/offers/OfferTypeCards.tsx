@@ -117,7 +117,7 @@ export function OfferTypeCards({
                   {usedCount > 0 && (
                     <Badge
                       variant="outline"
-                      className="text-[10px] py-0 px-1.5 border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]"
+                      className="text-2xs py-0 px-1.5 border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]"
                     >
                       <Check className="size-2.5 ml-0.5" />
                       {usedCount > 1 ? `${usedCount} مضافة` : "مضاف بالعرض"}
@@ -134,13 +134,13 @@ export function OfferTypeCards({
                   <Icon className="size-3.5" />
                 </span>
               </div>
-              <p className="text-[11px] leading-relaxed text-muted-foreground">
+              <p className="text-xs leading-relaxed text-muted-foreground">
                 {subtitle}
               </p>
             </div>
 
             <div className="flex items-center justify-between gap-2 pt-1 border-t border-border/50">
-              <span className="text-[10px] font-medium text-[var(--sem-info)]">
+              <span className="text-2xs font-medium text-[var(--sem-info)]">
                 {example}
               </span>
               {onAddAsNewRule && !disabled && (
@@ -150,7 +150,7 @@ export function OfferTypeCards({
                     e.stopPropagation();
                     onAddAsNewRule(type);
                   }}
-                  className="inline-flex items-center gap-0.5 rounded border border-primary/30 bg-background px-1.5 py-0.5 text-[10px] font-semibold text-primary hover:bg-primary hover:text-primary-foreground transition-colors shrink-0"
+                  className="inline-flex items-center gap-0.5 rounded border border-primary/30 bg-background px-1.5 py-0.5 text-2xs font-semibold text-primary hover:bg-primary hover:text-primary-foreground transition-colors shrink-0"
                   title="دمج هذا النوع مع العرض نفسه"
                 >
                   <Plus className="size-2.5" /> أضفه مع العرض

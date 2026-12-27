@@ -390,14 +390,20 @@ export default function PrintStudio() {
 
       {/* تبديل الوضع الرئيسي: كانفاس التحرير التفاعلي مقابل معاينة السيناريوهات */}
       <div className="flex flex-wrap items-center gap-2">
-        <div className="inline-flex rounded-xl border border-border/80 bg-muted/60 p-1">
+        <div
+          role="tablist"
+          aria-label="وضع استوديو المطبوعات"
+          className="inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] backdrop-blur-lg [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
           <button
             type="button"
+            role="tab"
+            aria-selected={studioMode === "canvas"}
             onClick={() => setStudioMode("canvas")}
-            className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3.5 text-xs font-extrabold transition ${
+            className={`inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-lg border px-3.5 text-xs font-extrabold whitespace-nowrap transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring)] ${
               studioMode === "canvas"
-                ? "bg-card text-foreground shadow-xs"
-                : "text-muted-foreground hover:text-foreground"
+                ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+                : "border-transparent text-muted-foreground hover:text-foreground"
             }`}
           >
             <Layers className="size-3.5" aria-hidden />
@@ -405,11 +411,13 @@ export default function PrintStudio() {
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={studioMode === "preview"}
             onClick={() => setStudioMode("preview")}
-            className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3.5 text-xs font-extrabold transition ${
+            className={`inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-lg border px-3.5 text-xs font-extrabold whitespace-nowrap transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring)] ${
               studioMode === "preview"
-                ? "bg-card text-foreground shadow-xs"
-                : "text-muted-foreground hover:text-foreground"
+                ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+                : "border-transparent text-muted-foreground hover:text-foreground"
             }`}
           >
             <Eye className="size-3.5" aria-hidden />
@@ -428,7 +436,7 @@ export default function PrintStudio() {
         onValueChange={handleTabChange}
         className="w-full"
       >
-        <TabsList className="grid grid-cols-2 md:grid-cols-5 w-full h-auto p-1.5 gap-1.5 bg-muted/60">
+        <TabsList className="w-full justify-start">
           <TabsTrigger value="pos_receipt" className="gap-2 py-2 text-xs font-bold">
             <Receipt className="size-4" />
             إيصال البيع الحراري
@@ -472,7 +480,7 @@ export default function PrintStudio() {
                 <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg border bg-muted/30">
                   <div>
                     <div className="font-semibold text-foreground">حالة المستند</div>
-                    <div className="text-[11px] text-muted-foreground">
+                    <div className="text-2xs text-muted-foreground">
                       {isReprint ? "إعادة استخراج رسمية مع ختم التدقيق" : "نسخة أصلية أولى"}
                     </div>
                   </div>
@@ -492,7 +500,7 @@ export default function PrintStudio() {
                 <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg border bg-muted/30">
                   <div>
                     <div className="font-semibold text-foreground">طريقة الدفع</div>
-                    <div className="text-[11px] text-muted-foreground">
+                    <div className="text-2xs text-muted-foreground">
                       {isPrepaid ? "مدفوع مسبقاً (إلغاء التحصيل)" : "الدفع عند الاستلام (50,000 د.ع)"}
                     </div>
                   </div>
@@ -516,7 +524,7 @@ export default function PrintStudio() {
                 <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg border bg-muted/30">
                   <div>
                     <div className="font-semibold text-foreground">مقاس ورقة الملصق</div>
-                    <div className="text-[11px] text-muted-foreground">
+                    <div className="text-2xs text-muted-foreground">
                       {shippingSize === "80x120"
                         ? "80×120مم (طولي قياسي لطابعات الطرود)"
                         : shippingSize === "120x80"
@@ -601,7 +609,7 @@ export default function PrintStudio() {
               معاينة مطابقة للمخرجات الفعلية (التكبير: {zoomLevel}%)
             </span>
             <div className="flex items-center gap-3">
-              <Badge variant="outline" className="text-[11px] font-bold">
+              <Badge variant="outline" className="text-2xs font-bold">
                 {activeDoc === "shipping_label"
                   ? shippingSize === "80x120"
                     ? "ملصق شحن 80×120مم (عمودي)"

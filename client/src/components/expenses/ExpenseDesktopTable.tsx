@@ -151,7 +151,7 @@ export function ExpenseDesktopTable({
                             EXP#{Number(r.id)}
                           </div>
                           <div
-                            className="mt-1 font-mono text-[11px] text-muted-foreground"
+                            className="mt-1 font-mono text-2xs text-muted-foreground"
                             dir="ltr"
                           >
                             {r.receiptVoucherNumber ??
@@ -159,7 +159,7 @@ export function ExpenseDesktopTable({
                           </div>
                           {r.referenceNumber && (
                             <div
-                              className="mt-1 max-w-36 truncate text-[11px] text-muted-foreground"
+                              className="mt-1 max-w-36 truncate text-2xs text-muted-foreground"
                               title={r.referenceNumber}
                             >
                               مرجع: {r.referenceNumber}
@@ -171,7 +171,7 @@ export function ExpenseDesktopTable({
                             {fmtDate(r.expenseDate as unknown as string)}
                           </div>
                           <div
-                            className="mt-1 text-[11px] text-muted-foreground"
+                            className="mt-1 text-2xs text-muted-foreground"
                             dir="ltr"
                           >
                             أُدخل:{" "}
@@ -179,7 +179,7 @@ export function ExpenseDesktopTable({
                           </div>
                           {r.updatedAt && (
                             <div
-                              className="text-[11px] text-muted-foreground"
+                              className="text-2xs text-muted-foreground"
                               dir="ltr"
                             >
                               حُدّث: {fmtDateTime(r.updatedAt)}
@@ -219,7 +219,7 @@ export function ExpenseDesktopTable({
                             {expenseCategoryText(r)}
                           </div>
                           {r.costCenter?.trim() && (
-                            <div className="text-[11px] text-muted-foreground">
+                            <div className="text-2xs text-muted-foreground">
                               مركز: {r.costCenter.trim()}
                             </div>
                           )}
@@ -251,7 +251,7 @@ export function ExpenseDesktopTable({
                               >
                                 وردية #{r.shiftId ?? "—"}
                               </div>
-                              <div className="text-[11px] text-muted-foreground">
+                              <div className="text-2xs text-muted-foreground">
                                 {r.shiftType
                                   ? (SHIFT_TYPE_LABEL[r.shiftType] ??
                                     r.shiftType)
@@ -283,10 +283,10 @@ export function ExpenseDesktopTable({
                           <div className="mt-1 text-muted-foreground">
                             اعتمد: {r.approvedByName ?? "—"}
                           </div>
-                          <div className="text-[11px] text-muted-foreground">
+                          <div className="text-2xs text-muted-foreground">
                             نفّذ: {r.executedByName ?? "لم يُنفذ بعد"}
                           </div>
-                          <div className="text-[11px] text-muted-foreground">
+                          <div className="text-2xs text-muted-foreground">
                             {r.approvalStatus
                               ? (APPROVAL_LABEL[r.approvalStatus] ??
                                 r.approvalStatus)
@@ -326,7 +326,7 @@ export function ExpenseDesktopTable({
                               {warnings.map((warning) => (
                                 <span
                                   key={warning}
-                                  className="rounded-full badge-status-cancelled px-2 py-0.5 text-[11px]"
+                                  className="rounded-full badge-status-cancelled px-2 py-0.5 text-2xs"
                                 >
                                   {warning}
                                 </span>

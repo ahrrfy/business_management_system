@@ -135,7 +135,7 @@ export function BatchBarcodePdfButton({
               <span className="font-medium text-foreground">
                 رول طابعة حرارية ({size.widthMm} × {size.heightMm} مم)
               </span>
-              <span className="text-[10px] text-muted-foreground">
+              <span className="text-xs text-muted-foreground">
                 صفحة مستقلة لكل ملصق — جاهزة للطباعة المتتابعة
               </span>
             </div>
@@ -150,11 +150,11 @@ export function BatchBarcodePdfButton({
               <span className="font-medium text-foreground">
                 ورق A4 مجمّع (24 ملصق لكل ورقة)
               </span>
-              <span className="text-[10px] text-muted-foreground">
+              <span className="text-xs text-muted-foreground">
                 شبكة 3×8 جاهزة للطباعة المكتبية على أوراق الملصقات
               </span>
             </div>
-            <Layers aria-hidden className="size-4 shrink-0 text-emerald-600 ms-2" />
+            <Layers aria-hidden className="size-4 shrink-0 text-[var(--sem-pos)] ms-2" />
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>

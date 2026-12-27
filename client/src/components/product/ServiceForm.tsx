@@ -100,10 +100,10 @@ function MaterialPicker({
       {open && (
         <div className="absolute z-20 mt-1 w-full min-w-[260px] max-h-64 overflow-auto rounded-md border bg-popover shadow-md">
           {res.isFetching && (
-            <div className="p-2 text-center text-[11px] text-muted-foreground">جارٍ البحث…</div>
+            <div className="p-2 text-center text-2xs text-muted-foreground">جارٍ البحث…</div>
           )}
           {!res.isFetching && items.length === 0 && (
-            <div className="p-3 text-center text-[11px] text-muted-foreground">
+            <div className="p-3 text-center text-2xs text-muted-foreground">
               {q.trim() ? "لا نتائج — جرّب كلمة أخرى." : "اكتب للبحث عن مادةٍ خامّة (سلعة مخزنيّة)."}
             </div>
           )}
@@ -122,7 +122,7 @@ function MaterialPicker({
                 {m.productName}
                 {m.variantName ? <span className="text-muted-foreground"> — {m.variantName}</span> : null}
               </div>
-              <div className="mt-0.5 flex justify-between text-[11px] text-muted-foreground" dir="ltr">
+              <div className="mt-0.5 flex justify-between text-2xs text-muted-foreground" dir="ltr">
                 <span>{m.sku}</span>
                 <span>{m.unitName}</span>
               </div>
@@ -411,7 +411,7 @@ export default function ServiceForm() {
         </CardHeader>
         <CardContent className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <Field label="اسم الخدمة" required className="md:col-span-2" hint="يظهر في شبكة نقطة البيع والفاتورة.">
-            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="تصوير A4 أبيض/أسود" dir="auto" />
+            <Input aria-label="اسم الخدمة" value={name} onChange={(e) => setName(e.target.value)} placeholder="تصوير A4 أبيض/أسود" dir="auto" />
           </Field>
           <Field label="الفئة / التبويب" hint="تُجمَّع الخدمات بتبويبات حسب الفئة في الشاشة.">
             <AppSelect
@@ -424,10 +424,10 @@ export default function ServiceForm() {
             </AppSelect>
           </Field>
           <Field label="الوحدة" required hint="ورقة / صورة / نسخة / خدمة…">
-            <Input value={unitName} onChange={(e) => setUnitName(e.target.value)} placeholder="ورقة" dir="auto" />
+            <Input aria-label="الوحدة" value={unitName} onChange={(e) => setUnitName(e.target.value)} placeholder="ورقة" dir="auto" />
           </Field>
           <Field label="رمز الصنف" hint="يُولَّد تلقائياً من الاسم إن تُرك فارغاً.">
-            <Input value={sku} onChange={(e) => setSku(e.target.value.toUpperCase())} dir="ltr" placeholder="PSVC-CP-A4-BW" />
+            <Input aria-label="رمز الصنف" value={sku} onChange={(e) => setSku(e.target.value.toUpperCase())} dir="ltr" placeholder="PSVC-CP-A4-BW" />
           </Field>
         </CardContent>
       </Card>
@@ -495,7 +495,7 @@ export default function ServiceForm() {
           <label className="flex items-start gap-3 rounded-lg border p-3 cursor-pointer hover:bg-muted/30">
             <Switch checked={showInReception} onCheckedChange={setShowInReception} className="mt-0.5" />
             <span className="flex items-center gap-2 text-sm">
-              <Users aria-hidden className="size-4 text-violet-600" />
+              <Users aria-hidden className="size-4 text-[var(--sec3-icon)]" />
               <span>
                 <b>خدمة العملاء (الاستقبال)</b>
                 <span className="block text-xs text-muted-foreground">
@@ -511,7 +511,7 @@ export default function ServiceForm() {
           <label className="flex items-start gap-3 rounded-lg border p-3 cursor-pointer hover:bg-muted/30">
             <Switch checked={showInQuotations} onCheckedChange={setShowInQuotations} className="mt-0.5" />
             <span className="flex items-center gap-2 text-sm">
-              <FileSpreadsheet aria-hidden className="size-4 text-amber-600" />
+              <FileSpreadsheet aria-hidden className="size-4 text-[var(--sem-warn)]" />
               <span>
                 <b>عروض الأسعار</b>
                 <span className="block text-xs text-muted-foreground">
@@ -525,7 +525,7 @@ export default function ServiceForm() {
           <label className="flex items-start gap-3 rounded-lg border p-3 cursor-pointer hover:bg-muted/30">
             <Switch checked={showInAdvancedSales} onCheckedChange={setShowInAdvancedSales} className="mt-0.5" />
             <span className="flex items-center gap-2 text-sm">
-              <ReceiptText aria-hidden className="size-4 text-emerald-600" />
+              <ReceiptText aria-hidden className="size-4 text-[var(--sem-pos)]" />
               <span>
                 <b>فواتير المبيعات المتقدمة</b>
                 <span className="block text-xs text-muted-foreground">
@@ -539,7 +539,7 @@ export default function ServiceForm() {
             </span>
           </label>
           {showInAdvancedSales && (
-            <div className="rounded-md border border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] px-3 py-2 text-[11px] text-[var(--sem-pos)]">
+            <div className="rounded-md border border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] px-3 py-2 text-2xs text-[var(--sem-pos)]">
               {isStockedOutput
                 ? "في البيع المتقدّم تُخصم الناتج المخزني نفسه وتُحتسب كلفته بالمتوسط المرجّح."
                 : "في البيع المتقدّم يمكن جمع الخدمة مع السلع، وتُستهلك مواد الوصفة ذرّياً عند البيع."}
@@ -597,17 +597,17 @@ export default function ServiceForm() {
             </p>
           </div>
           <div className="flex items-center gap-2 h-9 shrink-0">
-            <Switch checked={consumesMaterials} onCheckedChange={setConsumesMaterials} />
+            <Switch aria-label="تستهلك مواد أولية" checked={consumesMaterials} onCheckedChange={setConsumesMaterials} />
             <span className="text-xs text-muted-foreground">{consumesMaterials ? "نعم" : "لا"}</span>
           </div>
         </CardHeader>
         {consumesMaterials && (
           <CardContent className="space-y-2">
-            <div className="rounded-md border border-sky-300/40 bg-sky-50 px-3 py-2 text-[11px] text-sky-900 dark:bg-sky-950/30 dark:text-sky-200">
+            <div className="rounded-md border border-[var(--sem-info)]/30 bg-[var(--sem-info-bg)] px-3 py-2 text-2xs text-[var(--sem-info)]">
               اكتب اسم المادة في كل سطر (ورق، حبر، توسيط…). البحث يشمل كل الكتالوج المخزنيّ (بلا الخدمات
               والبكجات وبضاعة الأمانة). لا تَظهر مادة في القائمة؟ أضِفها من «سلعة» أوّلاً ثم ارجع للوصفة.
             </div>
-            <div className="hidden md:grid grid-cols-12 gap-2 px-1 text-[11px] font-semibold text-muted-foreground">
+            <div className="hidden md:grid grid-cols-12 gap-2 px-1 text-2xs font-semibold text-muted-foreground">
               <span className="col-span-7">المادة</span>
               <span className="col-span-3">الكمية لكل وحدة خدمة</span>
               <span className="col-span-2 text-center">حذف</span>
@@ -627,7 +627,7 @@ export default function ServiceForm() {
                     placeholder="1"
                     ariaLabel="كمية المادة الخام"
                   />
-                  {l.picked && <span className="text-[11px] text-muted-foreground whitespace-nowrap">{l.picked.unitName}</span>}
+                  {l.picked && <span className="text-2xs text-muted-foreground whitespace-nowrap">{l.picked.unitName}</span>}
                 </div>
                 <div className="md:col-span-2 flex items-center justify-center">
                   <button
