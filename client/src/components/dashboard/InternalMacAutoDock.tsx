@@ -48,23 +48,13 @@ export function InternalMacAutoDock({
   const [revealed, setRevealed] = useState(false);
   const [hasOpenedOnce, setHasOpenedOnce] = useState(false);
   const [dockBusy, setDockBusy] = useState(false);
-  const registeredSaveBar = useHasActiveSaveBar();
-  const [routeDomSaveBar, setRouteDomSaveBar] = useState(false);
-  const hasSaveBar = registeredSaveBar || routeDomSaveBar;
+  const hasSaveBar = useHasActiveSaveBar();
   const hideTimerRef = useRef<number | null>(null);
 
   // عند الانتقال إلى شاشة جديدة عبر نقرة داخل الشريط، يُطوى الشريط بنعومة ليترك الشاشة كاملةً للعمل.
-  // استُبدل MutationObserver الشامل على document.body بمتجر SaveBar التفاعلي + فحص واحد عند تبدّل المسار.
   useEffect(() => {
     setDockBusy(false);
     setRevealed(false);
-    if (typeof document === "undefined") return;
-    const check = () => setRouteDomSaveBar(Boolean(document.querySelector('[data-slot="save-bar"]')));
-    check();
-    const t = window.setTimeout(check, 180);
-    return () => {
-      window.clearTimeout(t);
-    };
   }, [loc]);
 
   useEffect(() => {

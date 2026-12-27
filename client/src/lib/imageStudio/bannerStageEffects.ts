@@ -911,6 +911,7 @@ export function drawMergedProductEnsemble(opts: {
   width: number;
   height: number;
   isMobile?: boolean;
+  maxProducts?: number;
   isDarkTheme: boolean;
   compositionStyle: BannerCompositionStyle;
   productScaleBoost: number;
@@ -923,13 +924,14 @@ export function drawMergedProductEnsemble(opts: {
     width,
     height,
     isMobile = false,
+    maxProducts,
     isDarkTheme,
     compositionStyle,
     productScaleBoost,
     hasPodium,
     stageBounds,
   } = opts;
-  const count = Math.min(sprites.length, isMobile ? 4 : 5);
+  const count = Math.min(sprites.length, maxProducts ?? (isMobile ? 4 : 5));
   if (count === 0) return;
 
   const isTopDown = compositionStyle === "TOP_DOWN_FLATLAY";

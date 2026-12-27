@@ -513,6 +513,7 @@ function drawAgencyStudioStage(opts: {
   height: number;
   isMobile: boolean;
   isVerticalLayout?: boolean;
+  maxProducts?: number;
   stageBounds?: ProductStageBounds;
   palette: BannerStudioPalette;
   isDarkTheme: boolean;
@@ -528,6 +529,7 @@ function drawAgencyStudioStage(opts: {
     height,
     isMobile,
     isVerticalLayout = false,
+    maxProducts,
     stageBounds,
     palette,
     isDarkTheme,
@@ -651,6 +653,7 @@ function drawAgencyStudioStage(opts: {
     width,
     height,
     isMobile,
+    maxProducts,
     isDarkTheme,
     compositionStyle,
     productScaleBoost: productScale,
@@ -685,6 +688,7 @@ function renderSingleBannerCanvas(opts: {
   width: number;
   height: number;
   isMobile: boolean;
+  maxProducts?: number;
   outputMime?: "image/webp" | "image/png";
   enforceStorefrontByteCap?: boolean;
   palette: BannerStudioPalette;
@@ -713,6 +717,7 @@ function renderSingleBannerCanvas(opts: {
     width,
     height,
     isMobile,
+    maxProducts,
     outputMime = "image/webp",
     enforceStorefrontByteCap = false,
     palette,
@@ -916,6 +921,7 @@ function renderSingleBannerCanvas(opts: {
         width,
         height,
         isMobile,
+        maxProducts,
         isDarkTheme,
         compositionStyle,
         productScaleBoost: productScale,
@@ -930,6 +936,7 @@ function renderSingleBannerCanvas(opts: {
       height,
       isMobile,
       isVerticalLayout,
+      maxProducts,
       stageBounds: verticalStageBounds,
       palette,
       isDarkTheme,
@@ -1504,6 +1511,7 @@ export async function renderHighResBannerExport(
     width: formatSpec.width,
     height: formatSpec.height,
     isMobile: formatSpec.isVerticalLayout,
+    maxProducts: 5,
     outputMime: mimeType,
     enforceStorefrontByteCap: false,
     palette: preset.palette,

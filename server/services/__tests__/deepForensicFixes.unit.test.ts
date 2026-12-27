@@ -246,5 +246,18 @@ describe("Deep forensic audit regressions (38 verified fixes)", () => {
     expect(clawSrc).toContain("isBadDebtWriteOff ? returnBase.isZero() : returnBase.lte(0)");
     expect(schedSrc).toContain("activeDocs.filter((d) => Number(d.branchId) === scopedBranch)");
     expect(schedSrc).toContain("probations.filter((p) => Number(p.branchId) === scopedBranch)");
+    expect(extSrc).toContain("isNull(employeeContracts.approvedAt)");
+
+    const dockSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "client/src/components/dashboard/InternalMacAutoDock.tsx"),
+      "utf8",
+    );
+    expect(dockSrc).not.toContain("routeDomSaveBar");
+
+    const compSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "client/src/lib/imageStudio/bannerCanvasCompositor.ts"),
+      "utf8",
+    );
+    expect(compSrc).toContain("maxProducts: 5");
   });
 });

@@ -6,7 +6,7 @@
  * - طلبات ردّ خسارة البطاقات الرقمية المعلّقة
  * - قرارات العقوبات وعقود الموظفين بوضع المسودة (OPEN_ONLY)
  */
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
   branches,
   cashMissedDailyCountExceptions,
@@ -447,6 +447,7 @@ export const hrContractOpenSource: DecisionSource = {
       .where(
         and(
           eq(employeeContracts.status, "DRAFT"),
+          isNull(employeeContracts.approvedAt),
           branchId == null ? undefined : eq(employeeContracts.branchId, branchId),
           scanAfter(employeeContracts.id, scanPosition(scope)),
         ),
