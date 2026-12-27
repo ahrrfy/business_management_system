@@ -60,19 +60,39 @@ export async function notifyExpiringHrDocumentsAndProbation(
   let created = 0;
   let skippedAlreadySent = 0;
   for (const recipient of recipients) {
-    const parts: string[] = [];
-    if (activeDocs.length > 0) {
-      parts.push(`${activeDocs.length} مستند رسمي منتهٍ أو قارب الانتهاء`);
+    const isCompanyScope = recipient.isOwner || recipient.role === "admin";
+    const scopedBranch = isCompanyScope
+      ? null
+      : recipient.branchId != null
+        ? Number(recipient.branchId)
+        : null;
+    if (!isCompanyScope && scopedBranch == null) continue;
+    const recipientDocs =
+      scopedBranch == null
+        ? activeDocs
+        : activeDocs.filter((d) => Number(d.branchId) === scopedBranch);
+    const recipientProbations =
+      scopedBranch == null
+        ? probations
+        : probations.filter((p) => Number(p.branchId) === scopedBranch);
+    if (recipientDocs.length === 0 && recipientProbations.length === 0) {
+      continue;
     }
-    if (probations.length > 0) {
-      parts.push(`${probations.length} عقد ضمن نهاية فترة التجربة`);
+    const parts: string[] = [];
+    if (recipientDocs.length > 0) {
+      parts.push(`${recipientDocs.length} مستند رسمي منتهٍ أو قارب الانتهاء`);
+    }
+    if (recipientProbations.length > 0) {
+      parts.push(`${recipientProbations.length} عقد ضمن نهاية فترة التجربة`);
     }
     const outcome = await createAppNotification({
       userId: recipient.id,
       kind: "SYSTEM",
       family: "ADMIN",
       title: "تنبيهات صلاحية وثائق وعقود الموظفين",
-      body: `${parts.join(" · ")} — راجع ملفات الموظفين لاتخاذ الإجراء.`,
+      body: isCompanyScope
+        ? `${parts.join(" · ")} — راجع ملفات الموظفين لاتخاذ الإجراء.`
+        : `${parts.join(" · ")} في فرعك — راجع ملفات الموظفين لاتخاذ الإجراء.`,
       route: "/hr?tab=employees",
       eventKey: `hr-expiry-probation:${today}:${recipient.id}`,
       entityType: "employeeDocument",

@@ -232,5 +232,19 @@ describe("Deep forensic audit regressions (38 verified fixes)", () => {
     expect(queriesSrc).toContain("${invoices.contactPhone} LIKE ${pat} ESCAPE '!'");
     expect(extSrc).toContain("hrefId: Number(penalty.employeeId)");
     expect(extSrc).toContain("hrefId: Number(contract.employeeId)");
+
+    const commBaseSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "server/services/commissions/base.ts"),
+      "utf8",
+    );
+    const clawSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "server/services/commissions/clawbackPosting.ts"),
+      "utf8",
+    );
+    expect(commBaseSrc).not.toContain("WHEN ${isBadDebtWriteOff}\n          THEN ABS(${accountingEntries.amount})");
+    expect(clawSrc).not.toContain("WHEN ${isBadDebtWriteOff}\n          THEN ABS(${accountingEntries.amount})");
+    expect(clawSrc).toContain("isBadDebtWriteOff ? returnBase.isZero() : returnBase.lte(0)");
+    expect(schedSrc).toContain("activeDocs.filter((d) => Number(d.branchId) === scopedBranch)");
+    expect(schedSrc).toContain("probations.filter((p) => Number(p.branchId) === scopedBranch)");
   });
 });
