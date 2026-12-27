@@ -530,6 +530,7 @@ const INVENTORY: Record<string, DecisionSpec> = {
     approver: "INDEPENDENT_REVIEWER",
     withdrawable: false,
     procedure: { router: "stocktakes", name: "approve" },
+    mode: "OPEN_ONLY",
     href: (id) => `/stocktakes/${id}/report`,
   }),
 };
@@ -962,6 +963,7 @@ const HR: Record<string, DecisionSpec> = {
     approver: "OWNER_ONLY",
     withdrawable: false,
     procedure: { router: "payroll", name: "approve" },
+    mode: "OPEN_ONLY",
     href: () => "/hr?tab=payroll",
   }),
 

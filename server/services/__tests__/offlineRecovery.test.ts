@@ -264,7 +264,7 @@ async function insufficientCashReturnFixture() {
     }),
   ).rejects.toMatchObject({
     code: "PRECONDITION_FAILED",
-    message: expect.stringContaining("رصيد الدرج المتاح"),
+    message: expect.stringContaining("رصيد الدرج غير كافٍ"),
   });
   expect(await effects()).toEqual(before);
   const [item] = await db().select().from(s.offlineRecoveryItems);

@@ -6,6 +6,7 @@ import { TRPCError } from "@trpc/server";
 import { and, eq } from "drizzle-orm";
 import { assetDocuments } from "../../../drizzle/schema";
 import { extractInsertId } from "../../lib/insertId";
+import { assertSafeAttachmentUrl } from "@shared/attachmentUrl";
 import { companyBranchScope } from "../companyBranchScope";
 import { type Actor, withTx } from "../tx";
 import { loadForUpdate } from "./helpers";
@@ -19,6 +20,7 @@ export async function addAssetDocument(assetId: number, input: AddAssetDocumentI
   const scope = companyBranchScope(actor);
   return withTx(async (tx) => {
     await loadForUpdate(tx, assetId, scope);
+    assertSafeAttachmentUrl(input.dataUrl, "مستند الأصل", { allowPdf: true });
     const title = input.title.trim().slice(0, 255);
     const res = await tx.insert(assetDocuments).values({ assetId, title, dataUrl: input.dataUrl });
     return { id: extractInsertId(res), assetId, title };

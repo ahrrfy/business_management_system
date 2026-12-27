@@ -31,17 +31,12 @@ export function canonicalPartyKey(party: PartyFields): string {
 
 function partyCanonicalKeys(party: PartyFields): string[] {
   const normalizedName = party.name.trim().toLowerCase();
-  const phones = Array.from(
-    new Set(
-      [party.phone, party.phone2, party.phone3, party.whatsapp]
-        .map((p) => canonicalPartyPhone(p))
-        .filter((p): p is string => Boolean(p)),
-    ),
-  );
-  if (phones.length === 0) {
-    return [JSON.stringify([null, normalizedName])];
+  const keys = new Set<string>([canonicalPartyKey(party)]);
+  for (const raw of [party.phone, party.phone2, party.phone3, party.whatsapp]) {
+    const normalized = canonicalPartyPhone(raw);
+    if (normalized) keys.add(JSON.stringify([normalized, normalizedName]));
   }
-  return phones.map((p) => JSON.stringify([p, normalizedName]));
+  return Array.from(keys);
 }
 
 export function partyIdentityIndex(candidates: PartyIdentity[]) {

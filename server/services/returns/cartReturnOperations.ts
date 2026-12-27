@@ -47,7 +47,7 @@ import {
   type PostingProfile,
 } from "../accounting/postingEngine";
 import { logAuditTx, type AuditMetadata } from "../auditService";
-import { getInvoiceBadDebtWriteOffTotalTx, reverseExcessInvoiceBadDebtWriteOffInTx } from "../commissions/badDebtWriteOff";
+import { reverseExcessInvoiceBadDebtWriteOffInTx } from "../commissions/badDebtWriteOff";
 import { loadCurrentOperationalAuthorityTx } from "../authorization/currentOperationalAuthority";
 import {
   assertOperationAuthorityTx,
@@ -1375,10 +1375,6 @@ export async function executeSalesReturnCartOperation(
           });
 
           const goodsPaidAmount = money(matchedInvoice.paidAmount ?? "0");
-          const invoiceBadDebtWrittenOff = await getInvoiceBadDebtWriteOffTotalTx(
-            tx,
-            Number(matchedInvoice.id),
-          );
           const extraPaidNet =
             hasExtraChargeLines && lockedCartExtraCharges
               ? money(lockedCartExtraCharges.summary.netPaidRemaining)
@@ -1388,13 +1384,15 @@ export async function executeSalesReturnCartOperation(
               ? money(lockedCartExtraCharges.summary.unpaidRemaining)
               : money(0);
           const paidAmount = round2(goodsPaidAmount.plus(extraPaidNet));
+          // Keep reversible AR_BAD_DEBT_WRITEOFF inside the non-cash CREDIT_OFFSET allowance
+          // so returning a written-off credit invoice reaches reverseExcessInvoiceBadDebtWriteOffInTx
+          // without ever treating the written-off balance as refundable cash, card, or store credit.
           const remainingUnpaidAmount = round2(
             Decimal.max(
               0,
               money(matchedInvoice.total)
                 .minus(money(matchedInvoice.returnedTotal ?? "0"))
-                .minus(goodsPaidAmount)
-                .minus(invoiceBadDebtWrittenOff),
+                .minus(goodsPaidAmount),
             ).plus(extraUnpaidNet),
           );
           const unremittedDeliveryCustody = matchedDeliveryPreview

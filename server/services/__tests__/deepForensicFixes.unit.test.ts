@@ -200,4 +200,22 @@ describe("Deep forensic audit regressions (38 verified fixes)", () => {
     );
     expect(modalSrc).toContain("isInsideExternalOverlay");
   });
+
+  it("verifies PR #1813 Codex review fixes (decision aging/IDs/truncation, write-off return cap, phone LIKE suffix)", () => {
+    const extSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "server/services/decisions/sources/operationalExtended.ts"),
+      "utf8",
+    );
+    expect(extSrc).not.toContain("requestedAt: scope.now");
+    expect(extSrc).toContain("requestedAt: r.createdAt");
+    expect(extSrc).not.toContain("id: Number(penalty.employeeId)");
+    expect(extSrc).not.toContain("id: Number(contract.employeeId)");
+    expect((extSrc.match(/reportScan\(/g) ?? []).length).toBeGreaterThanOrEqual(6);
+
+    const storeCustSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "server/services/storeAdmin/storeCustomerService.ts"),
+      "utf8",
+    );
+    expect(storeCustSrc).toContain("`%${phoneDigits.slice(-10)}%`");
+  });
 });

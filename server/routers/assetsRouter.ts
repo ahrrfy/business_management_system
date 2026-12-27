@@ -439,7 +439,6 @@ export const assetsRouter = router({
       }),
     )
     .mutation(async ({ input, ctx }) => {
-      assertSafeAttachmentUrl(input.dataUrl, "مستند الأصل", { allowPdf: true });
       const doc = await svc.addAssetDocument(input.assetId, { title: input.title, dataUrl: input.dataUrl }, actorOf(ctx.user));
       await logAudit(ctx, { action: "asset.document.add", entityType: "fixedAsset", entityId: input.assetId, newValue: { title: input.title } });
       return doc;

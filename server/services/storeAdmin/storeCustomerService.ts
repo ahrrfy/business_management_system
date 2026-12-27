@@ -86,7 +86,7 @@ export async function getStoreCustomers(input: {
   const like = q ? `%${escLike(q)}%` : undefined;
   const likeNorm = qNorm ? `%${escLike(qNorm)}%` : undefined;
   const phoneDigits = q ? q.replace(/\D/g, "") : "";
-  const phoneSuffix = phoneDigits.length >= 7 ? `%${phoneDigits.slice(-10)}` : undefined;
+  const phoneSuffix = phoneDigits.length >= 7 ? `%${phoneDigits.slice(-10)}%` : undefined;
   const qCond = q
     ? sql`(${customers.name} LIKE ${like} ESCAPE '!' OR ${customers.searchNorm} LIKE ${likeNorm || like} ESCAPE '!' OR ${customers.phone} LIKE ${phoneSuffix ?? like} ESCAPE '!' OR ${customers.phone2} LIKE ${phoneSuffix ?? like} ESCAPE '!' OR ${customers.phone3} LIKE ${phoneSuffix ?? like} ESCAPE '!' OR ${customers.whatsapp} LIKE ${phoneSuffix ?? like} ESCAPE '!')`
     : undefined;

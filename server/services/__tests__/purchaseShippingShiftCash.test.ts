@@ -328,7 +328,7 @@ describe("حوكمة صرف مصاريف الشحن من درج نقدية ال�
       supplierId: 1, branchId: 1, shippingCost: "2000.00", shippingFundingSource: "DRAWER",
       shippingShiftId: shift.shiftId, clientRequestId: randomUUID(),
       items: [{ variantId: 1, productUnitId: 1, quantity: "10", unitPrice: "100.00" }],
-    }, cashierActor)).rejects.toThrow(/أقل من المطلوب/);
+    }, cashierActor)).rejects.toThrow(/رصيد الدرج غير كافٍ/);
     expect(await db().select().from(s.purchaseOrders)).toHaveLength(0);
     expect(await db().select().from(s.expenses)).toHaveLength(0);
     expect(await db().select().from(s.accrualObligations)).toHaveLength(0);

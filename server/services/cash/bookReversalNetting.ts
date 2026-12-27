@@ -338,7 +338,8 @@ function buildNotNettedPairSql(
       ) = 1
     )
     OR (
-      ${outerRef.referenceNumber} LIKE 'CANCEL-VCH-%'
+      ${outerRef.shiftId} IS NOT NULL
+      AND ${outerRef.referenceNumber} LIKE 'CANCEL-VCH-%'
       AND EXISTS (
         SELECT 1
         FROM receipts vch_orig
@@ -362,7 +363,8 @@ function buildNotNettedPairSql(
       ) = 1
     )
     OR (
-      ${outerRef.status} = 'REVERSED'
+      ${outerRef.shiftId} IS NOT NULL
+      AND ${outerRef.status} = 'REVERSED'
       AND EXISTS (
         SELECT 1
         FROM receipts vch_rev

@@ -711,9 +711,9 @@ describe("reception duplicate orders DB integration", () => {
     );
     expect(result.matches.map((m) => m.channel).sort()).toEqual([
       "OTHER",
-      "PHONE",
       "TIKTOK",
+      "WALK_IN",
     ]);
-    expect(result.truncated).toBe(false);
+    expect(result.truncated).toBe(true);
   });
 });

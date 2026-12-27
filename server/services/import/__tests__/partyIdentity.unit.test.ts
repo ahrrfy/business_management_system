@@ -30,4 +30,22 @@ describe("partyIdentity Iraqi phone normalization & multi-slot matching", () => 
     );
     expect(match).toEqual({ id: 55 });
   });
+
+  it("retains [null, name] canonical key when existing party has only phone2/phone3/whatsapp", () => {
+    const index = partyIdentityIndex([
+      {
+        id: 77,
+        name: "دار السلام",
+        phone: null,
+        phone2: "07705556677",
+        legacyCode: null,
+      },
+    ]);
+    expect(
+      resolvePartyIdentity({ name: "دار السلام", phone: null, legacyCode: null }, index),
+    ).toEqual({ id: 77 });
+    expect(
+      resolvePartyIdentity({ name: "دار السلام", phone: "+9647705556677", legacyCode: null }, index),
+    ).toEqual({ id: 77 });
+  });
 });

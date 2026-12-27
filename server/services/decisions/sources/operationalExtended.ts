@@ -23,6 +23,7 @@ import { requireDb } from "../../tx";
 import { serviceActor } from "../gate";
 import { buildRow, decided, decisionKeyFor, defaultMessage, outcomeFor, statusOf } from "../rows";
 import type { DecisionSource } from "../types";
+import { reportScan, scanAfter, scanPosition } from "../scan";
 import { branchNames, freshnessFrom, ids, scopeBranch, sodHidden, userNames } from "./common";
 
 // ───────────────────── ١) استثناء العدّ اليومي الفائت للنقد ─────────────────────
@@ -36,17 +37,22 @@ export const missedDailyCountSource: DecisionSource = {
     const branchId = scopeBranch(actor, scope);
     if (branchId === "NONE") return [];
     const db = requireDb();
-    const rows = await db
+    const LIMIT = 200;
+    const rawRows = await db
       .select()
       .from(cashMissedDailyCountExceptions)
       .where(
         and(
           eq(cashMissedDailyCountExceptions.status, "PENDING"),
           branchId == null ? undefined : eq(cashMissedDailyCountExceptions.branchId, branchId),
+          scanAfter(cashMissedDailyCountExceptions.id, scanPosition(scope)),
         ),
       )
-      .orderBy(asc(cashMissedDailyCountExceptions.requestedAt))
-      .limit(200);
+      .orderBy(asc(cashMissedDailyCountExceptions.id))
+      .limit(LIMIT + 1);
+    const hasMore = rawRows.length > LIMIT;
+    const rows = hasMore ? rawRows.slice(0, LIMIT) : rawRows;
+    reportScan(scope, rows.map((r) => ({ id: Number(r.id) })), LIMIT, { hasMore });
     if (!rows.length) return [];
     const bNames = await branchNames(db, ids(rows.map((r) => r.branchId)));
     const uNames = await userNames(db, ids(rows.map((r) => r.requestedByUserId)));
@@ -128,17 +134,22 @@ export const payrollRunOpenSource: DecisionSource = {
     const branchId = scopeBranch(actor, scope);
     if (branchId === "NONE") return [];
     const db = requireDb();
-    const rows = await db
+    const LIMIT = 100;
+    const rawRows = await db
       .select()
       .from(payrollRuns)
       .where(
         and(
           eq(payrollRuns.status, "draft"),
           branchId == null ? undefined : eq(payrollRuns.branchId, branchId),
+          scanAfter(payrollRuns.id, scanPosition(scope)),
         ),
       )
       .orderBy(asc(payrollRuns.id))
-      .limit(100);
+      .limit(LIMIT + 1);
+    const hasMore = rawRows.length > LIMIT;
+    const rows = hasMore ? rawRows.slice(0, LIMIT) : rawRows;
+    reportScan(scope, rows.map((r) => ({ id: Number(r.id) })), LIMIT, { hasMore });
     if (!rows.length) return [];
     const bNames = await branchNames(db, ids(rows.map((r) => r.branchId)));
     return rows.map((r) =>
@@ -152,7 +163,7 @@ export const payrollRunOpenSource: DecisionSource = {
           branchName: r.branchId == null ? "كل الفروع" : (bNames.get(Number(r.branchId)) ?? null),
           requestedBy: null,
           requestedByName: null,
-          requestedAt: scope.now,
+          requestedAt: r.createdAt,
           allowedActions: [],
           rejectReason: "NOT_SUPPORTED",
           openActionLabel: "مراجعة واعتماد مسير الرواتب",
@@ -194,17 +205,22 @@ export const stocktakeSessionOpenSource: DecisionSource = {
     const branchId = scopeBranch(actor, scope);
     if (branchId === "NONE") return [];
     const db = requireDb();
-    const rows = await db
+    const LIMIT = 100;
+    const rawRows = await db
       .select()
       .from(stocktakeSessions)
       .where(
         and(
           eq(stocktakeSessions.status, "REVIEW"),
           branchId == null ? undefined : eq(stocktakeSessions.branchId, branchId),
+          scanAfter(stocktakeSessions.id, scanPosition(scope)),
         ),
       )
-      .orderBy(asc(stocktakeSessions.createdAt))
-      .limit(100);
+      .orderBy(asc(stocktakeSessions.id))
+      .limit(LIMIT + 1);
+    const hasMore = rawRows.length > LIMIT;
+    const rows = hasMore ? rawRows.slice(0, LIMIT) : rawRows;
+    reportScan(scope, rows.map((r) => ({ id: Number(r.id) })), LIMIT, { hasMore });
     if (!rows.length) return [];
     const bNames = await branchNames(db, ids(rows.map((r) => r.branchId)));
     const uNames = await userNames(db, ids(rows.map((r) => r.createdBy)));
@@ -259,7 +275,8 @@ export const digitalCardLossRefundOpenSource: DecisionSource = {
     const branchId = scopeBranch(actor, scope);
     if (branchId === "NONE") return [];
     const db = requireDb();
-    const rows = await db
+    const LIMIT = 100;
+    const rawRows = await db
       .select({
         invoiceId: digitalSaleDetails.invoiceId,
         invoiceNumber: invoices.invoiceNumber,
@@ -276,10 +293,15 @@ export const digitalCardLossRefundOpenSource: DecisionSource = {
         and(
           eq(digitalSaleDetails.fulfillmentStatus, "LOSS_REFUND_PENDING"),
           branchId == null ? undefined : eq(invoices.branchId, branchId),
+          scanAfter(digitalSaleDetails.invoiceId, scanPosition(scope)),
         ),
       )
       .groupBy(digitalSaleDetails.invoiceId, invoices.invoiceNumber, invoices.branchId)
-      .limit(100);
+      .orderBy(asc(digitalSaleDetails.invoiceId))
+      .limit(LIMIT + 1);
+    const hasMore = rawRows.length > LIMIT;
+    const rows = hasMore ? rawRows.slice(0, LIMIT) : rawRows;
+    reportScan(scope, rows.map((r) => ({ id: Number(r.invoiceId) })), LIMIT, { hasMore });
     if (!rows.length) return [];
     const bNames = await branchNames(db, ids(rows.map((r) => r.branchId)));
     const uNames = await userNames(db, ids(rows.map((r) => r.requestedBy)));
@@ -343,7 +365,8 @@ export const hrPenaltyOpenSource: DecisionSource = {
     const branchId = scopeBranch(actor, scope);
     if (branchId === "NONE") return [];
     const db = requireDb();
-    const rows = await db
+    const LIMIT = 100;
+    const rawRows = await db
       .select({
         penalty: employeePenalties,
         firstName: employees.firstName,
@@ -357,10 +380,14 @@ export const hrPenaltyOpenSource: DecisionSource = {
         and(
           eq(employeePenalties.status, "DRAFT"),
           branchId == null ? undefined : eq(employeePenalties.branchId, branchId),
+          scanAfter(employeePenalties.id, scanPosition(scope)),
         ),
       )
-      .orderBy(asc(employeePenalties.createdAt))
-      .limit(100);
+      .orderBy(asc(employeePenalties.id))
+      .limit(LIMIT + 1);
+    const hasMore = rawRows.length > LIMIT;
+    const rows = hasMore ? rawRows.slice(0, LIMIT) : rawRows;
+    reportScan(scope, rows.map((r) => ({ id: Number(r.penalty.id) })), LIMIT, { hasMore });
     if (!rows.length) return [];
     const uNames = await userNames(db, ids(rows.map((r) => r.penalty.createdById)));
     return rows.map(({ penalty, firstName, lastName, branchName }) => {
@@ -368,7 +395,7 @@ export const hrPenaltyOpenSource: DecisionSource = {
       return buildRow(
         {
           kind: "hrEnterprise.penalty.approve",
-          id: Number(penalty.employeeId),
+          id: Number(penalty.id),
           title: `اعتماد عقوبة ادارية · ${empName}`,
           party: empName,
           amount: penalty.deductionAmount,
@@ -405,7 +432,8 @@ export const hrContractOpenSource: DecisionSource = {
     const branchId = scopeBranch(actor, scope);
     if (branchId === "NONE") return [];
     const db = requireDb();
-    const rows = await db
+    const LIMIT = 100;
+    const rawRows = await db
       .select({
         contract: employeeContracts,
         firstName: employees.firstName,
@@ -419,10 +447,14 @@ export const hrContractOpenSource: DecisionSource = {
         and(
           eq(employeeContracts.status, "DRAFT"),
           branchId == null ? undefined : eq(employeeContracts.branchId, branchId),
+          scanAfter(employeeContracts.id, scanPosition(scope)),
         ),
       )
-      .orderBy(asc(employeeContracts.createdAt))
-      .limit(100);
+      .orderBy(asc(employeeContracts.id))
+      .limit(LIMIT + 1);
+    const hasMore = rawRows.length > LIMIT;
+    const rows = hasMore ? rawRows.slice(0, LIMIT) : rawRows;
+    reportScan(scope, rows.map((r) => ({ id: Number(r.contract.id) })), LIMIT, { hasMore });
     if (!rows.length) return [];
     const uNames = await userNames(db, ids(rows.map((r) => r.contract.createdById)));
     return rows.map(({ contract, firstName, lastName, branchName }) => {
@@ -430,7 +462,7 @@ export const hrContractOpenSource: DecisionSource = {
       return buildRow(
         {
           kind: "hrEnterprise.contract.approve",
-          id: Number(contract.employeeId),
+          id: Number(contract.id),
           title: `اعتماد عقد عمل · ${empName}`,
           party: empName,
           amount: contract.basicSalary ?? "0.00",
