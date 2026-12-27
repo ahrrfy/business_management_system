@@ -217,5 +217,20 @@ describe("Deep forensic audit regressions (38 verified fixes)", () => {
       "utf8",
     );
     expect(storeCustSrc).toContain("`%${phoneDigits.slice(-10)}%`");
+
+    const schedSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "server/services/morningPushScheduler.ts"),
+      "utf8",
+    );
+    expect(schedSrc).toContain("getExpiringDocumentsAlerts(365, null)");
+
+    const queriesSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "server/services/reception/queries.ts"),
+      "utf8",
+    );
+    expect(queriesSrc).toContain("`%${phoneDigits.slice(-10)}%`");
+    expect(queriesSrc).toContain("${invoices.contactPhone} LIKE ${pat} ESCAPE '!'");
+    expect(extSrc).toContain("hrefId: Number(penalty.employeeId)");
+    expect(extSrc).toContain("hrefId: Number(contract.employeeId)");
   });
 });

@@ -396,6 +396,7 @@ export const hrPenaltyOpenSource: DecisionSource = {
         {
           kind: "hrEnterprise.penalty.approve",
           id: Number(penalty.id),
+          hrefId: Number(penalty.employeeId),
           title: `اعتماد عقوبة ادارية · ${empName}`,
           party: empName,
           amount: penalty.deductionAmount,
@@ -463,6 +464,7 @@ export const hrContractOpenSource: DecisionSource = {
         {
           kind: "hrEnterprise.contract.approve",
           id: Number(contract.id),
+          hrefId: Number(contract.employeeId),
           title: `اعتماد عقد عمل · ${empName}`,
           party: empName,
           amount: contract.basicSalary ?? "0.00",

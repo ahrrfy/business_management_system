@@ -54,7 +54,12 @@ export default function EmployeeDetail() {
   const me = trpc.auth.me.useQuery();
   const isAdmin = me.data?.role === "admin";
   const isOwner = me.data?.isOwner === true;
-  const [tab, setTab] = useState("compensation");
+  const [tab, setTab] = useState(() => {
+    const requested = new URLSearchParams(window.location.search).get("tab");
+    return requested && ["compensation", "overview", "contracts", "custody", "profile"].includes(requested)
+      ? requested
+      : "compensation";
+  });
 
   const refresh = async () => {
     await Promise.all([utils.employees.get.invalidate({ id }), utils.employees.list.invalidate()]);

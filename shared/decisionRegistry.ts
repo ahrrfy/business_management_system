@@ -1191,7 +1191,7 @@ const HR: Record<string, DecisionSpec> = {
     withdrawable: false,
     procedure: { router: "hrEnterprise.penalties", name: "approve" },
     mode: "OPEN_ONLY",
-    href: (id) => `/hr?tab=employees&penalty=${id}`,
+    href: (id) => `/hr/employees/${id}?tab=compensation`,
   }),
 
   /** [`hrEnterpriseRouter.ts:166`](../server/routers/hrEnterpriseRouter.ts#L166) ⇐ `approveEmployeeContract`. */
@@ -1210,7 +1210,7 @@ const HR: Record<string, DecisionSpec> = {
     withdrawable: false,
     procedure: { router: "hrEnterprise.contracts", name: "approve" },
     mode: "OPEN_ONLY",
-    href: (id) => `/hr?tab=employees&contract=${id}`,
+    href: (id) => `/hr/employees/${id}?tab=contracts`,
   }),
 
   /** [`hrEnterpriseRouter.ts:218`](../server/routers/hrEnterpriseRouter.ts#L218) ⇐ `approveSpotBonus`. */

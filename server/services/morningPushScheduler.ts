@@ -29,7 +29,7 @@ export async function notifyExpiringHrDocumentsAndProbation(
   if (!db) return { created: 0, skippedAlreadySent: 0 };
   const today = baghdadToday(now);
   const [docs, probations] = await Promise.all([
-    getExpiringDocumentsAlerts(60, null),
+    getExpiringDocumentsAlerts(365, null),
     getProbationAlerts(15, null),
   ]);
   const activeDocs = docs.filter(

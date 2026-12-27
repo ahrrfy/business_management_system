@@ -128,17 +128,19 @@ export async function listReceptionInvoices(input: ReceptionInvoiceQueueInput) {
     const stripped = stripDocPrefix(pipeSegment).trim();
     const strippedPat = stripped && stripped !== q ? `%${escLike(stripped)}%` : null;
     const phoneDigits = q.replace(/\D/g, "");
-    const phonePat = phoneDigits.length >= 7 ? `%${phoneDigits.slice(-10)}` : null;
+    const phonePat = phoneDigits.length >= 7 ? `%${phoneDigits.slice(-10)}%` : null;
     const cond = or(
       sql`${invoices.invoiceNumber} LIKE ${pat} ESCAPE '!'`,
       strippedPat ? sql`${invoices.invoiceNumber} LIKE ${strippedPat} ESCAPE '!'` : undefined,
       sql`${invoices.offlineReceiptNumber} LIKE ${pat} ESCAPE '!'`,
       strippedPat ? sql`${invoices.offlineReceiptNumber} LIKE ${strippedPat} ESCAPE '!'` : undefined,
       sql`${invoices.contactName} LIKE ${pat} ESCAPE '!'`,
-      sql`${invoices.contactPhone} LIKE ${phonePat ?? pat} ESCAPE '!'`,
+      sql`${invoices.contactPhone} LIKE ${pat} ESCAPE '!'`,
+      phonePat ? sql`${invoices.contactPhone} LIKE ${phonePat} ESCAPE '!'` : undefined,
       sql`${customers.name} LIKE ${pat} ESCAPE '!'`,
       sql`${customers.searchNorm} LIKE ${pat} ESCAPE '!'`,
-      sql`${customers.phone} LIKE ${phonePat ?? pat} ESCAPE '!'`,
+      sql`${customers.phone} LIKE ${pat} ESCAPE '!'`,
+      phonePat ? sql`${customers.phone} LIKE ${phonePat} ESCAPE '!'` : undefined,
       sql`${workOrders.orderNumber} LIKE ${pat} ESCAPE '!'`,
       strippedPat ? sql`${workOrders.orderNumber} LIKE ${strippedPat} ESCAPE '!'` : undefined,
       sql`${invoices.sourceId} LIKE ${pat} ESCAPE '!'`,

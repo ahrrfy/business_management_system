@@ -759,8 +759,8 @@ export async function listDrafts(
     const qAscii = q.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660)).replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0));
     const pat = `%${escLike(qAscii)}%`;
     const phoneDigits = qAscii.replace(/\D/g, "");
-    const phonePat = phoneDigits.length >= 7 ? `%${phoneDigits.slice(-10)}` : pat;
-    const cond = sql`(${receptionDrafts.draftNumber} LIKE ${pat} ESCAPE '!' OR ${receptionDrafts.contactName} LIKE ${pat} ESCAPE '!' OR ${receptionDrafts.contactPhone} LIKE ${phonePat} ESCAPE '!' OR ${customers.name} LIKE ${pat} ESCAPE '!' OR ${customers.searchNorm} LIKE ${pat} ESCAPE '!' OR ${customers.phone} LIKE ${phonePat} ESCAPE '!')`;
+    const phonePat = phoneDigits.length >= 7 ? `%${phoneDigits.slice(-10)}%` : null;
+    const cond = sql`(${receptionDrafts.draftNumber} LIKE ${pat} ESCAPE '!' OR ${receptionDrafts.contactName} LIKE ${pat} ESCAPE '!' OR ${receptionDrafts.contactPhone} LIKE ${pat} ESCAPE '!'${phonePat ? sql` OR ${receptionDrafts.contactPhone} LIKE ${phonePat} ESCAPE '!'` : sql``} OR ${customers.name} LIKE ${pat} ESCAPE '!' OR ${customers.searchNorm} LIKE ${pat} ESCAPE '!' OR ${customers.phone} LIKE ${pat} ESCAPE '!'${phonePat ? sql` OR ${customers.phone} LIKE ${phonePat} ESCAPE '!'` : sql``})`;
     baseConds.push(cond);
   }
   const linesCount = sql<number>`(SELECT COUNT(*) FROM receptionDraftLines l WHERE l.draftId = ${receptionDrafts.id})`;
