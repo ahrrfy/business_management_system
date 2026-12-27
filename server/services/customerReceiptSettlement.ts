@@ -36,6 +36,7 @@ import { allocateVoucherToInvoiceTx } from "./voucher/invoiceAllocation";
 import {
   getInvoiceBadDebtWriteOffTotalTx,
   getInvoicesBadDebtWriteOffMapTx,
+  invoiceBadDebtWrittenOffSql,
 } from "./commissions/badDebtWriteOff";
 
 /**
@@ -249,7 +250,7 @@ export async function computeCustomerBranchScopeTx(
       .select({
         customerId: invoices.customerId,
         branchId: invoices.branchId,
-        openTotal: sql<string>`COALESCE(SUM(GREATEST(CAST(${invoices.total} AS DECIMAL(15,2)) - COALESCE(CAST(${invoices.returnedTotal} AS DECIMAL(15,2)), 0) - CAST(${invoices.paidAmount} AS DECIMAL(15,2)) - COALESCE((SELECT SUM(ABS(ae.amount)) FROM accountingEntries ae WHERE ae.invoiceId = ${invoices.id} AND ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'AR_BAD_DEBT_WRITEOFF:%'), 0), 0)), 0)`,
+        openTotal: sql<string>`COALESCE(SUM(GREATEST(CAST(${invoices.total} AS DECIMAL(15,2)) - COALESCE(CAST(${invoices.returnedTotal} AS DECIMAL(15,2)), 0) - CAST(${invoices.paidAmount} AS DECIMAL(15,2)) - ${invoiceBadDebtWrittenOffSql(invoices.id)}, 0)), 0)`,
       })
       .from(invoices)
       .where(

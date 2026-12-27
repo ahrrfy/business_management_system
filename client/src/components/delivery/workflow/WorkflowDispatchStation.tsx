@@ -1081,7 +1081,7 @@ export function WorkflowDispatchStation({
         {isFreeShipping && (
           <div
             role="status"
-            className="flex items-start gap-2 rounded-md border border-emerald-500/40 bg-emerald-500/10 p-2.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300"
+            className="flex items-start gap-2 rounded-md border border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] p-2.5 text-xs font-semibold text-[var(--sem-pos)]"
           >
             <CheckCircle2 aria-hidden className="mt-0.5 size-4 shrink-0" />
             <span>
@@ -1250,7 +1250,7 @@ export function WorkflowDispatchStation({
             المخزون.
           </p>
         )}
-        <div className="sticky bottom-0 z-10 -mx-3 -mb-3 border-t bg-card px-3 py-2.5">
+        <div className="sticky bottom-0 z-10 -mx-3 -mb-3 border-t border-border/80 bg-card/88 px-3 py-2.5 backdrop-blur-xl supports-[backdrop-filter]:bg-card/82">
           <SubmitButton
             type="button"
             className="w-full"

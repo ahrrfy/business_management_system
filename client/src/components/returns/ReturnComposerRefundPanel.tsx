@@ -112,7 +112,7 @@ export function ReturnComposerRefundPanel({
                       ? "سيُخصم مبلغ المرتجع من حساب العميل دون صرف نقد."
                       : "لم يُقبض من هذه الفاتورة ما يستوجب الرد — يُسجّل المرتجع بلا إخراج نقد وبلا وردية صرف."}
                 </div>
-                <div className="mt-1 text-[11px] font-normal">
+                <div className="mt-1 text-2xs font-normal">
                   المرتجع {fmt(returnValue.toFixed(2))} د.ع · المقبوض القابل
                   للرد{" "}
                   {fmt(
@@ -154,7 +154,7 @@ export function ReturnComposerRefundPanel({
           </CardHeader>
           <CardContent className="p-3 pt-0 space-y-3">
             {/* سقوف الرد */}
-            <ul className="grid gap-1 text-[11px] text-muted-foreground sm:grid-cols-2">
+            <ul className="grid gap-1 text-2xs text-muted-foreground sm:grid-cols-2">
               {visibleRefundOptions.map((o) => (
                 <li
                   key={o.method}
@@ -220,12 +220,12 @@ export function ReturnComposerRefundPanel({
                   <span className="ms-1 text-xs font-bold">
                     د.ع{pickedRail ? ` — ${REFUND_RAIL_LABEL[pickedRail]}` : ""}
                   </span>
-                  <div className="mt-0.5 text-[11px] text-muted-foreground">
+                  <div className="mt-0.5 text-2xs text-muted-foreground">
                     قيمة المرتجع {fmt(returnValue.toFixed(2))} · المسموح{" "}
                     {fmt(railCap.toFixed(2))}
                   </div>
                   {!isWalkIn && returnValue.gt(refundD) && refundD.gt(0) && (
-                    <div className="mt-1 text-[11px] font-semibold text-primary">
+                    <div className="mt-1 text-2xs font-semibold text-primary">
                       تسوية مركبة: يُسقط{" "}
                       {fmt(returnValue.minus(refundD).toFixed(2))} د.ع من ذمة
                       العميل + يُردّ {fmt(refundD.toFixed(2))} د.ع
@@ -244,7 +244,7 @@ export function ReturnComposerRefundPanel({
                   </div>
                 ) : (
                   <div className="w-36 space-y-1">
-                    <Label htmlFor="ret-amount" className="text-[11px]">
+                    <Label htmlFor="ret-amount" className="text-2xs">
                       تعديل المبلغ (اختياري)
                     </Label>
                     <MoneyInput

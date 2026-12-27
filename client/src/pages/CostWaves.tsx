@@ -123,7 +123,7 @@ export default function CostWaves() {
         }
         dir="rtl"
       >
-        <TabsList className="h-auto w-full flex-wrap justify-start gap-1 p-1 sm:w-fit">
+        <TabsList className="w-full justify-start sm:w-fit">
           <TabsTrigger value="create">
             <PlusCircle aria-hidden /> إنشاء موجة
           </TabsTrigger>

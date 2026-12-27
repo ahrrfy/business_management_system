@@ -174,7 +174,7 @@ export function BarcodePdfButton({
           >
             <div className="flex flex-col text-start">
               <span className="font-medium text-foreground">ملصق قياسي (50 × 30 مم)</span>
-              <span className="text-[10px] text-muted-foreground">القياس العالمي الأكثر انتشاراً لعلب المنتجات</span>
+              <span className="text-2xs text-muted-foreground">القياس العالمي الأكثر انتشاراً لعلب المنتجات</span>
             </div>
             <FileText aria-hidden className="size-4 shrink-0 text-primary ms-2" />
           </DropdownMenuItem>
@@ -185,7 +185,7 @@ export function BarcodePdfButton({
           >
             <div className="flex flex-col text-start">
               <span className="font-medium text-foreground">ملصق مدمج (50 × 25 مم)</span>
-              <span className="text-[10px] text-muted-foreground">مقاس 2×1 إنش للأصناف والقطع الصغيرة</span>
+              <span className="text-2xs text-muted-foreground">مقاس 2×1 إنش للأصناف والقطع الصغيرة</span>
             </div>
             <Layers aria-hidden className="size-4 shrink-0 text-muted-foreground ms-2" />
           </DropdownMenuItem>
@@ -196,7 +196,7 @@ export function BarcodePdfButton({
           >
             <div className="flex flex-col text-start">
               <span className="font-medium text-foreground">ملصق كراتين وتغليف (60 × 40 مم)</span>
-              <span className="text-[10px] text-muted-foreground">مخصص لصناديق وكراتين الشحن الكبيرة</span>
+              <span className="text-2xs text-muted-foreground">مخصص لصناديق وكراتين الشحن الكبيرة</span>
             </div>
             <Box aria-hidden className="size-4 shrink-0 text-muted-foreground ms-2" />
           </DropdownMenuItem>
@@ -209,7 +209,7 @@ export function BarcodePdfButton({
           >
             <div className="flex flex-col text-start">
               <span className="font-medium text-foreground">باركود متّجه صافٍ (Artwork)</span>
-              <span className="text-[10px] text-muted-foreground">لبرامج التصميم والمطابع (Illustrator / Corel)</span>
+              <span className="text-2xs text-muted-foreground">لبرامج التصميم والمطابع (Illustrator / Corel)</span>
             </div>
             <SlidersHorizontal aria-hidden className="size-4 shrink-0 text-primary ms-2" />
           </DropdownMenuItem>
@@ -220,9 +220,9 @@ export function BarcodePdfButton({
           >
             <div className="flex flex-col text-start">
               <span className="font-medium text-foreground">ورقة A4 كاملة (24 ملصق)</span>
-              <span className="text-[10px] text-muted-foreground">جاهزة للطباعة على طابعات الليزر والمكتبية</span>
+              <span className="text-2xs text-muted-foreground">جاهزة للطباعة على طابعات الليزر والمكتبية</span>
             </div>
-            <FileDown aria-hidden className="size-4 shrink-0 text-emerald-600 ms-2" />
+            <FileDown aria-hidden className="size-4 shrink-0 text-[var(--sem-pos)] ms-2" />
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>

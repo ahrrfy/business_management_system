@@ -431,7 +431,7 @@ export default function Announcements() {
             <div className="font-semibold text-sm text-foreground flex items-center gap-2">
               <span>{item.title}</span>
               {item.requiresAck && (
-                <Badge variant="secondary" className="text-[10px] font-bold px-1.5 py-0 border">
+                <Badge variant="secondary" className="text-2xs font-bold px-1.5 py-0 border">
                   إقرار إلزامي
                 </Badge>
               )}
@@ -484,15 +484,15 @@ export default function Announcements() {
           <div className="text-xs space-y-0.5 text-muted-foreground">
             <div>نُشر: {fmtDate(item.createdAt)}</div>
             {item.expiresAt ? (
-              <div className="flex items-center gap-1 text-[11px]">
+              <div className="flex items-center gap-1 text-xs">
                 <Clock className="size-3 text-muted-foreground" aria-hidden />
                 <span className={expired ? "text-destructive font-semibold" : ""}>
                   ينتهي: {fmtDate(item.expiresAt)}
                 </span>
-                {expired && <Badge variant="outline" className="text-[9px] px-1 py-0 text-destructive border-destructive/30">منتهي</Badge>}
+                {expired && <Badge variant="outline" className="text-2xs px-1 py-0 text-destructive border-destructive/30">منتهي</Badge>}
               </div>
             ) : (
-              <div className="text-[11px]">صلاحية دائمة</div>
+              <div className="text-xs">صلاحية دائمة</div>
             )}
           </div>
         );
@@ -652,6 +652,7 @@ export default function Announcements() {
             value={priorityFilter}
             onValueChange={setPriorityFilter}
             placeholder="كل الأولويات"
+            aria-label="تصفية حسب الأولوية"
           >
             <option value="ALL">كل الأولويات</option>
             <option value="CRITICAL">عاجل وطارئ</option>
@@ -667,6 +668,7 @@ export default function Announcements() {
             value={audienceFilter}
             onValueChange={setAudienceFilter}
             placeholder="كل المستهدفين"
+            aria-label="تصفية حسب الجمهور المستهدف"
           >
             <option value="ALL_AUDIENCES">كل المستهدفين</option>
             <option value="ALL">كافة الفروع والموظفين</option>
@@ -764,8 +766,9 @@ export default function Announcements() {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">مستوى الأولوية</Label>
+                <Label htmlFor="announcementPriority" className="text-xs font-semibold">مستوى الأولوية</Label>
                 <AppSelect
+                  id="announcementPriority"
                   value={priority}
                   onValueChange={(val) => setPriority(val as AnnouncementPriority)}
                 >
@@ -776,8 +779,9 @@ export default function Announcements() {
               </div>
 
               <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">الجمهور المستهدف</Label>
+                <Label htmlFor="announcementAudienceType" className="text-xs font-semibold">الجمهور المستهدف</Label>
                 <AppSelect
+                  id="announcementAudienceType"
                   value={audienceType}
                   onValueChange={(val) => {
                     if (!isOwnerOrAdmin && val !== "BRANCH") return;
@@ -796,8 +800,9 @@ export default function Announcements() {
 
             {audienceType === "BRANCH" && (
               <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">اختر الفرع المستهدف</Label>
+                <Label htmlFor="announcementAudienceBranch" className="text-xs font-semibold">اختر الفرع المستهدف</Label>
                 <AppSelect
+                  id="announcementAudienceBranch"
                   value={audienceBranchId}
                   onValueChange={setAudienceBranchId}
                   placeholder="اختر الفرع…"
@@ -817,8 +822,9 @@ export default function Announcements() {
 
             {audienceType === "ROLE" && isOwnerOrAdmin && (
               <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">اختر الدور الوظيفي</Label>
+                <Label htmlFor="announcementAudienceRole" className="text-xs font-semibold">اختر الدور الوظيفي</Label>
                 <AppSelect
+                  id="announcementAudienceRole"
                   value={audienceRole}
                   onValueChange={setAudienceRole}
                   placeholder="اختر الدور…"
@@ -928,7 +934,7 @@ export default function Announcements() {
                     <div className="font-semibold text-foreground">
                       {reader.userName || `الموظف رقم ${reader.userId}`}
                     </div>
-                    <div className="text-[11px] text-muted-foreground flex items-center gap-1">
+                    <div className="text-xs text-muted-foreground flex items-center gap-1">
                       <Clock className="size-3" aria-hidden />
                       قرأ في: {fmtDate(reader.readAt)}
                     </div>
@@ -936,16 +942,16 @@ export default function Announcements() {
 
                   <div>
                     {reader.acknowledgedAt ? (
-                      <Badge variant="outline" className="border-money-positive/30 bg-money-positive/10 text-money-positive font-bold text-[11px]">
+                      <Badge variant="outline" className="border-money-positive/30 bg-money-positive/10 text-money-positive font-bold text-xs">
                         <CheckCircle2 className="size-3 me-1" aria-hidden />
                         أقر بالعلم ({fmtDate(reader.acknowledgedAt)})
                       </Badge>
                     ) : readersQuery.data?.announcement.requiresAck ? (
-                      <Badge variant="outline" className="text-muted-foreground text-[11px]">
+                      <Badge variant="outline" className="text-muted-foreground text-xs">
                         لم يقر بعد
                       </Badge>
                     ) : (
-                      <Badge variant="outline" className="text-muted-foreground text-[11px]">
+                      <Badge variant="outline" className="text-muted-foreground text-xs">
                         تم الاطلاع
                       </Badge>
                     )}

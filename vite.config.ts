@@ -828,7 +828,8 @@ export default defineConfig(async ({ mode }): Promise<UserConfig> => {
         : {}),
       fs: {
         strict: true,
-        deny: ["**/.*"],
+        allow: [projectRoot],
+        deny: [".env", ".env.*", "*.{crt,pem,key}", "**/.git/**"],
       },
     },
   };

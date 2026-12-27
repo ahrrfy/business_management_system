@@ -398,7 +398,7 @@ export default function Promotions() {
         return (
           <>
             <div className="tabular-nums font-medium" dir="ltr">{iqd(t.settlement)}</div>
-            <div className="mt-1 text-[10px] leading-4 text-muted-foreground">
+            <div className="mt-1 text-2xs leading-4 text-muted-foreground">
               إجمالي أجر {iqd(t.earnedGrossWages)} · تخفيض {iqd(t.wageReductions)} · سلفة {iqd(t.advanceRecovery)} · عقوبات {iqd(t.penaltyRecovery)} · عمولات {iqd(t.commissionClawbackRecovery)}<br />
               ضريبة {iqd(t.incomeTax)} · ضمان موظف {iqd(t.employeeSocialSecurity)} · ضمان شركة {iqd(t.employerSocialSecurity)}<br />
               رصيد السلفة بعد التسوية {iqd(t.remainingAdvanceAtRecognition)}<br />
@@ -407,7 +407,7 @@ export default function Promotions() {
               نهاية خدمة {iqd(t.eosBenefit)} · آخر {iqd(t.otherSettlement)}
             </div>
             {t.recognizedAt && (
-              <div className="mt-1 text-[10px] text-muted-foreground">
+              <div className="mt-1 text-2xs text-muted-foreground">
                 من المخصص {iqd(t.eosProvisionConsumed)} · محرر {iqd(t.eosProvisionReleased)} · فرق مصروف {iqd(t.eosExpenseRecognized)}
               </div>
             )}
@@ -428,7 +428,7 @@ export default function Promotions() {
       accessorFn: (t) => terminationFinancialStatus(t),
       meta: { kind: "status" },
       cell: ({ row }) => (
-        <span className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ${termStatusCls[row.original.status] ?? "bg-muted text-muted-foreground"}`}>
+        <span className={`inline-flex rounded-full px-2 py-0.5 text-2xs font-medium ${termStatusCls[row.original.status] ?? "bg-muted text-muted-foreground"}`}>
           {terminationFinancialStatus(row.original)}
         </span>
       ),
@@ -795,7 +795,7 @@ export default function Promotions() {
               earnedGrossFooter={
                 <>
                   {expectedWage != null && (
-                    <div className={`text-[11px] rounded-md border p-2 leading-relaxed ${wageDiverged ? "border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)]" : "text-muted-foreground"}`}>
+                    <div className={`text-2xs rounded-md border p-2 leading-relaxed ${wageDiverged ? "border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)]" : "text-muted-foreground"}`}>
                       <span className="font-medium">سجلّ الحضور يقول {iqd(expectedWage)} د.ع</span>
                       {" "}حتى {tLastDay} (بتركيب بند المسيّر: أساس + مخصّصات + أوفر تايم).
                       {wageDiverged && (

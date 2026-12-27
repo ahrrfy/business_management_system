@@ -75,7 +75,7 @@ export function ExpenseFilters({
             />
             <h2 className="text-xs font-semibold">بحث وفلاتر المصروفات</h2>
             {activeChips.length > 0 && (
-              <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] text-primary">
+              <span className="rounded-full bg-primary/10 px-2 py-0.5 text-2xs text-primary">
                 {activeChips.length}
               </span>
             )}

@@ -120,9 +120,9 @@ export default function DeliveryPricingZones() {
                     >
                       <span className="truncate">
                         <span className="font-bold">{z.name}</span>
-                        <span className="ms-1 text-[10px] text-muted-foreground" dir="ltr">({z.code})</span>
+                        <span className="ms-1 text-2xs text-muted-foreground" dir="ltr">({z.code})</span>
                       </span>
-                      {!z.isActive && <Badge variant="outline" className="shrink-0 text-[9px]">معطَّلة</Badge>}
+                      {!z.isActive && <Badge variant="outline" className="shrink-0 text-2xs">معطَّلة</Badge>}
                     </button>
                   </li>
                 ))}
@@ -169,6 +169,7 @@ export default function DeliveryPricingZones() {
                     <Button
                       variant="destructive"
                       size="icon"
+                      aria-label="حذف المنطقة"
                       title="حذف المنطقة"
                       onClick={async () => {
                         const ok = await confirm({
@@ -338,8 +339,10 @@ function PricingRulesPanel({ zoneId, canManage }: { zoneId: number; canManage: b
             <MoneyInput value={form.baseFee} onChange={(v) => setForm((f) => ({ ...f, baseFee: v }))} ariaLabel="الأجرة الأساس" />
           </div>
           <div className="space-y-1">
-            <Label className="text-xs font-bold">حالة القاعدة</Label>
+            <Label htmlFor="pricing-rule-active" className="text-xs font-bold">حالة القاعدة</Label>
             <AppSelect
+              id="pricing-rule-active"
+              aria-label="حالة القاعدة"
               value={form.isActive ? "1" : "0"}
               onValueChange={(v) => setForm((f) => ({ ...f, isActive: v === "1" }))}
               placeholder="الحالة"
@@ -357,8 +360,8 @@ function PricingRulesPanel({ zoneId, canManage }: { zoneId: number; canManage: b
             <MoneyInput value={form.maxFee} onChange={(v) => setForm((f) => ({ ...f, maxFee: v }))} ariaLabel="حد أعلى" />
           </div>
           <div className="space-y-1 sm:col-span-2">
-            <Label className="text-xs font-bold">ملاحظات</Label>
-            <Input value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} placeholder="اختياري" />
+            <Label htmlFor="pricing-rule-notes" className="text-xs font-bold">ملاحظات</Label>
+            <Input id="pricing-rule-notes" aria-label="ملاحظات قاعدة التسعير" value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} placeholder="اختياري" />
           </div>
         </div>
         <div className="mt-3 flex gap-2">

@@ -34,6 +34,7 @@ import { withOperationAuthority } from "../authorization/operationExecutionScope
 import { withTx } from "../tx";
 import { assertActionSupported, decided, defaultMessage } from "./rows";
 import { OTHER_SOURCES } from "./sources/others";
+import { EXTENDED_OPERATIONAL_SOURCES } from "./sources/operationalExtended";
 import { FULFILLMENT_SOURCES } from "./sources/fulfillment";
 import { PURCHASING_SOURCES } from "./sources/purchasing";
 import { SALES_SOURCES } from "./sources/sales";
@@ -55,6 +56,7 @@ export const DECISION_SOURCES: readonly DecisionSource[] = [
   ...SALES_SOURCES,
   ...OTHER_SOURCES,
   ...FULFILLMENT_SOURCES,
+  ...EXTENDED_OPERATIONAL_SOURCES,
 ];
 
 const SOURCE_BY_KIND: ReadonlyMap<DecisionKind, DecisionSource> = new Map(

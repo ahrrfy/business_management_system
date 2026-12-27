@@ -54,7 +54,7 @@ export function IntlPhoneInput({
     <div
       dir="ltr"
       className={cn(
-        "flex items-stretch gap-1 rounded-lg border border-border bg-background shadow-2xs focus-within:border-ring focus-within:ring-ring/50 focus-within:ring-[3px] transition-[color,box-shadow]",
+        "flex items-stretch gap-1 rounded-[var(--ui-radius-control)] border border-input bg-[var(--macos-well-bg,var(--card))] shadow-[var(--macos-well-shadow)] focus-within:border-[var(--macos-focus,#007aff)] focus-within:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))] focus-within:ring-[3px] transition-[color,border-color,box-shadow] duration-150",
         disabled && "opacity-50 pointer-events-none",
         className
       )}

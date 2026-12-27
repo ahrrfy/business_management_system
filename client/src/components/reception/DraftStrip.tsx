@@ -108,7 +108,7 @@ export function DraftStrip({
     <span
       key={String(row.id)}
       className={cn(
-        "inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2 text-[11px] font-bold",
+        "inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2 text-2xs font-bold",
         Number(row.id) === activeDraftId ? "border-primary bg-primary/10 text-primary" : "bg-card",
         row.moneyLocked && "border-[var(--sem-warn)]",
       )}
@@ -135,7 +135,7 @@ export function DraftStrip({
   );
 
   const saveBtn = canSave && (
-    <Button size="sm" variant="outline" data-compact-control="" className={cn("shrink-0 px-2.5 text-[11px] font-extrabold", compact ? "h-9" : "h-8")} onClick={onSave} disabled={activeDraftId != null}>
+    <Button size="sm" variant="outline" data-compact-control="" className={cn("shrink-0 px-2.5 text-xs font-extrabold", compact ? "h-9" : "h-8")} onClick={onSave} disabled={activeDraftId != null}>
       <Save aria-hidden className="size-3.5 me-1" />
       {activeDraftId != null ? "محفوظ — يُزامَن تلقائياً" : "احفظ الطلب"}
     </Button>
@@ -149,14 +149,14 @@ export function DraftStrip({
         <button
           type="button"
           onClick={() => setBrowseAll(false)}
-          className={cn("h-7 flex-1 rounded-lg border text-[11px] font-bold", !browseAll && "border-primary bg-primary/10 text-primary")}
+          className={cn("h-7 flex-1 rounded-lg border text-2xs font-bold", !browseAll && "border-primary bg-primary/10 text-primary")}
         >
           طلباتي
         </button>
         <button
           type="button"
           onClick={() => setBrowseAll(true)}
-          className={cn("h-7 flex-1 rounded-lg border text-[11px] font-bold", browseAll && "border-primary bg-primary/10 text-primary")}
+          className={cn("h-7 flex-1 rounded-lg border text-2xs font-bold", browseAll && "border-primary bg-primary/10 text-primary")}
         >
           كل طلبات الفرع
         </button>
@@ -167,21 +167,21 @@ export function DraftStrip({
         value={search}
         onChange={setSearch}
         placeholder="بحث برقم الطلب أو الاسم أو الهاتف"
-        className="h-8 text-[11px]"
+        className="h-8 text-2xs"
         aria-label="بحث في الطلبات المحفوظة"
       />
       <div className="flex max-h-72 flex-col gap-1 overflow-y-auto">
         {browseQ.isLoading ? (
-          <span className="p-2 text-center text-[11px] text-muted-foreground">جارٍ التحميل…</span>
+          <span className="p-2 text-center text-2xs text-muted-foreground">جارٍ التحميل…</span>
         ) : browseRows.length === 0 ? (
-          <span className="p-2 text-center text-[11px] text-muted-foreground">
+          <span className="p-2 text-center text-2xs text-muted-foreground">
             {searchDebounced ? "لا طلبات مطابقة" : browseAll ? "لا طلبات مفتوحة في الفرع" : "لا طلبات محفوظة لك"}
           </span>
         ) : (
           browseRows.map(chip)
         )}
         {browseQ.data?.hasMore && (
-          <span className="p-1 text-center text-[10px] text-muted-foreground">
+          <span className="p-1 text-center text-2xs text-muted-foreground">
             تُعرض أحدث ٢٠ طلباً — ضيّق البحث للوصول إلى الأقدم
           </span>
         )}
@@ -196,7 +196,7 @@ export function DraftStrip({
       onClick={() => setMenuOpen((v) => !v)}
       aria-expanded={menuOpen}
       className={cn(
-        "inline-flex shrink-0 items-center gap-1 rounded-lg border bg-card px-2.5 text-[11px] font-bold hover:bg-muted",
+        "inline-flex shrink-0 items-center gap-1 rounded-lg border bg-card px-2.5 text-2xs font-bold hover:bg-muted",
         compact ? "h-9" : "h-8",
       )}
     >

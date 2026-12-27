@@ -192,7 +192,7 @@ export default function Assets() {
                   <span className="flex items-center gap-1.5"><CategoryIcon category={c.category} />{assetCategoryLabel(c.category)}</span>
                   <span className="tabular-nums text-muted-foreground" dir="ltr">{iqd(c.value)} · {c.count}</span>
                 </div>
-                <Progress value={(c.value / maxCat) * 100} />
+                <Progress value={(c.value / maxCat) * 100} aria-label={`القيمة الدفترية لفئة ${assetCategoryLabel(c.category)}`} />
               </div>
             ))}
           </CardContent>

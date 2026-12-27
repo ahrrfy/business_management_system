@@ -142,9 +142,9 @@ export function ShiftCashReconciliationMini({
         </div>
       ) : (
         <div className="rounded-xl border border-border/70 bg-card/60 p-3 space-y-1.5">
-          <div className="flex items-center justify-between pb-1.5 border-b border-border/50 text-[11.5px] font-semibold text-muted-foreground">
+          <div className="flex items-center justify-between pb-1.5 border-b border-border/50 text-xs font-semibold text-muted-foreground">
             <span>حركة النقد في الدرج</span>
-            <span className="text-[10.5px]">المعادلة الصندوقية</span>
+            <span className="text-xs">المعادلة الصندوقية</span>
           </div>
 
           {/* 1. الرصيد الافتتاحي */}
@@ -157,54 +157,54 @@ export function ShiftCashReconciliationMini({
           <div className="flex items-center justify-between text-muted-foreground">
             <span>
               مبيعات نقدية (فواتير الوردية)
-              {invoiceCount > 0 && <span className="mr-1 text-[11px] opacity-75">({invoiceCount} فاتورة)</span>}
+              {invoiceCount > 0 && <span className="mr-1 text-xs opacity-75">({invoiceCount} فاتورة)</span>}
             </span>
-            <span className={`font-semibold ${cashSalesD.gt(0) ? "text-emerald-500 font-bold" : "text-foreground"}`} dir="ltr">
+            <span className={`font-semibold tabular-nums ${cashSalesD.gt(0) ? "text-[var(--sem-pos)] font-bold" : "text-foreground"}`} dir="ltr">
               {cashSalesD.gt(0) ? `+${fmt(cashSalesD.toNumber())}` : "0"} د.ع
             </span>
           </div>
 
           {/* 3. تحصيل فواتير/ديون سابقة لعملاء */}
           {priorCollectionsD.gt(0) && (
-            <div className="flex items-center justify-between bg-emerald-500/10 dark:bg-emerald-950/30 px-2 py-1 rounded-md text-emerald-600 dark:text-emerald-400 font-medium">
+            <div className="flex items-center justify-between bg-[var(--sem-pos-bg)] px-2 py-1 rounded-md text-[var(--sem-pos)] font-medium">
               <span className="flex items-center gap-1">
                 <ArrowDownLeft className="h-3.5 w-3.5 shrink-0" />
                 تحصيل ديون / فواتير سابقة
               </span>
-              <span className="font-bold" dir="ltr">+{fmt(priorCollectionsD.toNumber())} د.ع</span>
+              <span className="font-bold tabular-nums" dir="ltr">+{fmt(priorCollectionsD.toNumber())} د.ع</span>
             </div>
           )}
 
           {/* 4. مقبوضات وعرابين نقدية أخرى */}
           {otherInD.gt(0) && (
-            <div className="flex items-center justify-between bg-emerald-500/10 dark:bg-emerald-950/30 px-2 py-1 rounded-md text-emerald-600 dark:text-emerald-400 font-medium">
+            <div className="flex items-center justify-between bg-[var(--sem-pos-bg)] px-2 py-1 rounded-md text-[var(--sem-pos)] font-medium">
               <span className="flex items-center gap-1">
                 <ArrowDownLeft className="h-3.5 w-3.5 shrink-0" />
                 مقبوضات وعرابين نقدية واردة
               </span>
-              <span className="font-bold" dir="ltr">+{fmt(otherInD.toNumber())} د.ع</span>
+              <span className="font-bold tabular-nums" dir="ltr">+{fmt(otherInD.toNumber())} د.ع</span>
             </div>
           )}
 
           {/* 5. مصاريف نقدية */}
           {expensesD.gt(0) && (
-            <div className="flex items-center justify-between bg-rose-500/10 dark:bg-rose-950/30 px-2 py-1 rounded-md text-rose-600 dark:text-rose-400">
+            <div className="flex items-center justify-between bg-[var(--sem-neg-bg)] px-2 py-1 rounded-md text-[var(--sem-neg)]">
               <span className="flex items-center gap-1">
                 <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
                 مصاريف نقدية من الدرج
               </span>
-              <span className="font-bold" dir="ltr">−{fmt(expensesD.toNumber())} د.ع</span>
+              <span className="font-bold tabular-nums" dir="ltr">−{fmt(expensesD.toNumber())} د.ع</span>
             </div>
           )}
 
           {/* 6. مرتجعات نقدية */}
           {refundsD.gt(0) && (
-            <div className="flex items-center justify-between text-rose-600 dark:text-rose-400">
+            <div className="flex items-center justify-between text-[var(--sem-neg)]">
               <span className="flex items-center gap-1">
                 <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
                 مرتجعات نقدية للعملاء
               </span>
-              <span className="font-bold" dir="ltr">−{fmt(refundsD.toNumber())} د.ع</span>
+              <span className="font-bold tabular-nums" dir="ltr">−{fmt(refundsD.toNumber())} د.ع</span>
             </div>
           )}
 
@@ -221,16 +221,16 @@ export function ShiftCashReconciliationMini({
 
           {/* 8. مدفوعات أخرى خارجة */}
           {otherOutD.gt(0) && (
-            <div className="flex items-center justify-between text-rose-600 dark:text-rose-400">
+            <div className="flex items-center justify-between text-[var(--sem-neg)]">
               <span>مدفوعات نقدية أخرى</span>
-              <span className="font-bold" dir="ltr">−{fmt(otherOutD.toNumber())} د.ع</span>
+              <span className="font-bold tabular-nums" dir="ltr">−{fmt(otherOutD.toNumber())} د.ع</span>
             </div>
           )}
 
           {/* النتيجة النهائية المتوقعة */}
           <div className="pt-2 mt-1 border-t border-border flex items-center justify-between font-bold text-sm">
             <span className="text-foreground">النقد المتوقع في درج الكاشير</span>
-            <span className="text-primary text-base font-extrabold" dir="ltr">
+            <span className="text-primary text-base font-extrabold tabular-nums" dir="ltr">
               {expectedCash != null ? `${fmt(Number(expectedCash))} د.ع` : "—"}
             </span>
           </div>
@@ -239,7 +239,7 @@ export function ShiftCashReconciliationMini({
 
       {/* تنبيه تعليمي في حال وجود مقبوضات نقدية دون مبيعات فواتير */}
       {showExpected && invoiceCount === 0 && (priorCollectionsD.gt(0) || otherInD.gt(0)) && (
-        <div className="rounded-lg bg-amber-500/10 border border-amber-500/25 p-2.5 text-[11.5px] text-amber-700 dark:text-amber-300 flex items-start gap-2">
+        <div className="rounded-lg bg-[var(--sem-warn-bg)] border border-[var(--sem-warn)]/30 p-2.5 text-xs text-[var(--sem-warn)] flex items-start gap-2">
           <Info className="h-4 w-4 shrink-0 mt-0.5" />
           <div>
             <strong>توضيح المبلغ المتوقع:</strong> لم تصدر فواتير بيع في هذه الوردية، لكن وُجدت مقبوضات نقدية (مثل تحصيل ديون سابقة أو استلام عربين) دخلت درج الكاشير مباشرة وتُطلب مطابقتها.
@@ -271,25 +271,25 @@ export function ShiftCashReconciliationMini({
                   <div key={item.receiptId ?? idx} className="pt-1.5 first:pt-0 flex items-start justify-between gap-2">
                     <div className="space-y-0.5 min-w-0">
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                          isIncome ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400" : "bg-rose-500/15 text-rose-600 dark:text-rose-400"
+                        <span className={`px-1.5 py-0.5 rounded text-2xs font-bold ${
+                          isIncome ? "bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]" : "bg-[var(--sem-neg-bg)] text-[var(--sem-neg)]"
                         }`}>
                           {label}
                         </span>
-                        <span className="text-[11px] font-mono text-muted-foreground">{docNo}</span>
+                        <span className="text-xs font-mono text-muted-foreground">{docNo}</span>
                       </div>
                       {item.description && (
-                        <div className="text-[11px] text-foreground font-medium truncate max-w-[240px]">
+                        <div className="text-xs text-foreground font-medium truncate max-w-[240px]">
                           {item.description}
                         </div>
                       )}
-                      <div className="text-[10px] text-muted-foreground">
+                      <div className="text-xs text-muted-foreground">
                         {item.timestamp ? fmtTime(item.timestamp) : ""}
                         {item.createdByName ? ` · ${item.createdByName}` : ""}
                       </div>
                     </div>
                     <div className="text-left shrink-0">
-                      <span className={`font-bold font-mono text-xs ${isIncome ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`} dir="ltr">
+                      <span className={`font-bold font-mono text-xs tabular-nums ${isIncome ? "text-[var(--sem-pos)]" : "text-[var(--sem-neg)]"}`} dir="ltr">
                         {isIncome ? "+" : "−"}{fmt(amtNum)} د.ع
                       </span>
                     </div>

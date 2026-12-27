@@ -123,7 +123,7 @@ export function ProductMediaContentSection({
                         className="size-full object-cover"
                       />
                       {image.isPrimary && (
-                        <span className="absolute right-1 top-1 rounded bg-primary px-1.5 py-0.5 text-[10px] text-primary-foreground">
+                        <span className="absolute right-1 top-1 rounded bg-primary px-1.5 py-0.5 text-2xs text-primary-foreground">
                           رئيسية
                         </span>
                       )}

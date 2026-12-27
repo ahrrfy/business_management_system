@@ -70,3 +70,49 @@ export function WorkspaceStatusBar({
     </WorkspaceBar>
   );
 }
+
+/**
+ * حاوية إعدادات ونماذج مجمّعة بنمط macOS System Settings (Grouped Inset Section).
+ */
+export function GroupedInsetSection({
+  title,
+  description,
+  actions,
+  className,
+  bodyClassName,
+  divided = true,
+  children,
+}: {
+  title?: React.ReactNode;
+  description?: React.ReactNode;
+  actions?: React.ReactNode;
+  className?: string;
+  bodyClassName?: string;
+  divided?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className={cn("space-y-2", className)}>
+      {(title || description || actions) && (
+        <header className="flex flex-wrap items-end justify-between gap-2 px-1">
+          <div className="min-w-0">
+            {title && <h2 className="text-sm font-bold text-foreground">{title}</h2>}
+            {description && (
+              <p className="mt-0.5 text-xs text-muted-foreground">{description}</p>
+            )}
+          </div>
+          {actions && <div className="flex items-center gap-2">{actions}</div>}
+        </header>
+      )}
+      <div
+        className={cn(
+          "rounded-2xl border border-border/80 bg-card text-card-foreground shadow-[0_2px_8px_-2px_rgba(15,23,42,0.05),inset_0_1px_0_rgba(255,255,255,0.78)] dark:shadow-[0_6px_18px_-6px_rgba(0,0,0,0.42),inset_0_1px_0_rgba(255,255,255,0.06)]",
+          divided && "divide-y divide-border/70",
+          bodyClassName,
+        )}
+      >
+        {children}
+      </div>
+    </section>
+  );
+}

@@ -506,7 +506,7 @@ export default function ReverseDeliveryRequestDialog({
                       </Label>
                     </div>
                     <div className="space-y-1">
-                      <Label htmlFor={`reverse-reopen-target-${workOrderId}`} className="text-[11px] text-muted-foreground">
+                      <Label htmlFor={`reverse-reopen-target-${workOrderId}`} className="text-xs text-muted-foreground">
                         المرحلة المستهدفة بعد إعادة الفتح
                       </Label>
                       <AppSelect
@@ -523,7 +523,7 @@ export default function ReverseDeliveryRequestDialog({
                 )}
               </div>
 
-              <p className="rounded-md bg-muted/50 p-2.5 text-[11px] text-muted-foreground">
+              <p className="rounded-md bg-muted/50 p-2.5 text-2xs text-muted-foreground">
                 يُرسل الطلب لموافقة المدير أولاً؛ لا تصبح حالة الأمر «جاهز» أو «ملغى» قبل اعتماد مراجع مستقل.
               </p>
 

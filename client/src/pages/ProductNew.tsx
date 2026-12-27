@@ -167,11 +167,17 @@ export default function ProductNew() {
       />
 
       {/* ── نوع البَند ── */}
-      <div className="inline-flex flex-wrap gap-1 rounded-lg border bg-muted/40 p-1">
+      <div
+        role="tablist"
+        aria-label="نوع البند الجديد"
+        className="inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] backdrop-blur-lg [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
         {MODES.map((t) => (
           <button
             key={t.v}
             type="button"
+            role="tab"
+            aria-selected={mode === t.v}
             onClick={async () => {
               if (t.v === mode) return;
               if (isDirty || hasUnsavedChanges()) {
@@ -190,11 +196,12 @@ export default function ProductNew() {
               }
               setMode(t.v);
             }}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-semibold transition-colors ${
-              mode === t.v ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
+            className={`inline-flex min-h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1.5 text-sm font-semibold transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] ${
+              mode === t.v
+                ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+                : "border-transparent text-muted-foreground hover:text-foreground"
             }`}
             title={t.hint}
-            aria-pressed={mode === t.v}
           >
             <t.Icon aria-hidden className="size-4" />
             {t.label}

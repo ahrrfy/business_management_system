@@ -207,7 +207,7 @@ export function InstantGiftModal({
       <DialogContent className="sm:max-w-lg" dir="rtl">
         <DialogHeader>
           <DialogTitle className="text-lg font-bold flex items-center gap-2">
-            <Gift aria-hidden className="size-5 text-emerald-600 shrink-0" />
+            <Gift aria-hidden className="size-5 text-[var(--sem-pos)] shrink-0" />
             <span>إهداء قسيمة هدية فورية للزبون</span>
           </DialogTitle>
           <DialogDescription className="text-sm text-muted-foreground">
@@ -217,10 +217,10 @@ export function InstantGiftModal({
         </DialogHeader>
 
         {feedbackId && (
-          <div className="flex items-center gap-1.5 p-2 rounded-md bg-amber-50 border border-amber-200 text-amber-800 dark:bg-amber-950/30 dark:border-amber-900 dark:text-amber-300 text-xs">
+          <div className="flex items-center gap-1.5 p-2 rounded-md bg-[var(--sem-warn-bg)] border border-[var(--sem-warn)]/40 text-foreground text-xs">
             <Gift
               aria-hidden
-              className="size-4 shrink-0 text-amber-600 dark:text-amber-400"
+              className="size-4 shrink-0 text-[var(--sem-warn)]"
             />
             <span>
               قسيمة ترضية مرتبطة بالشكوى رقم:{" "}
@@ -274,6 +274,7 @@ export function InstantGiftModal({
                 سبب الإهداء أو المناسبة:
               </Label>
               <AppSelect
+                aria-label="سبب الإهداء أو المناسبة"
                 value={reason}
                 onValueChange={(val: string) => setReason(val)}
               >
@@ -328,8 +329,8 @@ export function InstantGiftModal({
         ) : (
           /* شاشة النجاح وعرض القسيمة الصادرة */
           <div className="space-y-4 py-3">
-            <div className="rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50/50 dark:bg-emerald-950/20 p-4 text-center space-y-3">
-              <div className="size-10 rounded-full bg-emerald-100 dark:bg-emerald-900/50 text-emerald-600 dark:text-emerald-400 mx-auto flex items-center justify-center">
+            <div className="rounded-xl border border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)]/50 p-4 text-center space-y-3">
+              <div className="size-10 rounded-full bg-[var(--sem-pos-bg)] text-[var(--sem-pos)] mx-auto flex items-center justify-center">
                 <CheckCircle2 aria-hidden className="size-6" />
               </div>
               <div>
@@ -338,7 +339,7 @@ export function InstantGiftModal({
                 </h4>
                 <p className="text-xs text-muted-foreground mt-0.5">
                   قسيمة بقيمة{" "}
-                  <strong className="text-emerald-700 dark:text-emerald-400 font-bold">
+                  <strong className="text-[var(--sem-pos)] font-bold">
                     {fmtAr(issuedCoupon.amount)} دينار عراقي
                   </strong>{" "}
                   صالحة لغاية {issuedCoupon.validTo}
@@ -347,7 +348,7 @@ export function InstantGiftModal({
 
               {/* رمز الكوبون */}
               <div className="inline-flex items-center justify-between gap-3 bg-background border rounded-lg px-4 py-2 shadow-xs max-w-xs mx-auto">
-                <span className="font-mono text-lg font-black tracking-wider text-emerald-600 dark:text-emerald-400 select-all">
+                <span className="font-mono text-lg font-black tracking-wider text-[var(--sem-pos)] select-all">
                   {issuedCoupon.code}
                 </span>
                 <Button
@@ -374,12 +375,12 @@ export function InstantGiftModal({
                     ? "لا يتوفر رقم هاتف أو واتساب مسجل للزبون"
                     : "إرسال القسيمة فوراً عبر واتساب"
                 }
-                className="h-10 text-xs font-semibold gap-1.5 border-emerald-400 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 disabled:opacity-50"
+                className="h-10 text-xs font-semibold gap-1.5 border-[var(--sem-pos)]/40 text-[var(--sem-pos)] hover:bg-[var(--sem-pos-bg)] disabled:opacity-50"
                 onClick={handleSendWhatsApp}
               >
                 <MessageCircle
                   aria-hidden
-                  className="size-4 text-emerald-600"
+                  className="size-4 text-[var(--sem-pos)]"
                 />
                 <span>إرسال عبر واتساب</span>
               </Button>
@@ -409,7 +410,7 @@ export function InstantGiftModal({
               </Button>
               <Button
                 type="button"
-                className="gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white"
+                className="gap-1.5"
                 onClick={handleIssue}
                 disabled={!can("customers.issueInstantGift") || (issueMutation.isPending)}
               >

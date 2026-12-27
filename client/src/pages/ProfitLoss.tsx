@@ -229,8 +229,8 @@ export default function ProfitLoss() {
         <div className="flex flex-wrap items-end gap-3">
           <PeriodFilter value={period} onChange={setPeriod} compare={compare} onCompareChange={setCompare} />
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground">الفرع</label>
-            <AppSelect className="h-9" value={String(branchId)} onValueChange={(next) => setBranchId(next ? Number(next) : "")}>
+            <label htmlFor="profit-loss-branch" className="text-2xs text-muted-foreground">الفرع</label>
+            <AppSelect id="profit-loss-branch" aria-label="الفرع" className="h-9" value={String(branchId)} onValueChange={(next) => setBranchId(next ? Number(next) : "")}>
               <option value="">الكل</option>
               {branches.data?.map((b) => (<option key={b.id} value={b.id}>{b.name}</option>))}
             </AppSelect>

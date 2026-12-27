@@ -140,12 +140,12 @@ export function WalletMoveDialog({
                 maxLength={100}
                 placeholder="رقم الحوالة كما في كشف البنك"
               />
-              <p className="text-[11px] text-muted-foreground">يُحفَظ على السند ليُطابَق بكشف البنك.</p>
+              <p className="text-2xs text-muted-foreground">يُحفَظ على السند ليُطابَق بكشف البنك.</p>
             </div>
           )}
           <div className="space-y-1">
-            <label className="text-sm font-medium">ملاحظات (اختياري)</label>
-            <Input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="رقم الحوالة، اسم المستلم…" dir="auto" />
+            <label htmlFor="wo-move-notes" className="text-sm font-medium">ملاحظات (اختياري)</label>
+            <Input id="wo-move-notes" aria-label="ملاحظات الإيداع أو السحب" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="رقم الحوالة، اسم المستلم…" dir="auto" />
           </div>
         </div>
         <DialogFooter>
@@ -202,8 +202,8 @@ export function WalletAdjustDialog({ wallet, onClose }: { wallet: WalletRow | nu
             <MoneyInput value={amount} onChange={setAmount} ariaLabel="مبلغ التعديل" />
           </div>
           <div className="space-y-1">
-            <label className="text-sm font-medium">السبب (إلزامي)</label>
-            <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="فرق مطابقة، خطأ إدخال…" dir="auto" />
+            <label htmlFor="wa-reason" className="text-sm font-medium">السبب (إلزامي)</label>
+            <Input id="wa-reason" aria-label="سبب تعديل الرصيد" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="فرق مطابقة، خطأ إدخال…" dir="auto" />
           </div>
         </div>
         <DialogFooter>
@@ -267,8 +267,8 @@ export function WalletReconcileDialog({ wallet, onClose }: { wallet: WalletRow |
             <MoneyInput value={actual} onChange={setActual} ariaLabel="الرصيد الفعليّ" />
           </div>
           <div className="space-y-1">
-            <label className="text-sm font-medium">ملاحظات (اختياري)</label>
-            <Input value={notes} onChange={(e) => setNotes(e.target.value)} dir="auto" />
+            <label htmlFor="wr-notes" className="text-sm font-medium">ملاحظات (اختياري)</label>
+            <Input id="wr-notes" aria-label="ملاحظات المطابقة اليومية" value={notes} onChange={(e) => setNotes(e.target.value)} dir="auto" />
           </div>
         </div>
         <DialogFooter>
@@ -382,7 +382,7 @@ export function WalletStatementDialog({ wallet, onClose }: { wallet: WalletRow |
         const r = row.original;
         if (r.status !== "PENDING_APPROVAL") return "—";
         if (r.type !== "ADJUSTMENT") {
-          return <span className="text-[11px] font-medium text-muted-foreground">عبر سندات الصرف</span>;
+          return <span className="text-2xs font-medium text-muted-foreground">عبر سندات الصرف</span>;
         }
         const selfRequest = !me.data?.isOwner && Number(r.createdBy) === Number(me.data?.id);
         return (

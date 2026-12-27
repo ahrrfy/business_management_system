@@ -118,7 +118,7 @@ export function MyAdvanceSelfServiceCard() {
               >
                 {iqd(capacity.availableCapacity)} د.ع
               </div>
-              <div className="mt-1 text-[11px] text-muted-foreground">
+              <div className="mt-1 text-2xs text-muted-foreground">
                 الأجر المكتسب حتى اليوم:{" "}
                 <bdi dir="ltr">{iqd(capacity.earnedToDate)}</bdi> د.ع
               </div>
@@ -136,7 +136,7 @@ export function MyAdvanceSelfServiceCard() {
               >
                 {iqd(totalActiveRemaining.toFixed(2))} د.ع
               </div>
-              <div className="mt-1 text-[11px] text-muted-foreground">
+              <div className="mt-1 text-2xs text-muted-foreground">
                 عدد السجلات النشطة: {activeAdvances.length}
               </div>
             </div>
@@ -148,7 +148,7 @@ export function MyAdvanceSelfServiceCard() {
               <div className="mt-1 text-lg font-bold tabular-nums" dir="ltr">
                 {iqd(capacity.reservedPendingAmount)} د.ع
               </div>
-              <div className="mt-1 text-[11px] text-muted-foreground">
+              <div className="mt-1 text-2xs text-muted-foreground">
                 الموظف: {linkedEmployee.name}
               </div>
             </div>
@@ -225,13 +225,13 @@ export function MyAdvanceSelfServiceCard() {
                           {iqd(req.amount)} د.ع
                         </span>
                         <span
-                          className={`inline-block rounded-full px-2 py-0.5 text-[11px] ${requestBadgeTone(req.status)}`}
+                          className={`inline-block rounded-full px-2 py-0.5 text-2xs ${requestBadgeTone(req.status)}`}
                         >
                           {loanRequestStatusLabel(req.status)}
                         </span>
                         {req.voucherNumber && (
                           <span
-                            className="font-mono text-[11px] text-muted-foreground"
+                            className="font-mono text-2xs text-muted-foreground"
                             dir="ltr"
                           >
                             {req.voucherNumber}
@@ -249,7 +249,7 @@ export function MyAdvanceSelfServiceCard() {
                         </div>
                       )}
                     </div>
-                    <div className="text-[11px] text-muted-foreground" dir="ltr">
+                    <div className="text-2xs text-muted-foreground" dir="ltr">
                       {fmtDate(req.createdAt)}
                     </div>
                   </div>

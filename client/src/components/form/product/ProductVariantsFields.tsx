@@ -187,7 +187,7 @@ export function ProductVariantsFields({
           </div>
         </CardHeader>
         <CardContent className="space-y-2">
-          <div className="hidden grid-cols-12 gap-2 px-1 text-[11px] font-semibold text-muted-foreground md:grid">
+          <div className="hidden grid-cols-12 gap-2 px-1 text-xs font-semibold text-muted-foreground md:grid">
             <span className="col-span-2">الوحدة</span>
             <span className="col-span-1">عدد القطع</span>
             <span className="col-span-2">سعر المفرد</span>
@@ -206,7 +206,7 @@ export function ProductVariantsFields({
             return (
               <div key={u.id} className="space-y-1">
                 <div className="grid grid-cols-2 items-center gap-2 border-t pt-2 md:grid-cols-12 md:border-0 md:pt-0">
-                  <Input className="h-8 text-sm md:col-span-2" value={u.name} onChange={(e) => patchUnit(u.id, { name: e.target.value })} placeholder="قطعة / باكيت" />
+                  <Input className="h-8 text-sm md:col-span-2" value={u.name} onChange={(e) => patchUnit(u.id, { name: e.target.value })} placeholder="قطعة / باكيت" aria-label="اسم الوحدة" />
                   <NumberInput className="h-8 text-sm md:col-span-1" disabled={u.isBase} value={u.isBase ? "1" : u.factor} onChange={(factorValue) => patchUnit(u.id, { factor: factorValue })} placeholder="12" decimals={4} ariaLabel="عدد القطع بالعبوة" />
                   <MoneyInput className="h-8 text-sm md:col-span-2" value={u.retail} onChange={(retail) => patchUnit(u.id, { retail })} placeholder="مفرد" ariaLabel="سعر المفرد" />
                   <MoneyInput className="h-8 text-sm md:col-span-2" value={u.wholesale} onChange={(wholesale) => patchUnit(u.id, { wholesale })} placeholder="جملة" ariaLabel="سعر الجملة" />
@@ -221,7 +221,7 @@ export function ProductVariantsFields({
                   </div>
                 </div>
                 {derivedPiece != null && (
-                  <div className="ps-1 text-[11px] text-muted-foreground">
+                  <div className="ps-1 text-xs text-muted-foreground">
                     = سعر القطعة الواحدة داخل «{u.name || "العبوة"}»: <b className="text-foreground">{derivedPiece.toLocaleString("en-US")} د.ع</b>
                   </div>
                 )}

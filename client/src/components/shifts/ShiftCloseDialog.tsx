@@ -365,12 +365,12 @@ export function ShiftCloseDialog({
               </div>
             )}
             {!isLegacyNegative && closeHasVariance && (
-              <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 space-y-2.5">
+              <div className="rounded-xl border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] p-3.5 space-y-2.5">
                 <div>
                   <p className="text-xs font-bold text-foreground">
                     يوجد فرق نقدي ({closeDiff != null && closeDiff.gt(0) ? "زيادة" : "عجز"} بقيمة {closeDiff != null ? fmtMoney(closeDiff.abs().toNumber()) : 0} د.ع).
                   </p>
-                  <p className="text-[11px] text-muted-foreground mt-0.5">
+                  <p className="text-2xs text-muted-foreground mt-0.5">
                     {canSelfApproveVariance
                       ? "يرجى تحديد سبب الفرق وكتابة التبرير لاعتماده وإغلاق الوردية وتصفير نقد الدرج."
                       : isOwnShift && currentUserRole === "manager"
@@ -380,7 +380,7 @@ export function ShiftCloseDialog({
                 </div>
                 {!canSelfApproveVariance && (
                   <div>
-                    <label className="block text-[11px] font-bold mb-1">اعتماد المدير للفرق:</label>
+                    <label className="block text-2xs font-bold mb-1">اعتماد المدير للفرق:</label>
                     {managerApproval ? (
                       <div className="flex items-center justify-between rounded-md border bg-background px-3 py-2 text-xs">
                         <span className="inline-flex items-center gap-1.5 font-bold text-[var(--sem-pos)]">
@@ -399,8 +399,10 @@ export function ShiftCloseDialog({
                   </div>
                 )}
                 <div>
-                  <label className="block text-[11px] font-bold mb-1">سبب الفرق:</label>
+                  <label htmlFor="shift-close-variance-reason" className="block text-2xs font-bold mb-1">سبب الفرق:</label>
                   <AppSelect
+                    id="shift-close-variance-reason"
+                    aria-label="سبب الفرق"
                     value={varianceReasonCode}
                     onValueChange={(next) => setVarianceReasonCode(next as ShiftVarianceCode | "")}
                     className="w-full h-8 rounded-md border border-input bg-background px-2.5 py-1 text-xs shadow-sm"
@@ -414,8 +416,9 @@ export function ShiftCloseDialog({
                   </AppSelect>
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold mb-1">بيان وتبرير الفرق:</label>
+                  <label htmlFor="shift-variance-reason" className="block text-2xs font-bold mb-1">بيان وتبرير الفرق:</label>
                   <Input
+                    id="shift-variance-reason"
                     value={varianceReason}
                     onChange={(e) => setVarianceReason(e.target.value)}
                     placeholder="اكتب توضيحاً تفصيلياً لسبب الفرق..."

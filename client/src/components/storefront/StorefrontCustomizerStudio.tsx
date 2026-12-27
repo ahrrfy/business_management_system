@@ -866,13 +866,13 @@ export function StorefrontCustomizerStudio({
             <h4 className="text-xs font-black text-slate-900 dark:text-slate-100">
               استوديو المعاينة الحية للطباعة والتخصيص
             </h4>
-            <p className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
+            <p className="text-2xs font-bold text-slate-500 dark:text-slate-400">
               شاهد اسمك وشعارك فورياً واحفظ المعاينة والشعار مباشرة مع طلبك
             </p>
           </div>
         </div>
 
-        <Badge variant="outline" className="self-start text-[10px] font-black">
+        <Badge variant="outline" className="self-start text-2xs font-black">
           حفظ مباشر مع الطلب
         </Badge>
       </div>
@@ -964,7 +964,7 @@ export function StorefrontCustomizerStudio({
                     setSelectedFont(font.id);
                     invalidatePreviewIfStale();
                   }}
-                  className={`rounded-lg border px-2 py-1.5 text-right text-[11px] font-black transition ${
+                  className={`rounded-lg border px-2 py-1.5 text-right text-2xs font-black transition ${
                     selectedFont === font.id
                       ? "border-[#0A6B53] bg-[#0A6B53]/10 text-[#0A6B53] dark:border-[#34D399] dark:bg-[#118264]/20 dark:text-[#6EE7B7]"
                       : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
@@ -1020,7 +1020,7 @@ export function StorefrontCustomizerStudio({
               </label>
 
               {hasSavedLogoKey && savedLogoStatus === "loading" && (
-                <span className="text-[11px] font-bold text-[var(--sem-info)]">
+                <span className="text-2xs font-bold text-[var(--sem-info)]">
                   جارٍ تحميل الشعار المحفوظ...
                 </span>
               )}
@@ -1028,7 +1028,7 @@ export function StorefrontCustomizerStudio({
               {hasSavedLogoKey &&
                 savedLogoStatus !== "loading" &&
                 (logoImage != null || applied) && (
-                  <span className="text-[11px] font-bold text-[var(--sem-pos)]">
+                  <span className="text-2xs font-bold text-[var(--sem-pos)]">
                     شعار محفوظ مع الطلب
                   </span>
                 )}
@@ -1037,7 +1037,7 @@ export function StorefrontCustomizerStudio({
                 savedLogoStatus === "missing" &&
                 !logoImage &&
                 !applied && (
-                  <span className="text-[11px] font-bold text-[var(--sem-warn)]">
+                  <span className="text-2xs font-bold text-[var(--sem-warn)]">
                     أعد اختيار ملف الشعار لتضمينه في المعاينة المحدّثة أو أزله
                   </span>
                 )}
@@ -1092,7 +1092,7 @@ export function StorefrontCustomizerStudio({
                   <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
                   <div className="space-y-0.5">
                     <div>{uploadError}</div>
-                    <div className="text-[11px] font-semibold opacity-90">
+                    <div className="text-2xs font-semibold opacity-90">
                       المرفقات التي تعذّر رفعها لا ترسل مع الطلب حتى تعيد المحاولة أو تزيل الشعار.
                     </div>
                   </div>
@@ -1101,7 +1101,7 @@ export function StorefrontCustomizerStudio({
                   <button
                     type="button"
                     onClick={retryUpload}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--sem-neg)]/40 bg-white px-2.5 py-1 text-[11px] font-black text-[var(--sem-neg)] hover:bg-slate-50"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--sem-neg)]/40 bg-white px-2.5 py-1 text-xs font-black text-[var(--sem-neg)] hover:bg-slate-50 dark:bg-slate-900 dark:hover:bg-slate-800"
                   >
                     <RotateCcw className="size-3" />
                     <span>إعادة المحاولة</span>
@@ -1111,7 +1111,7 @@ export function StorefrontCustomizerStudio({
             )}
 
             {uploadState === "idle" && (
-              <p className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+              <p className="text-2xs font-bold text-slate-500 dark:text-slate-400">
                 اضغط «اعتماد التخصيص والمعاينة» لحفظ صورة المعاينة والشعار مباشرة مع طلبك.
               </p>
             )}

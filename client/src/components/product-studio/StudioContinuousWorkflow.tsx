@@ -1092,7 +1092,7 @@ export function StudioContinuousWorkflow({
                 step === "SCAN"
                   ? "bg-primary text-primary-foreground"
                   : productData
-                  ? "bg-emerald-500/20 text-emerald-600 dark:text-emerald-400"
+                  ? "bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]"
                   : "bg-muted text-muted-foreground"
               }`}
             >
@@ -1121,7 +1121,7 @@ export function StudioContinuousWorkflow({
                 step === "CAPTURE"
                   ? "bg-primary text-primary-foreground"
                   : capturedImage
-                  ? "bg-emerald-500/20 text-emerald-600 dark:text-emerald-400"
+                  ? "bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]"
                   : "bg-muted text-muted-foreground"
               }`}
             >
@@ -1158,12 +1158,12 @@ export function StudioContinuousWorkflow({
       {successBanner && (
         <div
           data-testid="studio-success-banner"
-          className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 sm:p-4 text-emerald-700 dark:text-emerald-300 flex items-start gap-2.5 animate-in fade-in"
+          className="rounded-xl border border-[var(--sem-pos)]/35 bg-[var(--sem-pos-bg)] p-3 sm:p-4 text-[var(--sem-pos)] flex items-start gap-2.5 animate-in fade-in"
         >
-          <CheckCircle2 aria-hidden className="size-5 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />
+          <CheckCircle2 aria-hidden className="size-5 shrink-0 mt-0.5 text-[var(--sem-pos)]" />
           <div className="text-xs sm:text-sm space-y-0.5 flex-1">
             <p className="font-bold">عاشت إيدك!</p>
-            <p className="text-emerald-800/90 dark:text-emerald-200/90 leading-relaxed">
+            <p className="text-foreground/90 leading-relaxed">
               {successBanner}
             </p>
           </div>
@@ -1285,7 +1285,7 @@ export function StudioContinuousWorkflow({
                               {row.productName}
                               {row.variantName ? ` — ${row.variantName}` : ""}
                             </div>
-                            <div className="text-[11px] text-muted-foreground font-mono" dir="ltr">
+                            <div className="text-2xs text-muted-foreground font-mono" dir="ltr">
                               {[row.sku, row.barcode].filter(Boolean).join(" · ") || `#${row.productId}`}
                             </div>
                           </div>
@@ -1436,13 +1436,13 @@ export function StudioContinuousWorkflow({
                   {productData.name}
                 </span>
                 {capturedQueue.length > 1 && (
-                  <Badge variant="secondary" className="text-[11px] font-bold">
+                  <Badge variant="secondary" className="text-2xs font-bold">
                     {capturedQueue.length} صور
                   </Badge>
                 )}
               </div>
               {selectedAction && (
-                <Badge variant="outline" className="mt-1 text-[11px]">
+                <Badge variant="outline" className="mt-1 text-2xs">
                   {selectedAction === "ADD" ? "إضافة كصورة إضافية" : "استبدال الصورة الحالية"}
                 </Badge>
               )}
@@ -1485,6 +1485,7 @@ export function StudioContinuousWorkflow({
                 >
                   <button
                     type="button"
+                    aria-label={`معاينة الصورة ${idx + 1}`}
                     onClick={() => setActiveQueueIndex(idx)}
                     data-testid={`queue-thumb-${idx}`}
                     className="block w-14 h-14 overflow-hidden rounded-md bg-muted"
@@ -1496,12 +1497,13 @@ export function StudioContinuousWorkflow({
                       className="w-full h-full object-cover"
                     />
                   </button>
-                  <span className="absolute bottom-0.5 right-0.5 rounded bg-background/85 px-1 text-[10px] font-bold text-foreground">
+                  <span className="absolute bottom-0.5 right-0.5 rounded bg-background/85 px-1 text-2xs font-bold text-foreground">
                     {idx + 1}
                   </span>
                   {capturedQueue.length > 1 && !isSaving && (
                     <button
                       type="button"
+                      aria-label={`إزالة الصورة ${idx + 1}`}
                       onClick={() => handleRemoveQueuedItem(idx)}
                       data-testid={`queue-remove-${idx}`}
                       className="absolute -top-1.5 -left-1.5 rounded-full bg-destructive text-destructive-foreground p-0.5 shadow"

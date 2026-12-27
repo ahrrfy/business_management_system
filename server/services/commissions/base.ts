@@ -347,7 +347,7 @@ export async function computeNetSalesByUser(
       badDebtWriteOffs: sql<string>`CAST(COALESCE(SUM(
         CASE
           WHEN ${isBadDebtWriteOff}
-          THEN ABS(${accountingEntries.amount}) * ${nonDeliveryRatioSql} * ${nonDigitalRatioSql} * ${effectiveShare}
+          THEN ${accountingEntries.amount} * ${nonDeliveryRatioSql} * ${nonDigitalRatioSql} * ${effectiveShare}
           ELSE 0
         END
       ), 0) AS CHAR)`,

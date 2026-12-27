@@ -338,7 +338,27 @@ export default function ZakatSadaqahHub() {
       <div
         role="tablist"
         aria-label="أقسام منظومة الزكاة والصدقة"
-        className="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-muted/55 p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        onKeyDown={(e) => {
+          const idx = visibleTabs.findIndex((t) => t.key === effectiveTab);
+          if (idx < 0 || visibleTabs.length === 0) return;
+          const nextIdx =
+            e.key === "ArrowLeft"
+              ? (idx + 1) % visibleTabs.length
+              : e.key === "ArrowRight"
+                ? (idx - 1 + visibleTabs.length) % visibleTabs.length
+                : e.key === "Home"
+                  ? 0
+                  : e.key === "End"
+                    ? visibleTabs.length - 1
+                    : -1;
+          if (nextIdx >= 0) {
+            e.preventDefault();
+            setTab(visibleTabs[nextIdx].key);
+            const btns = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+            btns[nextIdx]?.focus();
+          }
+        }}
+        className="inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] backdrop-blur-lg [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {visibleTabs.map((t) => {
           const isSelected = effectiveTab === t.key;
@@ -347,13 +367,15 @@ export default function ZakatSadaqahHub() {
               key={t.key}
               type="button"
               role="tab"
+              tabIndex={isSelected ? 0 : -1}
               aria-selected={isSelected}
+              onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
               onClick={() => setTab(t.key)}
               className={cn(
-                "inline-flex h-7.5 shrink-0 items-center rounded-lg border border-transparent px-3 text-xs font-bold whitespace-nowrap transition-all duration-150",
+                "inline-flex min-h-8 shrink-0 items-center rounded-lg border border-transparent px-3 text-xs font-bold whitespace-nowrap transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring)]",
                 isSelected
-                  ? "border-border/80 bg-card text-foreground shadow-xs"
-                  : "text-muted-foreground hover:bg-background/60 hover:text-foreground",
+                  ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+                  : "text-muted-foreground hover:text-foreground",
               )}
             >
               <span className="sm:hidden">{t.shortLabel}</span>

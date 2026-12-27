@@ -215,27 +215,27 @@ export function TransferCart({ lines, setLines, branchId, bulkOpen, setBulkOpen,
                   className={cn(
                     "border-b transition hover:bg-muted/50",
                     st.isOut && "border-s-[3px] border-s-destructive bg-destructive/5",
-                    !st.isOut && st.isShort && "border-s-[3px] border-s-amber-500 bg-[var(--sem-warn-bg)]",
+                    !st.isOut && st.isShort && "border-s-[3px] border-s-[var(--sem-warn)] bg-[var(--sem-warn-bg)]",
                   )}
                 >
                   <td className={cn(td, "font-semibold text-muted-foreground")}>{idx + 1}</td>
-                  <td className={cn(td, "font-mono text-[11px] text-muted-foreground")} dir="ltr">{l.barcode?.slice(-6) ?? "—"}</td>
+                  <td className={cn(td, "font-mono text-2xs text-muted-foreground")} dir="ltr">{l.barcode?.slice(-6) ?? "—"}</td>
                   <td className={cn(td, "text-right")}>
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="text-sm font-bold text-foreground">{l.name}</span>
                       {l.isBundle && (
-                        <span className="inline-flex items-center rounded-md bg-[var(--sem-info-bg)] px-2 py-0.5 text-[10px] font-extrabold text-[var(--sem-info)]">بكج كامل</span>
+                        <span className="inline-flex items-center rounded-md bg-[var(--sem-info-bg)] px-2 py-0.5 text-2xs font-extrabold text-[var(--sem-info)]">بكج كامل</span>
                       )}
                       {st.isOut && (
-                        <span className="inline-flex items-center gap-1 rounded-md bg-destructive px-2 py-0.5 text-[10px] font-extrabold text-destructive-foreground">نافذ — لا مخزون</span>
+                        <span className="inline-flex items-center gap-1 rounded-md bg-destructive px-2 py-0.5 text-2xs font-extrabold text-destructive-foreground">نافذ — لا مخزون</span>
                       )}
                       {!st.isOut && st.isShort && (
-                        <span className="inline-flex items-center gap-1 rounded-md bg-[var(--sem-warn)] px-2 py-0.5 text-[10px] font-extrabold text-background">
+                        <span className="inline-flex items-center gap-1 rounded-md bg-[var(--sem-warn)] px-2 py-0.5 text-2xs font-extrabold text-background">
                           {st.availInUnit === 0 ? "لا يكفي لوحدة" : `المتاح ${formatQuantity(st.availInUnit)} فقط`}
                         </span>
                       )}
                     </div>
-                    <div className="mt-0.5 text-[11px] text-muted-foreground">{l.sku}</div>
+                    <div className="mt-0.5 text-2xs text-muted-foreground">{l.sku}</div>
                   </td>
                   <td className={cn(td, "text-xs text-muted-foreground")}>{l.unit}</td>
                   <td className={td}>
@@ -255,10 +255,10 @@ export function TransferCart({ lines, setLines, branchId, bulkOpen, setBulkOpen,
                   <td className={cn(td, "text-sm font-extrabold tabular-nums")} dir="ltr">
                     {formatQuantity(st.baseQty)}
                     {l.isBundle && (
-                      <div className="text-[10px] font-normal text-muted-foreground" dir="rtl">بكج</div>
+                      <div className="text-2xs font-normal text-muted-foreground" dir="rtl">بكج</div>
                     )}
                     {!l.isBundle && Number(l.conversionFactor) > 1 && (
-                      <div className="text-[10px] font-normal text-muted-foreground" dir="rtl">وحدة أساس</div>
+                      <div className="text-2xs font-normal text-muted-foreground" dir="rtl">وحدة أساس</div>
                     )}
                   </td>
                   <td className={td}>

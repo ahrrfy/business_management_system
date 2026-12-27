@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Ruler } from "lucide-react";
 import { Input } from "@/components/ui/input";
+import { selectCls } from "@/lib/ui/formStyles";
 import { notify } from "@/lib/notify";
 import {
   getSavedShippingLabelSize,
@@ -43,7 +44,7 @@ export function ShippingLabelSizeSelect({ className }: { className?: string }) {
       <select
         id="shipping-label-size"
         title="قياس ملصق الشحن (يسري على كل شاشات الطباعة)"
-        className="h-9 rounded-md border bg-transparent px-2 text-xs font-bold"
+        className={`${selectCls} px-2 text-xs font-bold`}
         value={custom ? CUSTOM : key}
         onChange={(e) => {
           if (e.target.value === CUSTOM) {

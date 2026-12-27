@@ -113,7 +113,7 @@ export default function MonthlyAttendanceReport() {
       cell: ({ row }) => (
         <div>
           <Link href={`/hr/employees/${row.original.employeeId}`} className="font-medium hover:underline">{row.original.employeeName}</Link>
-          {row.original.position && <div className="text-[11px] text-muted-foreground">{row.original.position}</div>}
+          {row.original.position && <div className="text-2xs text-muted-foreground">{row.original.position}</div>}
         </div>
       ),
       footer: () => (filteredTotals ? `المجموع (${filteredTotals.employees} موظف)` : null),
@@ -163,10 +163,10 @@ export default function MonthlyAttendanceReport() {
           {iqd(row.original.totalDue)}
           {/* الشهر المصروف (ق٣): الرقم من لقطة المسيّر — لا يتغيّر بترقيةٍ أو تصحيحٍ لاحق. */}
           {row.original.frozen ? (
-            <div className="text-[10px] font-normal text-primary">من المسيّر (مجمَّد)</div>
+            <div className="text-2xs font-normal text-primary">من المسيّر (مجمَّد)</div>
           ) : (
             row.original.dueBasis !== "attendance" && (
-              <div className="text-[10px] font-normal text-muted-foreground">
+              <div className="text-2xs font-normal text-muted-foreground">
                 {row.original.dueBasis === "exempt" ? "راتب ثابت (معفى)" : row.original.dueBasis === "hourly" ? "بالساعة" : "راتب ثابت"}
               </div>
             )

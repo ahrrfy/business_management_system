@@ -160,7 +160,7 @@ export function ReviewBarriers({
           </p>
           {barriers.requiresDualSign && (
             <p
-              className={`inline-flex items-center gap-1.5 sm:col-span-2 xl:col-span-4 ${barriers.firstSigned ? "text-violet-700" : "text-[var(--sem-warn)]"}`}
+              className={`inline-flex items-center gap-1.5 sm:col-span-2 xl:col-span-4 ${barriers.firstSigned ? "text-[var(--sec3-ink)]" : "text-[var(--sem-warn)]"}`}
             >
               <Pen aria-hidden className="size-3.5" />
               <span>

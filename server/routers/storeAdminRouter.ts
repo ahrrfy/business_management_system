@@ -46,6 +46,8 @@ import {
   listBannerCandidateProducts,
 } from "../services/storeAdmin/bannerAiStudioService";
 import {
+  BANNER_CAMPAIGN_GOALS,
+  BANNER_COMPOSITION_STYLES,
   BANNER_LIGHTING_MODES,
   BANNER_SCENE_MODELS,
   BANNER_STUDIO_PRESET_IDS,
@@ -580,6 +582,11 @@ const bannersRouter = router({
         categoryId: z.number().int().positive().nullish(),
         productIds: z.array(z.number().int().positive()).max(6).optional(),
         customTopic: z.string().trim().max(200).nullish(),
+        campaignGoal: z
+          .enum(BANNER_CAMPAIGN_GOALS.map((g) => g.id) as [string, ...string[]])
+          .nullish() as z.ZodType<import("@shared/imageStudio/bannerStudioContract").BannerCampaignGoal | null | undefined>,
+        marketingDirective: z.string().trim().max(180).nullish(),
+        placement: z.enum(["HERO", "INLINE"]).nullish(),
       }),
     )
     .mutation(({ input, ctx }) =>
@@ -597,6 +604,7 @@ const bannersRouter = router({
         productIds: z.array(z.number().int().positive()).max(6).optional(),
         customHint: z.string().trim().max(300).nullish(),
         lightingMode: z.enum(BANNER_LIGHTING_MODES).optional(),
+        compositionStyle: z.enum(BANNER_COMPOSITION_STYLES).optional(),
         sceneMode: z.enum(["FULL_SCENE", "STAGE_BACKDROP"]).optional(),
       }),
     )

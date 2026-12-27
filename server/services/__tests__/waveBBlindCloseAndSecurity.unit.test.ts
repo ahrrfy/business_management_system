@@ -65,7 +65,7 @@ describe("Wave B — blind shift close, cash-leak redaction, and offline replay 
       path.resolve(process.cwd(), "server/services/cash/cashAvailability.ts"),
       "utf8",
     );
-    expect(src).toContain("const redacted = input.redactAvailableInError === true;");
+    expect(src).toContain("const redacted = input.redactAvailableInError !== false;");
     expect(src).toContain("available: redacted ? null : available.toFixed(2)");
     expect(computeDrawerCashBalance).toBeTypeOf("function");
     expect(assertCashOutAvailable).toBeTypeOf("function");

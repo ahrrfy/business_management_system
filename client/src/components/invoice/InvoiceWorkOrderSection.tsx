@@ -128,20 +128,20 @@ export function InvoiceWorkOrderSection({
           </CardTitle>
           <div className="flex flex-wrap items-center gap-1.5">
             {wo?.status && (
-              <Badge variant="secondary" className="text-[11px]">
+              <Badge variant="secondary" className="text-xs">
                 {workOrderStatusLabel(wo.status)}
               </Badge>
             )}
             {wo?.priority && wo.priority !== "NORMAL" && (
               <Badge
                 variant={wo.priority === "URGENT" ? "destructive" : "outline"}
-                className="text-[11px]"
+                className="text-xs"
               >
                 {PRIORITY_LABELS[wo.priority] ?? wo.priority}
               </Badge>
             )}
             {wo?.receptionChannel && (
-              <Badge variant="outline" className="text-[11px]">
+              <Badge variant="outline" className="text-xs">
                 {receptionChannelLabel(wo.receptionChannel)}
               </Badge>
             )}
@@ -160,7 +160,7 @@ export function InvoiceWorkOrderSection({
         {(wo?.title || firstSpec?.title) && (
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 rounded-md border bg-card p-2.5">
             <div className="sm:col-span-2">
-              <div className="text-[11px] text-muted-foreground">عنوان العمل / الخدمة</div>
+              <div className="text-xs text-muted-foreground">عنوان العمل / الخدمة</div>
               <div className="font-semibold text-foreground">
                 {wo?.title ?? firstSpec?.title}
               </div>
@@ -168,12 +168,12 @@ export function InvoiceWorkOrderSection({
             {wo && (
               <div className="flex items-center justify-between sm:justify-end gap-4">
                 <div>
-                  <div className="text-[11px] text-muted-foreground">الكمية</div>
+                  <div className="text-xs text-muted-foreground">الكمية</div>
                   <div className="font-bold tabular-nums">{wo.quantity}</div>
                 </div>
                 {D(wo.deposit ?? 0).gt(0) && (
                   <div>
-                    <div className="text-[11px] text-muted-foreground">العربون</div>
+                    <div className="text-xs text-muted-foreground">العربون</div>
                     <div className="font-bold tabular-nums" dir="ltr">
                       {fmt(wo.deposit)} د.ع
                     </div>
@@ -208,7 +208,7 @@ export function InvoiceWorkOrderSection({
 
         {rawCustomization && (
           <div className="rounded-md border bg-card p-2.5 space-y-1">
-            <div className="text-[11px] font-semibold text-muted-foreground flex items-center gap-1">
+            <div className="text-xs font-semibold text-muted-foreground flex items-center gap-1">
               <FileText aria-hidden className="size-3" />
               <span>المواصفات ونص التخصيص</span>
             </div>
@@ -220,7 +220,7 @@ export function InvoiceWorkOrderSection({
 
         {nonRedundantNotes && (
           <div className="rounded-md border bg-card p-2.5 space-y-1">
-            <div className="text-[11px] font-semibold text-muted-foreground">ملاحظات الفاتورة</div>
+            <div className="text-xs font-semibold text-muted-foreground">ملاحظات الفاتورة</div>
             <p className="whitespace-pre-wrap break-words leading-relaxed text-foreground">
               {nonRedundantNotes}
             </p>

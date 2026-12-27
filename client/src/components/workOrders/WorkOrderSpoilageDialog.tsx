@@ -262,16 +262,17 @@ export function WorkOrderSpoilageDialog({
           <p className="text-xs text-muted-foreground">الأمر {orderNumber} — يخصم التالف من مخزون الفرع ويُقيّد مصروف هدر نظامياً</p>
         </div>
         <div className="space-y-1">
-          <Label>بحث عن مادة خام إضافية (اختياري)</Label>
+          <Label htmlFor="wo-spoilage-search">بحث عن مادة خام إضافية (اختياري)</Label>
           <Input
+            id="wo-spoilage-search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="ابحث باسم الورق أو الخامة..."
           />
         </div>
         <div className="space-y-1">
-          <Label>المادة التالفة</Label>
-          <AppSelect value={selectedVariantId} onValueChange={setSelectedVariantId}>
+          <Label htmlFor="wo-spoilage-variant">المادة التالفة</Label>
+          <AppSelect id="wo-spoilage-variant" value={selectedVariantId} onValueChange={setSelectedVariantId}>
             <option value="">اختر المادة...</option>
             {allOptions.map((opt) => (
               <option key={opt.variantId} value={String(opt.variantId)}>
@@ -281,8 +282,9 @@ export function WorkOrderSpoilageDialog({
           </AppSelect>
         </div>
         <div className="space-y-1">
-          <Label>الكمية التالفة (بوحدة الأساس)</Label>
+          <Label htmlFor="wo-spoilage-qty">الكمية التالفة (بوحدة الأساس)</Label>
           <Input
+            id="wo-spoilage-qty"
             type="number"
             min="0.01"
             step="any"
@@ -292,8 +294,9 @@ export function WorkOrderSpoilageDialog({
           />
         </div>
         <div className="space-y-1">
-          <Label>سبب التلف</Label>
+          <Label htmlFor="wo-spoilage-reason">سبب التلف</Label>
           <Input
+            id="wo-spoilage-reason"
             value={reason}
             onChange={(e) => setReason(e.target.value)}
             placeholder="مثال: انحشار ورق أو تلف كبس حراري"

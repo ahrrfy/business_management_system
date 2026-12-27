@@ -180,7 +180,7 @@ export function invoiceDetailPrintData(data: PrintSource, companyTaxId: string |
     const resolvedPaymentMethod = data.paymentMethod
       ? paymentMethodLabel(data.paymentMethod)
       : !dead && D(normalizedExtra?.total ?? 0).gt(0) && D(extraTotals.combinedRemaining).gt(0)
-        ? (isCodTerms ? 'دفع عند الاستلام (COD)' : 'آجل (حساب آجل)')
+        ? (isCodTerms ? 'دفع عند الاستلام' : 'آجل (حساب آجل)')
         : paymentMethodLabel(data.paymentMethod);
 
     return {

@@ -168,11 +168,11 @@ export default function Account() {
             </CardHeader>
             <CardContent className="px-4 py-0 grid grid-cols-1 gap-2.5 text-sm sm:grid-cols-3">
               <div className="rounded-md bg-muted/35 px-3 py-2">
-                <div className="text-muted-foreground text-[11px]">الاسم</div>
+                <div className="text-muted-foreground text-xs">الاسم</div>
                 <div className="font-medium truncate">{me.data?.name ?? "—"}</div>
               </div>
               <div className="rounded-md bg-muted/35 px-3 py-2">
-                <div className="text-muted-foreground text-[11px]">
+                <div className="text-muted-foreground text-xs">
                   {emailDisplay.isInternalOrMissing && (me.data as { username?: string | null } | undefined)?.username
                     ? "اسم المستخدم"
                     : "البريد"}
@@ -190,7 +190,7 @@ export default function Account() {
                 )}
               </div>
               <div className="rounded-md bg-muted/35 px-3 py-2">
-                <div className="text-muted-foreground text-[11px]">الدور</div>
+                <div className="text-muted-foreground text-xs">الدور</div>
                 <div className="font-medium truncate">
                   {me.data
                     ? (me.data.isOwner ? "مالك النظام" : (me.data.customRoleLabel ?? ROLE_LABEL[me.data.role] ?? me.data.role))
@@ -322,10 +322,10 @@ export default function Account() {
                         <div className="font-medium flex items-center gap-1.5 flex-wrap">
                           <span className="truncate">{describeUserAgent(s.userAgent)}</span>
                           {s.isCurrent && (
-                            <span className="text-[11px] rounded-full bg-money-positive/15 text-money-positive px-2 py-0.5">هذا الجهاز</span>
+                            <span className="text-xs rounded-full bg-money-positive/15 text-money-positive px-2 py-0.5">هذا الجهاز</span>
                           )}
                         </div>
-                        <div className="text-[11px] text-muted-foreground truncate" dir="ltr">
+                        <div className="text-xs text-muted-foreground truncate tabular-nums" dir="ltr">
                           {s.ipAddress ?? "—"} · دخول: {fmtDateTime(s.createdAt)} · آخر نشاط: {fmtDateTime(s.lastSeenAt)}
                         </div>
                       </div>
@@ -373,7 +373,7 @@ export default function Account() {
                     >
                       <div>
                         <div className="font-semibold text-xs" dir="ltr">{slip.period}</div>
-                        <div className="text-[11px] text-muted-foreground">
+                        <div className="text-xs text-muted-foreground">
                           {slip.paidAt ? "مدفوع" : "معتمد"}
                         </div>
                       </div>
@@ -417,7 +417,7 @@ export default function Account() {
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-[11px] text-muted-foreground">{PASSWORD_POLICY_MSG}</p>
+                  <p className="text-xs text-muted-foreground">{PASSWORD_POLICY_MSG}</p>
                   <Button type="submit" size="sm" disabled={change.isPending}>
                     {change.isPending ? "جارٍ التغيير…" : "تغيير كلمة المرور"}
                   </Button>
@@ -694,7 +694,7 @@ function TwoFactorCard() {
                 <div className="flex items-center justify-center gap-2 text-xs">
                   <span className="text-muted-foreground">أو أدخل السرّ يدوياً:</span>
                   <code dir="ltr" className="rounded bg-muted px-2 py-0.5 font-mono select-all">{secret}</code>
-                  <Button size="sm" variant="ghost" className="h-6 px-2" onClick={() => copyText(secret, "نُسخ السرّ")}>
+                  <Button size="sm" variant="ghost" className="h-6 px-2" onClick={() => copyText(secret, "نُسخ السرّ")} aria-label="نسخ المفتاح السري" title="نسخ المفتاح السري">
                     <Copy className="size-3" aria-hidden />
                   </Button>
                 </div>
@@ -802,12 +802,12 @@ function ManagerBadgeAndPinCard() {
               رمز PIN السريع (4-8 أرقام)
             </span>
             {(u as any).hasPin ? (
-              <span className="text-[11px] font-medium text-money-positive bg-money-positive/10 px-2 py-0.5 rounded flex items-center gap-1">
+              <span className="text-xs font-medium text-money-positive bg-money-positive/10 px-2 py-0.5 rounded flex items-center gap-1">
                 <ShieldCheck className="size-3" aria-hidden />
                 مفعّل
               </span>
             ) : (
-              <span className="text-[11px] text-muted-foreground bg-muted px-2 py-0.5 rounded">
+              <span className="text-xs text-muted-foreground bg-muted px-2 py-0.5 rounded">
                 غير معيّن
               </span>
             )}
@@ -864,12 +864,12 @@ function ManagerBadgeAndPinCard() {
                 {issuedBarcode}
               </span>
             ) : hasBadge ? (
-              <span className="text-[11px] font-medium text-money-positive bg-money-positive/10 px-2 py-0.5 rounded flex items-center gap-1">
+              <span className="text-xs font-medium text-money-positive bg-money-positive/10 px-2 py-0.5 rounded flex items-center gap-1">
                 <ShieldCheck className="size-3" aria-hidden />
                 صادرة
               </span>
             ) : (
-              <span className="text-[11px] text-muted-foreground bg-muted px-2 py-0.5 rounded">
+              <span className="text-xs text-muted-foreground bg-muted px-2 py-0.5 rounded">
                 غير صادرة
               </span>
             )}
@@ -902,7 +902,7 @@ function ManagerBadgeAndPinCard() {
           {hasBadge && (
             <div className="space-y-2">
               {!issuedBarcode && (
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-xs text-muted-foreground">
                   لإعادة الطباعة اضغط «تجديد الباركود» ثم اطبع الشارة الجديدة فوراً.
                 </p>
               )}

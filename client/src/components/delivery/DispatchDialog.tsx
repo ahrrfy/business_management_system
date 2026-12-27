@@ -175,26 +175,32 @@ export function DispatchDialog({ order, parties, pending, onClose, onConfirm, on
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" dir="rtl" onClick={onClose}>
-      <div className="w-full max-w-md rounded-2xl bg-card p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
-        <h3 className="mb-1 text-lg font-extrabold">تسليم «{order.title}»</h3>
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[var(--pos-overlay)] backdrop-blur-sm p-4" dir="rtl" onClick={onClose}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="dispatch-dialog-title"
+        className="w-full max-w-md rounded-2xl border border-border/80 bg-card p-6 shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <h3 id="dispatch-dialog-title" className="mb-1 text-lg font-extrabold">تسليم «{order.title}»</h3>
         <p className="mb-4 text-xs text-muted-foreground">{order.orderNumber} — {order.customerName ?? "عميل نقدي"}</p>
 
         {onDirectHandover && (
-          <div className="mb-5 rounded-xl border-2 border-emerald-500/40 bg-emerald-500/10 p-3.5">
+          <div className="mb-5 rounded-xl border-2 border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] p-3.5">
             <div className="flex items-center justify-between gap-3">
               <div>
-                <h4 className="text-sm font-black text-emerald-800 dark:text-emerald-300">تسليم مباشر للزبون الآن</h4>
+                <h4 className="text-sm font-black text-[var(--sem-pos)]">تسليم مباشر للزبون الآن</h4>
                 <p className="text-xs text-muted-foreground">الزبون حاضر في المحل · تحصيل نقدي فوري وإغلاق الأمر من اللوحة</p>
               </div>
               <Button
                 type="button"
                 variant="default"
-                className="bg-emerald-600 hover:bg-emerald-700 text-white font-black shrink-0"
+                className="shrink-0 bg-[var(--sem-pos)] font-black text-background hover:bg-[var(--sem-pos-hover)]"
                 disabled={pending}
                 onClick={onDirectHandover}
               >
-                <CheckCircle2 className="size-4 me-1.5" />
+                <CheckCircle2 aria-hidden className="size-4 me-1.5" />
                 تسليم مباشر (نقدي)
               </Button>
             </div>
@@ -204,7 +210,7 @@ export function DispatchDialog({ order, parties, pending, onClose, onConfirm, on
         <div className="mb-2 text-xs font-bold text-muted-foreground">أو إسناد لشركة/مندوب توصيل:</div>
         <div className="mb-3 grid gap-3 sm:grid-cols-2">
           <div>
-            <label className="mb-1.5 block text-sm font-bold">جهة التوصيل</label>
+            <label htmlFor="dispatch-party-select" className="mb-1.5 block text-sm font-bold">جهة التوصيل</label>
             {/* Slice DFP1 (٣٠/٨/٢٦، P1 UX): قائمةٌ فارغة كانت تُظهر منسدلاً فارغاً بلا سياق ⇒ المستعمِل
                 عالق يظنّ عطباً. الآن: بطاقةٌ ظاهرة تُخبره صراحةً «لا مناديب مُعرَّفون بعد» بزرّ مباشر
                 لإضافة جهةٍ جديدة، بدل قائمة صامتة. */}
@@ -224,7 +230,7 @@ export function DispatchDialog({ order, parties, pending, onClose, onConfirm, on
                 </Link>
               </div>
             ) : (
-              <AppSelect value={partyId} onValueChange={pickParty} placeholder="— اختر —" className="h-11">
+              <AppSelect id="dispatch-party-select" aria-label="جهة التوصيل" value={partyId} onValueChange={pickParty} placeholder="— اختر —" className="h-11">
                 {parties.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name} ({p.partyType === "COMPANY" ? "شركة" : "مندوب"}){p.hasPortalAccess === false ? " — بلا حساب بوابة" : ""}
@@ -252,8 +258,8 @@ export function DispatchDialog({ order, parties, pending, onClose, onConfirm, on
         </div>
         <div className="mb-3 grid gap-3 sm:grid-cols-2">
           <div>
-            <label className="mb-1.5 block text-sm font-bold">اسم المستلم</label>
-            <Input value={recipientName} onChange={(e) => setRecipientName(e.target.value)} placeholder="اسم من يستلم الطلب" className="h-11" />
+            <label htmlFor="dispatch-recipient-name" className="mb-1.5 block text-sm font-bold">اسم المستلم</label>
+            <Input id="dispatch-recipient-name" aria-label="اسم المستلم" value={recipientName} onChange={(e) => setRecipientName(e.target.value)} placeholder="اسم من يستلم الطلب" className="h-11" />
           </div>
           <div>
             <label className="mb-1.5 block text-sm font-bold">هاتف المستلم</label>
@@ -289,7 +295,7 @@ export function DispatchDialog({ order, parties, pending, onClose, onConfirm, on
         {feeCollection === "SHOP" && (
           <div
             role="status"
-            className="mb-3 flex items-start gap-2 rounded-md border border-emerald-500/40 bg-emerald-500/10 p-2.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300"
+            className="mb-3 flex items-start gap-2 rounded-md border border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] p-2.5 text-xs font-semibold text-[var(--sem-pos)]"
           >
             <CheckCircle2 aria-hidden className="mt-0.5 size-4 shrink-0" />
             <span>
@@ -299,8 +305,9 @@ export function DispatchDialog({ order, parties, pending, onClose, onConfirm, on
         )}
         <div className="mb-3 grid gap-3 sm:grid-cols-2">
           <div>
-            <label className="mb-1.5 block text-sm font-bold">المحافظة</label>
+            <label htmlFor="dispatch-gov" className="mb-1.5 block text-sm font-bold">المحافظة</label>
             <AppSelect
+              id="dispatch-gov"
               value={governorate}
               onValueChange={(value) => {
                 setGovernorate(value);
@@ -321,13 +328,13 @@ export function DispatchDialog({ order, parties, pending, onClose, onConfirm, on
             </AppSelect>
           </div>
           <div>
-            <label className="mb-1.5 block text-sm font-bold">عنوان التوصيل</label>
-            <Input value={deliveryAddress} onChange={(e) => setDeliveryAddress(e.target.value)} placeholder="المدينة - الحي - أقرب نقطة دالة…" className="h-11" />
+            <label htmlFor="dispatch-address" className="mb-1.5 block text-sm font-bold">عنوان التوصيل</label>
+            <Input id="dispatch-address" aria-label="عنوان التوصيل" value={deliveryAddress} onChange={(e) => setDeliveryAddress(e.target.value)} placeholder="المدينة - الحي - أقرب نقطة دالة…" className="h-11" />
           </div>
         </div>
         <div className="mb-3">
-          <label className="mb-1.5 block text-sm font-bold">ملاحظات التوصيل</label>
-          <Input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="أي تعليمات للمندوب أو وقت التسليم المفضل…" className="h-11" />
+          <label htmlFor="dispatch-notes" className="mb-1.5 block text-sm font-bold">ملاحظات التوصيل</label>
+          <Input id="dispatch-notes" aria-label="ملاحظات التوصيل" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="أي تعليمات للمندوب أو وقت التسليم المفضل…" className="h-11" />
         </div>
         <div className="mb-4 space-y-1 rounded-md border bg-muted/30 p-3 text-sm">
           <div className="flex justify-between"><span className="text-muted-foreground">سعر البيع</span><span dir="ltr" className="tabular-nums">{fmt(order.salePrice)} د.ع</span></div>
@@ -362,11 +369,13 @@ export function DispatchDialog({ order, parties, pending, onClose, onConfirm, on
         )}
         {selectedParty?.partyType === "COMPANY" && (
           <div className="mb-3">
-            <label className="mb-1.5 block text-sm font-bold">
+            <label htmlFor="dispatch-tracking-ref" className="mb-1.5 block text-sm font-bold">
               رقم تتبّع / بوليصة الشركة
               <span className="mr-1.5 text-destructive">*</span>
             </label>
             <Input
+              id="dispatch-tracking-ref"
+              aria-label="رقم تتبع أو بوليصة الشركة"
               value={externalTrackingRef}
               onChange={(e) => setExternalTrackingRef(e.target.value)}
               placeholder="امسح باركود بوليصة الشركة أو أدخل الرقم…"

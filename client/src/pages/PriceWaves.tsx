@@ -41,6 +41,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
 import { Textarea } from "@/components/ui/textarea";
@@ -742,7 +743,7 @@ export default function PriceWaves() {
                   <Badge
                     key={c}
                     variant="outline"
-                    className="text-[11px] font-normal"
+                    className="text-2xs font-normal"
                   >
                     {c}
                   </Badge>
@@ -897,6 +898,7 @@ export default function PriceWaves() {
                 hint="يُخزَّن في سجلّ كل صفّ ويظهر في تاريخ سعر المنتج"
               >
                 <Input
+                  aria-label="سبب التغيير"
                   value={reason}
                   onChange={(e) => setReason(e.target.value)}
                   placeholder="ارتفاع سعر الدولار من 1350 إلى 1400"
@@ -911,12 +913,11 @@ export default function PriceWaves() {
               </Field>
 
               {activeBelowCost > 0 && (
-                <label className="flex items-start gap-2 rounded border border-[var(--sem-warn)]/30 bg-[var(--sem-warn-bg)] p-2 text-sm">
-                  <input
-                    type="checkbox"
-                    className="mt-1"
+                <label className="flex items-start gap-2 rounded border border-[var(--sem-warn)]/30 bg-[var(--sem-warn-bg)] p-2 text-sm cursor-pointer">
+                  <Checkbox
+                    className="mt-0.5"
                     checked={allowBelowCost}
-                    onChange={(e) => setAllowBelowCost(e.target.checked)}
+                    onCheckedChange={(checked) => setAllowBelowCost(checked === true)}
                   />
                   <span>
                     أُذّن بالتطبيق رغم أنّ {activeBelowCost} صفّاً سعره الجديد{" "}

@@ -157,14 +157,14 @@ export default function ProfitabilityReport() {
               {r.label}
               {severeLoss ? (
                 <span
-                  className="inline-flex items-center gap-0.5 rounded-full bg-destructive/15 text-destructive px-1.5 py-0.5 text-[10px] font-bold"
+                  className="inline-flex items-center gap-0.5 rounded-full bg-destructive/15 text-destructive px-1.5 py-0.5 text-2xs font-bold"
                   title="خسارة فادحة — تدقيق مطلوب"
                 >
                   <AlertCircle className="size-3" aria-hidden /> خسارة فادحة
                 </span>
               ) : low ? (
                 <span
-                  className="inline-flex items-center gap-0.5 rounded-full badge-stock-low px-1.5 py-0.5 text-[10px]"
+                  className="inline-flex items-center gap-0.5 rounded-full badge-stock-low px-1.5 py-0.5 text-2xs"
                   title="هامش ضعيف — تآكل ربح"
                 >
                   <AlertTriangle className="size-3" aria-hidden /> هامش ضعيف
@@ -463,8 +463,10 @@ export default function ProfitabilityReport() {
       filters={
         <div className="flex flex-wrap items-end gap-4">
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground">البُعد</label>
+            <label htmlFor="profitability-dim" className="text-2xs text-muted-foreground">البُعد</label>
             <AppSelect
+              id="profitability-dim"
+              aria-label="البُعد"
               className="h-9"
               value={dim}
               onValueChange={(next) => setDim(next as Dim)}
@@ -478,10 +480,12 @@ export default function ProfitabilityReport() {
           </div>
           {dim === "product" && (
             <div className="flex flex-col gap-1">
-              <label className="text-[11px] text-muted-foreground">
+              <label htmlFor="profitability-sort" className="text-2xs text-muted-foreground">
                 الترتيب
               </label>
               <AppSelect
+                id="profitability-sort"
+                aria-label="الترتيب"
                 className="h-9"
                 value={productSort}
                 onValueChange={(next) =>
@@ -497,8 +501,10 @@ export default function ProfitabilityReport() {
             </div>
           )}
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground">الفرع</label>
+            <label htmlFor="profitability-branch" className="text-2xs text-muted-foreground">الفرع</label>
             <AppSelect
+              id="profitability-branch"
+              aria-label="الفرع"
               className="h-9"
               value={String(branchId)}
               onValueChange={(next) => setBranchId(next ? Number(next) : "")}

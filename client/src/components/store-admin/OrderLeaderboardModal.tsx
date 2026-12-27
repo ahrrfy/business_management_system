@@ -29,7 +29,7 @@ export function OrderLeaderboardModal({
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <div className="flex items-center gap-2">
-            <Trophy className="size-5 text-amber-500" aria-hidden />
+            <Trophy className="size-5 text-[var(--sem-warn)]" aria-hidden />
             <DialogTitle className="text-base font-bold">
               لوحة أبطال التجهيز والمنافسة
             </DialogTitle>
@@ -72,7 +72,7 @@ export function OrderLeaderboardModal({
             <div className="py-8 text-center space-y-1 text-muted-foreground">
               <Users className="size-8 mx-auto opacity-40 mb-2" aria-hidden />
               <p className="text-xs font-medium">لا توجد طلبات مجهزة مسجلة في هذه الفترة بعد.</p>
-              <p className="text-[11px]">التقط طلباً جديداً وجهزه لتكون أول المتصدرين!</p>
+              <p className="text-xs">التقط طلباً جديداً وجهزه لتكون أول المتصدرين!</p>
             </div>
           ) : (
             <div className="divide-y rounded-lg border bg-card overflow-hidden">
@@ -82,18 +82,18 @@ export function OrderLeaderboardModal({
                   <div
                     key={entry.userId}
                     className={`p-3 flex items-center justify-between gap-3 text-xs ${
-                      rank === 1 ? "bg-amber-500/5" : ""
+                      rank === 1 ? "bg-[var(--sem-warn-bg)]" : ""
                     }`}
                   >
                     <div className="flex items-center gap-2.5">
                       {/* رتبة الموظف وأيقونتها */}
                       <div className="size-7 rounded-full flex items-center justify-center font-bold font-mono shrink-0">
                         {rank === 1 ? (
-                          <Trophy className="size-4 text-amber-500" aria-hidden />
+                          <Trophy className="size-4 text-[var(--sem-warn)]" aria-hidden />
                         ) : rank === 2 ? (
-                          <Medal className="size-4 text-slate-400" aria-hidden />
+                          <Medal className="size-4 text-muted-foreground" aria-hidden />
                         ) : rank === 3 ? (
-                          <Award className="size-4 text-amber-700" aria-hidden />
+                          <Award className="size-4 text-[var(--sem-warn)]" aria-hidden />
                         ) : (
                           <span className="text-muted-foreground text-xs">{rank}</span>
                         )}
@@ -103,7 +103,7 @@ export function OrderLeaderboardModal({
                         <span className="font-bold text-foreground">
                           {entry.userName}
                         </span>
-                        <span className="text-[11px] text-muted-foreground flex items-center gap-1">
+                        <span className="text-xs text-muted-foreground flex items-center gap-1">
                           <Zap className="size-3 text-primary" aria-hidden />
                           أسرع طلب: {entry.fastestMinutes} د
                         </span>
@@ -115,7 +115,7 @@ export function OrderLeaderboardModal({
                         <span className="font-bold text-foreground font-mono">
                           {entry.count} طلب
                         </span>
-                        <span className="text-[10px] text-muted-foreground flex items-center gap-1">
+                        <span className="text-xs text-muted-foreground flex items-center gap-1">
                           <Clock className="size-2.5" aria-hidden />
                           معدل {entry.avgMinutes} د
                         </span>
@@ -128,8 +128,8 @@ export function OrderLeaderboardModal({
           )}
 
           {/* تنبيه تشجيعي على الحوافز */}
-          <div className="flex items-center gap-2 rounded-lg bg-[var(--sem-info-bg)] border border-[var(--sem-info)]/30 p-2.5 text-[11px] text-[var(--sem-info)]">
-            <Flame className="size-4 shrink-0 text-amber-500" aria-hidden />
+          <div className="flex items-center gap-2 rounded-lg bg-[var(--sem-info-bg)] border border-[var(--sem-info)]/30 p-2.5 text-xs text-[var(--sem-info)]">
+            <Flame className="size-4 shrink-0 text-[var(--sem-warn)]" aria-hidden />
             <span>
               <strong>حافز التجهيز:</strong> كل طلب تنجزه يسجل رصيداً في عمولاتك الشهرية، والتجهيز السريع يرفع تقييمك التنافسي!
             </span>

@@ -175,9 +175,9 @@ function Stat({ label, value, sub, tone }: { label: string; value: string; sub?:
   return (
     <Card>
       <CardContent className="p-2.5">
-        <p className="text-[11px] text-muted-foreground">{label}</p>
+        <p className="text-2xs text-muted-foreground">{label}</p>
         <p className={`mt-0.5 text-lg font-bold tabular-nums ${toneCls}`}>{value}</p>
-        {sub ? <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{sub}</p> : null}
+        {sub ? <p className="mt-0.5 truncate text-2xs text-muted-foreground">{sub}</p> : null}
       </CardContent>
     </Card>
   );
@@ -299,7 +299,7 @@ export default function Stocktakes() {
                 {s.name}
               </button>
               {s.sessionType === "OPENING" && (
-                <span className="mr-2 inline-block rounded-md border border-[var(--sem-warn)]/50 bg-[var(--sem-warn-bg)] px-1.5 py-0.5 text-[11px] font-bold text-[var(--sem-warn)]">
+                <span className="mr-2 inline-block rounded-md border border-[var(--sem-warn)]/50 bg-[var(--sem-warn-bg)] px-1.5 py-0.5 text-2xs font-bold text-[var(--sem-warn)]">
                   افتتاحي
                 </span>
               )}
@@ -500,6 +500,7 @@ export default function Stocktakes() {
               <>
                 <FilterField label="الحالة">
                   <AppSelect
+                    aria-label="الحالة"
                     className="h-8"
                     value={status}
                     onValueChange={(v) => {
@@ -517,6 +518,7 @@ export default function Stocktakes() {
                 {isAdmin && (
                   <FilterField label="الفرع">
                     <AppSelect
+                      aria-label="الفرع"
                       className="h-8"
                       value={String(branchId)}
                       onValueChange={(v) => {
@@ -701,11 +703,11 @@ function CyclePlanCard({
                 <p className="truncate font-semibold">
                   {r.productName}{" "}
                   {variantDescriptor(r) ? <span className="font-normal text-muted-foreground">{variantDescriptor(r)}</span> : null}
-                  <span className="mr-1 font-mono text-[11px] font-normal text-muted-foreground" dir="ltr">
+                  <span className="mr-1 font-mono text-2xs font-normal text-muted-foreground" dir="ltr">
                     {r.sku}
                   </span>
                 </p>
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-2xs text-muted-foreground">
                   دوريّته: {r.freqLabel} · آخر جرد: {r.lastCountedAt ? fmtDate(r.lastCountedAt) : "لم يُجرد بعد"}
                   {isManagerPlus && r.annualValue ? <> · قيمة سنوية: {fmt(r.annualValue)} د.ع</> : null}
                 </p>
@@ -873,7 +875,7 @@ function CounterQualityCard({ data, loading }: { data: CounterQualityData | null
           );
         })}
         {workers.some((w) => w.untagged > 0) && (
-          <p className="pt-1 text-[11px] text-muted-foreground">
+          <p className="pt-1 text-2xs text-muted-foreground">
             «بلا وسم» = عدّات موبايل/إرث لا تُحتسب في النسبة.
           </p>
         )}
@@ -937,7 +939,7 @@ function ReconDriftCard({
                   <p className="font-semibold">
                     متغيّر رقم <span className="font-mono tabular-nums" dir="ltr">{fmtInt(d.id)}</span>
                   </p>
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-2xs text-muted-foreground">
                     رصيد سالب رُصد في الفحص الأخير (الرصيد الحالي: {formatQuantity(d.actual)})
                   </p>
                 </div>
@@ -954,7 +956,7 @@ function ReconDriftCard({
                 …و{fmtInt(inventory.length - 6)} انحرافات أخرى — تُضمّ كلها للجلسة.
               </p>
             )}
-            <p className="px-4 py-2 text-[11px] text-muted-foreground">
+            <p className="px-4 py-2 text-2xs text-muted-foreground">
               آخر فحص: {fmtDateTime(runAt)} ·{" "}
               <Link href="/reconcile" className="font-semibold text-primary hover:underline">
                 فتح شاشة تدقيق التوافق ↗

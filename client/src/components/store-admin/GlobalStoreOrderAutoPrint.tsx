@@ -365,6 +365,7 @@ export function StoreOrderAutoPrintQuickToggle({
         <button
           type="button"
           onClick={() => void printer.connect()}
+          aria-label="ربط طابعة الإيصالات عبر WebUSB"
           title="ربط طابعة الإيصالات عبر WebUSB للطباعة التلقائية الصامتة"
           className="inline-flex h-[var(--ui-control)] shrink-0 items-center gap-1 rounded-lg border border-border bg-muted/40 px-2 text-xs font-bold text-foreground transition-colors hover:bg-muted"
         >

@@ -162,12 +162,23 @@ describe("PR #4: Commissions Full Lifecycle, Per-Invoice Fixed, Bases & Bad-Debt
     expect(directPlan.lines[0]?.sharePct).toBe("1.0000");
   });
 
-  it("validates balanced ADJUST_AR_BAD_DEBT_WRITEOFF posting intent on LOSSES / AR", () => {
+  it("validates balanced ADJUST_AR_BAD_DEBT_WRITEOFF and REVERSAL posting intents on LOSSES / AR", () => {
     const intent = createPostingIntent("ADJUST_AR_BAD_DEBT_WRITEOFF", "ADJUST", [
       debitLine("LOSSES", "75000.00"),
       creditLine("AR", "75000.00"),
     ]);
     expect(() => validatePostingIntent(intent)).not.toThrow();
+
+    const revIntent = createPostingIntent(
+      "ADJUST_AR_BAD_DEBT_WRITEOFF_REVERSAL",
+      "ADJUST",
+      [debitLine("AR", "75000.00"), creditLine("LOSSES", "75000.00")],
+      {
+        roleDebits: { AR: "75000.00" },
+        roleCredits: { LOSSES: "75000.00" },
+      },
+    );
+    expect(() => validatePostingIntent(revIntent)).not.toThrow();
   });
 
   it("filters courier commission rules by branchId and effective date window deterministically", () => {

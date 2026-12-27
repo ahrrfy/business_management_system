@@ -683,7 +683,7 @@ function ReviewResolutionDialog({ row, onClose }: { row: QueueRow | null; onClos
               <div className="space-y-3 rounded-lg border border-primary/30 bg-primary/5 p-4 text-sm">
                 <p className="font-semibold">طلب شطب خسارة معلق لهذه العملية</p>
                 <p className="text-muted-foreground">{(data.intent as { writeoffReason?: string | null }).writeoffReason ?? "بانتظار مراجعة واعتماد مدير اخر."}</p>
-                <Textarea value={rejectReason} onChange={(event) => setRejectReason(event.target.value)} placeholder="سبب رفض الشطب عند الاعادة للمراجعة..." rows={2} />
+                <Textarea aria-label="سبب رفض طلب الشطب" value={rejectReason} onChange={(event) => setRejectReason(event.target.value)} placeholder="سبب رفض الشطب عند الاعادة للمراجعة..." rows={2} />
                 <div className="flex flex-wrap gap-2">
                   <Button size="sm" disabled={!digitalAccess.can("digitalCards.sales.approveWriteoff") || approveWriteoffMut.isPending || rejectWriteoffMut.isPending} onClick={() => approveWriteoffMut.mutate({ intentId: data.intent.id })}>
                     {approveWriteoffMut.isPending ? ACTION_LABELS.approving : "اعتماد الشطب"}
@@ -807,8 +807,10 @@ function ReviewResolutionDialog({ row, onClose }: { row: QueueRow | null; onClos
                             </AppSelect>
                           </div>
                           <div>
-                            <label className="mb-1 block text-xs text-muted-foreground">رقم العملية أو ID الكرت {outcome === "ISSUED" ? "(إلزامي)" : ""}</label>
+                            <label htmlFor={`digital-item-ref-${id}`} className="mb-1 block text-xs text-muted-foreground">رقم العملية أو ID الكرت {outcome === "ISSUED" ? "(إلزامي)" : ""}</label>
                             <Input
+                              id={`digital-item-ref-${id}`}
+                              aria-label={`رقم العملية أو معرف الكرت لبند ${item.offeringName}`}
                               dir="ltr"
                               value={references[id] ?? ""}
                               disabled={outcome !== "ISSUED"}
@@ -956,7 +958,7 @@ function PendingResolution({
         <div className="rounded-lg border p-3 text-sm text-muted-foreground">أنت طلبت هذا القرار؛ يلزم مدير آخر لاعتماده أو رفضه.</div>
       ) : (
         <div className="space-y-2">
-          <Textarea value={rejectReason} onChange={(event) => setRejectReason(event.target.value)} placeholder="سبب الرفض عند عدم مطابقة التقرير…" rows={2} />
+          <Textarea aria-label="سبب رفض قرار المعالجة" value={rejectReason} onChange={(event) => setRejectReason(event.target.value)} placeholder="سبب الرفض عند عدم مطابقة التقرير…" rows={2} />
           <div className="flex flex-wrap gap-2">
             <Button size="sm" disabled={!digitalAccess.can("digitalCards.sales.approveReviewResolution") || approving || rejecting || approveDisabled} onClick={onApprove}>
               <CheckCircle2 className="size-4" /> {approving ? "جارٍ التنفيذ…" : "اعتماد وتنفيذ"}
@@ -1076,7 +1078,7 @@ function ResolveVarianceDialog({
                 ) : (
                   <>
                     <p>سيُحدّث الاعتماد الرصيد ويغلق الاختلاف معاً. إذا لم يطابق التقرير فارفضه.</p>
-                    <Textarea value={rejectReason} onChange={(event) => setRejectReason(event.target.value)} rows={2} placeholder="سبب الرفض عند الحاجة…" />
+                    <Textarea aria-label="سبب رفض طلب التصحيح" value={rejectReason} onChange={(event) => setRejectReason(event.target.value)} rows={2} placeholder="سبب الرفض عند الحاجة…" />
                     <div className="flex flex-wrap gap-2">
                       <Button
                         size="sm"

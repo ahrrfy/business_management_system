@@ -45,6 +45,7 @@ export function ImportFileStep({
         ref={fileRef}
         type="file"
         accept=".xlsx,.xls,.csv"
+        aria-label="اختيار ملف الاستيراد"
         className="hidden"
         onChange={(e) => {
           const file = e.target.files?.[0];

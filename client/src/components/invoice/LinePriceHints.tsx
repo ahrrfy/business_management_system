@@ -41,7 +41,7 @@ export function PurchaseInsightHints({
   const isAboveHistoricalLow = enteredPriceIqd != null && enteredPriceIqd > lowestPriceIqd;
   const isBelowHistoricalLow = enteredPriceIqd != null && enteredPriceIqd > 0 && enteredPriceIqd < lowestPriceIqd;
   return (
-    <div className="mt-1 space-y-0.5 text-[10px] leading-4" dir="rtl">
+    <div className="mt-1 space-y-0.5 text-2xs leading-4" dir="rtl">
       <div className="text-muted-foreground">
         آخر شراء: <span dir="ltr" className="font-bold tabular-nums">{fmtNum(insight.lastPurchase.price)}</span> د.ع
         <span> من {insight.lastPurchase.supplierName}</span>
@@ -130,7 +130,7 @@ export function SaleLastPriceHints({
     }
   }
   return (
-    <div className="mt-1 space-y-0.5 text-[10px] leading-4" dir="rtl" aria-live="polite" data-testid="sale-last-price-hints">
+    <div className="mt-1 space-y-0.5 text-2xs leading-4" dir="rtl" aria-live="polite" data-testid="sale-last-price-hints">
       {reference && (
         <div className="flex flex-wrap items-center gap-x-1.5 text-muted-foreground">
           <span>
@@ -142,7 +142,7 @@ export function SaleLastPriceHints({
           {onUsePrice && differs && (
             <button
               type="button"
-              className="rounded border border-primary/40 bg-primary/10 px-1.5 text-[10px] font-bold text-primary hover:bg-primary/20"
+              className="rounded border border-primary/40 bg-primary/10 px-1.5 text-2xs font-bold text-primary hover:bg-primary/20"
               aria-label="استخدم آخر سعر بيع لهذا العميل"
               onClick={() => onUsePrice(reference.price)}
             >
@@ -188,7 +188,7 @@ export function ContractPriceHint({
   return (
     <div
       className={cn(
-        "mt-1 flex flex-wrap items-center gap-x-1.5 text-[10px] font-semibold leading-4",
+        "mt-1 flex flex-wrap items-center gap-x-1.5 text-2xs font-semibold leading-4",
         differs ? "text-[var(--sem-warn)]" : "text-primary",
       )}
       dir="rtl"
@@ -205,7 +205,7 @@ export function ContractPriceHint({
       {differs && onRestore && (
         <button
           type="button"
-          className="rounded border border-primary/40 bg-primary/10 px-1.5 text-[10px] font-bold text-primary hover:bg-primary/20"
+          className="rounded border border-primary/40 bg-primary/10 px-1.5 text-2xs font-bold text-primary hover:bg-primary/20"
           aria-label="استعادة السعر التعاقدي"
           onClick={() => onRestore(referencePrice)}
         >

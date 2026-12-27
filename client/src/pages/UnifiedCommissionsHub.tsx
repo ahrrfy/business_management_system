@@ -349,7 +349,7 @@ export default function UnifiedCommissionsHub() {
             >
               {iqd(kpiData.totalBaseSales)}
             </div>
-            <div className="mt-0.5 text-[11px] text-muted-foreground">
+            <div className="mt-0.5 text-2xs text-muted-foreground">
               صافي المبيعات بعد المرتجعات
             </div>
           </CardContent>
@@ -374,7 +374,7 @@ export default function UnifiedCommissionsHub() {
             >
               {kpiData.averageAchievementPct.toFixed(1)}%
             </div>
-            <div className="mt-0.5 flex items-center justify-between text-[11px] text-muted-foreground">
+            <div className="mt-0.5 flex items-center justify-between text-2xs text-muted-foreground">
               <span>
                 {kpiData.reachedCount} من {kpiData.totalStaffCount} موظفاً
               </span>
@@ -410,7 +410,7 @@ export default function UnifiedCommissionsHub() {
             >
               {iqd(kpiData.totalCommissionDue)}
             </div>
-            <div className="mt-0.5 text-[11px] text-muted-foreground">
+            <div className="mt-0.5 text-2xs text-muted-foreground">
               {kpiData.payrollRunId
                 ? "مدرجة في مسيّر الرواتب"
                 : "مستحقة للكادر البيعي"}
@@ -446,7 +446,7 @@ export default function UnifiedCommissionsHub() {
                 <span className="text-muted-foreground">لا تشغيلة بعد</span>
               )}
             </div>
-            <div className="mt-0.5 text-[11px] text-muted-foreground">
+            <div className="mt-0.5 text-2xs text-muted-foreground">
               {kpiData.runStatus === "approved"
                 ? "معتمدة من مراجع مستقل"
                 : kpiData.runStatus === "draft"
@@ -477,7 +477,7 @@ export default function UnifiedCommissionsHub() {
             >
               {iqd(kpiData.negativeCarryover)}
             </div>
-            <div className="mt-0.5 text-[11px] text-muted-foreground">
+            <div className="mt-0.5 text-2xs text-muted-foreground">
               يُخصم من عمولة الشهر القادم
             </div>
           </CardContent>
@@ -500,15 +500,22 @@ export default function UnifiedCommissionsHub() {
 
       {/* شريط التحكم المجزأ بين الأقسام بنمط macOS Segmented Control (Zero Draft Loss) */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="inline-flex max-w-full items-center gap-1 rounded-xl border border-border/75 bg-muted/55 p-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <div
+          role="tablist"
+          aria-label="أقسام مركز إدارة العمولات والأهداف"
+          className="inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] backdrop-blur-lg [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
           <button
             type="button"
+            role="tab"
+            aria-selected={activeView === "runs"}
+            onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
             onClick={() => handleViewChange("runs")}
             className={cn(
-              "inline-flex h-7.5 items-center gap-1.5 rounded-lg border px-3 text-xs font-bold transition-all shrink-0 cursor-pointer",
+              "inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1 text-xs font-bold transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring)]",
               activeView === "runs"
-                ? "border-border/80 bg-card text-foreground shadow-xs"
-                : "border-transparent text-muted-foreground hover:bg-background/60 hover:text-foreground",
+                ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+                : "border-transparent text-muted-foreground hover:text-foreground",
             )}
           >
             <Calculator className="size-3.5" aria-hidden />
@@ -517,12 +524,15 @@ export default function UnifiedCommissionsHub() {
 
           <button
             type="button"
+            role="tab"
+            aria-selected={activeView === "targets"}
+            onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
             onClick={() => handleViewChange("targets")}
             className={cn(
-              "inline-flex h-7.5 items-center gap-1.5 rounded-lg border px-3 text-xs font-bold transition-all shrink-0 cursor-pointer",
+              "inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1 text-xs font-bold transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring)]",
               activeView === "targets"
-                ? "border-border/80 bg-card text-foreground shadow-xs"
-                : "border-transparent text-muted-foreground hover:bg-background/60 hover:text-foreground",
+                ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+                : "border-transparent text-muted-foreground hover:text-foreground",
             )}
           >
             <Target className="size-3.5" aria-hidden />
@@ -531,12 +541,15 @@ export default function UnifiedCommissionsHub() {
 
           <button
             type="button"
+            role="tab"
+            aria-selected={activeView === "plans"}
+            onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
             onClick={() => handleViewChange("plans")}
             className={cn(
-              "inline-flex h-7.5 items-center gap-1.5 rounded-lg border px-3 text-xs font-bold transition-all shrink-0 cursor-pointer",
+              "inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1 text-xs font-bold transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring)]",
               activeView === "plans"
-                ? "border-border/80 bg-card text-foreground shadow-xs"
-                : "border-transparent text-muted-foreground hover:bg-background/60 hover:text-foreground",
+                ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+                : "border-transparent text-muted-foreground hover:text-foreground",
             )}
           >
             <Layers className="size-3.5" aria-hidden />
@@ -545,12 +558,15 @@ export default function UnifiedCommissionsHub() {
 
           <button
             type="button"
+            role="tab"
+            aria-selected={activeView === "attribution"}
+            onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
             onClick={() => handleViewChange("attribution")}
             className={cn(
-              "inline-flex h-7.5 items-center gap-1.5 rounded-lg border px-3 text-xs font-bold transition-all shrink-0 cursor-pointer",
+              "inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1 text-xs font-bold transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring)]",
               activeView === "attribution"
-                ? "border-border/80 bg-card text-foreground shadow-xs"
-                : "border-transparent text-muted-foreground hover:bg-background/60 hover:text-foreground",
+                ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+                : "border-transparent text-muted-foreground hover:text-foreground",
             )}
           >
             <Users className="size-3.5" aria-hidden />
@@ -624,7 +640,7 @@ export default function UnifiedCommissionsHub() {
                     <Check className="size-3 text-primary" aria-hidden />
                     إسناد مباشر (100%)
                   </div>
-                  <div className="text-[11px] text-muted-foreground">
+                  <div className="text-2xs text-muted-foreground">
                     تُسند المبيعات والعمولة بالكامل لموظف المبيعات الذي باشر الفاتورة.
                   </div>
                 </div>
@@ -633,7 +649,7 @@ export default function UnifiedCommissionsHub() {
                     <ArrowRightLeft className="size-3 text-[var(--sem-info)]" aria-hidden />
                     عمولة مقسمة (نسبة مشتركة)
                   </div>
-                  <div className="text-[11px] text-muted-foreground">
+                  <div className="text-2xs text-muted-foreground">
                     تقسيم نسبة الفاتورة بين البائع الأساسي والمشارك الثانوي وفق نسب الإسناد الفعلية.
                   </div>
                 </div>

@@ -95,16 +95,12 @@ export function invoiceToShippingLabel(invoice: InvoiceShippingLabelSource): Shi
     ...(creditDueD.gt(0) ? { creditAmount: collection.creditDue } : {}),
     deliveryPartyName: invoice.courierName ?? null,
     externalTrackingRef: invoice.externalTrackingRef ?? null,
-    freeShippingPromo: Boolean(
-      !facts.dead &&
-        (invoice.deliveryFree ||
-          (effectiveFeeCollection === "SHOP" && !D(invoice.deliveryFee ?? 0).gt(0))),
-    ),
+    freeShippingPromo: Boolean(!facts.dead && invoice.deliveryFree),
+    shopBorneDelivery: Boolean(!facts.dead && !invoice.deliveryFree && effectiveFeeCollection === "SHOP"),
     waivedShippingAmount:
       !invoice.deliveryFree && D(invoice.deliveryFee ?? 0).gt(0)
         ? null
-        : (invoice.deliveryWaivedAmount ??
-            (effectiveFeeCollection === "SHOP" ? invoice.courierFee : null)),
+        : (invoice.deliveryWaivedAmount ?? null),
     qrUrl: invoice.qrPayload
       ? (origin ? `${origin}/verify?payload=${encodeURIComponent(invoice.qrPayload)}` : invoice.qrPayload)
       : null,

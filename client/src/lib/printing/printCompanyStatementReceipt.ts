@@ -162,7 +162,7 @@ export function buildCompanyStatementReceiptDoc(
   ];
 
   const totals: NonNullable<PrintDoc["totals"]> = [
-    { label: "إجمالي التحصيل (COD)", value: `${fmt(collectedD.toFixed(2))} د.ع` },
+    { label: "إجمالي التحصيل عند الاستلام", value: `${fmt(collectedD.toFixed(2))} د.ع` },
     ...(feesD.gt(0)
       ? [
           {

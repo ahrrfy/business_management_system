@@ -131,15 +131,19 @@ export function ManagerApprovalDialog({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-2">
-          <div className="p-1.5 rounded-lg bg-amber-500/10 text-amber-600">
+          <div className="p-1.5 rounded-lg bg-[var(--sem-warn-bg)] text-[var(--sem-warn)]">
             <AlertTriangle className="size-4" aria-hidden />
           </div>
           <h3 className="text-sm font-extrabold">{heading}</h3>
         </div>
-        <p className="text-[11px] leading-relaxed text-muted-foreground">{desc}</p>
+        <p className="text-xs leading-relaxed text-muted-foreground">{desc}</p>
 
         {/* أزرار التبويب */}
-        <div className="flex rounded-lg bg-muted p-1 text-xs gap-1" role="tablist">
+        <div
+          className="flex flex-nowrap overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 text-xs gap-1 shadow-[var(--macos-trough-shadow)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          role="tablist"
+          aria-label="طريقة موافقة المدير"
+        >
           <button
             type="button"
             role="tab"
@@ -187,8 +191,9 @@ export function ManagerApprovalDialog({
         {/* محتوى التبويبات */}
         {tab === "BARCODE" && (
           <div className="space-y-2 pt-1">
-            <label className="text-xs font-bold text-foreground">رمز شارة المدير</label>
+            <label htmlFor="rec-mgr-barcode" className="text-xs font-bold text-foreground">رمز شارة المدير</label>
             <Input
+              id="rec-mgr-barcode"
               ref={barcodeRef}
               value={barcode}
               disabled={loading}
@@ -214,14 +219,15 @@ export function ManagerApprovalDialog({
                 }
               }}
             />
-            <p className="text-[10px] text-muted-foreground">وجّه الماسح الضوئي إلى شارة المدير لاعتماد الطلب فوراً.</p>
+            <p className="text-xs text-muted-foreground">وجّه الماسح الضوئي إلى شارة المدير لاعتماد الطلب فوراً.</p>
           </div>
         )}
 
         {tab === "PIN" && (
           <div className="space-y-2 pt-1">
-            <label className="text-xs font-bold text-foreground">اسم المستخدم أو البريد</label>
+            <label htmlFor="rec-mgr-pin-ident" className="text-xs font-bold text-foreground">اسم المستخدم أو البريد</label>
             <Input
+              id="rec-mgr-pin-ident"
               ref={pinIdentRef}
               value={identifier}
               disabled={loading}
@@ -243,8 +249,9 @@ export function ManagerApprovalDialog({
                 }
               }}
             />
-            <label className="text-xs font-bold text-foreground">رمز PIN (4 - 8 أرقام)</label>
+            <label htmlFor="rec-mgr-pin-code" className="text-xs font-bold text-foreground">رمز PIN (4 - 8 أرقام)</label>
             <Input
+              id="rec-mgr-pin-code"
               ref={pinRef}
               value={pin}
               disabled={loading}
@@ -270,8 +277,9 @@ export function ManagerApprovalDialog({
 
         {tab === "PASSWORD" && (
           <div className="space-y-2 pt-1">
-            <label className="text-xs font-bold text-foreground">اسم مستخدم المدير (أو البريد)</label>
+            <label htmlFor="rec-mgr-pwd-email" className="text-xs font-bold text-foreground">اسم مستخدم المدير (أو البريد)</label>
             <Input
+              id="rec-mgr-pwd-email"
               ref={pwdIdentRef}
               type="text"
               value={email}
@@ -285,8 +293,9 @@ export function ManagerApprovalDialog({
               className="h-11 text-sm"
               autoComplete="username"
             />
-            <label className="text-xs font-bold text-foreground">كلمة المرور</label>
+            <label htmlFor="rec-mgr-pwd-secret" className="text-xs font-bold text-foreground">كلمة المرور</label>
             <Input
+              id="rec-mgr-pwd-secret"
               value={pwd}
               disabled={loading}
               onChange={(e) => {

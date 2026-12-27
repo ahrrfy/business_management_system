@@ -25,6 +25,8 @@ export interface NumberInputProps {
   decimals?: number;
   className?: string;
   ariaLabel?: string;
+  "aria-label"?: string;
+  "aria-describedby"?: string;
   dir?: "ltr" | "rtl" | "auto";
 }
 
@@ -69,6 +71,8 @@ export function NumberInput({
   decimals = 0,
   className,
   ariaLabel,
+  "aria-label": ariaLabelAttr,
+  "aria-describedby": ariaDescribedBy,
   dir = "ltr",
 }: NumberInputProps) {
   const ref = useRef<HTMLInputElement>(null);
@@ -99,7 +103,8 @@ export function NumberInput({
       inputMode={decimals > 0 ? "decimal" : "numeric"}
       placeholder={placeholder}
       disabled={disabled}
-      aria-label={ariaLabel}
+      aria-label={ariaLabel ?? ariaLabelAttr}
+      aria-describedby={ariaDescribedBy}
       className={cn("tabular-nums", className)}
     />
   );

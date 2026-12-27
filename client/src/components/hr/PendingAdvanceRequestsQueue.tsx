@@ -172,7 +172,7 @@ export function PendingAdvanceRequestsQueue({
                       {item.branchName && (
                         <span className="text-xs text-muted-foreground">({item.branchName})</span>
                       )}
-                      <span className="inline-block rounded-full px-2 py-0.5 text-[11px] badge-status-pending">
+                      <span className="inline-block rounded-full px-2 py-0.5 text-2xs badge-status-pending">
                         {loanRequestStatusLabel(item.workflowStatus)}
                       </span>
                     </div>

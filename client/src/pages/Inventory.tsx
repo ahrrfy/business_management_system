@@ -468,6 +468,7 @@ export default function Inventory() {
         editing === row.original.variantId ? (
           <Input
             dir="ltr"
+            aria-label={`الرصيد الجديد للصنف ${row.original.productName}`}
             value={target}
             onChange={(e) => setTarget(e.target.value)}
             className="h-8 w-24 mx-auto text-center"
@@ -530,12 +531,13 @@ export default function Inventory() {
                 ))}
               </AppSelect>
               <Input
+                aria-label="ملاحظة تعديل الرصيد"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder="ملاحظة اختيارية"
                 className="h-8 text-xs"
               />
-              <label className="text-[11px] flex items-center gap-1 justify-center cursor-pointer text-muted-foreground hover:text-primary">
+              <label className="text-2xs flex items-center gap-1 justify-center cursor-pointer text-muted-foreground hover:text-primary">
                 <input
                   type="file"
                   accept="image/*"
@@ -683,15 +685,19 @@ export default function Inventory() {
           )}
         </AppSelect>
 
-        <div className="inline-flex items-center gap-0.5 rounded-lg border border-border/70 bg-muted/50 p-0.5">
+        <div
+          role="group"
+          aria-label="تصفية سريعة لحالة الرصيد"
+          className="inline-flex flex-nowrap items-center gap-1 rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)]"
+        >
           <button
             type="button"
             aria-pressed={lowOnly}
             onClick={() => patchF({ low: lowOnly ? "" : "1" })}
-            className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+            className={`whitespace-nowrap rounded-lg border px-2.5 py-1 text-xs font-medium transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] ${
               lowOnly
-                ? "bg-background text-foreground shadow-2xs"
-                : "text-muted-foreground hover:text-foreground"
+                ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] font-semibold text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+                : "border-transparent text-muted-foreground hover:text-foreground"
             }`}
           >
             تحت الحد الأدنى
@@ -700,10 +706,10 @@ export default function Inventory() {
             type="button"
             aria-pressed={negativeOnly}
             onClick={() => patchF({ neg: negativeOnly ? "" : "1" })}
-            className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+            className={`whitespace-nowrap rounded-lg border px-2.5 py-1 text-xs font-medium transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] ${
               negativeOnly
-                ? "bg-background text-foreground shadow-2xs"
-                : "text-muted-foreground hover:text-foreground"
+                ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] font-semibold text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+                : "border-transparent text-muted-foreground hover:text-foreground"
             }`}
           >
             السوالب

@@ -1597,7 +1597,7 @@ export async function updatePurchaseOrder(
           ? usdInvoiceDiscountVal.toFixed(2)
           : null,
         agreedRate: agreedRateVal ? toDbRate(agreedRateVal) : null,
-        notes: input.notes ?? null,
+        notes: input.notes !== undefined ? (input.notes ?? null) : po.notes,
         lastEditedBy: actor.userId,
         // بلا هذا السطر يبقى `version` ثابتاً بعد التعديل الناجح ⇒ فحص `expectedVersion` أعلاه
         // يفقد قدرته على كشف تعديلٍ متزامنٍ ثانٍ (تحديثٌ ضائع صامت — راجع نمط الترقيم في
@@ -1642,7 +1642,12 @@ export async function updatePurchaseOrder(
       purchaseOrderId: input.purchaseOrderId,
       actorUserId: actor.userId,
       reason: input.revisionReason,
-      dueDate: effectiveSettlementType === "CREDIT" ? (input.dueDate ?? null) : null,
+      dueDate:
+        effectiveSettlementType === "CREDIT"
+          ? input.dueDate === undefined
+            ? undefined
+            : (input.dueDate ?? null)
+          : null,
       cashSource: declaredCashSource,
       tender: declaredTender,
     });

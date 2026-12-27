@@ -244,13 +244,13 @@ export function WorkOrderDepositDialog({
             )}
             {D(cardAmount || "0").gt(0) && (
               <div className="space-y-1">
-                <Label>رقم مرجع البطاقة</Label>
-                <Input value={cardRef} onChange={(e) => setCardRef(e.target.value)} placeholder="مرجع جهاز الدفع" />
+                <Label htmlFor="wo-fin-card-ref">رقم مرجع البطاقة</Label>
+                <Input id="wo-fin-card-ref" value={cardRef} onChange={(e) => setCardRef(e.target.value)} placeholder="مرجع جهاز الدفع" />
               </div>
             )}
             <div className="space-y-1">
-              <Label>ملاحظة (اختياري)</Label>
-              <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="مثلاً: دفعة إضافية من العميل" />
+              <Label htmlFor="wo-fin-add-note">ملاحظة (اختياري)</Label>
+              <Input id="wo-fin-add-note" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="مثلاً: دفعة إضافية من العميل" />
             </div>
           </div>
         ) : (
@@ -295,13 +295,13 @@ export function WorkOrderDepositDialog({
             )}
             {refundRail === "CARD" && (
               <div className="space-y-1">
-                <Label>مرجع عملية الرد على البطاقة</Label>
-                <Input value={refundReference} onChange={(e) => setRefundReference(e.target.value)} placeholder="رقم المرجع البنكي" />
+                <Label htmlFor="wo-fin-refund-ref">مرجع عملية الرد على البطاقة</Label>
+                <Input id="wo-fin-refund-ref" value={refundReference} onChange={(e) => setRefundReference(e.target.value)} placeholder="رقم المرجع البنكي" />
               </div>
             )}
             <div className="space-y-1">
-              <Label>سبب الرد الجزئي</Label>
-              <Textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} placeholder="لماذا يُردّ هذا الجزء للعميل؟" />
+              <Label htmlFor="wo-fin-refund-reason">سبب الرد الجزئي</Label>
+              <Textarea id="wo-fin-refund-reason" value={reason} onChange={(e) => setReason(e.target.value)} rows={2} placeholder="لماذا يُردّ هذا الجزء للعميل؟" />
             </div>
           </div>
         )}
@@ -394,8 +394,8 @@ export function WorkOrderExtraChargeDialog({
               ))}
             </div>
             <div className="space-y-1">
-              <Label>وصف الأجر الإضافي</Label>
-              <Input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="مثلاً: رسوم تصميم شعار" />
+              <Label htmlFor="wo-fin-charge-desc">وصف الأجر الإضافي</Label>
+              <Input id="wo-fin-charge-desc" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="مثلاً: رسوم تصميم شعار" />
             </div>
             <div className="space-y-1">
               <Label>المبلغ (د.ع)</Label>

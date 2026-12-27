@@ -87,11 +87,12 @@ export function CompanyStatementPanel(p: CompanyStatementPanelProps) {
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <div>
-            <label className="mb-1 block text-xs font-bold">
+            <label htmlFor="rec-stmt-number" className="mb-1 block text-xs font-bold">
               رقم الكشف المسلَّم من الشركة{" "}
               <span className="text-destructive">*</span>
             </label>
             <Input
+              id="rec-stmt-number"
               value={p.statementNumber}
               disabled={statementBusy}
               onChange={(e) => p.setStatementNumber(e.target.value)}
@@ -114,10 +115,11 @@ export function CompanyStatementPanel(p: CompanyStatementPanelProps) {
             />
           </div>
           <div className="sm:col-span-2">
-            <label className="mb-1 block text-xs font-bold">
+            <label htmlFor="rec-stmt-notes" className="mb-1 block text-xs font-bold">
               ملاحظات كشف الشركة (اختياري)
             </label>
             <Input
+              id="rec-stmt-notes"
               value={p.statementNotes}
               disabled={statementBusy}
               onChange={(e) => p.setStatementNotes(e.target.value)}
@@ -331,7 +333,7 @@ export function CompanyStatementPanel(p: CompanyStatementPanelProps) {
               الاستقطاع لا يطابق أجور الشحنات المحددة؛ راجع الكشف.
             </p>
           )}
-          <p className="text-[11px] leading-5 text-muted-foreground">
+          <p className="text-2xs leading-5 text-muted-foreground">
             وسائل الاستلام المعتمدة: نقدي (إلى الدرج أو الخزينة) أو بطاقة (عبر جهاز الدفع المؤكد) أو تقسيم (نقدي + بطاقة).
           </p>
         </div>

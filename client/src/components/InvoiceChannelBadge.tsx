@@ -53,7 +53,7 @@ export default function InvoiceChannelBadge({
   }
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-bold whitespace-nowrap ${className}`}
+      className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-bold whitespace-nowrap ${className}`}
       style={style}
     >
       <Icon aria-hidden className="size-3" />

@@ -373,7 +373,7 @@ export default function TreasuryReport() {
         <span className="inline-flex items-center gap-1.5">
           <span className="font-medium">{row.original.reason}</span>
           {row.original.reversed && (
-            <span className="rounded-full bg-[var(--sem-neg-bg)] px-1.5 py-0.5 text-[10px] text-[var(--sem-neg)]">معكوس</span>
+            <span className="rounded-full bg-[var(--sem-neg-bg)] px-1.5 py-0.5 text-2xs text-[var(--sem-neg)]">معكوس</span>
           )}
         </span>
       ),
@@ -395,7 +395,7 @@ export default function TreasuryReport() {
         <span className="text-xs text-muted-foreground">
           {row.original.createdByName ?? "—"}
           {row.original.approvedByName && row.original.approvedByName !== row.original.createdByName && (
-            <span className="text-[10px]"> · اعتمد: {row.original.approvedByName}</span>
+            <span className="text-2xs"> · اعتمد: {row.original.approvedByName}</span>
           )}
         </span>
       ),
@@ -456,8 +456,8 @@ export default function TreasuryReport() {
             </Button>
           </div>
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground">الفرع</label>
-            <AppSelect className="h-9" value={String(branchId)} onValueChange={(value) => setBranchId(value ? Number(value) : "")}>
+            <label htmlFor="treasury-report-branch" className="text-2xs text-muted-foreground">الفرع</label>
+            <AppSelect id="treasury-report-branch" aria-label="الفرع" className="h-9" value={String(branchId)} onValueChange={(value) => setBranchId(value ? Number(value) : "")}>
               <option value="">الكل</option>
               {branches.data?.map((b) => (<option key={b.id} value={b.id}>{b.name}</option>))}
             </AppSelect>
@@ -496,7 +496,7 @@ export default function TreasuryReport() {
                 { label: "الرصيد الختاميّ", value: stmt.closingBalance, tone: D(stmt.closingBalance).lt(0) ? "text-money-negative" : "text-money-positive" },
               ].map((k) => (
                 <div key={k.label} className="bg-card px-3 py-2 text-center">
-                  <p className="text-[11px] text-muted-foreground">{k.label}</p>
+                  <p className="text-2xs text-muted-foreground">{k.label}</p>
                   <p className={`text-base font-bold tabular-nums ${k.tone}`} dir="ltr">
                     <CopyInline value={String(k.value)} display={fmtAr(k.value)} mono={false} />
                   </p>

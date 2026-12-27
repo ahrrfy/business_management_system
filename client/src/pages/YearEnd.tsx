@@ -286,8 +286,9 @@ export default function YearEndPage() {
         <CardContent className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="grid gap-2">
-              <label className="text-sm font-medium">السنة</label>
+              <label htmlFor="year-end-year" className="text-sm font-medium">السنة</label>
               <input
+                id="year-end-year"
                 type="number"
                 value={year}
                 min={2020}
@@ -542,8 +543,9 @@ export default function YearEndPage() {
           <span className="font-semibold">الإقفالات السابقة</span>
           <div className="flex flex-wrap items-end gap-2">
             <div className="grid gap-1">
-              <Label className="text-xs text-muted-foreground">السنة</Label>
+              <Label htmlFor="yearend-hist-year" className="text-xs text-muted-foreground">السنة</Label>
               <Input
+                id="yearend-hist-year"
                 type="number"
                 value={histYear}
                 onChange={(e) => setHistYear(e.target.value)}

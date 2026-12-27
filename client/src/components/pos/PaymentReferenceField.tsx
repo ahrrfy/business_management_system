@@ -45,7 +45,7 @@ export function PaymentReferenceField({ value, onChange, method, confirmed, conf
   const id = inputId ?? "payment-reference";
   return (
     <div style={style}>
-      <label htmlFor={id} style={{ display: "block", fontSize: 11.5, color: C.mutedFg, fontWeight: 700, marginBottom: 4 }}>
+      <label htmlFor={id} style={{ display: "block", fontSize: "var(--text-xs)", color: C.mutedFg, fontWeight: 700, marginBottom: 4 }}>
         مرجع العملية — {paymentMethodLabel(method)}
       </label>
       <div style={{ display: "flex", gap: 5, marginTop: 3 }}>
@@ -76,7 +76,7 @@ export function PaymentReferenceField({ value, onChange, method, confirmed, conf
             border: `1.5px solid ${confirmed ? C.success : C.border}`,
             background: confirmed ? C.muted : empty || confirming ? C.muted : C.fg,
             color: confirmed ? C.success : empty || confirming ? C.mutedFg : C.muted,
-            fontFamily: "inherit", fontSize: 11.5, fontWeight: 800,
+            fontFamily: "inherit", fontSize: "var(--text-xs)", fontWeight: 800,
             cursor: empty || confirming || confirmed ? "not-allowed" : "pointer",
             display: "flex", alignItems: "center", justifyContent: "center", gap: 4, flexShrink: 0,
           }}
@@ -89,7 +89,7 @@ export function PaymentReferenceField({ value, onChange, method, confirmed, conf
         </button>
       </div>
       {!confirmed && (
-        <div role="alert" style={{ display: "flex", alignItems: "center", gap: 4, marginTop: 2, fontSize: 10.5, color: C.amber, fontWeight: 700, lineHeight: 1.3 }}>
+        <div role="alert" style={{ display: "flex", alignItems: "center", gap: 4, marginTop: 2, fontSize: "var(--text-xs)", color: C.amber, fontWeight: 700, lineHeight: 1.3 }}>
           <AlertTriangle aria-hidden size={12} style={{ flexShrink: 0 }} />
           <span>{empty
             ? `أدخل رقم الإشعار أولاً — لا يكتمل بيع ${paymentMethodLabel(method)} من دونه.`

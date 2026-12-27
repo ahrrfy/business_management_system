@@ -292,7 +292,7 @@ export default function ItemLedger() {
         <div className="flex flex-wrap items-end gap-3">
           {/* منتقي المتغيّر */}
           <div className="flex flex-col gap-1 min-w-[260px]">
-            <label className="text-[11px] text-muted-foreground">الصنف (اسم / رمز الصنف / باركود)</label>
+            <label className="text-2xs text-muted-foreground">الصنف (اسم / رمز الصنف / باركود)</label>
             <div className="relative">
               <UnifiedSearchInput
                 barcode={false}
@@ -329,7 +329,7 @@ export default function ItemLedger() {
           </div>
 
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground">الفرع</label>
+            <label className="text-2xs text-muted-foreground">الفرع</label>
             <ScopedBranchSelect
               className="h-9"
               user={me.data}

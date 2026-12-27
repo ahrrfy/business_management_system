@@ -71,7 +71,7 @@ export function CorrectedCountCell({
           ) : (
             netAfter !== 0 &&
             autoAdjust && (
-              <span className="text-[10px] text-[var(--sem-info)]">*</span>
+              <span className="text-2xs text-[var(--sem-info)]">*</span>
             )
           )}
         </span>
@@ -86,7 +86,7 @@ export function NegativeSettlementPill() {
   return (
     <span
       title="بيعٌ استمرّ بعد العدّ وتجاوزه — سيُثبَّت الرصيد سالباً حقيقياً عند الاعتماد بدل حجب الجلسة، ويظهر في تقرير السوالب للمتابعة."
-      className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-semibold bg-money-negative/10 text-money-negative border-money-negative/40"
+      className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-2xs font-semibold bg-money-negative/10 text-money-negative border-money-negative/40"
     >
       <AlertTriangle aria-hidden className="size-3" /> سيُسجَّل سالباً
     </span>

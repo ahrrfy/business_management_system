@@ -200,6 +200,7 @@ export const POS_COLORS = {
   mutedFg: "var(--pos-muted-fg)",
   fg: "var(--pos-fg)",
   primary: "var(--pos-primary)",
+  primaryInk: "var(--pos-primary-ink)",
   primaryH: "var(--pos-primary-h)",
   primaryFg: "var(--pos-primary-fg)",
   primarySoft: "var(--pos-primary-soft)",
@@ -208,6 +209,7 @@ export const POS_COLORS = {
   amber: "var(--pos-amber)",
   amberSoft: "var(--pos-amber-soft)",
   danger: "var(--pos-danger)",
+  dangerInk: "var(--pos-danger-ink)",
   dangerSoft: "var(--pos-danger-soft)",
   modeActive: "var(--pos-mode-active)",
   modeBord: "var(--pos-mode-bord)",
@@ -220,6 +222,7 @@ export const POS_COLORS = {
   cash: "var(--pos-cash)",
   cashSoft: "var(--pos-cash-soft)",
   cardPay: "var(--pos-card-pay)",
+  cardPayInk: "var(--pos-card-pay-ink)",
   cardPaySoft: "var(--pos-card-pay-soft)",
 } as const;
 

@@ -532,6 +532,7 @@ export default function Purchases() {
                   <Input
                     type="date"
                     dir="ltr"
+                    aria-label="من تاريخ"
                     className="h-8 w-36"
                     value={f.from}
                     onChange={(e) => setF({ from: e.target.value })}
@@ -541,6 +542,7 @@ export default function Purchases() {
                   <Input
                     type="date"
                     dir="ltr"
+                    aria-label="إلى تاريخ"
                     className="h-8 w-36"
                     value={f.to}
                     onChange={(e) => setF({ to: e.target.value })}
@@ -548,6 +550,7 @@ export default function Purchases() {
                 </FilterField>
                 <FilterField label="المورد">
                   <AppSelect
+                    aria-label="المورد"
                     size="sm"
                     value={f.supplierId || "ALL"}
                     onValueChange={(supplierId) =>
@@ -571,6 +574,7 @@ export default function Purchases() {
                 </FilterField>
                 <FilterField label="الحالة">
                   <AppSelect
+                    aria-label="الحالة"
                     size="sm"
                     value={f.status || "ALL"}
                     onValueChange={(status) =>
@@ -588,6 +592,7 @@ export default function Purchases() {
                 {canCrossBranches && (
                   <FilterField label="الفرع">
                     <AppSelect
+                      aria-label="الفرع"
                       size="sm"
                       value={f.branchId || "ALL"}
                       onValueChange={(branchId) =>
@@ -787,7 +792,7 @@ export default function Purchases() {
                           {fmt(row.original.usdTotal)} $
                         </span>
                         <span
-                          className="text-[11px] text-muted-foreground tabular-nums"
+                          className="text-2xs text-muted-foreground tabular-nums"
                           title={`سعر تثبيت الصرف: ${fmt(row.original.agreedRate)} د.ع/$`}
                         >
                           بسعر {fmt(row.original.agreedRate)}
@@ -798,7 +803,7 @@ export default function Purchases() {
                   return (
                     <div className="flex flex-col items-end gap-0.5">
                       <span className="tabular-nums">{fmt(row.original.total)} د.ع</span>
-                      <span className="text-[10px] text-muted-foreground">عملة محلية</span>
+                      <span className="text-2xs text-muted-foreground">عملة محلية</span>
                     </div>
                   );
                 },
@@ -860,14 +865,14 @@ export default function Purchases() {
                       </span>
                       <div className="flex flex-wrap items-center justify-center gap-1">
                         <span
-                          className={`inline-block rounded-full px-1.5 py-0.5 text-[10px] ${SETTLEMENT_CLASS[row.original.settlementType] ?? "badge-status-pending"}`}
+                          className={`inline-block rounded-full px-1.5 py-0.5 text-2xs ${SETTLEMENT_CLASS[row.original.settlementType] ?? "badge-status-pending"}`}
                         >
                           {SETTLEMENT_TYPE[row.original.settlementType] ??
                             row.original.settlementType}
                         </span>
                         {!costHidden && (
                           <div
-                            className={`inline-flex items-center gap-0.5 text-[10px] font-semibold ${settlement.status === "PAID" && !settlement.requiresReview ? "text-money-positive" : "text-muted-foreground"}`}
+                            className={`inline-flex items-center gap-0.5 text-2xs font-semibold ${settlement.status === "PAID" && !settlement.requiresReview ? "text-money-positive" : "text-muted-foreground"}`}
                             title={settlement.status === "PAID" && !settlement.requiresReview ? "مسدد بالكامل — لا توجد ذمة متبقية على هذا الأمر" : settlement.statusLabel}
                           >
                             {settlement.status === "PAID" && !settlement.requiresReview ? <CheckCircle2 aria-hidden className="size-3" /> : null}
@@ -875,12 +880,12 @@ export default function Purchases() {
                           </div>
                         )}
                         {unpaidReceivedCash ? (
-                          <span className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold badge-status-danger">
+                          <span className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-2xs font-bold badge-status-danger">
                             <AlertTriangle aria-hidden className="size-3" />
                             فاتورة نقدية مستلمة غير مسددة
                           </span>
                         ) : null}
-                        {settlement.requiresReview ? <span className="text-[10px] text-money-negative">يحتاج مراجعة دليل السداد</span> : null}
+                        {settlement.requiresReview ? <span className="text-2xs text-money-negative">يحتاج مراجعة دليل السداد</span> : null}
                       </div>
                     </div>
                   );

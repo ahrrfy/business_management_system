@@ -253,20 +253,20 @@ export default function ReportsTools() {
           </h2>
           <div className="flex flex-wrap items-end gap-4">
             <div className="flex flex-col gap-1">
-              <label className="text-[11px] text-muted-foreground">الشهر</label>
-              <AppSelect className="h-9" value={String(month)} onValueChange={(next) => setMonth(Number(next))}>
+              <label htmlFor="reports-tools-month" className="text-2xs text-muted-foreground">الشهر</label>
+              <AppSelect id="reports-tools-month" aria-label="الشهر" className="h-9" value={String(month)} onValueChange={(next) => setMonth(Number(next))}>
                 {MONTHS_AR.map((m, i) => (<option key={i} value={i + 1}>{m}</option>))}
               </AppSelect>
             </div>
             <div className="flex flex-col gap-1">
-              <label className="text-[11px] text-muted-foreground">السنة</label>
-              <AppSelect className="h-9" value={String(year)} onValueChange={(next) => setYear(Number(next))}>
+              <label htmlFor="reports-tools-year" className="text-2xs text-muted-foreground">السنة</label>
+              <AppSelect id="reports-tools-year" aria-label="السنة" className="h-9" value={String(year)} onValueChange={(next) => setYear(Number(next))}>
                 {years.map((y) => (<option key={y} value={y}>{y}</option>))}
               </AppSelect>
             </div>
             <div className="flex flex-col gap-1">
-              <label className="text-[11px] text-muted-foreground">الفرع</label>
-              <AppSelect className="h-9" value={String(branchId)} onValueChange={(next) => setBranchId(next ? Number(next) : "")}>
+              <label htmlFor="reports-tools-branch" className="text-2xs text-muted-foreground">الفرع</label>
+              <AppSelect id="reports-tools-branch" aria-label="الفرع" className="h-9" value={String(branchId)} onValueChange={(next) => setBranchId(next ? Number(next) : "")}>
                 <option value="">كل الفروع</option>
                 {branches.data?.map((b) => (<option key={b.id} value={b.id}>{b.name}</option>))}
               </AppSelect>

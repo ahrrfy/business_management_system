@@ -95,6 +95,7 @@ export function OutboxReadErrorOverridePanel({
           <div className="space-y-2">
             <input
               type="text"
+              aria-label="سبب التجاوز الطارئ لإغلاق الوردية"
               value={overrideReason}
               onChange={(e) => onOverrideReasonChange(e.target.value)}
               placeholder="اكتب سبب التجاوز الطارئ (5 أحرف على الأقل)…"

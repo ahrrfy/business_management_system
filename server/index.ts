@@ -351,6 +351,7 @@ async function startServer() {
     "www.alarabiya.online",
     "erp.alarabiya.online",
   ]);
+  const devProjectFsPrefix = `/@fs/${path.resolve(import.meta.dirname, "..").replace(/\\/g, "/").replace(/^\/+/, "")}/`;
   app.use((req, res, next) => {
     const reqHost = (req.hostname || "").trim().toLowerCase();
     if (
@@ -362,7 +363,22 @@ async function startServer() {
         "camera=(self), microphone=(), geolocation=(self), payment=(), usb=(self)",
       );
     }
-    if (/\/\./.test(req.path || "")) {
+    const reqPath = req.path || "";
+    let decodedPath = reqPath;
+    try {
+      decodedPath = decodeURIComponent(reqPath);
+    } catch {
+      return res.status(400).end();
+    }
+    const isAllowedDevViteFs =
+      isDev &&
+      process.env.SANDBOX_STATIC !== "1" &&
+      decodedPath.startsWith(devProjectFsPrefix) &&
+      !decodedPath.includes("..") &&
+      !/(?:^|\/)(?:\.env(?:\.|$)|\.git(?:\/|$)|[^/]+\.(?:crt|pem|key)$)/i.test(
+        decodedPath.slice(devProjectFsPrefix.length),
+      );
+    if (!isAllowedDevViteFs && (/\/\./.test(reqPath) || /\/\./.test(decodedPath))) {
       return res.status(403).end();
     }
     next();
@@ -888,8 +904,8 @@ async function startServer() {
     }
     next();
   });
-  const withWorkDrain: express.RequestHandler = (_req, res, next) => {
-    void runtimeWorkDrain.run(
+  const runWithWorkDrain = (_req: express.Request, res: express.Response, next: express.NextFunction): Promise<void> =>
+    runtimeWorkDrain.run(
       () =>
         new Promise<void>((resolve) => {
           let settled = false;
@@ -909,12 +925,14 @@ async function startServer() {
           next();
         }),
     );
+  const withWorkDrain: express.RequestHandler = (req, res, next) => {
+    void runWithWorkDrain(req, res, next).catch(next);
   };
 
   app.use("/api/trpc", createStorefrontAdmission());
   app.use("/api/trpc", (req, res, next) => {
     void withStorefrontContextWork(req, async () => {
-      await withWorkDrain(req, res, next);
+      await runWithWorkDrain(req, res, next);
     }).catch(next);
   });
   // الاستعلامات تُنقل بـPOST لتفادي حد عنوان Nginx؛ وmaxBatchSize يحدّ سطح هجوم batch إلى 20.
@@ -936,7 +954,7 @@ async function startServer() {
   // صور المتجر كموارد HTTP مستقلّة (لا داخل JSON) — راجع رأس imageRoute.ts للقياس والسبب.
   app.use("/api/img", createPublicImageAdmission(), (req, res, next) => {
     void withStorefrontContextWork(req, async () => {
-      await withWorkDrain(req, res, next);
+      await runWithWorkDrain(req, res, next);
     }).catch(next);
   }, createAdminPublicHttpBoundary(), imageRouter());
 
@@ -1034,7 +1052,7 @@ async function startServer() {
   let stopOnlineOrderExpirySweeper: (() => void) | null = null;
   let stopPurchaseIntegrityMonitor: (() => void) | null = null;
   let stopReconcileScheduler: (() => void) | null = null;
-  let stopHybridImageOutboxWorker: (() => void) | null = null;
+  let stopHybridImageOutboxWorker: (() => Promise<void>) | null = null;
   if (isBackgroundJobRunner()) {
     // Run startup writers only after this process successfully owns the hub.
     // A second admin0 during an unsafe overlapping start must fail before writes.
@@ -1232,9 +1250,11 @@ async function startServer() {
       stopPurchaseIntegrityMonitor?.();
       stopReconcileScheduler?.();
       const hadHybridOutboxWorker = stopHybridImageOutboxWorker !== null;
-      stopHybridImageOutboxWorker?.();
-      await Promise.all([listenerClosed, appNotificationsStopped]);
-      await runtimeWorkDrain.wait(Math.max(1, deadline - Date.now()));
+      const hybridOutboxStopped = stopHybridImageOutboxWorker?.();
+      await Promise.all([listenerClosed, appNotificationsStopped, hybridOutboxStopped]);
+      await runtimeWorkDrain.wait(Math.max(1, deadline - Date.now())).catch((err) => {
+        logger.warn({ err }, "انتهت مهلة تصريف الطلبات النشطة قبل الإغلاق؛ جارٍ متابعة تنظيف الموارد الحرجة");
+      });
       if (hadHybridOutboxWorker) {
         const { HybridLocalR2ImageStore, getImageStore } = await import("./lib/imageStore");
         const store = getImageStore();
@@ -1256,6 +1276,8 @@ async function startServer() {
           "تبقّت دلاء تدقيق طوابير مجمّعة تعذّر تفريغها إلى القاعدة قبل الإغلاق",
         );
       }
+      const { stopAndDrainAttendanceFolds } = await import("./services/hrDevices/attendanceFold");
+      await stopAndDrainAttendanceFolds();
       // Split requires peer ACK; legacy pre-ACK peers use a flushed TCP close only.
       await stopRealtimeBridge({ drain: true, timeoutMs: Math.max(1, deadline - Date.now()) });
       await closeDb({ permanent: true });

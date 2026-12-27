@@ -429,7 +429,7 @@ export default function StorefrontB2BQuoteDialog({
               </div>
               <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background px-3 py-2">
                 <div>
-                  <div className="text-[11px] text-muted-foreground">رقم المتابعة المرجعي</div>
+                  <div className="text-2xs text-muted-foreground">رقم المتابعة المرجعي</div>
                   <div className="font-mono text-sm font-black text-foreground" dir="ltr">
                     {submitted.requestNumber}
                   </div>
@@ -437,7 +437,7 @@ export default function StorefrontB2BQuoteDialog({
                 <button
                   type="button"
                   onClick={() => void copyValue(submitted.requestNumber, "number")}
-                  className="inline-flex items-center gap-1 rounded-md border border-border bg-muted px-2.5 py-1 text-[11px] font-bold text-foreground transition hover:bg-accent"
+                  className="inline-flex items-center gap-1 rounded-md border border-border bg-muted px-2.5 py-1 text-2xs font-bold text-foreground transition hover:bg-accent"
                 >
                   {copiedField === "number" ? (
                     <>
@@ -456,24 +456,24 @@ export default function StorefrontB2BQuoteDialog({
               {submitted.guestTrackingToken && (
                 <div className="rounded-lg border border-border bg-background px-3 py-2 space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-bold text-foreground">
+                    <span className="text-2xs font-bold text-foreground">
                       رمز التتبع السري للضيف {formattedExpiry ? `(صالح حتى ${formattedExpiry})` : ""}
                     </span>
                     <button
                       type="button"
                       onClick={() => void copyValue(submitted.guestTrackingToken!, "token")}
-                      className="inline-flex items-center gap-1 rounded-md border border-border bg-muted px-2 py-0.5 text-[11px] font-bold text-foreground transition hover:bg-accent"
+                      className="inline-flex items-center gap-1 rounded-md border border-border bg-muted px-2 py-0.5 text-2xs font-bold text-foreground transition hover:bg-accent"
                     >
                       {copiedField === "token" ? "تم النسخ" : "نسخ الرمز"}
                     </button>
                   </div>
-                  <div className="truncate font-mono text-[11px] text-muted-foreground" dir="ltr">
+                  <div className="truncate font-mono text-2xs text-muted-foreground" dir="ltr">
                     {submitted.guestTrackingToken}
                   </div>
                 </div>
               )}
 
-              <p className="text-[11px] leading-relaxed text-muted-foreground">
+              <p className="text-2xs leading-relaxed text-muted-foreground">
                 احتفظ برقم المتابعة ورمز التتبع السري اعلاه؛ يمكنك لصق الرمز في نافذة تتبع الطلبات بالمتجر لمتابعة حالة العرض واعتماده الكترونيا فور صدوره.
               </p>
             </div>
@@ -502,12 +502,12 @@ export default function StorefrontB2BQuoteDialog({
               <span className="font-black text-foreground tabular-nums">{normalizedLines.length} صنف</span>
             </div>
 
-            <div className="rounded-xl border border-slate-200/80 bg-white px-3 py-2 text-[11px] leading-relaxed text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 space-y-1.5">
+            <div className="rounded-xl border border-slate-200/80 bg-white px-3 py-2 text-2xs leading-relaxed text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 space-y-1.5">
               <div>
                 <strong className="font-bold text-slate-900 dark:text-white">ضوابط التسعير للشركات والمدارس:</strong>{" "}
                 تسري عروض الأسعار لمدة <strong>5 أيام كحد أقصى</strong> من تاريخ الإصدار، ولا تشمل <strong>ورق الاستنساخ</strong> أو الأصناف المتعامَل بها يومياً ذات الأسعار المتغيّرة.
               </div>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-slate-100 pt-1.5 text-[11px] dark:border-slate-800">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-slate-100 pt-1.5 text-2xs dark:border-slate-800">
                 <a
                   href={`https://wa.me/${toIraqiWhatsAppDigits(STORE_B2B_PHONE)}`}
                   target="_blank"

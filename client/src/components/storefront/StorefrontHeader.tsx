@@ -190,7 +190,7 @@ export function StorefrontHeader({
             className={`size-4.5 ${showWishlist ? "fill-current" : ""}`}
           />
           {wishlistIds.size > 0 && (
-            <span className="absolute -right-1.5 -top-1.5 flex min-w-4.5 items-center justify-center rounded-full bg-[var(--store-accent)] px-1 text-[10px] font-black text-[#1d1d1f] shadow-2xs tabular-nums">
+            <span className="absolute -right-1.5 -top-1.5 flex min-w-4.5 items-center justify-center rounded-full bg-[var(--store-accent)] px-1 text-2xs font-black text-[#1d1d1f] shadow-2xs tabular-nums">
               {wishlistIds.size}
             </span>
           )}
@@ -204,7 +204,7 @@ export function StorefrontHeader({
         >
           <ShoppingCart aria-hidden className="size-4.5" />
           {cartCount > 0 && (
-            <span className="absolute -right-1.5 -top-1.5 flex min-w-4.5 items-center justify-center rounded-full bg-[var(--store-brand)] px-1 text-[10px] font-black text-white shadow-2xs tabular-nums">
+            <span className="absolute -right-1.5 -top-1.5 flex min-w-4.5 items-center justify-center rounded-full bg-[var(--store-brand)] px-1 text-2xs font-black text-white shadow-2xs tabular-nums">
               {cartCount}
             </span>
           )}

@@ -25,6 +25,7 @@ import {
 import {
   type PartyIdentity,
   canonicalPartyKey,
+  expandIraqPhoneLookupForms,
   partyIdentityIndex,
   resolvePartyIdentity,
   repeatedPartyIdentityMessage,
@@ -56,7 +57,14 @@ export async function importSuppliers(
   // ٢) Keep every candidate: a phone alone cannot identify a party, and duplicate
   // canonical identities must fail explicitly instead of selecting the last row.
   const legacies = uniq(rows.map((r) => norm(r.legacyCode)));
-  const phones = uniq(rows.map((r) => norm(r.phone)));
+  const phones = Array.from(
+    new Set(
+      rows.flatMap((r) => {
+        const p = norm(r.phone);
+        return p ? expandIraqPhoneLookupForms(p) : [];
+      }),
+    ),
+  );
   const namesNoPhone = uniq(
     rows.filter((r) => !norm(r.phone)).map((r) => r.name.trim()),
   );

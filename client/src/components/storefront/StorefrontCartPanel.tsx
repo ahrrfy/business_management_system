@@ -119,6 +119,29 @@ export function StorefrontCartPanel({
           >
             تصفّح المنتجات
           </button>
+          <div className="mt-6 w-full rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 text-right dark:border-slate-700 dark:bg-slate-900/70">
+            <p className="text-xs font-extrabold text-slate-800 dark:text-slate-100">
+              طلب عرض سعر رسمي للمدارس والمؤسسات والجملة
+            </p>
+            <p className="mt-1 text-2xs font-medium leading-relaxed text-slate-600 dark:text-slate-300">
+              أضف الأصناف والكميات المطلوبة إلى السلة لتوليد عرض سعر رسمي فوري (PDF)، أو تواصل مباشرةً مع قسم المدارس والمناهج والجملة:
+            </p>
+            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  openWhatsApp(
+                    "07838000017",
+                    "مرحباً مكتبة ومطبعة العربية، أرغب بطلب عرض سعر رسمي للمدارس / المؤسسات.",
+                  )
+                }
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-600/30 bg-white px-3 py-1.5 text-2xs font-bold text-[#0A6B53] transition hover:bg-emerald-50 dark:border-emerald-500/40 dark:bg-slate-950 dark:text-emerald-400"
+              >
+                <MessageCircle aria-hidden className="size-3.5" />
+                واتساب المدارس والجملة (<span dir="ltr">07838000017</span>)
+              </button>
+            </div>
+          </div>
         </div>
       ) : (
         <>
@@ -139,7 +162,7 @@ export function StorefrontCartPanel({
                       {l.name}
                     </p>
                     {summarizeStorefrontCustomization(l.customization) && (
-                      <p className="mt-1 line-clamp-2 text-[10px] font-bold leading-relaxed text-[#0A6B53] dark:text-emerald-400">
+                      <p className="mt-1 line-clamp-2 text-2xs font-bold leading-relaxed text-[#0A6B53] dark:text-emerald-400">
                         تخصيص:{" "}
                         {summarizeStorefrontCustomization(l.customization)}
                       </p>
@@ -148,7 +171,7 @@ export function StorefrontCartPanel({
                       <p className="text-sm font-extrabold text-[var(--store-brand)] whitespace-nowrap">
                         {money(l.price)} د.ع
                       </p>
-                      <p className="text-[11px] sm:text-xs font-bold text-[#59636a] whitespace-nowrap">
+                      <p className="text-2xs sm:text-xs font-bold text-[#59636a] whitespace-nowrap">
                         {l.stockLimit != null
                           ? `المتوفر: ${formatQuantity(l.stockLimit)}`
                           : "متوفر للطلب"}

@@ -88,6 +88,7 @@ export function CourierPartySelectorCard({
           التوصيل
         </h2>
         <AppSelect
+          aria-label="المندوب أو شركة التوصيل"
           disabled={selectDisabled}
           value={selectedPartyId ? String(selectedPartyId) : ""}
           onValueChange={(v) => {
@@ -126,7 +127,7 @@ export function CourierPartySelectorCard({
 
         {selectedPartyId && isCompany && (
           <div className="mt-3 flex items-center justify-between gap-2 border-t pt-3">
-            <div className="flex items-center gap-2 text-xs font-extrabold text-blue-700">
+            <div className="flex items-center gap-2 text-xs font-extrabold text-[var(--sem-info)]">
               <Building2 className="size-4 shrink-0" />
               <span>
                 نظام شركة التوصيل: مطابقة كشف الطلبات واستقطاعات الأجور وتوريد
@@ -135,7 +136,7 @@ export function CourierPartySelectorCard({
             </div>
             <Badge
               variant="outline"
-              className="border-blue-500 text-blue-700 font-bold shrink-0"
+              className="border-[var(--sem-info)]/50 text-[var(--sem-info)] font-bold shrink-0"
             >
               كشف شركة
             </Badge>
@@ -228,7 +229,7 @@ export function CourierObligationsSummary({
               <div className="text-base font-extrabold tabular-nums text-foreground mt-0.5">
                 {fmt(String(inTransitAmount))} د.ع
               </div>
-              <div className="text-[11px] text-muted-foreground">
+              <div className="text-2xs text-muted-foreground">
                 بعهدة الجهة للتسليم
               </div>
             </div>
@@ -237,7 +238,7 @@ export function CourierObligationsSummary({
               <div className="text-base font-extrabold tabular-nums text-[var(--sem-pos)] mt-0.5">
                 {fmt(String(remittableTotal))} د.ع
               </div>
-              <div className="text-[11px] text-muted-foreground">
+              <div className="text-2xs text-muted-foreground">
                 سُلِّم للزبون بانتظار التوريد
               </div>
             </div>
@@ -268,7 +269,7 @@ export function CourierObligationsSummary({
               {legacyCandidates.length})
             </span>
           </div>
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-2xs text-muted-foreground">
             هذه الإرساليات المفتوحة فُصلت أجورها الإضافية تلقائياً قبل الإصلاح. أعد تصنيفها لتُحصَّل من جهة التوصيل ضمن المتبقي للتوريد.
           </p>
           <div className="space-y-2">
@@ -284,7 +285,7 @@ export function CourierObligationsSummary({
                       {cand.consignmentNumber ?? `#${cand.consignmentId}`}
                       {cand.invoiceNumber ? ` · فاتورة #${cand.invoiceNumber}` : ""}
                     </div>
-                    <div className="text-[11px] text-muted-foreground">
+                    <div className="text-2xs text-muted-foreground">
                       أجور:{" "}
                       <strong className="tabular-nums text-foreground">
                         {fmt(candAmt)} د.ع

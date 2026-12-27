@@ -188,18 +188,18 @@ export function RecipeImportDialog({
                     <span className="font-semibold text-xs leading-tight block">
                       {rec.productName}
                     </span>
-                    <Badge variant="outline" className="text-[10px] shrink-0 font-normal">
+                    <Badge variant="outline" className="text-2xs shrink-0 font-normal">
                       {rec.lineCount} مواد
                     </Badge>
                   </div>
-                  <div className="flex items-center justify-between text-[11px] text-muted-foreground mt-1">
+                  <div className="flex items-center justify-between text-2xs text-muted-foreground mt-1">
                     <span className="truncate max-w-[140px]">{rec.recipeName}</span>
                     <span className="font-mono font-medium text-foreground" dir="ltr">
                       {formatIqd(rec.estimatedUnitCost)}
                     </span>
                   </div>
                   {rec.categoryName && (
-                    <span className="text-[10px] text-muted-foreground/80 block mt-0.5">
+                    <span className="text-2xs text-muted-foreground/80 block mt-0.5">
                       القسم: {rec.categoryName}
                     </span>
                   )}
@@ -224,7 +224,7 @@ export function RecipeImportDialog({
                   <p className="text-xs text-muted-foreground">
                     اسم الوصفة: {selectedRecipe.recipeName}
                   </p>
-                  <div className="flex items-center gap-3 text-[11px] text-muted-foreground pt-1 border-t mt-1.5">
+                  <div className="flex items-center gap-3 text-2xs text-muted-foreground pt-1 border-t mt-1.5">
                     <span>أجور عمالة: {formatIqd(selectedRecipe.laborPerOutputBase)}</span>
                     <span>
                       هدر معياري: {(() => {
@@ -242,7 +242,7 @@ export function RecipeImportDialog({
                     المواد والمكونات ({selectedRecipe.lines.length}):
                   </span>
                   <div className="rounded-md border bg-background overflow-hidden max-h-56 overflow-y-auto">
-                    <table className="w-full text-[11px] border-collapse">
+                    <table className="w-full text-2xs border-collapse">
                       <thead className="bg-muted/40 text-muted-foreground border-b">
                         <tr>
                           <th className="py-1.5 px-2.5 text-start font-medium">المادة الخام</th>

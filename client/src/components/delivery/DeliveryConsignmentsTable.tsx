@@ -112,7 +112,7 @@ export function DeliveryConsignmentsTable({
                       <span
                         data-testid={`parcel-status-badge-${c.id}`}
                         className={cn(
-                          "inline-block rounded border px-1.5 py-0.5 text-[10px] font-bold",
+                          "inline-block rounded border px-1.5 py-0.5 text-2xs font-bold",
                           PARCEL_BADGE_CLS[c.parcelStatus] ?? "border-primary/30 bg-primary/10 text-primary",
                         )}
                       >
@@ -128,7 +128,7 @@ export function DeliveryConsignmentsTable({
                 <td className="p-3 font-mono text-xs" dir="ltr">{c.shipmentTrackingRef ?? c.externalTrackingRef ?? "—"}</td>
                 <td className="p-3">{c.customerName ?? c.recipientName ?? "عميل نقدي"}</td>
                 <td className="p-3 text-end">
-                  <span className={cn("rounded-md border px-1.5 py-0.5 text-[10px] font-black", DELIVERY_AGE_CLS[ageLevel])} dir="ltr">
+                  <span className={cn("rounded-md border px-1.5 py-0.5 text-2xs font-black", DELIVERY_AGE_CLS[ageLevel])} dir="ltr">
                     {formatDeliveryAge(ageHours)}
                   </span>
                 </td>
@@ -140,17 +140,17 @@ export function DeliveryConsignmentsTable({
                         على المكتبة · <span dir="ltr" className="tabular-nums">{fmt(c.deliveryFee ?? "0")}</span>
                       </span>
                       {D(c.feeWithholdingCash ?? 0).gt(0) ? (
-                        <div className="text-[11px] font-bold text-[var(--sem-pos)]">
+                        <div className="text-2xs font-bold text-[var(--sem-pos)]">
                           تستقطع من التوريد: <span dir="ltr">{fmt(c.feeWithholdingCash)}</span>
                         </div>
                       ) : c.feeSettledAt != null ? (
-                        <div className="text-[11px] font-bold text-[var(--sem-pos)]">سويت مسبقا</div>
+                        <div className="text-2xs font-bold text-[var(--sem-pos)]">سويت مسبقا</div>
                       ) : feeDue > 0 ? (
-                        <div className="text-[11px] font-bold text-[var(--sem-warn)]">
+                        <div className="text-2xs font-bold text-[var(--sem-warn)]">
                           مستحقة صرف: <span dir="ltr">{fmt(String(feeDue))}</span>
                         </div>
                       ) : (
-                        <div className="text-[11px] text-muted-foreground">قيد التوصيل</div>
+                        <div className="text-2xs text-muted-foreground">قيد التوصيل</div>
                       )}
                     </div>
                   ) : c.feeCollection === "COUNTER" ? (

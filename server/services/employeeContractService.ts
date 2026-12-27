@@ -566,6 +566,7 @@ export async function getProbationAlerts(
     .select({
       id: employeeContracts.id,
       employeeId: employeeContracts.employeeId,
+      branchId: employeeContracts.branchId,
       employeeName: sql<string>`CONCAT(${employees.firstName}, ' ', ${employees.lastName})`,
       jobTitle: employeeContracts.jobTitle,
       startDate: employeeContracts.startDate,

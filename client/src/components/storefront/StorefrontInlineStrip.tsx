@@ -34,7 +34,7 @@ export function StorefrontFallbackBanner({
         className="pointer-events-none absolute inset-y-0 left-0 w-1.5 bg-[#C8940A]"
       />
       <div className="relative z-10 flex items-center gap-2">
-        <span className="inline-flex items-center rounded-full bg-[#C8940A] px-2.5 py-0.5 text-[10px] font-extrabold text-[#1d1d1f]">
+        <span className="inline-flex items-center rounded-full bg-[#C8940A] px-2.5 py-0.5 text-2xs font-extrabold text-[#1d1d1f]">
           عروض مكتبة ومطبعة العربية
         </span>
       </div>
@@ -108,7 +108,7 @@ export function InlineStrip({
   };
 
   return (
-    <div className="relative col-span-full aspect-[3/1] overflow-hidden rounded-2xl border border-[#0A6B53]/15 shadow-sm">
+    <div className="relative col-span-full aspect-[2/1] sm:aspect-[3/1] overflow-hidden rounded-2xl border border-[#0A6B53]/15 shadow-sm">
       {polishedBanner.imageUrl ? (
         <BannerFrame banner={polishedBanner} slot="INLINE" />
       ) : (

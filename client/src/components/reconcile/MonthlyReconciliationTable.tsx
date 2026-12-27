@@ -56,7 +56,7 @@ export function MonthlyReconciliationTable({
               cell: ({ row }) => (
                 <span className="font-medium">
                   {ROLE_LABELS[row.original.role] ?? row.original.role}
-                  <div className="text-[11px] font-normal text-muted-foreground" dir="ltr">
+                  <div className="text-2xs font-normal text-muted-foreground" dir="ltr">
                     {row.original.role}
                   </div>
                 </span>

@@ -168,7 +168,7 @@ export default function PurchasesReport() {
               <span>{row.original.supplierName ?? "—"}</span>
             )}
             {detailLevel === "detailed" && ordersDetail && ordersDetail.length > 0 && (
-              <div className="space-y-1 rounded border border-border/50 bg-muted/30 p-2 text-[11px]">
+              <div className="space-y-1 rounded border border-border/50 bg-muted/30 p-2 text-2xs">
                 {ordersDetail.map((ord) => {
                   const orderId = ord.purchaseOrderId ?? ord.id;
                   return (
@@ -247,8 +247,10 @@ export default function PurchasesReport() {
           />
           <div className="flex flex-wrap items-end gap-3">
             <div className="flex flex-col gap-1">
-              <label className="text-[11px] text-muted-foreground">الفرع</label>
+              <label htmlFor="purchases-report-branch" className="text-2xs text-muted-foreground">الفرع</label>
               <AppSelect
+                id="purchases-report-branch"
+                aria-label="الفرع"
                 className="w-40"
                 value={branchId ? String(branchId) : ""}
                 onValueChange={(v) => setBranchId(v ? Number(v) : "")}
@@ -258,7 +260,7 @@ export default function PurchasesReport() {
               </AppSelect>
             </div>
             <div className="flex flex-col gap-1">
-              <label className="text-[11px] text-muted-foreground">بحث مورد</label>
+              <label className="text-2xs text-muted-foreground">بحث مورد</label>
               <UnifiedSearchInput
                 debounceMs={0}
                 value={search}

@@ -128,7 +128,7 @@ export function OfflineOutboxPanel({
           <OfflineDeviceSettings elevated={elevated} action={deviceAction} />
         ) : null}
         {summary.queuedTotal > 0 ? (
-          <p className="border-b bg-muted/40 px-3 py-2 text-[11px] text-muted-foreground">
+          <p className="border-b bg-muted/40 px-3 py-2 text-xs text-muted-foreground tabular-nums">
             قيمة الطابور: <bdi dir="ltr">{fmt(summary.queuedTotal)} د.ع</bdi>
           </p>
         ) : null}

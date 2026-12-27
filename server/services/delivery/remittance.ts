@@ -3,6 +3,7 @@
 import { TRPCError } from "@trpc/server";
 import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
 import { consignmentCustomerCreditDedupeFilter } from "./consignmentCreditKeys";
+import { getInvoiceBadDebtWriteOffTotalTx } from "../commissions/badDebtWriteOff";
 import Decimal from "decimal.js";
 import {
   attachUnattachedInvoiceChargesTx,
@@ -824,11 +825,18 @@ export async function recordDeliveryRemittanceInTx(
               .for("update")
               .limit(1)
           )[0];
+    const invBadDebt = invRow
+      ? await getInvoiceBadDebtWriteOffTotalTx(tx, Number(cn.invoiceId))
+      : money(0);
     const invRemaining = invRow
       ? round2(
-          money(invRow.total)
-            .minus(money(invRow.returnedTotal ?? "0"))
-            .minus(money(invRow.paidAmount)),
+          Decimal.max(
+            0,
+            money(invRow.total)
+              .minus(money(invRow.returnedTotal ?? "0"))
+              .minus(money(invRow.paidAmount))
+              .minus(invBadDebt),
+          ),
         )
       : remaining;
     // New deliveries settle customer AR at the physical-delivery event and

@@ -188,27 +188,27 @@ export async function getKpiTrends(
     db.execute(sql`
       ${shiftFundingOutCteSql()}
       SELECT
-        CAST(COALESCE(SUM(CASE WHEN r.createdAt >= CURDATE() AND r.createdAt < DATE_ADD(CURDATE(), INTERVAL 1 DAY) THEN r.amount ELSE 0 END), 0) AS CHAR) AS todayAmount,
-        CAST(COALESCE(SUM(CASE WHEN r.createdAt >= DATE_SUB(CURDATE(), INTERVAL 1 DAY) AND r.createdAt < CURDATE() THEN r.amount ELSE 0 END), 0) AS CHAR) AS yesterdayAmount
+        CAST(COALESCE(SUM(CASE WHEN r.createdAt >= UTC_DATE() AND r.createdAt < DATE_ADD(UTC_DATE(), INTERVAL 1 DAY) THEN r.amount ELSE 0 END), 0) AS CHAR) AS todayAmount,
+        CAST(COALESCE(SUM(CASE WHEN r.createdAt >= DATE_SUB(UTC_DATE(), INTERVAL 1 DAY) AND r.createdAt < UTC_DATE() THEN r.amount ELSE 0 END), 0) AS CHAR) AS yesterdayAmount
       FROM receipts r
       ${shiftFundingAntiJoinSql()}
       WHERE r.direction = 'IN'
         AND r.receiptStatus ${MATERIALIZED_RECEIPT_STATUS_SQL}
         AND r.receiptApprovalStatus = 'APPROVED'
-        AND r.createdAt >= DATE_SUB(CURDATE(), INTERVAL 1 DAY)
-        AND r.createdAt < DATE_ADD(CURDATE(), INTERVAL 1 DAY)
+        AND r.createdAt >= DATE_SUB(UTC_DATE(), INTERVAL 1 DAY)
+        AND r.createdAt < DATE_ADD(UTC_DATE(), INTERVAL 1 DAY)
         AND COALESCE(r.referenceNumber, '') NOT REGEXP '^(CH|CD|SF|CT|TF)-|^CANCEL-CT-'
         AND sf_out.reqId IS NULL
         ${branchFilterR} ${bucketFilterR}
     `),
     db.execute(sql`
       SELECT
-        CAST(COALESCE(SUM(CASE WHEN e.expenseDate = CURDATE() THEN e.amount ELSE 0 END), 0) AS CHAR) AS todayAmount,
-        CAST(COALESCE(SUM(CASE WHEN e.expenseDate = DATE_SUB(CURDATE(), INTERVAL 1 DAY) THEN e.amount ELSE 0 END), 0) AS CHAR) AS yesterdayAmount
+        CAST(COALESCE(SUM(CASE WHEN e.expenseDate = UTC_DATE() THEN e.amount ELSE 0 END), 0) AS CHAR) AS todayAmount,
+        CAST(COALESCE(SUM(CASE WHEN e.expenseDate = DATE_SUB(UTC_DATE(), INTERVAL 1 DAY) THEN e.amount ELSE 0 END), 0) AS CHAR) AS yesterdayAmount
       FROM expenses e
       WHERE e.expenseStatus = 'ACTIVE'
-        AND e.expenseDate >= DATE_SUB(CURDATE(), INTERVAL 1 DAY)
-        AND e.expenseDate <= CURDATE()
+        AND e.expenseDate >= DATE_SUB(UTC_DATE(), INTERVAL 1 DAY)
+        AND e.expenseDate <= UTC_DATE()
         ${branchFilterE}
     `),
     db.execute(sql`
@@ -252,7 +252,7 @@ export async function getKpiTrends(
       SELECT CAST(COALESCE(SUM(s.countedCash), 0) AS CHAR) AS amount
       FROM shifts s
       WHERE s.shiftStatus = 'CLOSED'
-        AND s.closedAt >= DATE_SUB(CURDATE(), INTERVAL 1 DAY) AND s.closedAt < CURDATE()
+        AND s.closedAt >= DATE_SUB(UTC_DATE(), INTERVAL 1 DAY) AND s.closedAt < UTC_DATE()
         ${effectiveBranch != null ? sql`AND s.branchId = ${effectiveBranch}` : sql``}
         ${cashierOwn ? sql`AND s.userId = ${scope.userId}` : sql``}
     `),
@@ -264,7 +264,7 @@ export async function getKpiTrends(
               WHEN r.id IS NOT NULL THEN (CASE WHEN r.direction = 'IN' THEN r.amount ELSE -r.amount END)
               ELSE 0 END), 0) AS CHAR) AS curAmount,
             CAST(COALESCE(SUM(CASE
-              WHEN r.id IS NOT NULL AND r.createdAt < CURDATE() THEN (CASE WHEN r.direction = 'IN' THEN r.amount ELSE -r.amount END)
+              WHEN r.id IS NOT NULL AND r.createdAt < UTC_DATE() THEN (CASE WHEN r.direction = 'IN' THEN r.amount ELSE -r.amount END)
               ELSE 0 END), 0) AS CHAR) AS prevAmount
           FROM branches b
           LEFT JOIN receipts r ON r.branchId = b.id

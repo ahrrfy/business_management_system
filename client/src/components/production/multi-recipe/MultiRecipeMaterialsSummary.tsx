@@ -94,7 +94,7 @@ export function MultiRecipeMaterialsSummary({
           <AlertTriangle aria-hidden className="size-4 shrink-0 mt-0.5" />
           <div className="space-y-0.5">
             <div className="font-semibold">تنبيه: الأرصدة المتوفرة لا تكفي لإتمام كامل الكميات</div>
-            <div className="text-[11px] text-muted-foreground">
+            <div className="text-2xs text-muted-foreground">
               يوجد عجز في {analysis.limitingFactors.length} مادة خام. يمكنك استبدال المواد النافذة ببدائل متوفرة أدناه.
             </div>
           </div>
@@ -128,13 +128,13 @@ export function MultiRecipeMaterialsSummary({
                 <div className="flex items-center gap-1.5">
                   <span className="font-medium truncate">{m.materialName}</span>
                   {m.sku && (
-                    <span className="text-[10px] text-muted-foreground font-mono" dir="ltr">
+                    <span className="text-2xs text-muted-foreground font-mono" dir="ltr">
                       ({m.sku})
                     </span>
                   )}
                 </div>
                 {m.isSubstituted && m.originalMaterialName && (
-                  <span className="text-[10px] text-muted-foreground flex items-center gap-1">
+                  <span className="text-2xs text-muted-foreground flex items-center gap-1">
                     <ArrowLeftRight aria-hidden className="size-2.5 text-primary" />
                     بديل عن «{m.originalMaterialName}»
                   </span>
@@ -142,7 +142,7 @@ export function MultiRecipeMaterialsSummary({
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
-                <span className="text-muted-foreground text-[11px]">
+                <span className="text-muted-foreground text-2xs">
                   مطلوب: <b className="text-foreground">{formatQuantity(m.totalRequiredBase)}</b> /
                   متوفر:{" "}
                   <b
@@ -156,7 +156,7 @@ export function MultiRecipeMaterialsSummary({
                 </span>
 
                 <span
-                  className={`inline-block rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                  className={`inline-block rounded px-1.5 py-0.5 text-2xs font-semibold ${
                     m.isSufficient
                       ? "bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]"
                       : "bg-[var(--sem-neg-bg)] text-[var(--sem-neg)]"
@@ -169,7 +169,7 @@ export function MultiRecipeMaterialsSummary({
                   <div className="flex items-center gap-1">
                     <Badge
                       variant="secondary"
-                      className="bg-primary/10 text-primary border-primary/20 text-[10px] gap-1 py-0.5"
+                      className="bg-primary/10 text-primary border-primary/20 text-2xs gap-1 py-0.5"
                     >
                       <ArrowLeftRight aria-hidden className="size-2.5" />
                       مادة بديلة
@@ -179,7 +179,7 @@ export function MultiRecipeMaterialsSummary({
                         type="button"
                         size="sm"
                         variant="ghost"
-                        className="h-6 text-[11px] text-destructive hover:bg-destructive/10 px-1.5"
+                        className="h-6 text-xs text-destructive hover:bg-destructive/10 px-1.5"
                         onClick={() => onRemoveSubstitution(m)}
                         title="إلغاء البديل"
                       >
@@ -191,7 +191,7 @@ export function MultiRecipeMaterialsSummary({
                       type="button"
                       size="sm"
                       variant="ghost"
-                      className="h-6 text-[11px] text-muted-foreground hover:bg-muted px-1.5"
+                      className="h-6 text-xs text-muted-foreground hover:bg-muted px-1.5"
                       onClick={() => {
                         setSelectedMaterialForSub(m);
                         setIsSubDialogOpen(true);
@@ -206,7 +206,7 @@ export function MultiRecipeMaterialsSummary({
                     type="button"
                     size="sm"
                     variant="secondary"
-                    className="h-6 text-[11px] border border-[var(--sem-neg)]/50 bg-[var(--sem-neg-bg)] text-[var(--sem-neg)] hover:bg-[var(--sem-neg)]/20 font-bold gap-1 px-2 shadow-xs transition-colors"
+                    className="h-6 text-xs border border-[var(--sem-neg)]/50 bg-[var(--sem-neg-bg)] text-[var(--sem-neg)] hover:bg-[var(--sem-neg)]/20 font-bold gap-1 px-2 shadow-xs transition-colors"
                     onClick={() => {
                       setSelectedMaterialForSub(m);
                       setIsSubDialogOpen(true);
@@ -220,7 +220,7 @@ export function MultiRecipeMaterialsSummary({
                     type="button"
                     size="sm"
                     variant="ghost"
-                    className="h-6 text-[11px] text-muted-foreground hover:text-foreground gap-1 px-1.5"
+                    className="h-6 text-xs text-muted-foreground hover:text-foreground gap-1 px-1.5"
                     onClick={() => {
                       setSelectedMaterialForSub(m);
                       setIsSubDialogOpen(true);

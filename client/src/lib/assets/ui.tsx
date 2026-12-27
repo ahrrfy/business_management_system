@@ -49,12 +49,12 @@ export function StatCard({ label, value, icon: Icon, sub, tone }: { label: strin
   return (
     <Card className="py-1 gap-0">
       <CardContent className="px-2.5 py-0">
-        <div className="flex items-center gap-1.5 text-muted-foreground text-[11px] font-semibold">
+        <div className="flex items-center gap-1.5 text-muted-foreground text-xs font-semibold">
           {Icon && <Icon className="size-3.5 shrink-0" aria-hidden="true" />}
           <span className="truncate">{label}</span>
         </div>
         <div className={cn("text-sm font-bold tabular-nums leading-tight", valueCls)}>{value}</div>
-        {sub && <div className="text-[10px] text-muted-foreground leading-tight">{sub}</div>}
+        {sub && <div className="text-xs text-muted-foreground leading-tight">{sub}</div>}
       </CardContent>
     </Card>
   );

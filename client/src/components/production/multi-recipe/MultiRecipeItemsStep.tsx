@@ -68,11 +68,11 @@ export function MultiRecipeItemsStep({
                     <div className="text-xs text-muted-foreground flex items-center gap-1.5 flex-wrap">
                       <span>{rDto?.outputProductName ?? "منتج ناتج"}</span>
                       {rDto?.outputSku && (
-                        <span className="font-mono text-[10px]" dir="ltr">
+                        <span className="font-mono text-2xs" dir="ltr">
                           ({rDto.outputSku})
                         </span>
                       )}
-                      <span className="inline-block rounded px-1.5 py-0.2 bg-muted text-[10px]">
+                      <span className="inline-block rounded px-1.5 py-0.2 bg-muted text-2xs">
                         وحدة: {rDto?.outputUnitName ?? "أساس"}
                       </span>
                     </div>
@@ -93,8 +93,9 @@ export function MultiRecipeItemsStep({
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1 border-t border-border/60">
                   <div className="space-y-1">
-                    <Label className="text-xs">كمية الدفعة المطلوبة *</Label>
+                    <Label htmlFor={`mr-batch-qty-${b.recipeId}`} className="text-xs">كمية الدفعة المطلوبة *</Label>
                     <Input
+                      id={`mr-batch-qty-${b.recipeId}`}
                       dir="ltr"
                       type="number"
                       min={1}
@@ -111,8 +112,9 @@ export function MultiRecipeItemsStep({
                   </div>
 
                   <div className="space-y-1">
-                    <Label className="text-xs">تالف متوقع (اختياري)</Label>
+                    <Label htmlFor={`mr-scrap-qty-${b.recipeId}`} className="text-xs">تالف متوقع (اختياري)</Label>
                     <Input
+                      id={`mr-scrap-qty-${b.recipeId}`}
                       dir="ltr"
                       type="number"
                       min={0}
@@ -166,7 +168,7 @@ export function MultiRecipeItemsStep({
                         type="button"
                         variant="outline"
                         size="sm"
-                        className="h-6 text-[11px] px-2 border-[var(--sem-warn)]/50 hover:bg-[var(--sem-warn-bg)] text-[var(--sem-warn)]"
+                        className="h-6 text-xs px-2 border-[var(--sem-warn)]/50 hover:bg-[var(--sem-warn-bg)] text-[var(--sem-warn)]"
                         onClick={() => {
                           const m = rDto.requiredBatchMultiple;
                           const target = Math.ceil(b.batchQty / m) * m;
@@ -208,8 +210,9 @@ export function MultiRecipeItemsStep({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-lg border bg-muted/20 p-3">
           {onLinkedWorkOrderIdChange && (
             <div className="space-y-1">
-              <Label className="text-xs">معرف امر الشغل المرتبط (اختياري)</Label>
+              <Label htmlFor="mr-linked-wo-id" className="text-xs">معرف امر الشغل المرتبط (اختياري)</Label>
               <Input
+                id="mr-linked-wo-id"
                 dir="ltr"
                 type="number"
                 min={1}
@@ -222,8 +225,9 @@ export function MultiRecipeItemsStep({
           )}
           {onNotesChange && (
             <div className="space-y-1">
-              <Label className="text-xs">ملاحظات التشغيلة (اختياري)</Label>
+              <Label htmlFor="mr-batch-notes" className="text-xs">ملاحظات التشغيلة (اختياري)</Label>
               <Input
+                id="mr-batch-notes"
                 className="h-8 text-sm"
                 value={notes}
                 onChange={(e) => onNotesChange(e.target.value)}

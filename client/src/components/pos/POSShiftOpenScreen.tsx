@@ -58,8 +58,9 @@ export function POSShiftOpenScreen({
             <div style={{ marginBottom: 8, padding: "8px 12px", background: C.amberSoft, border: `1px solid ${C.amber}`, borderRadius: 9, fontSize: 12, color: C.fg, fontWeight: 700 }}>
               حسابك بلا فرعٍ مُسنَد — اختر الفرع الذي تعمل منه كي لا تُنسَب المبيعات لفرعٍ خاطئ.
             </div>
-            <label style={{ fontSize: 13.5, fontWeight: 700, display: "block", marginBottom: 6, color: C.fg }}>الفرع</label>
+            <label htmlFor="pos-shift-branch" style={{ fontSize: 13.5, fontWeight: 700, display: "block", marginBottom: 6, color: C.fg }}>الفرع</label>
             <AppSelect
+              id="pos-shift-branch"
               value={String(pickedBranch ?? "")}
               onValueChange={(value) => setPickedBranch(value ? Number(value) : null)}
               style={{ width: "100%", height: 48, border: `1.5px solid ${pickedBranch == null ? C.danger : C.border}`, borderRadius: 10, background: C.muted, color: C.fg, fontFamily: "inherit", fontSize: 15, fontWeight: 700, padding: "0 12px", outline: "none", boxSizing: "border-box" }}
@@ -70,8 +71,9 @@ export function POSShiftOpenScreen({
           </div>
         )}
         <div style={{ marginBottom: 16 }}>
-          <label style={{ fontSize: 13.5, fontWeight: 700, display: "block", marginBottom: 6, color: C.fg }}>الرصيد الافتتاحي لدرج الكاشير (د.ع)</label>
+          <label htmlFor="pos-shift-opening" style={{ fontSize: 13.5, fontWeight: 700, display: "block", marginBottom: 6, color: C.fg }}>الرصيد الافتتاحي لدرج الكاشير (د.ع)</label>
           <input
+            id="pos-shift-opening"
             dir="ltr" value={opening}
             onChange={(e) => setOpening(e.target.value)}
             style={{ width: "100%", height: 48, border: `1.5px solid ${C.border}`, borderRadius: 10, background: C.muted, color: C.fg, fontFamily: "inherit", fontSize: 18, fontWeight: 800, padding: "0 14px", outline: "none", textAlign: "right", boxSizing: "border-box" }}

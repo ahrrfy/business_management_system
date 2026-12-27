@@ -51,7 +51,7 @@ describe("Online Order Unified Invoice Printing", () => {
     expect(printData.invoiceNumber).toBe("ORD-2026-1045");
     expect(printData.barcode).toBe("ORD-2026-1045");
     expect(printData.qrPayload).toBe("ORD-2026-1045");
-    expect(printData.paymentMethod).toBe("الدفع عند الاستلام (COD)");
+    expect(printData.paymentMethod).toBe("الدفع عند الاستلام");
     expect(printData.customerName).toBe("علي حسن");
     expect(printData.customerPhone).toBe("07701234567");
     expect(printData.customerAddress).toBe("بغداد — الكرادة - شارع 14 رمضان");

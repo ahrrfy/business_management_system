@@ -435,8 +435,10 @@ export default function DigitalWallets() {
 
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1">
-                <label className="text-sm font-medium">الرمز</label>
+                <label htmlFor="dw-code" className="text-sm font-medium">الرمز</label>
                 <Input
+                  id="dw-code"
+                  aria-label="رمز الجهاز أو المحفظة"
                   value={fCode}
                   disabled={editing}
                   onChange={(e) => setFCode(e.target.value.toUpperCase())}
@@ -446,8 +448,8 @@ export default function DigitalWallets() {
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-sm font-medium">الاسم</label>
-                <Input value={fName} onChange={(e) => setFName(e.target.value)} placeholder="جهاز الكاشير الرئيسي" dir="auto" autoFocus />
+                <label htmlFor="dw-name" className="text-sm font-medium">الاسم</label>
+                <Input id="dw-name" aria-label="اسم الجهاز أو المحفظة" value={fName} onChange={(e) => setFName(e.target.value)} placeholder="جهاز الكاشير الرئيسي" dir="auto" autoFocus />
               </div>
             </div>
           </div>

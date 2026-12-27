@@ -237,7 +237,7 @@ async function queryAttributedReturnRows(
       returnPos: sql<string>`CAST(COALESCE(SUM(
         CASE
           WHEN ${isBadDebtWriteOff}
-          THEN ABS(${accountingEntries.amount}) * ${nonDeliveryRatioSql} * ${nonDigitalRatioSql} * ${effectiveShare}
+          THEN ${accountingEntries.amount} * ${nonDeliveryRatioSql} * ${nonDigitalRatioSql} * ${effectiveShare}
           ELSE GREATEST(0, ABS(${accountingEntries.revenue}) - ${effectiveDeliveryRevReturnSql}) * ${effectiveShare}
         END
       ), 0) AS CHAR)`,
@@ -299,23 +299,26 @@ async function queryAttributedReturnRows(
   const out: RawAttributedReturnRow[] = [];
   for (const r of rows) {
     if (r.invoiceId == null || r.sellerId == null) continue;
-    const absRet = round2(money(r.returnPos).abs());
-    if (absRet.lte(0)) continue;
+    const isBadDebtWriteOff = Number(r.isBadDebt) === 1;
+    const returnBase = isBadDebtWriteOff
+      ? round2(money(r.returnPos))
+      : round2(money(r.returnPos).abs());
+    if (isBadDebtWriteOff ? returnBase.isZero() : returnBase.lte(0)) continue;
     const isFullVoid =
       r.invoiceStatus === "RETURNED" ||
       r.invoiceStatus === "CANCELLED" ||
       r.invoiceStatus === "SUPERSEDED";
     const fullVoidSourceType =
-      !r.isBadDebt && isFullVoid && (r.sourceType === "WORKORDER" || r.sourceType === "ONLINE")
+      !isBadDebtWriteOff && isFullVoid && (r.sourceType === "WORKORDER" || r.sourceType === "ONLINE")
         ? (r.sourceType as "WORKORDER" | "ONLINE")
         : null;
     out.push({
       invoiceId: Number(r.invoiceId),
       sellerId: Number(r.sellerId),
-      returnBase: absRet,
+      returnBase,
       returnCostBase: round2(money(r.returnCostPos ?? "0").abs()),
       returnPeriod: String(r.returnPeriod),
-      isBadDebtWriteOff: Number(r.isBadDebt) === 1,
+      isBadDebtWriteOff,
       isFullVoid,
       shareRatio: money(r.shareRatio ?? "1"),
       fullVoidSourceType,

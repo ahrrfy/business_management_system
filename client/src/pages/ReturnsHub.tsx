@@ -382,70 +382,136 @@ export default function ReturnsHub() {
         backLabel="الرئيسية"
       />
 
-      {/* شريط مدمج موحد للتبديل بين منفذَي المبيعات والمشتريات ووضع البوابة أو السجل */}
+      {/* شريط مدمج موحد للتبديل بين منفذَي المبيعات والمشتريات ووضع البوابة أو السجل — نمط macOS Sequoia Segmented Control */}
       <Card className="py-1.5 gap-0">
         <CardContent className="px-3 py-0 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div
+            role="tablist"
+            aria-label="منفذ المرتجعات"
+            onKeyDown={(e) => {
+              if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+              const order = [
+                ...(canAccessSalesPortal ? (["sales"] as const) : []),
+                ...(canAccessPurchasePortal ? (["purchases"] as const) : []),
+              ];
+              if (order.length < 2) return;
+              const idx = order.indexOf(portalMode);
+              if (idx < 0) return;
+              e.preventDefault();
+              const delta = e.key === "ArrowLeft" ? 1 : -1;
+              const nextIdx = (idx + delta + order.length) % order.length;
+              switchPortal(order[nextIdx]!);
+              const tabs = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+              tabs[nextIdx]?.focus();
+            }}
+            className="inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] backdrop-blur-lg [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
             {canAccessSalesPortal && (
               <button
                 type="button"
+                role="tab"
+                aria-selected={portalMode === "sales"}
                 onClick={() => switchPortal("sales")}
+                onFocus={(e) =>
+                  e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })
+                }
                 className={cn(
-                  "inline-flex items-center gap-2 rounded-md border px-2.5 py-1 text-xs font-bold transition-colors cursor-pointer",
+                  "inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border px-3 py-1 text-xs font-semibold transition-all duration-150 cursor-pointer outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]",
                   portalMode === "sales"
-                    ? "border-primary bg-primary text-primary-foreground shadow-xs"
-                    : "border-border bg-background text-muted-foreground hover:bg-muted/50 hover:text-foreground",
+                    ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] font-bold text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+                    : "border-transparent bg-transparent text-muted-foreground hover:text-foreground",
                 )}
               >
-                <ShoppingCart className="size-3.5" aria-hidden />
+                <ShoppingCart className="size-3.5 text-primary" aria-hidden />
                 <span>مرتجعات المبيعات (العملاء والتجزئة)</span>
               </button>
             )}
             {canAccessPurchasePortal && (
               <button
                 type="button"
+                role="tab"
+                aria-selected={portalMode === "purchases"}
                 onClick={() => switchPortal("purchases")}
+                onFocus={(e) =>
+                  e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })
+                }
                 className={cn(
-                  "inline-flex items-center gap-2 rounded-md border px-2.5 py-1 text-xs font-bold transition-colors cursor-pointer",
+                  "inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border px-3 py-1 text-xs font-semibold transition-all duration-150 cursor-pointer outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]",
                   portalMode === "purchases"
-                    ? "border-[var(--sem-info)] bg-[var(--sem-info)] text-background shadow-xs"
-                    : "border-border bg-background text-muted-foreground hover:bg-muted/50 hover:text-foreground",
+                    ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] font-bold text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+                    : "border-transparent bg-transparent text-muted-foreground hover:text-foreground",
                 )}
               >
-                <Building2 className="size-3.5" aria-hidden />
+                <Building2 className="size-3.5 text-[var(--sem-info)]" aria-hidden />
                 <span>مرتجعات الشراء (الموردين والشركات)</span>
               </button>
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div
+            role="tablist"
+            aria-label="وضع عرض المرتجعات"
+            onKeyDown={(e) => {
+              if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+              const order = [
+                ...(canCreateActivePortal ? (["create"] as const) : []),
+                ...(canViewActiveHistory ? (["history"] as const) : []),
+              ];
+              if (order.length < 2) return;
+              const idx = order.indexOf(subTab);
+              if (idx < 0) return;
+              e.preventDefault();
+              const delta = e.key === "ArrowLeft" ? 1 : -1;
+              const nextIdx = (idx + delta + order.length) % order.length;
+              switchSubTab(order[nextIdx]!);
+              const tabs = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+              tabs[nextIdx]?.focus();
+            }}
+            className="inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] backdrop-blur-lg [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
             {canCreateActivePortal && (
-              <Button
+              <button
                 type="button"
-                variant={subTab === "create" ? "default" : "outline"}
-                size="sm"
+                role="tab"
+                aria-selected={subTab === "create"}
                 onClick={() => switchSubTab("create")}
-                className="text-xs h-7 gap-1.5"
+                onFocus={(e) =>
+                  e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })
+                }
+                className={cn(
+                  "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1 text-xs font-semibold transition-all duration-150 cursor-pointer outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]",
+                  subTab === "create"
+                    ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] font-bold text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+                    : "border-transparent bg-transparent text-muted-foreground hover:text-foreground",
+                )}
               >
-                <RotateCcw className="size-3.5" />
+                <RotateCcw className="size-3.5" aria-hidden />
                 <span>بوابة الإرجاع والتسوية الفورية</span>
-              </Button>
+              </button>
             )}
             {canViewActiveHistory && (
-              <Button
+              <button
                 type="button"
-                variant={subTab === "history" ? "default" : "outline"}
-                size="sm"
+                role="tab"
+                aria-selected={subTab === "history"}
                 onClick={() => switchSubTab("history")}
-                className="text-xs h-7 gap-1.5"
+                onFocus={(e) =>
+                  e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })
+                }
+                className={cn(
+                  "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1 text-xs font-semibold transition-all duration-150 cursor-pointer outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]",
+                  subTab === "history"
+                    ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] font-bold text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+                    : "border-transparent bg-transparent text-muted-foreground hover:text-foreground",
+                )}
               >
-                <History className="size-3.5" />
+                <History className="size-3.5" aria-hidden />
                 <span>
                   {portalMode === "sales"
                     ? "سجل وأرشيف مرتجعات المبيعات"
                     : "سجل وأرشيف مرتجعات المشتريات"}
                 </span>
-              </Button>
+              </button>
             )}
           </div>
         </CardContent>
@@ -490,7 +556,7 @@ export default function ReturnsHub() {
                 <Clock className="size-4 text-muted-foreground" aria-hidden />
                 <span>العمليات المنجزة في هذه الجلسة ({recentOps.length})</span>
               </div>
-              <span className="text-[11px] text-muted-foreground font-normal">
+              <span className="text-2xs text-muted-foreground font-normal">
                 يمكنك إعادة طباعة أي إيصال أو سند بنقرة واحدة
               </span>
             </CardTitle>
@@ -518,7 +584,7 @@ export default function ReturnsHub() {
                         <Badge
                           variant="outline"
                           className={cn(
-                            "text-[10px] px-1.5 py-0.5",
+                            "text-2xs px-1.5 py-0.5",
                             op.type === "SALES"
                               ? "border-primary text-primary"
                               : "border-[var(--sem-info)]/40 bg-[var(--sem-info-bg)] text-[var(--sem-info)]"
@@ -531,7 +597,7 @@ export default function ReturnsHub() {
                       <TableCell className="p-2.5">{op.method}</TableCell>
                       <TableCell className="p-2.5 font-mono font-bold text-foreground">{fmt(op.amount)}</TableCell>
                       <TableCell className="p-2.5 text-muted-foreground">{op.itemsCount} قطعة</TableCell>
-                      <TableCell className="p-2.5 text-muted-foreground font-mono text-[11px]">{op.date}</TableCell>
+                      <TableCell className="p-2.5 text-muted-foreground font-mono text-2xs">{op.date}</TableCell>
                       <TableCell className="p-2.5 text-center">
                         <Button
                           type="button"

@@ -106,7 +106,7 @@ export default function ExchangeAccounts() {
         header: "الحالة",
         accessorKey: "isActive",
         cell: ({ row }) => (
-          <span className={`text-[11px] rounded-full px-2 py-0.5 ${row.original.isActive ? "badge-status-active" : "badge-stock-out"}`}>
+          <span className={`text-2xs rounded-full px-2 py-0.5 ${row.original.isActive ? "badge-status-active" : "badge-stock-out"}`}>
             {row.original.isActive ? "فعّالة" : "معطَّلة"}
           </span>
         ),
@@ -330,25 +330,41 @@ function ExchangeFormDialog({
   const pending = create.isPending || update.isPending;
 
   return (
-    <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4" dir="rtl">
-      <Card className="w-full max-w-xl p-5">
-        <h3 className="text-lg font-semibold mb-3">{isEdit ? "تعديل صيرفة" : "صيرفة جديدة"}</h3>
+    <div
+      className="fixed inset-0 bg-black/40 backdrop-blur-xs z-50 flex items-center justify-center p-4"
+      dir="rtl"
+      onClick={onClose}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          onClose();
+        }
+      }}
+    >
+      <Card
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="exchange-account-dialog-title"
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-xl p-5"
+      >
+        <h3 id="exchange-account-dialog-title" className="text-lg font-semibold mb-3">{isEdit ? "تعديل صيرفة" : "صيرفة جديدة"}</h3>
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
-            <label className="text-xs text-muted-foreground mb-1 block">اسم الصيرفة *</label>
-            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="مثال: صيرفة الرشيد" />
+            <label htmlFor="exch-acc-name" className="text-xs text-muted-foreground mb-1 block">اسم الصيرفة *</label>
+            <Input id="exch-acc-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="مثال: صيرفة الرشيد" />
           </div>
           <div>
             <label className="text-xs text-muted-foreground mb-1 block">الهاتف</label>
             <IntlPhoneInput value={phone} onChange={setPhone} ariaLabel="رقم هاتف جهة الصرافة" />
           </div>
           <div>
-            <label className="text-xs text-muted-foreground mb-1 block">الرمز القديم (اختياري)</label>
-            <Input value={legacyCode} onChange={(e) => setLegacyCode(e.target.value)} />
+            <label htmlFor="exch-acc-code" className="text-xs text-muted-foreground mb-1 block">الرمز القديم (اختياري)</label>
+            <Input id="exch-acc-code" value={legacyCode} onChange={(e) => setLegacyCode(e.target.value)} />
           </div>
           <div>
-            <label className="text-xs text-muted-foreground mb-1 block">ملاحظات</label>
-            <Input value={notes} onChange={(e) => setNotes(e.target.value)} />
+            <label htmlFor="exch-acc-notes" className="text-xs text-muted-foreground mb-1 block">ملاحظات</label>
+            <Input id="exch-acc-notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
           </div>
 
           {!isEdit && (
@@ -357,23 +373,23 @@ function ExchangeFormDialog({
                 رصيد افتتاحي (اختياري) — حدّد الاتجاه: «لنا» أموالنا لدى الصيرفة، «علينا» نحن مدينون لها
               </div>
               <div>
-                <label className="text-xs text-muted-foreground mb-1 block">رصيد دينار افتتاحي</label>
+                <label htmlFor="exch-acc-open-iqd" className="text-xs text-muted-foreground mb-1 block">رصيد دينار افتتاحي</label>
                 <div className="flex gap-2">
-                  <MoneyInput value={openIqd} onChange={setOpenIqd} placeholder="0.00" className="flex-1" />
+                  <MoneyInput id="exch-acc-open-iqd" ariaLabel="رصيد دينار افتتاحي" value={openIqd} onChange={setOpenIqd} placeholder="0.00" className="flex-1" />
                   <SignToggle value={signIqd} onChange={setSignIqd} />
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="text-xs text-muted-foreground mb-1 block">رصيد دولار افتتاحي</label>
+                  <label htmlFor="exch-acc-open-usd" className="text-xs text-muted-foreground mb-1 block">رصيد دولار افتتاحي</label>
                   <div className="flex gap-2">
-                    <MoneyInput value={openUsd} onChange={setOpenUsd} placeholder="0.00" className="flex-1" />
+                    <MoneyInput id="exch-acc-open-usd" ariaLabel="رصيد دولار افتتاحي" value={openUsd} onChange={setOpenUsd} placeholder="0.00" className="flex-1" />
                     <SignToggle value={signUsd} onChange={setSignUsd} />
                   </div>
                 </div>
                 <div>
-                  <label className="text-xs text-muted-foreground mb-1 block">سعر كلفة الدولار</label>
-                  <MoneyInput value={openRate} onChange={setOpenRate} decimals={4} placeholder="1450" />
+                  <label htmlFor="exch-acc-open-rate" className="text-xs text-muted-foreground mb-1 block">سعر كلفة الدولار</label>
+                  <MoneyInput id="exch-acc-open-rate" ariaLabel="سعر كلفة الدولار" value={openRate} onChange={setOpenRate} decimals={4} placeholder="1450" />
                 </div>
               </div>
             </>
@@ -392,18 +408,26 @@ function ExchangeFormDialog({
 /** مفتاح ثنائي صريح لاتجاه الرصيد الافتتاحي — لنا (أخضر) أو علينا (أحمر)، بدل الاعتماد على إشارة سالبة مكتومة. */
 function SignToggle({ value, onChange }: { value: 1 | -1; onChange: (v: 1 | -1) => void }) {
   return (
-    <div className="flex shrink-0 rounded-md border border-input overflow-hidden text-xs">
+    <div
+      role="radiogroup"
+      aria-label="اتجاه الرصيد الافتتاحي"
+      className="flex shrink-0 rounded-md border border-input overflow-hidden text-xs"
+    >
       <button
         type="button"
+        role="radio"
+        aria-checked={value === 1}
         onClick={() => onChange(1)}
-        className={`px-2.5 font-medium transition-colors ${value === 1 ? "bg-money-positive/15 text-money-positive" : "text-muted-foreground hover:bg-muted"}`}
+        className={`px-2.5 font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${value === 1 ? "bg-[var(--sem-pos-bg)] text-money-positive font-semibold" : "text-muted-foreground hover:bg-muted"}`}
       >
         لنا
       </button>
       <button
         type="button"
+        role="radio"
+        aria-checked={value === -1}
         onClick={() => onChange(-1)}
-        className={`px-2.5 font-medium border-r border-input transition-colors ${value === -1 ? "bg-money-negative/15 text-money-negative" : "text-muted-foreground hover:bg-muted"}`}
+        className={`px-2.5 font-medium border-r border-input transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${value === -1 ? "bg-[var(--sem-neg-bg)] text-money-negative font-semibold" : "text-muted-foreground hover:bg-muted"}`}
       >
         علينا
       </button>

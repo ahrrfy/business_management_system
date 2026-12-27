@@ -21,7 +21,7 @@ export function HorizontalMillimeterRuler({ widthMm, widthPx, marginSideMm }: Ho
     <div
       dir="ltr"
       aria-hidden="true"
-      className="relative mb-1.5 h-6 select-none overflow-hidden rounded-t-md border border-border/80 bg-card/90 text-[9px] font-mono text-muted-foreground shadow-2xs"
+      className="relative mb-1.5 h-7 select-none overflow-hidden rounded-t-md border border-border/80 bg-card/90 text-xs font-mono text-muted-foreground shadow-2xs"
       style={{ width: `${widthPx}px` }}
     >
       {/* تظليل مناطق الهامش الأيسر والأيمن */}
@@ -47,7 +47,7 @@ export function HorizontalMillimeterRuler({ widthMm, widthPx, marginSideMm }: Ho
             style={{ left: `${leftPct}%`, transform: "translateX(-50%)" }}
           >
             {major && mm > 0 && mm < widthMm && (
-              <span className="mb-0.5 text-[8.5px] leading-none font-semibold text-foreground/70">
+              <span className="mb-0.5 text-2xs leading-none font-semibold text-foreground/70">
                 {mm}
               </span>
             )}
@@ -57,7 +57,7 @@ export function HorizontalMillimeterRuler({ widthMm, widthPx, marginSideMm }: Ho
           </div>
         );
       })}
-      <span className="absolute right-1.5 top-0.5 rounded bg-background/85 px-1 text-[8px] font-bold text-foreground/75">
+      <span className="absolute right-1.5 top-0.5 rounded bg-background/85 px-1 text-2xs font-bold text-foreground/75">
         {widthMm}mm
       </span>
     </div>
@@ -110,9 +110,15 @@ export function FloatingStudioBar({
     <div className="sticky bottom-3 z-20 mx-auto mt-4 flex w-fit flex-wrap items-center justify-center gap-1.5 rounded-2xl border border-border/80 bg-card/95 px-2.5 py-1.5 shadow-lg backdrop-blur-md">
       {/* عرض الورق الحراري 80مم / 58مم */}
       {(surface === "thermal80" || surface === "workOrder80" || surface === "shiftClose80") && (
-        <div className="flex items-center rounded-lg border border-border/70 bg-muted/50 p-0.5 text-[11px] font-bold">
+        <div
+          role="tablist"
+          aria-label="عرض الورق الحراري"
+          className="flex items-center rounded-lg border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-0.5 text-xs font-bold shadow-[var(--macos-trough-shadow)]"
+        >
           <button
             type="button"
+            role="tab"
+            aria-selected={paperWidthMm === 80}
             onClick={() => onPaperWidthChange(80)}
             className={`rounded-md px-2 py-1 transition ${
               paperWidthMm === 80 ? "bg-card text-foreground shadow-2xs" : "text-muted-foreground hover:text-foreground"
@@ -122,6 +128,8 @@ export function FloatingStudioBar({
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={paperWidthMm === 58}
             onClick={() => onPaperWidthChange(58)}
             className={`rounded-md px-2 py-1 transition ${
               paperWidthMm === 58 ? "bg-card text-foreground shadow-2xs" : "text-muted-foreground hover:text-foreground"
@@ -136,35 +144,39 @@ export function FloatingStudioBar({
       <div className="flex items-center gap-0.5 rounded-lg border border-border/70 bg-muted/40 px-1 py-0.5">
         <button
           type="button"
+          aria-label="تصغير العرض"
           onClick={() => onZoomChange(Math.max(60, zoom - 10))}
           className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-card hover:text-foreground"
           title="تصغير (Ctrl -)"
         >
-          <Minus className="size-3.5" />
+          <Minus aria-hidden className="size-3.5" />
         </button>
         <button
           type="button"
+          aria-label="إعادة التكبير إلى 100%"
           onClick={() => onZoomChange(100)}
-          className="min-w-[44px] text-center font-mono text-[11px] font-bold text-foreground hover:text-primary"
+          className="min-w-[44px] text-center font-mono text-xs font-bold text-foreground hover:text-primary"
           title="إعادة التكبير إلى 100%"
         >
           {zoom}%
         </button>
         <button
           type="button"
+          aria-label="تكبير العرض"
           onClick={() => onZoomChange(Math.min(140, zoom + 10))}
           className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-card hover:text-foreground"
           title="تكبير (Ctrl +)"
         >
-          <Plus className="size-3.5" />
+          <Plus aria-hidden className="size-3.5" />
         </button>
         <button
           type="button"
+          aria-label="ملاءمة الشاشة"
           onClick={() => onZoomChange(surface === "a4" || surface === "purchaseA4" || surface === "voucherA4" || surface === "statementA4" ? 85 : 100)}
           className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-card hover:text-foreground"
           title="ملاءمة الشاشة"
         >
-          <Maximize2 className="size-3" />
+          <Maximize2 aria-hidden className="size-3" />
         </button>
       </div>
 
@@ -172,7 +184,7 @@ export function FloatingStudioBar({
       <button
         type="button"
         onClick={onToggleRulers}
-        className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-bold transition ${
+        className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-xs font-bold transition ${
           showRulers
             ? "border-primary/40 bg-primary/10 text-primary"
             : "border-border/70 bg-background text-muted-foreground hover:text-foreground"
@@ -186,7 +198,7 @@ export function FloatingStudioBar({
       <button
         type="button"
         onClick={onToggleGuides}
-        className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-bold transition ${
+        className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-xs font-bold transition ${
           showGuides
             ? "border-primary/40 bg-primary/10 text-primary"
             : "border-border/70 bg-background text-muted-foreground hover:text-foreground"
@@ -200,7 +212,7 @@ export function FloatingStudioBar({
       <button
         type="button"
         onClick={onToggleSnapGrid}
-        className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-bold transition ${
+        className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-xs font-bold transition ${
           snapGrid
             ? "border-primary/40 bg-primary/10 text-primary"
             : "border-border/70 bg-background text-muted-foreground hover:text-foreground"
@@ -211,12 +223,13 @@ export function FloatingStudioBar({
       </button>
 
       {/* محاكي السيناريوهات الـ 5 الحية (نقدي / مطوّلة / توصيل COD / آجل / بطاقة) */}
-      <label className="inline-flex h-7 items-center gap-1 rounded-lg border border-border/70 bg-background px-2 text-[11px] font-bold text-foreground">
+      <label className="inline-flex h-7 items-center gap-1 rounded-lg border border-border/70 bg-background px-2 text-xs font-bold text-foreground">
         <Eye className="size-3.5 text-muted-foreground" />
         <select
+          aria-label="سيناريو محاكاة الفاتورة"
           value={sampleScenario}
           onChange={(e) => onSampleScenarioChange(e.target.value as PrintSampleScenario)}
-          className="bg-transparent text-[11px] font-bold outline-none"
+          className="bg-transparent text-xs font-bold outline-none"
           title="محاكاة بيانات فاتورة حقيقية لاختبار الشروط والتنسيق"
         >
           {(Object.keys(SCENARIO_LABELS) as PrintSampleScenario[]).map((k) => (

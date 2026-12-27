@@ -239,7 +239,7 @@ export function StorefrontTrackingPanel({
                   <p className="text-xs font-black text-slate-900 dark:text-white">
                     رمز استلام الطلب
                   </p>
-                  <p className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                  <p className="text-2xs font-bold text-slate-500 dark:text-slate-400">
                     سلم هذا الرمز للمندوب يدا بيد عند استلام شحنتك
                   </p>
                 </div>
@@ -273,7 +273,7 @@ export function StorefrontTrackingPanel({
                             orderNumber: trackResult.orderNumber,
                           });
                         }}
-                        className="mt-1 inline-flex items-center gap-1 text-[11px] font-bold text-[var(--sem-warn)] hover:underline"
+                        className="mt-1 inline-flex items-center gap-1 text-2xs font-bold text-[var(--sem-warn)] hover:underline"
                       >
                         <Star aria-hidden className="size-3 fill-current" />
                         <span>اضف تقييمك وتجربتك لهذا المنتج</span>

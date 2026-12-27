@@ -210,7 +210,7 @@ export function WorkOrderKanbanCard({
           {(() => {
             const st = deriveWoDeliveryState(o.consignmentStatus, o.parcelStatus);
             return st !== "NONE" ? (
-              <span className="inline-flex items-center gap-1 rounded bg-[var(--sem-warn-bg)] text-[var(--sem-warn)] px-1.5 py-0.5 text-2xs font-bold shrink-0 ms-auto" title={o.deliveryPartyName ? `مع ${o.deliveryPartyName}` : undefined}>
+              <span className="inline-flex items-center gap-1 rounded bg-[var(--sem-warn-bg)] text-[var(--sem-warn)] px-1.5 py-0.5 text-xs font-bold shrink-0 ms-auto" title={o.deliveryPartyName ? `مع ${o.deliveryPartyName}` : undefined}>
                 <Truck aria-hidden className="size-3" /> {woDeliveryStateLabel(st)}
               </span>
             ) : null;
@@ -326,7 +326,7 @@ export function WorkOrderKanbanCard({
           {!ghost && onAdvance && o.status === "RECEIVED" && o.assignedTo != null && (
             <button
               type="button"
-              className="wob-btn wob-btn-primary h-6 px-2 text-[10.5px]"
+              className="wob-btn wob-btn-primary h-7 px-2.5 text-xs"
               disabled={advancePending}
               onClick={() => onAdvance(o, "IN_PROGRESS")}
               title="بدء التنفيذ وخصم المواد تلقائياً"
@@ -337,7 +337,7 @@ export function WorkOrderKanbanCard({
           {!ghost && onAdvance && o.status === "IN_PROGRESS" && (
             <button
               type="button"
-              className="wob-btn wob-btn-primary h-6 px-2 text-[10.5px]"
+              className="wob-btn wob-btn-primary h-7 px-2.5 text-xs"
               disabled={advancePending}
               onClick={() => onAdvance(o, "READY")}
               title="تحويل الأمر إلى جاهز للتسليم"
@@ -347,7 +347,7 @@ export function WorkOrderKanbanCard({
           )}
           {!ghost && o.status === "READY" && (
             <span
-              className="inline-flex items-center gap-1 rounded-md border bg-muted/60 px-2 py-0.5 text-[10.5px] font-semibold text-muted-foreground"
+              className="inline-flex items-center gap-1 rounded-md border bg-muted/60 px-2 py-0.5 text-xs font-semibold text-muted-foreground"
               title={o.hasDelivery ? "يُسنَد للتوصيل من محطة الاستقبال" : "يُسلَّم للعميل من محطة الاستقبال"}
             >
               {o.hasDelivery ? (

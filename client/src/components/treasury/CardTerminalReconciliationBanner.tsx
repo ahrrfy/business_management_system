@@ -86,14 +86,14 @@ export function CardTerminalReconciliationBanner({
         <div className="rounded-md border bg-background px-3 py-2">
           <div className="text-xs text-muted-foreground">إجمالي صافي شريط البطاقة</div>
           <div className="mt-0.5 text-base font-bold tabular-nums">{fmtAr(data.netTotal)} د.ع</div>
-          <div className="mt-0.5 text-[11px] text-muted-foreground tabular-nums">
+          <div className="mt-0.5 text-2xs text-muted-foreground tabular-nums">
             وارد {fmtAr(data.inTotal)} ({data.inCount.toLocaleString("ar-IQ-u-nu-latn")}) · صادر {fmtAr(data.outTotal)} ({data.outCount.toLocaleString("ar-IQ-u-nu-latn")})
           </div>
         </div>
         <div className="rounded-md border bg-background px-3 py-2">
           <div className="text-xs text-muted-foreground">مقبوضات البطاقة عبر الورديات</div>
           <div className="mt-0.5 text-base font-bold tabular-nums">{fmtAr(data.shiftNetTotal)} د.ع</div>
-          <div className="mt-0.5 text-[11px] text-muted-foreground tabular-nums">
+          <div className="mt-0.5 text-2xs text-muted-foreground tabular-nums">
             {(data.shiftInCount + data.shiftOutCount).toLocaleString("ar-IQ-u-nu-latn")} حركة على تقارير الورديات (Z)
           </div>
         </div>
@@ -106,7 +106,7 @@ export function CardTerminalReconciliationBanner({
         >
           <div className="text-xs text-muted-foreground">حركات بطاقة إدارية خارج الورديات</div>
           <div className="mt-0.5 text-base font-bold tabular-nums">{fmtAr(shiftlessNetTotal)} د.ع</div>
-          <div className="mt-0.5 text-[11px] text-muted-foreground tabular-nums">
+          <div className="mt-0.5 text-2xs text-muted-foreground tabular-nums">
             {(data.shiftlessInCount + data.shiftlessOutCount).toLocaleString("ar-IQ-u-nu-latn")} حركة بلا وردية (سندات قبض/صرف مباشرة)
           </div>
         </div>

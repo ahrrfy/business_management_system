@@ -851,15 +851,15 @@ export default function KioskView({
             {/* اختيار الفرع — الموظّف فقط؛ في وضع الجهاز الفرع مفروض خادمياً */}
             {!isDevice ? (
               <div className="kpc-field">
-                <label>الفرع</label>
-                <select value={staffBranchId ?? ""} onChange={(e) => setTweak("branchId", e.target.value ? Number(e.target.value) : null)}>
+                <label htmlFor="kpc-staff-branch">الفرع</label>
+                <select id="kpc-staff-branch" value={staffBranchId ?? ""} onChange={(e) => setTweak("branchId", e.target.value ? Number(e.target.value) : null)}>
                   {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
                 </select>
               </div>
             ) : (
               <div className="kpc-field">
-                <label>الفرع (مفروض على هذا الجهاز)</label>
-                <input type="text" value={branchName} readOnly disabled />
+                <label htmlFor="kpc-device-branch">الفرع (مفروض على هذا الجهاز)</label>
+                <input id="kpc-device-branch" type="text" value={branchName} readOnly disabled />
               </div>
             )}
 
@@ -872,21 +872,21 @@ export default function KioskView({
             </div>
 
             <div className="kpc-field">
-              <label>مدّة عرض كل منتج: {settings.rotateSec} ث</label>
+              <label htmlFor="kpc-rotate-sec">مدّة عرض كل منتج: {settings.rotateSec} ث</label>
               <div className="kpc-row">
-                <input type="range" min={3} max={15} step={1} value={settings.rotateSec} onChange={(e) => setTweak("rotateSec", Number(e.target.value))} />
+                <input id="kpc-rotate-sec" type="range" min={3} max={15} step={1} value={settings.rotateSec} onChange={(e) => setTweak("rotateSec", Number(e.target.value))} />
               </div>
             </div>
             <div className="kpc-field">
-              <label>مدّة بقاء بطاقة السعر: {settings.priceDuration} ث</label>
+              <label htmlFor="kpc-price-duration">مدّة بقاء بطاقة السعر: {settings.priceDuration} ث</label>
               <div className="kpc-row">
-                <input type="range" min={3} max={15} step={1} value={settings.priceDuration} onChange={(e) => setTweak("priceDuration", Number(e.target.value))} />
+                <input id="kpc-price-duration" type="range" min={3} max={15} step={1} value={settings.priceDuration} onChange={(e) => setTweak("priceDuration", Number(e.target.value))} />
               </div>
             </div>
             <div className="kpc-field">
-              <label>كِبَر السعر: {settings.priceScale.toFixed(2)}×</label>
+              <label htmlFor="kpc-price-scale">كِبَر السعر: {settings.priceScale.toFixed(2)}×</label>
               <div className="kpc-row">
-                <input type="range" min={0.8} max={1.4} step={0.05} value={settings.priceScale} onChange={(e) => setTweak("priceScale", Number(e.target.value))} />
+                <input id="kpc-price-scale" type="range" min={0.8} max={1.4} step={0.05} value={settings.priceScale} onChange={(e) => setTweak("priceScale", Number(e.target.value))} />
               </div>
             </div>
 
@@ -904,12 +904,13 @@ export default function KioskView({
             </label>
 
             <div className="kpc-field">
-              <label>نص رمز QR للمتجر الرسمي</label>
-              <input type="text" value={settings.contactLabel} onChange={(e) => setTweak("contactLabel", e.target.value)} />
+              <label htmlFor="kpc-contact-label">نص رمز QR للمتجر الرسمي</label>
+              <input id="kpc-contact-label" type="text" value={settings.contactLabel} onChange={(e) => setTweak("contactLabel", e.target.value)} />
             </div>
             <div className="kpc-field">
-              <label>رابط رمز QR (المتجر أو واتساب)</label>
+              <label htmlFor="kpc-contact-url">رابط رمز QR (المتجر أو واتساب)</label>
               <input
+                id="kpc-contact-url"
                 type="text"
                 value={settings.contactUrl}
                 placeholder={OFFICIAL_STORE_QR_URL}

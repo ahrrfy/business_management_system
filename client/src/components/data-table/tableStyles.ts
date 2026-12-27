@@ -15,15 +15,15 @@
 
 /** كلاس ترويسة الجدول: خلفية باهتة + سُمك + محاذاة اتّجاه القراءة (RTL يعطي `text-start`) + تعامد رأسي. */
 export const TABLE_HEAD_CLS =
-  "bg-muted/50 text-xs font-bold text-foreground border-b border-border/80 align-middle";
+  "bg-muted/60 backdrop-blur-md text-xs font-bold text-foreground border-b border-border/80 align-middle";
 
 /** hover للصف — استعماله على `<tr>` يظهر تفاعلاً بصرياً بلا نقل تركيز/تفاعل نقر. */
 export const TABLE_ROW_HOVER_CLS =
-  "hover:bg-muted/30 transition-colors";
+  "hover:bg-primary/[0.04] dark:hover:bg-[#1a2538]/65 transition-colors duration-150";
 
 /** صف الإجماليات في `<tfoot>` — تمييز بصريّ واضح مع حدٍّ علويّ سميك. */
 export const TABLE_TFOOT_CLS =
-  "bg-muted/40 font-bold border-t-2 border-border align-middle";
+  "bg-muted/50 backdrop-blur-sm font-bold border-t-2 border-border align-middle tabular-nums";
 
 /**
  * كلاس الصف zebra — تخطيط بديل للصفوف الفردية. **اختياريّ**: بعض الجداول (كثيفة/رقمية)

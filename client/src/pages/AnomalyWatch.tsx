@@ -3,8 +3,8 @@
 // عجوزات الورديات · عكس السندات · سلامة تسلسل الترقيم (كاشف عبث بقاعدة البيانات) ·
 // تركّز سحوبات بضاعة الأمانة (ضابط تعويضيّ لـSOD السحب أحاديّ الفاعل).
 // الجداول تعرض الجميع والأعلام ترتّب لا تحجب. تصدير Excel متعدد الأوراق (ورقة لكل كاشف).
-import { useState } from "react";
-import { Link, useLocation } from "wouter";
+import { useEffect, useState } from "react";
+import { Link, useLocation, useSearch } from "wouter";
 import {
   ScopedBranchSelect,
   resolveScopedBranchFilter,
@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { DraftDetailsModal } from "@/pages/reception/ReceptionDraftsPage";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { ReportShell, type KpiItem } from "@/components/reports/ReportShell";
-import { PeriodFilter, presetRange, type PeriodValue } from "@/components/reports/PeriodFilter";
+import { PeriodFilter, presetRange, ymd, type PeriodValue } from "@/components/reports/PeriodFilter";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { LoadingState, ErrorState } from "@/components/PageState";
 import { DataTable } from "@/components/data-table/DataTable";
@@ -43,7 +43,7 @@ function flagCol<T extends Flaggable>(): ColumnDef<T, unknown> {
     meta: { align: "end", width: "status" },
     cell: ({ row }) =>
       row.original.flagged ? (
-        <span className="inline-flex items-center gap-1 rounded-md bg-destructive/10 px-2 py-0.5 text-[11px] font-medium text-destructive">
+        <span className="inline-flex items-center gap-1 rounded-md bg-destructive/10 px-2 py-0.5 text-2xs font-medium text-destructive">
           <AlertTriangle aria-hidden className="size-3" />
           مؤشر
         </span>
@@ -95,8 +95,32 @@ const NOTE =
   "«معالجو الإرجاع» من سجلّ التدقيق (قد ينقص عند تعذّر تسجيله)؛ أي فجوة تسلسل تعني حذف صفوف من قاعدة البيانات مباشرةً (مستحيلة من التطبيق).";
 
 
-/** فترة افتراضية: آخر ٧ أيام (تقرير أسبوعي بطبيعته). */
-const WEEK_PERIOD: PeriodValue = { ...presetRange("week"), preset: "week" };
+/** فترة افتراضية: آخر ٧ أيام (تقرير أسبوعي بطبيعته — تُحسب عند فتح التقرير لا تحميل الحزمة). */
+const defaultWeekPeriod = (): PeriodValue => ({ ...presetRange("week"), preset: "week" });
+
+function isValidIsoYmd(v: string | null): v is string {
+  if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const d = new Date(`${v}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && ymd(d) === v;
+}
+
+export function parseAnomalyWatchSearch(
+  search: string,
+  fallback: PeriodValue = defaultWeekPeriod(),
+): { period: PeriodValue; branchId: number | "" } {
+  const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
+  const rawFrom = params.get("from");
+  const rawTo = params.get("to");
+  const period: PeriodValue =
+    isValidIsoYmd(rawFrom) && isValidIsoYmd(rawTo) && rawFrom <= rawTo
+      ? { from: rawFrom, to: rawTo, preset: "custom" }
+      : fallback;
+  const rawBranch = params.get("branch") ?? params.get("branchId");
+  const parsedBranch = rawBranch ? Number(rawBranch) : NaN;
+  const branchId: number | "" =
+    Number.isInteger(parsedBranch) && parsedBranch > 0 ? parsedBranch : "";
+  return { period, branchId };
+}
 
 function SectionCard({
   title,
@@ -120,7 +144,7 @@ function SectionCard({
             title={subtitle}
           >
             <span>{title}</span>
-            <span className="rounded-full bg-[var(--sem-pos-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--sem-pos)] tabular-nums">
+            <span className="rounded-full bg-[var(--sem-pos-bg)] px-2 py-0.5 text-2xs font-medium text-[var(--sem-pos)] tabular-nums">
               سليم (0)
             </span>
           </summary>
@@ -163,8 +187,16 @@ function SectionCard({
 
 export default function AnomalyWatch() {
   const [, navigate] = useLocation();
-  const [period, setPeriod] = useState<PeriodValue>(WEEK_PERIOD);
-  const [branchId, setBranchId] = useState<number | "">("");
+  const search = useSearch();
+  const [period, setPeriod] = useState<PeriodValue>(() => parseAnomalyWatchSearch(search).period);
+  const [branchId, setBranchId] = useState<number | "">(() => parseAnomalyWatchSearch(search).branchId);
+
+  useEffect(() => {
+    if (!search) return;
+    const next = parseAnomalyWatchSearch(search);
+    if (next.period.preset === "custom") setPeriod(next.period);
+    if (next.branchId !== "") setBranchId(next.branchId);
+  }, [search]);
   const [activeDraftActionId, setActiveDraftActionId] = useState<number | null>(null);
   const me = trpc.auth.me.useQuery();
   const branches = trpc.branches.list.useQuery();
@@ -521,7 +553,7 @@ export default function AnomalyWatch() {
         <div className="flex flex-wrap items-end gap-3">
           <PeriodFilter value={period} onChange={setPeriod} />
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground">الفرع</label>
+            <label className="text-2xs text-muted-foreground">الفرع</label>
             <ScopedBranchSelect
               className="h-9"
               user={me.data}
@@ -853,7 +885,7 @@ export default function AnomalyWatch() {
                         type="button"
                         size="sm"
                         variant="default"
-                        className="h-7 px-2 text-[11px] gap-1"
+                        className="h-7 px-2 text-2xs gap-1"
                         onClick={() => setActiveDraftActionId(row.original.draftId)}
                         title="معاينة وحسم الطلب (رد العربون أو الإلغاء)"
                       >
@@ -864,7 +896,7 @@ export default function AnomalyWatch() {
                         type="button"
                         size="sm"
                         variant="outline"
-                        className="h-7 px-2 text-[11px] gap-1"
+                        className="h-7 px-2 text-2xs gap-1"
                         onClick={() => {
                           navigate(`/reception?draftId=${row.original.draftId}`);
                         }}

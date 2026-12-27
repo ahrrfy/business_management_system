@@ -146,7 +146,7 @@ export function StocktakeQtyEditor({
             >
               <div className="min-w-0 flex-1">
                 <span className="block text-sm font-bold">{u.unitName}</span>
-                <span className="block text-[11px] text-muted-foreground">
+                <span className="block text-2xs text-muted-foreground">
                   {u.factor === 1
                     ? "وحدة الأساس"
                     : `= ${fmtInt(u.factor)} ${baseUnit}`}
@@ -213,7 +213,7 @@ export function StocktakeQtyEditor({
                 : "تسجيل الكمية"}
         </Button>
       </DialogFooter>
-      <p className="text-center text-[11px] text-muted-foreground">
+      <p className="text-center text-2xs text-muted-foreground">
         يُسجَّل الإدخال باسمك ووقته — يمكنك تعديل العدّ قبل التسليم.
       </p>
     </div>

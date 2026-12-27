@@ -330,6 +330,7 @@ export default function PurchaseReturns({
               <>
                 {canReadSuppliers && (
                   <AppSelect
+                    aria-label="المورد"
                     className="h-9"
                     value={f.supplierId}
                     onValueChange={(value) => setF({ supplierId: value })}
@@ -348,6 +349,7 @@ export default function PurchaseReturns({
                   </AppSelect>
                 )}
                 <AppSelect
+                  aria-label="الفرع"
                   className="h-9"
                   value={f.branchId}
                   onValueChange={(value) => setF({ branchId: value })}
@@ -362,6 +364,7 @@ export default function PurchaseReturns({
                 <Input
                   type="date"
                   dir="ltr"
+                  aria-label="من تاريخ"
                   className="h-8 w-36"
                   value={f.from}
                   onChange={(e) => setF({ from: e.target.value })}
@@ -370,6 +373,7 @@ export default function PurchaseReturns({
                 <Input
                   type="date"
                   dir="ltr"
+                  aria-label="إلى تاريخ"
                   className="h-8 w-36"
                   value={f.to}
                   onChange={(e) => setF({ to: e.target.value })}

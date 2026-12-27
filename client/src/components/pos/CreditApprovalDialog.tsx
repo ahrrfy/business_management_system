@@ -263,16 +263,21 @@ export function CreditApprovalDialog({
         </div>
         <div style={{ fontSize: 13, color: C.mutedFg, marginBottom: 14 }}>{message}</div>
 
-        {/* أشرطة التبويب */}
+        {/* أشرطة التبويب — كبسولة macOS Sequoia للمحطات اللمسية */}
         <div
           role="tablist"
+          aria-label="طريقة موافقة المدير"
+          className="[scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           style={{
             display: "flex",
-            background: C.muted,
-            borderRadius: 8,
-            padding: 3,
+            flexWrap: "nowrap",
+            overflowX: "auto",
+            background: "var(--macos-trough-bg, var(--muted))",
+            border: `1px solid ${C.border}`,
+            borderRadius: 12,
+            padding: 4,
             marginBottom: 16,
-            gap: 3,
+            gap: 4,
           }}
         >
           <button
@@ -282,19 +287,21 @@ export function CreditApprovalDialog({
             onClick={() => { setActiveTab("BARCODE"); setVerifyError(null); }}
             style={{
               flex: 1,
-              height: 36,
+              minHeight: 44,
+              whiteSpace: "nowrap",
               display: "inline-flex",
               alignItems: "center",
               justifyContent: "center",
               gap: 5,
+              padding: "0 10px",
               fontSize: 12,
               fontWeight: activeTab === "BARCODE" ? 800 : 600,
-              borderRadius: 6,
+              borderRadius: 8,
               border: "none",
               cursor: "pointer",
               background: activeTab === "BARCODE" ? C.card : "transparent",
               color: activeTab === "BARCODE" ? C.fg : C.mutedFg,
-              boxShadow: activeTab === "BARCODE" ? "0 1px 3px rgba(0,0,0,0.1)" : "none",
+              boxShadow: activeTab === "BARCODE" ? "0 1px 3px rgba(0,0,0,0.12)" : "none",
             }}
           >
             <ScanLine size={14} aria-hidden /> مسح الشارة
@@ -306,19 +313,21 @@ export function CreditApprovalDialog({
             onClick={() => { setActiveTab("PIN"); setVerifyError(null); }}
             style={{
               flex: 1,
-              height: 36,
+              minHeight: 44,
+              whiteSpace: "nowrap",
               display: "inline-flex",
               alignItems: "center",
               justifyContent: "center",
               gap: 5,
+              padding: "0 10px",
               fontSize: 12,
               fontWeight: activeTab === "PIN" ? 800 : 600,
-              borderRadius: 6,
+              borderRadius: 8,
               border: "none",
               cursor: "pointer",
               background: activeTab === "PIN" ? C.card : "transparent",
               color: activeTab === "PIN" ? C.fg : C.mutedFg,
-              boxShadow: activeTab === "PIN" ? "0 1px 3px rgba(0,0,0,0.1)" : "none",
+              boxShadow: activeTab === "PIN" ? "0 1px 3px rgba(0,0,0,0.12)" : "none",
             }}
           >
             <KeyRound size={14} aria-hidden /> رمز PIN
@@ -330,19 +339,21 @@ export function CreditApprovalDialog({
             onClick={() => { setActiveTab("PASSWORD"); setVerifyError(null); }}
             style={{
               flex: 1,
-              height: 36,
+              minHeight: 44,
+              whiteSpace: "nowrap",
               display: "inline-flex",
               alignItems: "center",
               justifyContent: "center",
               gap: 5,
+              padding: "0 10px",
               fontSize: 12,
               fontWeight: activeTab === "PASSWORD" ? 800 : 600,
-              borderRadius: 6,
+              borderRadius: 8,
               border: "none",
               cursor: "pointer",
               background: activeTab === "PASSWORD" ? C.card : "transparent",
               color: activeTab === "PASSWORD" ? C.fg : C.mutedFg,
-              boxShadow: activeTab === "PASSWORD" ? "0 1px 3px rgba(0,0,0,0.1)" : "none",
+              boxShadow: activeTab === "PASSWORD" ? "0 1px 3px rgba(0,0,0,0.12)" : "none",
             }}
           >
             <Lock size={14} aria-hidden /> كلمة المرور
@@ -394,10 +405,11 @@ export function CreditApprovalDialog({
         {/* التبويب الأول: مسح الشارة */}
         {activeTab === "BARCODE" && (
           <div style={{ marginBottom: 12 }}>
-            <label style={{ fontSize: 13, fontWeight: 700, display: "block", marginBottom: 5, color: C.fg }}>
+            <label htmlFor="pos-credit-mgr-barcode" style={{ fontSize: 13, fontWeight: 700, display: "block", marginBottom: 5, color: C.fg }}>
               رمز باركود الشارة
             </label>
             <input
+              id="pos-credit-mgr-barcode"
               ref={barcodeInputRef}
               type="text"
               dir="ltr"
@@ -433,7 +445,7 @@ export function CreditApprovalDialog({
                 boxSizing: "border-box",
               }}
             />
-            <div style={{ fontSize: 11, color: C.mutedFg, marginTop: 4 }}>
+            <div style={{ fontSize: 12, color: C.mutedFg, marginTop: 4 }}>
               وجّه الماسح الضوئي إلى شارة المدير لاعتماد البيع فوراً.
             </div>
           </div>
@@ -443,10 +455,11 @@ export function CreditApprovalDialog({
         {activeTab === "PIN" && (
           <div style={{ marginBottom: 12 }}>
             <div style={{ marginBottom: 10 }}>
-              <label style={{ fontSize: 13, fontWeight: 700, display: "block", marginBottom: 5, color: C.fg }}>
+              <label htmlFor="pos-credit-mgr-pin-ident" style={{ fontSize: 13, fontWeight: 700, display: "block", marginBottom: 5, color: C.fg }}>
                 اسم المستخدم أو البريد للمدير
               </label>
               <input
+                id="pos-credit-mgr-pin-ident"
                 ref={pinIdentInputRef}
                 type="text"
                 dir="ltr"
@@ -482,10 +495,11 @@ export function CreditApprovalDialog({
               />
             </div>
             <div>
-              <label style={{ fontSize: 13, fontWeight: 700, display: "block", marginBottom: 5, color: C.fg }}>
+              <label htmlFor="pos-credit-mgr-pin-code" style={{ fontSize: 13, fontWeight: 700, display: "block", marginBottom: 5, color: C.fg }}>
                 رمز PIN (4 - 8 أرقام)
               </label>
               <input
+                id="pos-credit-mgr-pin-code"
                 ref={pinCodeInputRef}
                 type="password"
                 inputMode="numeric"
@@ -526,10 +540,11 @@ export function CreditApprovalDialog({
         {activeTab === "PASSWORD" && (
           <div style={{ marginBottom: 12 }}>
             <div style={{ marginBottom: 10 }}>
-              <label style={{ fontSize: 13, fontWeight: 700, display: "block", marginBottom: 5, color: C.fg }}>
+              <label htmlFor="pos-credit-mgr-email" style={{ fontSize: 13, fontWeight: 700, display: "block", marginBottom: 5, color: C.fg }}>
                 اسم مستخدم المدير (أو البريد)
               </label>
               <input
+                id="pos-credit-mgr-email"
                 type="text"
                 dir="ltr"
                 autoComplete="username"

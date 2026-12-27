@@ -177,7 +177,7 @@ export function PromotionBuilderForm({ data, onChange, errors = {} }: PromotionB
             <Layers className="size-3.5 text-primary" />
             <span>اختر نوع العرض أو الكوبون</span>
           </label>
-          <span className="text-[11px] text-muted-foreground">
+          <span className="text-2xs text-muted-foreground">
             تظهر الحقول المناسبة تلقائياً حسب اختيارك
           </span>
         </div>
@@ -208,11 +208,11 @@ export function PromotionBuilderForm({ data, onChange, errors = {} }: PromotionB
                     </div>
                     <span className="text-xs font-bold text-foreground">{arch.title}</span>
                   </div>
-                  <Badge variant={isSelected ? "default" : "outline"} className="text-[10px] shrink-0">
+                  <Badge variant={isSelected ? "default" : "outline"} className="text-2xs shrink-0">
                     {arch.badge}
                   </Badge>
                 </div>
-                <p className="text-[11px] text-muted-foreground leading-relaxed line-clamp-2">
+                <p className="text-2xs text-muted-foreground leading-relaxed line-clamp-2">
                   {arch.description}
                 </p>
               </button>
@@ -229,7 +229,7 @@ export function PromotionBuilderForm({ data, onChange, errors = {} }: PromotionB
               <Tag className="size-4 text-primary" />
               <span>1. بيانات العرض الترويجي</span>
             </span>
-            <Badge variant="outline" className="text-[10px]">
+            <Badge variant="outline" className="text-2xs">
               {ARCHETYPES.find((a) => a.id === data.archetype)?.title}
             </Badge>
           </CardTitle>
@@ -305,7 +305,7 @@ export function PromotionBuilderForm({ data, onChange, errors = {} }: PromotionB
           <CardTitle className="text-sm font-bold flex items-center justify-between">
             <span className="flex items-center gap-2">
               <ShieldAlert className="size-4 text-primary" />
-              <span>2. نوع الخصم وصمامات الأمان المالية (Safety Valves)</span>
+              <span>2. نوع الخصم وصمامات الأمان المالية</span>
             </span>
             <span className="text-xs font-normal text-muted-foreground flex items-center gap-1">
               <DollarSign className="size-3 text-primary" />
@@ -341,7 +341,7 @@ export function PromotionBuilderForm({ data, onChange, errors = {} }: PromotionB
 
               {!isDirectPromo && (
                 <Field
-                  label="سقف الخصم الأقصى بالدينار (Cap)"
+                  label="سقف الخصم الأقصى بالدينار"
                   required
                   hint={errors.maxDiscountAmount || "صمام أمان إلزامي لمنع تجاوز الخصم هذا المبلغ"}
                   className="md:col-span-2"
@@ -379,8 +379,8 @@ export function PromotionBuilderForm({ data, onChange, errors = {} }: PromotionB
           )}
 
           {isDirectPromo && (
-            <div className="md:col-span-2 rounded-lg border bg-emerald-500/10 border-emerald-500/30 p-3 text-xs text-muted-foreground space-y-1">
-              <span className="font-semibold text-emerald-700 dark:text-emerald-400 block">
+            <div className="md:col-span-2 rounded-lg border bg-[var(--sem-pos-bg)] border-[var(--sem-pos)]/30 p-3 text-xs text-muted-foreground space-y-1">
+              <span className="font-semibold text-[var(--sem-pos)] block">
                 تطبيق مباشر على البنود بدون اشتراط حد أدنى للسلة أو كود ترويجي
               </span>
               <span>
@@ -420,9 +420,9 @@ export function PromotionBuilderForm({ data, onChange, errors = {} }: PromotionB
             <CardTitle className="text-sm font-bold flex items-center justify-between">
               <span className="flex items-center gap-2">
                 <Ticket className="size-4 text-primary" />
-                <span>3. التوليد المتعدد والتصدير المباشر (Bulk Multi-Code Generation & PDF)</span>
+                <span>3. التوليد المتعدد والتصدير المباشر</span>
               </span>
-              <Badge variant="default" className="text-[10px]">
+              <Badge variant="default" className="text-2xs">
                 إصدار فوري
               </Badge>
             </CardTitle>
@@ -433,7 +433,7 @@ export function PromotionBuilderForm({ data, onChange, errors = {} }: PromotionB
                 <label className="text-xs font-bold text-foreground">
                   عدد الكوبونات للإصدار الفوري مع الحفظ
                 </label>
-                <span className="text-[11px] text-muted-foreground font-mono">
+                <span className="text-2xs text-muted-foreground font-mono">
                   {data.initialBatchCount} كوبون جاهز للطباعة
                 </span>
               </div>
@@ -455,6 +455,7 @@ export function PromotionBuilderForm({ data, onChange, errors = {} }: PromotionB
                 <div className="w-28">
                   <Input
                     type="number"
+                    aria-label="عدد الكوبونات المخصص"
                     min={0}
                     max={500}
                     value={data.initialBatchCount}
@@ -504,14 +505,14 @@ export function PromotionBuilderForm({ data, onChange, errors = {} }: PromotionB
 
       {/* [ب] مميزات كوبون الشركاء والمؤثرين بالعمولة (AFFILIATE) */}
       {isAffiliate && (
-        <Card className="border shadow-sm border-blue-500/30 bg-blue-500/5">
+        <Card className="border shadow-sm border-[var(--sem-info)]/30 bg-[var(--sem-info-bg)]/40">
           <CardHeader className="pb-3 border-b">
             <CardTitle className="text-sm font-bold flex items-center justify-between">
               <span className="flex items-center gap-2">
-                <Users className="size-4 text-blue-600 dark:text-blue-400" />
+                <Users className="size-4 text-[var(--sem-info)]" />
                 <span>3. بيانات المسوق / الشريك الترويجي وحساب العمولات</span>
               </span>
-              <Badge variant="outline" className="text-[10px] text-blue-600 border-blue-500/40">
+              <Badge variant="outline" className="text-2xs text-[var(--sem-info)] border-[var(--sem-info)]/40">
                 برنامج المؤثرين
               </Badge>
             </CardTitle>
@@ -556,14 +557,14 @@ export function PromotionBuilderForm({ data, onChange, errors = {} }: PromotionB
 
       {/* [ج] مميزات كوبون العودة التلقائي للكاشير (BOUNCE_BACK) */}
       {isBounceBack && (
-        <Card className="border shadow-sm border-amber-500/30 bg-amber-500/5">
+        <Card className="border shadow-sm border-[var(--sem-warn)]/30 bg-[var(--sem-warn-bg)]/40">
           <CardHeader className="pb-3 border-b">
             <CardTitle className="text-sm font-bold flex items-center justify-between">
               <span className="flex items-center gap-2">
-                <Receipt className="size-4 text-amber-600 dark:text-amber-400" />
-                <span>3. أتمتة إصدار كوبون العودة في الكاشير (POS Bounce-Back)</span>
+                <Receipt className="size-4 text-[var(--sem-warn)]" />
+                <span>3. أتمتة إصدار كوبون العودة في الكاشير</span>
               </span>
-              <Badge variant="outline" className="text-[10px] text-amber-600 border-amber-500/40">
+              <Badge variant="outline" className="text-2xs text-[var(--sem-warn)] border-[var(--sem-warn)]/40">
                 طباعة حرارية 80 مم
               </Badge>
             </CardTitle>
@@ -592,7 +593,7 @@ export function PromotionBuilderForm({ data, onChange, errors = {} }: PromotionB
               />
             </Field>
 
-            <Field label="بادئة رمز العودة (Prefix)" required hint={errors.bounceBackPrefix}>
+            <Field label="بادئة رمز العودة" required hint={errors.bounceBackPrefix}>
               <Input
                 value={data.bounceBackPrefix}
                 onChange={(e) =>
@@ -624,14 +625,14 @@ export function PromotionBuilderForm({ data, onChange, errors = {} }: PromotionB
 
       {/* [د] مميزات كوبون الطلب الأول الترحيبي (FIRST_ORDER) */}
       {isFirstOrder && (
-        <Card className="border shadow-sm border-purple-500/30 bg-purple-500/5">
+        <Card className="border shadow-sm border-primary/30 bg-primary/5">
           <CardHeader className="pb-3 border-b">
             <CardTitle className="text-sm font-bold flex items-center justify-between">
               <span className="flex items-center gap-2">
-                <UserCheck className="size-4 text-purple-600 dark:text-purple-400" />
-                <span>3. ضوابط كوبون الترحيب للطلب الأول (First-Order Welcome)</span>
+                <UserCheck className="size-4 text-primary" />
+                <span>3. ضوابط كوبون الترحيب للطلب الأول</span>
               </span>
-              <Badge variant="outline" className="text-[10px] text-purple-600 border-purple-500/40">
+              <Badge variant="outline" className="text-2xs text-primary border-primary/40">
                 استحقاق ذاتي
               </Badge>
             </CardTitle>
@@ -639,7 +640,7 @@ export function PromotionBuilderForm({ data, onChange, errors = {} }: PromotionB
           <CardContent className="pt-4 space-y-3">
             <div className="rounded-lg border bg-background p-3 text-xs text-muted-foreground space-y-2">
               <div className="font-bold text-foreground flex items-center gap-2">
-                <CheckCircle2 className="size-4 text-purple-600" />
+                <CheckCircle2 className="size-4 text-primary" />
                 <span>محمي بقفل تفعيل حصري لمنع ازدواجية العروض</span>
               </div>
               <div>• هذا الكوبون مخصص للعملاء الجدد في المتجر الإلكتروني.</div>
@@ -652,14 +653,14 @@ export function PromotionBuilderForm({ data, onChange, errors = {} }: PromotionB
 
       {/* [هـ] مميزات الخصم المباشر التلقائي (DIRECT_PROMO) */}
       {isDirectPromo && (
-        <Card className="border shadow-sm border-emerald-500/30 bg-emerald-500/5">
+        <Card className="border shadow-sm border-[var(--sem-pos)]/30 bg-[var(--sem-pos-bg)]/40">
           <CardHeader className="pb-3 border-b">
             <CardTitle className="text-sm font-bold flex items-center justify-between">
               <span className="flex items-center gap-2">
-                <Zap className="size-4 text-emerald-600 dark:text-emerald-400" />
-                <span>3. خصائص التطبيق التلقائي المباشر (Direct Promotion)</span>
+                <Zap className="size-4 text-[var(--sem-pos)]" />
+                <span>3. خصائص التطبيق التلقائي المباشر</span>
               </span>
-              <Badge variant="outline" className="text-[10px] text-emerald-600 border-emerald-500/40">
+              <Badge variant="outline" className="text-2xs text-[var(--sem-pos)] border-[var(--sem-pos)]/40">
                 تطبيق آلي
               </Badge>
             </CardTitle>
@@ -977,11 +978,13 @@ export function PromotionBuilderForm({ data, onChange, errors = {} }: PromotionB
               <div className="flex items-center gap-2">
                 <Input
                   type="color"
+                  aria-label="منتقي لون الهوية المميز"
                   value={data.design.color}
                   onChange={(e) => updateDesign("color", e.target.value)}
                   className="w-12 h-9 p-1 cursor-pointer"
                 />
                 <Input
+                  aria-label="رمز لون الهوية المميز (Hex)"
                   value={data.design.color}
                   onChange={(e) => updateDesign("color", e.target.value)}
                   dir="ltr"

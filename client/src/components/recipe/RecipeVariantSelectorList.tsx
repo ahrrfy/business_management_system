@@ -99,13 +99,13 @@ export function RecipeVariantSelectorList({
   const effFactor = Math.max(0.0001, Number(conversionFactor) || 1);
 
   return (
-    <div className="rounded-lg border border-violet-500/30 bg-violet-500/5 p-3 space-y-3">
+    <div className="rounded-lg border border-primary/25 bg-primary/5 p-3 space-y-3">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 text-xs font-bold text-foreground">
-          <Palette aria-hidden className="size-4 text-violet-600" />
+          <Palette aria-hidden className="size-4 text-primary" />
           <span>اختيار ألوان ومتغيرات المواد المطلوبة *</span>
         </div>
-        <span className="text-[11px] text-muted-foreground">
+        <span className="text-xs text-muted-foreground">
           الكمية المطلوبة: {formatQuantity(effQty)}
         </span>
       </div>
@@ -124,13 +124,13 @@ export function RecipeVariantSelectorList({
             <div key={line.recipeLineId} className="rounded-md border bg-card p-2.5 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="font-bold text-foreground">{line.materialName}</span>
-                <span className="text-[11px] text-muted-foreground" dir="ltr">
+                <span className="text-xs text-muted-foreground" dir="ltr">
                   المطلوب: {formatQuantity(neededBase)}
                 </span>
               </div>
 
               {line.options.length === 0 ? (
-                <p className="text-[11px] text-destructive">
+                <p className="text-xs text-destructive">
                   لا توجد متغيرات فعّالة لهذه المادة — راجع إعدادات الصنف.
                 </p>
               ) : (
@@ -160,7 +160,7 @@ export function RecipeVariantSelectorList({
                         <span>{opt.label}</span>
                         <span
                           className={cn(
-                            "text-[10px] px-1.5 py-0.5 rounded tabular-nums",
+                            "text-2xs px-1.5 py-0.5 rounded tabular-nums",
                             isShort
                               ? "bg-[var(--sem-warn-bg)] text-[var(--sem-warn)]"
                               : "bg-muted text-muted-foreground",
@@ -177,7 +177,7 @@ export function RecipeVariantSelectorList({
               )}
 
               {hasShortage && (
-                <div className="flex items-start gap-1.5 rounded border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2.5 py-1.5 text-[11px] text-[var(--sem-warn)]">
+                <div className="flex items-start gap-1.5 rounded border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2.5 py-1.5 text-2xs text-[var(--sem-warn)]">
                   <AlertTriangle aria-hidden className="size-3.5 shrink-0 mt-0.5" />
                   <span>
                     {allowShortageIntake

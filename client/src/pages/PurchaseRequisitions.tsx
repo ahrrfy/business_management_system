@@ -824,8 +824,9 @@ export default function PurchaseRequisitions() {
                       </div>
                       <div className="mt-3 grid gap-3 md:grid-cols-4">
                         <div className="space-y-1">
-                          <Label>الكمية بالأساس</Label>
+                          <Label htmlFor={`req-qty-${index}`}>الكمية بالأساس</Label>
                           <Input
+                            id={`req-qty-${index}`}
                             type="number"
                             min={1}
                             step={1}
@@ -841,8 +842,10 @@ export default function PurchaseRequisitions() {
                           />
                         </div>
                         <div className="space-y-1">
-                          <Label>السعر التقديري</Label>
+                          <Label htmlFor={`req-price-${index}`}>السعر التقديري</Label>
                           <MoneyInput
+                            id={`req-price-${index}`}
+                            ariaLabel="السعر التقديري"
                             value={item.estimatedUnitPrice}
                             disabled={!editingAllowed}
                             onChange={(value) =>
@@ -851,8 +854,10 @@ export default function PurchaseRequisitions() {
                           />
                         </div>
                         <div className="space-y-1">
-                          <Label>المورد المفضّل</Label>
+                          <Label htmlFor={`req-pref-supplier-${index}`}>المورد المفضّل</Label>
                           <AppSelect
+                            id={`req-pref-supplier-${index}`}
+                            aria-label="المورد المفضّل"
                             value={
                               item.preferredSupplierId
                                 ? String(item.preferredSupplierId)
@@ -878,8 +883,9 @@ export default function PurchaseRequisitions() {
                           </AppSelect>
                         </div>
                         <div className="space-y-1">
-                          <Label>مبرر البند</Label>
+                          <Label htmlFor={`req-justification-${index}`}>مبرر البند</Label>
                           <Input
+                            id={`req-justification-${index}`}
                             value={item.justification}
                             maxLength={500}
                             disabled={!editingAllowed}

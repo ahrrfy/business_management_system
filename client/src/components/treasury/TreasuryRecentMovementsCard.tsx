@@ -47,8 +47,10 @@ export function TreasuryRecentMovementsCard<TRow>({
       </div>
       <div className="flex flex-wrap items-end gap-2">
         <div className="flex flex-col gap-1">
-          <label className="text-[11px] text-muted-foreground">من تاريخ</label>
+          <label htmlFor="treasury-mov-from" className="text-2xs text-muted-foreground">من تاريخ</label>
           <Input
+            id="treasury-mov-from"
+            aria-label="من تاريخ"
             type="date"
             dir="ltr"
             className="h-8 w-36"
@@ -61,8 +63,10 @@ export function TreasuryRecentMovementsCard<TRow>({
           />
         </div>
         <div className="flex flex-col gap-1">
-          <label className="text-[11px] text-muted-foreground">إلى تاريخ</label>
+          <label htmlFor="treasury-mov-to" className="text-2xs text-muted-foreground">إلى تاريخ</label>
           <Input
+            id="treasury-mov-to"
+            aria-label="إلى تاريخ"
             type="date"
             dir="ltr"
             className="h-8 w-36"

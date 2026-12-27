@@ -632,7 +632,7 @@ function AnimatedOtpSlot({
             }
       }
       className={cn(
-        "relative flex h-12 w-11 items-center justify-center rounded-xl font-mono text-lg font-extrabold transition-[border-color,box-shadow,background-color] duration-150 ease-out bg-white dark:bg-[#0B0F15] text-foreground border select-none",
+        "relative flex h-12 w-11 items-center justify-center rounded-xl font-mono text-lg font-extrabold transition-[border-color,box-shadow,background-color] duration-150 ease-out bg-[var(--macos-well-bg,var(--card))] shadow-[var(--macos-well-shadow)] text-foreground border select-none",
         status === "error"
           ? "border-[var(--sem-neg)] bg-[var(--sem-neg-bg)] text-[var(--sem-neg)] ring-2 ring-[var(--sem-neg)]/20"
           : status === "success"
@@ -641,7 +641,7 @@ function AnimatedOtpSlot({
           ? "border-[#0A6B53] dark:border-[#3FB950] ring-[3px] ring-[#0A6B53]/16 dark:ring-[#3FB950]/22 shadow-xs z-10"
           : char
           ? "border-[#0A6B53]/50 dark:border-[#3FB950]/45"
-          : "border-[#CFC9BE] dark:border-[#2A3341] text-muted-foreground"
+          : "border-input text-muted-foreground"
       )}
     >
       <AnimatePresence mode="popLayout" initial={false}>
@@ -794,7 +794,7 @@ export function TwoFactorForm({
                   if (twoFactorStatus === "error") setTwoFactorStatus("idle");
                   setRecoveryCode(e.target.value);
                 }}
-                className="h-12 font-mono text-center tracking-widest bg-white dark:bg-[#0B0F15] border-[#CFC9BE] dark:border-[#2A3341] focus-visible:border-[#0A6B53] dark:focus-visible:border-[#3FB950] focus-visible:ring-[3px] focus-visible:ring-[#0A6B53]/15 rounded-xl text-foreground transition-[border-color,box-shadow] duration-200"
+                className="h-12 font-mono text-center tracking-widest bg-[var(--macos-well-bg,var(--card))] shadow-[var(--macos-well-shadow)] border-input focus-visible:border-[#0A6B53] dark:focus-visible:border-[#3FB950] focus-visible:ring-[3px] focus-visible:ring-[#0A6B53]/15 rounded-xl text-foreground transition-[border-color,box-shadow] duration-200"
                 autoFocus
                 required
               />
@@ -824,6 +824,7 @@ export function TwoFactorForm({
                 maxLength={6}
                 pattern={REGEXP_ONLY_DIGITS}
                 inputMode="numeric"
+                aria-label="رمز التحقق الثنائي المكون من 6 أرقام"
                 autoFocus
                 value={otp}
                 onChange={(val) => {

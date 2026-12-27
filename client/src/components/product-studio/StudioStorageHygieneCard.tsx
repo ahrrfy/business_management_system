@@ -268,7 +268,7 @@ function StudioStorageHygieneCardContent({
                   >
                     {formatCount(attachedOriginalsCount)}
                   </span>
-                  <span className="text-[11px] tabular-nums text-muted-foreground">
+                  <span className="text-2xs tabular-nums text-muted-foreground">
                     صور: {formatCount(data.attachedProductImageOriginals)} | مهام:{" "}
                     {formatCount(data.attachedJobOriginals)}
                   </span>
@@ -290,7 +290,7 @@ function StudioStorageHygieneCardContent({
                   >
                     {formatCount(data.pendingStagingOriginals)}
                   </span>
-                  <span className="text-[11px] tabular-nums text-muted-foreground">
+                  <span className="text-2xs tabular-nums text-muted-foreground">
                     الاجمالي المتبقي: {formatCount(data.totalRemainingOriginals)}
                   </span>
                 </div>

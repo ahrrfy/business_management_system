@@ -175,13 +175,13 @@ export function BundleKitComponentsStep({
                   <td className="p-2.5">
                     <div className="font-semibold text-foreground leading-snug">{c.productName}</div>
                     <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
-                      <span className="font-mono text-[11px] text-muted-foreground" dir="ltr">
+                      <span className="font-mono text-2xs text-muted-foreground" dir="ltr">
                         {c.sku}
                       </span>
                       {c.isManufactured ? (
                         <Badge
                           variant="secondary"
-                          className="text-[10px] py-0 px-1.5 bg-[var(--sem-pos-bg)] text-[var(--sem-pos)] border-none whitespace-nowrap shrink-0"
+                          className="text-2xs py-0 px-1.5 bg-[var(--sem-pos-bg)] text-[var(--sem-pos)] border-none whitespace-nowrap shrink-0"
                         >
                           <Layers aria-hidden="true" className="size-3 me-1" />
                           {c.recipeName ?? "مصنّع"}
@@ -190,7 +190,7 @@ export function BundleKitComponentsStep({
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <Badge
                             variant="outline"
-                            className="text-[10px] py-0 px-1.5 text-muted-foreground whitespace-nowrap shrink-0"
+                            className="text-2xs py-0 px-1.5 text-muted-foreground whitespace-nowrap shrink-0"
                           >
                             سلعة تجارية
                           </Badge>
@@ -200,7 +200,7 @@ export function BundleKitComponentsStep({
                               variant="outline"
                               size="sm"
                               onClick={() => onAddRecipe(c)}
-                              className="h-5 text-[10px] px-2 py-0 border-dashed border-primary/50 text-primary hover:bg-primary/10 hover:border-primary gap-1 font-medium whitespace-nowrap shrink-0"
+                              className="h-5 text-2xs px-2 py-0 border-dashed border-primary/50 text-primary hover:bg-primary/10 hover:border-primary gap-1 font-medium whitespace-nowrap shrink-0"
                               title="إضافة أو نسخ وصفة إنتاج لتحويل هذا الصنف إلى مكوّن مصنّع"
                               aria-label={`تحويل ${c.productName} لمصنّع أو نسخ وصفة`}
                             >
@@ -252,7 +252,7 @@ export function BundleKitComponentsStep({
                             : "1 (حر)"}
                         </span>
                         {c.surplusBufferQty > 0 && (
-                          <div className="text-[10px] text-[var(--sem-info)] font-mono" dir="ltr">
+                          <div className="text-2xs text-[var(--sem-info)] font-mono" dir="ltr">
                             فائض جبر: +{c.surplusBufferQty}
                           </div>
                         )}
@@ -288,7 +288,7 @@ export function BundleKitComponentsStep({
                           }}
                         />
                         {c.requiredBatchMultiple > 1 && isSelected && (batch?.batchQty ?? 0) > 0 && (batch?.batchQty ?? 0) % c.requiredBatchMultiple !== 0 && (
-                          <div className="text-[10px] text-[var(--sem-warn)] whitespace-nowrap">
+                          <div className="text-2xs text-[var(--sem-warn)] whitespace-nowrap">
                             مضاعف {c.requiredBatchMultiple}
                           </div>
                         )}
@@ -300,7 +300,7 @@ export function BundleKitComponentsStep({
                           <button
                             type="button"
                             onClick={() => onAddRecipe(c)}
-                            className="text-[10px] text-primary hover:underline font-medium flex items-center gap-0.5 cursor-pointer whitespace-nowrap shrink-0"
+                            className="text-2xs text-primary hover:underline font-medium flex items-center gap-0.5 cursor-pointer whitespace-nowrap shrink-0"
                             title="إضافة وصفة وتصنيع الصنف"
                             aria-label={`إضافة وصفة وتصنيع ${c.productName}`}
                           >

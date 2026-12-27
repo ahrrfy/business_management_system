@@ -53,7 +53,7 @@ export function DeliveryObligationsCard({
           <div className="flex items-center gap-1.5 font-bold">
             {row.original.name}
             {!row.original.hasPortal && (
-              <span className="rounded bg-[var(--sem-info-bg)] px-1 py-px text-[9px] font-bold text-[var(--sem-info)]" title="تُدار بكشف الشركة لا ببوّابة سائق">كشف</span>
+              <span className="rounded bg-[var(--sem-info-bg)] px-1 py-px text-2xs font-bold text-[var(--sem-info)]" title="تُدار بكشف الشركة لا ببوّابة سائق">كشف</span>
             )}
           </div>
         ),
@@ -79,7 +79,7 @@ export function DeliveryObligationsCard({
               {fmt(val)}
               {shortfall > 0 && (
                 <span
-                  className="ms-1.5 rounded bg-[var(--sem-neg-bg)] px-1 py-0.5 text-[10px] font-bold text-[var(--sem-neg)]"
+                  className="ms-1.5 rounded bg-[var(--sem-neg-bg)] px-1 py-0.5 text-2xs font-bold text-[var(--sem-neg)]"
                   title="عجز محمَّل ذمّةً غير نقدية على الجهة"
                 >
                   عجز {fmt(shortfall)}
@@ -104,7 +104,7 @@ export function DeliveryObligationsCard({
               <span className="tabular-nums font-bold">{open}</span>
               {delivered > 0 && (
                 <span
-                  className="ms-2 rounded-md bg-[var(--sem-pos-bg)] px-1.5 py-0.5 text-[10px] font-black text-[var(--sem-pos)]"
+                  className="ms-2 rounded-md bg-[var(--sem-pos-bg)] px-1.5 py-0.5 text-2xs font-black text-[var(--sem-pos)]"
                   title={`${delivered} طرود سُلِّمت للعميل — النقد بيد المندوب جاهز للتوريد`}
                 >
                   سلم {delivered}
@@ -112,7 +112,7 @@ export function DeliveryObligationsCard({
               )}
               {delivered > 0 && inStreet > 0 && (
                 <span
-                  className="ms-1 rounded-md bg-[var(--sem-warn-bg)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--sem-warn)]"
+                  className="ms-1 rounded-md bg-[var(--sem-warn-bg)] px-1.5 py-0.5 text-2xs font-bold text-[var(--sem-warn)]"
                   title={`${inStreet} طرود ما زالت بالطريق قيد التوصيل`}
                 >
                   بالطريق {inStreet}
@@ -176,7 +176,7 @@ export function DeliveryObligationsCard({
         cell: ({ row }) =>
           row.original.oldestOpenAgeHours != null ? (
             <span
-              className={cn("rounded-md border px-1.5 py-0.5 text-[10px] font-black", DELIVERY_AGE_CLS[deliveryAgeLevel(row.original.oldestOpenAgeHours)])}
+              className={cn("rounded-md border px-1.5 py-0.5 text-2xs font-black", DELIVERY_AGE_CLS[deliveryAgeLevel(row.original.oldestOpenAgeHours)])}
               dir="ltr"
               title={DT.oldestOpenAge.tooltip}
             >
@@ -203,7 +203,7 @@ export function DeliveryObligationsCard({
         accessorFn: (p) => (p.lastRemittanceAt ? fmtDateTime(p.lastRemittanceAt as unknown as string) : "—"),
         meta: { kind: "datetime", align: "end" },
         cell: ({ row }) => (
-          <span className="text-[11px] text-muted-foreground" title={DT.lastRemittanceAt.tooltip}>
+          <span className="text-2xs text-muted-foreground" title={DT.lastRemittanceAt.tooltip}>
             {row.original.lastRemittanceAt ? fmtDateTime(row.original.lastRemittanceAt as unknown as string) : "—"}
           </span>
         ),

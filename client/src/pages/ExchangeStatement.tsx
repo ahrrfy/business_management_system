@@ -417,19 +417,19 @@ export default function ExchangeStatement() {
       <Card className="p-2.5">
         <div className="flex flex-wrap items-end gap-2.5">
           <div>
-            <label className="text-xs text-muted-foreground mb-1 block">الصيرفة</label>
-            <AppSelect className="h-8 text-xs" value={String(houseId)} onValueChange={(value) => setHouseId(Number(value))}>
+            <label htmlFor="exchange-stmt-house" className="text-xs text-muted-foreground mb-1 block">الصيرفة</label>
+            <AppSelect id="exchange-stmt-house" aria-label="الصيرفة" className="h-8 text-xs" value={String(houseId)} onValueChange={(value) => setHouseId(Number(value))}>
               <option value={0}>— اختر —</option>
               {houseRows.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}
             </AppSelect>
           </div>
           <div>
-            <label className="text-xs text-muted-foreground mb-1 block">من تاريخ</label>
-            <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="h-8 text-xs" dir="ltr" />
+            <label htmlFor="exch-stmt-from" className="text-xs text-muted-foreground mb-1 block">من تاريخ</label>
+            <Input id="exch-stmt-from" type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="h-8 text-xs" dir="ltr" />
           </div>
           <div>
-            <label className="text-xs text-muted-foreground mb-1 block">إلى تاريخ</label>
-            <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="h-8 text-xs" dir="ltr" />
+            <label htmlFor="exch-stmt-to" className="text-xs text-muted-foreground mb-1 block">إلى تاريخ</label>
+            <Input id="exch-stmt-to" type="date" value={to} onChange={(e) => setTo(e.target.value)} className="h-8 text-xs" dir="ltr" />
           </div>
         </div>
       </Card>
@@ -467,7 +467,7 @@ export default function ExchangeStatement() {
         <Card className="p-3">
           <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
             <h3 className="text-xs font-semibold">النقد الدولاري الفعلي حسب الفرع</h3>
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-2xs text-muted-foreground">
               الكمية والقيمة الدفترية أدناه أصل نقدي فعلي في الفرع؛ وهي منفصلة عن رصيد التعامل مع الصيرفة أعلاه.
             </p>
           </div>

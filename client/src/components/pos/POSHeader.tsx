@@ -61,7 +61,7 @@ export function POSHeader({ C, search, setSearch, showDrop, setShowDrop, results
         <div style={{ width: 32, height: 32, borderRadius: "50%", background: C.primary, color: C.primaryFg, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><Store aria-hidden size={17} /></div>
         <div className="hidden xl:block">
           <div style={{ fontSize: 12.5, fontWeight: 800, lineHeight: 1.15, color: C.fg, whiteSpace: "nowrap" }}>{SHOP}</div>
-          <div style={{ fontSize: 10.5, color: C.mutedFg, lineHeight: 1.15, whiteSpace: "nowrap" }}>نقطة البيع</div>
+          <div style={{ fontSize: "var(--text-2xs)", color: C.mutedFg, lineHeight: 1.15, whiteSpace: "nowrap" }}>نقطة البيع</div>
         </div>
       </div>
 
@@ -77,7 +77,7 @@ export function POSHeader({ C, search, setSearch, showDrop, setShowDrop, results
             border: "1px solid var(--sem-warn)",
             borderRadius: 7,
             padding: "3px 8px",
-            fontSize: 11.5,
+            fontSize: "var(--text-xs)",
             fontWeight: 800,
             flexShrink: 0,
             whiteSpace: "nowrap",
@@ -117,6 +117,7 @@ export function POSHeader({ C, search, setSearch, showDrop, setShowDrop, results
           <span style={{ position: "absolute", right: 11, zIndex: 1, color: C.mutedFg, display: "flex", pointerEvents: "none" }} aria-hidden><Search size={16} /></span>
           <input
             ref={searchRef} autoFocus={!searchDisabled}
+            aria-label="بحث المنتجات أو مسح الباركود"
             disabled={searchDisabled}
             placeholder="ابحث بالاسم أو الرمز أو امسح الباركود… (F2)"
             value={search}
@@ -173,13 +174,13 @@ export function POSHeader({ C, search, setSearch, showDrop, setShowDrop, results
                         الوضعين، بينما زوج الكاشير `C.amber` على `C.amberSoft` يبلغ ~٣.٢:١ في
                         الفاتح فلا يصلح نصّاً هنا. دلالةٌ لا هويّةَ سطحٍ ⇒ لا تكسران لوحة الكاشير. */}
                     {p.isService && (
-                      <span style={{ fontSize: 10, fontWeight: 700, color: "var(--sem-info)", background: "var(--sem-info-bg)", padding: "1px 6px", borderRadius: 4, marginRight: 6, verticalAlign: "middle" }}>خِدمة</span>
+                      <span style={{ fontSize: "var(--text-2xs)", fontWeight: 700, color: "var(--sem-info)", background: "var(--sem-info-bg)", padding: "1px 6px", borderRadius: 4, marginRight: 6, verticalAlign: "middle" }}>خِدمة</span>
                     )}
                     {p.isConsignment && (
-                      <span style={{ fontSize: 10, fontWeight: 700, color: "var(--sem-warn)", background: "var(--sem-warn-bg)", padding: "1px 6px", borderRadius: 4, marginRight: 6, verticalAlign: "middle" }}>أمانة</span>
+                      <span style={{ fontSize: "var(--text-2xs)", fontWeight: 700, color: "var(--sem-warn)", background: "var(--sem-warn-bg)", padding: "1px 6px", borderRadius: 4, marginRight: 6, verticalAlign: "middle" }}>أمانة</span>
                     )}
                   </div>
-                  <div style={{ fontSize: 11.5, color: C.mutedFg, marginTop: 2 }}>
+                  <div style={{ fontSize: "var(--text-xs)", color: C.mutedFg, marginTop: 2 }}>
                     {p.sku} · {p.unitName}
                     {!p.isService && (
                       <span style={{ marginRight: 10, color: stockColor(p.availableBase ?? p.stockBase) }}>
@@ -193,7 +194,7 @@ export function POSHeader({ C, search, setSearch, showDrop, setShowDrop, results
                     ? <span style={{ fontSize: 12, color: C.danger }}>بلا سعر</span>
                     : <>
                         <div style={{ fontWeight: 900, color: C.primary, fontSize: 17, direction: "ltr" }}>{fmt(Number(p.price))}</div>
-                        <div style={{ fontSize: 11, color: C.mutedFg, textAlign: "center" }}>د.ع</div>
+                        <div style={{ fontSize: "var(--text-2xs)", color: C.mutedFg, textAlign: "center" }}>د.ع</div>
                       </>
                   }
                 </div>
@@ -208,6 +209,7 @@ export function POSHeader({ C, search, setSearch, showDrop, setShowDrop, results
         type="button"
         onClick={() => setPriceCheckOpen(true)}
         title="فحص سعر ورصيد سريع دون الإضافة للسلة"
+        aria-label="فحص سعر ورصيد سريع"
         style={{
           height: 38, padding: "0 9px", borderRadius: 8, flexShrink: 0, fontFamily: "inherit",
           fontSize: 12, fontWeight: 800, display: "inline-flex", alignItems: "center", gap: 5,
@@ -222,9 +224,9 @@ export function POSHeader({ C, search, setSearch, showDrop, setShowDrop, results
       {lastInv && (
         <div style={{ display: "flex", alignItems: "center", gap: 5, background: "var(--pos-branch-bg)", border: "1px solid var(--pos-branch-bord)", borderRadius: 8, padding: "2px 6px 2px 10px", flexShrink: 0, lineHeight: 1.2 }}>
           <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
-            <span style={{ fontSize: 9.5, color: C.mutedFg, fontWeight: 700 }}>آخر فاتورة</span>
+            <span style={{ fontSize: "var(--text-2xs)", color: C.mutedFg, fontWeight: 700 }}>آخر فاتورة</span>
             <span style={{ fontSize: 13.5, fontWeight: 900, direction: "ltr", color: C.primary }}>{fmt(lastInv.total)}</span>
-            <span style={{ fontSize: 9, color: C.mutedFg }}>{lastInv.num}</span>
+            <span style={{ fontSize: "var(--text-2xs)", color: C.mutedFg }}>{lastInv.num}</span>
           </div>
           {canReprintLast && onReprintLast && (
             <button
@@ -235,7 +237,7 @@ export function POSHeader({ C, search, setSearch, showDrop, setShowDrop, results
               style={{
                 height: 30, padding: "0 8px", borderRadius: 6, border: `1px solid ${C.primary}`,
                 background: C.primarySoft, color: C.primary, cursor: "pointer",
-                display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, fontWeight: 800, fontFamily: "inherit",
+                display: "inline-flex", alignItems: "center", gap: 4, fontSize: "var(--text-xs)", fontWeight: 800, fontFamily: "inherit",
               }}
             >
               <Printer aria-hidden size={13} />

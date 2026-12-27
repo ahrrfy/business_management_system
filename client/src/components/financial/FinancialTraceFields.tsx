@@ -85,7 +85,7 @@ export function TraceField({
   if (!hasValue(field.value)) return null;
   return (
     <div className={cn("min-w-0", compact ? "space-y-0.5" : "space-y-1")}>
-      <div className="text-[11px] font-medium text-muted-foreground">
+      <div className="text-2xs font-medium text-muted-foreground">
         {field.label}
       </div>
       <div
@@ -98,7 +98,7 @@ export function TraceField({
         {field.value}
       </div>
       {hasValue(field.hint) ? (
-        <div className="text-[10px] text-muted-foreground">{field.hint}</div>
+        <div className="text-2xs text-muted-foreground">{field.hint}</div>
       ) : null}
     </div>
   );
@@ -113,7 +113,7 @@ export function ActorCard({
 }) {
   return (
     <div className="min-w-0 rounded-lg border bg-muted/20 p-2.5">
-      <div className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+      <div className="mb-1 flex items-center gap-1.5 text-2xs font-medium text-muted-foreground">
         <UserRound aria-hidden className="size-3.5" />
         {label}
       </div>
@@ -121,7 +121,7 @@ export function ActorCard({
         {actor.name ?? "غير موثّق"}
       </div>
       {hasValue(actor.role) || hasValue(actor.id) ? (
-        <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1 text-[10px] text-muted-foreground">
+        <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1 text-2xs text-muted-foreground">
           {hasValue(actor.role) ? (
             <span className="break-words [overflow-wrap:anywhere]">
               {actor.role}
@@ -139,7 +139,7 @@ export function ActorCard({
       ) : null}
       {hasValue(actor.at) ? (
         <div
-          className="mt-1 text-[10px] tabular-nums text-muted-foreground"
+          className="mt-1 text-2xs tabular-nums text-muted-foreground"
           dir="ltr"
         >
           {actor.at}
@@ -165,14 +165,14 @@ export function LinkNode({ node }: { node: FinancialLinkNode }) {
   const body = (
     <>
       <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+        <div className="flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground">
           <Icon aria-hidden className="size-3.5 shrink-0" />
           <span className="break-words [overflow-wrap:anywhere]">
             {node.label}
           </span>
         </div>
         {hasValue(node.status) ? (
-          <Badge variant="neutral" className="h-5 text-[10px]">
+          <Badge variant="neutral" className="h-5 text-2xs">
             {node.status}
           </Badge>
         ) : null}
@@ -181,7 +181,7 @@ export function LinkNode({ node }: { node: FinancialLinkNode }) {
         {node.value ?? (node.missing ? "غير مربوط" : "—")}
       </div>
       {hasValue(node.subtitle) ? (
-        <div className="mt-1 text-[10px] text-muted-foreground">
+        <div className="mt-1 text-2xs text-muted-foreground">
           {node.subtitle}
         </div>
       ) : null}

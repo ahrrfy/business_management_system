@@ -31,7 +31,7 @@ export function DeliveryRemittanceHistoryCard({
         header: "التاريخ",
         accessorFn: (r) => fmtDateTime(r.receivedAt as unknown as string),
         meta: { kind: "datetime", align: "start" },
-        cell: ({ row }) => <span className="text-[11px] text-muted-foreground">{fmtDateTime(row.original.receivedAt as unknown as string)}</span>,
+        cell: ({ row }) => <span className="text-2xs text-muted-foreground">{fmtDateTime(row.original.receivedAt as unknown as string)}</span>,
       },
       { id: "collectedTotal", header: "إجمالي التحصيل", accessorFn: (r) => fmt(r.collectedTotal), meta: { kind: "money" }, cell: ({ row }) => fmt(row.original.collectedTotal) },
       {
@@ -55,7 +55,7 @@ export function DeliveryRemittanceHistoryCard({
         header: "المستلم",
         accessorFn: (r) => r.receivedByName ?? "—",
         meta: { kind: "actor" },
-        cell: ({ row }) => <span className="text-[11px]">{row.original.receivedByName ?? "—"}</span>,
+        cell: ({ row }) => <span className="text-2xs">{row.original.receivedByName ?? "—"}</span>,
       },
       {
         id: "print",

@@ -21,7 +21,7 @@ const SEVERITY_CLASS: Record<Finding["severity"], string> = {
   CRITICAL: "border-[var(--sem-neg)] bg-[var(--sem-neg-bg)] text-[var(--sem-neg)]",
   HIGH: "border-[var(--sem-warn)] bg-[var(--sem-warn-bg)] text-[var(--sem-warn)]",
   MEDIUM: "border-[var(--sem-warn)] bg-[var(--sem-warn-bg)] text-[var(--sem-warn)]",
-  INFO: "border-slate-400 bg-slate-50 text-slate-800",
+  INFO: "border-[var(--sem-info)]/35 bg-[var(--sem-info-bg)] text-[var(--sem-info)]",
 };
 
 const CODE_LABEL: Record<Finding["code"], string> = {
@@ -69,7 +69,7 @@ export function PurchaseIntegrityPanel({ branchId, requiresBranchSelection }: { 
   const data = report.data;
 
   return (
-    <Card className="gap-0 overflow-hidden border-slate-300 py-0">
+    <Card className="gap-0 overflow-hidden border-border/80 py-0">
       <WorkspaceBar variant="filters" label="سلامة المشتريات" className="rounded-none border-0">
         <ShieldCheck aria-hidden className="size-4 shrink-0 text-muted-foreground" />
         <span className="shrink-0 text-sm font-semibold">سلامة المشتريات</span>
@@ -136,7 +136,7 @@ export function PurchaseIntegrityPanel({ branchId, requiresBranchSelection }: { 
                         <td className="p-2">
                           <details>
                             <summary className="cursor-pointer text-xs font-medium">عرض الدليل الخام</summary>
-                            <pre className="mt-2 max-w-[34rem] overflow-auto whitespace-pre-wrap rounded bg-slate-950 p-2 text-[11px] text-slate-100" dir="ltr">
+                            <pre className="mt-2 max-w-[34rem] overflow-auto whitespace-pre-wrap rounded border border-border/70 bg-muted/80 p-2 text-2xs text-foreground" dir="ltr">
                               {JSON.stringify(finding.evidence, null, 2)}
                             </pre>
                           </details>

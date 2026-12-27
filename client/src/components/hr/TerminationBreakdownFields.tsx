@@ -178,7 +178,7 @@ export function TerminationBreakdownFields({
         <div className="space-y-1">
           <Label htmlFor={`${idPrefix}-advance-recovery`}>استرداد السلف والقروض (د.ع)</Label>
           <MoneyInput id={`${idPrefix}-advance-recovery`} value={value.advanceRecovery} onChange={(next) => onChange((c) => ({ ...c, advanceRecovery: next }))} decimals={2} placeholder="0" />
-          <div className="text-[11px] text-muted-foreground">
+          <div className="text-2xs text-muted-foreground">
             الرصيد النشط:{" "}
             {advanceBalance.isLoading ? ACTION_LABELS.loading : advanceBalance.isError ? (
               <span className="text-destructive">تعذّر جلب رصيد السلفة — أعد فتح النافذة قبل اعتماد أيّ استرداد.</span>
@@ -189,14 +189,14 @@ export function TerminationBreakdownFields({
         <div className="space-y-1">
           <Label htmlFor={`${idPrefix}-penalty-recovery`}>استرداد العقوبات المالية المعتمدة (د.ع)</Label>
           <MoneyInput id={`${idPrefix}-penalty-recovery`} value={value.penaltyRecovery} onChange={(next) => onChange((c) => ({ ...c, penaltyRecovery: next }))} decimals={2} placeholder="0" />
-          <div className="text-[11px] text-muted-foreground">
+          <div className="text-2xs text-muted-foreground">
             العقوبات المعتمدة المتبقية: {penaltiesQ.isLoading ? ACTION_LABELS.loading : `${iqd(openPenaltyTotal.toFixed(2))} د.ع`}
           </div>
         </div>
         <div className="space-y-1">
           <Label htmlFor={`${idPrefix}-clawback-recovery`}>استرداد العمولات المستردة (د.ع)</Label>
           <MoneyInput id={`${idPrefix}-clawback-recovery`} value={value.commissionClawbackRecovery} onChange={(next) => onChange((c) => ({ ...c, commissionClawbackRecovery: next }))} decimals={2} placeholder="0" />
-          <div className="text-[11px] text-muted-foreground">
+          <div className="text-2xs text-muted-foreground">
             ذمم العمولات السالبة النشطة: {advanceBalance.isLoading ? ACTION_LABELS.loading : `${iqd(clawbackBalanceStr)} د.ع`}
           </div>
         </div>
@@ -216,7 +216,7 @@ export function TerminationBreakdownFields({
           <Label htmlFor={`${idPrefix}-leave`}>تعويض رصيد الإجازات (د.ع)</Label>
           <MoneyInput id={`${idPrefix}-leave`} value={value.leaveCompensation} onChange={(next) => onChange((c) => ({ ...c, leaveCompensation: next }))} decimals={2} placeholder="0" />
           {leavePreviewQ.data && (
-            <div className="text-[11px] text-muted-foreground">
+            <div className="text-2xs text-muted-foreground">
               الرصيد المتاح: <span dir="ltr">{leavePreviewQ.data.unusedDays}</span> يوم × <span dir="ltr">{iqd(leavePreviewQ.data.dailyWage)}</span> د.ع = <span dir="ltr">{iqd(leavePreviewQ.data.encashmentAmount)}</span> د.ع (يُخصم الرصيد المعوّض عند الإكمال).
             </div>
           )}

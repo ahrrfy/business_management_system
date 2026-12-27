@@ -168,8 +168,10 @@ export default function AbcAnalysis() {
           <PeriodFilter value={period} onChange={setPeriod} />
           {canPickBranch && (
             <div className="flex flex-col gap-1">
-              <label className="text-[11px] text-muted-foreground">الفرع</label>
+              <label htmlFor="abc-analysis-branch" className="text-2xs text-muted-foreground">الفرع</label>
               <AppSelect
+                id="abc-analysis-branch"
+                aria-label="الفرع"
                 className="h-9"
                 value={String(branchId)}
                 onValueChange={(next) => setBranchId(next ? Number(next) : "")}
@@ -184,7 +186,7 @@ export default function AbcAnalysis() {
             </div>
           )}
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground">بحث منتج</label>
+            <label className="text-2xs text-muted-foreground">بحث منتج</label>
             <UnifiedSearchInput
               barcode={false}
               debounceMs={0}
@@ -197,8 +199,8 @@ export default function AbcAnalysis() {
             />
           </div>
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground">الفئة</label>
-            <AppSelect value={cls} onValueChange={(v) => setCls(v as ClassFilter)} className="w-28">
+            <label htmlFor="abc-analysis-class" className="text-2xs text-muted-foreground">الفئة</label>
+            <AppSelect id="abc-analysis-class" aria-label="الفئة" value={cls} onValueChange={(v) => setCls(v as ClassFilter)} className="w-28">
               <option value="">الكل</option>
               <option value="A">أ</option>
               <option value="B">ب</option>

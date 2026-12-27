@@ -29,29 +29,29 @@ export function SalesReturnCashDrawers({
   );
   const treasurySelected = selectedShiftId === SALES_RETURN_TREASURY_CHOICE;
   return (
-    <div className="p-2.5 rounded-lg border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/50 dark:bg-emerald-950/20 space-y-2">
-      <div className="flex items-center justify-between text-[11px] font-bold text-emerald-900 dark:text-emerald-300">
+    <div className="p-2.5 rounded-lg border border-border bg-muted/25 space-y-2">
+      <div className="flex items-center justify-between text-2xs font-bold text-foreground">
         <span className="flex items-center gap-1.5">
-          <Coins className="size-3.5 text-emerald-600" />
+          <Coins className="size-3.5 text-[var(--sem-pos)]" />
           اختيار درج النقدية للصرف (الوردية) أو خزينة الفرع
         </span>
         {openDrawers.length > 0 && (
-          <span className="text-[10px] text-muted-foreground font-normal font-mono">
+          <span className="text-2xs text-muted-foreground font-normal font-mono">
             {openDrawers.length} درج متاح
           </span>
         )}
       </div>
 
       {openDrawersQ.isLoading ? (
-        <div className="text-[11px] text-muted-foreground p-2 text-center">
+        <div className="text-2xs text-muted-foreground p-2 text-center">
           جاري فحص أدراج النقدية المفتوحة...
         </div>
       ) : openDrawers.length === 0 && !canUseTreasury ? (
-        <div className="p-2.5 rounded border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 text-[11px] flex items-start gap-2">
-          <AlertTriangle className="size-4 shrink-0 text-amber-600 mt-0.5" />
+        <div className="p-2.5 rounded border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] text-foreground text-2xs flex items-start gap-2">
+          <AlertTriangle className="size-4 shrink-0 text-[var(--sem-warn)] mt-0.5" />
           <div>
             <div className="font-bold">لا توجد وردية كاشير مفتوحة حاليا</div>
-            <div className="text-[10px] text-muted-foreground">
+            <div className="text-2xs text-muted-foreground">
               يجب فتح وردية في هذا الفرع لصرف النقد، أو اختيار طريقة استرداد
               أخرى كالبطاقة أو رصيد المتجر أو معادلة الذمم.
             </div>
@@ -85,7 +85,7 @@ export function SalesReturnCashDrawers({
                 className={cn(
                   "w-full p-2 rounded-md border text-right transition-all flex flex-col gap-1 cursor-pointer text-xs",
                   isSelected
-                    ? "border-emerald-600 bg-white dark:bg-card ring-1 ring-emerald-500 font-bold shadow-xs"
+                    ? "border-[#007AFF] bg-card ring-1 ring-[#007AFF]/50 dark:border-[#0A84FF] dark:ring-[#0A84FF]/50 font-bold shadow-xs"
                     : "border-border/70 hover:bg-background/80 bg-background/50 text-foreground",
                 )}
               >
@@ -96,34 +96,34 @@ export function SalesReturnCashDrawers({
                     </span>
                     <Badge
                       variant="outline"
-                      className="text-[9px] py-0 px-1 font-normal"
+                      className="text-2xs py-0 px-1 font-normal"
                     >
                       {shiftTypeLabel}
                     </Badge>
                     {dr.isMine && (
-                      <Badge className="text-[9px] py-0 px-1 bg-emerald-600 text-white hover:bg-emerald-700 font-normal">
+                      <Badge className="text-2xs py-0 px-1 bg-primary text-primary-foreground hover:bg-primary/90 font-normal">
                         درجي
                       </Badge>
                     )}
                     {isSourceShift && (
-                      <Badge variant="secondary" className="text-[9px] py-0 px-1 font-bold">
+                      <Badge variant="secondary" className="text-2xs py-0 px-1 font-bold">
                         وردية قبض الفاتورة
                       </Badge>
                     )}
                   </div>
                   {isSelected && (
-                    <CheckCircle2 className="size-3.5 text-emerald-600" />
+                    <CheckCircle2 className="size-3.5 text-[#007AFF] dark:text-[#0A84FF]" />
                   )}
                 </div>
                 {hasVisibleCash && (
-                  <div className="flex items-center justify-between text-[11px] font-normal">
+                  <div className="flex items-center justify-between text-2xs font-normal">
                     <span className="text-muted-foreground">النقد بالدرج:</span>
                     <span
                       className={cn(
                         "font-mono font-bold",
                         isLow
-                          ? "text-amber-600 dark:text-amber-400"
-                          : "text-emerald-700 dark:text-emerald-400",
+                          ? "text-[var(--sem-warn)]"
+                          : "text-money-positive",
                       )}
                     >
                       {fmt(dr.expectedCash)} د.ع
@@ -131,7 +131,7 @@ export function SalesReturnCashDrawers({
                   </div>
                 )}
                 {isLow && isSelected && (
-                  <div className="text-[10px] text-amber-600 dark:text-amber-400 flex items-center gap-1">
+                  <div className="text-2xs text-[var(--sem-warn)] flex items-center gap-1">
                     <AlertCircle className="size-3 shrink-0" />
                     <span>
                       تنبيه: النقد بالدرج أقل من صافي مبلغ المرتجع (
@@ -150,23 +150,23 @@ export function SalesReturnCashDrawers({
               className={cn(
                 "w-full p-2 rounded-md border text-right transition-all flex flex-col gap-1 cursor-pointer text-xs",
                 treasurySelected
-                  ? "border-emerald-600 bg-white dark:bg-card ring-1 ring-emerald-500 font-bold shadow-xs"
+                  ? "border-[#007AFF] bg-card ring-1 ring-[#007AFF]/50 dark:border-[#0A84FF] dark:ring-[#0A84FF]/50 font-bold shadow-xs"
                   : "border-border/70 hover:bg-background/80 bg-background/50 text-foreground",
               )}
             >
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-1.5 font-bold">
-                  <Landmark className="size-3.5 text-emerald-600" />
+                  <Landmark className="size-3.5 text-primary" />
                   <span>خزينة الفرع الإدارية</span>
-                  <Badge variant="outline" className="text-[9px] py-0 px-1 font-normal">
+                  <Badge variant="outline" className="text-2xs py-0 px-1 font-normal">
                     صلاحية إدارية
                   </Badge>
                 </div>
                 {treasurySelected && (
-                  <CheckCircle2 className="size-3.5 text-emerald-600" />
+                  <CheckCircle2 className="size-3.5 text-[#007AFF] dark:text-[#0A84FF]" />
                 )}
               </div>
-              <div className="text-[10px] font-normal text-muted-foreground">
+              <div className="text-2xs font-normal text-muted-foreground">
                 يصرف الاسترداد النقدي من خزينة الفرع مباشرة دون تقييد بدرج وردية.
               </div>
             </button>

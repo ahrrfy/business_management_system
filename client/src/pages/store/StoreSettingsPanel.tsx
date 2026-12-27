@@ -7,6 +7,9 @@ import { Building2, Loader2, Megaphone, Phone, Power, Save, Truck, TriangleAlert
 import { trpc } from "@/lib/trpc";
 import { notify } from "@/lib/notify";
 import { AppSelect } from "@/components/ui/AppSelect";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { IntlPhoneInput } from "@/components/form/IntlPhoneInput";
 import { MoneyInput } from "@/components/form/MoneyInput";
 
@@ -77,7 +80,7 @@ export default function StoreSettingsPanel() {
 
       {/* حالة المتجر دلالةٌ لا زخرفة: مفتوح ⇒ sem-pos، مغلق ⇒ sem-neg. ومقبض المفتاح الأبيض يبقى
           ظاهراً: `--sem-pos` أغمق من `emerald-500` في الفاتح (تباينٌ أعلى) ومساوٍ له تقريباً في الداكن. */}
-      <div className="flex items-center justify-between rounded-2xl border border-border bg-card p-4">
+      <Card className="flex flex-row items-center justify-between p-4">
         <div className="flex items-center gap-3">
           <span className={`flex size-10 items-center justify-center rounded-xl ${form.isOpen ? "bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]" : "bg-[var(--sem-neg-bg)] text-[var(--sem-neg)]"}`}>
             <Power aria-hidden className="size-5" />
@@ -88,18 +91,21 @@ export default function StoreSettingsPanel() {
           </div>
         </div>
         <button
+          type="button"
+          role="switch"
+          aria-checked={form.isOpen}
           onClick={() => setForm({ ...form, isOpen: !form.isOpen })}
           disabled={!form.fulfillmentBranchId}
-          className={`relative h-7 w-12 rounded-full transition ${form.isOpen ? "bg-[var(--sem-pos)]" : "bg-muted-foreground/40"}`}
+          className={`relative h-7 w-12 shrink-0 rounded-full transition ${form.isOpen ? "bg-[var(--sem-pos)]" : "bg-muted-foreground/40"} disabled:opacity-50`}
           aria-label="فتح/إغلاق المتجر"
         >
           <span className={`absolute top-0.5 size-6 rounded-full bg-white shadow transition ${form.isOpen ? "right-0.5" : "right-[calc(100%-1.625rem)]"}`} />
         </button>
-      </div>
+      </Card>
 
       <label className="block text-sm">
         <span className="mb-1 flex items-center gap-1.5 font-medium text-muted-foreground"><Megaphone aria-hidden className="size-4" /> شريط إعلان أعلى المتجر (اختياري)</span>
-        <input value={form.announcement} onChange={(e) => setForm({ ...form, announcement: e.target.value })} placeholder="توصيل مجاني هذا الأسبوع!" className="w-full rounded-lg border border-border bg-background px-3 py-2 outline-none focus:ring-2 focus:ring-primary/30" />
+        <Input value={form.announcement} onChange={(e) => setForm({ ...form, announcement: e.target.value })} placeholder="توصيل مجاني هذا الأسبوع!" />
       </label>
 
       <label className="block text-sm">
@@ -121,9 +127,9 @@ export default function StoreSettingsPanel() {
         </label>
       </div>
 
-      <button onClick={() => m.mutate({ fulfillmentBranchId: form.fulfillmentBranchId, isOpen: form.isOpen, announcement: form.announcement || null, whatsappNumber: form.whatsappNumber || null, freeShippingThreshold: form.freeShippingThreshold ? String(Number(form.freeShippingThreshold)) : null, freeShippingThresholdGovernorates: form.freeShippingThresholdGovernorates ? String(Number(form.freeShippingThresholdGovernorates)) : null })} disabled={m.isPending} className="flex items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-bold text-primary-foreground transition hover:opacity-90 disabled:opacity-50">
+      <Button type="button" onClick={() => m.mutate({ fulfillmentBranchId: form.fulfillmentBranchId, isOpen: form.isOpen, announcement: form.announcement || null, whatsappNumber: form.whatsappNumber || null, freeShippingThreshold: form.freeShippingThreshold ? String(Number(form.freeShippingThreshold)) : null, freeShippingThresholdGovernorates: form.freeShippingThresholdGovernorates ? String(Number(form.freeShippingThresholdGovernorates)) : null })} disabled={m.isPending} className="gap-2 rounded-xl px-4 py-2.5 text-sm font-bold">
         {m.isPending ? <Loader2 aria-hidden className="size-4 animate-spin" /> : <Save aria-hidden className="size-4" />} حفظ الإعدادات
-      </button>
+      </Button>
     </div>
   );
 }

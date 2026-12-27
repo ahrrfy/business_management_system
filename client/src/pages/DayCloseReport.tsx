@@ -97,9 +97,9 @@ function DirectMovementsCard({ dm }: { dm: NonNullable<DC["directMovements"]> })
                       <TableCell>{d.userName}</TableCell>
                       <TableCell>
                         {d.direction === "IN" ? (
-                          <span className="text-money-positive bg-money-positive/10 px-2 py-0.5 rounded text-xs">مقبوضات</span>
+                          <span className="text-money-positive bg-[var(--sem-pos-bg)] px-2 py-0.5 rounded text-xs">مقبوضات</span>
                         ) : (
-                          <span className="text-money-negative bg-money-negative/10 px-2 py-0.5 rounded text-xs">مدفوعات</span>
+                          <span className="text-money-negative bg-[var(--sem-neg-bg)] px-2 py-0.5 rounded text-xs">مدفوعات</span>
                         )}
                       </TableCell>
                       <TableCell>{d.description}</TableCell>
@@ -249,11 +249,11 @@ export default function DayCloseReport() {
   ) : dailyQ.isError ? (
     <Card><CardContent className="p-5"><ErrorState message="تعذّر تحميل مطابقة الخزينة؛ لم يُفترض رصيد صفري." onRetry={() => void dailyQ.refetch()} /></CardContent></Card>
   ) : (
-    <Card className={saved?.status === "CLOSED" ? "border-money-positive/40" : saved && !D(saved.variance).isZero() ? "border-money-negative/40" : undefined}>
+    <Card className={saved?.status === "CLOSED" ? "border-[var(--sem-pos)]/40" : saved && !D(saved.variance).isZero() ? "border-[var(--sem-neg)]/40" : undefined}>
       <CardContent className="space-y-4 p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <div className="flex items-center gap-2 font-bold"><Vault className="size-4" /> جرد الخزينة الفعلي</div>
+            <div className="flex items-center gap-2 font-bold"><Vault aria-hidden className="size-4" /> جرد الخزينة الفعلي</div>
             <p className="mt-1 text-xs text-muted-foreground">الجرد إثبات مادي فقط؛ لا ينشئ سند تسوية ولا يغيّر الرصيد الدفتري.</p>
           </div>
           <div className="text-left">
@@ -280,12 +280,12 @@ export default function DayCloseReport() {
 
         {saved && (
           <div className="grid gap-3 rounded-md border bg-muted/20 p-3 sm:grid-cols-4">
-            <div><p className="text-[11px] text-muted-foreground">الحالة</p><p className="font-bold">{saved.status === "CLOSED" ? "مغلقة" : saved.status === "MATCHED" ? "مطابقة" : saved.status === "RESOLVED_WITH_ADJUSTMENT" ? "محلول بسند تصحيح" : saved.status === "VARIANCE_OPEN" ? "فرق مفتوح" : "معاد فتحها"}</p></div>
-            <div><p className="text-[11px] text-muted-foreground">المعدود فعلياً</p><p className="font-bold tabular-nums" dir="ltr">{fmtAr(saved.countedTreasuryCash)}</p></div>
-            <div><p className="text-[11px] text-muted-foreground">الفرق</p><p className={`font-bold tabular-nums ${D(saved.variance).isZero() ? "text-money-positive" : "text-money-negative"}`} dir="ltr">{fmtAr(saved.variance)}</p></div>
-            <div><p className="text-[11px] text-muted-foreground">الإصدار</p><p className="font-bold tabular-nums" dir="ltr">#{saved.version}</p></div>
+            <div><p className="text-2xs text-muted-foreground">الحالة</p><p className="font-bold">{saved.status === "CLOSED" ? "مغلقة" : saved.status === "MATCHED" ? "مطابقة" : saved.status === "RESOLVED_WITH_ADJUSTMENT" ? "محلول بسند تصحيح" : saved.status === "VARIANCE_OPEN" ? "فرق مفتوح" : "معاد فتحها"}</p></div>
+            <div><p className="text-2xs text-muted-foreground">المعدود فعلياً</p><p className="font-bold tabular-nums" dir="ltr">{fmtAr(saved.countedTreasuryCash)}</p></div>
+            <div><p className="text-2xs text-muted-foreground">الفرق</p><p className={`font-bold tabular-nums ${D(saved.variance).isZero() ? "text-money-positive" : "text-money-negative"}`} dir="ltr">{fmtAr(saved.variance)}</p></div>
+            <div><p className="text-2xs text-muted-foreground">الإصدار</p><p className="font-bold tabular-nums" dir="ltr">#{saved.version}</p></div>
             {daily?.resolution && (
-              <div><p className="text-[11px] text-muted-foreground">رقم قضية فرق النقد</p><p className="font-bold tabular-nums" dir="ltr">#{daily.resolution.caseId}</p></div>
+              <div><p className="text-2xs text-muted-foreground">رقم قضية فرق النقد</p><p className="font-bold tabular-nums" dir="ltr">#{daily.resolution.caseId}</p></div>
             )}
           </div>
         )}
@@ -297,7 +297,7 @@ export default function DayCloseReport() {
               onChange={(counts, total) => { setTreasuryBreakdown(counts); setTreasuryCounted(total); }}
               disabled={recordDailyM.isPending}
             />
-            <Textarea value={treasuryNotes} onChange={(event) => setTreasuryNotes(event.target.value)} maxLength={500} placeholder="ملاحظات الجرد (اختياري)" />
+            <Textarea aria-label="ملاحظات الجرد" value={treasuryNotes} onChange={(event) => setTreasuryNotes(event.target.value)} maxLength={500} placeholder="ملاحظات الجرد (اختياري)" />
             <Button
               disabled={recordDailyM.isPending || !countRequestId}
               onClick={() => recordDailyM.mutate({
@@ -330,7 +330,7 @@ export default function DayCloseReport() {
 
         {daily?.actions.canReopen && saved?.status === "CLOSED" && treasuryOperationAllowed(me.data, "treasury.reopenDailyCashReconciliation", canManageDaily) && (
           <div className="space-y-2 border-t pt-4">
-            <Textarea value={reopenReason} onChange={(event) => setReopenReason(event.target.value)} maxLength={500} placeholder="سبب إعادة الفتح (10 أحرف على الأقل)" />
+            <Textarea aria-label="سبب إعادة الفتح" value={reopenReason} onChange={(event) => setReopenReason(event.target.value)} maxLength={500} placeholder="سبب إعادة الفتح (10 أحرف على الأقل)" />
             <Button
               variant="outline"
               disabled={reopenDailyM.isPending || reopenReason.trim().length < 10 || !reopenRequestId}
@@ -590,8 +590,9 @@ export default function DayCloseReport() {
       filters={
         <div className="flex flex-wrap items-end gap-3">
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground">تاريخ اليوم</label>
+            <label htmlFor="dayclose-date" className="text-2xs text-muted-foreground">تاريخ اليوم</label>
             <Input
+              id="dayclose-date"
               type="date"
               className={selectCls}
               value={date}
@@ -609,7 +610,7 @@ export default function DayCloseReport() {
             </Button>
           </div>
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground">الفرع</label>
+            <label className="text-2xs text-muted-foreground">الفرع</label>
             <ScopedBranchSelect
               className="h-9"
               user={me.data}
@@ -728,7 +729,7 @@ function CashPositionBox({
   negative?: boolean;
 }) {
   return (
-    <div className={`flex min-h-14 flex-col justify-center rounded-lg border px-3 py-2 text-center ${emphasized ? "border-money-positive/40 bg-money-positive/5" : negative ? "border-money-negative/40 bg-money-negative/5" : "bg-muted/15"}`}>
+    <div className={`flex min-h-14 flex-col justify-center rounded-lg border px-3 py-2 text-center ${emphasized ? "border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)]" : negative ? "border-[var(--sem-neg)]/40 bg-[var(--sem-neg-bg)]" : "bg-muted/15"}`}>
       <span className="text-xs text-muted-foreground">{label}</span>
       <strong className={`mt-0.5 text-base font-extrabold tabular-nums ${emphasized ? "text-money-positive" : negative ? "text-money-negative" : "text-foreground"}`} dir="ltr">
         {value == null ? "—" : `${fmtAr(value)} د.ع`}
@@ -755,12 +756,12 @@ function ReconciliationHero({ dc, daily }: { dc: DC; daily?: RouterOutputs["trea
   const finalMatched = finalVariance != null && D(finalVariance).isZero();
   const reconciliationBorderClass = finalVariance != null
     ? finalMatched
-      ? "border-money-positive/40"
-      : "border-money-negative/40"
+      ? "border-[var(--sem-pos)]/40"
+      : "border-[var(--sem-neg)]/40"
     : balanced
-      ? "border-money-positive/40"
+      ? "border-[var(--sem-pos)]/40"
       : dc.driftCount > 0
-        ? "border-money-negative/40"
+        ? "border-[var(--sem-neg)]/40"
         : undefined;
   const positionTitle = position?.branchCount === 1
     ? "الموقف النقدي النهائي للفرع"
@@ -774,7 +775,7 @@ function ReconciliationHero({ dc, daily }: { dc: DC; daily?: RouterOutputs["trea
             <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-1.5">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-xs font-bold">{positionTitle}</h2>
-                <span className="text-[11px] text-muted-foreground">
+                <span className="text-2xs text-muted-foreground">
                   ({position.isReadyForFinalCount
                     ? reconciliationStale
                       ? "تغيّرت الحركات بعد آخر جرد؛ أعد عدّ الخزينة"
@@ -782,7 +783,7 @@ function ReconciliationHero({ dc, daily }: { dc: DC; daily?: RouterOutputs["trea
                     : "يلزم إغلاق الورديات وتصفية العهد قبل اعتماد الجرد النهائي"})
                 </span>
               </div>
-              <span className={`rounded border px-2 py-0.5 text-[11px] font-bold ${position.isReadyForFinalCount ? "border-money-positive/40 text-money-positive" : "border-[var(--sem-warn)]/50 text-[var(--sem-warn)]"}`}>
+              <span className={`rounded border px-2 py-0.5 text-2xs font-bold ${position.isReadyForFinalCount ? "border-[var(--sem-pos)]/40 text-money-positive" : "border-[var(--sem-warn)]/50 text-[var(--sem-warn)]"}`}>
                 {position.isReadyForFinalCount ? "مواقع النقد جاهزة للجرد" : "غير جاهز للإقفال النهائي"}
               </span>
             </div>
@@ -808,14 +809,14 @@ function ReconciliationHero({ dc, daily }: { dc: DC; daily?: RouterOutputs["trea
             <span className="text-xs font-bold text-muted-foreground">
               {hasOpen ? "مطابقة الورديات المغلقة (المكتملة)" : "مطابقة نقد الأدراج"}
             </span>
-            <span className="text-[11px] text-muted-foreground">
+            <span className="text-2xs text-muted-foreground">
               {dc.totals.closedCount} وردية مغلقة من أصل {dc.totals.shiftCount}
             </span>
           </div>
           <div className="grid grid-cols-1 items-center gap-2 sm:grid-cols-[1fr_auto_1fr_auto_1fr] rounded-lg bg-muted/20 p-2.5">
             {/* المتوقَّع المغلق */}
             <div className="text-center">
-              <p className="text-[11px] text-muted-foreground" title="الافتتاحي + المقبوضات − المصروفات">المتوقَّع بالدفتر (الورديات المغلقة)</p>
+              <p className="text-2xs text-muted-foreground" title="الافتتاحي + المقبوضات − المصروفات">المتوقَّع بالدفتر (الورديات المغلقة)</p>
               <p className="text-xl font-bold tabular-nums text-[var(--sem-info)]" dir="ltr">
                 {fmtAr(dc.totals.closedExpected)}
               </p>
@@ -825,13 +826,13 @@ function ReconciliationHero({ dc, daily }: { dc: DC; daily?: RouterOutputs["trea
             </div>
             {/* المعدود */}
             <div className="text-center">
-              <p className="text-[11px] text-muted-foreground" title="النقد الفعلي المسلّم من الكاشير">المعدود عند الإغلاق</p>
+              <p className="text-2xs text-muted-foreground" title="النقد الفعلي المسلّم من الكاشير">المعدود عند الإغلاق</p>
               <p className="text-xl font-bold tabular-nums" dir="ltr">{fmtAr(dc.totals.counted)}</p>
             </div>
             <div className="hidden text-muted-foreground sm:block" aria-hidden>=</div>
             {/* الفرق */}
             <div className="text-center">
-              <p className="text-[11px] text-muted-foreground">فرق المطابقة ({driftLabel})</p>
+              <p className="text-2xs text-muted-foreground">فرق المطابقة ({driftLabel})</p>
               <p className={`inline-flex items-center justify-center gap-1 text-xl font-bold tabular-nums ${driftCls}`} dir="ltr">
                 {drift === 0 ? (
                   <CheckCircle2 aria-hidden className="size-4" />
@@ -932,28 +933,28 @@ function useShiftColumns(dc: DC) {
             <div className="flex items-center gap-1.5">
               <span className="font-mono text-xs" dir="ltr">#{sh.shiftId}</span>
               {sh.shiftType !== "RETAIL" && (
-                <span className="rounded-full bg-muted px-1.5 py-0.5 text-[9px] text-muted-foreground">{shiftTypeLabel(sh.shiftType)}</span>
+                <span className="rounded-full bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">{shiftTypeLabel(sh.shiftType)}</span>
               )}
               {sh.status === "OPEN" ? (
-                <span className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[9px] badge-status-pending">
+                <span className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-2xs badge-status-pending">
                   <Clock aria-hidden className="size-2.5" />مفتوحة
                 </span>
               ) : null}
               {sh.isCrossDayCarryover && (
                 <span
                   title={sh.carryoverLabel ?? "وردية مفتوحة من يوم سابق أُغلقت وسُلّم نقدها في هذا اليوم"}
-                  className="inline-flex items-center gap-0.5 rounded border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-1.5 py-0.5 text-[9px] font-semibold text-[var(--sem-warn)]"
+                  className="inline-flex items-center gap-0.5 rounded border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-1.5 py-0.5 text-2xs font-semibold text-[var(--sem-warn)]"
                 >
                   {formatCarryoverShiftBadge(sh.openedAt, sh.closedAt) ?? "وردية مرحّلة من يوم سابق"}
                 </span>
               )}
             </div>
             {sh.isCrossDayCarryover && (
-              <div className="mt-0.5 text-[10px] font-medium text-[var(--sem-warn)]">
+              <div className="mt-0.5 text-2xs font-medium text-[var(--sem-warn)]">
                 {sh.carryoverLabel ?? "وردية مفتوحة من يوم سابق أُغلقت وسُلّم نقدها في هذا اليوم"}
               </div>
             )}
-            <div className="mt-0.5 flex items-center gap-1 text-[10px] text-muted-foreground">
+            <div className="mt-0.5 flex items-center gap-1 text-2xs text-muted-foreground">
               <Building2 aria-hidden className="size-2.5" />
               {sh.branchName ?? "—"}
             </div>
@@ -1037,7 +1038,7 @@ function useShiftColumns(dc: DC) {
         return (
           <DayCloseCellDetailsHover shift={sh} field="drift">
             {sh.drift == null ? (
-              <span className="text-[11px] text-muted-foreground cursor-help">—</span>
+              <span className="text-2xs text-muted-foreground cursor-help">—</span>
             ) : (
               <span className={`inline-flex items-center justify-end gap-1 font-semibold tabular-nums cursor-help border-b border-dotted border-current/30 hover:border-current transition-colors ${cls}`}>
                 {drift === 0 ? <CheckCircle2 aria-hidden className="size-3.5" /> : <AlertTriangle aria-hidden className="size-3.5" />}

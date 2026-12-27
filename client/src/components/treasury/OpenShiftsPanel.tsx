@@ -65,7 +65,7 @@ export function OpenShiftsPanel({ shifts, loading }: OpenShiftsPanelProps) {
       {longOpenCount > 0 && (
         <div
           role="alert"
-          className="mb-2.5 flex items-center gap-1.5 rounded-md border border-[var(--sem-warn)]/50 bg-[var(--sem-warn-bg)] px-2.5 py-1.5 text-[11px] font-bold text-[var(--sem-warn)]"
+          className="mb-2.5 flex items-center gap-1.5 rounded-md border border-[var(--sem-warn)]/50 bg-[var(--sem-warn-bg)] px-2.5 py-1.5 text-2xs font-bold text-[var(--sem-warn)]"
         >
           <AlertTriangle aria-hidden className="h-3.5 w-3.5 shrink-0" />
           <span>
@@ -96,9 +96,9 @@ export function OpenShiftsPanel({ shifts, loading }: OpenShiftsPanelProps) {
                       <User className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
                       <span className="truncate">{s.userName}</span>
                     </div>
-                    <div className="text-[11px] text-muted-foreground mt-0.5">{s.branchName}</div>
+                    <div className="text-2xs text-muted-foreground mt-0.5">{s.branchName}</div>
                   </div>
-                  <div className="text-[10px] text-muted-foreground flex items-center gap-1 shrink-0">
+                  <div className="text-2xs text-muted-foreground flex items-center gap-1 shrink-0">
                     <Clock className="h-3 w-3" />
                     <span>{relativeTime(s.openedAt)}</span>
                     {isLongOpenShift("OPEN", s.openedAt) && (
@@ -109,11 +109,11 @@ export function OpenShiftsPanel({ shifts, loading }: OpenShiftsPanelProps) {
                   </div>
                 </div>
                 {s.blindCountProtected ? (
-                  <div className="mt-2 rounded-md bg-muted/40 px-2.5 py-1.5 text-[11px] font-medium text-muted-foreground">
+                  <div className="mt-2 rounded-md bg-muted/40 px-2.5 py-1.5 text-2xs font-medium text-muted-foreground">
                     محجوب للجرد الأعمى
                   </div>
                 ) : (
-                  <div className="mt-2 grid grid-cols-3 gap-2 text-[11px]">
+                  <div className="mt-2 grid grid-cols-3 gap-2 text-2xs">
                     <div>
                       <div className="text-muted-foreground">الافتتاحي</div>
                       <div className="tabular-nums font-medium" dir="ltr">

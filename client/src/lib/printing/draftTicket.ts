@@ -14,6 +14,7 @@ import {
 import { D, round2 } from "@/lib/money";
 import { fmt, type PrintWindowOptions } from "./brand";
 import { printDoc, type PrintDoc } from "./print";
+import { printedItemSummary } from "./printedItemSummary";
 import { formatArabicMoneyWords } from "./tafqit";
 
 function normalizeDraftBarcodeCode(draftNumber: string): string {
@@ -235,7 +236,12 @@ export function buildDraftTicketDoc(d: DraftTicketData): PrintDoc {
     ],
     columns: ["الصنف", "الكمية", "الإجمالي"],
     rows: d.items.map((it) => [it.name, fmtQty(it.quantity), fmtIqd(it.total)]),
-    totals: [{ label: "الإجمالي التقديري", value: fmtIqd(d.total) }],
+    totals: [
+      ...(d.items.length > 0
+        ? [{ label: "ملخّص الأصناف", value: printedItemSummary(d.items) }]
+        : []),
+      { label: "الإجمالي التقديري", value: fmtIqd(d.total) },
+    ],
     footer: [
       d.notes?.trim() || null,
       "مسوّدة طلب — ليست فاتورة بيع نهائية. الأسعار تقديرية حتى التثبيت ولا تثبت هذه الورقة أي قبض مالي.",

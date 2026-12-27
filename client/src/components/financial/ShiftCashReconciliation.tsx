@@ -339,7 +339,7 @@ function BucketCard({
                     className="grid min-w-0 gap-3 rounded-lg border bg-card p-3 sm:grid-cols-2 xl:grid-cols-[minmax(12rem,1.35fr)_minmax(8rem,.8fr)_minmax(10rem,1fr)_minmax(8rem,.7fr)] xl:items-center"
                   >
                     <div className="min-w-0">
-                      <span className="text-muted-foreground flex items-center gap-1.5 text-[11px] font-medium">
+                      <span className="text-muted-foreground flex items-center gap-1.5 text-2xs font-medium">
                         <FileText className="size-3" aria-hidden="true" />
                         المستند / السند
                       </span>
@@ -363,7 +363,7 @@ function BucketCard({
                     </div>
 
                     <div className="min-w-0">
-                      <span className="text-muted-foreground flex items-center gap-1.5 text-[11px] font-medium">
+                      <span className="text-muted-foreground flex items-center gap-1.5 text-2xs font-medium">
                         <UserRound className="size-3" aria-hidden="true" />
                         المنفّذ
                       </span>
@@ -373,7 +373,7 @@ function BucketCard({
                     </div>
 
                     <div className="min-w-0">
-                      <span className="text-muted-foreground flex items-center gap-1.5 text-[11px] font-medium">
+                      <span className="text-muted-foreground flex items-center gap-1.5 text-2xs font-medium">
                         <Clock3 className="size-3" aria-hidden="true" />
                         الوقت
                       </span>
@@ -383,14 +383,14 @@ function BucketCard({
                     </div>
 
                     <div className="min-w-0 sm:text-end">
-                      <span className="text-muted-foreground text-[11px] font-medium">
+                      <span className="text-muted-foreground text-2xs font-medium">
                         المبلغ
                       </span>
                       <span className="mt-1 flex items-baseline gap-1 sm:justify-end">
                         <span dir="ltr" className="font-semibold tabular-nums">
                           {formatMoney(entry.amount)}
                         </span>
-                        <span className="text-muted-foreground text-[11px]">
+                        <span className="text-muted-foreground text-2xs">
                           {currencyLabel}
                         </span>
                       </span>

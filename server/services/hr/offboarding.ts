@@ -634,9 +634,26 @@ export async function getEmployeeClearance(
         amount: totalOpenParcelCod.gt(0) ? toDbMoney(totalOpenParcelCod) : null,
         resolvePath: "/delivery/consignments",
         resolveHint: "استلم الطرود المرتجعة او رحل تحصيلها المالي بالكامل قبل انهاء الخدمة.",
-        details: openParcels.map(
-          (cn) => `${cn.consignmentNumber} — حالة الطرد ${cn.parcelStatus} (${cn.moneyStatus})`,
-        ),
+        details: openParcels.map((cn) => {
+          const parcelLabel: Record<string, string> = {
+            PREPARING: "قيد التجهيز",
+            DISPATCHED: "خرج مع المندوب",
+            OUT_FOR_DELIVERY: "في طريق التسليم",
+            DELIVERED: "مُسلَّم",
+            RETURNED: "مرتجع",
+            FAILED: "تعذّر التسليم",
+            CANCELLED: "ملغى",
+          };
+          const moneyLabel: Record<string, string> = {
+            UNPAID: "غير محصّل",
+            PARTIAL: "تحصيل جزئي",
+            COLLECTED: "محصّل عند المندوب",
+            REMITTED: "مُسلَّم للمكتبة",
+            WRITTEN_OFF: "مشطوب",
+            NOT_APPLICABLE: "لا ينطبق",
+          };
+          return `${cn.consignmentNumber} — حالة الطرد: ${parcelLabel[cn.parcelStatus] ?? cn.parcelStatus} (${moneyLabel[cn.moneyStatus] ?? cn.moneyStatus})`;
+        }),
       });
     }
 
@@ -651,7 +668,16 @@ export async function getEmployeeClearance(
         amount: null,
         resolvePath: "/delivery/parties",
         resolveHint: "عطّل عضويّته في الجهة وإلا بقيت بوّابة «توصيلاتي» مفتوحةً له.",
-        details: activeMemberships.map((m) => `${m.partyName} — ${m.memberRole}`),
+        details: activeMemberships.map((m) => {
+          const roleLabel: Record<string, string> = {
+            OWNER: "مالك/مدير الجهة",
+            DISPATCHER: "منسّق إرسال",
+            COURIER: "مندوب توصيل",
+            DRIVER: "سائق",
+            ACCOUNTANT: "محاسب الجهة",
+          };
+          return `${m.partyName} — ${roleLabel[m.memberRole] ?? m.memberRole}`;
+        }),
       });
     }
   }

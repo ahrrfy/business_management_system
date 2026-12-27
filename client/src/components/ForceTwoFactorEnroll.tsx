@@ -102,8 +102,8 @@ export function ForceTwoFactorEnroll() {
               className="space-y-3"
             >
               <div>
-                <label className="block text-xs text-muted-foreground mb-1">كلمة المرور الحالية</label>
-                <PasswordInput value={password} onChange={setPassword} autoComplete="current-password" disabled={busy} />
+                <label htmlFor="force-2fa-current-password" className="block text-xs text-muted-foreground mb-1">كلمة المرور الحالية</label>
+                <PasswordInput id="force-2fa-current-password" value={password} onChange={setPassword} autoComplete="current-password" disabled={busy} />
               </div>
               <Button type="submit" className="w-full" disabled={busy || !password}>متابعة</Button>
             </form>
@@ -114,13 +114,13 @@ export function ForceTwoFactorEnroll() {
               <p className="text-xs text-muted-foreground">امسح الرمز بتطبيق مصادقة (Google Authenticator مثلاً)، ثم أدخِل الرمز المكوّن من ٦ أرقام.</p>
               {qrDataUrl && (
                 <div className="flex justify-center">
-                  <img src={qrDataUrl} alt="رمز QR للمصادقة الثنائية" className="rounded border" width={220} height={220} />
+                  <img src={qrDataUrl} alt="رمز QR للمصادقة الثنائية" className="rounded border bg-white p-2" width={220} height={220} />
                 </div>
               )}
               <div className="flex items-center justify-center gap-2 text-xs">
                 <span className="text-muted-foreground">أو أدخِل المفتاح يدوياً:</span>
                 <code dir="ltr" className="rounded bg-muted px-2 py-0.5 tabular-nums">{secret}</code>
-                <Button type="button" size="icon" variant="ghost" className="size-6" onClick={() => copyText(secret, "نُسِخ المفتاح")}>
+                <Button type="button" size="icon" variant="ghost" className="size-6" onClick={() => copyText(secret, "نُسِخ المفتاح")} aria-label="نسخ المفتاح السري" title="نسخ المفتاح السري">
                   <Copy className="size-3" aria-hidden />
                 </Button>
               </div>

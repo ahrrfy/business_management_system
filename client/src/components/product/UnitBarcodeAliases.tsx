@@ -122,7 +122,7 @@ export function UnitBarcodeAliases({ productUnitId: unitIdProp, variantId, unitN
         type="button"
         disabled
         title="احفظ المنتج أوّلاً لإضافة باركودات بديلة"
-        className="inline-flex items-center gap-1 rounded border border-dashed border-muted-foreground/30 px-2 py-1 text-[10px] text-muted-foreground/60 cursor-not-allowed"
+        className="inline-flex items-center gap-1 rounded border border-dashed border-muted-foreground/30 px-2 py-1 text-2xs text-muted-foreground/60 cursor-not-allowed"
       >
         <Plus aria-hidden className="size-3" />
         بديل (بعد الحفظ)
@@ -138,7 +138,7 @@ export function UnitBarcodeAliases({ productUnitId: unitIdProp, variantId, unitN
         disabled={disabled}
         title="إدارة الباركودات البديلة — نفس السلعة، عدّة باركودات"
         className={cn(
-          "inline-flex items-center gap-1 rounded border px-2 py-1 text-[10px] transition-colors",
+          "inline-flex items-center gap-1 rounded border px-2 py-1 text-2xs transition-colors",
           disabled
             ? "border-muted-foreground/30 text-muted-foreground/50 cursor-not-allowed"
             : aliasCount > 0
@@ -149,7 +149,7 @@ export function UnitBarcodeAliases({ productUnitId: unitIdProp, variantId, unitN
         <Tag aria-hidden className="size-3" />
         بدائل
         {aliasCount > 0 && (
-          <span className="rounded-full bg-primary/15 px-1.5 text-[9px] font-bold tabular-nums">
+          <span className="rounded-full bg-primary/15 px-1.5 text-2xs font-bold tabular-nums">
             {aliasCount}
           </span>
         )}

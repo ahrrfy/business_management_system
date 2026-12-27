@@ -8,6 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { IntlPhoneInput } from "@/components/form/IntlPhoneInput";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { FormError } from "@/components/form/FormError";
+import { SaveBar } from "@/components/form/SaveBar";
 import { BarcodeDisplay } from "@/components/BarcodeDisplay";
 import { PageHeader } from "@/components/PageHeader";
 import { LoadingState, ErrorState } from "@/components/PageState";
@@ -17,7 +18,6 @@ import { notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { whatsappLink, displayE164 } from "@/lib/intlPhone";
-import { useSaveShortcuts } from "@/hooks/useSaveShortcuts";
 import { useUnsavedGuard, bypassUnsavedGuard } from "@/hooks/useUnsavedGuard";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useRoute } from "wouter";
@@ -271,8 +271,14 @@ export default function CustomerEdit() {
     navigate("/customers");
   }
 
-  // اختصارات: Ctrl+S حفظ، Esc رجوع للقائمة (بتأكيدٍ إن كان هناك تعديل غير محفوظ).
-  useSaveShortcuts({ onSave: submit, onCancel: () => void handleCancel(), enabled: !update.isPending });
+  // اختصارات: Ctrl+S حفظ، Esc رجوع للقائمة عبر SaveBar الموحّد (بتأكيدٍ إن كان هناك تعديل غير محفوظ).
+  const saveBarActions = { onSave: submit, onCancel: () => void handleCancel() };
+  const blockedBy = [
+    ...(!name.trim() ? ["أدخل اسم العميل"] : []),
+    ...(isElevated && creditMode === "limit" && (!creditLimit.trim() || !/^\d+(\.\d{1,2})?$/.test(creditLimit.trim()))
+      ? ["أدخل سقف ائتمان صحيحاً أو اختر «نقدي فقط»/«بلا سقف»"]
+      : []),
+  ];
   // حارس فقد البيانات عند تحديث/إغلاق التبويب/مغادرة خارجية.
   useUnsavedGuard(isDirty);
 
@@ -292,15 +298,44 @@ export default function CustomerEdit() {
   const isActive = !!c.isActive;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 pb-28">
       <PageHeader
         title="تعديل عميل"
         actions={
           // زرّ لا رابط: يمرّ بنفس تأكيد Esc (handleCancel) — نقرة الفأرة لا تتجاوز تحذير فقد البيانات.
           // نتركه في `actions` (لا `backHref`) لأنّه يستدعي تأكيداً قبل الرجوع؛ backHref رابطٌ مباشر يتخطّى ذلك.
-          <button type="button" onClick={() => void handleCancel()} className="text-sm text-muted-foreground hover:underline">
-            رجوع للعملاء
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {isActive ? (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => void (async () => {
+                  if (!(await confirm({
+                    variant: "danger",
+                    title: "تعطيل العميل",
+                    description: `سيُستثنى «${name || c.name}» من قوائم البيع. الفواتير المسوّاة تبقى. هل تتابع؟`,
+                    confirmText: "تعطيل",
+                  }))) return;
+                  deactivate.mutate({ customerId });
+                })()}
+                disabled={!can("customers.deactivate") || (deactivate.isPending)}
+              >
+                {deactivate.isPending ? ACTION_LABELS.saving : "تعطيل العميل"}
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => activate.mutate({ customerId })}
+                disabled={!can("customers.activate") || (activate.isPending)}
+              >
+                {activate.isPending ? ACTION_LABELS.saving : "إعادة تفعيل"}
+              </Button>
+            )}
+            <button type="button" onClick={() => void handleCancel()} className="text-sm text-muted-foreground hover:underline">
+              رجوع للعملاء
+            </button>
+          </div>
         }
       />
 
@@ -366,7 +401,7 @@ export default function CustomerEdit() {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-1">
                 <Label htmlFor="ph1">
-                  الهاتف ١ <span className="text-[10px] text-primary mr-1">رئيسي</span>
+                  الهاتف ١ <span className="text-2xs text-primary mr-1">رئيسي</span>
                 </Label>
                 <IntlPhoneInput id="ph1" value={phone} onChange={setPhone} />
               </div>
@@ -382,7 +417,7 @@ export default function CustomerEdit() {
                 <Label htmlFor="whatsapp">واتساب</Label>
                 <IntlPhoneInput id="whatsapp" value={whatsapp} onChange={setWhatsapp} />
                 {wa && (
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-2xs text-muted-foreground">
                     واتساب:{" "}
                     <a href={wa} target="_blank" rel="noreferrer" className="text-primary underline" dir="ltr">
                       {displayE164(whatsapp || phone)}
@@ -441,7 +476,7 @@ export default function CustomerEdit() {
                 ))}
               </AppSelect>
               {tierMismatch && (
-                <p className="text-[11px] text-[var(--sem-warn)]">
+                <p className="text-2xs text-[var(--sem-warn)]">
                   النوع «{customerType}» يُسعَّر عادةً «{PRICE_OPTIONS.find((o) => o.v === suggestedTier(customerType))?.l}».
                   هذه الفئة تُطبَّق تلقائياً في الكاشير.
                 </p>
@@ -470,7 +505,7 @@ export default function CustomerEdit() {
                     ariaLabel="سقف الائتمان بالدينار"
                   />
                 )}
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-2xs text-muted-foreground">
                   {creditMode === "none" && "لا يُباع لهذا العميل آجلاً حتى يُضبط سقف."}
                   {creditMode === "limit" && "أقصى دَين آجل مسموح — يُفحص تلقائياً عند كل بيع آجل."}
                   {creditMode === "unlimited" && "بيع آجل بلا حدّ مفروض — استعمله للعملاء الموثوقين فقط."}
@@ -479,7 +514,7 @@ export default function CustomerEdit() {
             ) : (
               <div className="space-y-1">
                 <Label>سقف الائتمان</Label>
-                <p className="text-[12px] text-muted-foreground h-9 flex items-center">
+                <p className="text-xs text-muted-foreground h-9 flex items-center">
                   يضبطه المدير — لا يتغيّر من هذه الشاشة.
                 </p>
               </div>
@@ -515,7 +550,7 @@ export default function CustomerEdit() {
                 <MoneyInput id="openAmt" value={openingAmount} onChange={setOpeningAmount} placeholder="0" ariaLabel="مبلغ الرصيد الافتتاحي" />
               </div>
               <div className="md:col-span-2">
-                <p className="text-[11px] text-[var(--sem-info)]">
+                <p className="text-2xs text-[var(--sem-info)]">
                   يُصحّح قيد الرصيد الافتتاحي (لأخطاء الإدخال الأوّليّ) ويُطبّق الفارق على الرصيد الحالي
                   دون المساس بأي حركةٍ لاحقة. اتركه فارغاً لإزالة الرصيد الافتتاحي. لا يتغيّر شيء إن لم تُعدّله.
                 </p>
@@ -545,37 +580,13 @@ export default function CustomerEdit() {
       </div>
 
       <FormError message={error} />
-      <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 border-t bg-background/95 py-3 backdrop-blur supports-[backdrop-filter]:bg-background/80">
-        <Button onClick={submit} disabled={!can("customers.update") || (update.isPending)} title="Ctrl+S">
-          {update.isPending ? ACTION_LABELS.saving : "حفظ التعديلات"}
-        </Button>
-        {isActive ? (
-          <Button
-            variant="outline"
-            onClick={() => void (async () => {
-              if (!(await confirm({
-                variant: "danger",
-                title: "تعطيل العميل",
-                description: `سيُستثنى «${name || c.name}» من قوائم البيع. الفواتير المسوّاة تبقى. هل تتابع؟`,
-                confirmText: "تعطيل",
-              }))) return;
-              deactivate.mutate({ customerId });
-            })()}
-            disabled={!can("customers.deactivate") || (deactivate.isPending)}
-          >
-            {deactivate.isPending ? "…" : "تعطيل العميل"}
-          </Button>
-        ) : (
-          <Button
-            variant="outline"
-            onClick={() => activate.mutate({ customerId })}
-            disabled={!can("customers.activate") || (activate.isPending)}
-          >
-            {activate.isPending ? "…" : "إعادة تفعيل"}
-          </Button>
-        )}
-        <Button variant="ghost" title="Esc" onClick={() => void handleCancel()}>رجوع</Button>
-      </div>
+      <SaveBar
+        {...saveBarActions}
+        isPending={update.isPending}
+        blockedBy={blockedBy}
+        disabledReason={!can("customers.update") ? "العملية غير مفوضة لحسابك" : null}
+        saveLabel="حفظ التعديلات"
+      />
     </div>
   );
 }

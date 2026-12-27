@@ -163,7 +163,7 @@ export function CustomerLedgerSection(props: CustomerLedgerSectionProps) {
               )}
             </div>
             {detailLevel === "detailed" && r.items && r.items.length > 0 && (
-              <div className="space-y-0.5 rounded border border-border/50 bg-muted/30 px-2 py-1 text-[11px] text-muted-foreground">
+              <div className="space-y-0.5 rounded border border-border/50 bg-muted/30 px-2 py-1 text-2xs text-muted-foreground">
                 {r.items.map((it, idx) => (
                   <div key={idx} className="flex items-center justify-between gap-2">
                     <span>{it.productName}{it.unitName ? ` (${it.unitName})` : ""}</span>
@@ -286,9 +286,41 @@ export function CustomerLedgerSection(props: CustomerLedgerSectionProps) {
           <Card>
             <CardContent className="p-0">
               <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 border-b bg-muted/30">
-                <div className="flex flex-wrap gap-1">
+                <div
+                  role="tablist"
+                  aria-label="تصنيف حركات الدفتر"
+                  onKeyDown={(e) => {
+                    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+                    const order = ["all", "sale", "pay", "adj"] as const;
+                    const idx = order.indexOf(ledgerGroup);
+                    if (idx < 0) return;
+                    e.preventDefault();
+                    const delta = e.key === "ArrowLeft" ? 1 : -1;
+                    const nextIdx = (idx + delta + order.length) % order.length;
+                    setLedgerGroup(order[nextIdx]!);
+                    const tabs = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+                    tabs[nextIdx]?.focus();
+                  }}
+                  className="inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                >
                   {([["all", "الكل"], ["sale", "فواتير"], ["pay", "سندات وتحصيلات"], ["adj", "مرتجعات وتسويات"]] as const).map(([key, label]) => (
-                    <Button key={key} type="button" size="sm" variant={ledgerGroup === key ? "default" : "outline"} className="h-7 px-2.5 text-xs" onClick={() => setLedgerGroup(key)}>{label}</Button>
+                    <button
+                      key={key}
+                      type="button"
+                      role="tab"
+                      aria-selected={ledgerGroup === key}
+                      onFocus={(e) =>
+                        e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })
+                      }
+                      className={`shrink-0 whitespace-nowrap rounded-lg border px-2.5 py-1 text-xs font-medium transition-all duration-150 outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))] ${
+                        ledgerGroup === key
+                          ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] font-semibold text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+                          : "border-transparent text-muted-foreground hover:text-foreground"
+                      }`}
+                      onClick={() => setLedgerGroup(key)}
+                    >
+                      {label}
+                    </button>
                   ))}
                 </div>
                 <UnifiedSearchInput value={ledgerSearch} onChange={setLedgerSearch} debounceMs={0} barcode={false} size="compact" placeholder="بحث في الحركات…" className="w-56" />
@@ -309,7 +341,7 @@ export function CustomerLedgerSection(props: CustomerLedgerSectionProps) {
             <CardContent className="p-0">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/30 p-2.5">
                 <span className="text-xs font-medium">تفصيل الفواتير</span>
-                <AppSelect className="h-8 px-2 text-xs" value={invoiceFilter} onValueChange={(value) => onInvoiceFilterChange(value as typeof invoiceFilter)}>
+                <AppSelect aria-label="تصفية الفواتير" className="h-8 px-2 text-xs" value={invoiceFilter} onValueChange={(value) => onInvoiceFilterChange(value as typeof invoiceFilter)}>
                   <option value="ALL">كل الفواتير</option>
                   <option value="DEPOSIT_DUE">عربون — متبق للتحصيل</option>
                   <option value="OUTSTANDING">عليها مبلغ متبق</option>

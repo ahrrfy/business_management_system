@@ -557,6 +557,7 @@ export function CancelDeliveryAssignmentSection({
           ) : (
             <>
               <AppSelect
+                aria-label="إجراء معالجة الإرسالية"
                 value={mode}
                 onValueChange={(value) => {
                   setMode(value as typeof mode);
@@ -622,6 +623,7 @@ export function CancelDeliveryAssignmentSection({
               {mode === "reassign" && !isAftercare && (
                 <div className="space-y-2">
                   <AppSelect
+                    aria-label="جهة التوصيل البديلة"
                     value={partyId}
                     onValueChange={(value) => {
                       setPartyId(value);
@@ -664,6 +666,7 @@ export function CancelDeliveryAssignmentSection({
                   )}
                   {(drivers.length > 0 || targetDefaultUserInBranch) && (
                     <AppSelect
+                      aria-label="المندوب الموظف"
                       value={assignedUserId}
                       onValueChange={setAssignedUserId}
                       disabled={mutation.isPending || members.isLoading}

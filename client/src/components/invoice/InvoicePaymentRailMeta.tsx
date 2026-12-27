@@ -1,3 +1,4 @@
+import { Checkbox } from "@/components/ui/checkbox";
 import { trpc } from "@/lib/trpc";
 
 export function InvoicePaymentRailMeta({
@@ -46,11 +47,9 @@ export function InvoicePaymentRailMeta({
             التحصيل المباشر بالفرع أثناء وجود الطرد بيد المندوب يُخفّض المبلغ المطلوب من المندوب تلقائياً لمنع الازدواج.
           </p>
           <label className="flex items-center gap-2 font-bold cursor-pointer">
-            <input
-              type="checkbox"
+            <Checkbox
               checked={confirmInTransitCounter}
-              onChange={(e) => onToggleInTransitCounter(e.target.checked)}
-              className="size-4 accent-primary"
+              onCheckedChange={(checked) => onToggleInTransitCounter(checked === true)}
             />
             <span>أؤكّد استلام الدفعة بالفرع مباشرةً وإبلاغ المندوب بتحديث المتبقي</span>
           </label>

@@ -179,7 +179,10 @@ export function PageTabs({
 
   return (
     <TabsPrimitive.Root value={active.value} onValueChange={selectTab} dir="rtl" className="min-w-0 max-w-full space-y-2.5 overflow-x-hidden">
-      <div className="flex flex-nowrap items-center gap-1.5 rounded-2xl border border-border/80 bg-muted/65 p-1 backdrop-blur-xl shadow-[inset_0_1px_2px_rgba(15,23,42,0.05),0_1px_2px_rgba(15,23,42,0.03)] dark:bg-[#0e141f]/88 dark:shadow-[inset_0_1px_3px_rgba(0,0,0,0.48),0_1px_0_rgba(255,255,255,0.05)]">
+      <div
+        data-slot="page-tabs-bar"
+        className="flex flex-nowrap items-center gap-1.5 rounded-2xl border border-border/80 bg-muted/65 p-1 backdrop-blur-xl shadow-[inset_0_1px_2px_rgba(15,23,42,0.05),0_1px_2px_rgba(15,23,42,0.03)] dark:bg-[#0e141f]/88 dark:shadow-[inset_0_1px_3px_rgba(0,0,0,0.48),0_1px_0_rgba(255,255,255,0.05)]"
+      >
         {effectiveHeader && (
           <>
             <div className="flex shrink-0 items-center gap-2 px-1">{effectiveHeader}</div>

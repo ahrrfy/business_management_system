@@ -183,7 +183,7 @@ function SupplierDossierSession({
                   <div className={`text-sm font-bold tabular-nums ${iqdBal.gt(0) ? "text-money-negative" : iqdBal.lt(0) ? "text-money-positive" : ""}`} dir="ltr">
                     {fmt(iqdBal.abs().toFixed(2))}
                   </div>
-                  <div className="font-semibold text-[11px]">{balanceDirectionLabel("SUPPLIER", iqdBal)}</div>
+                  <div className="font-semibold text-2xs">{balanceDirectionLabel("SUPPLIER", iqdBal)}</div>
                 </Card>
 
                 <Card className="p-2.5 space-y-0.5">
@@ -191,7 +191,7 @@ function SupplierDossierSession({
                   <div className="text-sm font-bold tabular-nums" dir="ltr">
                     {usdBal.isZero() ? "$0" : `$${fmt(usdBal.abs().toFixed(2))}`}
                   </div>
-                  <div className="text-[11px] text-muted-foreground">
+                  <div className="text-2xs text-muted-foreground">
                     {usdBal.isZero() ? "لا ذمة دولارية" : `${balanceDirectionLabel("SUPPLIER", usdBal)} · مشمول بالدينار`}
                   </div>
                 </Card>
@@ -201,7 +201,7 @@ function SupplierDossierSession({
                   <div className="text-sm font-bold tabular-nums" dir="ltr">
                     {fmt(summary?.unallocatedPayments ?? 0)}
                   </div>
-                  <div className="text-[11px] text-muted-foreground">متاح للتسوية</div>
+                  <div className="text-2xs text-muted-foreground">متاح للتسوية</div>
                 </Card>
 
                 <Card className="p-2.5 space-y-0.5">
@@ -209,7 +209,7 @@ function SupplierDossierSession({
                   <div className="text-sm font-bold tabular-nums" dir="ltr">
                     {fmt(summary?.unpaid ?? 0)}
                   </div>
-                  <div className="text-[11px] text-muted-foreground">{s.city ?? "—"}</div>
+                  <div className="text-2xs text-muted-foreground">{s.city ?? "—"}</div>
                 </Card>
               </div>
               )}
@@ -257,7 +257,7 @@ function SupplierDossierSession({
                         <div className="flex items-center gap-2">
                           <span className="font-bold tabular-nums" dir="ltr">{fmt(p.amount)} د.ع</span>
                           {p.receiptId && (
-                            <Button type="button" size="sm" variant="outline" className="h-6 text-[11px]" onClick={() => setSelectedVoucherId(Number(p.receiptId))}>
+                            <Button type="button" size="sm" variant="outline" className="h-6 text-2xs" onClick={() => setSelectedVoucherId(Number(p.receiptId))}>
                               معاينة
                             </Button>
                           )}

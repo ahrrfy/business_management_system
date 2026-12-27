@@ -32,7 +32,13 @@ import {
   type InboundTenderSelection,
 } from "@/components/reception/collect/DeliveryInboundTenderPicker";
 type PartyRow = RouterOutputs["delivery"]["listParties"][number];
-const tabBtn = (active: boolean) => cn("rounded-md px-4 py-2 text-sm font-bold", active ? "bg-primary text-primary-foreground" : "border bg-card hover:bg-muted/60");
+const tabBtn = (active: boolean) =>
+  cn(
+    "inline-flex min-h-8 shrink-0 items-center whitespace-nowrap rounded-lg border px-3.5 py-1.5 text-xs font-bold transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring)]",
+    active
+      ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+      : "border-transparent text-muted-foreground hover:text-foreground",
+  );
 export default function DeliveryPartyDetail({
   party,
   onClose,
@@ -81,7 +87,7 @@ export default function DeliveryPartyDetail({
 
   return (
     <div
-      className="fixed inset-0 z-[45] flex items-center justify-center overflow-hidden bg-black/70 p-2 md:p-4"
+      className="fixed inset-0 z-[45] flex items-center justify-center overflow-hidden bg-[var(--pos-overlay)] p-2 md:p-4"
       dir="rtl"
       onClick={onClose}
     >
@@ -198,38 +204,66 @@ export default function DeliveryPartyDetail({
           />
         )}
 
-        <div className="mb-4 flex flex-wrap gap-2">
+        <div
+          role="tablist"
+          aria-label="أقسام ملف جهة التوصيل"
+          className="mb-4 inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] backdrop-blur-lg [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
           <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "consignments"}
+            onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
             className={tabBtn(tab === "consignments")}
             onClick={() => setTab("consignments")}
           >
             الإرساليات والفواتير
           </button>
           <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "remittances"}
+            onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
             className={tabBtn(tab === "remittances")}
             onClick={() => setTab("remittances")}
           >
             سجل التوريدات
           </button>
           <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "statement"}
+            onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
             className={tabBtn(tab === "statement")}
             onClick={() => setTab("statement")}
           >
             كشف الحساب
           </button>
           <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "members"}
+            onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
             className={tabBtn(tab === "members")}
             onClick={() => setTab("members")}
           >
             حسابات الشركة والمندوبين
           </button>
           <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "commission"}
+            onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
             className={tabBtn(tab === "commission")}
             onClick={() => setTab("commission")}
           >
             قاعدة العمولة
           </button>
           <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "settings"}
+            onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
             className={tabBtn(tab === "settings")}
             onClick={() => setTab("settings")}
           >
@@ -309,13 +343,13 @@ function PartyMembersTab({ partyId, canEdit }: { partyId: number; canEdit: boole
     <div className="space-y-3">
       {canAdd && (
         <div className="grid gap-2 rounded-xl border bg-card p-3 sm:grid-cols-[1fr_180px_auto]">
-          <AppSelect value={userId} onValueChange={(next) => setUserId(next)} className="px-3 py-2 text-sm">
+          <AppSelect aria-label="حساب الدخول للعضو" value={userId} onValueChange={(next) => setUserId(next)} className="px-3 py-2 text-sm">
             <option value="">اختر حساب دخول نشطاً</option>
             {(accounts.data ?? []).filter((a) => a.linkedPartyId == null || Number(a.linkedPartyId) === partyId).map((a) => (
               <option key={a.id} value={a.id}>{a.name} {a.username ? `(${a.username})` : ""}</option>
             ))}
           </AppSelect>
-          <AppSelect value={memberRole} onValueChange={(next) => setMemberRole(next as typeof memberRole)} className="px-3 py-2 text-sm">
+          <AppSelect aria-label="دور العضو في الشركة" value={memberRole} onValueChange={(next) => setMemberRole(next as typeof memberRole)} className="px-3 py-2 text-sm">
             <option value="DRIVER">سائق</option>
             <option value="MANAGER">مدير الشركة</option>
             <option value="ACCOUNTANT">محاسب الشركة</option>
@@ -423,6 +457,7 @@ function ShortfallSettlementCard({
           className="h-9 text-end tabular-nums bg-background"
         />
         <Input
+          aria-label="ملاحظة تسوية العجز"
           value={notes}
           onChange={(e) => setNotes(e.target.value)}
           placeholder="ملاحظة تسوية العجز (اختياري)"
@@ -714,8 +749,10 @@ function CommissionRuleTab({ partyId, canEdit }: { partyId: number; canEdit: boo
           <h4 className="mb-3 text-sm font-extrabold">{form.id ? "تعديل القاعدة" : "قاعدة جديدة"}</h4>
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1">
-              <label className="text-xs font-bold">النمط</label>
+              <label htmlFor="comm-rule-type" className="text-xs font-bold">النمط</label>
               <AppSelect
+                id="comm-rule-type"
+                aria-label="نمط قاعدة العمولة"
                 value={form.ruleType}
                 onValueChange={(v) => setForm((f) => ({ ...f, ruleType: v as never }))}
                 placeholder="اختر النمط"
@@ -734,8 +771,8 @@ function CommissionRuleTab({ partyId, canEdit }: { partyId: number; canEdit: boo
             )}
             {needsPercent && (
               <div className="space-y-1">
-                <label className="text-xs font-bold">النسبة (%)</label>
-                <Input value={form.percentValue} onChange={(e) => setForm((f) => ({ ...f, percentValue: e.target.value }))} placeholder="30" />
+                <label htmlFor="comm-rule-pct" className="text-xs font-bold">النسبة (%)</label>
+                <Input id="comm-rule-pct" aria-label="النسبة المئوية للعمولة" value={form.percentValue} onChange={(e) => setForm((f) => ({ ...f, percentValue: e.target.value }))} placeholder="30" />
               </div>
             )}
             <div className="space-y-1">
@@ -747,8 +784,8 @@ function CommissionRuleTab({ partyId, canEdit }: { partyId: number; canEdit: boo
               <MoneyInput value={form.maxCap} onChange={(v) => setForm((f) => ({ ...f, maxCap: v }))} ariaLabel="حدّ أعلى" />
             </div>
             <div className="space-y-1 sm:col-span-2">
-              <label className="text-xs font-bold">ملاحظات</label>
-              <Input value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} placeholder="اختياريّ — وصفٌ أو استثناء" />
+              <label htmlFor="comm-rule-notes" className="text-xs font-bold">ملاحظات</label>
+              <Input id="comm-rule-notes" aria-label="ملاحظات قاعدة العمولة" value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} placeholder="اختياريّ — وصفٌ أو استثناء" />
             </div>
           </div>
           <div className="mt-3 flex gap-2">

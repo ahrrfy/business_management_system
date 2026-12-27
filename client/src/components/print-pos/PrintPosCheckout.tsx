@@ -418,12 +418,12 @@ export function CheckoutColumn(props: CheckoutProps) {
               border: "1px solid var(--sem-warn, #f59e0b)",
               background: props.C.card,
               color: props.C.fg,
-              fontSize: 11,
+              fontSize: "var(--text-xs)",
               fontWeight: 800,
               cursor: "pointer",
             }}
           >
-            <Undo2 size={12} />
+            <Undo2 aria-hidden size={12} />
             إلغاء التعديل
           </button>
         </div>
@@ -435,7 +435,7 @@ export function CheckoutColumn(props: CheckoutProps) {
             borderRadius: 8,
             border: `1px solid ${props.C.border}`,
             background: props.C.muted,
-            fontSize: 11.5,
+            fontSize: "var(--text-xs)",
             flexShrink: 0,
           }}
         >
@@ -537,7 +537,7 @@ export function CheckoutColumn(props: CheckoutProps) {
                   }}
                   style={{
                     padding: "2px 7px",
-                    fontSize: 11,
+                    fontSize: "var(--text-xs)",
                     fontWeight: 800,
                     border: "none",
                     cursor: "pointer",
@@ -556,7 +556,7 @@ export function CheckoutColumn(props: CheckoutProps) {
                   }}
                   style={{
                     padding: "2px 7px",
-                    fontSize: 11,
+                    fontSize: "var(--text-xs)",
                     fontWeight: 800,
                     border: "none",
                     cursor: "pointer",
@@ -600,7 +600,7 @@ export function CheckoutColumn(props: CheckoutProps) {
               borderRadius: 10,
               border: `1.5px solid ${props.C.primary}`,
               background: props.C.primarySoft,
-              fontSize: 11.5,
+              fontSize: "var(--text-xs)",
               flexShrink: 0,
               display: "flex",
               flexDirection: "column",
@@ -623,7 +623,7 @@ export function CheckoutColumn(props: CheckoutProps) {
                   border: `1px solid ${mode === "NET_ONLY" ? props.C.primary : props.C.border}`,
                   background: mode === "NET_ONLY" ? props.C.primary : props.C.card,
                   color: mode === "NET_ONLY" ? props.C.primaryFg : props.C.fg,
-                  fontSize: 11,
+                  fontSize: "var(--text-xs)",
                   fontWeight: 800,
                   cursor: "pointer",
                 }}
@@ -643,7 +643,7 @@ export function CheckoutColumn(props: CheckoutProps) {
                   background: mode === "CREDIT" ? props.C.primary : props.C.card,
                   color: mode === "CREDIT" ? props.C.primaryFg : props.C.fg,
                   opacity: canCredit ? 1 : 0.45,
-                  fontSize: 11,
+                  fontSize: "var(--text-xs)",
                   fontWeight: 800,
                   cursor: canCredit ? "pointer" : "not-allowed",
                 }}
@@ -663,7 +663,7 @@ export function CheckoutColumn(props: CheckoutProps) {
                   background: mode === "CASH_REFUND" ? props.C.amber : props.C.card,
                   color: mode === "CASH_REFUND" ? "#fff" : props.C.fg,
                   opacity: canCashRefund ? 1 : 0.45,
-                  fontSize: 11,
+                  fontSize: "var(--text-xs)",
                   fontWeight: 800,
                   cursor: canCashRefund ? "pointer" : "not-allowed",
                 }}

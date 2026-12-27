@@ -78,7 +78,7 @@ export default function DeliveryPartyPicker({
         {selectedParty != null && (
           <Badge
             variant="outline"
-            className="text-xs bg-emerald-500/10 text-emerald-600 border-emerald-500/20"
+            className="text-xs bg-[var(--sem-pos-bg)] text-[var(--sem-pos)] border-[var(--sem-pos)]/30"
           >
             عهدة محصّلة: {fmtAr(balanceNum)} د.ع
           </Badge>
@@ -153,7 +153,7 @@ export default function DeliveryPartyPicker({
                             )}
                           </div>
                           {b > 0 && (
-                            <span className="text-emerald-600 font-mono">
+                            <span className="text-[var(--sem-pos)] font-mono">
                               عهدة: {fmtAr(b)} د.ع
                             </span>
                           )}

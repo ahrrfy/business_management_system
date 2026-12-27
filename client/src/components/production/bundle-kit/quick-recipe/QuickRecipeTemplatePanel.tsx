@@ -51,7 +51,7 @@ export function QuickRecipeTemplatePanel({
             variant="ghost"
             size="sm"
             onClick={handleResetToEmpty}
-            className="h-7 text-[11px] text-muted-foreground hover:text-foreground gap-1"
+            className="h-7 text-xs text-muted-foreground hover:text-foreground gap-1"
           >
             <RotateCcw aria-hidden="true" className="size-3" />
             بدء بوصفة فارغة
@@ -62,7 +62,7 @@ export function QuickRecipeTemplatePanel({
       {/* الأولوية 1: مكوّنات نفس البكج المصنعة */}
       {bundleManufacturedSuggestions.length > 0 && (
         <div className="space-y-1.5">
-          <div className="text-[11px] text-muted-foreground font-medium">
+          <div className="text-xs text-muted-foreground font-medium">
             وصفات مكوّنات البكج الحالية (مقترحة للتطابق السريع):
           </div>
           <div className="flex flex-wrap gap-2">
@@ -84,7 +84,7 @@ export function QuickRecipeTemplatePanel({
                 <Copy aria-hidden="true" className="size-3 text-primary" />
                 <span>{comp.productName}</span>
                 {comp.recipeName && (
-                  <span className="text-[10px] text-muted-foreground">
+                  <span className="text-2xs text-muted-foreground">
                     [{comp.recipeName}]
                   </span>
                 )}
@@ -161,7 +161,7 @@ export function QuickRecipeReplaceConfirmation({
         <DialogHeader>
           <DialogTitle className="text-base font-bold flex items-center gap-2">
             <AlertTriangle
-              className="size-5 text-amber-500 shrink-0"
+              className="size-5 text-[var(--sem-warn)] shrink-0"
               aria-hidden="true"
             />
             <span>تأكيد استبدال مواد الوصفة</span>

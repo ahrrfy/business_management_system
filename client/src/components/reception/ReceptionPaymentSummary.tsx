@@ -79,19 +79,19 @@ export function ReceptionPaymentSummary(
   return (
     <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
       {cashRoundingDelta !== 0 && (
-        <span className="text-[11px] font-semibold text-muted-foreground">
+        <span className="text-2xs font-semibold text-muted-foreground">
           قُرّب نقدياً لفئة ٢٥٠ ({cashRoundingDelta > 0 ? "+" : "−"}
           {fmt(Math.abs(cashRoundingDelta))} على {fmt(grandTotal)})
         </span>
       )}
       {heldDeposit > 0 && (
-        <span className="inline-flex items-center gap-1 rounded-md border border-[var(--sem-info)]/40 bg-[var(--sem-info-bg)] px-2 py-0.5 text-[11px] font-bold text-[var(--sem-info)]">
+        <span className="inline-flex items-center gap-1 rounded-md border border-[var(--sem-info)]/40 bg-[var(--sem-info-bg)] px-2 py-0.5 text-2xs font-bold text-[var(--sem-info)]">
           <Banknote aria-hidden className="size-3" /> عربون مقبوض سلفاً
           (يُخصَم): <span dir="ltr">−{fmt(heldDeposit)}</span>
         </span>
       )}
       {heldDelivery > 0 && (
-        <span className="inline-flex items-center gap-1 rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2 py-0.5 text-[11px] font-bold text-[var(--sem-warn)]">
+        <span className="inline-flex items-center gap-1 rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2 py-0.5 text-2xs font-bold text-[var(--sem-warn)]">
           <Truck aria-hidden className="size-3" />
           {paid <= 0 && remaining > 0 ? (
             <>
@@ -113,7 +113,7 @@ export function ReceptionPaymentSummary(
           type="button"
           data-compact-control=""
           onClick={() => props.onOpenExtraCharges?.()}
-          className="inline-flex h-6 items-center gap-1 rounded-md border border-[var(--sem-warn)]/50 bg-[var(--sem-warn-bg)] px-2 text-[11px] font-bold text-[var(--sem-warn)] hover:bg-[var(--sem-warn)]/15"
+          className="inline-flex h-6 items-center gap-1 rounded-md border border-[var(--sem-warn)]/50 bg-[var(--sem-warn-bg)] px-2 text-2xs font-bold text-[var(--sem-warn)] hover:bg-[var(--sem-warn)]/15"
         >
           <PlusCircle aria-hidden className="size-3" />
           أجور إضافية: <span dir="ltr">{fmt(props.extraChargeAmount!)}</span> د.ع
@@ -124,13 +124,13 @@ export function ReceptionPaymentSummary(
         orderDelivery.feeCollection !== "COUNTER" &&
         orderDelivery.fee > 0 &&
         (orderDelivery.feeCollection === "COURIER" ? (
-          <span className="inline-flex items-center gap-1 rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2 py-0.5 text-[11px] font-bold text-[var(--sem-warn)]">
+          <span className="inline-flex items-center gap-1 rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2 py-0.5 text-2xs font-bold text-[var(--sem-warn)]">
             <Truck aria-hidden className="size-3" /> توصيل (
             {orderDelivery.partyName}): المندوب يقبض{" "}
             <span dir="ltr">{fmt(orderDelivery.fee)}</span>
           </span>
         ) : (
-          <span className="inline-flex items-center gap-1 rounded-md border border-muted-foreground/30 bg-muted/40 px-2 py-0.5 text-[11px] font-bold text-muted-foreground">
+          <span className="inline-flex items-center gap-1 rounded-md border border-muted-foreground/30 bg-muted/40 px-2 py-0.5 text-2xs font-bold text-muted-foreground">
             <Truck aria-hidden className="size-3" /> توصيل (
             {orderDelivery.partyName}):{" "}
             <span dir="ltr">{fmt(orderDelivery.fee)}</span> على المكتبة (لا
@@ -138,7 +138,7 @@ export function ReceptionPaymentSummary(
           </span>
         ))}
       {couponCode ? (
-        <span className="inline-flex items-center gap-1.5 rounded-md border border-money-positive/40 bg-money-positive/10 px-2 py-0.5 text-[11px] font-bold text-money-positive">
+        <span className="inline-flex items-center gap-1.5 rounded-md border border-money-positive/40 bg-money-positive/10 px-2 py-0.5 text-2xs font-bold text-money-positive">
           <Ticket aria-hidden className="size-3" /> {couponLabel ?? couponCode}
           <button
             type="button"
@@ -154,6 +154,7 @@ export function ReceptionPaymentSummary(
           <Ticket aria-hidden className="size-3 text-primary" />
           <input
             type="text"
+            aria-label="كود الكوبون"
             data-compact-control=""
             value={couponInput}
             onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
@@ -173,7 +174,7 @@ export function ReceptionPaymentSummary(
             data-compact-control=""
             disabled={couponPending || !couponInput.trim() || cartEmpty}
             onClick={applyCoupon}
-            className="h-5 rounded bg-primary px-1.5 text-[10px] font-bold text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-40"
+            className="h-5 rounded bg-primary px-1.5 text-xs font-bold text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-40"
           >
             {couponPending ? "…" : "تطبيق"}
           </button>
@@ -198,7 +199,7 @@ export function ReceptionPaymentSummary(
           title={`خصمٌ على البيع المباشر (٠–${invoiceDiscountMaxPct}٪) — فوق السقف يلزم اعتماد مدير`}
         >
           <Percent aria-hidden className="size-3" strokeWidth={2.5} />
-          <span className="text-[10px] font-bold">خصم فاتورة</span>
+          <span className="text-xs font-bold">خصم فاتورة</span>
           {discountMode === "pct" ? (
             <input
               type="text"
@@ -321,7 +322,7 @@ export function ReceptionPaymentSummary(
           <div
             role="group"
             aria-label="نوع خصم الفاتورة"
-            className="inline-flex items-center rounded border bg-muted/40 p-0.5 text-[10px] font-bold"
+            className="inline-flex items-center rounded border bg-muted/40 p-0.5 text-2xs font-bold"
           >
             <button
               type="button"
@@ -440,7 +441,7 @@ export function ReceptionPaymentSummary(
               aria-hidden
               className="size-3.5 self-center text-[var(--sem-warn)]"
             />
-            <span className="text-[11px] font-bold text-[var(--sem-warn)]">
+            <span className="text-2xs font-bold text-[var(--sem-warn)]">
               يدفع الزبون شاملاً التوصيل
             </span>
             <span
@@ -449,7 +450,7 @@ export function ReceptionPaymentSummary(
             >
               {fmt(expectedNow + orderDelivery.fee)}
             </span>
-            <span className="text-[11px] text-[var(--sem-warn)]">د.ع</span>
+            <span className="text-2xs text-[var(--sem-warn)]">د.ع</span>
           </div>
         )}
 
@@ -481,7 +482,7 @@ export function ReceptionPaymentSummary(
       )}
       <span
         className={cn(
-          "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-extrabold",
+          "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-2xs font-extrabold",
           deferred || noCollectionNow
             ? "border-[var(--sem-warn)]/50 bg-[var(--sem-warn-bg)] text-[var(--sem-warn)]"
             : method === "CASH"

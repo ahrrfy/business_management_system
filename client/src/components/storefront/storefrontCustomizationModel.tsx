@@ -329,6 +329,7 @@ export function CustomizationFieldControl({
     return (
       <select
         id={controlId}
+        aria-labelledby={labelId}
         value={value}
         onChange={(event) => onChange(event.target.value)}
         required={field.isRequired}
@@ -376,6 +377,7 @@ export function CustomizationFieldControl({
     return (
       <textarea
         id={controlId}
+        aria-labelledby={labelId}
         value={value}
         onChange={(event) => onChange(event.target.value)}
         required={field.isRequired}
@@ -393,6 +395,7 @@ export function CustomizationFieldControl({
   return (
     <input
       id={controlId}
+      aria-labelledby={labelId}
       type={field.fieldType === "NUMBER" ? "number" : "text"}
       value={value}
       onChange={(event) => onChange(event.target.value)}

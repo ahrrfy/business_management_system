@@ -27,7 +27,7 @@ export function CustomerDossierTimeline({
             <span>آخر فواتير المبيعات</span>
             <Link
               href={`/invoices?customerId=${customerId}`}
-              className="text-primary hover:underline text-[11px] flex items-center gap-1"
+              className="text-primary hover:underline text-2xs flex items-center gap-1"
             >
               <span>عرض الكل</span>
               <ExternalLink aria-hidden className="size-3" />
@@ -53,11 +53,11 @@ export function CustomerDossierTimeline({
                       >
                         #{inv.invoiceNumber}
                       </Link>
-                      <Badge variant="outline" className="text-[10px] py-0">
+                      <Badge variant="outline" className="text-2xs py-0">
                         {invoiceStatusLabel(inv.status)}
                       </Badge>
                     </div>
-                    <div className="text-[11px] text-muted-foreground flex items-center gap-1">
+                    <div className="text-2xs text-muted-foreground flex items-center gap-1">
                       <Calendar aria-hidden className="size-3" />
                       <span>{fmtDate(inv.invoiceDate)}</span>
                     </div>
@@ -76,7 +76,7 @@ export function CustomerDossierTimeline({
             <span>آخر أوامر الشغل والإنتاج</span>
             <Link
               href={`/work-orders?customerId=${customerId}`}
-              className="text-primary hover:underline text-[11px] flex items-center gap-1"
+              className="text-primary hover:underline text-2xs flex items-center gap-1"
             >
               <span>عرض الكل</span>
               <ExternalLink aria-hidden className="size-3" />
@@ -106,8 +106,8 @@ export function CustomerDossierTimeline({
                         {wo.title}
                       </span>
                     </div>
-                    <div className="text-[11px] text-muted-foreground flex items-center gap-1">
-                      <Badge variant="secondary" className="text-[10px] py-0">
+                    <div className="text-2xs text-muted-foreground flex items-center gap-1">
+                      <Badge variant="secondary" className="text-2xs py-0">
                         {workOrderStatusLabel(wo.status)}
                       </Badge>
                       <span>· {fmtDate(wo.createdAt)}</span>
@@ -120,14 +120,14 @@ export function CustomerDossierTimeline({
                     <Button
                       size="sm"
                       variant="outline"
-                      className="h-6 text-[10px] gap-1 px-2 text-rose-700 border-rose-300 hover:bg-rose-50 dark:border-rose-800 dark:text-rose-400 dark:hover:bg-rose-950/40"
+                      className="h-6 text-2xs gap-1 px-2 text-destructive border-destructive/30 hover:bg-destructive/10"
                       onClick={() => {
                         onComplaint(wo.id, wo.orderNumber);
                       }}
                     >
                       <MessageSquarePlus
                         aria-hidden
-                        className="size-3 text-rose-600"
+                        className="size-3 text-destructive"
                       />
                       <span>تسجيل شكوى/ملاحظة</span>
                     </Button>

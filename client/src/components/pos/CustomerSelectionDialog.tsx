@@ -144,7 +144,7 @@ export function CustomerSelectionDialog({
                 <div>
                   <div className="flex items-center gap-2 font-bold text-sm text-foreground">
                     العميل النقدي
-                    <span className="text-[11px] font-normal px-2 py-0.5 rounded-full bg-muted text-muted-foreground">
+                    <span className="text-2xs font-normal px-2 py-0.5 rounded-full bg-muted text-muted-foreground">
                       الافتراضي
                     </span>
                   </div>
@@ -225,31 +225,31 @@ export function CustomerSelectionDialog({
                         <AlertCircle className="size-4 text-destructive shrink-0" aria-hidden />
                         <div>
                           <div className="font-bold text-destructive">نقديّ فقط (لا يقبل الآجل)</div>
-                          <div className="text-[11px] text-muted-foreground">حد الائتمان: صفر د.ع</div>
+                          <div className="text-xs text-muted-foreground">حد الائتمان: صفر د.ع</div>
                         </div>
                       </>
                     ) : !isElevatedRole ? (
                       <>
-                        <CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden />
+                        <CheckCircle2 className="size-4 text-[var(--sem-pos)] shrink-0" aria-hidden />
                         <div>
-                          <div className="font-bold text-emerald-600 dark:text-emerald-400">مسموح بالبيع الآجل</div>
-                          <div className="text-[11px] text-muted-foreground">سقف الائتمان: محجوب (يُفحَص خادمياً)</div>
+                          <div className="font-bold text-[var(--sem-pos)]">مسموح بالبيع الآجل</div>
+                          <div className="text-xs text-muted-foreground">سقف الائتمان: محجوب (يُفحَص خادمياً)</div>
                         </div>
                       </>
                     ) : activeCustomer.creditLimit == null ? (
                       <>
-                        <CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden />
+                        <CheckCircle2 className="size-4 text-[var(--sem-pos)] shrink-0" aria-hidden />
                         <div>
-                          <div className="font-bold text-emerald-600 dark:text-emerald-400">مسموح بالبيع الآجل</div>
-                          <div className="text-[11px] text-muted-foreground">سقف الائتمان: غير محدود</div>
+                          <div className="font-bold text-[var(--sem-pos)]">مسموح بالبيع الآجل</div>
+                          <div className="text-xs text-muted-foreground">سقف الائتمان: غير محدود</div>
                         </div>
                       </>
                     ) : (
                       <>
-                        <CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden />
+                        <CheckCircle2 className="size-4 text-[var(--sem-pos)] shrink-0" aria-hidden />
                         <div>
-                          <div className="font-bold text-emerald-600 dark:text-emerald-400">مسموح بالبيع الآجل</div>
-                          <div className="text-[11px] text-muted-foreground">
+                          <div className="font-bold text-[var(--sem-pos)]">مسموح بالبيع الآجل</div>
+                          <div className="text-xs text-muted-foreground">
                             سقف الائتمان: {isElevatedRole ? `${fmt(activeCustomer.creditLimit)} د.ع` : "محدد (محجوب)"}
                           </div>
                         </div>
@@ -265,7 +265,7 @@ export function CustomerSelectionDialog({
                       <div
                         className={`font-bold ${
                           activeCustomer.currentBalance && D(activeCustomer.currentBalance).gt(0)
-                            ? "text-amber-600 dark:text-amber-400"
+                            ? "text-[var(--sem-warn)]"
                             : "text-foreground"
                         }`}
                       >
@@ -283,6 +283,7 @@ export function CustomerSelectionDialog({
                     <span className="text-muted-foreground font-medium">فئة السعر للفاتورة:</span>
                     <div className="w-32">
                       <AppSelect
+                        aria-label="فئة السعر للفاتورة"
                         value={effectiveTier}
                         onValueChange={(val) => onSelectTier(val as Tier)}
                         size="sm"
@@ -298,7 +299,7 @@ export function CustomerSelectionDialog({
                         variant="ghost"
                         size="sm"
                         onClick={() => onSelectTier(null)}
-                        className="text-[11px] h-7 px-1.5 text-muted-foreground"
+                        className="text-xs h-7 px-1.5 text-muted-foreground"
                         title="استعادة فئة العميل الأصلية"
                       >
                         <RotateCcw className="size-3 ml-1" aria-hidden />
@@ -425,16 +426,16 @@ export function CustomerSelectionDialog({
                             <span className="font-bold text-sm text-foreground truncate">
                               {c.name}
                             </span>
-                            <span className="text-[11px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
+                            <span className="text-2xs px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
                               {priceTierLabel(tier)}
                             </span>
                             <CustomerRadarBadges customerId={c.id} compact />
                             {isCashOnly ? (
-                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-destructive/15 text-destructive font-bold">
+                              <span className="text-2xs px-1.5 py-0.5 rounded bg-destructive/15 text-destructive font-bold">
                                 نقدي فقط
                               </span>
                             ) : (
-                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-bold">
+                              <span className="text-2xs px-1.5 py-0.5 rounded bg-[var(--sem-pos-bg)] text-[var(--sem-pos)] font-bold">
                                 يقبل الآجل
                               </span>
                             )}
@@ -442,7 +443,7 @@ export function CustomerSelectionDialog({
                           <div className="flex items-center gap-3 text-xs text-muted-foreground mt-0.5">
                             {c.phone && <span dir="ltr">{c.phone}</span>}
                             {c.currentBalance && D(c.currentBalance).gt(0) && isElevatedRole && (
-                              <span className="text-amber-600 dark:text-amber-400 font-medium">
+                              <span className="text-[var(--sem-warn)] font-medium">
                                 ذمة: {fmt(c.currentBalance)} د.ع
                               </span>
                             )}

@@ -270,6 +270,8 @@ export function startDeliveryOutboxWorker(): void {
           logger.error({ err: error }, "delivery stale sweep failed");
         }
       }
+    } catch (error) {
+      logger.error({ err: error }, "delivery outbox sweep failed");
     } finally { running = false; }
   }, { timezone: "UTC" });
 }

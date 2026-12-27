@@ -9,7 +9,6 @@ import { confirm } from "@/lib/confirm";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { D, fmtAr as money } from "@/lib/money";
 import { internalBarcode, productBarcodeSvg } from "@/lib/printing/barcode";
 import {
@@ -771,6 +770,7 @@ export default function BarcodeLabels() {
             {canPickBranch && (
               <FilterField label="الفرع" hint="يصحّح المخزون المعروض" className="w-44">
                 <AppSelect
+                  aria-label="الفرع"
                   className="h-8"
                   value={pickedBranch === "" ? "" : String(pickedBranch)}
                   onValueChange={(v) => setPickedBranch(v === "" ? "" : Number(v))}
@@ -802,8 +802,8 @@ export default function BarcodeLabels() {
           <CardHeader><CardTitle className="text-sm font-bold">مقاس الملصق والطابعة</CardTitle></CardHeader>
           <CardContent className="space-y-3">
             <div className="space-y-1.5">
-              <Label className="text-xs">المقاس (عرض الطابعة الأقصى 58مم)</Label>
-              <div className="flex flex-wrap gap-1.5">
+              <span id="barcode-size-presets-label" className="block text-xs font-medium leading-none">المقاس (عرض الطابعة الأقصى 58مم)</span>
+              <div role="group" aria-labelledby="barcode-size-presets-label" className="flex flex-wrap gap-1.5">
                 {LABEL_PRESETS.map((p) => (
                   <Button
                     key={p.id}
@@ -829,17 +829,18 @@ export default function BarcodeLabels() {
                   <span className="text-muted-foreground text-xs">مم</span>
                 </div>
               </div>
-              <p className="text-[11px] text-muted-foreground">المقاس الحالي: {size.widthMm} × {size.heightMm} مم (يُطبَّق في كل شاشات الطباعة).</p>
+              <p className="text-2xs text-muted-foreground">المقاس الحالي: {size.widthMm} × {size.heightMm} مم (يُطبَّق في كل شاشات الطباعة).</p>
             </div>
 
             {/* فئة السعر المطبوع — تُعيد تسعير قائمة الطباعة كاملةً فوراً */}
             {!previewFit.barcodeOnly && <div className="space-y-1.5 border-t pt-2.5">
-              <Label className="text-xs">فئة السعر المطبوع</Label>
-              <div className="flex flex-wrap gap-1.5">
+              <span id="barcode-price-tier-label" className="block text-xs font-medium leading-none">فئة السعر المطبوع</span>
+              <div role="group" aria-labelledby="barcode-price-tier-label" className="flex flex-wrap gap-1.5">
                 {(["RETAIL", "WHOLESALE", "GOVERNMENT"] as const).map((t) => (
                   <Button
                     key={t}
                     type="button"
+                    aria-pressed={tier === t}
                     variant={tier === t ? "default" : "outline"}
                     size="sm"
                     onClick={() => setTier(t)}
@@ -848,7 +849,7 @@ export default function BarcodeLabels() {
                   </Button>
                 ))}
               </div>
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-2xs text-muted-foreground">
                 يُطبع سعر هذه الفئة لكلّ وحدة. تبديلها يُعيد تسعير القائمة كاملةً، وتُوسَم ملصقات الجملة/الحكومي بشارة الفئة كي لا تُخلَط بملصق الرفّ.
               </p>
             </div>}
@@ -877,7 +878,7 @@ export default function BarcodeLabels() {
                 )}
                 <Button type="button" variant="ghost" size="sm" onClick={testPrint}>طباعة ملصق تجريبي</Button>
               </div>
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-2xs text-muted-foreground">
                 للملصقات المقصوصة (die-cut): الأفضل تركها <span className="font-medium">غير مربوطة</span> لتُطبع عبر تعريف Windows الذي يحاذي فجوات الملصقات تلقائياً. اربط الطابعة (WebUSB) للورق المتّصل (continuous) أو للطباعة الصامتة السريعة.
               </p>
             </div>
@@ -1040,7 +1041,7 @@ export default function BarcodeLabels() {
                   </div>
                 ))}
                 {canSearch && (results.data?.length ?? 0) > 0 && (
-                  <div className="px-3 py-2 text-center text-[11px] text-muted-foreground">
+                  <div className="px-3 py-2 text-center text-2xs text-muted-foreground">
                     {maybeMoreSearch
                       ? (results.isFetching ? "جارٍ تحميل المزيد…" : "مرّر لأسفل لتحميل المزيد…")
                       : `كل النتائج (${results.data!.length})`}
@@ -1061,7 +1062,7 @@ export default function BarcodeLabels() {
                   <th className="p-2 text-right">السعر</th>
                   <th className="p-2 text-right w-48">عدد الملصقات</th>
                   <th className="p-2 text-center">معاينة</th>
-                  <th className="p-2 w-10 text-center"></th>
+                  <th className="p-2 w-10 text-center"><span className="sr-only">إجراءات</span></th>
                 </tr>
               </thead>
               <tbody>
@@ -1141,6 +1142,7 @@ export default function BarcodeLabels() {
                       <td className="p-2">
                         <div className="flex items-center gap-1">
                           <Input dir="ltr" inputMode="numeric" className="h-8 w-16 text-center"
+                            aria-label={`عدد الملصقات للصنف ${q.productName}`}
                             value={countDraft[q.key] ?? String(q.count)}
                             onChange={(e) => setCountDraft((d) => ({ ...d, [q.key]: e.target.value }))}
                             onBlur={() => commitCount(q.key)}

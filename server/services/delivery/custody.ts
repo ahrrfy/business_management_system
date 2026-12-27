@@ -1,3 +1,4 @@
+import Decimal from "decimal.js";
 import { and, asc, eq, inArray, lt, or } from "drizzle-orm";
 import {
   deliveryConsignments,
@@ -967,26 +968,36 @@ async function reconcileCommercialReturnCustodyTx(
       );
       continue;
     }
-    const itemBaseQuantity = Number(counter.baseQuantity);
-    const factor = Number(original.baseQuantity) / itemBaseQuantity;
-    const desiredReturned = Number(counter.returnedBaseQuantity ?? 0) * factor;
-    const desiredRestocked =
-      Number(counter.returnedRestockedBaseQuantity ?? 0) * factor;
-    const desiredDamaged = desiredReturned - desiredRestocked;
+    const itemBaseDec = new Decimal(String(counter.baseQuantity));
+    const originalBaseDec = new Decimal(String(original.baseQuantity));
+    if (!itemBaseDec.isInteger() || itemBaseDec.lte(0)) {
+      throw fulfillmentError(
+        `عدادات المرتجع لا تطابق كمية عهدة السطر ${original.sourceLineKey}`,
+        "CONFLICT",
+      );
+    }
+    const desiredReturnedDec = new Decimal(String(counter.returnedBaseQuantity ?? 0))
+      .times(originalBaseDec)
+      .div(itemBaseDec);
+    const desiredRestockedDec = new Decimal(String(counter.returnedRestockedBaseQuantity ?? 0))
+      .times(originalBaseDec)
+      .div(itemBaseDec);
+    const desiredDamagedDec = desiredReturnedDec.minus(desiredRestockedDec);
     if (
-      !Number.isSafeInteger(itemBaseQuantity) ||
-      itemBaseQuantity <= 0 ||
-      !Number.isSafeInteger(desiredReturned) ||
-      !Number.isSafeInteger(desiredRestocked) ||
-      !Number.isSafeInteger(desiredDamaged) ||
-      desiredRestocked < 0 ||
-      desiredDamaged < 0 ||
-      desiredReturned > Number(original.baseQuantity)
+      !desiredReturnedDec.isInteger() ||
+      !desiredRestockedDec.isInteger() ||
+      !desiredDamagedDec.isInteger() ||
+      desiredRestockedDec.lt(0) ||
+      desiredDamagedDec.lt(0) ||
+      desiredReturnedDec.gt(originalBaseDec)
     )
       throw fulfillmentError(
         `عدادات المرتجع لا تطابق كمية عهدة السطر ${original.sourceLineKey}`,
         "CONFLICT",
       );
+    const desiredReturned = desiredReturnedDec.toNumber();
+    const desiredRestocked = desiredRestockedDec.toNumber();
+    const desiredDamaged = desiredDamagedDec.toNumber();
     let row = original;
     for (const [toState, desired] of [
       ["RESTOCKED_CLOSED", desiredRestocked],

@@ -287,6 +287,7 @@ export default function BackorderShortfall() {
           <div className="flex flex-wrap items-center gap-2">
             {canPickBranch && (
               <AppSelect
+                aria-label="الفرع"
                 value={branchId == null ? "" : String(branchId)}
                 onValueChange={(v) => {
                   setPickedBranch(v === "" ? null : Number(v));
@@ -486,8 +487,10 @@ export default function BackorderShortfall() {
           <div className="space-y-3">
             {draftMode === "PO" ? (
               <div className="space-y-1.5">
-                <Label>المورد</Label>
+                <Label htmlFor="shortfall-draft-supplier">المورد</Label>
                 <AppSelect
+                  id="shortfall-draft-supplier"
+                  aria-label="المورد"
                   value={supplierId == null ? "" : String(supplierId)}
                   searchable searchPlaceholder="ابحث عن المورد..." onValueChange={(v) => setSupplierId(v === "" ? null : Number(v))}
                 >

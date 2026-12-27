@@ -83,7 +83,7 @@ export function StoreOrderAutoPrintBar({
             variant="outline"
             size="sm"
             onClick={() => void printer.connect()}
-            className="h-7 gap-1 px-2.5 text-[11px] font-bold"
+            className="h-7 gap-1 px-2.5 text-2xs font-bold"
             title="ربط طابعة الإيصالات عبر WebUSB للطباعة الفورية الصامتة دون نافذة النظام"
           >
             <Usb aria-hidden className="size-3.5" />
@@ -97,7 +97,7 @@ export function StoreOrderAutoPrintBar({
           size="sm"
           disabled={testingPrint}
           onClick={() => void handleTestSlip()}
-          className="h-7 gap-1 px-2.5 text-[11px] font-semibold"
+          className="h-7 gap-1 px-2.5 text-2xs font-semibold"
           title="اختبار طباعة قصاصة تنبيه طلب متجر (10 سم)"
         >
           <Printer aria-hidden className="size-3.5" />

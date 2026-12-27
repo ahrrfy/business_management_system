@@ -55,7 +55,7 @@ export function StorefrontOffersBar({
             />
             <span>{polishStorefrontArabicCopy(offer.name)}</span>
             <span
-              className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold tabular-nums ${
+              className={`rounded-full px-2 py-0.5 text-2xs font-extrabold tabular-nums ${
                 isSelected
                   ? "bg-[#C8940A] text-[#1d1d1f]"
                   : "bg-[#C8940A]/15 text-[#8A6504] dark:bg-[#C8940A]/20 dark:text-[#f3c64f]"

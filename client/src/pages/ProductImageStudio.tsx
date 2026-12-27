@@ -205,7 +205,7 @@ export default function ProductImageStudio({
       {/* التبويبات المتجاوبة */}
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
         <div className="overflow-x-auto pb-1">
-          <TabsList className="inline-flex w-auto min-w-full sm:min-w-0 h-10 p-1">
+          <TabsList className="w-auto min-w-full sm:min-w-0">
             <TabsTrigger
               value="workflow"
               data-testid="tab-trigger-workflow"

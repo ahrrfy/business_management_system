@@ -181,7 +181,7 @@ export default function Suppliers() {
             )}
             {(s as { supplierKind?: string }).supplierKind === "CONSIGNOR" && (
               <span
-                className="mr-1.5 inline-flex items-center rounded bg-[var(--sem-warn-bg)] px-1.5 py-0.5 align-middle text-[10px] font-bold text-[var(--sem-warn)]"
+                className="mr-1.5 inline-flex items-center rounded bg-[var(--sem-warn-bg)] px-1.5 py-0.5 align-middle text-2xs font-bold text-[var(--sem-warn)]"
                 title="مودِعُ أمانة — بضاعتُه ملكُه، حصّتُه في تكلفة السطر"
               >
                 أمانة

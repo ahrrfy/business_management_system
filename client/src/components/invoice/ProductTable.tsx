@@ -114,7 +114,7 @@ function InlineNumberInput({
         }}
         className={cn("h-8 text-center text-sm font-bold", width)}
       />
-      {suffix && <span className="text-[11px] text-muted-foreground">{suffix}</span>}
+      {suffix && <span className="text-xs text-muted-foreground">{suffix}</span>}
     </div>
   );
 }
@@ -245,7 +245,7 @@ export function ProductTable({
     return isPurchase ? { ...state, isOut: false, isShort: false } : state;
   };
 
-  const th = "sticky top-0 z-[2] whitespace-nowrap border-b-2 bg-muted px-2 py-2 text-center text-xs font-bold text-muted-foreground";
+  const th = "sticky top-0 z-[2] whitespace-nowrap border-b border-border/80 bg-muted/85 backdrop-blur-md px-2 py-2 text-center text-xs font-bold text-muted-foreground";
   const td = "px-2 py-1.5 text-center text-sm align-middle";
 
   // ٢٣/٨ — تمريرٌ تلقائيّ لآخر منتجٍ مُضاف (بلاغ المالك على شاشات الكاشيرات — طُبِّق على فاتورة
@@ -317,7 +317,7 @@ export function ProductTable({
               type="button"
               size="sm"
               variant="outline"
-              className="h-7 border-violet-500/40 bg-violet-50 text-violet-700 hover:bg-violet-100"
+              className="h-7 border-[var(--sem-info)]/40 bg-[var(--sem-info-bg)] text-[var(--sem-info)] hover:opacity-90"
               onClick={onOpenDigitalCardsPicker}
             >
               <CreditCard aria-hidden className="size-4" /> الكروت والاشتراكات
@@ -368,7 +368,7 @@ export function ProductTable({
                       بأيقونتَي لوحة المفاتيح والحزمة كي يعرف الموظّف طريقين واضحَين. */}
                   <div className="mx-auto mt-2 flex max-w-md items-center justify-center gap-3 text-xs">
                     <span className="inline-flex items-center gap-1">
-                      اضغط <kbd className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] font-bold">F2</kbd> للبحث السريع
+                      اضغط <kbd className="rounded bg-muted px-1.5 py-0.5 font-mono text-2xs font-bold">F2</kbd> للبحث السريع
                     </span>
                     <span className="text-muted-foreground/50">·</span>
                     <span className="inline-flex items-center gap-1">
@@ -417,51 +417,51 @@ export function ProductTable({
                     stock.isKnown && !stock.isOut && stock.isShort && "border-s-[3px] border-s-[var(--sem-warn)] bg-[var(--sem-warn-bg)]",
                   )}
                 >
-                  <td className={cn(td, "font-semibold text-muted-foreground")}>{idx + 1}</td>
-                  <td className={cn(td, "font-mono text-[11px] text-muted-foreground")} dir="ltr">
+                  <td className={cn(td, "font-semibold text-muted-foreground tabular-nums")}>{idx + 1}</td>
+                  <td className={cn(td, "font-mono text-xs text-muted-foreground")} dir="ltr">
                     {item.barcode?.slice(-6) ?? "—"}
                   </td>
                   <td className={cn(td, "text-right")}>
                     <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                       <span className="text-sm font-bold leading-tight text-foreground">{item.name}</span>
                       {item.sku && (
-                        <span className="font-mono text-[10px] text-muted-foreground" dir="ltr">{item.sku}</span>
+                        <span className="font-mono text-2xs text-muted-foreground" dir="ltr">{item.sku}</span>
                       )}
                       {!isPurchase && !stock.isKnown && (
-                        <span className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-0.5 text-[10px] font-extrabold text-muted-foreground">
+                        <span className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-0.5 text-2xs font-extrabold text-muted-foreground">
                           جارٍ التحقق من الرصيد
                         </span>
                       )}
                       {!isPurchase && stock.isService && (
-                        <span className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-0.5 text-[10px] font-extrabold text-muted-foreground">
+                        <span className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-0.5 text-2xs font-extrabold text-muted-foreground">
                           خدمة — بلا رصيد مخزني
                         </span>
                       )}
                       {/* «يُباع بالطلب» (0318): نُصرّح بأن الرصيد الصفريّ/السالب مقصود ومسموح،
                           كي لا يقرأه المستعمل عطباً ويمتنع عن حفظ فاتورةٍ ستنجح. */}
                       {!isPurchase && stock.allowBackorder && stock.availableBase <= 0 && (
-                        <span className="inline-flex items-center gap-1 rounded-md bg-[var(--sem-warn)] px-2 py-0.5 text-[10px] font-extrabold text-background">
+                        <span className="inline-flex items-center gap-1 rounded-md bg-[var(--sem-warn)] px-2 py-0.5 text-2xs font-extrabold text-background">
                           يُباع بالطلب — يُورَّد لاحقاً
                         </span>
                       )}
                       {!isPurchase && stock.isKnown && stock.isOut && (
-                        <span className="inline-flex items-center gap-1 rounded-md bg-destructive px-2 py-0.5 text-[10px] font-extrabold text-destructive-foreground">
+                        <span className="inline-flex items-center gap-1 rounded-md bg-destructive px-2 py-0.5 text-2xs font-extrabold text-destructive-foreground">
                           لا يوجد متاح للبيع
                         </span>
                       )}
                       {!isPurchase && stock.isKnown && !stock.isOut && stock.isShort && (
-                        <span className="inline-flex items-center gap-1 rounded-md bg-[var(--sem-warn)] px-2 py-0.5 text-[10px] font-extrabold text-background">
+                        <span className="inline-flex items-center gap-1 rounded-md bg-[var(--sem-warn)] px-2 py-0.5 text-2xs font-extrabold text-background">
                           {stock.availableInUnit === 0 ? "لا يكفي لوحدة" : `المتاح ${formatQuantity(stock.availableInUnit)} فقط`}
                         </span>
                       )}
                       {!isPurchase && stock.overbookedBase > 0 && (
-                        <span className="inline-flex items-center rounded-md bg-muted px-2 py-0.5 text-[10px] font-bold text-muted-foreground">
+                        <span className="inline-flex items-center rounded-md bg-muted px-2 py-0.5 text-2xs font-bold text-muted-foreground">
                           زيادة حجز {formatQuantity(stock.overbookedBase)} وحدة أساس
                         </span>
                       )}
                     </div>
                     {!isPurchase && stock.isKnown && !stock.isService && (
-                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-muted-foreground">
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-2xs text-muted-foreground">
                         <span>{branchLabel(item.stockBranchId ?? branchId)}</span>
                         <span>فعلي {formatQuantity(stock.onHandBase)}</span>
                         <span className={stock.reservedBase > 0 ? "font-bold text-[var(--sem-warn)]" : ""}>
@@ -475,7 +475,7 @@ export function ProductTable({
                         {allocations.map((allocation) => (
                           <span
                             key={allocation.reservationId}
-                            className="rounded border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--sem-warn)]"
+                            className="rounded border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-1.5 py-0.5 text-2xs font-bold text-[var(--sem-warn)]"
                           >
                             حجز باسم {allocation.customerName} · {formatQuantity(allocation.remainingBase)} وحدة أساس
                           </span>
@@ -504,7 +504,7 @@ export function ProductTable({
                   <td className={cn(td, "text-xs text-muted-foreground")}>{item.unit}</td>
                   <td className={td}>
                     {item.isService ? (
-                      <span className="rounded bg-[var(--sem-pos-bg)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--sem-pos)]">خدمة</span>
+                      <span className="rounded bg-[var(--sem-pos-bg)] px-1.5 py-0.5 text-2xs font-bold text-[var(--sem-pos)]">خدمة</span>
                     ) : (
                       <span
                         className={cn(
@@ -534,7 +534,7 @@ export function ProductTable({
                     ) : item.isGift ? (
                       // السطر المُهدى: لا حقلَ سعرٍ أصلاً (الخادم يُصفّره) — نُظهر الحالة لا مُدخَلاً
                       // يوهم بإمكان التسعير. السعر المخزَّن في الحالة يبقى كما هو ليعود عند إلغاء الإهداء.
-                      <span className="badge-status-active inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-extrabold">
+                      <span className="badge-status-active inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-extrabold">
                         <Gift aria-hidden className="size-3" /> مجاناً
                       </span>
                     ) : (
@@ -567,7 +567,7 @@ export function ProductTable({
                           return perPieceBadge ? (
                             <span
                               data-testid={`purchase-per-piece-cost-${idx}`}
-                              className="whitespace-nowrap rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-bold text-primary tabular-nums"
+                              className="whitespace-nowrap rounded bg-primary/10 px-1.5 py-0.5 text-2xs font-bold text-primary tabular-nums"
                             >
                               {perPieceBadge}
                             </span>

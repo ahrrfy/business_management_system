@@ -139,7 +139,7 @@ export function VoucherCategoryQuickCreate({
                 </option>
               ))}
             </AppSelect>
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-2xs text-muted-foreground">
               {direction === "IN"
                 ? "في القبض يكون هذا الحساب دائناً للإيرادات العرضية أو التمويل؛ مبيعات المنتجات تصدر عبر فواتير المبيعات."
                 : "في الصرف يكون هذا الحساب مديناً للمصروفات والمسحوبات التشغيلية؛ سداد الموردين يُسجل باختيار الطرف (مورد)."}

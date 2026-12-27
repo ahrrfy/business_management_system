@@ -76,7 +76,7 @@ export function PermissionAuditHistoryCard({ userId }: { userId: number }) {
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge
                       variant="outline"
-                      className={`text-[11px] font-bold ${resolveHistoryBadgeTone(entry.action)}`}
+                      className={`text-xs font-bold ${resolveHistoryBadgeTone(entry.action)}`}
                     >
                       {arabicActionLabel}
                     </Badge>
@@ -84,7 +84,7 @@ export function PermissionAuditHistoryCard({ userId }: { userId: number }) {
                       بواسطة: <strong className="font-bold text-foreground">{entry.actorName}</strong>
                     </span>
                   </div>
-                  <span className="text-[11px] tabular-nums text-muted-foreground" dir="ltr">
+                  <span className="text-xs tabular-nums text-muted-foreground" dir="ltr">
                     {fmtDateTime(entry.createdAt)}
                   </span>
                 </div>

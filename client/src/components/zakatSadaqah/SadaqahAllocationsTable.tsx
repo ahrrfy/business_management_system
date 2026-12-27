@@ -54,7 +54,7 @@ export function SadaqahAllocationsTable({
                 {r.invoiceNumber}
               </Link>
               {r.workOrderNumber && (
-                <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground font-mono" dir="ltr">
+                <span className="inline-flex items-center gap-1 text-2xs text-muted-foreground font-mono" dir="ltr">
                   <ClipboardList aria-hidden className="size-3" />
                   #{r.workOrderNumber}
                 </span>
@@ -96,7 +96,7 @@ export function SadaqahAllocationsTable({
             <div className="flex flex-col items-end gap-0.5">
               <span className="tabular-nums">{fmtAr(totalCost)}</span>
               {r.historicalCostStatus === "UNATTESTED_ZERO_COST" && (
-                <span className="inline-flex items-center gap-1 text-[10px] text-destructive font-semibold">
+                <span className="inline-flex items-center gap-1 text-2xs text-destructive font-semibold">
                   <TriangleAlert aria-hidden className="size-3" />
                   غير موثّقة
                 </span>
@@ -201,7 +201,7 @@ export function SadaqahAllocationsTable({
                   {row.invoiceNumber}
                 </Link>
                 {row.workOrderNumber && (
-                  <span className="text-[10px] font-mono text-muted-foreground" dir="ltr">
+                  <span className="text-2xs font-mono text-muted-foreground" dir="ltr">
                     #{row.workOrderNumber}
                   </span>
                 )}
@@ -215,7 +215,7 @@ export function SadaqahAllocationsTable({
               </Badge>
             </div>
             {row.historicalCostStatus === "UNATTESTED_ZERO_COST" && (
-              <div className="inline-flex items-center gap-1 rounded border border-destructive/30 bg-destructive/5 px-2 py-0.5 text-[11px] text-destructive">
+              <div className="inline-flex items-center gap-1 rounded border border-destructive/30 bg-destructive/5 px-2 py-0.5 text-2xs text-destructive">
                 <TriangleAlert aria-hidden className="size-3" />
                 <span>تكلفة مواد غير موثّقة تاريخياً</span>
               </div>

@@ -1,6 +1,13 @@
+import { expandIraqPhoneLookupForms, normalizeIraqPhoneE164 } from "../../lib/phone";
+
+export { expandIraqPhoneLookupForms };
+
 type PartyFields = {
   name: string;
   phone?: string | null;
+  phone2?: string | null;
+  phone3?: string | null;
+  whatsapp?: string | null;
   legacyCode?: string | null;
 };
 export type PartyIdentity = PartyFields & { id: number };
@@ -8,12 +15,28 @@ export type PartyIdentity = PartyFields & { id: number };
 const legacyKey = (value?: string | null) =>
   value?.trim().toLowerCase() || null;
 
+export function canonicalPartyPhone(value?: string | null): string | null {
+  const trimmed = value?.trim();
+  if (!trimmed) return null;
+  return normalizeIraqPhoneE164(trimmed);
+}
+
 /** Shared phone numbers are legitimate; only the whole name/phone pair identifies a party. */
 export function canonicalPartyKey(party: PartyFields): string {
   return JSON.stringify([
-    party.phone?.trim() || null,
+    canonicalPartyPhone(party.phone),
     party.name.trim().toLowerCase(),
   ]);
+}
+
+function partyCanonicalKeys(party: PartyFields): string[] {
+  const normalizedName = party.name.trim().toLowerCase();
+  const keys = new Set<string>([canonicalPartyKey(party)]);
+  for (const raw of [party.phone, party.phone2, party.phone3, party.whatsapp]) {
+    const normalized = canonicalPartyPhone(raw);
+    if (normalized) keys.add(JSON.stringify([normalized, normalizedName]));
+  }
+  return Array.from(keys);
 }
 
 export function partyIdentityIndex(candidates: PartyIdentity[]) {
@@ -25,8 +48,9 @@ export function partyIdentityIndex(candidates: PartyIdentity[]) {
   )) {
     const legacy = legacyKey(party.legacyCode);
     if (legacy) byLegacy.set(legacy, [...(byLegacy.get(legacy) ?? []), party]);
-    const canonical = canonicalPartyKey(party);
-    byCanonical.set(canonical, [...(byCanonical.get(canonical) ?? []), party]);
+    for (const canonical of partyCanonicalKeys(party)) {
+      byCanonical.set(canonical, [...(byCanonical.get(canonical) ?? []), party]);
+    }
   }
   return { byLegacy, byCanonical };
 }

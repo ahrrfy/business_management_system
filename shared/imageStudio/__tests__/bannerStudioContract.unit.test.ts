@@ -444,4 +444,25 @@ describe("bannerStudioContract — حارس الصدق التسويقي والر
       ctaUrl: "/store/product/101",
     }).ok).toBe(true);
   });
+
+  it("يطهّر عدد الصفحات والفئة العمرية العربية والشخصيات المحمية (IP-Safe) في دفاتر التلوين", () => {
+    const coloringFacts = {
+      targetKind: "PRODUCTS" as const,
+      subjectTitle: "دفتر تلوين مغامرات الغابة 100 صفحة 3-6 سنوات",
+      categoryName: "دفاتر تلوين للأطفال",
+      priceBadgeText: "2,500 د.ع",
+      verifiedNumbers: ["2500"],
+      ctaUrl: "/store/product/202",
+    };
+    const variants = buildDeterministicBannerCopyVariants(coloringFacts);
+    for (const v of variants) {
+      expect(v.headline).not.toMatch(/100\s*صفحة|سنوات/);
+      expect(validateBannerMarketingCopy(v, coloringFacts).ok).toBe(true);
+    }
+    const cleanedHint = sanitizeBannerSceneHint(
+      "Disney Pixar ديزني سبايدرمان بطل خارق إضاءة استوديو ناعمة",
+    );
+    expect(cleanedHint).not.toMatch(/disney|pixar|ديزني|سبايدرمان|بطل خارق/i);
+    expect(cleanedHint).toContain("إضاءة استوديو ناعمة");
+  });
 });

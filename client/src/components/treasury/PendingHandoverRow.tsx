@@ -43,7 +43,7 @@ export function PendingHandoverRow({
           <span className="font-semibold tabular-nums" dir="ltr">
             {handover.referenceNumber}
           </span>
-          <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground" dir="ltr">
+          <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-2xs text-muted-foreground" dir="ltr">
             #{handover.id}
           </span>
           <span className="text-xs text-muted-foreground">

@@ -10,6 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { ImageUploader, type ImageItem } from "@/components/form/ImageUploader";
 import { IntlPhoneInput } from "@/components/form/IntlPhoneInput";
+import { selectClsFull } from "@/lib/ui/formStyles";
 import { confirm } from "@/lib/confirm";
 import { D, fmt, formatQuantity } from "@/lib/money";
 import { trpc } from "@/lib/trpc";
@@ -411,8 +412,8 @@ export function CustomizationDialog({ open, productName, price, quantity = 1, pr
       <DialogContent dir="rtl" className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base">
-            <span className="grid size-5 place-items-center rounded-full bg-primary text-[10px] text-primary-foreground">٣</span>
-            <Palette aria-hidden className="size-5 text-violet-600" />
+            <span className="grid size-5 place-items-center rounded-full bg-primary text-2xs text-primary-foreground">٣</span>
+            <Palette aria-hidden className="size-5 text-primary" />
             تفاصيل الخدمة وأمر الشغل: {productName}
           </DialogTitle>
         </DialogHeader>
@@ -429,7 +430,7 @@ export function CustomizationDialog({ open, productName, price, quantity = 1, pr
               className="text-sm"
             />
             {titleIsPlaceholder && (
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 سيُحفَظ باسم «{derivedTitle}» — اكتب عنواناً إن أردت غيره.
               </p>
             )}
@@ -446,7 +447,7 @@ export function CustomizationDialog({ open, productName, price, quantity = 1, pr
                 ariaLabel="أجرة التخصيص للقطعة"
                 className="text-sm"
               />
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 فوق سعر المنتج ({fmt(price || "0")} د.ع) = <span className="font-bold tabular-nums" dir="ltr">{fmt(unitTotal.toString())}</span> د.ع / وحدة
               </p>
             </div>
@@ -526,12 +527,12 @@ export function CustomizationDialog({ open, productName, price, quantity = 1, pr
                 تفاصيل إضافية (اختيارية)
               </span>
               {!showExtras && extrasCount > 0 && (
-                <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-extrabold text-primary">
+                <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-extrabold text-primary">
                   {extrasCount} مُعبَّأة
                 </span>
               )}
               {!showExtras && extrasCount === 0 && (
-                <span className="text-[11px] font-normal text-muted-foreground">مقاس · خامة · موعد · أولوية · منفّذ · توصيل · صور</span>
+                <span className="text-xs font-normal text-muted-foreground">مقاس · خامة · موعد · أولوية · منفّذ · توصيل · صور</span>
               )}
             </button>
             {showExtras && (
@@ -557,7 +558,7 @@ export function CustomizationDialog({ open, productName, price, quantity = 1, pr
                 id="cz-assignee"
                 value={data.assignedTo ?? ""}
                 onChange={(e) => upd("assignedTo", e.target.value ? Number(e.target.value) : null)}
-                className="h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm shadow-xs"
+                className={selectClsFull}
               >
                 <option value="">غير مسند — يسحبه فني المطبعة من محطة التنفيذ</option>
                 {staff.map((member) => (
@@ -587,7 +588,7 @@ export function CustomizationDialog({ open, productName, price, quantity = 1, pr
                     key={s}
                     type="button"
                     onClick={() => upd("size", s)}
-                    className="px-2 py-0.5 text-[11px] border rounded-md bg-muted/40 hover:bg-muted"
+                    className="px-2 py-0.5 text-xs border rounded-md bg-muted/40 hover:bg-muted"
                   >
                     {s}
                   </button>
@@ -611,7 +612,7 @@ export function CustomizationDialog({ open, productName, price, quantity = 1, pr
                     key={m}
                     type="button"
                     onClick={() => upd("material", m)}
-                    className="px-2 py-0.5 text-[11px] border rounded-md bg-muted/40 hover:bg-muted"
+                    className="px-2 py-0.5 text-xs border rounded-md bg-muted/40 hover:bg-muted"
                   >
                     {m}
                   </button>
@@ -670,6 +671,7 @@ export function CustomizationDialog({ open, productName, price, quantity = 1, pr
               <div className="space-y-2 pt-1">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <Input
+                    aria-label="عنوان التوصيل"
                     value={data.deliveryAddress}
                     onChange={(e) => upd("deliveryAddress", e.target.value)}
                     placeholder="عنوان التوصيل"
@@ -686,7 +688,7 @@ export function CustomizationDialog({ open, productName, price, quantity = 1, pr
                 {/* ٥/٨ — مَن يقبض الأجرة: قرارٌ لكلّ طلب. الأجرة **لا** تدخل الفاتورة أبداً؛
                     هذا المفتاح يحدّد أين يمرّ نقدُها فقط، فيبقى الدرج مطابقاً عند الإغلاق. */}
                 <div className="space-y-1">
-                  <Label className="text-[11px] font-normal text-muted-foreground">مَن يقبض الأجرة؟</Label>
+                  <Label className="text-xs font-normal text-muted-foreground">مَن يقبض الأجرة؟</Label>
                   <div className="flex gap-1.5">
                     {(
                       [
@@ -704,20 +706,20 @@ export function CustomizationDialog({ open, productName, price, quantity = 1, pr
                         type="button"
                         onClick={() => upd("deliveryFeeCollection", opt.v)}
                         aria-pressed={data.deliveryFeeCollection === opt.v}
-                        className={`flex-1 rounded-md border-[1.5px] px-2 py-1.5 text-[11px] font-bold leading-tight ${
+                        className={`flex-1 rounded-md border-[1.5px] px-2 py-1.5 text-xs font-bold leading-tight ${
                           data.deliveryFeeCollection === opt.v
                             ? "border-primary bg-primary/10 text-primary"
                             : "bg-card hover:bg-muted"
                         }`}
                       >
                         {opt.label}
-                        <span className="block text-[10px] font-normal text-muted-foreground">{opt.hint}</span>
+                        <span className="block text-2xs font-normal text-muted-foreground">{opt.hint}</span>
                       </button>
                     ))}
                   </div>
                 </div>
                 <div className="space-y-1">
-                  <Label htmlFor="cz-delivery-phone" className="text-[11px] font-normal text-muted-foreground">
+                  <Label htmlFor="cz-delivery-phone" className="text-xs font-normal text-muted-foreground">
                     هاتف المستلم <span className="text-muted-foreground/70">(إن اختلف عن هاتف العميل)</span>
                   </Label>
                   <IntlPhoneInput
@@ -738,7 +740,7 @@ export function CustomizationDialog({ open, productName, price, quantity = 1, pr
               <span className="inline-flex items-center gap-1">
                 <ImageIcon aria-hidden className="size-3.5" /> صور النموذج / المرفقات
               </span>
-              <span className="text-[10px] text-muted-foreground font-normal">حد أقصى ١٠ صور</span>
+              <span className="text-2xs text-muted-foreground font-normal">حد أقصى ١٠ صور</span>
             </Label>
             <ImageUploader value={data.designImages} onChange={(v) => upd("designImages", v)} maxItems={10} />
           </div>
@@ -765,7 +767,7 @@ export function CustomizationDialog({ open, productName, price, quantity = 1, pr
                 <span className="font-bold tabular-nums text-muted-foreground" dir="ltr">{fmt(data.deliveryCost)} د.ع</span>
               </div>
             )}
-            <p className="border-t pt-2 text-[11px] text-muted-foreground">
+            <p className="border-t pt-2 text-xs text-muted-foreground">
               الدفع والتسوية عند الاستلام مباشرةً أو عبر مندوب التوصيل.
             </p>
           </div>

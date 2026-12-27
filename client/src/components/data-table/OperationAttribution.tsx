@@ -79,7 +79,7 @@ export function OperationActionCell({
           {label}
         </span>
         {category && (
-          <span className="mt-0.5 block text-[11px] leading-tight text-muted-foreground">
+          <span className="mt-0.5 block text-xs leading-tight text-muted-foreground">
             {category}
           </span>
         )}
@@ -196,7 +196,7 @@ export function OperationAttributionCell({
     >
       <div className="flex min-w-0 items-center justify-between gap-1.5">
         <ActorCell actor={operation.actor} className="max-w-40 font-semibold text-xs" />
-        <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
+        <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
           <Clock3 aria-hidden className="size-3 shrink-0" />
           <bdi dir="ltr">{time}</bdi>
         </span>

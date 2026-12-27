@@ -259,9 +259,10 @@ export default function ShelfQrLabels() {
               </div>
 
               <div className="space-y-1.5 pt-1">
-                <Label>الرابط المشفر في الرمز</Label>
+                <Label htmlFor="shelf-qr-target-url">الرابط المشفر في الرمز</Label>
                 <div className="flex items-center gap-2">
                   <Input
+                    id="shelf-qr-target-url"
                     readOnly
                     dir="ltr"
                     value={targetUrl}
@@ -272,6 +273,7 @@ export default function ShelfQrLabels() {
                     size="sm"
                     onClick={handleCopyLink}
                     title="نسخ الرابط"
+                    aria-label="نسخ الرابط"
                     className="shrink-0"
                   >
                     {copied ? (
@@ -286,6 +288,7 @@ export default function ShelfQrLabels() {
                     rel="noreferrer"
                     className="inline-flex items-center justify-center p-2 rounded-md border text-muted-foreground hover:text-foreground shrink-0"
                     title="فتح الرابط لتجربته"
+                    aria-label="فتح الرابط لتجربته"
                   >
                     <ExternalLink aria-hidden className="size-4" />
                   </a>
@@ -317,6 +320,7 @@ export default function ShelfQrLabels() {
                     <input
                       type="radio"
                       name="template-choice"
+                      aria-label={t.label}
                       className="mt-1"
                       checked={template === t.id}
                       onChange={() => setTemplate(t.id)}
@@ -341,6 +345,7 @@ export default function ShelfQrLabels() {
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <AppSelect
                         id="sheet-count-preset"
+                        aria-label="قالب عدد الملصقات بالصفحة"
                         value={["12", "18", "24", "36"].includes(sheetCount) ? sheetCount : "custom"}
                         onValueChange={(v) => {
                           if (v !== "custom") setSheetCount(v);
@@ -491,15 +496,15 @@ export default function ShelfQrLabels() {
                           {subtitle || "امسح لمعرفة السعر"}
                         </div>
                         {customNote.trim() && (
-                          <div className="text-[10px] font-semibold text-[#92400E] bg-[#FEF3C7] border border-[#FDE68A] rounded px-1.5 py-0.5 truncate">
+                          <div className="text-2xs font-semibold text-[#92400E] bg-[#FEF3C7] border border-[#FDE68A] rounded px-1.5 py-0.5 truncate">
                             {customNote.trim()}
                           </div>
                         )}
                         <div className="flex items-center justify-between gap-1 pt-1 border-t border-[#CFE7DE]">
-                          <span className="text-[10px] font-semibold bg-[#0D6B52] text-white px-1.5 py-0.5 rounded">
+                          <span className="text-2xs font-semibold bg-[#0D6B52] text-white px-1.5 py-0.5 rounded">
                             {branchName || "كل الفروع"}
                           </span>
-                          <span className="text-[9px] text-gray-500">قارئ الرفوف</span>
+                          <span className="text-2xs text-[#4E5148]">قارئ الرفوف</span>
                         </div>
                       </div>
                     </div>
@@ -508,9 +513,9 @@ export default function ShelfQrLabels() {
                   {/* معاينة شيت A4 */}
                   {template === "a4-sheet" && (
                     <div className="bg-white border rounded-lg p-3 shadow-sm space-y-2 text-right">
-                      <div className="text-xs text-muted-foreground pb-1 border-b flex justify-between">
+                      <div className="text-xs text-[#4E5148] pb-1 border-b flex justify-between">
                         <span>نموذج عينة لشيت A4 (مكرر {sheetCount} مرة)</span>
-                        <span className="font-semibold text-primary">ورق لاصق مقسم</span>
+                        <span className="font-semibold text-[#0D6B52]">ورق لاصق مقسم</span>
                       </div>
                       <div className="grid grid-cols-2 gap-2">
                         {[1, 2].map((i) => (
@@ -520,25 +525,25 @@ export default function ShelfQrLabels() {
                           >
                             <img src={qrDataUrl} alt="QR" className="size-14 block shrink-0" />
                             <div className="flex-1 min-w-0">
-                              <div className="text-[10px] font-bold text-[#0D6B52] truncate">
+                              <div className="text-2xs font-bold text-[#0D6B52] truncate">
                                 {title || "مكتبة ومطبعة العربية"}
                               </div>
-                              <div className="text-[11px] font-extrabold text-gray-900 truncate">
+                              <div className="text-xs font-extrabold text-gray-900 truncate">
                                 {subtitle || "امسح لمعرفة السعر"}
                               </div>
                               {customNote.trim() && (
-                                <div className="text-[9px] font-semibold text-[#92400E] truncate">
+                                <div className="text-2xs font-semibold text-[#92400E] truncate">
                                   {customNote.trim()}
                                 </div>
                               )}
-                              <span className="text-[9px] bg-gray-200 px-1 rounded text-gray-700">
+                              <span className="text-2xs bg-gray-200 px-1 rounded text-gray-700">
                                 {branchName || "عام"}
                               </span>
                             </div>
                           </div>
                         ))}
                       </div>
-                      <p className="text-[11px] text-center text-muted-foreground pt-1">
+                      <p className="text-xs text-center text-[#4E5148] pt-1">
                         ... وباقي الملصقات تمتد تلقائياً بكامل الصفحة بحسب العدد المحدد.
                       </p>
                     </div>
@@ -562,13 +567,13 @@ export default function ShelfQrLabels() {
                       <div className="text-xs font-bold text-[#0D6B52]">
                         امسح الرمز بكاميرا هاتفك للبدء
                       </div>
-                      <div className="grid grid-cols-3 gap-1 pt-2 border-t text-[10px] text-gray-600">
+                      <div className="grid grid-cols-3 gap-1 pt-2 border-t text-2xs text-gray-600">
                         <div className="p-1 bg-gray-50 rounded">1. امسح الرمز</div>
                         <div className="p-1 bg-gray-50 rounded">2. وجّه للباركود</div>
                         <div className="p-1 bg-gray-50 rounded">3. اعرف السعر</div>
                       </div>
                       {customNote.trim() && (
-                        <div className="text-[11px] font-semibold text-[#92400E] bg-[#FEF3C7] border border-[#FDE68A] rounded-md px-2.5 py-1">
+                        <div className="text-xs font-semibold text-[#92400E] bg-[#FEF3C7] border border-[#FDE68A] rounded-md px-2.5 py-1">
                           {customNote.trim()}
                         </div>
                       )}
@@ -591,15 +596,15 @@ export default function ShelfQrLabels() {
                       <div className="grid grid-cols-3 gap-2 text-right pt-2 border-t">
                         <div className="p-2 bg-gray-50 rounded border text-center">
                           <span className="font-bold text-xs text-[#0D6B52] block">1. امسح</span>
-                          <span className="text-[10px] text-gray-500">افتح الكاميرا</span>
+                          <span className="text-2xs text-gray-500">افتح الكاميرا</span>
                         </div>
                         <div className="p-2 bg-gray-50 rounded border text-center">
                           <span className="font-bold text-xs text-[#0D6B52] block">2. وجّه</span>
-                          <span className="text-[10px] text-gray-500">نحو الباركود</span>
+                          <span className="text-2xs text-gray-500">نحو الباركود</span>
                         </div>
                         <div className="p-2 bg-gray-50 rounded border text-center">
                           <span className="font-bold text-xs text-[#0D6B52] block">3. استعلم</span>
-                          <span className="text-[10px] text-gray-500">السعر والعروض</span>
+                          <span className="text-2xs text-gray-500">السعر والعروض</span>
                         </div>
                       </div>
                       {customNote.trim() && (

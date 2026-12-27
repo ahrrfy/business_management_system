@@ -55,12 +55,12 @@ export function SalesReturnSettlementMethods({
           className={cn(
             "w-full p-3 rounded-lg border text-right transition-all flex items-center justify-between text-xs cursor-pointer",
             salesRefundMethod === "CREDIT_OFFSET"
-              ? "border-emerald-600 bg-emerald-50 dark:bg-emerald-950/30 font-bold text-emerald-900 dark:text-emerald-200"
+              ? "border-[#007AFF] bg-[#007AFF]/[0.08] font-bold text-foreground dark:border-[#0A84FF] dark:bg-[#0A84FF]/[0.14]"
               : "border-border hover:bg-muted/50 text-foreground",
           )}
         >
           <div className="flex items-center gap-2.5">
-            <Scale className="size-4 text-emerald-600" />
+            <Scale className="size-4 text-primary" />
             <div>
               <div className="flex items-center gap-1.5">
                 <span>معادلة ذمم (إنقاص ذمة العميل / تسوية الآجل)</span>
@@ -68,36 +68,36 @@ export function SalesReturnSettlementMethods({
                   Number(inspectedInvoice.paidAmount || 0) <= 0 && (
                     <Badge
                       variant="outline"
-                      className="text-[9px] px-1 py-0 border-emerald-500 text-emerald-700 bg-emerald-50/50"
+                      className="text-2xs px-1 py-0 border-[var(--sem-pos)]/40 text-[var(--sem-pos)] bg-[var(--sem-pos-bg)]"
                     >
                       موصى به (فاتورة آجلة)
                     </Badge>
                   )}
               </div>
-              <div className="text-[10px] text-muted-foreground font-normal">
+              <div className="text-2xs text-muted-foreground font-normal">
                 يُخصم مباشرة من رصيد ذمة العميل في حسابه دون صرف نقد من الدرج
               </div>
             </div>
           </div>
           {salesRefundMethod === "CREDIT_OFFSET" && (
-            <CheckCircle2 className="size-4 text-emerald-600" />
+            <CheckCircle2 className="size-4 text-[#007AFF] dark:text-[#0A84FF]" />
           )}
         </button>
 
         {salesRefundMethod === "CREDIT_OFFSET" && (
-          <div className="p-2.5 rounded-lg border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/50 dark:bg-emerald-950/20 space-y-1.5 text-xs">
-            <div className="flex items-center justify-between text-[11px] font-bold text-emerald-900 dark:text-emerald-300">
+          <div className="p-2.5 rounded-lg border border-[var(--sem-pos)]/30 bg-[var(--sem-pos-bg)]/50 space-y-1.5 text-xs">
+            <div className="flex items-center justify-between text-2xs font-bold text-foreground">
               <span className="flex items-center gap-1.5">
-                <Scale className="size-3.5 text-emerald-600" />
+                <Scale className="size-3.5 text-[var(--sem-pos)]" />
                 تسوية الحساب الآجل للعميل
               </span>
               {inspectedInvoice?.customerBalance != null && (
-                <span className="text-[10px] text-muted-foreground font-mono">
+                <span className="text-2xs text-muted-foreground font-mono">
                   رصيد الذمة الحالي: {fmt(inspectedInvoice.customerBalance)} د.ع
                 </span>
               )}
             </div>
-            <div className="text-[11px] text-muted-foreground">
+            <div className="text-2xs text-muted-foreground">
               {inspectedInvoice ? (
                 <span>
                   سيتم إلغاء مديونية الفاتورة بقيمة ({fmt(String(salesTotal))}{" "}
@@ -121,12 +121,12 @@ export function SalesReturnSettlementMethods({
           className={cn(
             "w-full p-3 rounded-lg border text-right transition-all flex items-center justify-between text-xs cursor-pointer",
             salesRefundMethod === "CASH"
-              ? "border-emerald-600 bg-emerald-50 dark:bg-emerald-950/30 font-bold text-emerald-900 dark:text-emerald-200"
+              ? "border-[#007AFF] bg-[#007AFF]/[0.08] font-bold text-foreground dark:border-[#0A84FF] dark:bg-[#0A84FF]/[0.14]"
               : "border-border hover:bg-muted/50 text-foreground",
           )}
         >
           <div className="flex items-center gap-2.5">
-            <Wallet className="size-4 text-emerald-600" />
+            <Wallet className="size-4 text-primary" />
             <div>
               <div className="flex items-center gap-1.5">
                 <span>صرف نقدي كاش (من الصندوق)</span>
@@ -134,27 +134,27 @@ export function SalesReturnSettlementMethods({
                   Number(inspectedInvoice.paidAmount || 0) <= 0 && (
                     <Badge
                       variant="destructive"
-                      className="text-[9px] px-1 py-0"
+                      className="text-2xs px-1 py-0"
                     >
                       غير متاح (المدفوع 0 د.ع)
                     </Badge>
                   )}
               </div>
-              <div className="text-[10px] text-muted-foreground font-normal">
+              <div className="text-2xs text-muted-foreground font-normal">
                 يصرف نقداً ويُسجل كحركة خروج نقد من الدرج
               </div>
             </div>
           </div>
           {salesRefundMethod === "CASH" && (
-            <CheckCircle2 className="size-4 text-emerald-600" />
+            <CheckCircle2 className="size-4 text-[#007AFF] dark:text-[#0A84FF]" />
           )}
         </button>
 
         {salesRefundMethod === "CASH" &&
           inspectedInvoice &&
           Number(inspectedInvoice.paidAmount || 0) <= 0 && (
-            <div className="p-2 rounded border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 text-[11px] flex items-start gap-1.5">
-              <AlertCircle className="size-3.5 shrink-0 mt-0.5 text-amber-600" />
+            <div className="p-2 rounded border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] text-foreground text-2xs flex items-start gap-1.5">
+              <AlertCircle className="size-3.5 shrink-0 mt-0.5 text-[var(--sem-warn)]" />
               <span>
                 تنبيه محاسبي: الفاتورة آجلة بالكامل (المدفوع 0 د.ع). لا يمكن صرف
                 نقد من الدرج لعميل لم يدفع. يرجى اختيار [معادلة ذمم] لتسوية رصيد
@@ -181,7 +181,7 @@ export function SalesReturnSettlementMethods({
           className={cn(
             "w-full p-3 rounded-lg border text-right transition-all flex items-center justify-between text-xs cursor-pointer",
             salesRefundMethod === "CARD"
-              ? "border-emerald-600 bg-emerald-50 dark:bg-emerald-950/30 font-bold text-emerald-900 dark:text-emerald-200"
+              ? "border-[#007AFF] bg-[#007AFF]/[0.08] font-bold text-foreground dark:border-[#0A84FF] dark:bg-[#0A84FF]/[0.14]"
               : "border-border hover:bg-muted/50 text-foreground",
           )}
         >
@@ -189,19 +189,20 @@ export function SalesReturnSettlementMethods({
             <CardBrandLogos size="sm" />
             <div>
               <div>استرداد بنكي / بطاقة</div>
-              <div className="text-[10px] text-muted-foreground font-normal">
+              <div className="text-2xs text-muted-foreground font-normal">
                 إرجاع للبطاقة البنكية مع تسجيل المرجع
               </div>
             </div>
           </div>
           {salesRefundMethod === "CARD" && (
-            <CheckCircle2 className="size-4 text-emerald-600" />
+            <CheckCircle2 className="size-4 text-[#007AFF] dark:text-[#0A84FF]" />
           )}
         </button>
 
         {salesRefundMethod === "CARD" && (
           <div className="pr-4 pl-1">
             <Input
+              aria-label="رقم مرجع العملية بالبطاقة"
               value={salesCardRef}
               onChange={(e) => setSalesCardRef(e.target.value)}
               placeholder="رقم مرجع العملية بالبطاقة (اختياري)..."
@@ -220,36 +221,36 @@ export function SalesReturnSettlementMethods({
                 className={cn(
                   "w-full p-3 rounded-lg border text-right transition-all flex items-center justify-between text-xs cursor-pointer",
                   salesRefundMethod === "SPLIT"
-                    ? "border-emerald-600 bg-emerald-50 dark:bg-emerald-950/30 font-bold text-emerald-900 dark:text-emerald-200"
+                    ? "border-[#007AFF] bg-[#007AFF]/[0.08] font-bold text-foreground dark:border-[#0A84FF] dark:bg-[#0A84FF]/[0.14]"
                     : "border-border hover:bg-muted/50 text-foreground",
                 )}
               >
                 <div className="flex items-center gap-2.5">
-                  <Wallet className="size-4 text-emerald-600" />
+                  <Wallet className="size-4 text-primary" />
                   <div>
                     <div className="flex items-center gap-1.5">
                       <span>استرداد مقسوم: نقدي + بطاقة</span>
                       <Badge
                         variant="outline"
-                        className="text-[9px] px-1 py-0 border-emerald-600 text-emerald-700"
+                        className="text-2xs px-1 py-0 border-[var(--sem-pos)]/40 text-[var(--sem-pos)]"
                       >
                         فاتورة مقسومة الدفع
                       </Badge>
                     </div>
-                    <div className="text-[10px] text-muted-foreground font-normal">
+                    <div className="text-2xs text-muted-foreground font-normal">
                       ردّ حصة البطاقة للبطاقة الأصلية والباقي نقداً من الدرج في خطوة واحدة
                     </div>
                   </div>
                 </div>
                 {salesRefundMethod === "SPLIT" && (
-                  <CheckCircle2 className="size-4 text-emerald-600" />
+                  <CheckCircle2 className="size-4 text-[#007AFF] dark:text-[#0A84FF]" />
                 )}
               </button>
               {salesRefundMethod === "SPLIT" && (
                 <div className="space-y-2 rounded-lg border bg-muted/20 p-2.5 text-xs">
                   <div className="grid grid-cols-2 gap-2">
                     <label className="space-y-1">
-                      <span className="text-[11px] font-bold">
+                      <span className="text-2xs font-bold">
                         حصة البطاقة (أقصى {fmt(inspectedInvoice.cardRefundCap)} د.ع)
                       </span>
                       <MoneyInput
@@ -267,7 +268,7 @@ export function SalesReturnSettlementMethods({
                       />
                     </label>
                     <label className="space-y-1">
-                      <span className="text-[11px] font-bold">حصة النقد من الدرج</span>
+                      <span className="text-2xs font-bold">حصة النقد من الدرج</span>
                       <MoneyInput
                         dir="ltr"
                         value={splitCashAmount}
@@ -277,6 +278,7 @@ export function SalesReturnSettlementMethods({
                     </label>
                   </div>
                   <Input
+                    aria-label="رقم مرجع عملية الاسترداد بالبطاقة"
                     value={salesCardRef}
                     onChange={(e) => setSalesCardRef(e.target.value)}
                     placeholder="رقم مرجع عملية الاسترداد بالبطاقة (مطلوب)..."
@@ -303,21 +305,21 @@ export function SalesReturnSettlementMethods({
           className={cn(
             "w-full p-3 rounded-lg border text-right transition-all flex items-center justify-between text-xs cursor-pointer",
             salesRefundMethod === "STORE_CREDIT"
-              ? "border-emerald-600 bg-emerald-50 dark:bg-emerald-950/30 font-bold text-emerald-900 dark:text-emerald-200"
+              ? "border-[#007AFF] bg-[#007AFF]/[0.08] font-bold text-foreground dark:border-[#0A84FF] dark:bg-[#0A84FF]/[0.14]"
               : "border-border hover:bg-muted/50 text-foreground",
           )}
         >
           <div className="flex items-center gap-2.5">
-            <Ticket className="size-4 text-emerald-600" />
+            <Ticket className="size-4 text-primary" />
             <div>
               <div>رصيد متجر</div>
-              <div className="text-[10px] text-muted-foreground font-normal">
+              <div className="text-2xs text-muted-foreground font-normal">
                 إيداع رصيد بحساب العميل للمشتريات القادمة
               </div>
             </div>
           </div>
           {salesRefundMethod === "STORE_CREDIT" && (
-            <CheckCircle2 className="size-4 text-emerald-600" />
+            <CheckCircle2 className="size-4 text-[#007AFF] dark:text-[#0A84FF]" />
           )}
         </button>
       </div>

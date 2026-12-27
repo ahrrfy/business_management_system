@@ -72,10 +72,10 @@ export function BarcodeDisplay({
 
   return (
     <div
-      className={`flex flex-col items-center gap-2 p-3 rounded-lg border bg-white print:border-0 ${className}`}
+      className={`flex flex-col items-center gap-2 p-3 rounded-xl border border-slate-200 bg-white text-slate-900 shadow-xs print:border-0 ${className}`}
       dir="ltr"
     >
-      {/* QR Code */}
+      {/* QR Code — خلفية بيضاء إلزامية لقارئات الليزر والكاميرا في الوضعين */}
       {showQR && (
         <div
           className="flex items-center justify-center bg-white rounded"
@@ -84,10 +84,10 @@ export function BarcodeDisplay({
           {qrSvg ? (
             <div dangerouslySetInnerHTML={{ __html: qrSvg }} />
           ) : qrError ? (
-            <span className="text-xs text-muted-foreground">QR غير متاح</span>
+            <span className="text-xs text-slate-600">QR غير متاح</span>
           ) : (
             <div
-              className="animate-pulse bg-muted rounded"
+              className="animate-pulse bg-slate-100 rounded"
               style={{ width: qrPx - 8, height: qrPx - 8 }}
             />
           )}
@@ -98,7 +98,7 @@ export function BarcodeDisplay({
       {showLabel && (
         <div className="text-center" dir="rtl">
           {labelLines.map((line, i) => (
-            <p key={i} className="text-xs text-muted-foreground leading-snug">
+            <p key={i} className="text-xs text-slate-700 leading-snug">
               {line}
             </p>
           ))}

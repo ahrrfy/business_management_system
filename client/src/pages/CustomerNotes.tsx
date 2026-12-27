@@ -11,6 +11,7 @@ import { useLocation, useSearch } from "wouter";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
 import { PageHeader } from "@/components/PageHeader";
 import { LoadingState, ErrorState } from "@/components/PageState";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
@@ -280,7 +281,7 @@ export default function CustomerNotes() {
                 >
                   <span className="text-sm font-medium">{r.customerName}</span>
                   <span className="text-xs text-muted-foreground truncate">{r.note}</span>
-                  <span className="text-[11px] text-muted-foreground" dir="ltr">{fmtDate(r.followUpDate)}</span>
+                  <span className="text-2xs text-muted-foreground" dir="ltr">{fmtDate(r.followUpDate)}</span>
                 </button>
                 <div className="flex items-center gap-1 shrink-0">
                   <Button
@@ -455,14 +456,12 @@ export default function CustomerNotes() {
                   placeholder="بحث في نص الملاحظات…"
                   className="min-w-48 flex-1"
                 />
-                <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                  <input
-                    type="checkbox"
-                    className="size-3.5"
+                <label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer">
+                  <Checkbox
                     checked={hideResolved}
-                    onChange={(e) => { setHideResolved(e.target.checked); setOffset(0); }}
+                    onCheckedChange={(checked) => { setHideResolved(checked === true); setOffset(0); }}
                   />
-                  إخفاء المحلولة
+                  <span>إخفاء المحلولة</span>
                 </label>
               </div>
             </CardHeader>

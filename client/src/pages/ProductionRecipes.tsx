@@ -408,8 +408,8 @@ export default function ProductionRecipes() {
               <CardContent className="space-y-4">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <div className="space-y-1">
-                    <Label>اسم الوصفة *</Label>
-                    <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="مثال: ملزمة منهج الرياضيات" />
+                    <Label htmlFor="recipe-name">اسم الوصفة *</Label>
+                    <Input id="recipe-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="مثال: ملزمة منهج الرياضيات" />
                   </div>
                   <div className="space-y-1">
                     <Label>المنتج الناتج *</Label>
@@ -418,7 +418,7 @@ export default function ProductionRecipes() {
                         <div className="truncate"><span className="font-medium">{out.productName}</span> <span className="text-xs text-muted-foreground font-mono" dir="ltr">{out.sku}</span></div>
                         <div className="flex items-center gap-2 shrink-0">
                           {out.units.length > 0 && (
-                            <AppSelect className={selectClsFull + " w-auto"} value={String(out.unitId)} onValueChange={(next) => setOut({ ...out, unitId: Number(next) })}>
+                            <AppSelect aria-label="وحدة المنتج الناتج" className={selectClsFull + " w-auto"} value={String(out.unitId)} onValueChange={(next) => setOut({ ...out, unitId: Number(next) })}>
                               {out.units.map((u) => <option key={u.productUnitId} value={u.productUnitId}>{u.unitName}{u.isBaseUnit ? " (أساس)" : ""}</option>)}
                             </AppSelect>
                           )}
@@ -434,23 +434,24 @@ export default function ProductionRecipes() {
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <div className="space-y-1">
-                    <Label>عمالة مقطوعة / وحدة ناتج (اختياري)</Label>
-                    <Input dir="ltr" value={labor} onChange={(e) => setLabor(e.target.value)} placeholder="0" />
+                    <Label htmlFor="recipe-labor">عمالة مقطوعة / وحدة ناتج (اختياري)</Label>
+                    <Input id="recipe-labor" dir="ltr" value={labor} onChange={(e) => setLabor(e.target.value)} placeholder="0" />
                   </div>
                   <div className="space-y-1">
-                    <Label className="flex items-center gap-1">
+                    <Label htmlFor="recipe-waste-pct" className="flex items-center gap-1">
                       عامل الهدر المعياري %
-                      <span title="نسبة الوحدات التي تخرج تالفة عادةً في التشغيل. تُحمَّل تلقائياً على كلفة الوحدة السليمة؛ ما يتجاوزها يُسجَّل خسارة منفصلة." className="inline-grid place-items-center w-4 h-4 rounded-full bg-muted text-[10px] text-muted-foreground cursor-help">؟</span>
+                      <span title="نسبة الوحدات التي تخرج تالفة عادةً في التشغيل. تُحمَّل تلقائياً على كلفة الوحدة السليمة؛ ما يتجاوزها يُسجَّل خسارة منفصلة." className="inline-grid place-items-center w-4 h-4 rounded-full bg-muted text-2xs text-muted-foreground cursor-help">؟</span>
                     </Label>
                     <div className="relative">
-                      <Input dir="ltr" value={wastePct} onChange={(e) => setWastePct(e.target.value)} placeholder="5" className="pl-7" />
+                      <Input id="recipe-waste-pct" dir="ltr" value={wastePct} onChange={(e) => setWastePct(e.target.value)} placeholder="5" className="pl-7" />
                       <span className="absolute start-3 top-1/2 -translate-y-1/2 text-muted-foreground font-semibold text-sm">%</span>
                     </div>
                   </div>
                 </div>
                 <div className="space-y-1">
-                  <Label>ملاحظات الوصفة وسجل الاستبدال (اختياري)</Label>
+                  <Label htmlFor="recipe-notes">ملاحظات الوصفة وسجل الاستبدال (اختياري)</Label>
                   <Input
+                    id="recipe-notes"
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
                     placeholder="ملاحظات فنية او توثيق استبدال المواد"
@@ -476,7 +477,7 @@ export default function ProductionRecipes() {
                       <div className="font-medium text-sm">{c.productName}</div>
                       <div className="text-xs text-muted-foreground font-mono" dir="ltr">{c.sku} · كلفة {fmt(c.costPriceBase)}</div>
                       {(c.activeVariantCount == null || c.activeVariantCount > 1 || c.allowVariantChoice) && (
-                        <label className="mt-1 inline-flex items-center gap-1.5 text-[11px] text-muted-foreground cursor-pointer select-none">
+                        <label className="mt-1 inline-flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer select-none">
                           <input
                             type="checkbox"
                             className="size-3.5 accent-primary rounded"
@@ -488,10 +489,10 @@ export default function ProductionRecipes() {
                       )}
                     </div>
                     <div className="col-span-4 md:col-span-2">
-                      <Input dir="ltr" value={c.qty} onChange={(e) => setComps((p) => p.map((x) => x.key === c.key ? { ...x, qty: e.target.value } : x))} placeholder="كمية" />
+                      <Input aria-label={`كمية ${c.productName}`} dir="ltr" value={c.qty} onChange={(e) => setComps((p) => p.map((x) => x.key === c.key ? { ...x, qty: e.target.value } : x))} placeholder="كمية" />
                     </div>
                     <div className="col-span-4 md:col-span-3">
-                      <AppSelect className="h-9" value={String(c.productUnitId ?? "")} onValueChange={(next) => {
+                      <AppSelect aria-label={`وحدة ${c.productName}`} className="h-9" value={String(c.productUnitId ?? "")} onValueChange={(next) => {
                         const u = c.units.find((x) => x.productUnitId === Number(next));
                         setComps((p) => p.map((x) => x.key === c.key ? { ...x, productUnitId: Number(next), conversionFactor: u?.conversionFactor ?? "1" } : x));
                       }}>
@@ -525,6 +526,7 @@ export default function ProductionRecipes() {
                     <div className="col-span-12">
                       <Input
                         className="h-8 text-xs"
+                        aria-label={`ملاحظة السطر للمكوّن ${c.productName}`}
                         value={c.notes}
                         onChange={(e) => setComps((p) => p.map((x) => x.key === c.key ? { ...x, notes: e.target.value } : x))}
                         placeholder="ملاحظة السطر او سبب الاستبدال (اختياري)"
@@ -637,7 +639,7 @@ export default function ProductionRecipes() {
                       {canSelect && (
                         <input
                           type="checkbox"
-                          className="size-4 rounded border-gray-300 text-primary focus:ring-primary shrink-0 cursor-pointer"
+                          className="size-4 rounded border-input text-primary focus:ring-primary shrink-0 cursor-pointer"
                           checked={isSelected}
                           onChange={(e) => {
                             e.stopPropagation();
@@ -655,9 +657,9 @@ export default function ProductionRecipes() {
                   </div>
                   <div className="text-sm text-muted-foreground">→ {r.outputProductName} <span className="text-xs">({r.outputUnitName})</span></div>
                   <div className="grid grid-cols-3 gap-2 border-y py-2 text-center">
-                    <div><div className="text-[10px] text-muted-foreground font-semibold">كلفة المنتج</div><b className="text-sm tabular-nums" dir="ltr">{fmt(r.outputCostPrice)}</b></div>
-                    <div><div className="text-[10px] text-muted-foreground font-semibold">مكوّنات</div><b className="text-sm tabular-nums" dir="ltr">{r.linesCount}</b></div>
-                    <div><div className="text-[10px] text-muted-foreground font-semibold">هدر معياري</div><b className="text-sm tabular-nums" dir="ltr">{pct(r.wasteStdPct ?? 0)}</b></div>
+                    <div><div className="text-xs text-muted-foreground font-semibold">كلفة المنتج</div><b className="text-sm tabular-nums" dir="ltr">{fmt(r.outputCostPrice)}</b></div>
+                    <div><div className="text-xs text-muted-foreground font-semibold">مكوّنات</div><b className="text-sm tabular-nums" dir="ltr">{r.linesCount}</b></div>
+                    <div><div className="text-xs text-muted-foreground font-semibold">هدر معياري</div><b className="text-sm tabular-nums" dir="ltr">{pct(r.wasteStdPct ?? 0)}</b></div>
                   </div>
                   <div className="flex items-center gap-2 flex-wrap">
                     {r.outputIsService

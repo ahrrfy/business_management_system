@@ -209,10 +209,10 @@ export default function PayrollReport() {
         ),
       },
     { id: "date", header: "التاريخ الفعلي", accessorFn: (row) => ledgerDate(row.paymentDate), cell: ({ row }) => <span dir="ltr" className="tabular-nums">{ledgerDate(row.original.paymentDate)}</span> },
-    { id: "document", header: "المستند/الحدث", accessorFn: (row) => `${row.receiptId == null ? "تسوية بلا إيصال" : `REC-${row.receiptId}`} / EV-${row.eventId}`, cell: ({ row }) => <div className="font-mono text-[11px]" dir="ltr"><div>{row.original.receiptId == null ? "تسوية بلا إيصال" : `REC-${row.original.receiptId}`}</div><div>EV-{row.original.eventId}{row.original.reversalOfId ? ` ← EV-${row.original.reversalOfId}` : ""}</div></div> },
+    { id: "document", header: "المستند/الحدث", accessorFn: (row) => `${row.receiptId == null ? "تسوية بلا إيصال" : `REC-${row.receiptId}`} / EV-${row.eventId}`, cell: ({ row }) => <div className="font-mono text-2xs" dir="ltr"><div>{row.original.receiptId == null ? "تسوية بلا إيصال" : `REC-${row.original.receiptId}`}</div><div>EV-{row.original.eventId}{row.original.reversalOfId ? ` ← EV-${row.original.reversalOfId}` : ""}</div></div> },
     { id: "method", header: "الطريقة/المرجع", accessorFn: (row) => `${row.method} ${row.referenceNumber ?? ""}`, cell: ({ row }) => <div><div>{row.original.method}</div><div className="text-muted-foreground" dir="ltr">{row.original.referenceNumber || "—"}</div></div> },
     { id: "actor", header: "المنفذ", accessorFn: (row) => row.createdByName ?? `USER-${row.createdBy}`, cell: ({ row }) => <div><div>{row.original.createdByName ?? "مستخدم"}</div><div className="text-muted-foreground" dir="ltr">USER-{row.original.createdBy}</div></div> },
-    { id: "state", header: "الأثر", accessorFn: (row) => row.active ? "نافذ" : "معكوس", cell: ({ row }) => <span className={`rounded-full px-2 py-0.5 text-[11px] ${row.original.active ? "badge-status-active" : "badge-status-cancelled"}`}>{row.original.active ? "نافذ" : "معكوس بإعادة لاحقة"}</span> },
+    { id: "state", header: "الأثر", accessorFn: (row) => row.active ? "نافذ" : "معكوس", cell: ({ row }) => <span className={`rounded-full px-2 py-0.5 text-2xs ${row.original.active ? "badge-status-active" : "badge-status-cancelled"}`}>{row.original.active ? "نافذ" : "معكوس بإعادة لاحقة"}</span> },
   ], []);
 
   function onExport() {
@@ -365,7 +365,7 @@ export default function PayrollReport() {
     backHref="/reports" kpis={kpis} onExport={onExport} onPrint={onPrint}
     actions={<Button variant="outline" size="sm" onClick={printFinancialLedger} disabled={!ledger.length}><Printer className="size-4" aria-hidden /> طباعة سجل الأموال</Button>}
     exportDisabled={!rows.length && !ledger.length} printDisabled={!rows.length}
-    filters={<div className="flex flex-wrap items-end gap-3"><div className="flex flex-col gap-1"><label className="text-[11px] text-muted-foreground">الشهر</label><Input type="month" value={period} onChange={(event) => setPeriod(event.target.value)} className={inputCls} /></div>{period && <button type="button" onClick={() => setPeriod("")} className="h-9 rounded-md px-3 text-xs text-muted-foreground hover:bg-accent">عرض الكل</button>}</div>}
+    filters={<div className="flex flex-wrap items-end gap-3"><div className="flex flex-col gap-1"><label htmlFor="payroll-report-period" className="text-2xs text-muted-foreground">الشهر</label><Input id="payroll-report-period" type="month" value={period} onChange={(event) => setPeriod(event.target.value)} className={inputCls} /></div>{period && <button type="button" onClick={() => setPeriod("")} className="h-9 rounded-md px-3 text-xs text-muted-foreground hover:bg-accent">عرض الكل</button>}</div>}
   >
     {(runsQ.isError || obligationsQ.isError || ledgerQ.isError || advanceSummaryQ?.isError) ? <ErrorState message="تعذّر تحميل تقرير الرواتب." onRetry={() => { void runsQ.refetch(); void obligationsQ.refetch(); void ledgerQ.refetch(); void advanceSummaryQ?.refetch(); }} /> : <div className="space-y-4">
       <DataTable columns={cols} data={rows} loading={runsQ.isLoading} emptyText="لا مسيّرات رواتب في هذا النطاق." pageSize={Infinity} />

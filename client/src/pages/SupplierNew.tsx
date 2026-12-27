@@ -8,6 +8,7 @@ import { IntlPhoneInput } from "@/components/form/IntlPhoneInput";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { ImageUploader, type ImageItem } from "@/components/form/ImageUploader";
 import { FormError } from "@/components/form/FormError";
+import { SaveBar } from "@/components/form/SaveBar";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
@@ -19,7 +20,6 @@ import { PageHeader } from "@/components/PageHeader";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { Star, TriangleAlert } from "lucide-react";
-import { selectClsFull } from "@/lib/ui/formStyles";
 
 /**
  * إضافة مورّد — v3 add-screens (+ تحسينات الأولوية العليا ٤/٧).
@@ -163,27 +163,22 @@ export default function SupplierNew() {
     });
   }
 
-  // اختصارات: Ctrl+S حفظ، Esc إلغاء (نظير نموذج السند).
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        navigate("/suppliers");
-        return;
-      }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
-        e.preventDefault();
-        submit();
-      }
-    };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [name, phone, phone2, phone3, whatsapp, email, address, city, supplierCategory, productTypes, taxId, paymentTerms, leadTimeDays, minOrderAmount, rating, iban, bankName, openingAmount, openingDir, notes, supplierKind, settlementCycle, abandonedAfterMonths, autoSettleThreshold, agreementNotes, agreementImages]);
+  const leadParsed = leadTimeDays.trim() ? parseInt(leadTimeDays, 10) : null;
+  const blockedBy = [
+    ...(!name.trim() ? [isConsignor ? "أدخل اسم المودِع" : "أدخل اسم المورّد"] : []),
+    ...(minOrderAmount.trim() && !/^\d+(\.\d{1,2})?$/.test(minOrderAmount.trim())
+      ? ["الحد الأدنى للطلب يجب أن يكون رقماً"]
+      : []),
+    ...(leadTimeDays.trim() && (!Number.isFinite(leadParsed!) || leadParsed! < 0 || leadParsed! > 365)
+      ? ["مدة التوريد بين 0 و365 يوماً"]
+      : []),
+  ];
+  const isUntouched = !name.trim() && !phone.trim() && !notes.trim() && !openingAmount.trim();
 
   const wa = whatsappLink(whatsapp || phone);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 pb-28">
       <PageHeader
         title="إضافة مورّد"
         description="سجّل مورّداً جديداً ببياناته وشروط تعامله وتقييمه."
@@ -198,8 +193,8 @@ export default function SupplierNew() {
         </CardHeader>
         <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="space-y-1.5 md:col-span-2">
-            <Label>نوع الحساب</Label>
-            <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="نوع حساب المورّد">
+            <span id="supplier-new-kind-label" className="block text-sm font-medium leading-none">نوع الحساب</span>
+            <div className="flex flex-wrap gap-2" role="radiogroup" aria-labelledby="supplier-new-kind-label">
               <button
                 type="button"
                 role="radio"
@@ -226,7 +221,7 @@ export default function SupplierNew() {
               </button>
             </div>
             {isConsignor && (
-              <p className="text-[11px] text-[var(--sem-warn)]">
+              <p className="text-2xs text-[var(--sem-warn)]">
                 لا ينشأ دين عند استلام بضاعته — المستحق يتكوّن عند البيع فقط، وله سحبها في أي وقت بسند موقَّع.
               </p>
             )}
@@ -268,10 +263,10 @@ export default function SupplierNew() {
           </p>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-1">
-              <Label htmlFor="ph1">الهاتف ١ <span className="text-[10px] text-primary mr-1">رئيسي</span></Label>
+              <Label htmlFor="ph1">الهاتف ١ <span className="text-2xs text-primary mr-1">رئيسي</span></Label>
               <IntlPhoneInput id="ph1" value={phone} onChange={setPhone} />
               {wa && (
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-2xs text-muted-foreground">
                   واتساب:{" "}
                   <a href={wa} target="_blank" rel="noreferrer" className="text-primary underline" dir="ltr">
                     {displayE164(phone)}
@@ -297,7 +292,7 @@ export default function SupplierNew() {
                 )}
               </div>
               <IntlPhoneInput id="whatsapp" value={whatsapp} onChange={setWhatsapp} />
-              <p className="text-[11px] text-muted-foreground">إن تُرك فارغاً يُستعمَل الرقم الرئيسي.</p>
+              <p className="text-2xs text-muted-foreground">إن تُرك فارغاً يُستعمَل الرقم الرئيسي.</p>
             </div>
           </div>
         </CardContent>
@@ -322,18 +317,18 @@ export default function SupplierNew() {
                   {m.supplierCategory ?? ""}
                   {m.city ? ` — ${m.city}` : ""}
                 </span>
-                <span className="rounded border border-[var(--sem-warn)]/40 px-1.5 py-0.5 text-[10px] text-[var(--sem-warn)]">
+                <span className="rounded border border-[var(--sem-warn)]/40 px-1.5 py-0.5 text-2xs text-[var(--sem-warn)]">
                   {m.matchedOn === "phone" ? "تطابق هاتف" : m.matchedOn === "both" ? "تطابق اسم وهاتف" : "تشابه اسم"}
                 </span>
                 {!m.isActive && (
-                  <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">معطَّل</span>
+                  <span className="rounded bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">معطَّل</span>
                 )}
                 <Link href={`/suppliers/${m.id}/edit`} className="text-xs text-primary underline">
                   فتح البطاقة
                 </Link>
               </div>
             ))}
-            <p className="text-[11px] text-[var(--sem-warn)]">
+            <p className="text-2xs text-[var(--sem-warn)]">
               التحذير لا يمنع الحفظ — إن كان هو المورّد نفسه فافتح بطاقته بدل إنشائه من جديد.
             </p>
           </CardContent>
@@ -380,15 +375,15 @@ export default function SupplierNew() {
             <Label htmlFor="lead">مدة التوريد (يوم)</Label>
             <Input id="lead" dir="ltr" inputMode="numeric" maxLength={3} value={leadTimeDays}
               onChange={(e) => setLeadTimeDays(e.target.value.replace(/\D/g, ""))} placeholder="7" />
-            <p className="text-[11px] text-muted-foreground">بين 0 و365 يوماً.</p>
+            <p className="text-2xs text-muted-foreground">بين 0 و365 يوماً.</p>
           </div>
           <div className="space-y-1">
             <Label htmlFor="moq">الحد الأدنى للطلب (د.ع)</Label>
             <MoneyInput id="moq" value={minOrderAmount} onChange={setMinOrderAmount} placeholder="100000" ariaLabel="الحد الأدنى للطلب بالدينار" />
           </div>
           <div className="space-y-1">
-            <Label>تقييم المورّد</Label>
-            <div className="flex items-center gap-1.5 h-9" role="radiogroup" aria-label="تقييم المورّد">
+            <span id="supplier-new-rating-label" className="block text-sm font-medium leading-none">تقييم المورّد</span>
+            <div className="flex items-center gap-1.5 h-9" role="radiogroup" aria-labelledby="supplier-new-rating-label">
               {[1, 2, 3, 4, 5].map((n) => (
                 <button
                   key={n}
@@ -462,7 +457,7 @@ export default function SupplierNew() {
           </div>
           <div className="md:col-span-2">
             {openingAmount.trim() && Number(openingAmount) > 0 ? (
-              <p className="text-[11px] text-[var(--sem-warn)]">
+              <p className="text-2xs text-[var(--sem-warn)]">
                 سيُسجَّل قيد رصيد افتتاحي:{" "}
                 {openingDir === "OWED_BY_US"
                   ? `«له علينا» ${fmt(openingAmount)} د.ع (يبدأ رصيده له علينا).`
@@ -470,7 +465,7 @@ export default function SupplierNew() {
                 يظهر فوراً في كشف حساب المورّد والأعمار.
               </p>
             ) : (
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-2xs text-muted-foreground">
                 اتركه فارغاً إن لم يكن للمورّد رصيد سابق. يُنشئ قيد افتتاحي مرجعياً (لا يتكرّر).
               </p>
             )}
@@ -496,7 +491,7 @@ export default function SupplierNew() {
               <Label htmlFor="aband">مدة البضاعة المتروكة (شهر)</Label>
               <Input id="aband" dir="ltr" inputMode="numeric" maxLength={3} value={abandonedAfterMonths}
                 onChange={(e) => setAbandonedAfterMonths(e.target.value.replace(/\D/g, ""))} placeholder="12" />
-              <p className="text-[11px] text-muted-foreground">بلا بيع خلالها ⇒ تُرشَّح للإرجاع (بين 1 و120).</p>
+              <p className="text-2xs text-muted-foreground">بلا بيع خلالها ⇒ تُرشَّح للإرجاع (بين 1 و120).</p>
             </div>
             <div className="space-y-1">
               <Label htmlFor="autoSettle">عتبة التسوية الفورية (د.ع)</Label>
@@ -508,9 +503,11 @@ export default function SupplierNew() {
                 placeholder="أي شرط خاص بهذا المودِع (التلف على المكتبة بند ثابت لا يُكتب هنا)…" />
             </div>
             <div className="space-y-1 md:col-span-2 lg:col-span-3">
-              <Label>صورة الاتفاقية الموقَّعة (اختياري)</Label>
-              <ImageUploader value={agreementImages} onChange={setAgreementImages} maxItems={1} singlePrimary={false}
-                hint="ارفع صورة نسخة الاتفاقية بعد توقيع الطرفين — تُحفظ في بطاقة المودِع." />
+              <span id="supplier-new-agreement-img-label" className="block text-sm font-medium leading-none">صورة الاتفاقية الموقَّعة (اختياري)</span>
+              <div role="group" aria-labelledby="supplier-new-agreement-img-label">
+                <ImageUploader value={agreementImages} onChange={setAgreementImages} maxItems={1} singlePrimary={false}
+                  hint="ارفع صورة نسخة الاتفاقية بعد توقيع الطرفين — تُحفظ في بطاقة المودِع." />
+              </div>
             </div>
           </CardContent>
         </Card>
@@ -518,12 +515,15 @@ export default function SupplierNew() {
       </div>
 
       <FormError message={error} />
-      <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 border-t bg-background/95 py-3 backdrop-blur supports-[backdrop-filter]:bg-background/80">
-        <Button onClick={submit} disabled={!canCreate || create.isPending} title="Ctrl+S">
-          {create.isPending ? ACTION_LABELS.saving : "حفظ المورّد"}
-        </Button>
-        <Link href="/suppliers"><Button variant="outline" title="Esc">إلغاء</Button></Link>
-      </div>
+      <SaveBar
+        onSave={submit}
+        onCancel={() => navigate("/suppliers")}
+        isPending={create.isPending}
+        blockedBy={blockedBy}
+        disabledReason={!canCreate ? "العملية غير مفوضة لحسابك" : null}
+        deferBlockers={isUntouched}
+        saveLabel="حفظ المورّد"
+      />
     </div>
   );
 }

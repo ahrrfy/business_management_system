@@ -76,17 +76,17 @@ export function AnnouncementDetailModal({ announcement, open, onOpenChange }: Pr
   const priorityConfig = {
     CRITICAL: {
       label: "عاجل وهام جداً",
-      badgeClass: "bg-red-600 text-white hover:bg-red-600",
+      badgeClass: "bg-[var(--sem-danger)] text-background hover:bg-[var(--sem-danger)]",
       icon: Flame,
     },
     IMPORTANT: {
       label: "إعلان إداري هام",
-      badgeClass: "bg-amber-600 text-white hover:bg-amber-600",
+      badgeClass: "bg-[var(--sem-warn)] text-background hover:bg-[var(--sem-warn)]",
       icon: AlertTriangle,
     },
     NORMAL: {
       label: "إعلان عام",
-      badgeClass: "bg-blue-600 text-white hover:bg-blue-600",
+      badgeClass: "bg-[var(--sem-info)] text-background hover:bg-[var(--sem-info)]",
       icon: Info,
     },
   }[announcement.priority] || {
@@ -108,7 +108,7 @@ export function AnnouncementDetailModal({ announcement, open, onOpenChange }: Pr
             </Badge>
 
             {announcement.requiresAck && (
-              <Badge variant="outline" className="border-amber-500/40 text-amber-600 dark:text-amber-400">
+              <Badge variant="outline" className="border-[var(--sem-warn)]/40 text-[var(--sem-warn)]">
                 <UserCheck className="size-3 me-1" aria-hidden />
                 يتطلب إقراراً رسمياً
               </Badge>
@@ -140,7 +140,7 @@ export function AnnouncementDetailModal({ announcement, open, onOpenChange }: Pr
         <DialogFooter className="p-4 border-t bg-muted/20 flex-row items-center justify-between sm:justify-between gap-2">
           <div>
             {announcement.acknowledgedAt ? (
-              <span className="flex items-center gap-1.5 text-xs text-emerald-600 dark:text-emerald-400 font-semibold">
+              <span className="flex items-center gap-1.5 text-xs text-[var(--sem-pos)] font-semibold">
                 <CheckCircle2 className="size-4" aria-hidden />
                 تم إقرارك بتاريخ {fmtDate(announcement.acknowledgedAt)}
               </span>
@@ -155,7 +155,7 @@ export function AnnouncementDetailModal({ announcement, open, onOpenChange }: Pr
                 size="sm"
                 onClick={handleAcknowledge}
                 disabled={isPendingAck || ackMutation.isPending}
-                className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+                className="font-bold"
               >
                 <CheckCircle2 className="size-4 me-1" aria-hidden />
                 {isPendingAck ? ACTION_LABELS.saving : "تأكيد الاطلاع والإقرار"}

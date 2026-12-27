@@ -57,7 +57,7 @@ export default function DeliveryAgingReport() {
         cell: ({ row }) => (
           <>
             <span className="font-medium">{row.original.partyName}</span>
-            <div className="text-[11px] text-muted-foreground">{PARTY_TYPE_LABEL[row.original.partyType] ?? row.original.partyType}</div>
+            <div className="text-2xs text-muted-foreground">{PARTY_TYPE_LABEL[row.original.partyType] ?? row.original.partyType}</div>
           </>
         ),
       },
@@ -174,8 +174,8 @@ export default function DeliveryAgingReport() {
       filters={
         <div className="flex flex-wrap items-end gap-4">
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground">الفرع</label>
-            <AppSelect className="h-9" value={String(branchId)} onValueChange={(next) => setBranchId(next ? Number(next) : "")}>
+            <label htmlFor="delivery-aging-branch" className="text-2xs text-muted-foreground">الفرع</label>
+            <AppSelect id="delivery-aging-branch" aria-label="الفرع" className="h-9" value={String(branchId)} onValueChange={(next) => setBranchId(next ? Number(next) : "")}>
               <option value="">الكل</option>
               {branches.data?.map((b) => (<option key={b.id} value={b.id}>{b.name}</option>))}
             </AppSelect>

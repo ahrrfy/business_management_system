@@ -409,8 +409,8 @@ export function PurchaseReturnGovernanceWorkspace({
 
             {sourceLines?.length ? (
               <div className="space-y-2">
-                <Label>البنود والكميات بالوحدة الأساس</Label>
-                <div className="space-y-2 rounded-md border p-3">
+                <span id="purchase-return-gov-lines-label" className="block text-sm font-medium leading-none">البنود والكميات بالوحدة الأساس</span>
+                <div role="group" aria-labelledby="purchase-return-gov-lines-label" className="space-y-2 rounded-md border p-3">
                   {sourceLines.map((line) => {
                     const id =
                       "matchAllocationId" in line

@@ -323,7 +323,7 @@ function StandardAppSelect({
         id={id}
         size={size}
         className={cn("w-full", className)}
-        aria-label={ariaLabel}
+        aria-label={ariaLabel ?? title ?? (id ? undefined : resolvedPlaceholder ?? "اختيار من القائمة")}
         aria-invalid={ariaInvalid}
         title={title}
         dir={dir}
@@ -750,7 +750,7 @@ function SearchableAppSelect({
         data-slot="select-trigger"
         data-size={size}
         data-placeholder={showPlaceholder ? "" : undefined}
-        aria-label={ariaLabel}
+        aria-label={ariaLabel ?? title ?? (id ? undefined : resolvedPlaceholder ?? "اختيار من القائمة")}
         aria-invalid={ariaInvalid}
         aria-describedby={ariaDescribedBy}
         aria-haspopup="listbox"
@@ -775,7 +775,7 @@ function SearchableAppSelect({
           }
         }}
         className={cn(
-          "border-input data-[placeholder]:text-muted-foreground [&_svg:not([class*='text-'])]:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring/50 aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 dark:hover:bg-input/50 flex w-full items-center justify-between gap-2 rounded-[var(--ui-radius-control)] border bg-transparent px-3 py-2 text-sm whitespace-nowrap shadow-xs transition-[color,box-shadow] outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 data-[size=default]:h-[var(--ui-control)] data-[size=sm]:h-[var(--ui-control-sm)] [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+          "border-input data-[placeholder]:text-muted-foreground [&_svg:not([class*='text-'])]:text-muted-foreground focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive flex w-full items-center justify-between gap-2 rounded-[var(--ui-radius-control)] border bg-[var(--macos-well-bg,var(--card))] px-3 py-2 text-sm whitespace-nowrap shadow-[var(--macos-well-shadow)] transition-[color,border-color,box-shadow] duration-150 outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 data-[size=default]:h-[var(--ui-control)] data-[size=sm]:h-[var(--ui-control-sm)] [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
           className,
         )}
       >

@@ -38,10 +38,10 @@ export function SalesReturnInspectionHeader({
           className={cn(
             "size-4",
             inspectedInvoice.isOtherBranch
-              ? "text-amber-600"
+              ? "text-[var(--sem-warn)]"
               : isInvoiceFullyReturned
                 ? "text-destructive"
-                : "text-emerald-600",
+                : "text-[var(--sem-pos)]",
           )}
         />
         <span className="font-bold text-sm">
@@ -53,14 +53,14 @@ export function SalesReturnInspectionHeader({
               ? "destructive"
               : "outline"
           }
-          className="text-[10px] font-normal"
+          className="text-2xs font-normal"
         >
           {inspectedInvoice.status}
         </Badge>
         {inspectedInvoice.isOtherBranch && (
           <Badge
-            variant="destructive"
-            className="text-[11px] font-bold bg-amber-600 text-white"
+            variant="outline"
+            className="text-2xs font-bold bg-[var(--sem-warn-bg)] text-[var(--sem-warn)] border-[var(--sem-warn)]/40"
           >
             فرع آخر #{inspectedInvoice.originBranchId}
           </Badge>
@@ -68,7 +68,7 @@ export function SalesReturnInspectionHeader({
         {isInvoiceFullyReturned && (
           <Badge
             variant="destructive"
-            className="text-[11px] font-bold bg-destructive text-destructive-foreground animate-pulse"
+            className="text-2xs font-bold bg-destructive text-destructive-foreground"
           >
             تم إرجاع هذه الفاتورة
           </Badge>
@@ -95,7 +95,7 @@ export function SalesReturnInspectionHeader({
                     (prev) => prev.trim() || "إرجاع كامل الفاتورة",
                   );
                 }}
-                className="h-7 text-xs px-2.5 bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs"
+                className="h-7 text-xs px-2.5 shadow-2xs"
               >
                 <RotateCcw className="size-3 me-1" />
                 مرتجع كامل للفاتورة (الأصناف + الأجور الإضافية)

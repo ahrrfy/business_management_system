@@ -12,7 +12,7 @@ const ACCENT_BG: Record<Accent, string> = {
   red: "bg-[var(--sem-neg-bg)] text-[var(--sem-neg)]",
   blue: "bg-[var(--sem-info-bg)] text-[var(--sem-info)]",
   amber: "bg-[var(--sem-warn-bg)] text-[var(--sem-warn)]",
-  purple: "bg-violet-50 text-violet-700 dark:bg-violet-950/40 dark:text-violet-300",
+  purple: "bg-[var(--sec3-chip)] text-[var(--sec3-ink)]",
 };
 
 // مَربوطة بـtokens.css ⇒ تَتنفّس مع .dark.
@@ -111,7 +111,7 @@ export function TreasuryKpiCard({
         {suffix && <div className="text-xs text-muted-foreground">{suffix}</div>}
       </div>
 
-      <div className="text-[10px] text-muted-foreground mt-1">{deltaLabel}</div>
+      <div className="text-2xs text-muted-foreground mt-1">{deltaLabel}</div>
 
       {sparkData.length >= 2 && (
         <div className="absolute bottom-0 left-0 right-0 h-12 opacity-70 pointer-events-none">

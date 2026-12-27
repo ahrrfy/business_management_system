@@ -77,7 +77,7 @@ export function PlansTable({
                   <UserCheck className="size-3.5" aria-hidden />
                 </Button>
                 {p.invoiceId != null && (
-                  <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                  <span className="inline-flex items-center gap-1 text-2xs text-muted-foreground">
                     <FileText className="size-3" aria-hidden /> فاتورة #{p.invoiceId}
                   </span>
                 )}
@@ -152,7 +152,7 @@ export function PlansTable({
                 مدفوع {p.paidLines} من {p.totalLines}
               </span>
               {(
-                <div className="mt-0.5 text-[11px] text-muted-foreground tabular-nums" dir="ltr">
+                <div className="mt-0.5 text-2xs text-muted-foreground tabular-nums" dir="ltr">
                   الموثق {fmt(p.paidAmount)} — المتبقي {fmt(p.remainingAmount)}{p.reconciliationRequired ? " — تحتاج مطابقة" : ""}
                   <div dir="rtl">صافي المدفوع بالفاتورة: {p.invoiceNetPaidAmount == null ? "—" : fmt(p.invoiceNetPaidAmount)} — المتبقي بالفاتورة: {p.invoiceRemainingAmount == null ? "—" : fmt(p.invoiceRemainingAmount)}</div>
                 </div>

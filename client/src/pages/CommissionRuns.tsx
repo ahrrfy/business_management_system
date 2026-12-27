@@ -48,12 +48,12 @@ function AchievementBar({ pct }: { pct: number }) {
   const reached = pct >= 100;
   return (
     <div className="min-w-28">
-      <div className="flex items-center justify-between text-[11px] tabular-nums" dir="ltr">
+      <div className="flex items-center justify-between text-2xs tabular-nums" dir="ltr">
         <span className={reached ? "text-money-positive font-bold" : "text-muted-foreground"}>{pct.toFixed(1)}%</span>
       </div>
-      <div className="h-2 w-full rounded-full bg-muted overflow-hidden" role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
+      <div className="h-2 w-full rounded-full bg-muted overflow-hidden" role="progressbar" aria-label="نسبة تحقيق الهدف" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
         <div
-          className={`h-full rounded-full ${reached ? "bg-[var(--money-positive,#059669)]" : "bg-primary"}`}
+          className={`h-full rounded-full ${reached ? "bg-[var(--money-positive)]" : "bg-primary"}`}
           style={{ width: `${(capped / 130) * 100}%` }}
         />
       </div>
@@ -229,9 +229,9 @@ export default function CommissionRuns() {
           <div className="flex items-center gap-2.5">
             <EmpAvatar name={l.employeeName} color={l.colorTag} photoUrl={l.photoUrl} sizePx={32} />
             <div className="min-w-0">
-              <div className="font-medium text-[13px] whitespace-nowrap">{l.employeeName}</div>
+              <div className="font-medium text-sm whitespace-nowrap">{l.employeeName}</div>
               {/* اسم الخطة قد يطول — يُقصّ بدل توسيع العمود ودفع الجدول خارج الشاشة. */}
-              <div className="max-w-[11rem] truncate text-[11px] text-muted-foreground" title={l.planName ?? detail.planName ?? undefined}>
+              <div className="max-w-[11rem] truncate text-2xs text-muted-foreground" title={l.planName ?? detail.planName ?? undefined}>
                 {l.planName ?? detail.planName ?? "—"}
               </div>
             </div>
@@ -307,7 +307,7 @@ export default function CommissionRuns() {
         return l.achievementPct != null ? (
           <AchievementBar pct={Number(l.achievementPct)} />
         ) : detail.noTarget ? (
-          <span className="inline-block rounded-full px-2 py-0.5 text-[11px] badge-stock-low">بلا هدف</span>
+          <span className="inline-block rounded-full px-2 py-0.5 text-2xs badge-stock-low">بلا هدف</span>
         ) : (
           <span className="text-muted-foreground text-xs">—</span>
         );
@@ -347,12 +347,12 @@ export default function CommissionRuns() {
           <div className="space-y-0.5 text-xs">
             <span>{hasPerInv ? iqd(d.perInvoiceCommission) : "—"}</span>
             {hasPerInv && d.eligibleInvoiceShareCount && (
-              <div className="text-[10px] text-muted-foreground tabular-nums">
+              <div className="text-2xs text-muted-foreground tabular-nums">
                 حصة: {Number(d.eligibleInvoiceShareCount).toFixed(2)}
               </div>
             )}
             {me.data?.isOwner && suspects > 0 && (
-              <div className="text-[10px] font-semibold text-[var(--sem-warn)]">
+              <div className="text-2xs font-semibold text-[var(--sem-warn)]">
                 تجزئة مشتبهة: {suspects}
               </div>
             )}
@@ -522,6 +522,7 @@ export default function CommissionRuns() {
                 value={approvalReason}
                 onChange={(e) => setApprovalReason(e.target.value)}
                 className="h-9 w-56"
+                aria-label={canApproveCompany ? "سبب طلب اعتماد الشركة" : "سبب طلب اعتماد الفرع"}
                 placeholder={canApproveCompany ? "سبب طلب اعتماد الشركة" : "سبب طلب اعتماد الفرع"}
               />
               <Button
@@ -733,6 +734,7 @@ function CommissionApprovalQueue({ userId, isOwner, onChanged }: { userId: numbe
                     <Input
                       value={reason}
                       onChange={(e) => setRejectReasons((old) => ({ ...old, [Number(row.id)]: e.target.value }))}
+                      aria-label={`سبب رفض طلب الاعتماد رقم ${row.id}`}
                       placeholder="سبب الرفض (عند الرفض)"
                       disabled={own}
                     />

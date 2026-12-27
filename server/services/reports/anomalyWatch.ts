@@ -22,6 +22,7 @@ import { getDb } from "../../db";
 import { logger } from "../../logger";
 import { money, toDbMoney } from "../money";
 import { utcDayStart, utcNextDayStart } from "../businessDay";
+import { getDocumentCounterNode } from "../numbering";
 import { MATERIALIZED_RECEIPT_STATUS_SQL } from "../cash/cashAvailability";
 import { RETURN_EXECUTED_AUDIT_ACTION } from "../returns/auditActions";
 
@@ -521,14 +522,16 @@ export async function getAnomalyWatch(opts: {
   //
   // في الصيغة الجديدة `ymd` هو تاريخُ الفاتورة لا جزءٌ من الرقم، والفجوة تُقاس على المدى
   // (max−min+1) لا على البدء من ١: العدّاد عالميّ فلا يبدأ كلّ يومٍ من الواحد.
+  const envDualParity = getDocumentCounterNode().nodeId !== null ? 1 : 0;
   const gapsP = safe("D6", "فجوات تسلسل الترقيم", 
     db.execute(sql`
       SELECT t.branchId, b.name AS branchName, t.ymd,
-        COUNT(*) AS actualCount, MAX(t.seq) AS maxSeq, MIN(t.seq) AS minSeq
+        COUNT(*) AS actualCount, MAX(t.seq) AS maxSeq, MIN(t.seq) AS minSeq,
+        GREATEST(CAST(MAX(t.seq) AS SIGNED) - CAST(COUNT(*) AS SIGNED), 1) AS missingCount
       FROM (
         SELECT i.branchId,
           SUBSTRING_INDEX(SUBSTRING_INDEX(i.invoiceNumber, '-', 3), '-', -1) AS ymd,
-          CAST(SUBSTRING_INDEX(i.invoiceNumber, '-', -1) AS UNSIGNED) AS seq,
+          CAST(SUBSTRING_INDEX(i.invoiceNumber, '-', -1) AS SIGNED) AS seq,
           0 AS isSequential
         FROM invoices i
         WHERE i.invoiceNumber LIKE 'INV-%'
@@ -543,7 +546,8 @@ export async function getAnomalyWatch(opts: {
 
       -- الفواتير الرقمية العالمية قبل قطع العدّاد الموحّد (< 100000)
       SELECT NULL AS branchId, NULL AS branchName, NULL AS ymd,
-        COUNT(*) AS actualCount, MAX(t.seq) AS maxSeq, MIN(t.seq) AS minSeq
+        COUNT(*) AS actualCount, MAX(t.seq) AS maxSeq, MIN(t.seq) AS minSeq,
+        (MAX(t.seq) - MIN(t.seq) + 1 - COUNT(*)) AS missingCount
       FROM (
         SELECT CAST(i.invoiceNumber AS UNSIGNED) AS seq
         FROM invoices i
@@ -556,91 +560,134 @@ export async function getAnomalyWatch(opts: {
 
       UNION ALL
 
-      -- ٢٠/٨ (تصويب مراجعة Codex + M4 الترقيم الموحّد): الترقيمُ الجديد **عدّادٌ عالميّ موحّد** (>= 100000)
-      -- يولد تسلسلاً عبر جميع أنواع المعاملات (فواتير، أوامر شغل، مسودات استقبال، أوامر شراء، طلبات متجر، سندات).
-      -- تُستخرج أرقام التسلسل الأساسية بإسقاط البادئة (مثل ORD-) واللواحق الفرعية (-1, -2).
-      -- وتُحسب بداية المعاملة الأصلية لمنع الفجوات الكاذبة من دورات الحياة متعددة الأيام، وتُستبعد التكرارات
-      -- الناتجة عن المستندات المتفرعة من نفس المعاملة (COUNT(DISTINCT baseSeq)).
-      -- وتُقاس سلامة الاتصال على المدى: MAX(baseSeq) - MIN(baseSeq) + 1 = COUNT(DISTINCT baseSeq).
+      -- ٢٠/٨ (تصويب مراجعة Codex + M4 الترقيم الموحّد + دعم الترقيم المزدوج Active-Active):
+      -- في وضع العقدة الواحدة تكون الخطوة (+1)، أما في وضع Dual-Primary (cloud=فردي، local=زوجي)
+      -- فتقفز العقدة الواحدة بخطوة (+2) نظامياً لمنع تصادم التزامن، فلا تُعدّ الخطوة <= 2 فجوةً؛
+      -- وإنما الفجوة الحقيقية هي قفزة > 2 (بحساب FLOOR((stepDiff - 1) / 2)).
       SELECT NULL AS branchId, NULL AS branchName, NULL AS ymd,
-        COUNT(DISTINCT t.baseSeq) AS actualCount, MAX(t.baseSeq) AS maxSeq, MIN(t.baseSeq) AS minSeq
+        g.actualCount, g.maxSeq, g.minSeq, g.missingCount
       FROM (
-        SELECT orig.baseSeq
+        SELECT
+          COUNT(*) AS actualCount,
+          MAX(t.baseSeq) AS maxSeq,
+          MIN(t.baseSeq) AS minSeq,
+          COALESCE(SUM(
+            CASE
+              WHEN t.stepDiff IS NULL THEN 0
+              WHEN t.dualParity = 1 THEN
+                CASE WHEN t.stepDiff > 2 THEN FLOOR((t.stepDiff - 1) / 2) ELSE 0 END
+              ELSE
+                CASE WHEN t.stepDiff > 1 THEN t.stepDiff - 1 ELSE 0 END
+            END
+          ), 0) AS missingCount
         FROM (
-          SELECT doc.baseSeq, MIN(doc.docDate) AS origDate
+          SELECT
+            s.baseSeq,
+            CASE
+              WHEN ${envDualParity} = 1 OR EXISTS (
+                SELECT 1 FROM documentCounters
+                WHERE counterKey IN (
+                  'unified_transaction:local',
+                  'unified_transaction:cloud',
+                  'invoice:local',
+                  'invoice:cloud'
+                )
+              ) THEN
+                CAST(s.baseSeq AS SIGNED) - CAST(LAG(s.baseSeq) OVER (PARTITION BY MOD(CAST(s.baseSeq AS SIGNED), 2) ORDER BY s.baseSeq) AS SIGNED)
+              ELSE
+                CAST(s.baseSeq AS SIGNED) - CAST(LAG(s.baseSeq) OVER (ORDER BY s.baseSeq) AS SIGNED)
+            END AS stepDiff,
+            CASE
+              WHEN ${envDualParity} = 1 OR EXISTS (
+                SELECT 1 FROM documentCounters
+                WHERE counterKey IN (
+                  'unified_transaction:local',
+                  'unified_transaction:cloud',
+                  'invoice:local',
+                  'invoice:cloud'
+                )
+              ) THEN 1
+              ELSE 0
+            END AS dualParity
           FROM (
-            SELECT CAST(SUBSTRING_INDEX(i.invoiceNumber, '-', 1) AS UNSIGNED) AS baseSeq, i.invoiceDate AS docDate
-            FROM invoices i
-            WHERE SUBSTRING_INDEX(i.invoiceNumber, '-', 1) REGEXP '^[0-9]+$'
-              AND CAST(SUBSTRING_INDEX(i.invoiceNumber, '-', 1) AS UNSIGNED) > COALESCE((SELECT lastValue FROM documentCounters WHERE counterKey = 'unified_transaction_floor'), 100000)
-              AND i.invoiceDate < ${toTs}
+            SELECT DISTINCT orig.baseSeq
+            FROM (
+              SELECT doc.baseSeq, MIN(doc.docDate) AS origDate
+              FROM (
+                SELECT CAST(SUBSTRING_INDEX(i.invoiceNumber, '-', 1) AS UNSIGNED) AS baseSeq, i.invoiceDate AS docDate
+                FROM invoices i
+                WHERE SUBSTRING_INDEX(i.invoiceNumber, '-', 1) REGEXP '^[0-9]+$'
+                  AND CAST(SUBSTRING_INDEX(i.invoiceNumber, '-', 1) AS UNSIGNED) > COALESCE((SELECT lastValue FROM documentCounters WHERE counterKey = 'unified_transaction_floor'), 100000)
+                  AND i.invoiceDate < ${toTs}
 
-            UNION ALL
+                UNION ALL
 
-            SELECT CAST(SUBSTRING_INDEX(wo.orderNumber, '-', 1) AS UNSIGNED) AS baseSeq, wo.createdAt AS docDate
-            FROM workOrders wo
-            WHERE SUBSTRING_INDEX(wo.orderNumber, '-', 1) REGEXP '^[0-9]+$'
-              AND CAST(SUBSTRING_INDEX(wo.orderNumber, '-', 1) AS UNSIGNED) > COALESCE((SELECT lastValue FROM documentCounters WHERE counterKey = 'unified_transaction_floor'), 100000)
-              AND wo.createdAt < ${toTs}
+                SELECT CAST(SUBSTRING_INDEX(wo.orderNumber, '-', 1) AS UNSIGNED) AS baseSeq, wo.createdAt AS docDate
+                FROM workOrders wo
+                WHERE SUBSTRING_INDEX(wo.orderNumber, '-', 1) REGEXP '^[0-9]+$'
+                  AND CAST(SUBSTRING_INDEX(wo.orderNumber, '-', 1) AS UNSIGNED) > COALESCE((SELECT lastValue FROM documentCounters WHERE counterKey = 'unified_transaction_floor'), 100000)
+                  AND wo.createdAt < ${toTs}
 
-            UNION ALL
+                UNION ALL
 
-            SELECT CAST(SUBSTRING_INDEX(rd.draftNumber, '-', 1) AS UNSIGNED) AS baseSeq, rd.createdAt AS docDate
-            FROM receptionDrafts rd
-            WHERE SUBSTRING_INDEX(rd.draftNumber, '-', 1) REGEXP '^[0-9]+$'
-              AND CAST(SUBSTRING_INDEX(rd.draftNumber, '-', 1) AS UNSIGNED) > COALESCE((SELECT lastValue FROM documentCounters WHERE counterKey = 'unified_transaction_floor'), 100000)
-              AND rd.createdAt < ${toTs}
+                SELECT CAST(SUBSTRING_INDEX(rd.draftNumber, '-', 1) AS UNSIGNED) AS baseSeq, rd.createdAt AS docDate
+                FROM receptionDrafts rd
+                WHERE SUBSTRING_INDEX(rd.draftNumber, '-', 1) REGEXP '^[0-9]+$'
+                  AND CAST(SUBSTRING_INDEX(rd.draftNumber, '-', 1) AS UNSIGNED) > COALESCE((SELECT lastValue FROM documentCounters WHERE counterKey = 'unified_transaction_floor'), 100000)
+                  AND rd.createdAt < ${toTs}
 
-            UNION ALL
+                UNION ALL
 
-            SELECT CAST(SUBSTRING_INDEX(po.poNumber, '-', 1) AS UNSIGNED) AS baseSeq, po.createdAt AS docDate
-            FROM purchaseOrders po
-            WHERE SUBSTRING_INDEX(po.poNumber, '-', 1) REGEXP '^[0-9]+$'
-              AND CAST(SUBSTRING_INDEX(po.poNumber, '-', 1) AS UNSIGNED) > COALESCE((SELECT lastValue FROM documentCounters WHERE counterKey = 'unified_transaction_floor'), 100000)
-              AND po.createdAt < ${toTs}
+                SELECT CAST(SUBSTRING_INDEX(po.poNumber, '-', 1) AS UNSIGNED) AS baseSeq, po.createdAt AS docDate
+                FROM purchaseOrders po
+                WHERE SUBSTRING_INDEX(po.poNumber, '-', 1) REGEXP '^[0-9]+$'
+                  AND CAST(SUBSTRING_INDEX(po.poNumber, '-', 1) AS UNSIGNED) > COALESCE((SELECT lastValue FROM documentCounters WHERE counterKey = 'unified_transaction_floor'), 100000)
+                  AND po.createdAt < ${toTs}
 
-            UNION ALL
+                UNION ALL
 
-            SELECT
-              CAST(
-                SUBSTRING_INDEX(
-                  CASE WHEN oo.orderNumber LIKE 'ORD-%' THEN SUBSTRING(oo.orderNumber, 5) ELSE oo.orderNumber END,
-                  '-',
-                  1
-                ) AS UNSIGNED
-              ) AS baseSeq,
-              oo.createdAt AS docDate
-            FROM onlineOrders oo
-            WHERE SUBSTRING_INDEX(
-                CASE WHEN oo.orderNumber LIKE 'ORD-%' THEN SUBSTRING(oo.orderNumber, 5) ELSE oo.orderNumber END,
-                '-',
-                1
-              ) REGEXP '^[0-9]+$'
-              AND CAST(
-                SUBSTRING_INDEX(
-                  CASE WHEN oo.orderNumber LIKE 'ORD-%' THEN SUBSTRING(oo.orderNumber, 5) ELSE oo.orderNumber END,
-                  '-',
-                  1
-                ) AS UNSIGNED
-              ) > COALESCE((SELECT lastValue FROM documentCounters WHERE counterKey = 'unified_transaction_floor'), 100000 + oo.id)
-              AND oo.createdAt < ${toTs}
+                SELECT
+                  CAST(
+                    SUBSTRING_INDEX(
+                      CASE WHEN oo.orderNumber LIKE 'ORD-%' THEN SUBSTRING(oo.orderNumber, 5) ELSE oo.orderNumber END,
+                      '-',
+                      1
+                    ) AS UNSIGNED
+                  ) AS baseSeq,
+                  oo.createdAt AS docDate
+                FROM onlineOrders oo
+                WHERE SUBSTRING_INDEX(
+                    CASE WHEN oo.orderNumber LIKE 'ORD-%' THEN SUBSTRING(oo.orderNumber, 5) ELSE oo.orderNumber END,
+                    '-',
+                    1
+                  ) REGEXP '^[0-9]+$'
+                  AND CAST(
+                    SUBSTRING_INDEX(
+                      CASE WHEN oo.orderNumber LIKE 'ORD-%' THEN SUBSTRING(oo.orderNumber, 5) ELSE oo.orderNumber END,
+                      '-',
+                      1
+                    ) AS UNSIGNED
+                  ) > COALESCE((SELECT lastValue FROM documentCounters WHERE counterKey = 'unified_transaction_floor'), 100000 + oo.id)
+                  AND oo.createdAt < ${toTs}
 
-            UNION ALL
+                UNION ALL
 
-            SELECT CAST(SUBSTRING_INDEX(r.voucherNumber, '-', 1) AS UNSIGNED) AS baseSeq, r.createdAt AS docDate
-            FROM receipts r
-            WHERE r.voucherNumber IS NOT NULL
-              AND SUBSTRING_INDEX(r.voucherNumber, '-', 1) REGEXP '^[0-9]+$'
-              AND CAST(SUBSTRING_INDEX(r.voucherNumber, '-', 1) AS UNSIGNED) > COALESCE((SELECT lastValue FROM documentCounters WHERE counterKey = 'unified_transaction_floor'), 100000)
-              AND r.createdAt < ${toTs}
-          ) doc
-          GROUP BY doc.baseSeq
-        ) orig
-        WHERE orig.origDate >= ${fromTs} AND orig.origDate < ${toTs}
-      ) t
+                SELECT CAST(SUBSTRING_INDEX(r.voucherNumber, '-', 1) AS UNSIGNED) AS baseSeq, r.createdAt AS docDate
+                FROM receipts r
+                WHERE r.voucherNumber IS NOT NULL
+                  AND SUBSTRING_INDEX(r.voucherNumber, '-', 1) REGEXP '^[0-9]+$'
+                  AND CAST(SUBSTRING_INDEX(r.voucherNumber, '-', 1) AS UNSIGNED) > COALESCE((SELECT lastValue FROM documentCounters WHERE counterKey = 'unified_transaction_floor'), 100000)
+                  AND r.createdAt < ${toTs}
+              ) doc
+              GROUP BY doc.baseSeq
+            ) orig
+            WHERE orig.origDate >= ${fromTs} AND orig.origDate < ${toTs}
+          ) s
+        ) t
+      ) g
       -- ولا يُقيَّد بفرع **إطلاقاً**: الفجوةُ في عدّادٍ عالميّ حقيقةٌ عالميّة، وتصفيتُها
       -- بفرعٍ هي بعينها ما كان يُنتج الكذب. الصفُّ يُعنوَن «كل الفروع (تسلسل عامّ موحد)» كي لا يُنسَب لفرع.
-      HAVING COUNT(DISTINCT t.baseSeq) > 0 AND MAX(t.baseSeq) - MIN(t.baseSeq) + 1 <> COUNT(DISTINCT t.baseSeq)
+      WHERE g.actualCount > 0 AND g.missingCount > 0
       ORDER BY ymd DESC
     `),
     null,
@@ -723,7 +770,7 @@ export async function getAnomalyWatch(opts: {
         ${branchReceipt}
       GROUP BY r.createdBy, u.name
       HAVING SUM(CASE WHEN r.paymentMethod = 'TELECOM' THEN r.amount ELSE 0 END) > 0
-      ORDER BY telecomIn DESC
+      ORDER BY SUM(CASE WHEN r.paymentMethod = 'TELECOM' THEN r.amount ELSE 0 END) DESC
     `),
     null,
   );
@@ -742,10 +789,10 @@ export async function getAnomalyWatch(opts: {
               AND op.orderPayStatus IN ('HELD','REFUNDED'))
           - (SELECT COALESCE(SUM(op.amount), 0) FROM orderPayments op
             WHERE op.draftId = d.id AND op.orderPayKind = 'REFUND') AS heldNet,
-          TIMESTAMPDIFF(HOUR, d.createdAt, NOW()) AS ageHours
+          TIMESTAMPDIFF(HOUR, d.createdAt, UTC_TIMESTAMP()) AS ageHours
         FROM receptionDrafts d
         WHERE d.draftStatus = 'OPEN' AND d.moneyLocked = 1
-          AND d.createdAt < DATE_SUB(NOW(), INTERVAL 24 HOUR)
+          AND d.createdAt < DATE_SUB(UTC_TIMESTAMP(), INTERVAL 24 HOUR)
           ${branchDraft}
       ) x
       LEFT JOIN users u ON u.id = x.userId
@@ -805,7 +852,7 @@ export async function getAnomalyWatch(opts: {
         c.oldestDays AS oldestDays
       FROM deliveryParties p
       LEFT JOIN (
-        SELECT partyId, COUNT(*) AS openCount, MAX(TIMESTAMPDIFF(DAY, dispatchedAt, NOW())) AS oldestDays
+        SELECT partyId, COUNT(*) AS openCount, MAX(TIMESTAMPDIFF(DAY, dispatchedAt, UTC_TIMESTAMP())) AS oldestDays
         FROM deliveryConsignments
         WHERE consignmentStatus IN ('DISPATCHED','PARTIAL')
         GROUP BY partyId
@@ -973,6 +1020,8 @@ export async function getAnomalyWatch(opts: {
     // الصفُّ العالميّ (عدّاد الترقيم الجديد) يصل بـ`branchId = NULL` — لا يُصبّ رقماً
     // كاذباً (`Number(null) = 0` كان سيُظهر «فرع #0»).
     const isGlobal = r.branchId == null;
+    const explicitMissing = r.missingCount != null ? Number(r.missingCount) : NaN;
+    const fallbackMissing = isGlobal ? maxSeq - minSeq + 1 - actual : maxSeq - actual;
     return {
       branchId: isGlobal ? 0 : Number(r.branchId),
       branchName: isGlobal ? "كل الفروع (تسلسل عامّ موحد)" : (r.branchName ?? String(r.branchId)),
@@ -980,10 +1029,7 @@ export async function getAnomalyWatch(opts: {
       actualCount: actual,
       maxSeq,
       minSeq,
-      // المفقود = طولُ المدى المرصود ناقصَ الموجود فيه. الصيغة التاريخية تبدأ من ١ لكل
-      // (فرع×يوم) فيؤول هذا إلى `maxSeq − actual`؛ والجديدة عدّادٌ عالميّ لا يبدأ من ١، ولو
-      // طُبّقت عليها المعادلة القديمة لأعلنت آلاف المفقودات زوراً في أوّل يوم. (HAVING يضمن ≥١.)
-      missing: Math.max(maxSeq - minSeq + 1 - actual, 1),
+      missing: Math.max(Number.isFinite(explicitMissing) ? explicitMissing : fallbackMissing, 1),
     };
   });
 

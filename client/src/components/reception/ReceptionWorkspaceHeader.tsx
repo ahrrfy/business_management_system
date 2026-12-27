@@ -188,7 +188,7 @@ export function ReceptionWorkspaceHeader({
           aria-labelledby="reception-channel-title"
         >
           <div className="mb-0.5 flex items-center gap-1.5">
-            <span className="grid size-4 place-items-center rounded-full bg-primary text-[9px] font-black text-primary-foreground">
+            <span className="grid size-4 place-items-center rounded-full bg-primary text-2xs font-black text-primary-foreground">
               ١
             </span>
             <h2 id="reception-channel-title" className="text-2xs font-black">
@@ -199,7 +199,7 @@ export function ReceptionWorkspaceHeader({
                 type="button"
                 data-compact-control=""
                 onClick={() => setShowInbox(true)}
-                className="ms-auto inline-flex h-6 items-center gap-1 rounded-md border px-2 text-[10px] font-extrabold text-muted-foreground hover:bg-muted hover:text-foreground"
+                className="ms-auto inline-flex h-6 items-center gap-1 rounded-md border px-2 text-2xs font-extrabold text-muted-foreground hover:bg-muted hover:text-foreground"
                 title="افتح طلباً من رسالة زبون"
               >
                 <MessageCircle aria-hidden className="size-3" /> من محادثة
@@ -220,7 +220,7 @@ export function ReceptionWorkspaceHeader({
                       setChannelHandle("");
                   }}
                   className={cn(
-                    "flex h-8 min-w-0 flex-col items-center justify-center gap-0.5 rounded-md border px-0.5 text-[9px] font-extrabold transition-colors",
+                    "flex h-8 min-w-0 flex-col items-center justify-center gap-0.5 rounded-md border px-0.5 text-2xs font-extrabold transition-colors",
                     channel === value
                       ? "border-primary bg-primary/10 text-primary shadow-sm"
                       : "bg-background text-muted-foreground hover:border-primary/40 hover:text-foreground",
@@ -238,7 +238,7 @@ export function ReceptionWorkspaceHeader({
               onChange={(event) => setChannelHandle(event.target.value)}
               placeholder="معرّف الحساب (اختياري)"
               aria-label="معرّف حساب القناة"
-              className="mt-1 h-7 text-[11px]"
+              className="mt-1 h-7 text-xs"
               dir="ltr"
             />
           )}
@@ -364,6 +364,7 @@ export function ReceptionWorkspaceHeader({
               onClick={() =>
                 canActionRef.current("shifts.cashDrop") && setCashDropping(true)
               }
+              aria-label="سحب نقدي من الدرج إلى الخزينة"
               title="سحب نقدي من الدرج إلى الخزينة"
               className="inline-flex h-[var(--ui-control)] items-center gap-1 rounded-lg border bg-muted/40 px-2.5 text-sm font-bold hover:bg-muted"
             >

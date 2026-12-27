@@ -324,6 +324,7 @@ export async function getExpiringDocumentsAlerts(
     .select({
       id: employeeDocuments.id,
       employeeId: employeeDocuments.employeeId,
+      branchId: employees.branchId,
       employeeName: sql<string>`CONCAT(${employees.firstName}, ' ', ${employees.lastName})`,
       documentType: employeeDocuments.documentType,
       title: employeeDocuments.title,

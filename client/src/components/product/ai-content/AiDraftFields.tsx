@@ -36,7 +36,7 @@ export function AiDraftFields({
                   {FIELD_LABELS[field]}
                 </label>
                 {manuallyEdited && (
-                  <Badge variant="outline" className="text-[10px]">
+                  <Badge variant="outline" className="text-2xs">
                     تعديل يدوي
                   </Badge>
                 )}
@@ -51,7 +51,7 @@ export function AiDraftFields({
                 placeholder={FIELD_HINTS[field]}
                 maxLength={FIELD_LIMITS[field]}
               />
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-2xs text-muted-foreground">
                 {FIELD_HINTS[field]}
               </p>
             </div>

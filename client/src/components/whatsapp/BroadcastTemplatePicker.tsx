@@ -95,6 +95,7 @@ export function BroadcastTemplatePicker({
         )}
         {!isLoading && templates.length > 0 && (
           <AppSelect
+            aria-label="قالب البث التسويقي"
             className={`${selectCls} w-full`}
             value={String(selectedId ?? "")}
             onValueChange={(next) => {
@@ -130,6 +131,7 @@ export function BroadcastTemplatePicker({
                         {`{{${i}}}`}
                       </span>
                       <AppSelect
+                        aria-label={`ربط المتغير ${i}`}
                         className={`${selectCls} flex-1`}
                         value={selectVal}
                         onValueChange={(next) => {
@@ -149,6 +151,7 @@ export function BroadcastTemplatePicker({
                     </div>
                     {isStatic && (
                       <Input
+                        aria-label={`القيمة الثابتة للمتغير ${i}`}
                         value={staticText}
                         onChange={(e) =>
                           onVarsMapChange({

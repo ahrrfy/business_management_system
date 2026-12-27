@@ -5,6 +5,7 @@ import { deliveryWorkflowRouter } from "./deliveryWorkflowRouter";
 import { deliveryDocumentsRouter } from "./deliveryDocumentsRouter";
 import { and, desc, eq, sql as dsql } from "drizzle-orm";
 import { z } from "zod";
+import { isSafeAttachmentUrl } from "@shared/attachmentUrl";
 import { type ShortfallReason, SHORTFALL_REASONS } from "@shared/shortfallReason";
 import { deliveryConsignments, deliveryOutbox, deliveryParties, deliveryShipmentMembers } from "../../drizzle/schema";
 import { getDb } from "../db";
@@ -97,7 +98,10 @@ const deliveryWriteOffInput = z
     amount: moneyStr,
     reason: z.string().trim().min(3).max(500),
     evidenceNote: z.string().trim().min(3).max(500).nullish(),
-    attachmentUrl: z.string().trim().url().max(2048).nullish(),
+    attachmentUrl: z.string().trim().max(2048).nullish().refine(
+      (v) => isSafeAttachmentUrl(v, { allowPdf: true }),
+      "رابط المرفق غير آمن أو بصيغة غير مدعومة.",
+    ),
     consignmentId: z.number().int().positive().nullish(),
     clientRequestId: z.string().trim().min(8).max(64),
   })
@@ -1055,7 +1059,10 @@ export const deliveryRouter = router({
         targetShiftId: z.number().int().positive().nullish(),
         statementNumber: z.string().trim().min(2).max(64), appendToStatement: z.boolean().optional(),
         statementDate: z.string().trim().min(8).max(10).nullish(),
-        attachmentUrl: z.string().trim().max(2000).nullish(),
+        attachmentUrl: z.string().trim().max(2000).nullish().refine(
+          (v) => isSafeAttachmentUrl(v, { allowPdf: true }),
+          "رابط المرفق غير آمن أو بصيغة غير مدعومة.",
+        ),
         deductionsTotal: moneyStr.nullish(),
         notes: z.string().trim().max(500).nullish(),
         lines: z

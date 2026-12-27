@@ -91,6 +91,7 @@ function ManualEntry({ onSubmit }: { onSubmit: (value: string) => void }) {
           إدخالها يدوياً. النصّ يقبل كليهما بلا فقد التلميح اللمسيّ. */}
       <input
         dir="ltr"
+        aria-label="رقم الباركود اليدوي"
         value={value}
         onChange={(event) => setValue(event.target.value)}
         placeholder="اكتب رقم الباركود يدوياً"

@@ -109,7 +109,7 @@ export function CustomizationMaterialsPicker({
           <Layers aria-hidden className="size-3.5 text-primary" />
           <span>الخامات والمواد المخزنية المستهلكة في الأمر</span>
         </Label>
-        <span className="text-[11px] text-muted-foreground">
+        <span className="text-xs text-muted-foreground">
           رولات فلكس · فينيل · ورق · خامات
         </span>
       </div>
@@ -118,6 +118,7 @@ export function CustomizationMaterialsPicker({
         <Input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
+          aria-label="بحث عن خامة أو مادة مخزنية"
           placeholder="ابحث باسم الخامة أو SKU لإرفاقها بأمر الشغل..."
           className="h-8 text-xs"
         />
@@ -141,7 +142,7 @@ export function CustomizationMaterialsPicker({
               variant="outline"
               size="sm"
               onClick={() => void searchQ.refetch()}
-              className="h-6 gap-1 px-2 text-[11px]"
+              className="h-6 gap-1 px-2 text-2xs"
             >
               <RefreshCw aria-hidden className="size-3" />
               <span>{ACTION_LABELS.retry}</span>
@@ -160,11 +161,11 @@ export function CustomizationMaterialsPicker({
                 <span className="font-medium truncate">
                   {cand.productName}
                   {cand.variantName ? ` (${cand.variantName})` : ""}
-                  <span className="ms-1 text-[10px] font-mono text-muted-foreground" dir="ltr">
+                  <span className="ms-1 text-2xs font-mono text-muted-foreground" dir="ltr">
                     {cand.sku}
                   </span>
                 </span>
-                <span className="inline-flex items-center gap-1 shrink-0 text-[11px] text-muted-foreground">
+                <span className="inline-flex items-center gap-1 shrink-0 text-2xs text-muted-foreground">
                   <span>المتوفر: {formatQuantity(cand.stockBase)}</span>
                   <Plus aria-hidden className="size-3.5 text-primary" />
                 </span>
@@ -186,7 +187,7 @@ export function CustomizationMaterialsPicker({
                   {m.labelSnapshot || `خامة #${m.variantId}`}
                 </div>
                 {m.unitNameSnapshot && (
-                  <div className="text-[10px] text-muted-foreground">
+                  <div className="text-xs text-muted-foreground">
                     الوحدة الأساس: {m.unitNameSnapshot}
                   </div>
                 )}

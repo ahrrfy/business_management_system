@@ -122,7 +122,7 @@ export function StorefrontFooter({ openTrack, settings }: Props) {
           </a>
         </div>
 
-        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-900/[0.06] pt-5 text-[11px] font-medium text-slate-500 dark:border-slate-800 dark:text-slate-400">
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-900/[0.06] pt-5 text-2xs font-medium text-slate-500 dark:border-slate-800 dark:text-slate-400">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
             <Link href="/legal/privacy" className="hover:text-slate-900 dark:hover:text-white">
               سياسة الخصوصية

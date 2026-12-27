@@ -398,7 +398,7 @@ export default function CommissionPlans() {
                 cell: ({ row }) => (
                   <div className="space-y-0.5">
                     <div className="text-xs font-medium">{BASIS_LABEL[row.original.basis]}</div>
-                    <div className="text-[11px] text-muted-foreground">
+                    <div className="text-2xs text-muted-foreground">
                       {MODE_LABEL[row.original.tierMode]}
                       {Number(row.original.perInvoiceFixedAmount ?? 0) > 0
                         ? ` · +${iqd(row.original.perInvoiceFixedAmount)}/فاتورة`
@@ -482,12 +482,14 @@ export default function CommissionPlans() {
           <div className="space-y-4 overflow-y-auto pe-1">
             <div className="grid gap-3 sm:grid-cols-3">
               <div className="space-y-1">
-                <label className="text-sm font-medium">اسم الخطة</label>
-                <Input value={fName} onChange={(e) => setFName(e.target.value)} placeholder="خطة مبيعات الكاشير" dir="auto" autoFocus />
+                <label htmlFor="comm-plan-name" className="text-sm font-medium">اسم الخطة</label>
+                <Input id="comm-plan-name" aria-label="اسم الخطة" value={fName} onChange={(e) => setFName(e.target.value)} placeholder="خطة مبيعات الكاشير" dir="auto" autoFocus />
               </div>
               <div className="space-y-1">
-                <label className="text-sm font-medium">أساس الاحتساب</label>
+                <label htmlFor="comm-plan-basis" className="text-sm font-medium">أساس الاحتساب</label>
                 <AppSelect
+                  id="comm-plan-basis"
+                  aria-label="أساس الاحتساب"
                   value={fBasis}
                   onValueChange={(next) => setFBasis(next as PlanBasis)}
                   className="h-9 border-input px-3 text-sm"
@@ -498,8 +500,10 @@ export default function CommissionPlans() {
                 </AppSelect>
               </div>
               <div className="space-y-1">
-                <label className="text-sm font-medium">طريقة الشرائح</label>
+                <label htmlFor="comm-plan-mode" className="text-sm font-medium">طريقة الشرائح</label>
                 <AppSelect
+                  id="comm-plan-mode"
+                  aria-label="طريقة الشرائح"
                   value={fMode}
                   onValueChange={(next) => setFMode(next as TierMode)}
                   className="h-9 border-input px-3 text-sm"
@@ -608,7 +612,7 @@ export default function CommissionPlans() {
                 const fixedPart = Math.round(sampleCount * perInv);
                 return (
                   <div className="space-y-1.5 text-xs">
-                    <div className="rounded border bg-background px-2.5 py-1.5 text-[11px]">
+                    <div className="rounded border bg-background px-2.5 py-1.5 text-2xs">
                       <b>محاكاة حية:</b> ١٠ فواتير مؤهّلة بمجموع ٥٠٠٬٠٠٠ د.ع ={" "}
                       <span dir="ltr" className="font-bold tabular-nums text-primary">
                         {iqd(pctPart + fixedPart)}
@@ -617,7 +621,7 @@ export default function CommissionPlans() {
                       {perInv > 0 ? ` + ${iqd(fixedPart)} مقطوع للفواتير` : ""})
                     </div>
                     {perInv > 0 && maxPct > 0 && (
-                      <div className="flex items-start gap-1.5 rounded border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2.5 py-1.5 text-[11px] text-[var(--sem-warn)]">
+                      <div className="flex items-start gap-1.5 rounded border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2.5 py-1.5 text-2xs text-[var(--sem-warn)]">
                         <AlertTriangle className="size-3.5 shrink-0 mt-0.5" aria-hidden />
                         <span>تنبيه: هذه الخطة تجمع بين نسبة مئوية ({maxPct}٪) ومبلغ مقطوع ({iqd(perInv)} د.ع/فاتورة) معاً — تأكد أن هذا الجمع مقصود.</span>
                       </div>
@@ -661,8 +665,8 @@ export default function CommissionPlans() {
             <TierPlayground tierMode={fMode} tiers={fTiers} />
 
             <div className="space-y-1">
-              <label className="text-sm font-medium">ملاحظات (اختياري)</label>
-              <Textarea rows={2} value={fNotes} onChange={(e) => setFNotes(e.target.value)} maxLength={255} />
+              <label htmlFor="comm-plan-notes" className="text-sm font-medium">ملاحظات (اختياري)</label>
+              <Textarea id="comm-plan-notes" aria-label="ملاحظات الخطة" rows={2} value={fNotes} onChange={(e) => setFNotes(e.target.value)} maxLength={255} />
             </div>
           </div>
           <DialogFooter>

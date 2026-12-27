@@ -125,6 +125,7 @@ export function StudioTempPhotographerCard() {
           <Input
             value={name}
             onChange={(e) => setName(e.target.value)}
+            aria-label="اسم الموظف المؤقت"
             placeholder="اسم الموظف المؤقت (مثال: أحمد علي)"
             className="h-11 flex-1"
             minLength={3}

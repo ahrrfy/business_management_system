@@ -34,7 +34,7 @@ export function MultiRecipeSuccessStep({ result, onClose }: MultiRecipeSuccessSt
             <CardContent className="p-3 flex items-center justify-between gap-2 text-xs">
               <div className="min-w-0">
                 <div className="font-semibold text-foreground truncate">{o.outputProductName}</div>
-                <div className="text-[11px] text-muted-foreground flex items-center gap-1.5">
+                <div className="text-2xs text-muted-foreground flex items-center gap-1.5">
                   <span className="font-mono text-primary" dir="ltr">
                     {o.docNumber}
                   </span>
@@ -49,7 +49,7 @@ export function MultiRecipeSuccessStep({ result, onClose }: MultiRecipeSuccessSt
               </div>
 
               <div className="text-start shrink-0">
-                <div className="text-[10px] text-muted-foreground">التكلفة الإجمالية</div>
+                <div className="text-2xs text-muted-foreground">التكلفة الإجمالية</div>
                 <div className="font-bold text-xs tabular-nums text-foreground" dir="ltr">
                   {fmt(o.totalCost)}
                 </div>

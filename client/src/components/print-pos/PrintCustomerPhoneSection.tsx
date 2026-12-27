@@ -149,59 +149,69 @@ export function PrintCustomerPhoneSection({
     >
       {/* زر التبديل بين وضع البحث بالهاتف الموحد ووضع قائمة المسجلين */}
       <div
+        role="tablist"
+        aria-label="طريقة اختيار العميل"
         style={{
           display: "flex",
+          flexWrap: "nowrap",
           gap: 2,
-          background: C.muted,
+          background: "var(--macos-trough-bg, " + C.muted + ")",
+          border: `1px solid ${C.border}`,
           padding: 2,
-          borderRadius: 7,
+          borderRadius: 9,
           flexShrink: 0,
         }}
       >
         <button
           type="button"
+          role="tab"
+          aria-selected={pickerMode === "PHONE"}
           onClick={() => setPickerMode("PHONE")}
           title="إدخال الهاتف بالأرقام والتحقق التلقائي"
           style={{
             display: "inline-flex",
             alignItems: "center",
             gap: 3,
-            height: 26,
-            padding: "0 7px",
-            borderRadius: 5,
+            height: 28,
+            padding: "0 8px",
+            borderRadius: 7,
             border: "none",
             background: pickerMode === "PHONE" ? C.primary : "transparent",
             color: pickerMode === "PHONE" ? "#fff" : C.fg,
-            fontSize: 11,
+            boxShadow: pickerMode === "PHONE" ? "0 1px 2px rgba(0,0,0,0.12)" : "none",
+            fontSize: "var(--text-xs)",
             fontWeight: 700,
             cursor: "pointer",
             fontFamily: "inherit",
           }}
         >
-          <Smartphone size={12} />
+          <Smartphone aria-hidden size={12} />
           <span>بالهاتف</span>
         </button>
         <button
           type="button"
+          role="tab"
+          aria-selected={pickerMode === "COMBO"}
           onClick={() => setPickerMode("COMBO")}
           title="بحث بالاسم من قائمة العملاء المسجلين"
           style={{
             display: "inline-flex",
             alignItems: "center",
             gap: 3,
-            height: 26,
-            padding: "0 7px",
-            borderRadius: 5,
+            height: 28,
+            padding: "0 8px",
+            borderRadius: 7,
             border: "none",
             background: pickerMode === "COMBO" ? C.primary : "transparent",
             color: pickerMode === "COMBO" ? "#fff" : C.fg,
-            fontSize: 11,
+            boxShadow: pickerMode === "COMBO" ? "0 1px 2px rgba(0,0,0,0.12)" : "none",
+            fontSize: "var(--text-xs)",
             fontWeight: 700,
             cursor: "pointer",
             fontFamily: "inherit",
           }}
         >
-          <Users size={12} />
+          <Users aria-hidden size={12} />
           <span>قائمة</span>
         </button>
       </div>
@@ -233,12 +243,12 @@ export function PrintCustomerPhoneSection({
                 borderRadius: 6,
                 background: C.muted,
                 color: C.mutedFg,
-                fontSize: 11,
+                fontSize: "var(--text-xs)",
                 fontWeight: 700,
                 flexShrink: 0,
               }}
             >
-              <LoaderCircle size={13} className="animate-spin" />
+              <LoaderCircle aria-hidden size={13} className="animate-spin" />
               <span>جارٍ التحقق…</span>
             </div>
           ) : isResolved ? (
@@ -263,10 +273,11 @@ export function PrintCustomerPhoneSection({
               <span style={{ maxWidth: 140, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                 {displayName || "عميل مربوط"}
               </span>
-              <BadgeCheck size={14} className="text-emerald-600" />
+              <BadgeCheck size={14} className="text-[var(--sem-pos)]" />
               <button
                 type="button"
                 onClick={handleClearCustomer}
+                aria-label="إلغاء ربط العميل وتفريغ الهاتف"
                 title="إلغاء ربط العميل وتفريغ الهاتف"
                 style={{
                   display: "inline-flex",
@@ -280,7 +291,7 @@ export function PrintCustomerPhoneSection({
                   marginRight: 2,
                 }}
               >
-                <X size={13} />
+                <X aria-hidden size={13} />
               </button>
             </div>
           ) : api.resolution === "NEEDS_NAME" ? (
@@ -289,6 +300,7 @@ export function PrintCustomerPhoneSection({
               <input
                 type="text"
                 autoFocus
+                aria-label="اسم العميل الجديد"
                 placeholder="اسم العميل الجديد"
                 value={api.customer.name || typedGuestName}
                 onChange={(e) => {
@@ -331,7 +343,7 @@ export function PrintCustomerPhoneSection({
                   border: "none",
                   background: canSubmit ? C.primary : C.muted,
                   color: canSubmit ? "#fff" : C.mutedFg,
-                  fontSize: 11,
+                  fontSize: 12,
                   fontWeight: 800,
                   cursor: canSubmit ? "pointer" : "not-allowed",
                   fontFamily: "inherit",
@@ -347,6 +359,7 @@ export function PrintCustomerPhoneSection({
             <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
               <input
                 type="text"
+                aria-label="اسم الزبون (اختياري)"
                 placeholder="اسم الزبون (اختياري)"
                 value={typedGuestName}
                 onChange={(e) => {

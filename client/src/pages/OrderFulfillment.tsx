@@ -438,7 +438,7 @@ export default function OrderFulfillment() {
                 href={`https://maps.google.com/?q=${encodeURIComponent(`${o.latitude},${o.longitude}`)}`}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1 text-[11px] font-bold text-primary hover:underline"
+                className="inline-flex items-center gap-1 text-2xs font-bold text-primary hover:underline"
                 title="فتح موقع العميل على خرائط Google"
               >
                 <MapPin className="size-3" />
@@ -483,7 +483,7 @@ export default function OrderFulfillment() {
             <span className="font-bold">{money(o.total)} د.ع</span>
             {o.deliveryFree && (
               <span
-                className="inline-flex items-center gap-1 rounded-md border border-[var(--sem-pos)]/30 bg-[var(--sem-pos-bg)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--sem-pos)]"
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--sem-pos)]/30 bg-[var(--sem-pos-bg)] px-1.5 py-0.5 text-2xs font-bold text-[var(--sem-pos)]"
                 title={`توصيل مجاني — المتجر يتحمل ${money(o.deliveryWaivedAmount)} د.ع`}
               >
                 <Truck aria-hidden className="size-3" />
@@ -513,7 +513,7 @@ export default function OrderFulfillment() {
                 جهّزه: {o.preparedByName ?? "موظف"}
               </span>
               {o.fulfillmentDurationMinutes != null && (
-                <span className="text-[10px] text-muted-foreground">
+                <span className="text-2xs text-muted-foreground">
                   استغرق {o.fulfillmentDurationMinutes} دقيقة
                 </span>
               )}
@@ -532,7 +532,7 @@ export default function OrderFulfillment() {
                 <Button
                   size="sm"
                   variant="outline"
-                  className="h-7 px-2 text-[11px] font-bold text-[var(--sem-pos)] border-[var(--sem-pos)]/40 hover:bg-[var(--sem-pos-bg)] gap-1"
+                  className="h-7 px-2 text-2xs font-bold text-[var(--sem-pos)] border-[var(--sem-pos)]/40 hover:bg-[var(--sem-pos-bg)] gap-1"
                   onClick={() => void reviewBeforePreparation(o.id, () => markPreparedM.mutate({ id: o.id }))}
                   disabled={markPreparedM.isPending || checkingDuplicateId === o.id}
                 >
@@ -586,7 +586,7 @@ export default function OrderFulfillment() {
               <Button
                 size="sm"
                 variant="outline"
-                className="h-6 px-2 text-[10px] font-bold gap-1 text-[var(--sem-pos)] border-[var(--sem-pos)]/40 hover:bg-[var(--sem-pos-bg)]"
+                className="h-6 px-2 text-2xs font-bold gap-1 text-[var(--sem-pos)] border-[var(--sem-pos)]/40 hover:bg-[var(--sem-pos-bg)]"
                 onClick={() => reactivateAndConfirmM.mutate({ id: o.id })}
                 disabled={reactivateAndConfirmM.isPending}
                 title="فحص توفر المخزون تلقائياً وإعادة تأكيد وحجز الطلب"
@@ -596,7 +596,7 @@ export default function OrderFulfillment() {
               </Button>
             ) : (
               st === "CANCELLED" && o.cancelReason && (
-                <span className="max-w-[12rem] truncate text-[11px] text-muted-foreground" title={o.cancelReason}>{o.cancelReason}</span>
+                <span className="max-w-[12rem] truncate text-2xs text-muted-foreground" title={o.cancelReason}>{o.cancelReason}</span>
               )
             )}
           </div>
@@ -818,6 +818,7 @@ export default function OrderFulfillment() {
         actions={
           <div className="flex items-center gap-2">
             <span
+              role="img"
               className="inline-flex size-8 items-center justify-center rounded-lg border border-border/70 text-muted-foreground"
               title={workflowCustomerHint}
               aria-label={workflowCustomerHint}
@@ -888,7 +889,7 @@ export default function OrderFulfillment() {
                   <div key={it.id ?? idx} className="pt-1 border-t border-border/60">
                     <div className="font-semibold text-foreground">{it.productName}</div>
                     {it.customizationSummary && (
-                      <div className="text-[11px] text-muted-foreground">{it.customizationSummary}</div>
+                      <div className="text-2xs text-muted-foreground">{it.customizationSummary}</div>
                     )}
                     <OrderCustomizationAssets
                       previewAssetUrl={it.previewAssetUrl}
@@ -927,44 +928,47 @@ export default function OrderFulfillment() {
       )}
 
       {/* شريط الحالة المدمج — يعمل كفلتر مباشر واحد بلا تكرار الرقاقات */}
-      <div
-        role="tablist"
-        aria-label="تصفية حسب حالة الطلب"
-        className="flex flex-nowrap items-center gap-1.5 overflow-x-auto scrollbar-none rounded-xl border border-border/80 bg-card/90 p-1.5 shadow-2xs"
-      >
-        {FILTERS.map((opt) => {
-          const active = filter === opt.value;
-          const cnt = opt.value == null ? totalCountAll : (counts[opt.value] ?? 0);
-          return (
-            <button
-              key={opt.label}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => setFilter(active && opt.value != null ? null : opt.value)}
-              className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-bold transition-colors ${
-                active
-                  ? "bg-primary text-primary-foreground shadow-2xs"
-                  : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
-              }`}
-            >
-              <span>{opt.label}</span>
-              <span
-                className={`rounded-full px-1.5 py-0.5 text-[10px] tabular-nums ${
-                  active ? "bg-primary-foreground/20 text-primary-foreground" : "bg-muted text-foreground/80"
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div
+          role="tablist"
+          aria-label="تصفية حسب حالة الطلب"
+          className="inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] backdrop-blur-lg [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          {FILTERS.map((opt) => {
+            const active = filter === opt.value;
+            const cnt = opt.value == null ? totalCountAll : (counts[opt.value] ?? 0);
+            return (
+              <button
+                key={opt.label}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
+                onClick={() => setFilter(active && opt.value != null ? null : opt.value)}
+                className={`inline-flex min-h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1 text-xs font-bold transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring)] ${
+                  active
+                    ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+                    : "border-transparent text-muted-foreground hover:text-foreground"
                 }`}
               >
-                {fmtInt(cnt)}
-              </span>
-            </button>
-          );
-        })}
+                <span>{opt.label}</span>
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-2xs tabular-nums ${
+                    active ? "bg-primary/15 font-bold text-primary" : "bg-muted text-foreground/80"
+                  }`}
+                >
+                  {fmtInt(cnt)}
+                </span>
+              </button>
+            );
+          })}
+        </div>
 
         <button
           type="button"
           aria-pressed={myOrdersOnly}
           onClick={() => setMyOrdersOnly((v) => !v)}
-          className={`ms-auto inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-colors ${
+          className={`inline-flex min-h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border px-2.5 py-1 text-xs font-bold transition-colors ${
             myOrdersOnly
               ? "border-primary bg-primary/10 text-primary"
               : "border-border/70 bg-background text-muted-foreground hover:text-foreground"

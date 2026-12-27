@@ -16,6 +16,7 @@ function InputOTP({
     <OTPInput
       data-slot="input-otp"
       dir={dir}
+      aria-label={props["aria-label"] ?? (props.id || props["aria-labelledby"] ? undefined : "رمز التحقق")}
       containerClassName={cn(
         "flex items-center gap-2 has-disabled:opacity-50",
         containerClassName
@@ -51,7 +52,7 @@ function InputOTPSlot({
       data-slot="input-otp-slot"
       data-active={isActive}
       className={cn(
-        "data-[active=true]:border-ring data-[active=true]:ring-ring/50 data-[active=true]:aria-invalid:ring-destructive/20 dark:data-[active=true]:aria-invalid:ring-destructive/40 aria-invalid:border-destructive data-[active=true]:aria-invalid:border-destructive dark:bg-input/30 border-input relative flex h-9 w-9 items-center justify-center border-y border-r text-sm shadow-xs transition-all outline-none first:rounded-l-md first:border-l last:rounded-r-md data-[active=true]:z-10 data-[active=true]:ring-[3px]",
+        "data-[active=true]:border-[var(--macos-focus,#007aff)] data-[active=true]:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))] data-[active=true]:aria-invalid:ring-destructive/20 dark:data-[active=true]:aria-invalid:ring-destructive/40 aria-invalid:border-destructive data-[active=true]:aria-invalid:border-destructive bg-[var(--macos-well-bg,var(--card))] border-input relative flex h-9 w-9 items-center justify-center border-y border-r text-sm shadow-[var(--macos-well-shadow)] transition-[color,border-color,box-shadow] duration-150 outline-none first:rounded-l-[var(--ui-radius-control)] first:border-l last:rounded-r-[var(--ui-radius-control)] data-[active=true]:z-10 data-[active=true]:ring-[3px]",
         className
       )}
       {...props}

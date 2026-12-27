@@ -201,7 +201,7 @@ export function PayrollPaymentDialog({
                   <span className="tabular-nums" dir="ltr">{iqd(actualPayoutTotal.toFixed(2))} د.ع</span>
                 </div>
                 {rail.paymentMethod === "CASH" && !roundingDiff.isZero() && (
-                  <div className="flex justify-between gap-3 text-[11px] text-muted-foreground">
+                  <div className="flex justify-between gap-3 text-2xs text-muted-foreground">
                     <span>صافي فرق تقريب النقد</span>
                     <span className="tabular-nums" dir="ltr">{roundingDiff.gt(0) ? "+" : ""}{iqd(roundingDiff.toFixed(2))} د.ع</span>
                   </div>
@@ -247,7 +247,7 @@ export function PayrollPaymentDialog({
                       <span className="flex items-center gap-2 min-w-0">
                         <input type="checkbox" checked={checked} onChange={(e) => toggleItem(it.itemId, e.target.checked)} className="size-4 accent-primary" />
                         <span className="font-medium truncate">{it.employeeName}</span>
-                        <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground shrink-0">{paymentMethodProse(pref)}</span>
+                        <span className="rounded bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground shrink-0">{paymentMethodProse(pref)}</span>
                       </span>
                       <span className="font-semibold tabular-nums shrink-0" dir="ltr">{iqd(it.remainingAmount)} د.ع</span>
                     </label>

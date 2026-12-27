@@ -51,7 +51,7 @@ export function AiDraftReview({
           <p className="font-semibold">{validateError.title}</p>
           <p>{validateError.message}</p>
           {validateError.action && (
-            <p className="mt-1 text-[11px] opacity-90">
+            <p className="mt-1 text-2xs opacity-90">
               {validateError.action}
             </p>
           )}

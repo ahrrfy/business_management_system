@@ -209,6 +209,7 @@ export function StudioCameraCapture({
         type="file"
         accept="image/*"
         capture="environment"
+        aria-label="التقاط صورة بالكاميرا الخلفية"
         className="hidden"
         data-testid="camera-environment-input"
         onChange={handleFileSelected}
@@ -221,6 +222,7 @@ export function StudioCameraCapture({
         type="file"
         accept="image/*"
         multiple
+        aria-label="اختيار صور المنتج من المعرض"
         className="hidden"
         data-testid="file-gallery-input"
         onChange={handleFileSelected}
@@ -302,7 +304,7 @@ export function StudioCameraCapture({
       </div>
 
       {/* تلميح الضغط المحلي وحماية الجودة */}
-      <div className="text-[11px] sm:text-xs text-muted-foreground flex items-center justify-between pt-1">
+      <div className="text-2xs sm:text-xs text-muted-foreground flex items-center justify-between pt-1">
         <span className="flex items-center gap-1.5">
           <CheckCircle2 aria-hidden className="size-3.5 text-primary" />
           معالجة وتصحيح زوايا EXIF وHEIC تلقائياً

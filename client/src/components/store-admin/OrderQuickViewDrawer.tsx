@@ -150,7 +150,7 @@ export function OrderQuickViewDrawer({
                               href={`https://maps.google.com/?q=${encodeURIComponent(`${order.latitude},${order.longitude}`)}`}
                               target="_blank"
                               rel="noreferrer"
-                              className="inline-flex items-center gap-1 text-[11px] font-bold text-primary hover:underline mt-0.5"
+                              className="inline-flex items-center gap-1 text-2xs font-bold text-primary hover:underline mt-0.5"
                             >
                               <ExternalLink className="size-3" aria-hidden />
                               موقع التوصيل على خرائط Google
@@ -159,7 +159,7 @@ export function OrderQuickViewDrawer({
                         </div>
                       </div>
                       {notes && (
-                        <div className="rounded border border-border bg-muted/40 px-2.5 py-1.5 text-[11px] text-foreground">
+                        <div className="rounded border border-border bg-muted/40 px-2.5 py-1.5 text-2xs text-foreground">
                           <span className="font-bold text-muted-foreground">ملاحظات العميل: </span>
                           <span>{notes}</span>
                         </div>
@@ -169,7 +169,7 @@ export function OrderQuickViewDrawer({
                 })()}
 
                 {/* الموظف المسؤول والمجهز */}
-                <div className="pt-2 border-t flex flex-wrap gap-2 text-[11px]">
+                <div className="pt-2 border-t flex flex-wrap gap-2 text-2xs">
                   {order.claimedByName ? (
                     <span className="inline-flex items-center gap-1 rounded bg-muted px-2 py-0.5 text-muted-foreground font-medium">
                       المستلم للتجهيز: <strong className="text-foreground">{order.claimedByName}</strong>
@@ -225,7 +225,7 @@ export function OrderQuickViewDrawer({
                           </span>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-2 text-muted-foreground text-[11px]">
+                        <div className="flex flex-wrap items-center gap-2 text-muted-foreground text-2xs">
                           {it.variantLabel && (
                             <span className="rounded bg-muted px-1.5 py-0.5 font-medium">
                               {it.variantLabel}
@@ -239,7 +239,7 @@ export function OrderQuickViewDrawer({
 
                         {/* التخصيص والملاحظات إن وجدت */}
                         {it.hasCustomization && it.customizationSummary && (
-                          <div className="mt-1 rounded bg-[var(--sem-info-bg)] border border-[var(--sem-info)]/30 px-2 py-1 text-[11px] text-[var(--sem-info)] font-medium">
+                          <div className="mt-1 rounded bg-[var(--sem-info-bg)] border border-[var(--sem-info)]/30 px-2 py-1 text-2xs text-[var(--sem-info)] font-medium">
                             {it.customizationSummary}
                           </div>
                         )}

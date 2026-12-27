@@ -337,10 +337,11 @@ export default function StoreAccountDeletions() {
 
               {detail.status === "PENDING_REVIEW" && (
                 <div className="space-y-1.5">
-                  <label className="text-xs text-muted-foreground">
+                  <label htmlFor="store-acct-del-reject-note" className="text-xs text-muted-foreground">
                     ملاحظة القرار عند الرفض (اختياري)
                   </label>
                   <Input
+                    id="store-acct-del-reject-note"
                     value={rejectNote}
                     onChange={(e) => setRejectNote(e.target.value)}
                     maxLength={200}

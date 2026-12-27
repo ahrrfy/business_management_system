@@ -65,8 +65,24 @@ export function BannerFrame({
   const slideKey = banner.imageIndex ?? 0;
   const key = `store-banner-impression:${banner.id}:${slideKey}:${metricPlacement}:${new Date().toISOString().slice(0, 10)}`;
 
+  const hasRecordedImpression = () => {
+    try {
+      return Boolean(sessionStorage.getItem(key));
+    } catch {
+      return false;
+    }
+  };
+
+  const recordImpressionKey = () => {
+    try {
+      sessionStorage.setItem(key, "1");
+    } catch {
+      /* التصفح الخاص الصارم قد يمنع sessionStorage */
+    }
+  };
+
   useEffect(() => {
-    if (preview || !active || banner.id <= 0 || !hasStorefrontAnalyticsConsent() || !ref.current || sessionStorage.getItem(key)) return;
+    if (preview || !active || banner.id <= 0 || !hasStorefrontAnalyticsConsent() || !ref.current || hasRecordedImpression()) return;
     const node = ref.current;
     let timer: number | undefined;
     const observer = new IntersectionObserver(
@@ -77,8 +93,8 @@ export function BannerFrame({
           return;
         }
         timer = window.setTimeout(() => {
-          if (hasStorefrontAnalyticsConsent() && !sessionStorage.getItem(key)) {
-            sessionStorage.setItem(key, "1");
+          if (hasStorefrontAnalyticsConsent() && !hasRecordedImpression()) {
+            recordImpressionKey();
             track.mutate({ bannerId: banner.id, placement: metricPlacement, event: "IMPRESSION" });
           }
         }, 1000);
@@ -143,7 +159,7 @@ export function BannerFrame({
     ) : (
       <picture
         className={`absolute inset-0 block size-full ${
-          mode === "PRESERVE_FULL" ? "bg-white" : ""
+          mode === "PRESERVE_FULL" ? "bg-card" : ""
         }`}
       >
         {banner.mobileImageUrl && <source media="(max-width: 639px)" srcSet={banner.mobileImageUrl} />}

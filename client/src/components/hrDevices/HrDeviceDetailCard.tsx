@@ -64,7 +64,7 @@ export function HrDeviceDetailCard({
                 <CardTitle className="truncate text-base">
                   {selectedDevice.name}
                 </CardTitle>
-                <p className="mt-1 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                <p className="mt-1 flex items-center gap-1.5 text-2xs text-muted-foreground">
                   <MapPin aria-hidden className="size-3.5" />
                   {selectedDevice.branchName ?? "بلا فرع"}
                   {selectedDevice.location
@@ -156,7 +156,7 @@ export function HrDeviceDetailCard({
                       محاولة اتصال من عنوان جديد
                     </div>
                     <div
-                      className="mt-0.5 text-[11px] text-muted-foreground"
+                      className="mt-0.5 text-2xs text-muted-foreground"
                       dir="ltr"
                     >
                       {selectedOrigin.ip}

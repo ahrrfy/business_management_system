@@ -2746,6 +2746,7 @@ export async function cancelExpense(expenseId: number, actor: Actor) {
       status: "COMPLETED",
       approvalStatus: "APPROVED",
       referenceNumber: `CANCEL-EXP-${expenseId}`,
+      internalNote: `EXPENSE_CANCEL_REVERSAL:${expenseId}:${Number(exp.receiptId)}`,
       createdBy: actor.userId,
       executedBy: actor.userId,
       executedAt: new Date(),

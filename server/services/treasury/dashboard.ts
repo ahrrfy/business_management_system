@@ -202,7 +202,7 @@ export async function getDashboard(
       WHERE direction = 'IN'
         AND receiptStatus ${MATERIALIZED_RECEIPT_STATUS_SQL}
         AND receiptApprovalStatus = 'APPROVED'
-        AND createdAt >= CURDATE() AND createdAt < DATE_ADD(CURDATE(), INTERVAL 1 DAY)
+        AND createdAt >= UTC_DATE() AND createdAt < DATE_ADD(UTC_DATE(), INTERVAL 1 DAY)
         AND COALESCE(referenceNumber, '') NOT REGEXP '^(CH|CD|SF|CT|TF|SV|ADVREP|TERM-SETTLEMENT)-|^CANCEL-CT-|^EMP-BONUS-RETURN:'
         AND COALESCE(voucherNumber, '') NOT LIKE 'ADVREP-%'
         AND NOT EXISTS (SELECT 1 FROM employeeAdvanceRepaymentRequests ear WHERE ear.receiptId = receipts.id)
@@ -243,7 +243,7 @@ export async function getDashboard(
       SELECT CAST(COALESCE(SUM(amount), 0) AS CHAR) AS total
       FROM expenses
       WHERE expenseStatus = 'ACTIVE'
-        AND expenseDate = CURDATE()
+        AND expenseDate = UTC_DATE()
         ${branchFilterRaw}
         ${cashierExpenseFilter}
         ${blindOpenExpenseFilter}
@@ -262,7 +262,7 @@ export async function getDashboard(
       FROM receipts
       WHERE receiptStatus ${MATERIALIZED_RECEIPT_STATUS_SQL}
         AND receiptApprovalStatus = 'APPROVED'
-        AND createdAt >= CURDATE() AND createdAt < DATE_ADD(CURDATE(), INTERVAL 1 DAY)
+        AND createdAt >= UTC_DATE() AND createdAt < DATE_ADD(UTC_DATE(), INTERVAL 1 DAY)
         AND (
           COALESCE(receipts.voucherNumber, '') LIKE 'ADVREP-%'
           OR COALESCE(receipts.referenceNumber, '') LIKE 'ADVREP-%'

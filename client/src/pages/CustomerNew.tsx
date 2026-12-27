@@ -8,6 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { IntlPhoneInput } from "@/components/form/IntlPhoneInput";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { FormError } from "@/components/form/FormError";
+import { SaveBar } from "@/components/form/SaveBar";
 import { PageHeader } from "@/components/PageHeader";
 import { trpc } from "@/lib/trpc";
 import { notify } from "@/lib/notify";
@@ -21,7 +22,6 @@ import { whatsappLink, displayE164 } from "@/lib/intlPhone";
 import { TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "wouter";
-import { useSaveShortcuts } from "@/hooks/useSaveShortcuts";
 import { useUnsavedGuard, bypassUnsavedGuard } from "@/hooks/useUnsavedGuard";
 
 /**
@@ -225,12 +225,17 @@ export default function CustomerNew() {
     navigate("/customers");
   }
 
-  // اختصارات: Ctrl+S حفظ، Esc إلغاء (بتأكيدٍ إن كان النموذج معبَّأً) — نظير نموذج السند.
-  useSaveShortcuts({
+  // اختصارات: Ctrl+S حفظ، Esc إلغاء عبر SaveBar الموحّد (مع حراسة الطبقات المتراكبة).
+  const saveBarActions = {
     onSave: submit,
     onCancel: () => void handleCancel(),
-    enabled: !create.isPending,
-  });
+  };
+  const blockedBy = [
+    ...(!name.trim() ? ["أدخل اسم العميل"] : []),
+    ...(isElevated && creditMode === "limit" && (!creditLimit.trim() || !/^\d+(\.\d{1,2})?$/.test(creditLimit.trim()))
+      ? ["أدخل سقف ائتمان صحيحاً أو اختر «نقدي فقط»/«بلا سقف»"]
+      : []),
+  ];
   // حارس فقد البيانات عند تحديث/إغلاق التبويب/مغادرة خارجية.
   useUnsavedGuard(isDirty);
 
@@ -242,7 +247,7 @@ export default function CustomerNew() {
   const wa = whatsappLink(waSource);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 pb-28">
       <PageHeader
         title="إضافة عميل"
         actions={
@@ -299,7 +304,7 @@ export default function CustomerNew() {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-1">
               <Label htmlFor="ph1">
-                الهاتف ١ <span className="text-[10px] text-primary mr-1">رئيسي</span>
+                الهاتف ١ <span className="text-2xs text-primary mr-1">رئيسي</span>
               </Label>
               <IntlPhoneInput id="ph1" value={phone} onChange={onPhoneChange} />
             </div>
@@ -322,7 +327,7 @@ export default function CustomerNew() {
                 }}
               />
               {wa && (
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-2xs text-muted-foreground">
                   واتساب:{" "}
                   <a href={wa} target="_blank" rel="noreferrer" className="text-primary underline" dir="ltr">
                     {displayE164(waSource)}
@@ -353,18 +358,18 @@ export default function CustomerNew() {
                   {m.customerType}
                   {m.city ? ` — ${m.city}` : ""}
                 </span>
-                <span className="rounded border border-[var(--sem-warn)]/40 px-1.5 py-0.5 text-[10px] text-[var(--sem-warn)]">
+                <span className="rounded border border-[var(--sem-warn)]/40 px-1.5 py-0.5 text-2xs text-[var(--sem-warn)]">
                   {m.matchedOn === "phone" ? "تطابق هاتف" : m.matchedOn === "both" ? "تطابق اسم وهاتف" : "تشابه اسم"}
                 </span>
                 {!m.isActive && (
-                  <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">معطَّل</span>
+                  <span className="rounded bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">معطَّل</span>
                 )}
                 <Link href={`/customers/${m.id}/edit`} className="text-xs text-primary underline">
                   فتح البطاقة
                 </Link>
               </div>
             ))}
-            <p className="text-[11px] text-[var(--sem-warn)]">
+            <p className="text-2xs text-[var(--sem-warn)]">
               التحذير لا يمنع الحفظ — إن كان هو العميل نفسه فافتح بطاقته بدل إنشائه من جديد.
             </p>
           </CardContent>
@@ -418,7 +423,7 @@ export default function CustomerNew() {
               ))}
             </AppSelect>
             {tierMismatch && (
-              <p className="text-[11px] text-[var(--sem-warn)]">
+              <p className="text-2xs text-[var(--sem-warn)]">
                 النوع «{customerType}» يُسعَّر عادةً «{PRICE_OPTIONS.find((o) => o.v === suggestedTier(customerType))?.l}».
                 هذه الفئة تُطبَّق تلقائياً في الكاشير.
               </p>
@@ -447,7 +452,7 @@ export default function CustomerNew() {
                   ariaLabel="سقف الائتمان بالدينار"
                 />
               )}
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-2xs text-muted-foreground">
                 {creditMode === "none" && "لا يُباع لهذا العميل آجلاً حتى يُضبط سقف — الأنسب للعميل الجديد."}
                 {creditMode === "limit" && "أقصى دَين آجل مسموح — يُفحص تلقائياً عند كل بيع آجل."}
                 {creditMode === "unlimited" && "بيع آجل بلا حدّ مفروض — استعمله للعملاء الموثوقين فقط."}
@@ -456,7 +461,7 @@ export default function CustomerNew() {
           ) : (
             <div className="space-y-1">
               <Label>سقف الائتمان</Label>
-              <p className="text-[12px] text-muted-foreground h-9 flex items-center">
+              <p className="text-xs text-muted-foreground h-9 flex items-center">
                 يضبطه المدير لاحقاً — العميل الجديد نقدي فقط افتراضياً.
               </p>
             </div>
@@ -501,7 +506,7 @@ export default function CustomerNew() {
               {/* ممنوع `Number()` على مبلغ. و`D()` **ترمي** على مُدخَلٍ جزئيٍّ مشروع («.» عند كتابة
                   «.5») والرميُ هنا **داخل التصيير** ⇒ شاشةٌ بيضاء؛ فالقراءة بـ`moneyInput`. */}
               {moneyInput(openingAmount).greaterThan(0) ? (
-                <p className="text-[11px] text-[var(--sem-warn)]">
+                <p className="text-2xs text-[var(--sem-warn)]">
                   سيُسجَّل قيد رصيد افتتاحي:{" "}
                   {openingDir === "OWED_TO_US"
                     ? `«لنا على العميل» ${fmt(moneyInput(openingAmount).toFixed(2))} د.ع (يبدأ رصيده مديناً لنا).`
@@ -509,7 +514,7 @@ export default function CustomerNew() {
                   يظهر فوراً في كشف حساب العميل والأعمار.
                 </p>
               ) : (
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-2xs text-muted-foreground">
                   اتركه فارغاً إن لم يكن للعميل رصيد سابق. يُنشئ قيد افتتاحي مرجعياً (لا يتكرّر).
                 </p>
               )}
@@ -520,12 +525,14 @@ export default function CustomerNew() {
       </div>
 
       <FormError message={error} />
-      <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 border-t bg-background/95 py-3 backdrop-blur supports-[backdrop-filter]:bg-background/80">
-        <Button onClick={submit} disabled={!can("customers.create") || (create.isPending)} title="Ctrl+S">
-          {create.isPending ? ACTION_LABELS.saving : "حفظ العميل"}
-        </Button>
-        <Button variant="outline" title="Esc" onClick={() => void handleCancel()}>إلغاء</Button>
-      </div>
+      <SaveBar
+        {...saveBarActions}
+        isPending={create.isPending}
+        blockedBy={blockedBy}
+        disabledReason={!can("customers.create") ? "العملية غير مفوضة لحسابك" : null}
+        deferBlockers={!isDirty}
+        saveLabel="حفظ العميل"
+      />
     </div>
   );
 }

@@ -78,7 +78,7 @@ export function CheckoutExtraCharges(props: {
           type="button"
           variant={total.gt(0) ? "secondary" : "ghost"}
           size="sm"
-          className="h-6 px-2 text-[11.5px] font-bold text-primary hover:bg-primary/10"
+          className="h-7 px-2.5 text-xs font-bold text-primary hover:bg-primary/10"
           disabled={props.disabled}
           onClick={() => setOpen(!open)}
         >

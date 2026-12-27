@@ -185,7 +185,7 @@ export function ReceptionQuickReturnCancelModal({
                             </span>
                             <Badge
                               variant={invoiceStatusBadgeVariant(r.status)}
-                              className="text-[11px]"
+                              className="text-2xs"
                             >
                               {invoiceStatusLabel(r.status)}
                             </Badge>
@@ -289,7 +289,7 @@ export function ReceptionQuickReturnCancelModal({
                         </span>
                         <span
                           className={cn(
-                            "rounded-full px-2 py-0.5 text-[11px] font-semibold",
+                            "rounded-full px-2 py-0.5 text-2xs font-semibold",
                             workOrderStatusBadgeCls(wo.status),
                           )}
                         >

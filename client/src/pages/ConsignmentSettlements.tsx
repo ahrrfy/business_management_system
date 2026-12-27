@@ -204,7 +204,7 @@ export default function ConsignmentSettlements() {
                 {(branches.data ?? []).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
               </AppSelect>
               {needsBranchChoice && (
-                <p className="text-[11px] text-destructive">يلزم اختيار الفرع قبل تفعيل التسوية — سند الصرف ينسب لصندوقه.</p>
+                <p className="text-2xs text-destructive">يلزم اختيار الفرع قبل تفعيل التسوية — سند الصرف ينسب لصندوقه.</p>
               )}
             </div>
           ) : (
@@ -268,7 +268,7 @@ export default function ConsignmentSettlements() {
                   <div className="space-y-0.5">
                     <div>{fmt(row.original.owed)}</div>
                     {row.original.exceedsAutoSettle ? (
-                      <Badge variant="default" className="text-[10px] px-1.5 py-0">
+                      <Badge variant="default" className="text-2xs px-1.5 py-0">
                         تجاوز سقف التسوية
                       </Badge>
                     ) : null}
@@ -298,7 +298,7 @@ export default function ConsignmentSettlements() {
                         </div>
                       ) : null}
                       {row.original.abandonedVariantCount && row.original.abandonedVariantCount > 0 ? (
-                        <Badge variant="destructive" className="text-[10px] px-1.5 py-0">
+                        <Badge variant="destructive" className="text-2xs px-1.5 py-0">
                           راكد ({row.original.abandonedVariantCount} صنف &gt; {row.original.abandonedAfterMonths ?? 12} شهر)
                         </Badge>
                       ) : null}

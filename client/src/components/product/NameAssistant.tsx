@@ -74,7 +74,7 @@ export function NameAssistant({ name, onApply, excludeProductId, warnColors = fa
                   <a href={`/products/${s.id}/edit`} target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">
                     {s.name}
                   </a>
-                  {s.isActive ? "" : <span className="ms-1 text-[10px]">(معطَّل)</span>}
+                  {s.isActive ? "" : <span className="ms-1 text-2xs">(معطَّل)</span>}
                 </li>
               ))}
             </ul>

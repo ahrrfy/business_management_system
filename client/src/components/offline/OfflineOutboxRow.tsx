@@ -184,7 +184,7 @@ export function OfflineOutboxRow({
         </span>
         <span
           className={cn(
-            "rounded-full px-2 py-0.5 text-[10px] font-bold",
+            "rounded-full px-2 py-0.5 text-2xs font-bold",
             item.status === "SENT" &&
               "bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]",
             item.status === "PARKED" &&
@@ -216,7 +216,7 @@ export function OfflineOutboxRow({
         </p>
       ) : null}
       {isOtherUserQueued ? (
-        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5 rounded border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2 py-1 text-[11px] text-[var(--sem-warn)]">
+        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5 rounded border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2 py-1 text-xs text-[var(--sem-warn)]">
           <span>التقطت بواسطة مستخدم آخر (#{item.capturedByUserId})</span>
           {elevated && directApi ? (
             <button
@@ -236,7 +236,7 @@ export function OfflineOutboxRow({
                   onStatusNotice?.("تم الترحيل المفوض للعملية بنجاح");
                 })
               }
-              className="rounded border border-[var(--sem-warn)] bg-background px-2 py-0.5 text-[11px] font-bold text-foreground disabled:opacity-50"
+              className="rounded border border-[var(--sem-warn)] bg-background px-2 py-0.5 text-xs font-bold text-foreground disabled:opacity-50"
             >
               ترحيل مفوض (مدير)
             </button>
@@ -249,17 +249,17 @@ export function OfflineOutboxRow({
             <p className="text-destructive">{item.lastError}</p>
           ) : null}
           {isDeactivatedItemError ? (
-            <p className="rounded border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2 py-1 text-[11px] text-[var(--sem-warn)]">
+            <p className="rounded border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2 py-1 text-xs text-[var(--sem-warn)]">
               صنف معطل — محفوظ في طابور الاسترداد الخادمي؛ يمكن للمدير ترحيله من طابور الاسترداد دون فقدان الفاتورة.
             </p>
           ) : null}
           {(error ?? item.lastError ?? "").includes("تصنيف استخدام") ? (
-            <p className="rounded border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2 py-1 text-[11px] text-[var(--sem-warn)]">
+            <p className="rounded border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2 py-1 text-xs text-[var(--sem-warn)]">
               تعارض مع تصنيف استخدام الصنف المحدث بعد التقاط العملية دون اتصال — حفظ الطلب في طابور الاسترداد الخادمي لمراجعة المدير أو تحديث تصنيف الصنف ثم إعادة المحاولة.
             </p>
           ) : null}
           {isFenced ? (
-            <p className="rounded border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2 py-1 text-[11px] text-[var(--sem-warn)]">
+            <p className="rounded border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2 py-1 text-xs text-[var(--sem-warn)]">
               أُلغي هذا المعرف على الخادم قبل الالتزام ولن يقبل بنفس المعرف. اختر «ترحيل بمعرف بديل» إذا تم البيع فعلاً، أو «إسقاط وإنهاء» لإغلاق العنصر من الطابور بأثر تدقيقي.
             </p>
           ) : null}
@@ -268,7 +268,7 @@ export function OfflineOutboxRow({
               type="button"
               disabled={pending}
               onClick={() => void run(handleRetryOrProbe)}
-              className="rounded border px-2 py-1 text-[11px] font-semibold disabled:opacity-50"
+              className="rounded border px-2 py-1 text-xs font-semibold disabled:opacity-50"
             >
               إعادة المحاولة
             </button>
@@ -277,7 +277,7 @@ export function OfflineOutboxRow({
                 type="button"
                 disabled={pending || offline}
                 onClick={() => void run(() => handleReissue())}
-                className="rounded border bg-primary px-2 py-1 text-[11px] font-bold text-primary-foreground disabled:opacity-50"
+                className="rounded border bg-primary px-2 py-1 text-xs font-bold text-primary-foreground disabled:opacity-50"
               >
                 ترحيل بمعرف بديل
               </button>
@@ -292,12 +292,12 @@ export function OfflineOutboxRow({
                   setEmail("");
                   setPassword("");
                 }}
-                className="rounded border px-2 py-1 text-[11px] font-semibold disabled:opacity-50"
+                className="rounded border px-2 py-1 text-xs font-semibold disabled:opacity-50"
               >
                 اعتماد مدير
               </button>
             ) : (
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 إعادة محاولة المرتجع تتطلب صلاحية المالك في الجلسة الحالية.
               </p>
             )}
@@ -311,7 +311,7 @@ export function OfflineOutboxRow({
                   setEmail("");
                   setPassword("");
                 }}
-                className="rounded border px-2 py-1 text-[11px] font-semibold text-destructive disabled:opacity-50"
+                className="rounded border px-2 py-1 text-xs font-semibold text-destructive disabled:opacity-50"
               >
                 إسقاط وإنهاء
               </button>
@@ -319,7 +319,7 @@ export function OfflineOutboxRow({
           </div>
           {approvalOpen && item.kind !== "RETURN" ? (
             <div className="space-y-2 rounded-md border bg-muted/40 p-2">
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 {canReissueSale
                   ? "لإعادة ترحيل العملية بمعرف بديل (أو نقلها لطابور الاسترداد إن أغلقت الوردية): تتحقق هوية المدير خادمياً ويسجل الاعتماد."
                   : "لترحيل بيع رفضه الخادم؛ تتحقق هوية المدير خادمياً ويسجل الاعتماد."}
@@ -366,7 +366,7 @@ export function OfflineOutboxRow({
                     setPassword("");
                   })
                 }
-                className="w-full rounded bg-primary px-2 py-2 text-[11px] font-bold text-primary-foreground disabled:opacity-50"
+                className="w-full rounded bg-primary px-2 py-2 text-xs font-bold text-primary-foreground disabled:opacity-50"
               >
                 {pending
                   ? "قيد الترحيل…"
@@ -378,7 +378,7 @@ export function OfflineOutboxRow({
           ) : null}
           {dismissOpen && canDismiss ? (
             <div className="space-y-2 rounded-md border border-destructive/40 bg-muted/40 p-2">
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 يُنهي العملية من الطابور المحلي نهائياً مع تسجيل القرار في سجل التدقيق الخادمي (بعد التأكد من عدم وجود فاتورة ملتزمة لها).
               </p>
               <Input
@@ -421,7 +421,7 @@ export function OfflineOutboxRow({
                   offline
                 }
                 onClick={() => void run(handleDismiss)}
-                className="w-full rounded bg-destructive px-2 py-2 text-[11px] font-bold text-destructive-foreground disabled:opacity-50"
+                className="w-full rounded bg-destructive px-2 py-2 text-xs font-bold text-destructive-foreground disabled:opacity-50"
               >
                 {pending ? "قيد الإنهاء…" : "تأكيد الإسقاط والإنهاء"}
               </button>

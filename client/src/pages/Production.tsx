@@ -190,14 +190,14 @@ export default function Production() {
               )}
 
               {mainSku && (
-                <span className="text-[10px] font-mono bg-muted/60 text-muted-foreground px-1 rounded border border-border/40">
+                <span className="text-2xs font-mono bg-muted/60 text-muted-foreground px-1 rounded border border-border/40">
                   {mainSku}
                 </span>
               )}
 
               {moreCount > 0 && (
                 <span
-                  className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium bg-secondary text-secondary-foreground"
+                  className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-2xs font-medium bg-secondary text-secondary-foreground"
                   title={outputs
                     .map((o: any) =>
                       `${o.productName}${o.variantName ? ` (${o.variantName})` : ""}: ${formatQuantity(o.quantity)}${o.unitName ? ` ${o.unitName}` : ""}`
@@ -219,13 +219,13 @@ export default function Production() {
                   <span className="truncate max-w-[150px]">{r.recipeName}</span>
                 </span>
               ) : (
-                <span className="text-[11px] text-muted-foreground/70 italic">إنتاج يدوي</span>
+                <span className="text-2xs text-muted-foreground/70 italic">إنتاج يدوي</span>
               )}
 
               {/* وسام البكج */}
               {r.bundleInfo?.isBundlePart && (
                 <span
-                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium bg-[var(--stock-low)]/10 text-[var(--stock-low)] border border-[var(--stock-low)]/30"
+                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-2xs font-medium bg-[var(--stock-low)]/10 text-[var(--stock-low)] border border-[var(--stock-low)]/30"
                   title={r.bundleInfo.groupRef ? `مرجع الحزمة: ${r.bundleInfo.groupRef}` : undefined}
                 >
                   <Boxes aria-hidden className="size-3 shrink-0" />
@@ -236,7 +236,7 @@ export default function Production() {
               {/* وسام الإنتاج المتعدد */}
               {r.multiRecipeInfo?.isMultiRecipe && (
                 <span
-                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium bg-[var(--status-pending)]/10 text-[var(--status-pending)] border border-[var(--status-pending)]/30"
+                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-2xs font-medium bg-[var(--status-pending)]/10 text-[var(--status-pending)] border border-[var(--status-pending)]/30"
                   title={r.multiRecipeInfo.groupRef ? `مرجع الدفعة: ${r.multiRecipeInfo.groupRef}` : undefined}
                 >
                   <Layers aria-hidden className="size-3 shrink-0" />
@@ -247,7 +247,7 @@ export default function Production() {
               {/* وسام أمر الشغل إن وجد */}
               {r.linkedWorkOrderId && (
                 <span
-                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium bg-primary/10 text-primary border border-primary/25"
+                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-2xs font-medium bg-primary/10 text-primary border border-primary/25"
                 >
                   <FileText aria-hidden className="size-3 shrink-0" />
                   أمر شغل #{r.linkedWorkOrderId}
@@ -339,7 +339,7 @@ export default function Production() {
             filters={
               <div className="flex flex-wrap items-end gap-2">
                 <FilterField label="الحالة" className="w-36">
-                  <AppSelect size="sm" value={f.status} onValueChange={(v) => patchFilters({ status: v })} placeholder="— الكل —">
+                  <AppSelect aria-label="الحالة" size="sm" value={f.status} onValueChange={(v) => patchFilters({ status: v })} placeholder="— الكل —">
                     <option value="">— الكل —</option>
                     <option value="CONFIRMED">مُرحَّل</option>
                     <option value="CANCELLED">ملغى</option>
@@ -356,10 +356,10 @@ export default function Production() {
                   />
                 </FilterField>
                 <FilterField label="من">
-                  <Input type="date" className={dateCls} value={f.from} onChange={(e) => patchFilters({ from: e.target.value })} />
+                  <Input type="date" aria-label="من تاريخ" className={dateCls} value={f.from} onChange={(e) => patchFilters({ from: e.target.value })} />
                 </FilterField>
                 <FilterField label="إلى">
-                  <Input type="date" className={dateCls} value={f.to} onChange={(e) => patchFilters({ to: e.target.value })} />
+                  <Input type="date" aria-label="إلى تاريخ" className={dateCls} value={f.to} onChange={(e) => patchFilters({ to: e.target.value })} />
                 </FilterField>
               </div>
             }

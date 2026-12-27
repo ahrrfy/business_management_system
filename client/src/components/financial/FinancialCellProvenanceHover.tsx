@@ -109,7 +109,7 @@ function ProvenanceCardBody({ data }: { data: FinancialCellProvenancePayload }) 
             <div className="min-w-0 flex-1">
               <span
                 className={cn(
-                  "inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-semibold border",
+                  "inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-2xs font-semibold border",
                   config.textColor,
                   config.bgColor,
                   config.borderColor
@@ -121,7 +121,7 @@ function ProvenanceCardBody({ data }: { data: FinancialCellProvenancePayload }) 
               <h4 className="text-xs font-bold text-foreground mt-1 truncate">{data.title}</h4>
             </div>
             <div className="text-end shrink-0">
-              <div className="text-[10px] text-muted-foreground font-medium">المبلغ الإجمالي</div>
+              <div className="text-2xs text-muted-foreground font-medium">المبلغ الإجمالي</div>
               <div className={cn("text-sm font-bold font-mono tabular-nums", config.textColor)}>
                 {formattedTotal}
               </div>
@@ -174,7 +174,7 @@ function ProvenanceCardBody({ data }: { data: FinancialCellProvenancePayload }) 
             </div>
           )}
           {auditDetails && (
-            <div className="pt-1 text-[10px] text-muted-foreground border-t border-border/30 truncate">
+            <div className="pt-1 text-2xs text-muted-foreground border-t border-border/30 truncate">
               {auditDetails}
             </div>
           )}
@@ -183,7 +183,7 @@ function ProvenanceCardBody({ data }: { data: FinancialCellProvenancePayload }) 
         {/* قسم البنود الفرعية */}
         {hasSubItems && data.subItems && (
           <div className="p-2 border-b border-border/40">
-            <div className="flex items-center justify-between px-1 mb-1.5 text-[11px] font-semibold text-muted-foreground">
+            <div className="flex items-center justify-between px-1 mb-1.5 text-2xs font-semibold text-muted-foreground">
               <span className="flex items-center gap-1">
                 <Layers className="size-3 shrink-0" aria-hidden="true" />
                 تفاصيل البنود ({data.subItems.length})
@@ -196,7 +196,7 @@ function ProvenanceCardBody({ data }: { data: FinancialCellProvenancePayload }) 
                   <div className="min-w-0 flex-1 pe-2">
                     <div className="font-medium text-foreground truncate">{item.label}</div>
                     {(item.quantity != null || item.unitPrice != null || item.note) && (
-                      <div className="text-[10px] text-muted-foreground truncate">
+                      <div className="text-2xs text-muted-foreground truncate">
                         {item.quantity != null && `${item.quantity} × `}
                         {item.unitPrice != null && formatIqd(item.unitPrice)}
                         {item.note && ` (${item.note})`}
@@ -216,7 +216,7 @@ function ProvenanceCardBody({ data }: { data: FinancialCellProvenancePayload }) 
         {data.warnings && data.warnings.length > 0 && (
           <div className="p-2 space-y-1 bg-[var(--sem-warn-bg)]/40 border-b border-[var(--sem-warn)]/20">
             {data.warnings.map((w, i) => (
-              <div key={i} className="flex items-center gap-1.5 text-[11px] text-[var(--sem-warn)] font-medium">
+              <div key={i} className="flex items-center gap-1.5 text-2xs text-[var(--sem-warn)] font-medium">
                 <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
                 <span>{w}</span>
               </div>
@@ -226,7 +226,7 @@ function ProvenanceCardBody({ data }: { data: FinancialCellProvenancePayload }) 
 
         {/* ملاحظات */}
         {(data.notes || data.note) && (
-          <div className="px-3 py-1.5 text-[11px] text-muted-foreground italic border-b border-border/30 bg-muted/10">
+          <div className="px-3 py-1.5 text-2xs text-muted-foreground italic border-b border-border/30 bg-muted/10">
             {data.notes || data.note}
           </div>
         )}

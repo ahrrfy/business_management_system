@@ -168,6 +168,7 @@ export function EmployeeSpotBonusesPanel({
                         variant="ghost"
                         size="sm"
                         className="h-7 px-2 text-xs"
+                        aria-label="طباعة قرار المكافأة"
                         title="طباعة قرار المكافأة"
                         onClick={() =>
                           printHrDecisionNotice({

@@ -348,7 +348,7 @@ describe("employee advance drawer custody and reporting", () => {
 
     await expect(
       disburseEmployeeLoan(executorActor, requestId),
-    ).rejects.toThrow(/رصيد الدرج المتاح.*أقل من المطلوب/);
+    ).rejects.toThrow(/رصيد الدرج غير كافٍ/);
     await expectNoFinancialEffect(requestId);
   });
 });

@@ -62,7 +62,7 @@ export function CustomerNoteForm({ initial, onSubmit, onCancel, submitting, subm
           placeholder="مثال: اتصل العميل ووعد بالدفع نهاية الأسبوع…"
           maxLength={2000}
         />
-        <p className="text-[11px] text-muted-foreground text-left" dir="ltr">{trimmed.length}/2000</p>
+        <p className="text-2xs text-muted-foreground text-left" dir="ltr">{trimmed.length}/2000</p>
       </div>
       <div className="space-y-1 max-w-xs">
         <Label htmlFor="customer-note-followup">تاريخ متابعة (اختياري)</Label>

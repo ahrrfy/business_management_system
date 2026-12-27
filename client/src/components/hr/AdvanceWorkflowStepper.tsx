@@ -11,7 +11,8 @@ export function AdvanceWorkflowStepper({
 
   return (
     <div
-      className="mt-1 flex flex-wrap items-center gap-1 text-[11px]"
+      role="group"
+      className="mt-1 flex flex-wrap items-center gap-1 text-2xs"
       aria-label="مراحل دورة السلفة"
     >
       {ADVANCE_WORKFLOW_STEPS.map((s) => {
@@ -22,9 +23,9 @@ export function AdvanceWorkflowStepper({
             key={s.key}
             className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 ${
               done
-                ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                ? "bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]"
                 : active
-                  ? "bg-amber-500/15 font-medium text-amber-800 dark:text-amber-300"
+                  ? "bg-[var(--sem-warn-bg)] font-medium text-[var(--sem-warn)]"
                   : "bg-muted text-muted-foreground"
             }`}
           >

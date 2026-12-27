@@ -185,7 +185,7 @@ async function assertCatalogUniqueness(tx: Tx, input: CreateProductInput) {
   for (const v of input.variants) {
     const s = v.sku.trim();
     if (!s) continue;
-    if (seenSku.has(s)) throw new TRPCError({ code: "CONFLICT", message: `الرمز ${s} (SKU) مكرّر بين المتغيّرات — لكل متغيّر رمز فريد.` });
+    if (seenSku.has(s)) throw new TRPCError({ code: "CONFLICT", message: `رمز الصنف ${s} مكرّر بين المتغيّرات — لكل متغيّر رمز فريد.` });
     seenSku.add(s);
   }
 }
@@ -322,7 +322,7 @@ export async function createProduct(
       throw new TRPCError({ code: "BAD_REQUEST", message: "لا يُسمَح برصيد افتتاحي على البكج — مخزونه هو مخزون مكوّناته" });
     }
     if (input.recipe && input.recipe.length) {
-      throw new TRPCError({ code: "BAD_REQUEST", message: "وصفة الإنتاج لا تُدار على البكج — استعمل bundleComponents" });
+      throw new TRPCError({ code: "BAD_REQUEST", message: "وصفة الإنتاج لا تُدار على البكج — استخدم مكوّنات البكج بدلاً منها" });
     }
   }
   // CATALOG-SURGICAL-20261107 (الدفعة ١): يبدأ تعريف الصنف برصيد صفري. نرفض الافتتاح الموجب/السالب

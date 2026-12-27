@@ -90,7 +90,7 @@ export function ProductScanIdentityCard({
               ) : (
                 <ImageOff aria-hidden className="size-6" />
               )}
-              <span className="text-[10px] font-semibold leading-4">
+              <span className="text-2xs font-semibold leading-4">
                 {loading
                   ? "جارٍ تحميل الهوية"
                   : imageFailed
@@ -136,7 +136,7 @@ export function ProductScanIdentityCard({
           ) : null}
 
           <div className="mt-2 rounded-md border bg-background px-2.5 py-2">
-            <p className="flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground">
+            <p className="flex items-center gap-1.5 text-2xs font-semibold text-muted-foreground">
               <Barcode aria-hidden className="size-3.5" />
               {barcode || scanMatch ? "الباركود الممسوح" : "رمز المادة"}
             </p>
@@ -147,7 +147,7 @@ export function ProductScanIdentityCard({
 
           {!loading && showAliasPrimaryBarcode ? (
             <div className="mt-2 rounded-md border bg-background px-2.5 py-2">
-              <p className="flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground">
+              <p className="flex items-center gap-1.5 text-2xs font-semibold text-muted-foreground">
                 <Barcode aria-hidden className="size-3.5" />
                 الباركود الأساسي للوحدة
               </p>
@@ -158,7 +158,7 @@ export function ProductScanIdentityCard({
           ) : null}
 
           {!loading && sku !== shownCode ? (
-            <p className="mt-1.5 truncate text-[11px] text-muted-foreground">
+            <p className="mt-1.5 truncate text-2xs text-muted-foreground">
               رمز الصنف: <span className="font-mono" dir="ltr">{sku}</span>
             </p>
           ) : null}

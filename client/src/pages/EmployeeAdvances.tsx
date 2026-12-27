@@ -378,11 +378,11 @@ export default function EmployeeAdvances() {
         <div className="flex items-center gap-2.5">
           <EmpAvatar name={row.original.employeeName} sizePx={30} />
           <div>
-            <div className="font-medium text-[13px]">
+            <div className="font-medium text-sm">
               {row.original.employeeName}
             </div>
             {(row.original.position || row.original.note) && (
-              <div className="text-[11px] text-muted-foreground">
+              <div className="text-2xs text-muted-foreground">
                 {[row.original.position, row.original.note]
                   .filter(Boolean)
                   .join(" · ")}
@@ -886,7 +886,7 @@ export default function EmployeeAdvances() {
                       {iqd(bucket.amount)}
                     </bdi>
                     <span className="text-muted-foreground">د.ع</span>
-                    <span className="rounded bg-background/80 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-muted-foreground border border-border/60">
+                    <span className="rounded bg-background/80 px-1.5 py-0.5 text-2xs font-semibold tabular-nums text-muted-foreground border border-border/60">
                       {bucket.count}
                     </span>
                   </div>

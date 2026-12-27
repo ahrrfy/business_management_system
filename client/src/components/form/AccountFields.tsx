@@ -38,6 +38,7 @@ import {
 import { trpc } from "@/lib/trpc";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ROLE_OPTIONS } from "@/lib/roles";
+import { selectClsFull as selectCls } from "@/lib/ui/formStyles";
 import { AlertTriangle, Check, Zap } from "lucide-react";
 
 /**
@@ -46,9 +47,6 @@ import { AlertTriangle, Check, Zap } from "lucide-react";
  * جديد» بلا حقول الاسم/الوظيفة لأنها تُؤخذ من بيانات الموظف). إبقاء الحقول والسياسات في مكوّن واحد
  * يمنع انحراف الشاشتين. التحقّق المشترك عبر validateAccount + بناء الـoverride عبر accountPermsPayload.
  */
-
-const selectCls =
-  "h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
 
 
 
@@ -340,7 +338,7 @@ export function AccountFields({
                 onBlur={() => void maybeAutoSuggest()}
                 placeholder="مثال: علي محمد حسين"
               />
-              <p className="text-[11px] text-muted-foreground">يكفي معرّف دخول واحد: اسم المستخدم أو البريد الإلكتروني.</p>
+              <p className="text-xs text-muted-foreground">يكفي معرّف دخول واحد: اسم المستخدم أو البريد الإلكتروني.</p>
             </div>
           )}
           <div className="space-y-1">
@@ -358,8 +356,8 @@ export function AccountFields({
               placeholder="مثال: marwa.ibrahim"
               className={usernameError ? "border-destructive" : usernameChecked && !usernameError ? "border-[var(--sem-pos)]" : ""}
             />
-            {usernameError && <p className="text-[11px] text-destructive">{usernameError}</p>}
-            {usernameChecked && !usernameError && value.username.trim() && <p className="text-[11px] text-[var(--sem-pos)] inline-flex items-center gap-1"><Check aria-hidden className="size-3.5" /> اسم المستخدم متاح</p>}
+            {usernameError && <p className="text-xs text-destructive">{usernameError}</p>}
+            {usernameChecked && !usernameError && value.username.trim() && <p className="text-xs text-[var(--sem-pos)] inline-flex items-center gap-1"><Check aria-hidden className="size-3.5" /> اسم المستخدم متاح</p>}
           </div>
           <div className="space-y-1">
             <Label htmlFor="acc-email">
@@ -374,8 +372,8 @@ export function AccountFields({
               placeholder="name@company.com"
               className={emailError ? "border-destructive" : emailChecked && !emailError ? "border-[var(--sem-pos)]" : ""}
             />
-            {emailError && <p className="text-[11px] text-destructive">{emailError}</p>}
-            {emailChecked && !emailError && <p className="text-[11px] text-[var(--sem-pos)] inline-flex items-center gap-1"><Check aria-hidden className="size-3.5" /> البريد متاح</p>}
+            {emailError && <p className="text-xs text-destructive">{emailError}</p>}
+            {emailChecked && !emailError && <p className="text-xs text-[var(--sem-pos)] inline-flex items-center gap-1"><Check aria-hidden className="size-3.5" /> البريد متاح</p>}
           </div>
           <div className="space-y-1">
             <div className="flex items-center justify-between">
@@ -385,12 +383,12 @@ export function AccountFields({
               </Button>
             </div>
             <PasswordInput id="acc-pw" value={value.password} onChange={(v) => onChange({ password: v })} autoComplete="new-password" />
-            <p className="text-[11px] text-muted-foreground">{PASSWORD_POLICY_MSG}</p>
+            <p className="text-xs text-muted-foreground">{PASSWORD_POLICY_MSG}</p>
           </div>
           <div className="space-y-1">
             <Label htmlFor="acc-pw2">تأكيد كلمة المرور *</Label>
             <PasswordInput id="acc-pw2" value={value.passwordConfirm} onChange={(v) => onChange({ passwordConfirm: v })} invalid={pwMismatch} autoComplete="new-password" />
-            {pwMismatch && <p className="text-[11px] text-destructive">لا يطابق كلمة المرور.</p>}
+            {pwMismatch && <p className="text-xs text-destructive">لا يطابق كلمة المرور.</p>}
           </div>
           <div className="flex items-center gap-2 md:col-span-2">
             <input
@@ -431,7 +429,7 @@ export function AccountFields({
                 value={value.accessExpiryDate ?? ""}
                 onChange={(e) => onChange({ accessExpiryDate: e.target.value })}
               />
-              <p className="text-[11px] text-muted-foreground">اتركه فارغاً للحساب الدائم، أو حدّد تاريخاً لموظفي التدريب والمواسم.</p>
+              <p className="text-xs text-muted-foreground">اتركه فارغاً للحساب الدائم، أو حدّد تاريخاً لموظفي التدريب والمواسم.</p>
             </div>
           </CardContent>
         </Card>
@@ -458,9 +456,9 @@ export function AccountFields({
               )}
             </select>
             {value.customRoleId ? (
-              <p className="text-[11px] text-muted-foreground">صلاحيات هذا الدور محفوظة فيه — تُدار من شاشة «الأدوار والصلاحيات».</p>
+              <p className="text-xs text-muted-foreground">صلاحيات هذا الدور محفوظة فيه — تُدار من شاشة «الأدوار والصلاحيات».</p>
             ) : roleInfo ? (
-              <p className="text-[11px] text-muted-foreground">{roleInfo.description}</p>
+              <p className="text-xs text-muted-foreground">{roleInfo.description}</p>
             ) : null}
           </div>
           <div className="space-y-1">
@@ -476,7 +474,7 @@ export function AccountFields({
               ))}
             </select>
             {branchWarn && (
-              <p className="text-[11px] text-[var(--sem-warn)] inline-flex items-center gap-1">
+              <p className="text-xs text-[var(--sem-warn)] inline-flex items-center gap-1">
                 <AlertTriangle aria-hidden className="size-3.5" /> الحساب غير الإداري يجب أن يرتبط بفرع. اختر الفرع قبل الحفظ.
               </p>
             )}
@@ -530,7 +528,7 @@ export function AccountFields({
           <CardTitle className="text-base">
             بطاقات الصلاحيات التشغيلية والاستثناءات الفردية
             {customCount > 0 && (
-              <span className="text-[10px] font-medium text-primary mr-2 align-middle">{customCount} مخصّص</span>
+              <span className="text-2xs font-medium text-primary mr-2 align-middle">{customCount} مخصّص</span>
             )}
           </CardTitle>
           <Button

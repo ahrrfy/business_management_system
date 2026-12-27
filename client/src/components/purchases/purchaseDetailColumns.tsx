@@ -52,7 +52,7 @@ export function poItemColumns(isUsd: boolean): ColumnDef<PoItemRow, unknown>[] {
             </div>
             {it.sku ? (
               <span
-                className="text-[11px] text-muted-foreground font-mono"
+                className="text-2xs text-muted-foreground font-mono"
                 dir="ltr"
               >
                 {it.sku}

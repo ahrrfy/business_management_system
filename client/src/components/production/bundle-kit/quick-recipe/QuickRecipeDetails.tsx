@@ -132,7 +132,7 @@ export function QuickRecipeCostFields({ draft }: { draft: QuickRecipeDraft }) {
           {costs.batchMultiple > 1 && (
             <Badge
               variant="outline"
-              className="border-[var(--sem-warn)] text-[var(--sem-warn)] text-[10px] whitespace-nowrap shrink-0"
+              className="border-[var(--sem-warn)] text-[var(--sem-warn)] text-2xs whitespace-nowrap shrink-0"
             >
               مضاعف الدفعة: {costs.batchMultiple} وحدات
             </Badge>
@@ -141,7 +141,7 @@ export function QuickRecipeCostFields({ draft }: { draft: QuickRecipeDraft }) {
 
         <div className="grid grid-cols-3 gap-2 text-center text-xs">
           <div className="rounded bg-background p-2 border">
-            <div className="text-[10px] text-muted-foreground">
+            <div className="text-2xs text-muted-foreground">
               كلفة المواد الخام
             </div>
             <div className="font-mono font-bold text-foreground mt-0.5">
@@ -149,7 +149,7 @@ export function QuickRecipeCostFields({ draft }: { draft: QuickRecipeDraft }) {
             </div>
           </div>
           <div className="rounded bg-background p-2 border">
-            <div className="text-[10px] text-muted-foreground">
+            <div className="text-2xs text-muted-foreground">
               أجور العمالة
             </div>
             <div className="font-mono font-bold text-foreground mt-0.5">
@@ -157,7 +157,7 @@ export function QuickRecipeCostFields({ draft }: { draft: QuickRecipeDraft }) {
             </div>
           </div>
           <div className="rounded bg-background p-2 border border-primary/30">
-            <div className="text-[10px] text-primary font-medium">
+            <div className="text-2xs text-primary font-medium">
               التكلفة المعيارية شاملة الهدر
             </div>
             <div className="font-mono font-bold text-primary mt-0.5">

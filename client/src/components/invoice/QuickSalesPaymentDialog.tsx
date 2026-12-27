@@ -953,7 +953,7 @@ export function QuickSalesPaymentDialog({
                         setMethod("CARD");
                       }
                     }}
-                    className="size-3.5"
+                    className="size-4 rounded-[5px] border-input accent-primary focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]"
                   />
                   <span>
                     شمل أجرة التوصيل بالبطاقة لصالح المندوب ({fmt(effCourierFeeD.toFixed(2))} د.ع)
@@ -970,7 +970,7 @@ export function QuickSalesPaymentDialog({
                   checked={confirmDeliveryNow && canConfirmDeliveryCheckbox}
                   disabled={cannotClose || !canConfirmDeliveryCheckbox}
                   onChange={(e) => setConfirmDeliveryNow(e.target.checked)}
-                  className="size-3.5"
+                  className="size-4 rounded-[5px] border-input accent-primary focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]"
                 />
                 <span>
                   تأكيد تسليم الطرد الآن
@@ -997,7 +997,7 @@ export function QuickSalesPaymentDialog({
                       if (q > 0) setPreDispatchFeeInput(D(q).toFixed(2));
                     }
                   }}
-                  className="size-3.5"
+                  className="size-4 rounded-[5px] border-input accent-primary focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]"
                 />
                 <Truck aria-hidden className="size-3.5 shrink-0" />
                 <span>قبض اجرة التوصيل الان مع الدفعة (امانة للمندوب عند الاسناد)</span>
@@ -1014,7 +1014,7 @@ export function QuickSalesPaymentDialog({
                     placeholder="مثال: 5000"
                     ariaLabel="مبلغ اجرة التوصيل"
                   />
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-xs text-muted-foreground">
                     تقبض الان مع الدفعة وتتعرف عليها نافذة الاسناد تلقائيا بلا مطالبة الزبون مرة ثانية.
                   </p>
                 </div>
@@ -1057,7 +1057,7 @@ export function QuickSalesPaymentDialog({
           {!isInvoiceDead ? (
             <p
               data-testid="live-payment-impact-bar"
-              className="rounded-md border bg-muted/30 px-2.5 py-2 text-[11px] font-semibold leading-relaxed tabular-nums"
+              className="rounded-md border bg-muted/30 px-2.5 py-2 text-xs font-semibold leading-relaxed tabular-nums"
             >
               يدخل درجك النقدي: <span dir="ltr">{fmt(cashIntoDrawerD.toFixed(2))}</span> د.ع · يُسجَّل على البطاقة:{" "}
               <span dir="ltr">{fmt(cardRecordedD.toFixed(2))}</span> د.ع ·{" "}

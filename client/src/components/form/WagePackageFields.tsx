@@ -189,7 +189,7 @@ export function WagePackageFields({ value, onChange, disabled = false }: WagePac
           </Button>
         </div>
         <div className="rounded-md border divide-y">
-          <div className="grid grid-cols-3 gap-2 bg-muted/50 px-2 py-1 text-[11px] font-medium">
+          <div className="grid grid-cols-3 gap-2 bg-muted/50 px-2 py-1 text-xs font-medium">
             <span>اليوم</span><span className="text-center">ساعات الدوام المطلوبة</span><span className="text-center">سعر الساعة (د.ع — اتركه فارغاً للاشتقاق التلقائي)</span>
           </div>
           {WEEK_DAYS.map((d) => (
@@ -212,7 +212,7 @@ export function WagePackageFields({ value, onChange, disabled = false }: WagePac
               />
             </div>
           ))}
-          <div className="grid grid-cols-3 gap-2 px-2 py-1.5 text-[11px] bg-muted/30">
+          <div className="grid grid-cols-3 gap-2 px-2 py-1.5 text-xs bg-muted/30">
             <span className="font-medium">مجموع ساعات الأسبوع</span>
             <span className="text-center tabular-nums font-medium" dir="ltr">
               {WEEK_DAYS.reduce((t, d) => t + (Number(schedule[d]?.hours) || 0), 0)} ساعة

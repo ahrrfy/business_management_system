@@ -323,6 +323,7 @@ export function WorkOrderRefundApprovalRow({
               <Input
                 value={reason}
                 maxLength={200}
+                aria-label="سبب تعذر الرد الخارجي أو ملاحظة التسوية البديلة"
                 placeholder="سبب تعذر الرد الخارجي / ملاحظة التسوية البديلة"
                 onChange={(e) => onReasonChange?.(e.target.value)}
               />

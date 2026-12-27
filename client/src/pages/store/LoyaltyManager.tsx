@@ -323,12 +323,14 @@ export default function LoyaltyManager() {
           <CardContent className="grid gap-4 md:grid-cols-2">
             <Field label="اسم البرنامج" required className="md:col-span-2">
               <Input
+                aria-label="اسم البرنامج"
                 value={form.name}
                 onChange={(event) => setForm({ ...form, name: event.target.value })}
               />
             </Field>
             <Field label="الحالة">
               <AppSelect
+                aria-label="حالة البرنامج"
                 value={form.status}
                 onValueChange={(value) =>
                   setForm({ ...form, status: value as FormState["status"] })
@@ -341,6 +343,7 @@ export default function LoyaltyManager() {
             </Field>
             <Field label="نقاط لكل دينار">
               <Input
+                aria-label="نقاط لكل دينار"
                 dir="ltr"
                 inputMode="decimal"
                 value={form.pointsPerIqd}
@@ -351,6 +354,7 @@ export default function LoyaltyManager() {
             </Field>
             <Field label="قيمة الخصم لكل نقطة (د.ع)">
               <Input
+                aria-label="قيمة الخصم لكل نقطة بالدينار"
                 dir="ltr"
                 inputMode="decimal"
                 value={form.iqdDiscountPerPoint}
@@ -361,6 +365,7 @@ export default function LoyaltyManager() {
             </Field>
             <Field label="أدنى نقاط للاستبدال">
               <Input
+                aria-label="أدنى نقاط للاستبدال"
                 dir="ltr"
                 inputMode="numeric"
                 value={form.minRedeemPoints}
@@ -371,6 +376,7 @@ export default function LoyaltyManager() {
             </Field>
             <Field label="أعلى نسبة خصم للطلب">
               <Input
+                aria-label="أعلى نسبة خصم للطلب"
                 dir="ltr"
                 inputMode="numeric"
                 value={form.maxRedeemPercent}
@@ -381,6 +387,7 @@ export default function LoyaltyManager() {
             </Field>
             <Field label="انتهاء النقاط بعد (يوم)">
               <Input
+                aria-label="انتهاء النقاط بعد بالأيام"
                 dir="ltr"
                 inputMode="numeric"
                 placeholder="بدون انتهاء"
@@ -490,6 +497,7 @@ export default function LoyaltyManager() {
           </div>
           <Field label="مقدار التعديل (+ اضافة / - خصم)">
             <Input
+              aria-label="مقدار تعديل النقاط"
               dir="ltr"
               inputMode="decimal"
               placeholder="مثال: 100 او -50"
@@ -499,6 +507,7 @@ export default function LoyaltyManager() {
           </Field>
           <Field label="سبب التسوية التدقيقي">
             <Input
+              aria-label="سبب التسوية التدقيقي"
               maxLength={200}
               placeholder="مثال: تعويض خدمة عملاء معتمد"
               value={adjReason}
@@ -556,6 +565,7 @@ export default function LoyaltyManager() {
           <CardTitle className="text-base">سجل حركات نقاط الولاء</CardTitle>
           <div className="w-52">
             <AppSelect
+              aria-label="تصفية حركات نقاط الولاء"
               value={ledgerFilter}
               onValueChange={(value) => setLedgerFilter(value as LedgerFilterType)}
             >

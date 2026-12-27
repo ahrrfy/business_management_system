@@ -139,7 +139,7 @@ export default function TreasuryTransfers() {
         header: "التحويل / الإيصالات",
         accessorKey: "transferNumber",
         cell: ({ row }) => (
-          <div className="min-w-44 space-y-0.5 text-[11px]" dir="ltr">
+          <div className="min-w-44 space-y-0.5 text-2xs" dir="ltr">
             <div className="font-mono font-semibold">
               {row.original.transferNumber}
             </div>
@@ -193,7 +193,7 @@ export default function TreasuryTransfers() {
             (row.original as { sentReceiptApprovalStatus?: string | null }).sentReceiptApprovalStatus === "PENDING_APPROVAL";
           return (
             <span
-              className={`text-[11px] rounded-full px-2 py-0.5 ${
+              className={`text-2xs rounded-full px-2 py-0.5 ${
                 isPendingApproval ? "badge-status-pending" : STATUS_CLS[row.original.status]
               }`}
             >
@@ -213,7 +213,7 @@ export default function TreasuryTransfers() {
                 {row.original.sentByName ?? `#${row.original.sentBy}`}
               </span>
             </div>
-            <div className="text-[11px] text-muted-foreground" dir="ltr">
+            <div className="text-2xs text-muted-foreground" dir="ltr">
               {fmtDT(row.original.sentAt)}
             </div>
             <div>
@@ -222,7 +222,7 @@ export default function TreasuryTransfers() {
                 (row.original.receivedBy ? `#${row.original.receivedBy}` : "—")}
             </div>
             {row.original.receivedAt && (
-              <div className="text-[11px] text-muted-foreground" dir="ltr">
+              <div className="text-2xs text-muted-foreground" dir="ltr">
                 {fmtDT(row.original.receivedAt)}
               </div>
             )}
@@ -252,7 +252,7 @@ export default function TreasuryTransfers() {
                 >
                   السبب: {row.original.cancellationReason || "غير موثق"}
                 </p>
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-2xs text-muted-foreground">
                   ألغى:{" "}
                   {row.original.cancelledByName ??
                     (row.original.cancelledBy
@@ -260,7 +260,7 @@ export default function TreasuryTransfers() {
                       : "—")}
                 </p>
                 {row.original.cancelledAt && (
-                  <p className="text-[11px] text-muted-foreground" dir="ltr">
+                  <p className="text-2xs text-muted-foreground" dir="ltr">
                     {fmtDT(row.original.cancelledAt)}
                   </p>
                 )}
@@ -278,7 +278,7 @@ export default function TreasuryTransfers() {
               row.original.integrityWarnings.map((warning) => (
                 <span
                   key={warning}
-                  className="rounded-full badge-status-cancelled px-2 py-0.5 text-[10px]"
+                  className="rounded-full badge-status-cancelled px-2 py-0.5 text-2xs"
                 >
                   {TRANSFER_WARNING_LABEL[warning] ?? warning}
                 </span>
@@ -477,7 +477,32 @@ export default function TreasuryTransfers() {
       {/* Tabs + filter */}
       <Card className="p-3">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-0.5 rounded-md border bg-background p-0.5">
+          <div
+            role="tablist"
+            aria-label="اتجاه تحويلات الخزينة"
+            onKeyDown={(e) => {
+              const visible = (["outgoing", "incoming", isAdmin ? "all" : null].filter(Boolean) as Tab[]);
+              const idx = visible.indexOf(tab);
+              if (idx < 0) return;
+              const nextIdx =
+                e.key === "ArrowLeft"
+                  ? (idx + 1) % visible.length
+                  : e.key === "ArrowRight"
+                    ? (idx - 1 + visible.length) % visible.length
+                    : e.key === "Home"
+                      ? 0
+                      : e.key === "End"
+                        ? visible.length - 1
+                        : -1;
+              if (nextIdx >= 0) {
+                e.preventDefault();
+                setTab(visible[nextIdx]);
+                const btns = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+                btns[nextIdx]?.focus();
+              }
+            }}
+            className="inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] backdrop-blur-lg [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
             {(
               ["outgoing", "incoming", isAdmin ? "all" : null].filter(
                 Boolean,
@@ -485,11 +510,16 @@ export default function TreasuryTransfers() {
             ).map((t) => (
               <button
                 key={t}
+                type="button"
+                role="tab"
+                tabIndex={tab === t ? 0 : -1}
+                aria-selected={tab === t}
+                onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
                 onClick={() => setTab(t)}
                 className={
                   tab === t
-                    ? "px-3 py-1.5 rounded-sm bg-primary text-primary-foreground text-sm"
-                    : "px-3 py-1.5 rounded-sm text-muted-foreground hover:text-foreground text-sm"
+                    ? "inline-flex min-h-8 shrink-0 items-center whitespace-nowrap rounded-lg border border-border/80 bg-[var(--macos-pill-bg,var(--card))] px-3 py-1 text-sm font-semibold text-foreground shadow-[var(--macos-pill-shadow)] transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))] dark:border-[#2a3850]"
+                    : "inline-flex min-h-8 shrink-0 items-center whitespace-nowrap rounded-lg border border-transparent px-3 py-1 text-sm text-muted-foreground transition-[color,background-color,border-color,box-shadow,transform] duration-150 hover:text-foreground active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]"
                 }
               >
                 {t === "outgoing"
@@ -501,6 +531,7 @@ export default function TreasuryTransfers() {
             ))}
           </div>
           <AppSelect
+            aria-label="حالة التحويل"
             className="h-9"
             value={status}
             onValueChange={(value) => setStatus(value as Status)}
@@ -591,14 +622,34 @@ export default function TreasuryTransfers() {
 
       {/* Cancel dialog */}
       {cancellingId !== null && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <Card className="w-full max-w-md p-5">
-            <h3 className="text-lg font-semibold mb-2">إلغاء التحويل</h3>
+        <div
+          className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+          onClick={() => {
+            setCancellingId(null);
+            setCancelReason("");
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.stopPropagation();
+              setCancellingId(null);
+              setCancelReason("");
+            }
+          }}
+        >
+          <Card
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="cancel-treasury-transfer-title"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md p-5"
+          >
+            <h3 id="cancel-treasury-transfer-title" className="text-lg font-semibold mb-2">إلغاء التحويل</h3>
             <p className="text-sm text-muted-foreground mb-3">
               سيُكتب إيصال تعويضي يُعيد النقد لخزينة فرع الإرسال. اشرح السبب (لا
               يَقلّ عن ٣ أحرف):
             </p>
             <Input
+              aria-label="سبب إلغاء التحويل"
               placeholder="سبب الإلغاء…"
               value={cancelReason}
               onChange={(e) => setCancelReason(e.target.value)}
@@ -700,16 +751,31 @@ function SendDialog({
     <div
       className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4"
       dir="rtl"
+      onClick={onClose}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          onClose();
+        }
+      }}
     >
-      <Card className="w-full max-w-2xl p-5">
-        <h3 className="text-lg font-semibold mb-3">إرسال تحويل نقدي جديد</h3>
+      <Card
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="new-treasury-transfer-title"
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-2xl p-5"
+      >
+        <h3 id="new-treasury-transfer-title" className="text-lg font-semibold mb-3">إرسال تحويل نقدي جديد</h3>
 
         <div className="grid gap-4 sm:grid-cols-2 items-start">
           <div>
-            <label className="text-xs text-muted-foreground mb-1 block">
+            <label htmlFor="treasury-transfer-from-branch" className="text-xs text-muted-foreground mb-1 block">
               من فرع
             </label>
             <AppSelect
+              id="treasury-transfer-from-branch"
+              aria-label="من فرع"
               className={`${selectCls} w-full`}
               value={String(fromBranchId)}
               onValueChange={(value) => setFromBranchId(Number(value))}
@@ -722,17 +788,19 @@ function SendDialog({
               ))}
             </AppSelect>
             {!isAdmin && (
-              <div className="text-[11px] text-muted-foreground mt-1">
+              <div className="text-2xs text-muted-foreground mt-1">
                 يُسمح للمدير بالإرسال من فرعه فقط
               </div>
             )}
           </div>
 
           <div>
-            <label className="text-xs text-muted-foreground mb-1 block">
+            <label htmlFor="treasury-transfer-to-branch" className="text-xs text-muted-foreground mb-1 block">
               إلى فرع
             </label>
             <AppSelect
+              id="treasury-transfer-to-branch"
+              aria-label="إلى فرع"
               className={`${selectCls} w-full`}
               value={String(toBranchId)}
               onValueChange={(value) => setToBranchId(Number(value))}
@@ -749,10 +817,12 @@ function SendDialog({
           </div>
 
           <div>
-            <label className="text-xs text-muted-foreground mb-1 block">
+            <label htmlFor="treasury-transfer-amount" className="text-xs text-muted-foreground mb-1 block">
               المبلغ (د.ع)
             </label>
             <MoneyInput
+              id="treasury-transfer-amount"
+              ariaLabel="مبلغ التحويل بالدينار"
               value={amount}
               onChange={setAmount}
               placeholder="0.00"
@@ -761,10 +831,11 @@ function SendDialog({
           </div>
 
           <div>
-            <label className="text-xs text-muted-foreground mb-1 block">
+            <label htmlFor="treasury-transfer-notes" className="text-xs text-muted-foreground mb-1 block">
               ملاحظات (اختياري)
             </label>
             <Input
+              id="treasury-transfer-notes"
               type="text"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
@@ -808,9 +879,22 @@ function ConfirmDialog({
     <div
       className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4"
       dir="rtl"
+      onClick={onCancel}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          onCancel();
+        }
+      }}
     >
-      <Card className="w-full max-w-sm p-5">
-        <h3 className="text-lg font-semibold mb-2">{title}</h3>
+      <Card
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="treasury-transfer-confirm-title"
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-sm p-5"
+      >
+        <h3 id="treasury-transfer-confirm-title" className="text-lg font-semibold mb-2">{title}</h3>
         <p className="text-sm text-muted-foreground mb-4">{message}</p>
         <div className="flex justify-end gap-2">
           <Button variant="outline" onClick={onCancel}>

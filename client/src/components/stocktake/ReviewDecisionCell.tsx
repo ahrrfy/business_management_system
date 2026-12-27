@@ -65,7 +65,7 @@ export function ReviewDecisionCell({
                     ? "تسوية بالمعدود"
                     : "إبقاء الدفتري"}
                 </Pill>
-                <p className="text-[10px] text-muted-foreground">
+                <p className="text-2xs text-muted-foreground">
                   {r.decision.autoApplied || !r.decision.decidedByName
                     ? "تلقائي (ضمن الحدّ)"
                     : `بقرار ${r.decision.decidedByName}`}
@@ -75,7 +75,7 @@ export function ReviewDecisionCell({
                     <Button
                       size="sm"
                       variant="ghost"
-                      className="h-6 px-2 text-[11px]"
+                      className="h-6 px-2 text-2xs"
                       disabled={
                         !canOperation("stocktakes.decide") || decide.isPending
                       }
@@ -100,7 +100,7 @@ export function ReviewDecisionCell({
                         <Button
                           size="sm"
                           variant="ghost"
-                          className="h-6 px-2 text-[11px] text-violet-700"
+                          className="h-6 px-2 text-2xs text-[var(--sec3-ink)]"
                           title="طلب إعادة عدّ (سبب إلزامي) — إلزاميّ فوق الحدّ"
                           onClick={() => openRecount(r)}
                           disabled={!canOperation("stocktakes.requestRecount")}
@@ -121,7 +121,7 @@ export function ReviewDecisionCell({
                     <Button
                       size="sm"
                       variant="ghost"
-                      className="h-6 px-2 text-[11px]"
+                      className="h-6 px-2 text-2xs"
                       disabled={
                         !canOperation("stocktakes.decide") || decide.isPending
                       }
@@ -133,7 +133,7 @@ export function ReviewDecisionCell({
                     <Button
                       size="sm"
                       variant="ghost"
-                      className="h-6 px-2 text-[11px] text-violet-700"
+                      className="h-6 px-2 text-2xs text-[var(--sec3-ink)]"
                       title="طلب إعادة عدّ (سبب إلزامي)"
                       onClick={() => openRecount(r)}
                       disabled={!canOperation("stocktakes.requestRecount")}
@@ -170,7 +170,7 @@ export function ReviewDecisionCell({
                 <Button
                   size="sm"
                   variant="ghost"
-                  className="text-violet-700"
+                  className="text-[var(--sec3-ink)]"
                   title="طلب إعادة عدّ (سبب إلزامي)"
                   onClick={() => openRecount(r)}
                   disabled={!canOperation("stocktakes.requestRecount")}
@@ -193,7 +193,7 @@ export function ReviewDecisionCell({
               onValueChange={(v) => onReasonChange(r, v as Reason)}
               title="سبب الفرق — يُسجَّل في تقرير الانكماش"
               aria-label="سبب الفرق"
-              className={`mt-1 h-7 w-full max-w-[150px] px-1.5 text-[11px] ${
+              className={`mt-1 h-7 w-full max-w-[150px] px-1.5 text-2xs ${
                 reason !== "UNSPECIFIED"
                   ? "border-input text-foreground"
                   : "border-[var(--sem-warn)]/50 text-[var(--sem-warn)]"

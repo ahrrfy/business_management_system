@@ -395,10 +395,10 @@ export default function CompanyProfile() {
                       >
                         <div className="space-y-0.5">
                           <span className="font-medium text-foreground">{b.name}</span>
-                          <p className="text-[11px] text-muted-foreground">رمز الفرع: {b.code}</p>
+                          <p className="text-xs text-muted-foreground">رمز الفرع: {b.code}</p>
                         </div>
                         <span
-                          className={`text-[11px] px-2 py-0.5 rounded-full ${
+                          className={`text-xs px-2 py-0.5 rounded-full ${
                             b.isActive
                               ? "bg-[var(--sem-pos-bg)] text-[var(--sem-pos)] border border-[var(--sem-pos)]/30"
                               : "bg-muted text-muted-foreground"
@@ -555,16 +555,16 @@ export default function CompanyProfile() {
               </CardHeader>
               <CardContent>
                 <div className="rounded-lg border-2 border-border p-3.5 bg-white text-black space-y-2.5 font-sans shadow-sm select-none">
-                  {/* الرأس: شعار + معلومات منشأة */}
+                  {/* الرأس: شعار + معلومات منشأة (صدارة مكتبة العربية ثم الاسم القانوني) */}
                   <div className="flex items-start justify-between border-b-2 border-black pb-2.5">
                     <div className="space-y-0.5 text-right">
-                      <p className="font-extrabold text-xs text-black leading-tight">
+                      <p className="font-extrabold text-sm text-[#0A6B53] leading-tight">
+                        {shortName.trim() || tradeName || "مكتبة العربية"}
+                      </p>
+                      <p className="text-xs font-semibold text-black">
                         {name || "مكتبة العربية للطباعة والقرطاسية"}
                       </p>
-                      <p className="text-[11px] font-semibold text-[#0D6B52]">
-                        {tradeName || "مكتبة ومطبعة العربية"}
-                      </p>
-                      <div className="text-[9.5px] text-[#4E5148] space-y-0.5 pt-1">
+                      <div className="text-2xs text-[#4E5148] space-y-0.5 pt-1">
                         <p>السجل التجاري: <span dir="ltr" className="font-mono font-bold text-black">{commercialRegistry || "45217"}</span></p>
                         <p>الرقم الضريبي: <span dir="ltr" className="font-mono font-bold text-black">{taxNumber || "700124589"}</span></p>
                         <p>إجازة الغرفة: <span dir="ltr" className="font-mono font-bold text-black">{chamberLicense || "CCB-11298"}</span></p>
@@ -582,19 +582,19 @@ export default function CompanyProfile() {
                           }}
                         />
                       </div>
-                      <span className="text-[9px] text-gray-500 mt-1 font-bold">شعار معتمد</span>
+                      <span className="text-2xs text-[#4E5148] mt-1 font-bold">شعار معتمد</span>
                     </div>
                   </div>
 
                   {/* المقر والهواتف المصغرة */}
-                  <div className="text-[9px] text-[#4E5148] flex items-center justify-between pt-0.5">
+                  <div className="text-2xs text-[#4E5148] flex items-center justify-between pt-0.5">
                     <span>{address || "بغداد — العامرية / شارع العمل الشعبي"}</span>
                     <span dir="ltr" className="font-mono">
                       {phones[0]?.number || "07883000017"}
                     </span>
                   </div>
 
-                  <div className="text-center text-[9px] text-gray-500 pt-1 border-t border-dashed border-gray-300">
+                  <div className="text-center text-2xs text-[#4E5148] pt-1 border-t border-dashed border-gray-300">
                     {footerText || "شكراً لتعاملكم معنا"}
                   </div>
                 </div>

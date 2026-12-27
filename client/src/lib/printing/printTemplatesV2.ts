@@ -539,7 +539,7 @@ export function buildSalesInvoiceV2Body(d: SalesInvoiceV2Data): string {
     ctx: a4Ctx,
   });
 
-  return `${floatingHtml}${pageBodyOpen()}${header}${showMeta ? cards : ''}${customBeforeTable}${table}${promoBanner}${customAfterTable}${footerGrid}${pageBodyClose()}${pageFooter(d.settings, { rightText: `REF ${d.invoiceNumber}` })}`;
+  return `${floatingHtml}${pageBodyOpen()}${header}${showMeta ? cards : ''}${customBeforeTable}${table}${promoBanner}${customAfterTable}${footerGrid}${pageBodyClose()}${pageFooter(d.settings, { rightText: `مرجع: ${d.invoiceNumber}` })}`;
 }
 
 export function buildSalesInvoiceV2Html(d: SalesInvoiceV2Data): string {
@@ -728,7 +728,11 @@ export function buildPurchaseInvoiceV2Body(d: PurchaseInvoiceV2Data): string {
     tax: dMoney(it.taxAmount).gt(0) ? fmtIQD(it.taxAmount) : '—',
     total: fmtIQD(it.total),
   }));
-  const table = docTableV2(cols, rows);
+  const poItemsSummaryStrip =
+    d.items.length > 0 && poDesign.showItemsSummaryRow !== false
+      ? `<div style="margin-top:4px;padding:4px 10px;background:${B.bgWarm};border:1px solid ${B.border};border-radius:4px;font-size:10.5px;font-weight:800;color:${B.ink}">${esc(printedItemSummary(d.items))}</div>`
+      : '';
+  const table = `${docTableV2(cols, rows)}${poItemsSummaryStrip}`;
 
   const remainingD = d.remainingAmount != null
     ? dMoney(d.remainingAmount)
@@ -827,7 +831,7 @@ export function buildPurchaseInvoiceV2Body(d: PurchaseInvoiceV2Data): string {
       ${totals}
     </div>
   </div>`;
-  return `${poFloatingHtml}${pageBodyOpen()}${header}${showPoMeta ? cards : ''}${usdEquation}${poCustomBefore}${table}${poCustomAfter}${purchaseFooterGrid}${pageBodyClose()}${pageFooter(d.settings, { rightText: `REF ${d.invoiceNumber}`, surfaceDesign: poDesign })}`;
+  return `${poFloatingHtml}${pageBodyOpen()}${header}${showPoMeta ? cards : ''}${usdEquation}${poCustomBefore}${table}${poCustomAfter}${purchaseFooterGrid}${pageBodyClose()}${pageFooter(d.settings, { rightText: `مرجع: ${d.invoiceNumber}`, surfaceDesign: poDesign })}`;
 }
 
 export function buildPurchaseInvoiceV2Html(d: PurchaseInvoiceV2Data): string {
@@ -1100,7 +1104,11 @@ export function printQuotationV2(
     tax: dMoney(it.taxAmount).gt(0) ? fmtIQD(it.taxAmount) : '—',
     total: fmtIQD(it.total),
   }));
-  const table = docTableV2(cols, rows);
+  const quoteSummaryStrip =
+    d.items.length > 0
+      ? `<div style="margin-top:4px;padding:4px 10px;background:${B.bgWarm};border:1px solid ${B.border};border-radius:4px;font-size:10.5px;font-weight:800;color:${B.ink}">${esc(printedItemSummary(d.items))}</div>`
+      : '';
+  const table = `${docTableV2(cols, rows)}${quoteSummaryStrip}`;
 
   const totals = totalsBox({
     lines: [
@@ -1126,7 +1134,7 @@ export function printQuotationV2(
     ],
   })}</div>`;
 
-  const body = `${pageBodyOpen()}${header}${cards}${table}${totals}${termsBox}${sigs}${pageBodyClose()}${pageFooter(d.settings, { rightText: `REF ${d.quoteNumber}` })}`;
+  const body = `${pageBodyOpen()}${header}${cards}${table}${totals}${termsBox}${sigs}${pageBodyClose()}${pageFooter(d.settings, { rightText: `مرجع: ${d.quoteNumber}` })}`;
   return openPrintWindow(
     wrapA4Doc(`عرض سعر ${d.quoteNumber}`, body),
     undefined,
@@ -1248,7 +1256,7 @@ export function printWorkOrderV2(d: WorkOrderV2Data): boolean {
     </div>
   </div>`;
 
-  const body = `${pageBodyOpen()}${header}${cards}${woTable}${totalBar}${notes}${sigs}${pageBodyClose()}${pageFooter(d.settings, { rightText: `REF ${d.woNumber}` })}`;
+  const body = `${pageBodyOpen()}${header}${cards}${woTable}${totalBar}${notes}${sigs}${pageBodyClose()}${pageFooter(d.settings, { rightText: `مرجع: ${d.woNumber}` })}`;
   return openPrintWindow(wrapA4Doc(`طلب خدمة ${d.woNumber}`, body));
 }
 
@@ -1865,6 +1873,6 @@ export function printWarehouseSlipV2(d: WarehouseSlipV2Data): boolean {
     ],
   });
 
-  const body = `${pageBodyOpen()}${header}${cards}${slipTable}${notesBlock}${sig}${pageBodyClose()}${pageFooter(d.settings, { rightText: `REF ${d.invoiceNumber}` })}`;
+  const body = `${pageBodyOpen()}${header}${cards}${slipTable}${notesBlock}${sig}${pageBodyClose()}${pageFooter(d.settings, { rightText: `مرجع: ${d.invoiceNumber}` })}`;
   return openPrintWindow(wrapA4Doc(`سند تجهيز ${d.invoiceNumber}`, body));
 }

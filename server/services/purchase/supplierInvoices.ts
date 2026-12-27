@@ -23,6 +23,8 @@ import {
 import type { Tx } from "../../db";
 import { autoDecideForActiveOwner } from "../approval/ownerAutoDecision";
 import { extractInsertId } from "../../lib/insertId";
+import { escLike } from "../../lib/sqlLike";
+import { normalizeSearchText } from "@shared/searchNormalize";
 import {
   adjustSupplierBalance,
   adjustSupplierBalanceUsd,
@@ -2470,12 +2472,15 @@ export async function listSupplierInvoices(
   return withTx(
     async (tx) => {
       const qNorm = input.q?.trim();
+      const qPat = qNorm ? `%${escLike(qNorm)}%` : "";
+      const qSearchNorm = qNorm ? `%${escLike(normalizeSearchText(qNorm))}%` : "";
       const searchCond = qNorm
         ? or(
-            like(supplierInvoices.invoiceNumber, `%${qNorm}%`),
-            like(supplierInvoices.externalInvoiceNumber, `%${qNorm}%`),
-            like(suppliers.name, `%${qNorm}%`),
-            like(supplierInvoicePo.poNumber, `%${qNorm}%`),
+            sql`${supplierInvoices.invoiceNumber} LIKE ${qPat} ESCAPE '!'`,
+            sql`${supplierInvoices.externalInvoiceNumber} LIKE ${qPat} ESCAPE '!'`,
+            sql`${suppliers.name} LIKE ${qPat} ESCAPE '!'`,
+            sql`${suppliers.searchNorm} LIKE ${qSearchNorm} ESCAPE '!'`,
+            sql`${supplierInvoicePo.poNumber} LIKE ${qPat} ESCAPE '!'`,
           )
         : undefined;
 

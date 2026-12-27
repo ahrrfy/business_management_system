@@ -25,7 +25,7 @@ export function DirectOperationsPanel({ direct }: DirectOperationsPanelProps) {
             <span className="text-sm font-bold">
               العمليات والتدفقات النقدية المباشرة (خارج أدراج الورديات)
             </span>
-            <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary">
+            <span className="rounded-full bg-primary/10 px-2 py-0.5 text-2xs font-semibold text-primary">
               {direct.receiptCount} حركة نقدية
             </span>
           </div>
@@ -44,7 +44,7 @@ export function DirectOperationsPanel({ direct }: DirectOperationsPanelProps) {
             <p className="mt-1 text-xl font-bold tabular-nums text-money-positive" dir="ltr">
               {fmtAr(direct.cashIn)}
             </p>
-            <div className="mt-2 space-y-0.5 border-t pt-1.5 text-[11px] text-muted-foreground">
+            <div className="mt-2 space-y-0.5 border-t pt-1.5 text-2xs text-muted-foreground">
               <div className="flex justify-between">
                 <span>سندات قبض وتحصيلات:</span>
                 <span className="font-semibold tabular-nums text-foreground" dir="ltr">
@@ -77,7 +77,7 @@ export function DirectOperationsPanel({ direct }: DirectOperationsPanelProps) {
             <p className="mt-1 text-xl font-bold tabular-nums text-money-negative" dir="ltr">
               {fmtAr(direct.operatingOut)}
             </p>
-            <div className="mt-2 space-y-0.5 border-t pt-1.5 text-[11px] text-muted-foreground">
+            <div className="mt-2 space-y-0.5 border-t pt-1.5 text-2xs text-muted-foreground">
               <div className="flex justify-between">
                 <span>سندات صرف ومصروفات:</span>
                 <span className="font-semibold tabular-nums text-foreground" dir="ltr">
@@ -110,7 +110,7 @@ export function DirectOperationsPanel({ direct }: DirectOperationsPanelProps) {
             <p className="mt-1 text-xl font-bold tabular-nums text-primary" dir="ltr">
               {fmtAr(direct.netCash)}
             </p>
-            <p className="mt-2 text-[11px] text-muted-foreground border-t pt-1.5">
+            <p className="mt-2 text-2xs text-muted-foreground border-t pt-1.5">
               هذا صافي حركة الخزينة المباشرة خلال اليوم. يدخل تلقائياً في رصيد الخزينة التراكمي، ولا يُضاف يدوياً إلى نقد الأدراج.
             </p>
           </div>

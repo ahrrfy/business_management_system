@@ -1,4 +1,4 @@
-import { and, eq, inArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { normalizeBarcodeScannerInput } from "@shared/barcodeScanner";
 import {
@@ -430,7 +430,8 @@ export async function requestExcessFeeRefund(
               : eq(receipts.workOrderId, current.workOrderId),
           ),
         )
-        .orderBy(receipts.id)
+        .orderBy(desc(receipts.id))
+        .limit(1)
     )[0];
     if (!result) throw new Error("Missing excess held-fee refund receipt");
     if (current.workOrderId != null && current.invoiceId != null)

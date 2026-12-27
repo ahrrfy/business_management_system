@@ -197,11 +197,12 @@ function SortableLayerRow({
         type="button"
         {...attributes}
         {...listeners}
+        aria-label={`سحب ${block.label} لإعادة الترتيب`}
         className="inline-flex size-6 shrink-0 cursor-grab items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground active:cursor-grabbing"
         title="اسحب لإعادة الترتيب"
         onClick={(e) => e.stopPropagation()}
       >
-        <GripVertical className="size-3.5" />
+        <GripVertical aria-hidden className="size-3.5" />
       </button>
 
       <span className="min-w-0 flex-1 truncate font-bold">{block.label}</span>
@@ -209,6 +210,7 @@ function SortableLayerRow({
       <div className="flex shrink-0 items-center gap-0.5 opacity-80 group-hover:opacity-100">
         <button
           type="button"
+          aria-label={`تحريك ${block.label} لأعلى`}
           onClick={(e) => {
             e.stopPropagation();
             onMove(-1);
@@ -217,10 +219,11 @@ function SortableLayerRow({
           className="inline-flex size-5 items-center justify-center rounded hover:bg-muted disabled:opacity-30"
           title="تحريك لأعلى"
         >
-          <ArrowUp className="size-3" />
+          <ArrowUp aria-hidden className="size-3" />
         </button>
         <button
           type="button"
+          aria-label={`تحريك ${block.label} لأسفل`}
           onClick={(e) => {
             e.stopPropagation();
             onMove(1);
@@ -229,7 +232,7 @@ function SortableLayerRow({
           className="inline-flex size-5 items-center justify-center rounded hover:bg-muted disabled:opacity-30"
           title="تحريك لأسفل"
         >
-          <ArrowDown className="size-3" />
+          <ArrowDown aria-hidden className="size-3" />
         </button>
         <button
           type="button"
@@ -238,6 +241,13 @@ function SortableLayerRow({
             onToggleVisible();
           }}
           className="inline-flex size-5 items-center justify-center rounded hover:bg-muted"
+          aria-label={
+            locked
+              ? `محمي محاسبياً وقانونياً: ${block.label}`
+              : block.visible
+                ? `إخفاء المكوّن: ${block.label}`
+                : `إظهار المكوّن: ${block.label}`
+          }
           title={locked ? "محمي محاسبياً وقانونياً" : block.visible ? "إخفاء المكوّن" : "إظهار المكوّن"}
         >
           {locked ? (
@@ -346,24 +356,26 @@ function SortablePaperBlock({
         <div
           dir="rtl"
           onClick={(e) => e.stopPropagation()}
-          className="absolute -top-7 right-0 z-20 flex items-center gap-0.5 rounded-lg border border-sky-600/30 bg-slate-900 px-1.5 py-0.5 text-[10px] font-bold text-white shadow-md"
+          className="absolute -top-7 right-0 z-20 flex items-center gap-0.5 rounded-lg border border-border/80 bg-popover/95 px-1.5 py-0.5 text-xs font-bold text-popover-foreground shadow-md backdrop-blur-md"
         >
           <button
             type="button"
             {...attributes}
             {...listeners}
-            className="inline-flex size-5 cursor-grab items-center justify-center rounded hover:bg-white/15 active:cursor-grabbing"
+            className="inline-flex size-5 cursor-grab items-center justify-center rounded hover:bg-muted active:cursor-grabbing"
+            aria-label="اسحب المكوّن لتغيير موضعه فوق الورقة"
             title="اسحب المكوّن لتغيير موضعه فوق الورقة"
           >
             <GripVertical className="size-3" />
           </button>
-          <span className="max-w-[140px] truncate px-1 text-[10px]">{block.label}</span>
-          <span className="mx-0.5 h-3 w-px bg-white/20" />
+          <span className="max-w-[140px] truncate px-1 text-xs">{block.label}</span>
+          <span className="mx-0.5 h-3 w-px bg-border" />
           <button
             type="button"
             onClick={() => onMove(-1)}
             disabled={index === 0}
-            className="inline-flex size-5 items-center justify-center rounded hover:bg-white/15 disabled:opacity-35"
+            className="inline-flex size-5 items-center justify-center rounded hover:bg-muted disabled:opacity-35"
+            aria-label="تحريك لأعلى"
             title="تحريك لأعلى"
           >
             <ArrowUp className="size-3" />
@@ -372,7 +384,8 @@ function SortablePaperBlock({
             type="button"
             onClick={() => onMove(1)}
             disabled={index === total - 1}
-            className="inline-flex size-5 items-center justify-center rounded hover:bg-white/15 disabled:opacity-35"
+            className="inline-flex size-5 items-center justify-center rounded hover:bg-muted disabled:opacity-35"
+            aria-label="تحريك لأسفل"
             title="تحريك لأسفل"
           >
             <ArrowDown className="size-3" />
@@ -380,7 +393,8 @@ function SortablePaperBlock({
           <button
             type="button"
             onClick={onCycleAlign}
-            className="inline-flex size-5 items-center justify-center rounded hover:bg-white/15"
+            className="inline-flex size-5 items-center justify-center rounded hover:bg-muted"
+            aria-label="تبديل المحاذاة (يمين / وسط / يسار)"
             title="تبديل المحاذاة (يمين / وسط / يسار)"
           >
             {block.align === "right" ? (
@@ -395,7 +409,8 @@ function SortablePaperBlock({
             <button
               type="button"
               onClick={onDuplicate}
-              className="inline-flex size-5 items-center justify-center rounded hover:bg-white/15"
+              className="inline-flex size-5 items-center justify-center rounded hover:bg-muted"
+              aria-label="تكرار المكوّن"
               title="تكرار المكوّن"
             >
               <Copy className="size-3" />
@@ -404,16 +419,18 @@ function SortablePaperBlock({
           <button
             type="button"
             onClick={onToggleVisible}
-            className="inline-flex size-5 items-center justify-center rounded hover:bg-white/15"
+            className="inline-flex size-5 items-center justify-center rounded hover:bg-muted"
+            aria-label={locked ? "محمي محاسبياً" : "إخفاء المكوّن"}
             title={locked ? "محمي محاسبياً" : "إخفاء المكوّن"}
           >
-            {locked ? <Lock className="size-3 text-amber-300" /> : <EyeOff className="size-3" />}
+            {locked ? <Lock className="size-3 text-[var(--sem-warn)]" /> : <EyeOff className="size-3" />}
           </button>
           {custom && (
             <button
               type="button"
               onClick={onDelete}
-              className="inline-flex size-5 items-center justify-center rounded text-rose-300 hover:bg-rose-500/25"
+              className="inline-flex size-5 items-center justify-center rounded text-[var(--sem-neg)] hover:bg-[var(--sem-neg-bg)]"
+              aria-label="حذف المكوّن"
               title="حذف المكوّن (Delete)"
             >
               <Trash2 className="size-3" />
@@ -428,11 +445,12 @@ function SortablePaperBlock({
           type="button"
           {...attributes}
           {...listeners}
+          aria-label={`سحب ${block.label} لتغيير الترتيب`}
           onClick={(e) => e.stopPropagation()}
           title="اسحب لتغيير الترتيب"
           className="absolute -right-6 top-1/2 hidden size-5 -translate-y-1/2 cursor-grab items-center justify-center rounded bg-slate-800/80 text-white shadow-xs group-hover/blk:inline-flex active:cursor-grabbing"
         >
-          <GripVertical className="size-3" />
+          <GripVertical aria-hidden className="size-3" />
         </button>
       )}
 
@@ -986,8 +1004,16 @@ export function PrintCanvasEditor() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      const isTyping =
-        target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
+      const isTyping = Boolean(
+        activeDragBlockId !== null ||
+          (target &&
+            (target.tagName === "INPUT" ||
+              target.tagName === "TEXTAREA" ||
+              target.tagName === "SELECT" ||
+              target.tagName === "BUTTON" ||
+              target.isContentEditable ||
+              target.closest('[aria-roledescription="sortable"], [role="listbox"], [role="combobox"]'))),
+      );
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
         e.preventDefault();
@@ -1026,7 +1052,7 @@ export function PrintCanvasEditor() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeSurface.blocks, handleRedo, handleSave, handleUndo, inlineEditId, removeBlock, selectedBlock, selectedBlockId]);
+  }, [activeDragBlockId, activeSurface.blocks, handleRedo, handleSave, handleUndo, inlineEditId, removeBlock, selectedBlock, selectedBlockId]);
 
   // سحب مقبض تحجيم الشعار مباشرة فوق الورقة (مع تعويض التكبير وتسجيل التراجع)
   const startLogoResize = (e: React.PointerEvent) => {
@@ -1520,9 +1546,10 @@ export function PrintCanvasEditor() {
           )}
           {recentInvoices.length > 0 && (
             <select
+              aria-label="معاينة التصميم على فاتورة حقيقية"
               value={realInvoiceId ?? ""}
               onChange={(e) => setRealInvoiceId(e.target.value ? Number(e.target.value) : null)}
-              className="h-8 max-w-[155px] rounded-lg border border-border/80 bg-background px-2 text-[11px] font-bold"
+              className="h-8 max-w-[155px] rounded-lg border border-border/80 bg-background px-2 text-xs font-bold"
               title="معاينة التصميم على فاتورة حقيقية من قاعدة البيانات"
             >
               <option value="">بيانات تجريبية</option>
@@ -1572,11 +1599,11 @@ export function PrintCanvasEditor() {
             <div>
               <div className="mb-1 flex items-center justify-between">
                 <h3 className="text-xs font-extrabold text-foreground">طبقات الفاتورة</h3>
-                <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] font-bold text-muted-foreground">
+                <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-2xs font-bold text-muted-foreground">
                   {visibleBlocks.length}/{activeSurface.blocks.length}
                 </span>
               </div>
-              <p className="mb-2 text-[11px] text-muted-foreground">
+              <p className="mb-2 text-xs text-muted-foreground">
                 اسحب من هنا أو مباشرة فوق الورقة لإعادة الترتيب.
               </p>
 
@@ -1614,7 +1641,7 @@ export function PrintCanvasEditor() {
               <>
                 <div className="border-t border-border/70 pt-2.5">
                   <div className="mb-2 flex items-center justify-between">
-                    <h4 className="text-[11px] font-extrabold text-muted-foreground">
+                    <h4 className="text-xs font-extrabold text-muted-foreground">
                       مكتبة المكوّنات الشاملة ({ADDABLE_BLOCKS.length})
                     </h4>
                   </div>
@@ -1627,7 +1654,7 @@ export function PrintCanvasEditor() {
                           setSelectedFloatingId(null);
                           addBlock(item);
                         }}
-                        className="flex items-center justify-between gap-1.5 rounded-lg border border-dashed border-border bg-background px-2.5 py-1.5 text-[11px] font-bold text-foreground transition hover:border-primary/60 hover:bg-primary/5"
+                        className="flex items-center justify-between gap-1.5 rounded-lg border border-dashed border-border bg-background px-2.5 py-1.5 text-xs font-bold text-foreground transition hover:border-primary/60 hover:bg-primary/5"
                       >
                         <span className="truncate">{item.label}</span>
                         <Plus className="size-3 shrink-0 text-primary" />
@@ -1639,10 +1666,10 @@ export function PrintCanvasEditor() {
                 {/* طبقة العناصر الحرة 2D (8 أنواع: أختام، صور، نصوص، باركود، شارات، خطوط، QR، إطارات) */}
                 <div className="border-t border-border/70 pt-2.5">
                   <div className="mb-2 flex items-center justify-between">
-                    <h4 className="text-[11px] font-extrabold text-sky-600">
+                    <h4 className="text-xs font-extrabold text-[var(--sem-info)]">
                       عناصر حرة 2D (سحب وتحجيم وتدوير)
                     </h4>
-                    <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] font-bold">
+                    <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-2xs font-bold">
                       {activeSurface.floatingElements.length}
                     </span>
                   </div>
@@ -1663,10 +1690,10 @@ export function PrintCanvasEditor() {
                         key={type}
                         type="button"
                         onClick={() => addFloatingElement(type)}
-                        className="flex items-center justify-between rounded-lg border border-dashed border-sky-500/40 bg-sky-500/5 px-2 py-1.5 text-[11px] font-bold text-foreground transition hover:border-sky-500 hover:bg-sky-500/12"
+                        className="flex items-center justify-between rounded-lg border border-dashed border-[var(--sem-info)]/40 bg-[var(--sem-info-bg)]/50 px-2 py-1.5 text-xs font-bold text-foreground transition hover:border-[var(--sem-info)] hover:bg-[var(--sem-info-bg)]"
                       >
                         <span className="truncate">{lbl}</span>
-                        <Plus className="size-3 shrink-0 text-sky-600" />
+                        <Plus className="size-3 shrink-0 text-[var(--sem-info)]" />
                       </button>
                     ))}
                   </div>
@@ -1677,9 +1704,9 @@ export function PrintCanvasEditor() {
                         <div
                           key={fl.id}
                           onClick={() => setSelectedFloatingId(fl.id)}
-                          className={`flex cursor-pointer items-center justify-between rounded-lg border px-2 py-1 text-[11px] font-bold ${
+                          className={`flex cursor-pointer items-center justify-between rounded-lg border px-2 py-1 text-xs font-bold ${
                             selectedFloatingId === fl.id
-                              ? "border-sky-500 bg-sky-500/10 text-foreground"
+                              ? "border-[var(--sem-info)] bg-[var(--sem-info-bg)] text-foreground"
                               : "border-border/70 bg-background text-muted-foreground hover:text-foreground"
                           }`}
                         >
@@ -1691,6 +1718,7 @@ export function PrintCanvasEditor() {
                               removeFloatingElement(fl.id);
                             }}
                             className="text-destructive hover:opacity-80"
+                            aria-label={`حذف ${fl.label}`}
                             title="حذف"
                           >
                             <Trash2 className="size-3" />
@@ -1900,6 +1928,7 @@ export function PrintCanvasEditor() {
                                   <button
                                     type="button"
                                     onPointerDown={startLogoResize}
+                                    aria-label="اسحب لتغيير حجم الشعار مع حفظ النسبة"
                                     title="اسحب لتغيير حجم الشعار مع حفظ النسبة"
                                     className="absolute -bottom-1.5 -left-1.5 size-3.5 cursor-nwse-resize rounded-sm border-2 border-white bg-sky-600 shadow-sm"
                                   />
@@ -1907,7 +1936,7 @@ export function PrintCanvasEditor() {
                                 {resizingLogoPx != null && (
                                   <span
                                     dir="ltr"
-                                    className="absolute -bottom-6 left-1/2 -translate-x-1/2 rounded bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white shadow-sm"
+                                    className="absolute -bottom-6 left-1/2 -translate-x-1/2 rounded border border-border/80 bg-popover px-1.5 py-0.5 font-mono text-xs font-bold text-popover-foreground shadow-sm"
                                   >
                                     {resizingLogoPx}px
                                   </span>
@@ -1920,6 +1949,7 @@ export function PrintCanvasEditor() {
                                 <input
                                   type="text"
                                   autoFocus
+                                  aria-label="العنوان الرئيسي للفاتورة"
                                   value={activeSurface.primaryTitle}
                                   onChange={(e) => updateSurface({ primaryTitle: e.target.value })}
                                   onBlur={() => setInlineEditId(null)}
@@ -2269,6 +2299,7 @@ export function PrintCanvasEditor() {
                               <input
                                 type="text"
                                 autoFocus
+                                aria-label="عبارة الشكر والتذييل"
                                 value={activeSurface.footerNote}
                                 onChange={(e) => updateSurface({ footerNote: e.target.value })}
                                 onBlur={() => setInlineEditId(null)}
@@ -2331,6 +2362,7 @@ export function PrintCanvasEditor() {
                               <input
                                 type="text"
                                 autoFocus
+                                aria-label={block.label}
                                 value={block.text ?? ""}
                                 onChange={(e) => updateBlock(block.id, { text: e.target.value })}
                                 onBlur={() => setInlineEditId(null)}

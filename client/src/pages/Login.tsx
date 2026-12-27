@@ -395,7 +395,7 @@ export default function Login() {
                       spellCheck={false}
                       value={identifier}
                       onChange={(e) => setIdentifier(e.target.value)}
-                      className="pe-3.5 ps-9 h-11 text-sm font-semibold bg-white dark:bg-[#0B0F15] border-[#CFC9BE] dark:border-[#2A3341] focus-visible:border-[#0A6B53] dark:focus-visible:border-[#3FB950] focus-visible:ring-[3px] focus-visible:ring-[#0A6B53]/15 dark:focus-visible:ring-[#3FB950]/20 rounded-xl text-foreground transition-[border-color,box-shadow,background-color] duration-200 ease-out"
+                      className="pe-3.5 ps-9 h-11 text-sm font-semibold bg-[var(--macos-well-bg,var(--card))] shadow-[var(--macos-well-shadow)] border-input focus-visible:border-[#0A6B53] dark:focus-visible:border-[#3FB950] focus-visible:ring-[3px] focus-visible:ring-[#0A6B53]/15 dark:focus-visible:ring-[#3FB950]/20 rounded-xl text-foreground transition-[border-color,box-shadow,background-color] duration-200 ease-out"
                       required
                     />
                     <AnimatePresence>
@@ -449,16 +449,17 @@ export default function Login() {
                     value={password}
                     onChange={setPassword}
                     required
-                    className="h-11 [&_input]:h-11 [&_input]:rounded-xl [&_input]:bg-white dark:[&_input]:bg-[#0B0F15] [&_input]:border-[#CFC9BE] dark:[&_input]:border-[#2A3341] [&_input]:focus-visible:border-[#0A6B53] dark:[&_input]:focus-visible:border-[#3FB950] [&_input]:focus-visible:ring-[3px] [&_input]:focus-visible:ring-[#0A6B53]/15 dark:[&_input]:focus-visible:ring-[#3FB950]/20 [&_input]:text-foreground [&_input]:transition-[border-color,box-shadow,background-color] [&_input]:duration-200 [&_input]:ease-out"
+                    className="h-11 [&_input]:h-11 [&_input]:rounded-xl [&_input]:bg-[var(--macos-well-bg,var(--card))] [&_input]:shadow-[var(--macos-well-shadow)] [&_input]:border-input [&_input]:focus-visible:border-[#0A6B53] dark:[&_input]:focus-visible:border-[#3FB950] [&_input]:focus-visible:ring-[3px] [&_input]:focus-visible:ring-[#0A6B53]/15 dark:[&_input]:focus-visible:ring-[#3FB950]/20 [&_input]:text-foreground [&_input]:transition-[border-color,box-shadow,background-color] [&_input]:duration-200 [&_input]:ease-out"
                   />
                 </div>
 
                 <div className="flex items-center gap-2 pt-0.5">
                   <Checkbox
                     id="remember"
+                    aria-label="تذكّرني"
                     checked={remember}
                     onCheckedChange={(v) => setRemember(v === true)}
-                    className="rounded-[5px] border-[#BDB6A9] dark:border-[#384354] data-[state=checked]:bg-[#0A6B53] data-[state=checked]:border-[#0A6B53] transition-colors duration-150"
+                    className="rounded-[5px] border-input data-[state=checked]:bg-[#0A6B53] data-[state=checked]:border-[#0A6B53] transition-colors duration-150"
                   />
                   <Label
                     htmlFor="remember"
@@ -574,7 +575,7 @@ export default function Login() {
                         spellCheck={false}
                         value={resetToken}
                         onChange={(e) => setResetToken(e.target.value)}
-                        className="px-3.5 h-11 text-sm font-mono bg-white dark:bg-[#0B0F15] border-[#CFC9BE] dark:border-[#2A3341] focus-visible:border-[#0A6B53] dark:focus-visible:border-[#3FB950] focus-visible:ring-[3px] focus-visible:ring-[#0A6B53]/15 rounded-xl text-foreground transition-[border-color,box-shadow] duration-200"
+                        className="px-3.5 h-11 text-sm font-mono bg-[var(--macos-well-bg,var(--card))] shadow-[var(--macos-well-shadow)] border-input focus-visible:border-[#0A6B53] dark:focus-visible:border-[#3FB950] focus-visible:ring-[3px] focus-visible:ring-[#0A6B53]/15 rounded-xl text-foreground transition-[border-color,box-shadow] duration-200"
                         required
                         autoFocus
                       />
@@ -592,9 +593,9 @@ export default function Login() {
                         value={newPassword}
                         onChange={setNewPassword}
                         required
-                        className="h-11 [&_input]:h-11 [&_input]:rounded-xl [&_input]:bg-white dark:[&_input]:bg-[#0B0F15] [&_input]:border-[#CFC9BE] dark:[&_input]:border-[#2A3341] [&_input]:focus-visible:border-[#0A6B53] dark:[&_input]:focus-visible:border-[#3FB950] [&_input]:focus-visible:ring-[3px] [&_input]:focus-visible:ring-[#0A6B53]/15 [&_input]:text-foreground [&_input]:transition-[border-color,box-shadow] [&_input]:duration-200"
+                        className="h-11 [&_input]:h-11 [&_input]:rounded-xl [&_input]:bg-[var(--macos-well-bg,var(--card))] [&_input]:shadow-[var(--macos-well-shadow)] [&_input]:border-input [&_input]:focus-visible:border-[#0A6B53] dark:[&_input]:focus-visible:border-[#3FB950] [&_input]:focus-visible:ring-[3px] [&_input]:focus-visible:ring-[#0A6B53]/15 [&_input]:text-foreground [&_input]:transition-[border-color,box-shadow] [&_input]:duration-200"
                       />
-                      <p className="text-[11px] text-muted-foreground">
+                      <p className="text-xs text-muted-foreground">
                         8 خانات على الأقل مع حرف كبير (A-Z) أو رمز خاص. صلاحية الرمز 15 دقيقة لمرة واحدة.
                       </p>
                     </div>
@@ -611,7 +612,7 @@ export default function Login() {
                         value={confirmPassword}
                         onChange={setConfirmPassword}
                         required
-                        className="h-11 [&_input]:h-11 [&_input]:rounded-xl [&_input]:bg-white dark:[&_input]:bg-[#0B0F15] [&_input]:border-[#CFC9BE] dark:[&_input]:border-[#2A3341] [&_input]:focus-visible:border-[#0A6B53] dark:[&_input]:focus-visible:border-[#3FB950] [&_input]:focus-visible:ring-[3px] [&_input]:focus-visible:ring-[#0A6B53]/15 [&_input]:text-foreground [&_input]:transition-[border-color,box-shadow] [&_input]:duration-200"
+                        className="h-11 [&_input]:h-11 [&_input]:rounded-xl [&_input]:bg-[var(--macos-well-bg,var(--card))] [&_input]:shadow-[var(--macos-well-shadow)] [&_input]:border-input [&_input]:focus-visible:border-[#0A6B53] dark:[&_input]:focus-visible:border-[#3FB950] [&_input]:focus-visible:ring-[3px] [&_input]:focus-visible:ring-[#0A6B53]/15 [&_input]:text-foreground [&_input]:transition-[border-color,box-shadow] [&_input]:duration-200"
                       />
                     </div>
 

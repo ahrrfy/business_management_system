@@ -91,23 +91,26 @@ export function BadDebtWriteOffDialog({
           </div>
 
           <div className="space-y-1">
-            <label className="font-medium">مبلغ الشطب (د.ع)</label>
+            <label htmlFor="bad-debt-amount" className="font-medium">مبلغ الشطب (د.ع)</label>
             <MoneyInput
+              id="bad-debt-amount"
               value={amount}
               onChange={setAmount}
               ariaLabel="مبلغ شطب الدين المعدوم"
               className="tabular-nums"
             />
             {!validAmount && (
-              <p className="text-[11px] text-destructive">
+              <p className="text-xs text-destructive">
                 المبلغ يجب أن يكون أكبر من صفر ولا يتجاوز المتبقي ({iqd(remainingDue)} د.ع).
               </p>
             )}
           </div>
 
           <div className="space-y-1">
-            <label className="font-medium">سبب الشطب الإلزامي (توثيق تدقيقي)</label>
+            <label htmlFor="bad-debt-reason" className="font-medium">سبب الشطب الإلزامي (توثيق تدقيقي)</label>
             <Textarea
+              id="bad-debt-reason"
+              aria-label="سبب الشطب الإلزامي"
               rows={3}
               value={reason}
               onChange={(e) => setReason(e.target.value)}

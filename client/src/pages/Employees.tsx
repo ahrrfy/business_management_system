@@ -108,7 +108,7 @@ export default function Employees() {
                 {/* بلا ربطٍ بجهاز الحضور لا تصل بصماته لسجل الحضور أصلاً — يُكتشف يوم الراتب بصفر ساعات. */}
                 {e.employmentStatus === "active" && !e.deviceLinked && !e.attendanceExempt && (
                   <span
-                    className="inline-flex items-center gap-1 rounded-full border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-1.5 py-0.5 text-[10px] font-normal text-[var(--sem-warn)]"
+                    className="inline-flex items-center gap-1 rounded-full border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-1.5 py-0.5 text-2xs font-normal text-[var(--sem-warn)]"
                     title="لم يُربط برقم على جهاز الحضور — بصماته لن تُحتسب في الحضور ولا في الراتب"
                   >
                     <Fingerprint aria-hidden className="size-3" />

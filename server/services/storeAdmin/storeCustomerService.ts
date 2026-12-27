@@ -9,6 +9,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { customers, invoices, onlineOrders } from "../../../drizzle/schema";
 import { getDb } from "../../db";
 import { escLike } from "../../lib/sqlLike";
+import { normalizeSearchText } from "@shared/searchNormalize";
 import { money, toDbMoney } from "../money";
 import { currentOnlineOrderStatus } from "./onlineOrderTracking";
 
@@ -81,11 +82,13 @@ export async function getStoreCustomers(input: {
   const joinOn = and(eq(onlineOrders.customerId, customers.id), orderBranch);
 
   const q = input.q?.trim();
-  // تهريب حارفَي البدل %/_ في LIKE (اتّفاقية المستودع escLike + ESCAPE '!'، كـcustomerService) — وإلا
-  // فسّرها MySQL بدلاً فطابق «0771_2345» عميلاً غير المقصود، و«%» طابق الكلّ (مراجعة عدائية ١٣/٧).
+  const qNorm = q ? normalizeSearchText(q) : "";
   const like = q ? `%${escLike(q)}%` : undefined;
+  const likeNorm = qNorm ? `%${escLike(qNorm)}%` : undefined;
+  const phoneDigits = q ? q.replace(/\D/g, "") : "";
+  const phoneSuffix = phoneDigits.length >= 7 ? `%${phoneDigits.slice(-10)}%` : undefined;
   const qCond = q
-    ? sql`(${customers.name} LIKE ${like} ESCAPE '!' OR ${customers.searchNorm} LIKE ${like} ESCAPE '!' OR ${customers.phone} LIKE ${like} ESCAPE '!')`
+    ? sql`(${customers.name} LIKE ${like} ESCAPE '!' OR ${customers.searchNorm} LIKE ${likeNorm || like} ESCAPE '!' OR ${customers.phone} LIKE ${phoneSuffix ?? like} ESCAPE '!' OR ${customers.phone2} LIKE ${phoneSuffix ?? like} ESCAPE '!' OR ${customers.phone3} LIKE ${phoneSuffix ?? like} ESCAPE '!' OR ${customers.whatsapp} LIKE ${phoneSuffix ?? like} ESCAPE '!')`
     : undefined;
 
   const spendExpr = sql`COALESCE(SUM(CASE WHEN ${currentOnlineOrderStatus} <> 'CANCELLED' THEN ${netMerchandiseExpr} ELSE 0 END), 0)`;

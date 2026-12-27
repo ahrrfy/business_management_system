@@ -115,7 +115,7 @@ export function HrDeviceUsersDialog({
         <DialogHeader>
           <DialogTitle>ربط مستخدمي الجهاز بالموظفين</DialogTitle>
         </DialogHeader>
-        <p className="text-[12px] text-muted-foreground -mt-1">
+        <p className="text-xs text-muted-foreground -mt-1">
           كل رقم في الجهاز يقابله موظف في النظام — يطبق الربط افتراضيا من تاريخ مباشرة الموظف لمنع اختلاط بصمات موظف سابق حمل الرقم نفسه، او من التاريخ المحدد ادناه.
         </p>
         <div className="flex flex-wrap items-end gap-2 rounded-md border bg-muted/20 p-2.5">

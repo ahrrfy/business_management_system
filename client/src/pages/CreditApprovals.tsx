@@ -111,25 +111,46 @@ export default function CreditApprovalsPage() {
         description="موافقة مؤقتة محددة السقف والمدة تُستعمل مرة واحدة — سلّم رقمها للكاشير."
       />
 
-      <div className="inline-flex items-center gap-1 rounded-xl border border-border/75 bg-muted/55 p-1 w-fit">
+      <div
+        role="tablist"
+        aria-label="تبويبات موافقات الائتمان المسبقة"
+        onKeyDown={(e) => {
+          if (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "Home" || e.key === "End") {
+            e.preventDefault();
+            const next = e.key === "Home" ? "create" : e.key === "End" ? "log" : tab === "create" ? "log" : "create";
+            setTab(next);
+            const btns = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+            btns[next === "create" ? 0 : 1]?.focus();
+          }
+        }}
+        className="inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] backdrop-blur-lg [scrollbar-width:none] [&::-webkit-scrollbar]:hidden w-fit"
+      >
         <button
           type="button"
+          role="tab"
+          tabIndex={tab === "create" ? 0 : -1}
+          aria-selected={tab === "create"}
+          onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
           onClick={() => setTab("create")}
-          className={`inline-flex h-7.5 cursor-pointer select-none items-center gap-1.5 rounded-lg border px-3 text-xs font-bold transition-all duration-150 ${
+          className={`inline-flex min-h-8 shrink-0 cursor-pointer select-none items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-xs font-bold transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))] ${
             tab === "create"
-              ? "border-border/80 bg-background text-foreground shadow-xs"
-              : "border-transparent text-muted-foreground hover:bg-background/60 hover:text-foreground"
+              ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+              : "border-transparent text-muted-foreground hover:text-foreground"
           }`}
         >
           <Plus className="size-3.5" aria-hidden /> إنشاء موافقة
         </button>
         <button
           type="button"
+          role="tab"
+          tabIndex={tab === "log" ? 0 : -1}
+          aria-selected={tab === "log"}
+          onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
           onClick={() => setTab("log")}
-          className={`inline-flex h-7.5 cursor-pointer select-none items-center gap-1.5 rounded-lg border px-3 text-xs font-bold transition-all duration-150 ${
+          className={`inline-flex min-h-8 shrink-0 cursor-pointer select-none items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-xs font-bold transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))] ${
             tab === "log"
-              ? "border-border/80 bg-background text-foreground shadow-xs"
-              : "border-transparent text-muted-foreground hover:bg-background/60 hover:text-foreground"
+              ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+              : "border-transparent text-muted-foreground hover:text-foreground"
           }`}
         >
           <History className="size-3.5" aria-hidden /> السجلّ العامّ
@@ -198,8 +219,9 @@ export default function CreditApprovalsPage() {
                   />
                 </div>
                 <div className="grid gap-2">
-                  <label className="text-sm font-medium">مدّة الصلاحية (دقيقة)</label>
+                  <label htmlFor="credit-ttl-minutes" className="text-sm font-medium">مدّة الصلاحية (دقيقة)</label>
                   <input
+                    id="credit-ttl-minutes"
                     type="number"
                     value={ttlMinutes}
                     min={1}
@@ -210,8 +232,9 @@ export default function CreditApprovalsPage() {
                 </div>
 
                 <div className="grid gap-2 md:col-span-2">
-                  <label className="text-sm font-medium">ملاحظات (اختياري)</label>
+                  <label htmlFor="credit-approval-notes" className="text-sm font-medium">ملاحظات (اختياري)</label>
                   <input
+                    id="credit-approval-notes"
                     type="text"
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
@@ -501,8 +524,8 @@ function ApprovalsLog() {
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-1">
-            <label className="text-sm font-medium">سبب الإلغاء (اختياري)</label>
-            <Textarea value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} rows={2} maxLength={255} placeholder="مثال: طُلب سقف أعلى بالخطأ" />
+            <label htmlFor="credit-approval-cancel-reason" className="text-sm font-medium">سبب الإلغاء (اختياري)</label>
+            <Textarea id="credit-approval-cancel-reason" value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} rows={2} maxLength={255} placeholder="مثال: طُلب سقف أعلى بالخطأ" />
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setCancelTarget(null)}>تراجع</Button>

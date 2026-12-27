@@ -70,12 +70,12 @@ export function DeliveryOperationalIntelligenceBar({ parties, className = "" }: 
             <Truck aria-hidden className="size-4 shrink-0" />
           </div>
           <div>
-            <p className="text-[11px] text-muted-foreground font-medium">جهات التوصيل النشطة</p>
+            <p className="text-2xs text-muted-foreground font-medium">جهات التوصيل النشطة</p>
             <div className="flex items-baseline gap-1 mt-0.5 flex-wrap">
               <span className="text-base font-extrabold font-mono text-foreground">
                 {activePartiesCount}
               </span>
-              <span className="text-[10px] text-muted-foreground">
+              <span className="text-2xs text-muted-foreground">
                 ({individualCount} داخلي · {companyCount} شركة
                 {partiesWithObligations > 0 ? ` · ${partiesWithObligations} بذمة مفتوحة` : ""})
               </span>
@@ -85,16 +85,16 @@ export function DeliveryOperationalIntelligenceBar({ parties, className = "" }: 
 
         {/* الطرود في الشارع */}
         <div className="flex items-center gap-2.5 rounded-xl border bg-muted/20 p-2.5">
-          <div className="rounded-lg bg-blue-500/10 p-2 text-blue-600">
+          <div className="rounded-lg bg-[var(--sem-info-bg)] p-2 text-[var(--sem-info)]">
             <Package aria-hidden className="size-4 shrink-0" />
           </div>
           <div>
-            <p className="text-[11px] text-muted-foreground font-medium">طرود قيد التوصيل</p>
+            <p className="text-2xs text-muted-foreground font-medium">طرود قيد التوصيل</p>
             <div className="flex items-baseline gap-1 mt-0.5">
               <span className="text-base font-extrabold font-mono text-foreground">
                 {totalOpenParcels}
               </span>
-              <span className="text-[10px] text-muted-foreground">طرد مفتوح</span>
+              <span className="text-2xs text-muted-foreground">طرد مفتوح</span>
             </div>
           </div>
         </div>
@@ -105,15 +105,15 @@ export function DeliveryOperationalIntelligenceBar({ parties, className = "" }: 
             <Wallet aria-hidden className="size-4 shrink-0" />
           </div>
           <div>
-            <p className="text-[11px] text-muted-foreground font-medium">مبالغ بعهدة جهات التوصيل</p>
+            <p className="text-2xs text-muted-foreground font-medium">مبالغ بعهدة جهات التوصيل</p>
             <div className="flex items-baseline gap-1 mt-0.5">
               <span className="text-base font-extrabold font-mono text-foreground">
                 {fmt(totalOpenCod)}
               </span>
-              <span className="text-[10px] text-muted-foreground">د.ع</span>
+              <span className="text-2xs text-muted-foreground">د.ع</span>
             </div>
             {totalCashInHand > 0 && (
-              <p className="text-[10px] text-muted-foreground font-mono mt-0.5">
+              <p className="text-2xs text-muted-foreground font-mono mt-0.5">
                 نقد بعهدة الجهة: {fmt(totalCashInHand)} · بالطريق: {fmt(totalInTransitCod)}
               </p>
             )}
@@ -128,7 +128,7 @@ export function DeliveryOperationalIntelligenceBar({ parties, className = "" }: 
                 ? "bg-destructive/10 text-destructive"
                 : nearLimitCount > 0
                 ? "bg-[var(--sem-warn-bg)]/40 text-[var(--sem-warn)]"
-                : "bg-emerald-500/10 text-emerald-600"
+                : "bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]"
             }`}
           >
             {overLimitCount > 0 || nearLimitCount > 0 ? (
@@ -138,18 +138,18 @@ export function DeliveryOperationalIntelligenceBar({ parties, className = "" }: 
             )}
           </div>
           <div>
-            <p className="text-[11px] text-muted-foreground font-medium">سقوف العهدة والائتمان</p>
+            <p className="text-2xs text-muted-foreground font-medium">سقوف العهدة والائتمان</p>
             <div className="flex items-center gap-1.5 mt-0.5">
               {overLimitCount > 0 ? (
-                <Badge variant="destructive" className="h-5 px-1.5 text-[10px] font-bold">
+                <Badge variant="destructive" className="h-5 px-1.5 text-2xs font-bold">
                   {overLimitCount} تجاوز السقف
                 </Badge>
               ) : nearLimitCount > 0 ? (
-                <Badge variant="outline" className="h-5 px-1.5 text-[10px] font-bold border-[var(--sem-warn)] text-[var(--sem-warn)]">
+                <Badge variant="outline" className="h-5 px-1.5 text-2xs font-bold border-[var(--sem-warn)] text-[var(--sem-warn)]">
                   {nearLimitCount} قرب السقف
                 </Badge>
               ) : (
-                <span className="text-xs font-bold text-emerald-600">جميع الجهات ضمن السقف</span>
+                <span className="text-xs font-bold text-[var(--sem-pos)]">جميع الجهات ضمن السقف</span>
               )}
             </div>
           </div>

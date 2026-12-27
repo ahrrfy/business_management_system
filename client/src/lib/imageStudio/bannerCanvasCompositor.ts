@@ -14,12 +14,16 @@
 
 import {
   AL_ARABIYA_BANNER_CONTACT_LINE,
+  BANNER_EXPORT_FORMATS,
   BANNER_PLACEMENT_SPECS,
   BANNER_STUDIO_PRESETS,
+  buildBannerExportFilename,
+  computePaletteHexContrastRatio,
   sanitizeBannerCopyText,
   type BannerCompositionStyle,
   type BannerCopyVariant,
   type BannerCreativeEffect,
+  type BannerExportFormatId,
   type BannerLightingMode,
   type BannerStudioPalette,
   type BannerStudioPresetId,
@@ -32,13 +36,16 @@ import {
   drawPromoSealBadge,
   extractCutoutProductSprite,
   type CutoutProductSprite,
+  type ProductStageBounds,
 } from "./bannerStageEffects";
 
 export type StudioVisualRenderMode = "LOCAL_STUDIO" | "HYBRID_STAGE" | "AI_FULL_SCENE";
+export type StoreBannerResolutionMode = "STANDARD" | "RETINA_HD";
 
 export interface ComposeBannerInput {
   presetId: BannerStudioPresetId;
   placement: StudioBannerPlacement;
+  storeResolutionMode?: StoreBannerResolutionMode;
   sceneDataUrl?: string | null;
   visualMode?: StudioVisualRenderMode;
   productImageUrls?: string[];
@@ -70,35 +77,9 @@ export interface ComposedBannerPair {
   quality: BannerQualityCheck;
 }
 
-function parseHexRgb(hex: string): [number, number, number] {
-  const clean = hex.replace("#", "").trim();
-  const full =
-    clean.length === 3
-      ? clean
-          .split("")
-          .map((c) => c + c)
-          .join("")
-      : clean;
-  const num = Number.parseInt(full, 16);
-  if (!Number.isFinite(num)) return [29, 29, 31];
-  return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
-}
-
-function relativeLuminance([r, g, b]: [number, number, number]): number {
-  const chan = (v: number) => {
-    const s = v / 255;
-    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
-  };
-  return 0.2126 * chan(r) + 0.7152 * chan(g) + 0.0722 * chan(b);
-}
-
 /** يحسب نسبة التباين القياسية WCAG 2.1 بين لون النص ولون الخلفية الفعلي. */
 export function computeHexContrastRatio(hexA: string, hexB: string): number {
-  const l1 = relativeLuminance(parseHexRgb(hexA));
-  const l2 = relativeLuminance(parseHexRgb(hexB));
-  const bright = Math.max(l1, l2);
-  const dark = Math.min(l1, l2);
-  return Math.round(((bright + 0.05) / (dark + 0.05)) * 100) / 100;
+  return computePaletteHexContrastRatio(hexA, hexB);
 }
 
 function estimateDataUrlBytes(dataUrl: string): number {
@@ -260,6 +241,55 @@ function drawTornPaperVerticalEdge(
   ctx.moveTo(pts[0]![0], pts[0]![1]);
   for (let i = 1; i < pts.length; i += 1) ctx.lineTo(pts[i]![0], pts[i]![1]);
   ctx.lineWidth = Math.max(2, Math.round(height * 0.0038));
+  ctx.strokeStyle = "#121212";
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** يرسم فاصل الورق الممزق الأفقي لمقاسات السوشيال المربعة والعمودية (1:1 و 9:16) بصفر تدرجات لونية. */
+function drawTornPaperHorizontalEdge(
+  ctx: CanvasRenderingContext2D,
+  splitY: number,
+  width: number,
+  topPaperHex: string,
+  hardOffset: number,
+) {
+  const step = Math.max(12, Math.round(width / 36));
+  const jag = Math.max(5, Math.round(width * 0.009));
+  const pts: Array<[number, number]> = [[0, splitY]];
+  let seed = 51923;
+  for (let x = step; x < width; x += step) {
+    seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff;
+    const dy = ((seed % 100) / 100 - 0.5) * 2 * jag;
+    pts.push([x, splitY + dy]);
+  }
+  pts.push([width, splitY]);
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(width, 0);
+  for (let i = pts.length - 1; i >= 0; i -= 1) {
+    ctx.lineTo(pts[i]![0], pts[i]![1] + Math.max(2, Math.round(hardOffset * 0.75)));
+  }
+  ctx.closePath();
+  ctx.fillStyle = "#121212";
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(width, 0);
+  for (let i = pts.length - 1; i >= 0; i -= 1) {
+    ctx.lineTo(pts[i]![0], pts[i]![1]);
+  }
+  ctx.closePath();
+  ctx.fillStyle = topPaperHex;
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.moveTo(pts[0]![0], pts[0]![1]);
+  for (let i = 1; i < pts.length; i += 1) ctx.lineTo(pts[i]![0], pts[i]![1]);
+  ctx.lineWidth = Math.max(2, Math.round(width * 0.0035));
   ctx.strokeStyle = "#121212";
   ctx.stroke();
   ctx.restore();
@@ -468,7 +498,7 @@ function getStudioFilmGrainPattern(ctx: CanvasRenderingContext2D): CanvasPattern
         imgData.data[i] = v;
         imgData.data[i + 1] = v;
         imgData.data[i + 2] = v;
-        imgData.data[i + 3] = 5;
+        imgData.data[i + 3] = 13;
       }
       tctx.putImageData(imgData, 0, 0);
     }
@@ -482,6 +512,9 @@ function drawAgencyStudioStage(opts: {
   width: number;
   height: number;
   isMobile: boolean;
+  isVerticalLayout?: boolean;
+  maxProducts?: number;
+  stageBounds?: ProductStageBounds;
   palette: BannerStudioPalette;
   isDarkTheme: boolean;
   lightingMode: BannerLightingMode;
@@ -495,6 +528,9 @@ function drawAgencyStudioStage(opts: {
     width,
     height,
     isMobile,
+    isVerticalLayout = false,
+    maxProducts,
+    stageBounds,
     palette,
     isDarkTheme,
     lightingMode,
@@ -503,45 +539,63 @@ function drawAgencyStudioStage(opts: {
     effects,
     productSprites,
   } = opts;
+  const isTopDown = compositionStyle === "TOP_DOWN_FLATLAY";
+  const stageCx = stageBounds ? stageBounds.centerXPx : width * 0.268;
+  const stageCy = stageBounds ? (stageBounds.topPx + stageBounds.bottomPx) * 0.5 : height * 0.48;
+  const stageH = stageBounds ? stageBounds.bottomPx - stageBounds.topPx : height;
 
-  // 1. سيكلوراما استوديو ثلاثية الأبعاد (3-Zone Commercial Camera Cyclorama + Perspective Horizon Plane)
-  const horizonY = Math.round(height * 0.785);
-  const wallGrad = ctx.createLinearGradient(width, 0, 0, horizonY);
-  wallGrad.addColorStop(0, palette.bgStart);
-  wallGrad.addColorStop(0.55, palette.bgMid);
-  wallGrad.addColorStop(1, palette.bgEnd);
-  ctx.fillStyle = wallGrad;
-  ctx.fillRect(0, 0, width, horizonY);
+  if (isTopDown) {
+    // سطح مكتب استوديو علوي متجانس (Top-Down Desk Surface) بمصدر إضاءة رئيسي واحد بلا خط أفق جانبي
+    const flatGrad = ctx.createLinearGradient(0, 0, width, height);
+    flatGrad.addColorStop(0, palette.bgStart);
+    flatGrad.addColorStop(0.54, palette.bgMid);
+    flatGrad.addColorStop(1, palette.bgEnd);
+    ctx.fillStyle = flatGrad;
+    ctx.fillRect(0, 0, width, height);
+  } else {
+    // 1. سيكلوراما استوديو ثلاثية الأبعاد (3-Zone Commercial Camera Cyclorama + Perspective Horizon Plane)
+    const horizonY = stageBounds
+      ? Math.round(stageBounds.topPx + stageH * 0.80)
+      : Math.round(height * 0.785);
+    const wallGrad = ctx.createLinearGradient(width, 0, 0, horizonY);
+    wallGrad.addColorStop(0, palette.bgStart);
+    wallGrad.addColorStop(0.55, palette.bgMid);
+    wallGrad.addColorStop(1, palette.bgEnd);
+    ctx.fillStyle = wallGrad;
+    ctx.fillRect(0, 0, width, horizonY);
 
-  // 2. سطح أرضية الاستوديو المصقول الممتد نحو عدسة الكاميرا (Polished Perspective Studio Floor)
-  const floorGrad = ctx.createLinearGradient(0, horizonY, 0, height);
-  floorGrad.addColorStop(0, palette.bgEnd);
-  floorGrad.addColorStop(0.32, palette.bgMid);
-  floorGrad.addColorStop(1, palette.bgStart);
-  ctx.fillStyle = floorGrad;
-  ctx.fillRect(0, horizonY, width, height - horizonY);
+    // 2. سطح أرضية الاستوديو المصقول الممتد نحو عدسة الكاميرا (Polished Perspective Studio Floor)
+    const floorGrad = ctx.createLinearGradient(0, horizonY, 0, height);
+    floorGrad.addColorStop(0, palette.bgEnd);
+    floorGrad.addColorStop(0.32, palette.bgMid);
+    floorGrad.addColorStop(1, palette.bgStart);
+    ctx.fillStyle = floorGrad;
+    ctx.fillRect(0, horizonY, width, height - horizonY);
 
-  // إضاءة بؤرية خلفية للكاميرا (Camera Key Backlight) تفصل المجسّمات عن جدار السيكلوراما بعمق سينمائي
+    const horizonSpanW = isVerticalLayout ? width : width * 0.64;
+    const horizonLine = ctx.createLinearGradient(0, horizonY, horizonSpanW, horizonY);
+    horizonLine.addColorStop(0, isDarkTheme ? "rgba(255,255,255,0.13)" : "rgba(15,23,42,0.07)");
+    horizonLine.addColorStop(0.68, isDarkTheme ? "rgba(255,255,255,0.04)" : "rgba(15,23,42,0.025)");
+    horizonLine.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = horizonLine;
+    ctx.fillRect(0, horizonY, horizonSpanW, 1.2);
+  }
+
+  // إضاءة بؤرية خلفية للكاميرا (Camera Key Backlight) تفصل المجسّمات عن الخلفية بعمق سينمائي
+  const spotRadius = isVerticalLayout ? width * 0.44 : width * 0.30;
   const keySpot = ctx.createRadialGradient(
-    width * 0.268,
-    height * 0.46,
-    height * 0.04,
-    width * 0.268,
-    height * 0.48,
-    width * 0.30,
+    stageCx,
+    stageCy,
+    stageH * 0.04,
+    stageCx,
+    stageCy,
+    spotRadius,
   );
   keySpot.addColorStop(0, isDarkTheme ? "rgba(255,255,255,0.10)" : "rgba(255,255,255,0.75)");
   keySpot.addColorStop(0.6, isDarkTheme ? "rgba(255,255,255,0.03)" : "rgba(255,255,255,0.22)");
   keySpot.addColorStop(1, "rgba(255,255,255,0)");
   ctx.fillStyle = keySpot;
-  ctx.fillRect(0, 0, width * 0.62, height);
-
-  const horizonLine = ctx.createLinearGradient(0, horizonY, width * 0.64, horizonY);
-  horizonLine.addColorStop(0, isDarkTheme ? "rgba(255,255,255,0.13)" : "rgba(15,23,42,0.07)");
-  horizonLine.addColorStop(0.68, isDarkTheme ? "rgba(255,255,255,0.04)" : "rgba(15,23,42,0.025)");
-  horizonLine.addColorStop(1, "rgba(0,0,0,0)");
-  ctx.fillStyle = horizonLine;
-  ctx.fillRect(0, horizonY, width * 0.64, 1.2);
+  ctx.fillRect(0, 0, isVerticalLayout ? width : width * 0.62, height);
 
   // 3. الإضاءة السينمائية المختارة + الهالة المستخلصة من لون المنتج
   const dominantVibrant = productSprites.find((s) => s.vibrantRgb)?.vibrantRgb ?? null;
@@ -553,13 +607,14 @@ function drawAgencyStudioStage(opts: {
     isDarkTheme,
     lightingMode,
     withLightRays: effects.has("LIGHT_RAYS"),
-    heroCenterX: width * 0.268,
-    heroCenterY: height * 0.48,
+    heroCenterX: stageCx,
+    heroCenterY: stageCy,
     vibrantRgb: dominantVibrant,
   });
 
-  // 4. منصة العرض المعمارية الموحّدة (عند تفعيل خيار المنصة الموحّدة خارج وضع المنصات الفردية المتدرجة)
+  // 4. منصة العرض المعمارية الموحّدة (تُمنع تلقائياً في التصوير العلوي Top-Down)
   const showPodium =
+    !isTopDown &&
     effects.has("PODIUM_3D") &&
     compositionStyle !== "PODIUM_SHOWCASE" &&
     compositionStyle !== "CLEAN_GRID" &&
@@ -575,13 +630,17 @@ function drawAgencyStudioStage(opts: {
           : 0.16;
 
   if (showPodium) {
+    const podiumTopY = stageBounds
+      ? Math.round(stageBounds.topPx + stageH * 0.80)
+      : Math.round(height * 0.79);
+    const podiumRx = isVerticalLayout ? width * Math.min(0.38, podiumRadiusFrac * 1.55) : width * podiumRadiusFrac;
     draw3DPodiumStage({
       ctx,
-      centerX: width * 0.27,
-      topY: height * 0.79,
-      radiusX: width * podiumRadiusFrac,
-      radiusY: height * 0.048,
-      podiumHeight: height * 0.105,
+      centerX: stageBounds ? stageCx : width * 0.27,
+      topY: podiumTopY,
+      radiusX: podiumRx,
+      radiusY: stageH * 0.048,
+      podiumHeight: stageH * 0.105,
       palette,
       isDarkTheme,
     });
@@ -594,10 +653,34 @@ function drawAgencyStudioStage(opts: {
     width,
     height,
     isMobile,
+    maxProducts,
     isDarkTheme,
     compositionStyle,
     productScaleBoost: productScale,
     hasPodium: showPodium,
+    stageBounds,
+  });
+}
+
+function encodeSafeStorefrontDataUrl(canvas: HTMLCanvasElement, maxBytes = 1_750_000): string {
+  for (const quality of [0.91, 0.84, 0.76, 0.68]) {
+    const dataUrl = canvas.toDataURL("image/webp", quality);
+    if (estimateDataUrlBytes(dataUrl) <= maxBytes) return dataUrl;
+  }
+  return canvas.toDataURL("image/webp", 0.62);
+}
+
+function canvasToBlobAsync(
+  canvas: HTMLCanvasElement,
+  mimeType: "image/png" | "image/webp",
+  quality?: number,
+): Promise<Blob | null> {
+  return new Promise((resolve) => {
+    if (typeof canvas.toBlob !== "function") {
+      resolve(null);
+      return;
+    }
+    canvas.toBlob((blob) => resolve(blob), mimeType, quality);
   });
 }
 
@@ -605,6 +688,9 @@ function renderSingleBannerCanvas(opts: {
   width: number;
   height: number;
   isMobile: boolean;
+  maxProducts?: number;
+  outputMime?: "image/webp" | "image/png";
+  enforceStorefrontByteCap?: boolean;
   palette: BannerStudioPalette;
   isDarkTheme: boolean;
   isFlatCollage: boolean;
@@ -620,17 +706,20 @@ function renderSingleBannerCanvas(opts: {
   effects: Set<BannerCreativeEffect>;
   productSprites: CutoutProductSprite[];
   copy: BannerCopyVariant;
-}): { dataUrl: string; copyTruncated: boolean } {
+}): { canvas: HTMLCanvasElement; dataUrl: string; copyTruncated: boolean } {
   const canvas = document.createElement("canvas");
   canvas.width = opts.width;
   canvas.height = opts.height;
   const ctx = canvas.getContext("2d");
-  if (!ctx) return { dataUrl: "", copyTruncated: false };
+  if (!ctx) return { canvas, dataUrl: "", copyTruncated: false };
 
   const {
     width,
     height,
     isMobile,
+    maxProducts,
+    outputMime = "image/webp",
+    enforceStorefrontByteCap = false,
     palette,
     isDarkTheme,
     isFlatCollage,
@@ -647,33 +736,68 @@ function renderSingleBannerCanvas(opts: {
     productSprites,
     copy,
   } = opts;
+  const isVerticalLayout = width / height <= 1.2;
+  const isTallStory = height / width > 1.35;
+  const refDim = isVerticalLayout ? Math.min(width, height) : height;
   const fontStack = fontFamily && fontFamily !== "Cairo" ? `"${fontFamily}", Cairo, system-ui, sans-serif` : "Cairo, system-ui, sans-serif";
   const weightBold = fontFamily === "IBM Plex Sans Arabic" ? 700 : 800;
   const weightRegular = fontFamily === "IBM Plex Sans Arabic" ? 400 : 500;
   // مضاعفة إزاحة الظل الصلب (4px 4px 0px #121212) بمعامل دقة الرسم (pitfalls.md)
-  const hardOffset = Math.max(3, Math.round(4 * (height / 500)));
-  const contactStripH = showContactStrip ? Math.round(height * (isMobile ? 0.078 : 0.072)) : 0;
-  const contentAreaH = height - contactStripH;
+  const hardOffset = Math.max(3, Math.round(4 * (refDim / 500)));
+  // احترام منطقة الأمان السفلية في مقاس الستوري والريلز (9:16) لتفادي حجب أزرار الرد والتفاعل
+  const storyBottomSafePx = showContactStrip && isTallStory ? Math.round(height * 0.125) : 0;
+  const useTwoLineContact = isVerticalLayout || width <= 1280;
+  const contactStripH = showContactStrip
+    ? Math.round(
+        isVerticalLayout
+          ? refDim * (useTwoLineContact ? 0.086 : 0.058)
+          : height * (useTwoLineContact ? 0.104 : isMobile ? 0.078 : 0.072),
+      )
+    : 0;
+  const contentAreaH = height - contactStripH - storyBottomSafePx;
+  const verticalTopSafeY = isVerticalLayout ? Math.round(height * (isTallStory ? 0.078 : 0.048)) : 0;
+  const verticalSplitY = isVerticalLayout ? Math.round(contentAreaH * (isTallStory ? 0.545 : 0.53)) : 0;
+  const verticalStageBounds: ProductStageBounds | undefined = isVerticalLayout
+    ? {
+        leftPx: Math.round(width * 0.08),
+        rightPx: Math.round(width * 0.92),
+        topPx: verticalTopSafeY,
+        bottomPx: verticalSplitY,
+        centerXPx: Math.round(width * 0.50),
+      }
+    : undefined;
 
   if (isFlatCollage) {
     // كولاج ورقي تحريري: خلفية ورقية دافئة (#F6F4EE) + فاصل ورق ممزق (#F7F5F0) + إطار منتج بشريط لاصق بلا أي تدرج
     ctx.fillStyle = palette.bgStart;
     ctx.fillRect(0, 0, width, height);
-    drawTornPaperVerticalEdge(ctx, Math.round(width * (isMobile ? 0.448 : 0.462)), contentAreaH, palette.bgMid, hardOffset);
+    if (isVerticalLayout) {
+      drawTornPaperHorizontalEdge(ctx, verticalSplitY, width, palette.bgMid, hardOffset);
+    } else {
+      drawTornPaperVerticalEdge(ctx, Math.round(width * (isMobile ? 0.448 : 0.462)), contentAreaH, palette.bgMid, hardOffset);
+    }
     const grain = getStudioFilmGrainPattern(ctx);
     if (grain) {
       ctx.save();
-      ctx.globalAlpha = 2.6;
+      ctx.globalAlpha = 1;
       ctx.fillStyle = grain;
       ctx.fillRect(0, 0, width, height);
       ctx.restore();
     }
 
-    const frameX = Math.round(width * (isMobile ? 0.036 : 0.042));
-    const frameY = Math.round(contentAreaH * 0.115);
-    const frameW = Math.round(width * (isMobile ? 0.375 : 0.388));
-    const frameH = Math.round(contentAreaH * 0.77);
-    const borderPx = Math.max(3, Math.round(height * 0.0052));
+    const frameX = isVerticalLayout
+      ? Math.round(width * 0.11)
+      : Math.round(width * (isMobile ? 0.036 : 0.042));
+    const frameY = isVerticalLayout
+      ? verticalTopSafeY + Math.round(refDim * 0.028)
+      : Math.round(contentAreaH * 0.115);
+    const frameW = isVerticalLayout
+      ? Math.round(width * 0.78)
+      : Math.round(width * (isMobile ? 0.375 : 0.388));
+    const frameH = isVerticalLayout
+      ? Math.max(120, verticalSplitY - frameY - Math.round(refDim * 0.045))
+      : Math.round(contentAreaH * 0.77);
+    const borderPx = Math.max(3, Math.round(refDim * 0.0052));
     const useCollageBw = effects.has("COLLAGE_BW");
 
     ctx.save();
@@ -701,14 +825,14 @@ function renderSingleBannerCanvas(opts: {
     ctx.strokeRect(frameX, frameY, frameW, frameH);
 
     // شريط لاصق ورقي مسطّح أعلى إطار المنتج (Masking Tape Accent — صفر تدرجات)
-    const tapeW = Math.round(frameW * 0.34);
-    const tapeH = Math.round(height * 0.038);
+    const tapeW = Math.round(frameW * (isVerticalLayout ? 0.28 : 0.34));
+    const tapeH = Math.round(refDim * 0.038);
     ctx.save();
     ctx.translate(frameX + frameW / 2, frameY);
     ctx.rotate(-0.055);
     ctx.fillStyle = "#EFE8D5";
     ctx.fillRect(-tapeW / 2, -tapeH / 2, tapeW, tapeH);
-    ctx.lineWidth = Math.max(2, Math.round(height * 0.0035));
+    ctx.lineWidth = Math.max(2, Math.round(refDim * 0.0035));
     ctx.strokeStyle = "#121212";
     ctx.strokeRect(-tapeW / 2, -tapeH / 2, tapeW, tapeH);
     ctx.restore();
@@ -725,21 +849,23 @@ function renderSingleBannerCanvas(opts: {
         productScale,
         hardOffset,
         useCollageBw,
-        reserveTopRightSeal: effects.has("PROMO_SEAL") && Boolean(copy.priceBadge),
+        reserveTopRightSeal: !isVerticalLayout && effects.has("PROMO_SEAL") && Boolean(copy.priceBadge),
       });
     }
 
     ctx.save();
     ctx.strokeStyle = "#121212";
-    ctx.lineWidth = Math.max(4, Math.round(height * 0.01));
+    ctx.lineWidth = Math.max(4, Math.round(refDim * 0.01));
     ctx.strokeRect(ctx.lineWidth / 2, ctx.lineWidth / 2, width - ctx.lineWidth, height - ctx.lineWidth);
     ctx.restore();
   } else if (sceneImg && (visualMode === "HYBRID_STAGE" || visualMode === "AI_FULL_SCENE")) {
-    // 1. رسم خلفية المشهد الفوتوغرافي بدون تغبيش أو بهتان أبيض على منطقة المنتجات اليسرى
+    // 1. رسم خلفية المشهد الفوتوغرافي بدون تغبيش أو بهتان أبيض على منطقة المنتجات
     drawCoverImage(ctx, sceneImg, width, height);
 
-    // 2. تلاشي لوني متدرج ناعم (Smooth S-Curve Color-Graded Scrim) في النصف الأيمن فقط لقراءة النص
-    const scrim = ctx.createLinearGradient(width, 0, width * 0.42, 0);
+    // 2. تلاشي لوني متدرج ناعم (Smooth S-Curve Color-Graded Scrim) لقراءة النص
+    const scrim = isVerticalLayout
+      ? ctx.createLinearGradient(0, height, 0, height * 0.36)
+      : ctx.createLinearGradient(width, 0, width * 0.42, 0);
     scrim.addColorStop(0, palette.scrimStartRgba);
     scrim.addColorStop(0.52, palette.scrimMidRgba);
     scrim.addColorStop(0.84, isDarkTheme ? "rgba(15, 23, 42, 0.24)" : "rgba(255, 255, 255, 0.22)");
@@ -757,15 +883,17 @@ function renderSingleBannerCanvas(opts: {
       isDarkTheme,
       lightingMode,
       withLightRays: effects.has("LIGHT_RAYS"),
-      heroCenterX: width * 0.235,
-      heroCenterY: height * 0.49,
+      heroCenterX: isVerticalLayout ? width * 0.50 : width * 0.235,
+      heroCenterY: isVerticalLayout ? verticalSplitY * 0.55 : height * 0.49,
       vibrantRgb: dominantVibrant,
     });
 
     // 4. في الوضع الهجين (HYBRID_STAGE — الافتراضي لحارس الأمانة): نركّب بكسلات المنتجات الأصلية 100% فوق المشهد
     if (visualMode === "HYBRID_STAGE" && productSprites.length > 0) {
       const showPodium =
-        effects.has("PODIUM_3D") && compositionStyle !== "CLEAN_GRID";
+        compositionStyle !== "TOP_DOWN_FLATLAY" &&
+        effects.has("PODIUM_3D") &&
+        compositionStyle !== "CLEAN_GRID";
       const hybridRadiusFrac =
         productSprites.length >= 4
           ? 0.242
@@ -775,13 +903,14 @@ function renderSingleBannerCanvas(opts: {
               ? 0.195
               : 0.16;
       if (showPodium) {
+        const stH = verticalStageBounds ? verticalStageBounds.bottomPx - verticalStageBounds.topPx : height;
         draw3DPodiumStage({
           ctx,
-          centerX: width * 0.27,
-          topY: height * 0.79,
-          radiusX: width * hybridRadiusFrac,
-          radiusY: height * 0.048,
-          podiumHeight: height * 0.105,
+          centerX: verticalStageBounds ? verticalStageBounds.centerXPx : width * 0.27,
+          topY: verticalStageBounds ? Math.round(verticalStageBounds.topPx + stH * 0.80) : Math.round(height * 0.79),
+          radiusX: isVerticalLayout ? width * Math.min(0.38, hybridRadiusFrac * 1.55) : width * hybridRadiusFrac,
+          radiusY: stH * 0.048,
+          podiumHeight: stH * 0.105,
           palette,
           isDarkTheme,
         });
@@ -792,10 +921,12 @@ function renderSingleBannerCanvas(opts: {
         width,
         height,
         isMobile,
+        maxProducts,
         isDarkTheme,
         compositionStyle,
         productScaleBoost: productScale,
         hasPodium: showPodium,
+        stageBounds: verticalStageBounds,
       });
     }
   } else {
@@ -804,6 +935,9 @@ function renderSingleBannerCanvas(opts: {
       width,
       height,
       isMobile,
+      isVerticalLayout,
+      maxProducts,
+      stageBounds: verticalStageBounds,
       palette,
       isDarkTheme,
       lightingMode,
@@ -831,16 +965,20 @@ function renderSingleBannerCanvas(opts: {
   const ctaLabel = sanitizeBannerCopyText(copy.ctaLabel, 24);
   const priceBadge = copy.priceBadge ? sanitizeBannerCopyText(copy.priceBadge, 32) : null;
 
-  // ختم السعر/العرض الدائري البارز بجوار منطقة المنتجات (أو ختم ملصق مسطّح على زاوية إطار الكولاج دون حجب عنوان الكتاب)
+  // ختم السعر/العرض الدائري البارز بجوار منطقة المنتجات (أو زاوية إطار الكولاج دون حجب عنوان الكتاب)
   const showPromoSeal = effects.has("PROMO_SEAL") && Boolean(priceBadge);
   if (showPromoSeal && priceBadge) {
-    const sr = Math.round(height * (isMobile ? 0.096 : 0.102));
-    const sx = isFlatCollage
-      ? Math.round(width * (isMobile ? 0.392 : 0.412))
-      : Math.round(width * (isMobile ? 0.41 : 0.405));
-    const sy = isFlatCollage
-      ? Math.round(contentAreaH * 0.195)
-      : Math.round(contentAreaH * 0.24);
+    const sr = Math.round(refDim * (isVerticalLayout ? 0.082 : isMobile ? 0.096 : 0.102));
+    const sx = isVerticalLayout
+      ? Math.round(width * (isFlatCollage ? 0.185 : 0.21))
+      : isFlatCollage
+        ? Math.round(width * (isMobile ? 0.392 : 0.412))
+        : Math.round(width * (isMobile ? 0.41 : 0.405));
+    const sy = isVerticalLayout
+      ? verticalTopSafeY + Math.round(refDim * 0.105)
+      : isFlatCollage
+        ? Math.round(contentAreaH * 0.195)
+        : Math.round(contentAreaH * 0.24);
     if (isFlatCollage) {
       // في الكولاج الورقي يبقى #FFD600 لون تمييز وحيد لزر الشراء، لذا يُرسم ختم السعر كملصق ورقي أبيض بحد حبري حاد
       const sealFill = ctaLabel ? "#FFFFFF" : "#FFD600";
@@ -853,7 +991,7 @@ function renderSingleBannerCanvas(opts: {
       ctx.arc(sx, sy, sr, 0, Math.PI * 2);
       ctx.fillStyle = sealFill;
       ctx.fill();
-      ctx.lineWidth = Math.max(2, Math.round(height * 0.005));
+      ctx.lineWidth = Math.max(2, Math.round(refDim * 0.005));
       ctx.strokeStyle = "#121212";
       ctx.stroke();
       ctx.direction = "rtl";
@@ -879,19 +1017,22 @@ function renderSingleBannerCanvas(opts: {
     }
   }
 
-  // منطقة الكتابة التحريرية في اليمين (RTL Editorial Safe Zone — بمقاس خط مكبّر وواضح جداً لشاشات الهواتف)
-  const padRight = Math.round(width * (isMobile ? 0.044 : 0.052));
+  // منطقة الكتابة التحريرية (اليمين في البنرات الأفقية · الثلث السفلي المحروس 82% في منشورات وستوري السوشيال)
+  const padRight = Math.round(width * (isVerticalLayout ? 0.09 : isMobile ? 0.044 : 0.052));
   const rightEdge = width - padRight;
-  const copyMaxWidth = Math.round(width * (isMobile ? 0.475 : 0.435));
+  const copyMaxWidth = isVerticalLayout
+    ? width - padRight * 2
+    : Math.round(width * (isMobile ? 0.475 : 0.435));
+  const minPillLeftBound = isVerticalLayout ? padRight : width * (isFlatCollage ? 0.45 : 0.38);
 
   ctx.direction = "rtl";
   ctx.textAlign = "right";
   ctx.textBaseline = "top";
 
-  const badgeFontPx = Math.round(height * (isMobile ? 0.044 : 0.036));
-  let headlineFontPx = Math.round(height * (isMobile ? 0.092 : 0.082));
-  let subtitleFontPx = Math.round(height * (isMobile ? 0.046 : 0.039));
-  const ctaFontPx = Math.round(height * (isMobile ? 0.050 : 0.042));
+  const badgeFontPx = Math.round(refDim * (isVerticalLayout ? 0.032 : isMobile ? 0.044 : 0.036));
+  let headlineFontPx = Math.round(refDim * (isVerticalLayout ? 0.068 : isMobile ? 0.092 : 0.082));
+  let subtitleFontPx = Math.round(refDim * (isVerticalLayout ? 0.036 : isMobile ? 0.046 : 0.039));
+  const ctaFontPx = Math.round(refDim * (isVerticalLayout ? 0.039 : isMobile ? 0.050 : 0.042));
 
   ctx.font = `${weightBold} ${headlineFontPx}px ${fontStack}`;
   let headlineLines = wrapRtlLines(ctx, headline, copyMaxWidth, 2);
@@ -914,11 +1055,11 @@ function renderSingleBannerCanvas(opts: {
   const badgeH = hasBrandRow ? Math.round(badgeFontPx * (showBrandLogo ? 2.15 : 1.9)) : 0;
   const headlineLineH = Math.round(headlineFontPx * 1.24);
   const subtitleLineH = Math.round(subtitleFontPx * 1.46);
-  const ctaH = ctaLabel ? Math.round(ctaFontPx * 2.15) : 0;
+  const ctaH = ctaLabel ? Math.max(44, Math.round(ctaFontPx * 2.15)) : 0;
 
-  const gapBadge = badgeH ? Math.round(height * 0.030) : 0;
-  const gapSub = subtitleLines.length ? Math.round(height * 0.026) : 0;
-  const gapCta = ctaH ? Math.round(height * 0.048) : 0;
+  const gapBadge = badgeH ? Math.round(refDim * 0.026) : 0;
+  const gapSub = subtitleLines.length ? Math.round(refDim * 0.024) : 0;
+  const gapCta = ctaH ? Math.round(refDim * (isVerticalLayout ? 0.036 : 0.048)) : 0;
 
   const totalBlockH =
     badgeH +
@@ -939,16 +1080,25 @@ function renderSingleBannerCanvas(opts: {
     (copy.headline ?? "").trim().length > 52 ||
     (copy.subtitle ?? "").trim().length > 95;
 
-  let cursorY = Math.max(Math.round(height * 0.06), Math.round((contentAreaH - totalBlockH) / 2));
+  const verticalCopyZoneH = contentAreaH - verticalSplitY;
+  let cursorY = isVerticalLayout
+    ? Math.max(
+        verticalSplitY + Math.round(refDim * 0.032),
+        verticalSplitY + Math.round((verticalCopyZoneH - totalBlockH) / 2),
+      )
+    : Math.max(Math.round(height * 0.06), Math.round((contentAreaH - totalBlockH) / 2));
 
   // بطاقة النص الزجاجية التحريرية الاختيارية (أو بطاقة ورقية بحد أسود حاد وظل صلب في نمط الكولاج)
   if (effects.has("GLASS_CARD")) {
     const padX = Math.round(width * 0.026);
-    const padY = Math.round(height * 0.048);
+    const padY = Math.round(refDim * 0.042);
     const cardW = copyMaxWidth + padX * 2;
-    const cardH = Math.min(contentAreaH - Math.round(height * 0.08), totalBlockH + padY * 2);
+    const cardH = Math.min(
+      (isVerticalLayout ? verticalCopyZoneH : contentAreaH) - Math.round(refDim * 0.04),
+      totalBlockH + padY * 2,
+    );
     const cardX = rightEdge - copyMaxWidth - padX;
-    const cardY = Math.max(Math.round(height * 0.04), cursorY - padY);
+    const cardY = Math.max(isVerticalLayout ? verticalSplitY + 8 : Math.round(height * 0.04), cursorY - padY);
 
     ctx.save();
     if (isFlatCollage) {
@@ -956,15 +1106,20 @@ function renderSingleBannerCanvas(opts: {
       ctx.fillRect(cardX + hardOffset, cardY + hardOffset, cardW, cardH);
       ctx.fillStyle = "#FFFFFF";
       ctx.fillRect(cardX, cardY, cardW, cardH);
-      ctx.lineWidth = Math.max(2, Math.round(height * 0.005));
+      ctx.lineWidth = Math.max(2, Math.round(refDim * 0.005));
       ctx.strokeStyle = "#121212";
       ctx.strokeRect(cardX, cardY, cardW, cardH);
     } else {
       ctx.shadowColor = isDarkTheme ? "rgba(0, 0, 0, 0.38)" : "rgba(15, 23, 42, 0.08)";
       ctx.shadowBlur = 24;
       ctx.shadowOffsetY = 8;
-      ctx.fillStyle = isDarkTheme ? "rgba(15, 23, 42, 0.56)" : "rgba(255, 255, 255, 0.76)";
-      drawRoundedRect(ctx, cardX, cardY, cardW, cardH, Math.round(height * 0.045));
+      const isEmeraldBrandBg = palette.bgStart.toUpperCase() === "#0A6B53";
+      ctx.fillStyle = isDarkTheme
+        ? isEmeraldBrandBg
+          ? "rgba(6, 54, 42, 0.66)"
+          : "rgba(15, 23, 42, 0.56)"
+        : "rgba(255, 255, 255, 0.76)";
+      drawRoundedRect(ctx, cardX, cardY, cardW, cardH, Math.round(refDim * 0.042));
       ctx.fill();
       ctx.shadowColor = "transparent";
       ctx.lineWidth = 1.4;
@@ -980,8 +1135,8 @@ function renderSingleBannerCanvas(opts: {
     if (showBrandLogo) {
       const brandMain = "مكتبة العربية";
       const brandSub = "للطباعة والقرطاسية";
-      const mainPx = Math.round(badgeFontPx * 0.86);
-      const subPx = Math.round(badgeFontPx * 0.58);
+      const mainPx = Math.max(14, Math.round(badgeFontPx * 0.86));
+      const subPx = Math.max(12, Math.round(badgeFontPx * 0.62));
       ctx.save();
       ctx.font = `800 ${mainPx}px Cairo, system-ui, sans-serif`;
       const mainW = ctx.measureText(brandMain).width;
@@ -1006,7 +1161,7 @@ function renderSingleBannerCanvas(opts: {
         ctx.fillRect(lockupX + hardOffset, cursorY + hardOffset, lockupW, badgeH);
         ctx.fillStyle = "#FFFFFF";
         ctx.fillRect(lockupX, cursorY, lockupW, badgeH);
-        ctx.lineWidth = Math.max(2, Math.round(height * 0.004));
+        ctx.lineWidth = Math.max(2, Math.round(refDim * 0.004));
         ctx.strokeStyle = "#121212";
         ctx.strokeRect(lockupX, cursorY, lockupW, badgeH);
       } else {
@@ -1035,10 +1190,11 @@ function renderSingleBannerCanvas(opts: {
       ctx.textBaseline = "top";
       const textTopY = cursorY + Math.max(2, Math.round((badgeH - (mainPx + subPx + 2)) / 2));
       ctx.font = `800 ${mainPx}px Cairo, system-ui, sans-serif`;
-      ctx.fillStyle = "#0A6B53";
+      ctx.fillStyle = isFlatCollage ? "#121212" : "#0A6B53";
       ctx.fillText(brandMain, innerRight, textTopY);
       ctx.font = `700 ${subPx}px Cairo, system-ui, sans-serif`;
-      ctx.fillStyle = "#C86D1F";
+      // في الكولاج الورقي يبقى الحبر أسود خالصاً (#121212)، وخارجه #8A4B08 يحقق تباين WCAG AA (>= 6.1:1) فوق الأبيض
+      ctx.fillStyle = isFlatCollage ? "#121212" : "#8A4B08";
       ctx.fillText(brandSub, innerRight, textTopY + mainPx + 1);
       ctx.restore();
 
@@ -1048,7 +1204,7 @@ function renderSingleBannerCanvas(opts: {
       ctx.font = `700 ${badgeFontPx}px ${fontStack}`;
       const textW = ctx.measureText(eyebrow).width;
       const pillW = Math.round(textW + badgeFontPx * 1.7);
-      if (pillRight - pillW > width * (isFlatCollage ? 0.45 : 0.38)) {
+      if (pillRight - pillW > minPillLeftBound) {
         const pillY = cursorY + Math.round((badgeH - Math.round(badgeFontPx * 1.9)) / 2);
         const pillH = Math.round(badgeFontPx * 1.9);
         if (isFlatCollage) {
@@ -1056,7 +1212,7 @@ function renderSingleBannerCanvas(opts: {
           ctx.fillRect(pillRight - pillW + hardOffset, pillY + hardOffset, pillW, pillH);
           ctx.fillStyle = palette.badgeBgRgba;
           ctx.fillRect(pillRight - pillW, pillY, pillW, pillH);
-          ctx.lineWidth = Math.max(2, Math.round(height * 0.004));
+          ctx.lineWidth = Math.max(2, Math.round(refDim * 0.004));
           ctx.strokeStyle = "#121212";
           ctx.strokeRect(pillRight - pillW, pillY, pillW, pillH);
         } else {
@@ -1075,7 +1231,7 @@ function renderSingleBannerCanvas(opts: {
       const pPillW = Math.round(pTextW + badgeFontPx * 1.65);
       const pillH = Math.round(badgeFontPx * 1.9);
       const pillY = cursorY + Math.round((badgeH - pillH) / 2);
-      if (pillRight - pPillW > width * (isFlatCollage ? 0.45 : 0.38)) {
+      if (pillRight - pPillW > minPillLeftBound) {
         if (isFlatCollage) {
           ctx.fillStyle = "#121212";
           ctx.fillRect(pillRight - pPillW + hardOffset, pillY + hardOffset, pPillW, pillH);
@@ -1131,7 +1287,7 @@ function renderSingleBannerCanvas(opts: {
       ctx.fillRect(rightEdge - btnW + hardOffset, cursorY + hardOffset, btnW, ctaH);
       ctx.fillStyle = palette.accentHex;
       ctx.fillRect(rightEdge - btnW, cursorY, btnW, ctaH);
-      ctx.lineWidth = Math.max(2, Math.round(height * 0.0045));
+      ctx.lineWidth = Math.max(2, Math.round(refDim * 0.0045));
       ctx.strokeStyle = "#121212";
       ctx.strokeRect(rightEdge - btnW, cursorY, btnW, ctaH);
     } else {
@@ -1145,31 +1301,57 @@ function renderSingleBannerCanvas(opts: {
     ctx.restore();
 
     ctx.fillStyle = palette.accentTextHex;
-    ctx.fillText(labelWithArrow, rightEdge - Math.round(ctaFontPx * 1.12), cursorY + Math.round(ctaFontPx * 0.48));
+    ctx.fillText(
+      labelWithArrow,
+      rightEdge - Math.round(ctaFontPx * 1.12),
+      cursorY + Math.round((ctaH - ctaFontPx) / 2),
+    );
   }
 
   if (showContactStrip && contactStripH > 0) {
-    const stripY = height - contactStripH;
-    const borderOffset = isFlatCollage ? Math.max(4, Math.round(height * 0.01)) : 0;
+    const stripY = height - storyBottomSafePx - contactStripH;
+    const borderOffset = isFlatCollage ? Math.max(4, Math.round(refDim * 0.01)) : 0;
     ctx.save();
     ctx.fillStyle = isFlatCollage ? "#121212" : "rgba(4, 38, 29, 0.88)";
     ctx.fillRect(borderOffset, stripY - borderOffset, width - borderOffset * 2, contactStripH);
     ctx.direction = "rtl";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    let contactFontPx = Math.round(height * (isMobile ? 0.028 : 0.026));
-    ctx.font = `700 ${contactFontPx}px ${fontStack}`;
     const maxContactW = width - Math.round(width * 0.08);
-    if (ctx.measureText(AL_ARABIYA_BANNER_CONTACT_LINE).width > maxContactW) {
-      contactFontPx = Math.max(12, Math.floor((contactFontPx * maxContactW) / ctx.measureText(AL_ARABIYA_BANNER_CONTACT_LINE).width));
-      ctx.font = `700 ${contactFontPx}px ${fontStack}`;
-    }
     ctx.fillStyle = isFlatCollage ? "#F6F4EE" : "#FFFFFF";
-    ctx.fillText(AL_ARABIYA_BANNER_CONTACT_LINE, width / 2, stripY - borderOffset + contactStripH / 2);
+    const contactSegments = AL_ARABIYA_BANNER_CONTACT_LINE.split(" · ");
+    let contactFontPx = Math.max(12, Math.round(refDim * (isVerticalLayout ? 0.023 : isMobile ? 0.027 : 0.026)));
+    ctx.font = `700 ${contactFontPx}px ${fontStack}`;
+    if (useTwoLineContact && contactSegments.length >= 3) {
+      const mid = Math.ceil(contactSegments.length / 2);
+      const line1 = contactSegments.slice(0, mid).join(" · ");
+      const line2 = contactSegments.slice(mid).join(" · ");
+      const widest = Math.max(ctx.measureText(line1).width, ctx.measureText(line2).width);
+      if (widest > maxContactW) {
+        contactFontPx = Math.max(12, Math.floor((contactFontPx * maxContactW) / widest));
+        ctx.font = `700 ${contactFontPx}px ${fontStack}`;
+      }
+      const centerY = stripY - borderOffset + contactStripH / 2;
+      const lineGap = Math.round(contactFontPx * 0.62);
+      ctx.fillText(line1, width / 2, centerY - lineGap);
+      ctx.fillText(line2, width / 2, centerY + lineGap);
+    } else {
+      if (ctx.measureText(AL_ARABIYA_BANNER_CONTACT_LINE).width > maxContactW) {
+        contactFontPx = Math.max(12, Math.floor((contactFontPx * maxContactW) / ctx.measureText(AL_ARABIYA_BANNER_CONTACT_LINE).width));
+        ctx.font = `700 ${contactFontPx}px ${fontStack}`;
+      }
+      ctx.fillText(AL_ARABIYA_BANNER_CONTACT_LINE, width / 2, stripY - borderOffset + contactStripH / 2);
+    }
     ctx.restore();
   }
 
-  return { dataUrl: canvas.toDataURL("image/webp", 0.91), copyTruncated };
+  const dataUrl =
+    outputMime === "image/png"
+      ? canvas.toDataURL("image/png")
+      : enforceStorefrontByteCap
+        ? encodeSafeStorefrontDataUrl(canvas)
+        : canvas.toDataURL("image/webp", 0.91);
+  return { canvas, dataUrl, copyTruncated };
 }
 
 /** يولّد نسختَي سطح المكتب والهاتف مع تقرير فحص التباين وحارس أمانة البكسلات بضغطة واحدة. */
@@ -1177,6 +1359,12 @@ export async function composeStudioBannerPair(input: ComposeBannerInput): Promis
   const preset = BANNER_STUDIO_PRESETS[input.presetId] ?? BANNER_STUDIO_PRESETS.CLEAN_MINIMAL_APPLE;
   await waitForFontsBounded(preset.fontFamily);
   const spec = BANNER_PLACEMENT_SPECS[input.placement];
+  const isRetina = input.storeResolutionMode === "RETINA_HD";
+  const desktopWidth = isRetina ? Math.round(spec.desktopWidth * 1.5) : spec.desktopWidth;
+  const desktopHeight = isRetina ? Math.round(spec.desktopHeight * 1.5) : spec.desktopHeight;
+  const mobileWidth = isRetina ? Math.round(spec.mobileWidth * 1.3333334) : spec.mobileWidth;
+  const mobileHeight = isRetina ? Math.round(spec.mobileHeight * 1.3333334) : spec.mobileHeight;
+
   const visualMode: StudioVisualRenderMode =
     input.visualMode ?? (input.sceneDataUrl ? "HYBRID_STAGE" : "LOCAL_STUDIO");
   const lightingMode: BannerLightingMode = input.lightingMode ?? "STUDIO_SOFTBOX";
@@ -1203,9 +1391,10 @@ export async function composeStudioBannerPair(input: ComposeBannerInput): Promis
     .map((img) => extractCutoutProductSprite(img));
 
   const desktopRendered = renderSingleBannerCanvas({
-    width: spec.desktopWidth,
-    height: spec.desktopHeight,
+    width: desktopWidth,
+    height: desktopHeight,
     isMobile: false,
+    enforceStorefrontByteCap: true,
     palette: preset.palette,
     isDarkTheme: preset.isDarkTheme,
     isFlatCollage,
@@ -1224,9 +1413,10 @@ export async function composeStudioBannerPair(input: ComposeBannerInput): Promis
   });
 
   const mobileRendered = renderSingleBannerCanvas({
-    width: spec.mobileWidth,
-    height: spec.mobileHeight,
+    width: mobileWidth,
+    height: mobileHeight,
     isMobile: true,
+    enforceStorefrontByteCap: true,
     palette: preset.palette,
     isDarkTheme: preset.isDarkTheme,
     isFlatCollage,
@@ -1260,8 +1450,104 @@ export async function composeStudioBannerPair(input: ComposeBannerInput): Promis
       copyTruncated: desktopRendered.copyTruncated || mobileRendered.copyTruncated,
       desktopBytes: estimateDataUrlBytes(desktopDataUrl),
       mobileBytes: estimateDataUrlBytes(mobileDataUrl),
-      desktopDimensions: { width: spec.desktopWidth, height: spec.desktopHeight },
-      mobileDimensions: { width: spec.mobileWidth, height: spec.mobileHeight },
+      desktopDimensions: { width: desktopWidth, height: desktopHeight },
+      mobileDimensions: { width: mobileWidth, height: mobileHeight },
     },
+  };
+}
+
+export interface RenderedMarketingBannerExport {
+  formatId: BannerExportFormatId;
+  width: number;
+  height: number;
+  filename: string;
+  dataUrl: string;
+  blob: Blob | null;
+  copyTruncated: boolean;
+}
+
+/**
+ * ينتج بنراً إعلانياً وتسويقياً فائق الدقة (PNG غير مضغوط الفقد أو WebP) بأي مقاس عالمي معتمد:
+ * بنر المتجر 3200×1280 · شريط فاصل 3000×1000 · منشور سوشيال 2160×2160 · ستوري 1080×1920 · إعلان عريض 2560×1440.
+ */
+export async function renderHighResBannerExport(
+  input: ComposeBannerInput & {
+    formatId: BannerExportFormatId;
+    mimeType?: "image/png" | "image/webp";
+  },
+): Promise<RenderedMarketingBannerExport> {
+  const formatSpec =
+    BANNER_EXPORT_FORMATS.find((f) => f.id === input.formatId) ?? BANNER_EXPORT_FORMATS[0]!;
+  const mimeType = input.mimeType ?? "image/png";
+  const preset = BANNER_STUDIO_PRESETS[input.presetId] ?? BANNER_STUDIO_PRESETS.CLEAN_MINIMAL_APPLE;
+  await waitForFontsBounded(preset.fontFamily);
+
+  const visualMode: StudioVisualRenderMode =
+    input.visualMode ?? (input.sceneDataUrl ? "HYBRID_STAGE" : "LOCAL_STUDIO");
+  const lightingMode: BannerLightingMode = input.lightingMode ?? "STUDIO_SOFTBOX";
+  const compositionStyle: BannerCompositionStyle = input.compositionStyle ?? "HERO_ENSEMBLE";
+  const productScale = Math.max(0.88, Math.min(1.24, input.productScale ?? 1.04));
+  const effects = new Set<BannerCreativeEffect>(input.effects ?? []);
+  const isFlatCollage = Boolean(preset.isFlatCollage);
+  const showContactStrip =
+    input.showContactStrip ??
+    (effects.has("CONTACT_STRIP") ||
+      input.presetId === "AL_ARABIYA_SIGNATURE" ||
+      input.presetId === "EDITORIAL_COLLAGE");
+  const showBrandLogo =
+    input.showBrandLogo ?? (effects.has("BRAND_LOGO") || input.presetId === "AL_ARABIYA_SIGNATURE");
+  const resolvedLogoUrl = showBrandLogo ? (input.logoImageUrl ?? "/logo.png") : null;
+
+  const [sceneImg, logoImg, ...loadedProducts] = await Promise.all([
+    input.sceneDataUrl ? loadHtmlImage(input.sceneDataUrl) : Promise.resolve(null),
+    resolvedLogoUrl ? loadHtmlImage(resolvedLogoUrl) : Promise.resolve(null),
+    ...(input.productImageUrls ?? []).slice(0, 5).map((url) => loadHtmlImage(url)),
+  ]);
+  const productSprites = loadedProducts
+    .filter((img): img is HTMLImageElement => img != null)
+    .map((img) => extractCutoutProductSprite(img));
+
+  const rendered = renderSingleBannerCanvas({
+    width: formatSpec.width,
+    height: formatSpec.height,
+    isMobile: formatSpec.isVerticalLayout,
+    maxProducts: 5,
+    outputMime: mimeType,
+    enforceStorefrontByteCap: false,
+    palette: preset.palette,
+    isDarkTheme: preset.isDarkTheme,
+    isFlatCollage,
+    fontFamily: preset.fontFamily,
+    showContactStrip,
+    showBrandLogo,
+    logoImg,
+    visualMode,
+    sceneImg,
+    lightingMode,
+    compositionStyle,
+    productScale,
+    effects,
+    productSprites,
+    copy: input.copy,
+  });
+
+  const blob = await canvasToBlobAsync(
+    rendered.canvas,
+    mimeType,
+    mimeType === "image/webp" ? 0.94 : undefined,
+  );
+  // تحرير ذاكرة اللوحة عالية الدقة فوراً بعد استخراج الـBlob والـdataUrl لمنع تراكم استهلاك RAM
+  rendered.canvas.width = 0;
+  rendered.canvas.height = 0;
+  const ext = mimeType === "image/png" ? "png" : "webp";
+
+  return {
+    formatId: formatSpec.id,
+    width: formatSpec.width,
+    height: formatSpec.height,
+    filename: buildBannerExportFilename(input.presetId, formatSpec.width, formatSpec.height, ext),
+    dataUrl: rendered.dataUrl,
+    blob,
+    copyTruncated: rendered.copyTruncated,
   };
 }

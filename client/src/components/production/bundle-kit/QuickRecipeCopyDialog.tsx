@@ -87,21 +87,21 @@ export function QuickRecipeCopyDialog({
               <div className="flex items-center gap-1.5 flex-wrap">
                 <Badge
                   variant="outline"
-                  className="text-[11px] font-mono whitespace-nowrap shrink-0"
+                  className="text-2xs font-mono whitespace-nowrap shrink-0"
                   dir="ltr"
                 >
                   {targetComponent.sku}
                 </Badge>
                 <Badge
                   variant="secondary"
-                  className="text-[11px] whitespace-nowrap shrink-0"
+                  className="text-2xs whitespace-nowrap shrink-0"
                 >
                   الوحدة: {effectiveBaseUnitName}
                 </Badge>
                 {targetComponent.shortageQty > 0 && (
                   <Badge
                     variant="outline"
-                    className="border-[var(--sem-neg)] text-[var(--sem-neg)] text-[11px] whitespace-nowrap shrink-0"
+                    className="border-[var(--sem-neg)] text-[var(--sem-neg)] text-2xs whitespace-nowrap shrink-0"
                   >
                     عجز: {targetComponent.shortageQty}
                   </Badge>
@@ -120,17 +120,17 @@ export function QuickRecipeCopyDialog({
               {!effectiveBaseUnitId && (
                 <div
                   role="alert"
-                  className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2.5"
+                  className="rounded-lg border border-[var(--sem-warn)]/35 bg-[var(--sem-warn-bg)] p-3 text-xs text-[var(--sem-warn)] flex items-start gap-2.5"
                 >
                   <AlertTriangle
                     aria-hidden="true"
-                    className="size-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400"
+                    className="size-4 shrink-0 mt-0.5 text-[var(--sem-warn)]"
                   />
                   <div className="space-y-0.5">
                     <p className="font-bold">
                       تنبيه: لا توجد وحدة أساسية نشطة مسجلة لهذا الصنف
                     </p>
-                    <p className="text-muted-foreground leading-relaxed text-[11px]">
+                    <p className="text-muted-foreground leading-relaxed text-xs">
                       تشترط وصفات الإنتاج أن تكون وحدة الناتج مطابقة للوحدة
                       الأساسية النشطة للمنتج في الكتالوج. يرجى مراجعة وتعيين
                       الوحدة الأساسية في بطاقة المنتج أولاً لتمكين حفظ الوصفة.

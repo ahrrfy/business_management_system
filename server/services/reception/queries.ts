@@ -127,18 +127,23 @@ export async function listReceptionInvoices(input: ReceptionInvoiceQueueInput) {
       : normalized;
     const stripped = stripDocPrefix(pipeSegment).trim();
     const strippedPat = stripped && stripped !== q ? `%${escLike(stripped)}%` : null;
+    const phoneDigits = q.replace(/\D/g, "");
+    const phonePat = phoneDigits.length >= 7 ? `%${phoneDigits.slice(-10)}%` : null;
     const cond = or(
-      like(invoices.invoiceNumber, pat),
-      strippedPat ? like(invoices.invoiceNumber, strippedPat) : undefined,
-      like(invoices.offlineReceiptNumber, pat),
-      strippedPat ? like(invoices.offlineReceiptNumber, strippedPat) : undefined,
-      like(invoices.contactName, pat),
-      like(invoices.contactPhone, pat),
-      like(customers.name, pat),
-      like(customers.phone, pat),
-      like(workOrders.orderNumber, pat),
-      strippedPat ? like(workOrders.orderNumber, strippedPat) : undefined,
-      like(invoices.sourceId, pat),
+      sql`${invoices.invoiceNumber} LIKE ${pat} ESCAPE '!'`,
+      strippedPat ? sql`${invoices.invoiceNumber} LIKE ${strippedPat} ESCAPE '!'` : undefined,
+      sql`${invoices.offlineReceiptNumber} LIKE ${pat} ESCAPE '!'`,
+      strippedPat ? sql`${invoices.offlineReceiptNumber} LIKE ${strippedPat} ESCAPE '!'` : undefined,
+      sql`${invoices.contactName} LIKE ${pat} ESCAPE '!'`,
+      sql`${invoices.contactPhone} LIKE ${pat} ESCAPE '!'`,
+      phonePat ? sql`${invoices.contactPhone} LIKE ${phonePat} ESCAPE '!'` : undefined,
+      sql`${customers.name} LIKE ${pat} ESCAPE '!'`,
+      sql`${customers.searchNorm} LIKE ${pat} ESCAPE '!'`,
+      sql`${customers.phone} LIKE ${pat} ESCAPE '!'`,
+      phonePat ? sql`${customers.phone} LIKE ${phonePat} ESCAPE '!'` : undefined,
+      sql`${workOrders.orderNumber} LIKE ${pat} ESCAPE '!'`,
+      strippedPat ? sql`${workOrders.orderNumber} LIKE ${strippedPat} ESCAPE '!'` : undefined,
+      sql`${invoices.sourceId} LIKE ${pat} ESCAPE '!'`,
       sql`EXISTS (SELECT 1 FROM \`receipts\` r_q WHERE r_q.\`invoiceId\` = ${invoices.id} AND r_q.\`referenceNumber\` LIKE ${pat} ESCAPE '!')`,
     );
     if (cond) baseConds.push(cond);

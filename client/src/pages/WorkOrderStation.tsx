@@ -126,7 +126,7 @@ function ElapsedTimer({ startAt, endAt }: { startAt: Date | null; endAt: Date | 
     return (
       <div className="text-center py-2">
         <div className="text-4xl font-extrabold tabular-nums text-muted-foreground/50" dir="ltr">--:--:--</div>
-        <div className="text-[11px] text-muted-foreground mt-1">لم يَبدأ بَعد</div>
+        <div className="text-xs text-muted-foreground mt-1">لم يَبدأ بَعد</div>
       </div>
     );
   }
@@ -142,7 +142,7 @@ function ElapsedTimer({ startAt, endAt }: { startAt: Date | null; endAt: Date | 
           {fmtElapsed(ms)}
         </div>
       </div>
-      <div className={`text-[11px] mt-1.5 font-medium ${live ? "text-money-positive" : "text-muted-foreground"}`}>
+      <div className={`text-xs mt-1.5 font-medium ${live ? "text-money-positive" : "text-muted-foreground"}`}>
         {live ? "يَعمل الآن" : "زَمن التَنفيذ الإجمالي"}
       </div>
     </div>
@@ -182,11 +182,11 @@ function OrderRow({ o, active, onClick, mine }: { o: WO; active: boolean; onClic
       className={`w-full text-right rounded-lg border p-2.5 transition-colors ${active ? "border-primary bg-primary/5" : "hover:bg-accent"}`}
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="font-mono text-[11px] text-muted-foreground" dir="ltr">{o.orderNumber}</span>
-        <Badge variant="outline" className={`text-[10px] ${pri.cls}`}>{pri.label}</Badge>
+        <span className="font-mono text-xs text-muted-foreground" dir="ltr">{o.orderNumber}</span>
+        <Badge variant="outline" className={`text-2xs ${pri.cls}`}>{pri.label}</Badge>
       </div>
       <div className="font-medium text-sm mt-0.5 line-clamp-1">{o.title}</div>
-      <div className="flex items-center justify-between mt-1 text-[11px] text-muted-foreground">
+      <div className="flex items-center justify-between mt-1 text-xs text-muted-foreground">
         <span title={chLabel} className="inline-flex min-w-0 items-center gap-1"><ChannelMark channel={o.receptionChannel} className="size-3.5" /> <span className="truncate">{o.customerName ?? "عميل نقدي"}</span></span>
         {mine ? <span>{workOrderStatusLabel(o.status)}</span> : <span className="text-stock-low">سحب ←</span>}
       </div>
@@ -370,7 +370,7 @@ function StationDetail({ id, onChanged, canOperateWorkOrders }: { id: number; on
       {/* رأس */}
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div>
-          <div className="font-mono text-[11px] text-muted-foreground" dir="ltr">{d.orderNumber}</div>
+          <div className="font-mono text-xs text-muted-foreground" dir="ltr">{d.orderNumber}</div>
           <h2 className="flex items-center gap-2 text-xl font-bold"><ChannelMark channel={d.receptionChannel} className="size-5" /> {d.title}</h2>
           <div className="flex items-center gap-2 mt-1 text-sm text-muted-foreground">
             <Badge variant="outline" className={pri.cls}>{pri.label}</Badge>
@@ -379,7 +379,7 @@ function StationDetail({ id, onChanged, canOperateWorkOrders }: { id: number; on
           </div>
         </div>
         <div className="text-left">
-          <div className="text-[11px] text-muted-foreground">الاستحقاق</div>
+          <div className="text-xs text-muted-foreground">الاستحقاق</div>
           <div className="font-medium" dir="ltr">{fmtDate(d.dueDate)}</div>
         </div>
       </div>
@@ -407,29 +407,29 @@ function StationDetail({ id, onChanged, canOperateWorkOrders }: { id: number; on
             <CardContent>
               <div className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
                 <div className="rounded-lg border bg-muted/20 p-3">
-                  <div className="inline-flex items-center gap-1 text-[11px] text-muted-foreground"><UserRound aria-hidden className="size-3.5" /> العميل</div>
+                  <div className="inline-flex items-center gap-1 text-xs text-muted-foreground"><UserRound aria-hidden className="size-3.5" /> العميل</div>
                   <div className="mt-1 font-bold">{d.customerName ?? "عميل نقدي"}</div>
                 </div>
                 <div className="rounded-lg border bg-muted/20 p-3">
-                  <div className="inline-flex items-center gap-1 text-[11px] text-muted-foreground"><Phone aria-hidden className="size-3.5" /> هاتف التواصل</div>
+                  <div className="inline-flex items-center gap-1 text-xs text-muted-foreground"><Phone aria-hidden className="size-3.5" /> هاتف التواصل</div>
                   <div className="mt-1 font-bold" dir="ltr">{d.customerPhone ?? d.deliveryPhone ?? "—"}</div>
                 </div>
                 <div className="rounded-lg border bg-muted/20 p-3">
-                  <div className="inline-flex items-center gap-1 text-[11px] text-muted-foreground"><UserRound aria-hidden className="size-3.5" /> استلم الطلب</div>
+                  <div className="inline-flex items-center gap-1 text-xs text-muted-foreground"><UserRound aria-hidden className="size-3.5" /> استلم الطلب</div>
                   <div className="mt-1 font-bold">{d.createdByName ?? "—"}</div>
-                  <div className="mt-0.5 text-[11px] text-muted-foreground">{fmtDateTime(d.createdAt)}</div>
+                  <div className="mt-0.5 text-xs text-muted-foreground">{fmtDateTime(d.createdAt)}</div>
                 </div>
                 <div className="rounded-lg border bg-muted/20 p-3">
-                  <div className="inline-flex items-center gap-1 text-[11px] text-muted-foreground"><UserRound aria-hidden className="size-3.5" /> الفني المنفذ</div>
+                  <div className="inline-flex items-center gap-1 text-xs text-muted-foreground"><UserRound aria-hidden className="size-3.5" /> الفني المنفذ</div>
                   <div className="mt-1 font-bold">{d.assigneeName ?? "غير مُسنَد"}</div>
                 </div>
                 <div className="rounded-lg border bg-muted/20 p-3">
-                  <div className="inline-flex items-center gap-1 text-[11px] text-muted-foreground"><ChannelMark channel={d.receptionChannel} className="size-3.5" /> قناة الاستلام</div>
+                  <div className="inline-flex items-center gap-1 text-xs text-muted-foreground"><ChannelMark channel={d.receptionChannel} className="size-3.5" /> قناة الاستلام</div>
                   <div className="mt-1 font-bold">{chLabel}</div>
-                  {d.channelHandle && <div className="mt-0.5 text-[11px] text-muted-foreground" dir="ltr">{d.channelHandle}</div>}
+                  {d.channelHandle && <div className="mt-0.5 text-xs text-muted-foreground" dir="ltr">{d.channelHandle}</div>}
                 </div>
                 <div className="rounded-lg border bg-muted/20 p-3">
-                  <div className="inline-flex items-center gap-1 text-[11px] text-muted-foreground"><CalendarDays aria-hidden className="size-3.5" /> موعد التسليم</div>
+                  <div className="inline-flex items-center gap-1 text-xs text-muted-foreground"><CalendarDays aria-hidden className="size-3.5" /> موعد التسليم</div>
                   <div className="mt-1 font-bold">{fmtDate(d.dueDate)}</div>
                 </div>
               </div>
@@ -447,28 +447,28 @@ function StationDetail({ id, onChanged, canOperateWorkOrders }: { id: number; on
                 <CardContent className="space-y-3">
                   <div className="grid grid-cols-2 gap-3 text-sm">
                     <div className="rounded-lg border bg-muted/20 p-3">
-                      <div className="text-[11px] text-muted-foreground inline-flex items-center gap-1"><Ruler aria-hidden className="size-3.5" /> المقاس</div>
+                      <div className="text-xs text-muted-foreground inline-flex items-center gap-1"><Ruler aria-hidden className="size-3.5" /> المقاس</div>
                       <div className="font-bold text-base mt-1">{specs.size ?? "—"}</div>
                     </div>
                     <div className="rounded-lg border bg-muted/20 p-3">
-                      <div className="text-[11px] text-muted-foreground inline-flex items-center gap-1"><Layers aria-hidden className="size-3.5" /> الخامة</div>
+                      <div className="text-xs text-muted-foreground inline-flex items-center gap-1"><Layers aria-hidden className="size-3.5" /> الخامة</div>
                       <div className="font-bold text-base mt-1">{specs.material ?? "—"}</div>
                     </div>
                     <div className="rounded-lg border bg-muted/20 p-3">
-                      <div className="text-[11px] text-muted-foreground inline-flex items-center gap-1"><Layers aria-hidden className="size-3.5" /> الكَمية</div>
+                      <div className="text-xs text-muted-foreground inline-flex items-center gap-1"><Layers aria-hidden className="size-3.5" /> الكَمية</div>
                       <div className="font-bold text-base mt-1 tabular-nums">{formatQuantity(d.quantity)}</div>
                     </div>
                     <div className="rounded-lg border bg-muted/20 p-3">
-                      <div className="text-[11px] text-muted-foreground inline-flex items-center gap-1"><Truck aria-hidden className="size-3.5" /> التَسليم</div>
+                      <div className="text-xs text-muted-foreground inline-flex items-center gap-1"><Truck aria-hidden className="size-3.5" /> التَسليم</div>
                       <div className={`font-bold text-base mt-1 ${d.hasDelivery || specs.delivery || specs.deliveryMethod ? "text-[var(--status-pending)]" : ""}`}>
                         {d.hasDelivery ? "توصيل للعميل" : (specs.deliveryMethod ?? "استلام من المَطبعة")}
                       </div>
-                      {(d.deliveryAddress || specs.delivery) && <div className="text-[11px] text-muted-foreground mt-0.5">{d.deliveryAddress ?? specs.delivery}</div>}
+                      {(d.deliveryAddress || specs.delivery) && <div className="text-xs text-muted-foreground mt-0.5">{d.deliveryAddress ?? specs.delivery}</div>}
                     </div>
                   </div>
                   {specs.raw && (
                     <div>
-                      <div className="text-[11px] text-muted-foreground mb-1">نَصّ إضافي / مُلاحظات</div>
+                      <div className="text-xs text-muted-foreground mb-1">نَصّ إضافي / مُلاحظات</div>
                       <div className="rounded-md border bg-muted/30 p-2 text-sm whitespace-pre-wrap">{specs.raw}</div>
                     </div>
                   )}
@@ -487,11 +487,11 @@ function StationDetail({ id, onChanged, canOperateWorkOrders }: { id: number; on
               </CardHeader>
               <CardContent className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
                 <div>
-                  <div className="inline-flex items-center gap-1 text-[11px] text-muted-foreground"><MapPin aria-hidden className="size-3.5" /> العنوان</div>
+                  <div className="inline-flex items-center gap-1 text-xs text-muted-foreground"><MapPin aria-hidden className="size-3.5" /> العنوان</div>
                   <div className="mt-1 whitespace-pre-wrap font-bold">{d.deliveryAddress ?? "—"}</div>
                 </div>
                 <div>
-                  <div className="inline-flex items-center gap-1 text-[11px] text-muted-foreground"><Phone aria-hidden className="size-3.5" /> هاتف المستلم</div>
+                  <div className="inline-flex items-center gap-1 text-xs text-muted-foreground"><Phone aria-hidden className="size-3.5" /> هاتف المستلم</div>
                   <div className="mt-1 font-bold" dir="ltr">{d.deliveryPhone ?? d.customerPhone ?? "—"}</div>
                 </div>
                 {d.consignmentNumber && (
@@ -512,9 +512,15 @@ function StationDetail({ id, onChanged, canOperateWorkOrders }: { id: number; on
               <CardHeader className="pb-2"><CardTitle className="text-sm">نموذج العمل — صور العميل ({d.images.length})</CardTitle></CardHeader>
               <CardContent>
                 <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
-                  {d.images.map((im) => (
-                    <button key={im.id} type="button" onClick={() => setLightbox(im.url)} className="aspect-square rounded-md overflow-hidden border hover:ring-2 hover:ring-primary">
-                      <img src={im.url} alt={im.caption ?? ""} className="w-full h-full object-cover" />
+                  {d.images.map((im, idx) => (
+                    <button
+                      key={im.id}
+                      type="button"
+                      aria-label={im.caption?.trim() ? `معاينة صورة العميل: ${im.caption.trim()}` : `معاينة صورة العميل ${idx + 1}`}
+                      onClick={() => setLightbox(im.url)}
+                      className="aspect-square rounded-md overflow-hidden border hover:ring-2 hover:ring-primary"
+                    >
+                      <img src={im.url} alt={im.caption?.trim() || `صورة نموذج العمل ${idx + 1}`} className="w-full h-full object-cover" />
                     </button>
                   ))}
                 </div>
@@ -612,7 +618,7 @@ function StationDetail({ id, onChanged, canOperateWorkOrders }: { id: number; on
             <CardContent className="space-y-2">
               {WO_PROGRESS_STAGES.map((s, i) => (
                 <div key={s.key} className="flex items-center gap-2">
-                  <div className={`w-5 h-5 rounded-md grid place-items-center text-[11px] text-white ${i < cur ? "bg-[var(--status-active)]" : i === cur ? "bg-primary" : "bg-muted-foreground/30"}`}>{i < cur ? <Check aria-hidden className="size-3" /> : i + 1}</div>
+                  <div className={`w-5 h-5 rounded-md grid place-items-center text-2xs text-white ${i < cur ? "bg-[var(--status-active)]" : i === cur ? "bg-primary" : "bg-muted-foreground/30"}`}>{i < cur ? <Check aria-hidden className="size-3" /> : i + 1}</div>
                   <span className={`text-sm ${i === cur ? "font-semibold" : "text-muted-foreground"}`}>{s.label}</span>
                 </div>
               ))}
@@ -814,11 +820,11 @@ export default function WorkOrderStation() {
         />
 
         <div>
-          <div className="text-2xs font-bold text-muted-foreground mb-1">أوامري ({mine.length})</div>
+          <div className="text-xs font-bold text-muted-foreground mb-1">أوامري ({mine.length})</div>
           <div className="space-y-1.5">
             {mine.map((o) => <OrderRow key={o.id} o={o} mine active={selId === o.id} onClick={() => setSelId(o.id)} />)}
             {mine.length === 0 && (
-              <div className="text-2xs text-muted-foreground border rounded-lg p-2.5 text-center">
+              <div className="text-xs text-muted-foreground border rounded-lg p-2.5 text-center">
                 {mineAll.length === 0 ? "لا أوامر مُسنَدة إليك — اسحب من الطابور العام أدناه." : "لا نتائج مطابقة للبحث."}
               </div>
             )}
@@ -826,7 +832,7 @@ export default function WorkOrderStation() {
         </div>
 
         <div>
-          <div className="text-2xs font-bold text-muted-foreground mb-1 inline-flex items-center gap-1"><CornerDownLeft aria-hidden className="size-3" /> الطابور العام — مشترك للجميع ({queue.length})</div>
+          <div className="text-xs font-bold text-muted-foreground mb-1 inline-flex items-center gap-1"><CornerDownLeft aria-hidden className="size-3" /> الطابور العام — مشترك للجميع ({queue.length})</div>
           <div className="space-y-1.5">
             {queue.map((o) => {
               const isLockedByOther =
@@ -837,7 +843,7 @@ export default function WorkOrderStation() {
                   <Button
                     size="sm"
                     variant={isLockedByOther ? "outline" : "secondary"}
-                    className="absolute bottom-1.5 left-1.5 h-6 text-[10.5px] px-2"
+                    className="absolute bottom-1.5 left-1.5 h-7 text-xs px-2.5"
                     disabled={!canClaim || claim.isPending || isLockedByOther}
                     onClick={(e) => { e.stopPropagation(); claim.mutate({ workOrderId: o.id }); }}
                   >
@@ -847,7 +853,7 @@ export default function WorkOrderStation() {
               );
             })}
             {queue.length === 0 && (
-              <div className="text-2xs text-muted-foreground border rounded-lg p-2.5 text-center">
+              <div className="text-xs text-muted-foreground border rounded-lg p-2.5 text-center">
                 {queueAll.length === 0 ? "الطابور فارغ." : "لا نتائج مطابقة للبحث."}
               </div>
             )}

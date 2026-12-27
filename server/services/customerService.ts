@@ -15,6 +15,7 @@ import {
 } from "drizzle-orm";
 import { isDupEntry } from "@shared/errorMap.ar";
 import { VOIDED_INVOICE_STATUSES } from "@shared/invoiceStatus";
+import { invoiceBadDebtWrittenOffSql } from "./commissions/badDebtWriteOff";
 import Decimal from "decimal.js";
 import {
   accountingEntries,
@@ -1495,7 +1496,7 @@ export async function getCustomer360Dossier(
         total: invoices.total,
         status: invoices.status,
         paidAmount: invoices.paidAmount,
-        remainingAmount: sql<string>`GREATEST(0, CAST(${invoices.total} AS DECIMAL(18,2)) - COALESCE(CAST(${invoices.returnedTotal} AS DECIMAL(18,2)), 0) - CAST(${invoices.paidAmount} AS DECIMAL(18,2)))`,
+        remainingAmount: sql<string>`GREATEST(0, CAST(${invoices.total} AS DECIMAL(18,2)) - COALESCE(CAST(${invoices.returnedTotal} AS DECIMAL(18,2)), 0) - CAST(${invoices.paidAmount} AS DECIMAL(18,2)) - ${invoiceBadDebtWrittenOffSql(invoices.id)})`,
       })
       .from(invoices)
       .where(

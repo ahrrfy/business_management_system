@@ -47,6 +47,7 @@ import {
   type PostingProfile,
 } from "../accounting/postingEngine";
 import { logAuditTx, type AuditMetadata } from "../auditService";
+import { reverseExcessInvoiceBadDebtWriteOffInTx } from "../commissions/badDebtWriteOff";
 import { loadCurrentOperationalAuthorityTx } from "../authorization/currentOperationalAuthority";
 import {
   assertOperationAuthorityTx,
@@ -1383,6 +1384,9 @@ export async function executeSalesReturnCartOperation(
               ? money(lockedCartExtraCharges.summary.unpaidRemaining)
               : money(0);
           const paidAmount = round2(goodsPaidAmount.plus(extraPaidNet));
+          // Keep reversible AR_BAD_DEBT_WRITEOFF inside the non-cash CREDIT_OFFSET allowance
+          // so returning a written-off credit invoice reaches reverseExcessInvoiceBadDebtWriteOffInTx
+          // without ever treating the written-off balance as refundable cash, card, or store credit.
           const remainingUnpaidAmount = round2(
             Decimal.max(
               0,
@@ -2950,6 +2954,31 @@ export async function executeSalesReturnCartOperation(
                 goodsManualReturnDec.neg(),
               );
             }
+          }
+
+          if (matchedInvoice && matchedInvoice.customerId != null) {
+            const manualReturnedGoods = hasExtraChargeLines
+              ? round2(Decimal.max(0, returnTotalDec.minus(selectedCartExtraValue)))
+              : returnTotalDec;
+            const projectedReturned = round2(
+              money(matchedInvoice.returnedTotal ?? "0").plus(manualReturnedGoods),
+            );
+            const maxRetainedWriteOff = Decimal.max(
+              0,
+              money(matchedInvoice.total)
+                .minus(projectedReturned)
+                .minus(money(matchedInvoice.paidAmount ?? "0")),
+            );
+            await reverseExcessInvoiceBadDebtWriteOffInTx(tx, {
+              invoiceId: Number(matchedInvoice.id),
+              invoiceNumber: matchedInvoice.invoiceNumber,
+              branchId: Number(matchedInvoice.branchId),
+              customerId: Number(matchedInvoice.customerId),
+              maxRetainedWriteOff,
+              reason: "مرتجع سلة تجاوز الرصيد غير المشطوب",
+              dedupeSuffix: `CART:${returnNumber}`,
+              actorUserId: actor.id,
+            });
           }
 
           const restock = input.disposition === "RESTOCK";

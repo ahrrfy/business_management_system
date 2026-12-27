@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { assertSafeAttachmentUrl } from "@shared/attachmentUrl";
 import { nonNegMoneyString, positiveMoneyString } from "../lib/schemas";
 import { branchScopedProcedure, ownerProcedure, requireModule, router } from "../trpc";
 import type { MaybeScopedActor } from "../services/tx";
@@ -65,7 +66,10 @@ export const hrEnterpriseRouter = router({
           alertDaysBefore: z.number().int().min(1).max(365).optional(),
         }),
       )
-      .mutation(({ input, ctx }) => docSvc.addEmployeeDocument(toActor(ctx), input)),
+      .mutation(({ input, ctx }) => {
+        assertSafeAttachmentUrl(input.fileUrl, "مستند الموظف", { allowPdf: true });
+        return docSvc.addEmployeeDocument(toActor(ctx), input);
+      }),
 
     update: hrWrite
       .input(
@@ -92,7 +96,10 @@ export const hrEnterpriseRouter = router({
           alertDaysBefore: z.number().int().min(1).max(365).optional(),
         }),
       )
-      .mutation(({ input, ctx }) => docSvc.updateEmployeeDocument(toActor(ctx), input)),
+      .mutation(({ input, ctx }) => {
+        assertSafeAttachmentUrl(input.fileUrl, "مستند الموظف", { allowPdf: true });
+        return docSvc.updateEmployeeDocument(toActor(ctx), input);
+      }),
 
     delete: hrWrite
       .input(z.object({ id: z.number().int().positive() }))
@@ -172,10 +179,13 @@ export const hrEnterpriseRouter = router({
           basicSalary: nonNegMoneyString.nullish(),
           allowances: nonNegMoneyString.nullish(),
           terms: z.string().nullish(),
-          fileUrl: z.string().nullish(),
+          fileUrl: z.string().max(8_000_000).nullish(),
         }),
       )
-      .mutation(({ input, ctx }) => contractSvc.createEmployeeContract(toActor(ctx), input)),
+      .mutation(({ input, ctx }) => {
+        assertSafeAttachmentUrl(input.fileUrl, "ملف العقد", { allowPdf: true });
+        return contractSvc.createEmployeeContract(toActor(ctx), input);
+      }),
 
     approve: hrWrite
       .input(z.object({ id: z.number().int().positive() }))

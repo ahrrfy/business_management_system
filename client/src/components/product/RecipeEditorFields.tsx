@@ -46,10 +46,11 @@ export function RecipeEditorFields({
         <div className="p-4 rounded-lg border bg-muted/10 space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="space-y-1">
-              <label className="text-xs font-medium text-foreground">
+              <label htmlFor="recipe-form-name" className="text-xs font-medium text-foreground">
                 اسم الوصفة <span className="text-destructive">*</span>
               </label>
               <Input
+                id="recipe-form-name"
                 value={formName}
                 onChange={(e) => setFormName(e.target.value)}
                 placeholder="مثال: وصفة طباعة علم قياس 140x90"
@@ -58,10 +59,11 @@ export function RecipeEditorFields({
             </div>
 
             <div className="space-y-1">
-              <label className="text-xs font-medium text-foreground">
+              <label htmlFor="recipe-form-labor" className="text-xs font-medium text-foreground">
                 كلفة العمالة لكل وحدة (د.ع)
               </label>
               <Input
+                id="recipe-form-labor"
                 type="number"
                 step="any"
                 min="0"
@@ -74,10 +76,11 @@ export function RecipeEditorFields({
             </div>
 
             <div className="space-y-1">
-              <label className="text-xs font-medium text-foreground">
+              <label htmlFor="recipe-form-waste" className="text-xs font-medium text-foreground">
                 نسبة الهدر المتوقعة (0 إلى 0.99)
               </label>
               <Input
+                id="recipe-form-waste"
                 type="number"
                 step="0.01"
                 min="0"
@@ -92,10 +95,11 @@ export function RecipeEditorFields({
           </div>
 
           <div className="space-y-1">
-            <label className="text-xs font-medium text-foreground">
+            <label htmlFor="recipe-form-notes" className="text-xs font-medium text-foreground">
               ملاحظات وتعليمات الإنتاج / الاستهلاك
             </label>
             <Textarea
+              id="recipe-form-notes"
               value={formNotes}
               onChange={(e) => setFormNotes(e.target.value)}
               placeholder="ملاحظات توجيهية للفنيين وأوامر الشغل..."
@@ -188,7 +192,7 @@ export function RecipeEditorFields({
                         {mat.variantName ? ` (${mat.variantName})` : ""}
                       </span>
                       <span
-                        className="text-[11px] text-muted-foreground block font-mono"
+                        className="text-2xs text-muted-foreground block font-mono"
                         dir="ltr"
                       >
                         {mat.sku} · {mat.unitName}
@@ -201,7 +205,7 @@ export function RecipeEditorFields({
                       >
                         {formatIqd(mat.costPrice)}
                       </span>
-                      <span className="text-[10px] text-emerald-600 block font-medium">
+                      <span className="text-2xs text-[var(--sem-pos)] block font-medium">
                         + إضافة للوصفة
                       </span>
                     </div>

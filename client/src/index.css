@@ -267,11 +267,11 @@
   --muted-foreground: oklch(0.495 0.014 250);
   --accent: oklch(0.940 0.008 245);
   --accent-foreground: oklch(0.245 0.014 250);
-  --destructive: oklch(0.577 0.245 27.325);
+  --destructive: oklch(0.475 0.200 27.325);
   --destructive-foreground: oklch(0.985 0 0);
   --border: oklch(0.892 0.008 80);
-  /* WCAG 1.4.11 (حدود عناصر التحكم ≥٣:١): كان 0.922 (١.٢١:١، الحقل الفارغ شبه مخفيّ). حدّ الإدخال أُظلِم لـ≈٣.٥:١؛ حدّ البطاقات/الفواصل (--border) يبقى أنعم. */
-  --input: oklch(0.66 0.010 80);
+  /* WCAG 1.4.11 (حدود عناصر التحكم ≥٣:١): كان 0.922 (١.٢١:١، الحقل الفارغ شبه مخفيّ). حدّ الإدخال أُظلِم ليحقق ≥٣:١ على البطاقات والخلفيات والمناطق الخافتة؛ حدّ البطاقات/الفواصل (--border) يبقى أنعم. */
+  --input: oklch(0.62 0.010 80);
   --ring: #007aff;
   --sidebar: oklch(0.966 0.008 82);
   --sidebar-foreground: oklch(0.245 0.014 250);
@@ -310,10 +310,11 @@
   --muted-foreground: #94a3b8;
   --accent: #1d283a;
   --accent-foreground: #f0f6fc;
-  --destructive: #da3633;
+  --destructive: #c92a2a;
   --destructive-foreground: #ffffff;
   --border: #253044;
-  --input: #2f3d55;
+  /* WCAG 1.4.11 (حدود عناصر التحكم في الوضع الداكن ≥٣:١ مقابل --card و--muted): رُفع من #2f3d55 (١.٦١:١) إلى #5b6c88 (٣.٣١:١). */
+  --input: #5b6c88;
   --ring: #0a84ff;
   --chart-1: #24b48e;
   --chart-2: #0a84ff;
@@ -531,6 +532,7 @@ input[type="month"]::-webkit-calendar-picker-indicator {
   .storefront {
     --store-brand: #0A6B53;
     --store-brand-strong: #085743;
+    --store-brand-ink: #0A6B53;
     --store-accent: #C8940A;
     --store-accent-strong: #A17606;
     --store-sun: #C8940A;
@@ -553,8 +555,9 @@ input[type="month"]::-webkit-calendar-picker-indicator {
     --store-surface-glass-strong: rgba(19, 25, 36, 0.95);
     --store-hairline: rgba(255, 255, 255, 0.1);
     --store-ink: #f5f5f7;
-    --store-brand: #3fb950;
-    --store-brand-strong: #15803d;
+    --store-brand: #0e7a5f;
+    --store-brand-strong: #0a6b53;
+    --store-brand-ink: #34d399;
     --store-muted: #a1a1a6;
   }
 
@@ -858,7 +861,8 @@ input[type="month"]::-webkit-calendar-picker-indicator {
   .storefront .bg-emerald-600 { background-color: var(--store-brand) !important; }
   .storefront .hover\:bg-emerald-700:hover { background-color: var(--store-brand-strong) !important; }
   .storefront .bg-emerald-50 { background-color: rgba(10, 107, 83, 0.08) !important; }
-  .storefront .text-emerald-600, .storefront .text-emerald-700 { color: var(--store-brand) !important; }
+  .storefront .text-emerald-600, .storefront .text-emerald-700 { color: var(--store-brand-ink) !important; }
+  .dark .storefront .text-\[var\(--store-brand\)\] { color: var(--store-brand-ink) !important; }
   .storefront .bg-amber-500 { background-color: var(--store-accent) !important; }
   .storefront .hover\:bg-amber-600:hover { background-color: var(--store-accent-strong) !important; }
   .storefront .bg-amber-100 { background-color: rgba(200, 148, 10, 0.14) !important; }

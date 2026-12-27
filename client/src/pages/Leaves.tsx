@@ -319,7 +319,7 @@ export default function Leaves() {
         <div>
           <LeaveStatusBadge status={row.original.status} />
           {(row.original.decidedByName || row.original.decidedAt) && (
-            <div className="text-[11px] text-muted-foreground mt-0.5">
+            <div className="text-2xs text-muted-foreground mt-0.5">
               {row.original.decidedByName ?? (row.original.decidedBy ? `#${row.original.decidedBy}` : "")}
               {row.original.decidedAt ? ` · ${fmtDate(row.original.decidedAt)}` : ""}
             </div>

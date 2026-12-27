@@ -16,7 +16,9 @@ import {
   recordIdempotencyKey,
 } from "../idempotency";
 import { money, sumMoney, toDbMoney } from "../money";
+import Decimal from "decimal.js";
 import { invoiceRemaining } from "@shared/predicates";
+import { getInvoiceBadDebtWriteOffTotalTx } from "../commissions/badDebtWriteOff";
 import { requireDb, type Actor, withTx } from "../tx";
 import { assertPlanBranch, type BranchRestriction, type CreatePlanInput, YMD_RE } from "./types";
 
@@ -149,7 +151,8 @@ export async function createPlan(input: CreatePlanInput, actor: Actor): Promise<
     if (inv.status === "CANCELLED" || inv.status === "RETURNED" || inv.status === "SUPERSEDED") {
       throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكن الربط بفاتورة ملغاة أو مرتجعة أو مستبدلة" });
     }
-    const outstanding = invoiceRemaining(inv);
+    const priorWrittenOff = await getInvoiceBadDebtWriteOffTotalTx(tx, input.invoiceId);
+    const outstanding = Decimal.max(0, invoiceRemaining(inv).minus(priorWrittenOff));
     if (outstanding.lte(0)) {
       throw new TRPCError({ code: "PRECONDITION_FAILED", message: "الفاتورة لا تحمل مبلغاً متبقياً للتقسيط" });
     }

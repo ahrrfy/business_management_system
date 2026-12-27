@@ -37,14 +37,14 @@ export function CustomerDossierCoupons({
           }}
           disabled={!can("customers.issueInstantGift")}
         >
-          <Gift aria-hidden className="size-3.5 text-amber-600" />
+          <Gift aria-hidden className="size-3.5 text-[var(--sem-warn)]" />
           <span>إصدار قسيمة جديدة</span>
         </Button>
       </div>
 
       {dossier.recentCoupons.length === 0 ? (
         <div className="p-6 rounded-md border border-dashed text-center text-xs text-muted-foreground space-y-2">
-          <Gift aria-hidden className="size-6 mx-auto text-amber-500" />
+          <Gift aria-hidden className="size-6 mx-auto text-[var(--sem-warn)]" />
           <p>لم يتم إصدار قسائم هدايا أو ترضية لهذا العميل من قبل.</p>
           <Button
             size="sm"
@@ -74,7 +74,7 @@ export function CustomerDossierCoupons({
                     variant={
                       coupon.status === "ACTIVE" ? "default" : "secondary"
                     }
-                    className="text-[10px] py-0"
+                    className="text-2xs py-0"
                   >
                     {coupon.status === "ACTIVE"
                       ? "صالحة للاستخدام"
@@ -83,9 +83,9 @@ export function CustomerDossierCoupons({
                         : "ملغاة"}
                   </Badge>
                 </div>
-                <div className="text-[11px] text-muted-foreground flex flex-wrap items-center gap-1.5">
+                <div className="text-2xs text-muted-foreground flex flex-wrap items-center gap-1.5">
                   <span>{coupon.programName}</span>
-                  <Badge variant="outline" className="text-[10px] py-0">
+                  <Badge variant="outline" className="text-2xs py-0">
                     {couponDiscountLabel(coupon)}
                   </Badge>
                   <span>· تاريخ الإصدار: {fmtDate(coupon.issuedAt)}</span>
@@ -116,7 +116,7 @@ export function CustomerDossierCoupons({
                 >
                   <MessageSquare
                     aria-hidden
-                    className="size-3.5 text-emerald-600"
+                    className="size-3.5 text-[var(--sem-pos)]"
                   />
                   <span>إرسال بالواتساب</span>
                 </Button>

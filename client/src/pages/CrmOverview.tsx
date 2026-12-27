@@ -350,7 +350,7 @@ export default function CrmOverview() {
                       <Lock className="size-3.5" aria-hidden />
                       <span>محمي بصلاحية الإدارة</span>
                     </div>
-                    <span className="text-[10px] text-muted-foreground">غير متاح لدورك</span>
+                    <span className="text-2xs text-muted-foreground">غير متاح لدورك</span>
                   </div>
                 ) : isLoadingMetrics ? (
                   <Skeleton className="h-8 w-20" />
@@ -358,7 +358,7 @@ export default function CrmOverview() {
                   <div className="space-y-1">
                     <div className="text-xl font-black truncate">{kpi.val}</div>
                     <div>
-                      <span className={cn("rounded px-1.5 py-0.5 text-[11px] font-semibold", kpi.chipCls)}>
+                      <span className={cn("rounded px-1.5 py-0.5 text-2xs font-semibold", kpi.chipCls)}>
                         {kpi.chip}
                       </span>
                     </div>
@@ -417,7 +417,7 @@ export default function CrmOverview() {
                   <div>
                     <div className="flex items-center gap-2">
                       <CardTitle className="text-base font-bold">{title}</CardTitle>
-                      <Badge variant="secondary" className="text-[10px] py-0 px-1.5">{badge}</Badge>
+                      <Badge variant="secondary" className="text-2xs py-0 px-1.5">{badge}</Badge>
                     </div>
                     <CardDescription className="text-xs mt-1 leading-relaxed">{subtitle}</CardDescription>
                   </div>

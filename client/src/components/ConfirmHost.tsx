@@ -108,10 +108,11 @@ export function ConfirmHost() {
 
         {needsText && (
           <div className="space-y-1.5">
-            <Label className="text-xs text-muted-foreground">
+            <Label htmlFor="confirm-host-require-text" className="text-xs text-muted-foreground">
               {opts?.requireTextLabel ?? <>اكتب «{opts?.requireText}» للتأكيد</>}
             </Label>
             <Input
+              id="confirm-host-require-text"
               autoFocus
               value={typed}
               onChange={(e) => setTyped(e.target.value)}

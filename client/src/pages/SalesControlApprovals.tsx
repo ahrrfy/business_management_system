@@ -935,7 +935,7 @@ export default function SalesControlApprovals() {
                                 setRoutingShiftId(event.target.value.replace(/[^\d]/g, ""));
                               }}
                             />
-                            <p className="text-[11px] text-muted-foreground">اتركه فارغاً فقط إذا كان في الفرع درج مفتوح واحد.</p>
+                            <p className="text-2xs text-muted-foreground">اتركه فارغاً فقط إذا كان في الفرع درج مفتوح واحد.</p>
                           </div>
                         ) : null}
                         {correctionNeedsExternalRouting && !reviewerConflict ? (
@@ -962,12 +962,12 @@ export default function SalesControlApprovals() {
                                 setRoutingReference(event.target.value);
                               }}
                             />
-                            <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                            <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
                               <span>{recoveredClaimFor === Number(request.id)
                                 ? "تحقق من سجل الجهاز أولاً: أدخل المرجع القائم، أو حرّر الحجز بإقرار فقط إن لم يحدث قبض."
                                 : paymentClaimFor === Number(request.id) ? "محجوز لك؛ الدليل يبقى آمناً لإعادة المحاولة إن تعذر الترحيل." : "لا تمرّر البطاقة قبل نجاح الحجز."}</span>
                               {paymentClaimFor === Number(request.id) && !routingReference.trim() ? (
-                                <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-[11px]" onClick={() => releaseCorrectionClaim(Number(request.id))} disabled={!canReleaseClaim || releaseCorrectionPaymentClaim.isPending}>تحرير الحجز</Button>
+                                <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-2xs" onClick={() => releaseCorrectionClaim(Number(request.id))} disabled={!canReleaseClaim || releaseCorrectionPaymentClaim.isPending}>تحرير الحجز</Button>
                               ) : null}
                             </div>
                           </div>
@@ -1077,7 +1077,7 @@ export default function SalesControlApprovals() {
                       سيُصرف الاسترداد النقدي من خزينة الفرع الإدارية مباشرة.
                     </div>
                   )}
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-2xs text-muted-foreground">
                     اختر درج وردية مفتوحة وممولة أو خزينة الفرع لتوجيه الصرف صراحة، أو اتركه على المصدر المحفوظ في الطلب.
                   </p>
                 </div>
@@ -1105,7 +1105,7 @@ export default function SalesControlApprovals() {
                       setRoutingReference(event.target.value);
                     }}
                   />
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-2xs text-muted-foreground">
                     المرجع الذي تعتمده هنا هو ما يُنفَّذ فعلياً — قارنه بإيصال الجهاز قبل الاعتماد. تركه فارغاً
                     يرفض الاعتماد فوراً (لا أثر) إن كانت الطريقة بطاقة.
                     {" "}إن ظهر خطأ «تغيّرت الفاتورة» بعد تنفيذك الاسترداد فعلاً على الجهاز، لا تُعِد المحاولة —

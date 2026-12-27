@@ -226,8 +226,9 @@ export default function VoucherFormShared(props: VoucherFormProps) {
         <Card className="lg:col-span-2">
           <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-3 p-3.5">
             <div className="space-y-1">
-              <Label>وصف السند *</Label>
+              <Label htmlFor="voucher-description">وصف السند *</Label>
               <Textarea
+                id="voucher-description"
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder={
@@ -237,10 +238,11 @@ export default function VoucherFormShared(props: VoucherFormProps) {
                 }
                 rows={2}
               />
-              <Label className="pt-1 block text-xs">
+              <Label htmlFor="voucher-internal-note" className="pt-1 block text-xs">
                 ملاحظة داخلية (لا تطبع)
               </Label>
               <Input
+                id="voucher-internal-note"
                 value={internalNote}
                 onChange={(e) => setInternalNote(e.target.value)}
                 placeholder="مثال: رقم المستند الورقي أو الإيصال"

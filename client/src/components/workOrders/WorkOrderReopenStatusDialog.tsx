@@ -147,6 +147,7 @@ export function WorkOrderReopenStatusDialog({
                           type="number"
                           min={0}
                           step="any"
+                          aria-label={`كمية سليمة عائدة للمخزون من ${m.name}`}
                           value={splits[m.id]?.returnBase ?? "0"}
                           onChange={(e) =>
                             setSplits((prev) => ({
@@ -165,6 +166,7 @@ export function WorkOrderReopenStatusDialog({
                           type="number"
                           min={0}
                           step="any"
+                          aria-label={`كمية هدر من ${m.name}`}
                           value={splits[m.id]?.wasteBase ?? "0"}
                           onChange={(e) =>
                             setSplits((prev) => ({
@@ -186,8 +188,9 @@ export function WorkOrderReopenStatusDialog({
           )}
 
           <div className="space-y-1">
-            <Label>سبب تراجع المرحلة</Label>
+            <Label htmlFor="wo-reopen-reason">سبب تراجع المرحلة</Label>
             <Textarea
+              id="wo-reopen-reason"
               value={reason}
               onChange={(e) => setReason(e.target.value)}
               rows={2}

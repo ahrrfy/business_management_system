@@ -115,7 +115,7 @@ export function OrderContactCell({
         <span className="font-semibold text-foreground text-xs truncate max-w-[12rem]" title={order.customerName ?? "—"}>
           {order.customerName ?? "—"}
         </span>
-        <span className="font-mono text-[11px] text-muted-foreground tracking-wide dir-ltr text-end self-start" dir="ltr">
+        <span className="font-mono text-2xs text-muted-foreground tracking-wide dir-ltr text-end self-start" dir="ltr">
           {cleanPhone || "—"}
         </span>
       </div>
@@ -128,7 +128,7 @@ export function OrderContactCell({
               type="button"
               variant="outline"
               size="sm"
-              className="h-7 px-2 text-[11px] font-bold gap-1 text-[#25D366] border-[#25D366]/40 hover:bg-[#25D366]/10 hover:text-[#25D366]"
+              className="h-7 px-2 text-xs font-bold gap-1 text-[#25D366] border-[#25D366]/40 hover:bg-[#25D366]/10 hover:text-[#25D366]"
               onClick={handleWhatsAppClick}
               title="مراسلة العميل عبر واتساب لتثبيت الطلب"
               disabled={isUpdating}
@@ -158,7 +158,7 @@ export function OrderContactCell({
             <button
               type="button"
               disabled={isUpdating}
-              className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-bold transition hover:opacity-85 ${statusInfo.colorClass}`}
+              className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-xs font-bold transition hover:opacity-85 ${statusInfo.colorClass}`}
               title={order.contactNotes ? `${statusInfo.label} — ${order.contactNotes}` : statusInfo.label}
               onClick={(e) => e.stopPropagation()}
             >

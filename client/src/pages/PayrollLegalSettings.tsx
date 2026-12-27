@@ -141,12 +141,12 @@ export default function PayrollLegalSettings() {
               <div className="space-y-1.5">
                 <Label htmlFor="ss-emp" className="text-sm">نسبة حصّة الموظف (٪)</Label>
                 <Input id="ss-emp" dir="ltr" inputMode="decimal" className="tabular-nums" value={ssEmployeeRate} disabled={!canEdit} onChange={(e) => setSsEmployeeRate(e.target.value)} placeholder="5" />
-                <p className="text-[11px] text-muted-foreground">تُخصَم من أجر الموظف (توضيحيّ ~٥٪).</p>
+                <p className="text-2xs text-muted-foreground">تُخصَم من أجر الموظف (توضيحيّ ~٥٪).</p>
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="ss-er" className="text-sm">نسبة حصّة رب العمل (٪)</Label>
                 <Input id="ss-er" dir="ltr" inputMode="decimal" className="tabular-nums" value={ssEmployerRate} disabled={!canEdit} onChange={(e) => setSsEmployerRate(e.target.value)} placeholder="12" />
-                <p className="text-[11px] text-muted-foreground">كلفة على الشركة، لا تُخصَم من الموظف (توضيحيّ ~١٢٪).</p>
+                <p className="text-2xs text-muted-foreground">كلفة على الشركة، لا تُخصَم من الموظف (توضيحيّ ~١٢٪).</p>
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="ss-base" className="text-sm">وعاء الاحتساب</Label>
@@ -178,7 +178,7 @@ export default function PayrollLegalSettings() {
                 <div className="space-y-1.5">
                   <Label htmlFor="tax-exempt" className="text-sm">الإعفاء الشخصيّ/العائليّ (شهريّ، د.ع)</Label>
                   <MoneyInput id="tax-exempt" value={exemption} disabled={!canEdit} onChange={setExemption} />
-                  <p className="text-[11px] text-muted-foreground">يُطرح من الوعاء قبل الشرائح. الوعاء = الإجماليّ − حصّة الموظف من الضمان − الإعفاء.</p>
+                  <p className="text-2xs text-muted-foreground">يُطرح من الوعاء قبل الشرائح. الوعاء = الإجماليّ − حصّة الموظف من الضمان − الإعفاء.</p>
                 </div>
               </div>
               <div className="space-y-2">
@@ -197,11 +197,11 @@ export default function PayrollLegalSettings() {
                     {brackets.map((b, i) => (
                       <div key={i} className="flex items-end gap-2">
                         <div className="flex-1 space-y-1">
-                          <Label htmlFor={`br-up-${i}`} className="text-[11px] text-muted-foreground">حتى مبلغ (د.ع) — اتركه فارغاً للشريحة العليا «فما فوق»</Label>
+                          <Label htmlFor={`br-up-${i}`} className="text-xs text-muted-foreground">حتى مبلغ (د.ع) — اتركه فارغاً للشريحة العليا «فما فوق»</Label>
                           <MoneyInput id={`br-up-${i}`} value={b.upTo} disabled={!canEdit} onChange={(v) => setBracket(i, { upTo: v })} />
                         </div>
                         <div className="w-24 space-y-1">
-                          <Label htmlFor={`br-rate-${i}`} className="text-[11px] text-muted-foreground">النسبة (٪)</Label>
+                          <Label htmlFor={`br-rate-${i}`} className="text-xs text-muted-foreground">النسبة (٪)</Label>
                           <Input id={`br-rate-${i}`} dir="ltr" inputMode="decimal" className="tabular-nums" value={b.rate} disabled={!canEdit} onChange={(e) => setBracket(i, { rate: e.target.value })} />
                         </div>
                         {canEdit && (
@@ -213,7 +213,7 @@ export default function PayrollLegalSettings() {
                     ))}
                   </div>
                 )}
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-2xs text-muted-foreground">
                   الاحتساب تصاعديّ حدّيّ: كل جزء من الوعاء ضمن حدّ شريحته يُضرَب بنسبتها. مثال توضيحيّ:
                   حتى ٢٥٠٬٠٠٠ = ٣٪، ثم حتى ٥٠٠٬٠٠٠ = ٥٪، ثم «فما فوق» = ١٥٪.
                 </p>
@@ -240,13 +240,13 @@ export default function PayrollLegalSettings() {
               <div className="space-y-1.5">
                 <Label htmlFor="eos-days" className="text-sm">أيام آخر راتب لكل سنة خدمة</Label>
                 <Input id="eos-days" dir="ltr" inputMode="decimal" className="tabular-nums" value={eosDays} disabled={!canEdit} onChange={(e) => setEosDays(e.target.value)} placeholder="21" />
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-2xs text-muted-foreground">
                   المعدّل اليوميّ = الأساسيّ ÷ ٣٠. الاستحقاق الشهريّ المتراكم = (المعدّل اليوميّ × الأيام) ÷ ١٢.
                 </p>
               </div>
             </div>
           )}
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-2xs text-muted-foreground">
             هذا استحقاقٌ يُعرَض ويُتراكم (التزام على الشركة) — <b>لا يُخصَم من الموظف ولا يُصرَف هنا</b>؛
             الصرف الفعليّ عند الفصل عبر تسوية نهاية الخدمة القائمة (بلا ازدواج).
           </p>
@@ -273,7 +273,7 @@ export default function PayrollLegalSettings() {
               aria-label="تفعيل سقف استقطاع الجزاءات بنسبة 10%"
             />
           </div>
-          <p className="text-[11px] text-muted-foreground leading-relaxed">
+          <p className="text-2xs text-muted-foreground leading-relaxed">
             عند التعطيل (الافتراضي): يُقتطع كامل مبلغ الجزاء الإداري المعتمد في الشهر نفسه من الأجر المتاح بعد السلف
             والأقساط حتى صافي 0 د.ع، ويُرحَّل ما فاض فقط للشهر التالي مع إتاحة إعفاء الرصيد المتبقي للمالك. وعند
             التفعيل: يُطبَّق حد أجر 3 أيام للقرار الواحد وسقف 10% من الأجر المتاح شهرياً.
@@ -282,7 +282,7 @@ export default function PayrollLegalSettings() {
       </Card>
 
       {settingsQ.data?.updatedAt && (
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-2xs text-muted-foreground">
           آخر تحديث: {new Date(settingsQ.data.updatedAt).toLocaleString("ar-IQ-u-nu-latn")}
         </p>
       )}

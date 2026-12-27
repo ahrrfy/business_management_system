@@ -31,7 +31,7 @@ export function BundleKitParametersBar({
     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 rounded-lg border bg-muted/20 p-3.5" dir="rtl">
       {/* منتقي البكج */}
       <div className="space-y-1.5 min-w-0">
-        <Label className="text-xs font-semibold text-foreground">البكج المطلوب</Label>
+        <Label htmlFor="bundle-kit-select" className="text-xs font-semibold text-foreground">البكج المطلوب</Label>
         {initialBundleVariantId ? (
           <div
             className="h-9 px-3 rounded-md border bg-muted/50 flex items-center text-xs font-semibold truncate select-all"
@@ -41,6 +41,8 @@ export function BundleKitParametersBar({
           </div>
         ) : (
           <AppSelect
+            id="bundle-kit-select"
+            aria-label="البكج المطلوب"
             value={selectedBundleId ? String(selectedBundleId) : ""}
             onValueChange={(val) => onSelectBundleId(Number(val))} searchable searchPlaceholder="ابحث عن البكج بالاسم أو الكود..."
             className="h-9 text-xs"
@@ -56,8 +58,9 @@ export function BundleKitParametersBar({
 
       {/* كمية الأطقم المطلوبة */}
       <div className="space-y-1.5 min-w-0">
-        <Label className="text-xs font-semibold text-foreground">كمية الأطقم المطلوبة</Label>
+        <Label htmlFor="bundle-kit-qty" className="text-xs font-semibold text-foreground">كمية الأطقم المطلوبة</Label>
         <Input
+          id="bundle-kit-qty"
           type="number"
           min="1"
           dir="ltr"
@@ -74,8 +77,10 @@ export function BundleKitParametersBar({
 
       {/* وضع الحساب (صافي العجز مقابل الكمية كاملة) */}
       <div className="space-y-1">
-        <Label className="text-xs">سياسة تشغيل الدفعة</Label>
+        <Label htmlFor="bundle-kit-mode" className="text-xs">سياسة تشغيل الدفعة</Label>
         <AppSelect
+          id="bundle-kit-mode"
+          aria-label="سياسة تشغيل الدفعة"
           value={mode}
           onValueChange={(val) => onModeChange(val as BundleRequirementMode)}
           className="h-9 text-xs"

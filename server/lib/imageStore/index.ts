@@ -182,20 +182,20 @@ export function recordImageStorePublicFallback(): void {
 }
 
 /** يبدأ عامل تصريف طابور الوسائط الهجين دورياً عند تفعيل hybrid_local_r2. */
-export function startHybridImageOutboxWorker(): () => void {
-  if (process.env.NODE_ENV === "test") return () => {};
-  if (normalizedImageStoreDriver(process.env) !== "hybrid_local_r2") return () => {};
+export function startHybridImageOutboxWorker(): () => Promise<void> {
+  if (process.env.NODE_ENV === "test") return async () => {};
+  if (normalizedImageStoreDriver(process.env) !== "hybrid_local_r2") return async () => {};
 
   const store = getImageStore();
-  if (!(store instanceof HybridLocalR2ImageStore)) return () => {};
+  if (!(store instanceof HybridLocalR2ImageStore)) return async () => {};
 
   let stopped = false;
-  let inFlight = false;
+  let activePass: Promise<void> | null = null;
   let lastLagCheckAt = 0;
   let lastMaintenanceAt = 0;
   const runPass = async () => {
-    if (stopped || inFlight) return;
-    inFlight = true;
+    if (stopped || activePass) return;
+    const task = (async () => {
     try {
       const res = await store.drainPendingOutbox();
       if (res.synced > 0 || res.failedPermanent > 0) {
@@ -234,17 +234,23 @@ export function startHybridImageOutboxWorker(): () => void {
     } catch (err) {
       logger.warn({ component: "hybrid_r2_image_store", err }, "hybrid media outbox drain pass failed");
     } finally {
-      inFlight = false;
+      activePass = null;
     }
+    })();
+    activePass = task;
+    await task;
   };
 
   void runPass();
   const timer = setInterval(() => void runPass(), 15_000);
   timer.unref();
 
-  return () => {
+  return async () => {
     stopped = true;
     clearInterval(timer);
+    if (activePass) {
+      await activePass.catch(() => {});
+    }
   };
 }
 

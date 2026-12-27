@@ -18,18 +18,14 @@ export function StorefrontCheckoutField({
 }) {
   const errorId = `${htmlFor}-error`;
   const toneClass =
-    tone === "mint"
-      ? "border-slate-200/90 bg-white ring-slate-900/[0.04]"
-      : tone === "lilac"
-        ? "border-slate-200/90 bg-white ring-slate-900/[0.04]"
-        : "border-slate-200/90 bg-white ring-slate-900/[0.04]";
+    "border-slate-200/90 bg-white ring-slate-900/[0.04] dark:border-slate-800 dark:bg-slate-900 dark:ring-slate-800";
   return (
     <div
       role="group"
       aria-labelledby={`${htmlFor}-label`}
       aria-describedby={error ? errorId : undefined}
       aria-invalid={Boolean(error)}
-      className={`rounded-2xl border p-3 ring-1 transition-[border-color,box-shadow] duration-150 focus-within:border-[var(--store-brand)] focus-within:ring-[var(--store-brand)]/15 dark:border-slate-800 dark:bg-slate-900 dark:ring-slate-800 ${toneClass}`}
+      className={`rounded-2xl border p-3 shadow-[inset_0_1px_2px_rgba(15,23,42,0.04)] ring-1 transition-[border-color,box-shadow] duration-150 focus-within:border-[var(--store-brand)] focus-within:ring-[var(--store-brand)]/20 ${toneClass}`}
     >
       <label
         id={`${htmlFor}-label`}

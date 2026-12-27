@@ -321,7 +321,7 @@ export function PurchaseRateAnomalyOverrideFields({
             <span>أؤكد اعتماد سعر الصرف الشاذ رغم الانحراف</span>
           </label>
           {confirmAnomalousRate ? (
-            <Input value={rateDeviationReason} onChange={(e) => onRateDeviationReasonChange(e.target.value)} placeholder="سبب الانحراف (5 أحرف على الأقل)" className="h-8 bg-background text-xs" />
+            <Input aria-label="سبب انحراف سعر الصرف" value={rateDeviationReason} onChange={(e) => onRateDeviationReasonChange(e.target.value)} placeholder="سبب الانحراف (5 أحرف على الأقل)" className="h-8 bg-background text-xs" />
           ) : null}
         </div>
       ) : <p>يرجى تعديل سعر الصرف قبل الإرسال.</p>}

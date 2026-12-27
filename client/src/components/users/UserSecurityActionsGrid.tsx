@@ -161,7 +161,7 @@ export function UserSecurityActionsGrid({
                         />
                         <div className="min-w-0">
                           <div className="font-medium text-xs sm:text-sm">{describeUserAgent(s.userAgent)}</div>
-                          <div className="text-[11px] tabular-nums text-muted-foreground" dir="ltr">
+                          <div className="text-xs tabular-nums text-muted-foreground" dir="ltr">
                             {s.ipAddress ?? "-"} · آخر نشاط: {fmtDateTime(s.lastSeenAt)} · دخول:{" "}
                             {fmtDateTime(s.createdAt)}
                           </div>
@@ -319,10 +319,10 @@ function UserManagerBadgeCard({
 
         <div className="space-y-3 rounded-lg border p-3">
           <div className="flex items-center justify-between">
-            <span className="text-sm font-semibold flex items-center gap-2">
+            <label htmlFor={`user-pin-${userId}`} className="text-sm font-semibold flex items-center gap-2">
               <KeyRound strokeWidth={1.75} className="size-4 text-primary" aria-hidden />
               <span>رمز PIN السريع للاعتماد (4-8 أرقام)</span>
-            </span>
+            </label>
             {user.hasPin ? (
               <span className="text-xs font-medium text-money-positive bg-money-positive/10 px-2 py-0.5 rounded flex items-center gap-1">
                 <ShieldCheck strokeWidth={1.75} className="size-3.5" aria-hidden />
@@ -337,6 +337,8 @@ function UserManagerBadgeCard({
 
           <div className="flex gap-2 flex-wrap items-center">
             <Input
+              id={`user-pin-${userId}`}
+              aria-label="رمز PIN السريع للاعتماد (4-8 أرقام)"
               type="password"
               inputMode="numeric"
               pattern="[0-9]*"

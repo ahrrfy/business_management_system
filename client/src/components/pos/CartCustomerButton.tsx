@@ -107,7 +107,7 @@ export function CartCustomerButton({
             ? selectedCustomer.name
             : "عميلٌ بالهاتف — أدخل رقمه أدناه"}
           {selectedCustomer && (
-            <span style={{ fontSize: 11, opacity: 0.8 }}>
+            <span style={{ fontSize: "var(--text-2xs)", opacity: 0.8 }}>
               ({priceTierLabel(effectiveTier)})
             </span>
           )}
@@ -139,14 +139,14 @@ export function CartCustomerButton({
               {selectedCustomer ? selectedCustomer.name : "عميل نقدي"}
             </span>
             {selectedCustomer && (
-              <span style={{ fontSize: 11, opacity: 0.8 }}>
+              <span style={{ fontSize: "var(--text-2xs)", opacity: 0.8 }}>
                 ({priceTierLabel(effectiveTier)})
               </span>
             )}
             {selectedCustomer && (
               <span
                 style={{
-                  fontSize: 10,
+                  fontSize: "var(--text-2xs)",
                   padding: "1px 5px",
                   borderRadius: 4,
                   fontWeight: 800,
@@ -178,7 +178,7 @@ export function CartCustomerButton({
                 display: "flex",
                 alignItems: "center",
                 gap: 4,
-                fontSize: 11.5,
+                fontSize: "var(--text-xs)",
                 fontWeight: 800,
                 whiteSpace: "nowrap",
               }}

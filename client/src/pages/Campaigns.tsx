@@ -137,7 +137,7 @@ export default function Campaigns() {
 
     <Card><CardContent className="p-3 flex flex-wrap items-center gap-2">
       <UnifiedSearchInput debounceMs={0} value={f.q} onChange={(val)=>setF({q:val})} placeholder="بحث بالاسم أو الهدف…" aria-label="بحث في الحملات" className="h-9 w-full sm:w-64" wrapperClassName="min-w-48 flex-1 sm:flex-none" barcode={false} />
-      <AppSelect value={f.status} onValueChange={(v)=>setF({status:v})} className="h-9 w-40" placeholder="كل الحالات">
+      <AppSelect aria-label="تصفية حسب الحالة" value={f.status} onValueChange={(v)=>setF({status:v})} className="h-9 w-40" placeholder="كل الحالات">
         <option value="">كل الحالات</option>
         {Object.entries(LABEL).map(([k,l])=><option key={k} value={k}>{l}</option>)}
       </AppSelect>

@@ -315,11 +315,12 @@ export default function JournalEntryNew() {
       <Card className="p-3">
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-12 gap-2.5 items-start">
           <div className="md:col-span-3 space-y-1">
-            <label className="text-xs font-medium flex items-center gap-1">
+            <label htmlFor="journal-entry-date" className="text-xs font-medium flex items-center gap-1">
               <Calendar className="size-3.5 text-muted-foreground" />
               تاريخ القيد <span className="text-destructive">*</span>
             </label>
             <Input
+              id="journal-entry-date"
               type="date"
               value={entryDate}
               onChange={(e) => setEntryDate(e.target.value)}
@@ -328,7 +329,7 @@ export default function JournalEntryNew() {
           </div>
 
           <div className="md:col-span-3 space-y-1">
-            <label className="text-xs font-medium flex items-center gap-1">
+            <label htmlFor="journal-entry-branch" className="text-xs font-medium flex items-center gap-1">
               <Building2 className="size-3.5 text-muted-foreground" />
               {requiresBranchForArAp ? (
                 <>
@@ -339,6 +340,7 @@ export default function JournalEntryNew() {
               )}
             </label>
             <AppSelect
+              id="journal-entry-branch"
               value={branchId}
               disabled={!canCrossAllBranches && Boolean(userBranchStr)}
               onValueChange={setBranchId}
@@ -360,10 +362,11 @@ export default function JournalEntryNew() {
           </div>
 
           <div className="sm:col-span-2 md:col-span-6 space-y-1">
-            <label className="text-xs font-medium" title="الحد الأدنى 5 أحرف توضح طبيعة العملية لأغراض التدقيق المالي.">
+            <label htmlFor="journal-entry-notes" className="text-xs font-medium" title="الحد الأدنى 5 أحرف توضح طبيعة العملية لأغراض التدقيق المالي.">
               البيان العام للقيد (سبب التسوية المحاسبية) <span className="text-destructive">*</span>
             </label>
             <Input
+              id="journal-entry-notes"
               placeholder="مثال: إثبات مصاريف ضيافة نقدية للفرع أو تسوية ذمة عميل (5 أحرف فأكثر)..."
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
@@ -424,6 +427,7 @@ export default function JournalEntryNew() {
                     </TableCell>
                     <TableCell className="px-2.5 py-1.5">
                       <AppSelect
+                        aria-label={`الحساب المالي للسطر ${idx + 1}`}
                         value={line.accountId}
                         searchable
                         searchPlaceholder="ابحث برمز الحساب أو اسمه..."
@@ -450,6 +454,7 @@ export default function JournalEntryNew() {
                     <TableCell className="px-2.5 py-1.5">
                       {isAR ? (
                         <AppSelect
+                          aria-label={`عميل السطر ${idx + 1}`}
                           value={line.customerId}
                           searchable
                           searchPlaceholder="ابحث عن العميل..."
@@ -465,6 +470,7 @@ export default function JournalEntryNew() {
                         </AppSelect>
                       ) : isAP ? (
                         <AppSelect
+                          aria-label={`مورد السطر ${idx + 1}`}
                           value={line.supplierId}
                           searchable
                           searchPlaceholder="ابحث عن المورد..."
@@ -479,11 +485,12 @@ export default function JournalEntryNew() {
                           ))}
                         </AppSelect>
                       ) : (
-                        <span className="text-[11px] text-muted-foreground">—</span>
+                        <span className="text-2xs text-muted-foreground">—</span>
                       )}
                     </TableCell>
                     <TableCell className="px-2.5 py-1.5">
                       <MoneyInput
+                        ariaLabel={`مبلغ المدين للسطر ${idx + 1}`}
                         value={line.debit}
                         onChange={(val) => {
                           const patch: Partial<JournalLineForm> = { debit: val };
@@ -496,6 +503,7 @@ export default function JournalEntryNew() {
                     </TableCell>
                     <TableCell className="px-2.5 py-1.5">
                       <MoneyInput
+                        ariaLabel={`مبلغ الدائن للسطر ${idx + 1}`}
                         value={line.credit}
                         onChange={(val) => {
                           const patch: Partial<JournalLineForm> = { credit: val };
@@ -515,8 +523,9 @@ export default function JournalEntryNew() {
                         disabled={lines.length <= 2}
                         className="size-7 text-destructive hover:bg-destructive/10"
                         title="حذف هذا السطر"
+                        aria-label={`حذف السطر ${idx + 1}`}
                       >
-                        <Trash2 className="size-3.5" />
+                        <Trash2 aria-hidden className="size-3.5" />
                       </Button>
                     </TableCell>
                   </TableRow>

@@ -366,12 +366,12 @@ export function EditWorkOrderDialog({ workOrderId, onClose, onSaved }: { workOrd
           <>
             <div className="grid gap-3 py-1 max-h-[65vh] overflow-y-auto pe-1">
               <div className="space-y-1">
-                <Label>عنوان الطلب</Label>
-                <input className={dlgInput} value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+                <Label htmlFor="wo-edit-title">عنوان الطلب</Label>
+                <input id="wo-edit-title" className={dlgInput} value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
               </div>
               <div className="space-y-1">
                 <div className="flex items-center justify-between gap-2">
-                  <Label>التخصيص/الملاحظات</Label>
+                  <Label htmlFor="wo-edit-customization">التخصيص/الملاحظات</Label>
                   <div className="flex flex-wrap gap-1">
                     {CUSTOMIZATION_QUICK_CHIPS.map((chip) => (
                       <button
@@ -385,19 +385,20 @@ export function EditWorkOrderDialog({ workOrderId, onClose, onSaved }: { workOrd
                               : chip,
                           })
                         }
-                        className="rounded-full border bg-muted/40 px-2 py-0.5 text-[11px] hover:bg-muted"
+                        className="rounded-full border bg-muted/40 px-2 py-0.5 text-xs hover:bg-muted"
                       >
                         + {chip.replace(/[[\]]/g, "").trim()}
                       </button>
                     ))}
                   </div>
                 </div>
-                <Textarea value={form.customizationText} onChange={(e) => setForm({ ...form, customizationText: e.target.value })} rows={3} />
+                <Textarea id="wo-edit-customization" value={form.customizationText} onChange={(e) => setForm({ ...form, customizationText: e.target.value })} rows={3} />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <Label>الكمية</Label>
+                  <Label htmlFor="wo-edit-qty">الكمية</Label>
                   <Input
+                    id="wo-edit-qty"
                     type="number"
                     min={1}
                     step={1}
@@ -407,9 +408,10 @@ export function EditWorkOrderDialog({ workOrderId, onClose, onSaved }: { workOrd
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label>الصنف الأساس</Label>
+                  <Label htmlFor="wo-edit-base-search">الصنف الأساس</Label>
                   <div className="flex gap-1">
                     <Input
+                      id="wo-edit-base-search"
                       className={dlgInput}
                       value={baseSearch}
                       onChange={(e) => setBaseSearch(e.target.value)}
@@ -454,37 +456,37 @@ export function EditWorkOrderDialog({ workOrderId, onClose, onSaved }: { workOrd
                     مصير الصنف الأساس المستهلك سابقاً (اختياري — الافتراضي 100% عائد للمخزون سليم)
                   </div>
                   <div className="space-y-1">
-                    <Label>سليم عائد للمخزون</Label>
-                    <Input type="number" min={0} step="any" value={returnBaseInput} onChange={(e) => setReturnBaseInput(e.target.value)} placeholder="الكمية السليمة" />
+                    <Label htmlFor="wo-edit-return-base">سليم عائد للمخزون</Label>
+                    <Input id="wo-edit-return-base" type="number" min={0} step="any" value={returnBaseInput} onChange={(e) => setReturnBaseInput(e.target.value)} placeholder="الكمية السليمة" />
                   </div>
                   <div className="space-y-1">
-                    <Label>تالف / هدر</Label>
-                    <Input type="number" min={0} step="any" value={wasteBaseInput} onChange={(e) => setWasteBaseInput(e.target.value)} placeholder="0" />
+                    <Label htmlFor="wo-edit-waste-base">تالف / هدر</Label>
+                    <Input id="wo-edit-waste-base" type="number" min={0} step="any" value={wasteBaseInput} onChange={(e) => setWasteBaseInput(e.target.value)} placeholder="0" />
                   </div>
                 </div>
               )}
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <Label>سعر البيع</Label>
-                  <MoneyInput value={form.salePrice} onChange={(v) => setForm({ ...form, salePrice: v })} className={dlgInput} />
+                  <Label htmlFor="wo-edit-sale-price">سعر البيع</Label>
+                  <MoneyInput id="wo-edit-sale-price" ariaLabel="سعر البيع" value={form.salePrice} onChange={(v) => setForm({ ...form, salePrice: v })} className={dlgInput} />
                   {deposit.gt(0) && <p className="text-xs text-muted-foreground">العربون المقبوض: {fmtAr(deposit.toFixed(2))} د.ع</p>}
                 </div>
                 {canEditLaborCost ? (
                   <div className="space-y-1">
-                    <Label>تكلفة العمالة (إداري)</Label>
-                    <MoneyInput value={form.laborCost} onChange={(v) => setForm({ ...form, laborCost: v })} className={dlgInput} />
+                    <Label htmlFor="wo-edit-labor-cost">تكلفة العمالة (إداري)</Label>
+                    <MoneyInput id="wo-edit-labor-cost" ariaLabel="تكلفة العمالة" value={form.laborCost} onChange={(v) => setForm({ ...form, laborCost: v })} className={dlgInput} />
                   </div>
                 ) : (
                   <div className="space-y-1">
-                    <Label>موعد الاستحقاق</Label>
-                    <Input type="date" className={dlgInput} value={form.dueDate} onChange={(e) => setForm({ ...form, dueDate: e.target.value })} />
+                    <Label htmlFor="wo-edit-due-date">موعد الاستحقاق</Label>
+                    <Input id="wo-edit-due-date" type="date" className={dlgInput} value={form.dueDate} onChange={(e) => setForm({ ...form, dueDate: e.target.value })} />
                   </div>
                 )}
               </div>
               {canEditLaborCost && (
                 <div className="space-y-1">
-                  <Label>موعد الاستحقاق</Label>
-                  <Input type="date" className={dlgInput} value={form.dueDate} onChange={(e) => setForm({ ...form, dueDate: e.target.value })} />
+                  <Label htmlFor="wo-edit-due-date-admin">موعد الاستحقاق</Label>
+                  <Input id="wo-edit-due-date-admin" type="date" className={dlgInput} value={form.dueDate} onChange={(e) => setForm({ ...form, dueDate: e.target.value })} />
                 </div>
               )}
               {priceBelowDeposit && (
@@ -504,7 +506,7 @@ export function EditWorkOrderDialog({ workOrderId, onClose, onSaved }: { workOrd
                       D(preflight.data.cardDepositNet ?? "0").gt(0);
                     return (
                       <div className="grid grid-cols-2 gap-2">
-                        <AppSelect value={excessRail} onValueChange={(v) => setExcessRail(v as RefundRail)}>
+                        <AppSelect aria-label="قناة رد فرق العربون" value={excessRail} onValueChange={(v) => setExcessRail(v as RefundRail)}>
                           <option value="DRAWER" disabled={cardOnlyDeposit}>
                             درج الاستقبال{cardOnlyDeposit ? " (غير متاح — العربون بالبطاقة)" : ""}
                           </option>
@@ -514,7 +516,7 @@ export function EditWorkOrderDialog({ workOrderId, onClose, onSaved }: { workOrd
                           <option value="CARD">بطاقة إلكترونية</option>
                         </AppSelect>
                         {excessRail === "DRAWER" && openShifts.length > 1 && (
-                          <AppSelect value={excessShiftId != null ? String(excessShiftId) : ""} onValueChange={(v) => setExcessShiftId(v ? Number(v) : null)}>
+                          <AppSelect aria-label="وردية رد فرق العربون" value={excessShiftId != null ? String(excessShiftId) : ""} onValueChange={(v) => setExcessShiftId(v ? Number(v) : null)}>
                             <option value="">اختر الوردية...</option>
                             {openShifts.map((sh) => (
                               <option key={sh.id} value={String(sh.id)}>{sh.userName} (#{sh.id})</option>
@@ -522,7 +524,7 @@ export function EditWorkOrderDialog({ workOrderId, onClose, onSaved }: { workOrd
                           </AppSelect>
                         )}
                         {excessRail === "CARD" && (
-                          <Input value={excessReference} onChange={(e) => setExcessReference(e.target.value)} placeholder="مرجع البطاقة" />
+                          <Input aria-label="مرجع البطاقة لرد فرق العربون" value={excessReference} onChange={(e) => setExcessReference(e.target.value)} placeholder="مرجع البطاقة" />
                         )}
                       </div>
                     );
@@ -545,15 +547,15 @@ export function EditWorkOrderDialog({ workOrderId, onClose, onSaved }: { workOrd
               </div>
               {form.receptionChannel !== "WALK_IN" && (
                 <div className="space-y-1">
-                  <Label>معرّف القناة (رقم/حساب)</Label>
-                  <input className={dlgInput} value={form.channelHandle} onChange={(e) => setForm({ ...form, channelHandle: e.target.value })} />
+                  <Label htmlFor="wo-edit-channel-handle">معرّف القناة (رقم/حساب)</Label>
+                  <input id="wo-edit-channel-handle" className={dlgInput} value={form.channelHandle} onChange={(e) => setForm({ ...form, channelHandle: e.target.value })} />
                 </div>
               )}
               <CustomerPicker customerId={form.customerId} onCustomerChange={(id) => setForm({ ...form, customerId: id })} />
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <Label>اسم مرجعي (زبون عابر بلا سجلّ)</Label>
-                  <input className={dlgInput} value={form.contactName} onChange={(e) => setForm({ ...form, contactName: e.target.value })} />
+                  <Label htmlFor="wo-edit-contact-name">اسم مرجعي (زبون عابر بلا سجلّ)</Label>
+                  <input id="wo-edit-contact-name" className={dlgInput} value={form.contactName} onChange={(e) => setForm({ ...form, contactName: e.target.value })} />
                 </div>
                 <div className="space-y-1">
                   <Label>هاتف مرجعي</Label>
@@ -561,8 +563,8 @@ export function EditWorkOrderDialog({ workOrderId, onClose, onSaved }: { workOrd
                 </div>
               </div>
               <div className="space-y-1">
-                <Label>سبب التعديل</Label>
-                <Textarea value={reason} onChange={(event) => setReason(event.target.value)} maxLength={500} rows={2} placeholder="ما الذي تغيّر ولماذا؟" />
+                <Label htmlFor="wo-edit-reason">سبب التعديل</Label>
+                <Textarea id="wo-edit-reason" value={reason} onChange={(event) => setReason(event.target.value)} maxLength={500} rows={2} placeholder="ما الذي تغيّر ولماذا؟" />
               </div>
             </div>
             <DialogFooter>

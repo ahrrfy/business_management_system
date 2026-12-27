@@ -327,8 +327,10 @@ export function ExpenseCorrectionDialog({
                     <p className="font-medium">دليل الاسترداد الفعلي</p>
                     <div className="grid grid-cols-2 gap-3">
                       <div className="space-y-1">
-                        <Label>الطريقة</Label>
+                        <Label htmlFor="expense-correction-refund-method">الطريقة</Label>
                         <AppSelect
+                          id="expense-correction-refund-method"
+                          aria-label="طريقة الاسترداد"
                           className="h-9"
                           value={correctionRefundMethod}
                           onValueChange={(value) =>
@@ -346,8 +348,10 @@ export function ExpenseCorrectionDialog({
                       </div>
                       {correctionRefundMethod === "CASH" ? (
                         <div className="space-y-1">
-                          <Label>وجهة النقد</Label>
+                          <Label htmlFor="expense-correction-refund-bucket">وجهة النقد</Label>
                           <AppSelect
+                            id="expense-correction-refund-bucket"
+                            aria-label="وجهة النقد"
                             className="h-9"
                             value={correctionRefundBucket}
                             onValueChange={(value) =>
@@ -362,8 +366,9 @@ export function ExpenseCorrectionDialog({
                         </div>
                       ) : (
                         <div className="space-y-1">
-                          <Label>مرجع مزود الاسترداد</Label>
+                          <Label htmlFor="expense-correction-refund-ref">مرجع مزود الاسترداد</Label>
                           <Input
+                            id="expense-correction-refund-ref"
                             dir="ltr"
                             value={correctionRefundReference}
                             onChange={(event) =>
@@ -374,8 +379,9 @@ export function ExpenseCorrectionDialog({
                       )}
                       {correctionRefundMethod === "CARD" && (
                         <div className="space-y-1">
-                          <Label>آخر أربعة أرقام</Label>
+                          <Label htmlFor="expense-correction-card-tail">آخر أربعة أرقام</Label>
                           <Input
+                            id="expense-correction-card-tail"
                             dir="ltr"
                             maxLength={4}
                             value={correctionRefundCardTail}

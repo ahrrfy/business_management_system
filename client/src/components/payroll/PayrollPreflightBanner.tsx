@@ -86,9 +86,9 @@ export function PayrollPreflightBanner({
   if (!hasAnyWarning) {
     if (mode === "draft") return null;
     return (
-      <div className="flex items-center gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/5 p-2.5 text-xs text-emerald-800 dark:text-emerald-300">
+      <div className="flex items-center gap-2 rounded-md border border-[var(--sem-pos)]/35 bg-[var(--sem-pos-bg)] p-2.5 text-xs text-[var(--sem-pos)]">
         <CheckCircle2
-          className="size-4 shrink-0 text-emerald-600"
+          className="size-4 shrink-0 text-[var(--sem-pos)]"
           aria-hidden
         />
         <span>لا توجد طلبات أو سندات سلف معلّقة غير مصروفة لشهر {period}.</span>
@@ -155,7 +155,7 @@ export function PayrollPreflightBanner({
             <div className="font-medium">
               طلبات سلف غير مصروفة ({data.pendingLoanRequests.length}):
             </div>
-            <ul className="space-y-1 pr-5 list-disc text-[11px]">
+            <ul className="space-y-1 pr-5 list-disc text-2xs">
               {data.pendingLoanRequests.map((loan) => (
                 <li
                   key={loan.requestId}
@@ -190,7 +190,7 @@ export function PayrollPreflightBanner({
               سندات صرف سلف معلّقة بانتظار اعتماد المالك (
               {data.pendingAdvanceReceipts.length}):
             </div>
-            <ul className="space-y-1 pr-5 list-disc text-[11px]">
+            <ul className="space-y-1 pr-5 list-disc text-2xs">
               {data.pendingAdvanceReceipts.map((r) => (
                 <li
                   key={r.receiptId}
@@ -224,7 +224,7 @@ export function PayrollPreflightBanner({
             <div className="font-medium">
               إجراءات إنهاء خدمة معلّقة ({data.pendingTerminations.length}):
             </div>
-            <ul className="space-y-1 pr-5 list-disc text-[11px]">
+            <ul className="space-y-1 pr-5 list-disc text-2xs">
               {data.pendingTerminations.map((t) => (
                 <li
                   key={t.terminationId}
@@ -261,10 +261,10 @@ export function PayrollPreflightBanner({
             <div className="font-medium text-destructive">
               موظفون منتهية خدمتهم داخل مسوّدة المسير ({terminatedInDraft.length}):
             </div>
-            <div className="text-[11px] text-muted-foreground">
+            <div className="text-2xs text-muted-foreground">
               أُنهيت خدمة الموظفين التاليين قبل هذا الشهر بعد توليد المسوّدة — احذف المسوّدة وأعد توليد المسيّر لاستبعادهم قبل الاعتماد:
             </div>
-            <ul className="space-y-1 pr-5 list-disc text-[11px]">
+            <ul className="space-y-1 pr-5 list-disc text-2xs">
               {terminatedInDraft.map((e) => (
                 <li
                   key={e.employeeId}
@@ -301,7 +301,7 @@ export function PayrollPreflightBanner({
             <div className="font-medium">
               موظفو راتب ثابت بصفر حضور ({data.zeroAttendanceExemptEmployees.length}):
             </div>
-            <ul className="space-y-1.5 pr-5 list-disc text-[11px]">
+            <ul className="space-y-1.5 pr-5 list-disc text-2xs">
               {data.zeroAttendanceExemptEmployees.map((e) => {
                 const checkboxId = `zero-exempt-confirm-${e.employeeId}`;
                 return (

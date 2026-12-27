@@ -104,7 +104,7 @@ function Method({
         borderRadius: 9,
         border: active ? `2px solid ${activeBorder}` : `1.5px solid ${activeColor}66`,
         background: active ? activeGradient : `${activeColor}14`,
-        color: active ? "#fff" : activeColor,
+        color: active ? "#fff" : (m === "CASH" ? "var(--sem-pos)" : "var(--pos-card-pay-ink, #005ec4)"),
         fontWeight: 900,
         fontSize: 13.5,
         cursor: "pointer",
@@ -249,11 +249,11 @@ export function PrintBottomToolbar({
           <span style={{ fontSize: 21, fontWeight: 900, direction: "ltr", letterSpacing: "-0.5px" }}>
             {fmt(grandDue)}
           </span>
-          <span style={{ fontSize: 11, opacity: 0.85 }}>د.ع</span>
+          <span style={{ fontSize: "var(--text-2xs)", opacity: 0.85 }}>د.ع</span>
           {!splitMode && method === "CASH" && cashTotal !== total && (
             <span
               style={{
-                fontSize: 10.5,
+                fontSize: "var(--text-2xs)",
                 fontWeight: 800,
                 opacity: 0.9,
                 background: "rgba(255,255,255,0.22)",
@@ -363,9 +363,9 @@ export function PrintBottomToolbar({
                 border: `1px solid ${C.primary}`,
                 borderRadius: 6,
                 background: C.primarySoft,
-                color: C.primary,
+                color: "var(--pos-primary-ink, var(--pos-primary))",
                 fontFamily: "inherit",
-                fontSize: 11.5,
+                fontSize: "var(--text-xs)",
                 fontWeight: 800,
                 cursor: cartLen ? "pointer" : "not-allowed",
                 opacity: cartLen ? 1 : 0.5,
@@ -392,7 +392,7 @@ export function PrintBottomToolbar({
                       background: C.card,
                       color: C.fg,
                       fontFamily: "inherit",
-                      fontSize: 11,
+                      fontSize: "var(--text-xs)",
                       fontWeight: 800,
                       cursor: cartLen ? "pointer" : "not-allowed",
                       opacity: cartLen ? 1 : 0.5,
@@ -470,7 +470,7 @@ export function PrintBottomToolbar({
                   background: C.primarySoft,
                   color: C.primary,
                   fontFamily: "inherit",
-                  fontSize: 11.5,
+                  fontSize: "var(--text-xs)",
                   fontWeight: 800,
                   cursor: "pointer",
                   whiteSpace: "nowrap",
@@ -497,10 +497,10 @@ export function PrintBottomToolbar({
           label="نقدي"
           active={!splitMode && method === "CASH"}
           onClick={() => setMethod("CASH")}
-          activeColor="#10b981"
-          activeGradient="linear-gradient(135deg, #10b981, #059669)"
-          activeBorder="#059669"
-          shadowColor="rgba(16, 185, 129, 0.35)"
+          activeColor="#0e7a5f"
+          activeGradient="linear-gradient(135deg, #0e7a5f, #0a6b53)"
+          activeBorder="#0a6b53"
+          shadowColor="rgba(10, 107, 83, 0.35)"
         />
 
         {/* بطاقة — أزرق مميز */}
@@ -568,7 +568,7 @@ export function PrintBottomToolbar({
 
       {/* تنبيه سعر يدوي إن وُجد */}
       {cartLen > 0 && hasZeroLine && (
-        <div style={{ display: "flex", alignItems: "center", gap: 4, color: C.amber, fontSize: 11, fontWeight: 700 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 4, color: C.amber, fontSize: "var(--text-xs)", fontWeight: 700 }}>
           <Pencil size={11} aria-hidden />
           <span>أدخل سعراً للخدمات اليدوية</span>
         </div>
@@ -738,7 +738,7 @@ export function PrintBottomToolbar({
                   borderRadius: 5,
                   padding: "2px 6px",
                   fontFamily: "monospace",
-                  fontSize: 11,
+                  fontSize: "var(--text-2xs)",
                   fontWeight: 800,
                   marginInlineStart: 4,
                 }}
@@ -757,7 +757,7 @@ export function PrintBottomToolbar({
                   borderRadius: 5,
                   padding: "2px 6px",
                   fontFamily: "monospace",
-                  fontSize: 11,
+                  fontSize: "var(--text-2xs)",
                   fontWeight: 800,
                   marginInlineStart: 4,
                 }}

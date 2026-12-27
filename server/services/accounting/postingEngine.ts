@@ -186,6 +186,7 @@ export type PostingProfile =
   | "ADJUST_AR"
   | "ADJUST_LEGACY_COD_CHARGE_RECLASS"
   | "ADJUST_AR_BAD_DEBT_WRITEOFF"
+  | "ADJUST_AR_BAD_DEBT_WRITEOFF_REVERSAL"
   | "ADJUST_AP"
   | "ADJUST_ROUNDING"
   | "ADJUST_DEPRECIATION"
@@ -408,6 +409,7 @@ export const ENTRY_TYPE_PROFILES = freezeProfileRegistry({
     "ADJUST_AR",
     "ADJUST_LEGACY_COD_CHARGE_RECLASS",
     "ADJUST_AR_BAD_DEBT_WRITEOFF",
+    "ADJUST_AR_BAD_DEBT_WRITEOFF_REVERSAL",
     "ADJUST_AP",
     "ADJUST_ROUNDING",
     "ADJUST_DEPRECIATION",
@@ -2183,6 +2185,19 @@ export const PROFILE_POLICIES = Object.freeze({
         sourceAssertion("amount", "CREDIT_MINUS_DEBIT", ["AR"]),
       ],
       requireRoleComponents: ["LOSSES", "AR"],
+    },
+  ),
+  /** عكس شطب دين معدوم عند إرجاع أو إلغاء أو تصحيح الفاتورة المشطوبة (Dr AR / Cr LOSSES [327]). */
+  ADJUST_AR_BAD_DEBT_WRITEOFF_REVERSAL: profilePolicy(
+    "ADJUST",
+    ["AR"],
+    ["LOSSES"],
+    {
+      reversible: false,
+      sourceAssertions: [
+        sourceAssertion("amount", "CREDIT_MINUS_DEBIT", ["AR"]),
+      ],
+      requireRoleComponents: ["AR", "LOSSES"],
     },
   ),
   ADJUST_AP: profilePolicy("ADJUST", ["OPENING_EQUITY"], ["AP"], {

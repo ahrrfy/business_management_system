@@ -122,6 +122,7 @@ export function PrintPosHeaderActions({
             else notify.err("تعذّر فتح الدرج", "تأكد من توصيل الطابعة الحرارية وربطها");
           });
         }}
+        aria-label="فتح درج النقود"
         title="فتح درج النقود يدوياً (F10)"
         className="inline-flex h-[var(--ui-control)] shrink-0 items-center gap-1.5 rounded-lg border bg-muted/40 px-2.5 text-xs font-bold active:scale-[0.98] transition-transform"
       >
@@ -131,6 +132,7 @@ export function PrintPosHeaderActions({
       <button
         type="button"
         onClick={onCloseShift}
+        aria-label="إغلاق الوردية"
         title="إغلاق الوردية"
         className="inline-flex h-[var(--ui-control)] shrink-0 items-center gap-1.5 rounded-lg border bg-muted/40 px-2.5 text-xs font-bold"
       >
@@ -237,7 +239,7 @@ export function PrintPosHeader({
         </div>
         <div className="hidden xl:block">
           <div style={{ fontSize: 12.5, fontWeight: 800, lineHeight: 1.15, color: C.fg, whiteSpace: "nowrap" }}>{SHOP}</div>
-          <div style={{ fontSize: 10, color: C.mutedFg, lineHeight: 1.15, whiteSpace: "nowrap" }}>{DEPT}</div>
+          <div style={{ fontSize: "var(--text-2xs)", color: C.mutedFg, lineHeight: 1.15, whiteSpace: "nowrap" }}>{DEPT}</div>
         </div>
       </div>
 
@@ -263,10 +265,15 @@ export function PrintPosHeader({
 
       {/* ── قنوات العميل ── */}
       <div style={{ display: "flex", alignItems: "center", gap: 5, flexShrink: 0 }}>
-        <span style={{ fontSize: 11, fontWeight: 700, color: C.mutedFg, whiteSpace: "nowrap" }}>
+        <span style={{ fontSize: "var(--text-xs)", fontWeight: 700, color: C.mutedFg, whiteSpace: "nowrap" }}>
           القناة:
         </span>
-        <div style={{ display: "flex", gap: 2, background: C.muted, padding: 2, borderRadius: 7 }}>
+        <div
+          role="tablist"
+          aria-label="قناة العميل"
+          className="[scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          style={{ display: "flex", flexWrap: "nowrap", overflowX: "auto", gap: 2, background: "var(--macos-trough-bg, " + C.muted + ")", border: `1px solid ${C.border}`, padding: 2, borderRadius: 9 }}
+        >
           {channels.map((ch) => {
             const Icon = ch.icon;
             const active = channel === ch.id;
@@ -274,27 +281,30 @@ export function PrintPosHeader({
               <button
                 key={ch.id}
                 type="button"
+                role="tab"
+                aria-selected={active}
                 onClick={() => setChannel(ch.id)}
                 style={{
                   display: "inline-flex",
                   alignItems: "center",
                   gap: 3.5,
-                  height: 26,
+                  height: 28,
                   minHeight: 0,
-                  padding: "0 7px",
-                  borderRadius: 5,
+                  padding: "0 8px",
+                  borderRadius: 7,
                   border: "none",
                   background: active ? C.primary : "transparent",
                   color: active ? "#fff" : C.fg,
-                  fontSize: 11,
+                  boxShadow: active ? "0 1px 2px rgba(0,0,0,0.12)" : "none",
+                  fontSize: "var(--text-xs)",
                   fontWeight: 700,
                   cursor: "pointer",
                   fontFamily: "inherit",
-                  transition: "all 0.15s ease",
+                  transition: "all 0.15s cubic-bezier(0.22, 1, 0.36, 1)",
                   whiteSpace: "nowrap",
                 }}
               >
-                <Icon size={12} />
+                <Icon aria-hidden size={12} />
                 <span>{ch.label}</span>
               </button>
             );
@@ -335,7 +345,7 @@ export function PrintPosHeader({
           border: `1.5px solid ${heldCount > 0 ? "var(--sem-warn, #f59e0b)" : C.border}`,
           background: heldCount > 0 ? "rgba(245, 158, 11, 0.12)" : C.muted,
           color: heldCount > 0 ? "var(--sem-warn, #d97706)" : C.fg,
-          fontSize: 11.5,
+          fontSize: "var(--text-xs)",
           fontWeight: 800,
           cursor: "pointer",
           fontFamily: "inherit",
@@ -345,7 +355,7 @@ export function PrintPosHeader({
         }}
         title="عرض الطلبات المحجوزة والمعلقة"
       >
-        <Clock size={13} />
+        <Clock aria-hidden size={13} />
         <span>المحجوزات</span>
         {heldCount > 0 && (
           <span
@@ -354,9 +364,9 @@ export function PrintPosHeader({
               color: "#fff",
               borderRadius: 10,
               padding: "0 5px",
-              fontSize: 10,
+              fontSize: "var(--text-2xs)",
               fontWeight: 900,
-              lineHeight: "14px",
+              lineHeight: "15px",
             }}
           >
             {heldCount}
@@ -383,11 +393,11 @@ export function PrintPosHeader({
           }}
         >
           <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
-            <span style={{ fontSize: 9.5, color: C.mutedFg, fontWeight: 600 }}>آخر فاتورة</span>
+            <span style={{ fontSize: "var(--text-2xs)", color: C.mutedFg, fontWeight: 600 }}>آخر فاتورة</span>
             <span style={{ fontSize: 13.5, fontWeight: 900, direction: "ltr", color: C.primary }}>
               {fmt(lastInv.total)} د.ع
             </span>
-            <span style={{ fontSize: 9, color: C.mutedFg }}>{lastInv.num}</span>
+            <span style={{ fontSize: "var(--text-2xs)", color: C.mutedFg }}>{lastInv.num}</span>
           </div>
           {canReprintLast && onReprintLast && (
             <button
@@ -406,7 +416,7 @@ export function PrintPosHeader({
                 display: "inline-flex",
                 alignItems: "center",
                 gap: 4,
-                fontSize: 11,
+                fontSize: "var(--text-xs)",
                 fontWeight: 800,
                 fontFamily: "inherit",
               }}

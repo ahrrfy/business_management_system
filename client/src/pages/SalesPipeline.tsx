@@ -813,6 +813,7 @@ export default function SalesPipeline() {
           />
           {section === "LEADS" ? (
             <AppSelect
+              aria-label="تصفية حسب حالة العميل المحتمل"
               value={leadStatus}
               onValueChange={setLeadStatus}
               className="w-44"
@@ -826,6 +827,7 @@ export default function SalesPipeline() {
             </AppSelect>
           ) : (
             <AppSelect
+              aria-label="تصفية حسب مرحلة الفرصة"
               value={opportunityStage}
               onValueChange={setOpportunityStage}
               className="w-44"
@@ -845,20 +847,44 @@ export default function SalesPipeline() {
           >
             المتأخر فقط
           </Button>
-          <div className="flex rounded-md border p-0.5">
+          <div
+            role="tablist"
+            aria-label="وضع عرض مسار المبيعات"
+            onKeyDown={(e) => {
+              if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+              e.preventDefault();
+              const nextView = view === "BOARD" ? "LIST" : "BOARD";
+              setView(nextView);
+              const tabs = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+              tabs[nextView === "BOARD" ? 0 : 1]?.focus();
+            }}
+            className="inline-flex max-w-full flex-nowrap items-center gap-0.5 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-0.5 shadow-[var(--macos-trough-shadow)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
             <Button
               size="icon-sm"
+              role="tab"
+              aria-selected={view === "BOARD"}
               variant={view === "BOARD" ? "secondary" : "ghost"}
               onClick={() => setView("BOARD")}
+              onFocus={(e) =>
+                e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })
+              }
               aria-label="عرض كانبان"
+              className={view === "BOARD" ? "shrink-0 border border-border/80 bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]" : "shrink-0 text-muted-foreground"}
             >
               <Columns3 aria-hidden className="size-4" />
             </Button>
             <Button
               size="icon-sm"
+              role="tab"
+              aria-selected={view === "LIST"}
               variant={view === "LIST" ? "secondary" : "ghost"}
               onClick={() => setView("LIST")}
+              onFocus={(e) =>
+                e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })
+              }
               aria-label="عرض قائمة"
+              className={view === "LIST" ? "shrink-0 border border-border/80 bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]" : "shrink-0 text-muted-foreground"}
             >
               <List aria-hidden className="size-4" />
             </Button>

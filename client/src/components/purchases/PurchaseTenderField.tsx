@@ -121,7 +121,7 @@ export function PurchaseTenderField({
         {!state.preservingLegacy && draft.mode === "CARD" ? (
           <>
             <div className="space-y-1">
-              <Label className="text-xs">حساب بطاقة الشركة</Label>
+              <span className="block text-xs font-medium leading-none">حساب بطاقة الشركة</span>
               <p className="text-xs">
                 {state.cardAccount
                   ? `${state.cardAccount.code} — ${state.cardAccount.name}`
@@ -160,7 +160,7 @@ export function PurchaseTenderField({
                   change("referenceNumber", event.target.value)
                 }
               />
-              <p className="text-[10px] text-muted-foreground">
+              <p className="text-2xs text-muted-foreground">
                 مرجع توثيقي للعملية؛ لا يمثل تحققاً مصرفياً آلياً.
               </p>
             </div>
@@ -189,7 +189,7 @@ export function PurchaseTenderField({
         ) : null}
       </div>
       <div
-        className="flex flex-wrap items-center gap-x-4 gap-y-0.5 border-t pt-1.5 text-[11px] leading-relaxed"
+        className="flex flex-wrap items-center gap-x-4 gap-y-0.5 border-t pt-1.5 text-2xs leading-relaxed"
         aria-label="معاينة السداد"
       >
         <span>قيمة البضاعة: {fmtAr(amounts.amount.toFixed(2))} د.ع</span>

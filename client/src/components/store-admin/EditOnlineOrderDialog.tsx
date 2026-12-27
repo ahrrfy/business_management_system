@@ -757,7 +757,7 @@ export function EditOnlineOrderDialog({
               </div>
 
               {hasCoupon && (
-                <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-400 flex items-start gap-2">
+                <div className="rounded-lg border border-[var(--sem-warn)]/35 bg-[var(--sem-warn-bg)] p-3 text-sm text-[var(--sem-warn)] flex items-start gap-2">
                   <AlertCircle className="size-4 shrink-0 mt-0.5" />
                   <div>
                     <span className="font-bold">كوبون خصم مفعّل ({detailFrame?.couponCode}):</span>
@@ -768,7 +768,7 @@ export function EditOnlineOrderDialog({
                 </div>
               )}
               {hasCustomization && (
-                <div className="flex items-start gap-2 rounded-lg border border-blue-500/30 bg-blue-500/10 p-3 text-sm text-blue-700 dark:text-blue-300">
+                <div className="flex items-start gap-2 rounded-lg border border-[var(--sem-info)]/35 bg-[var(--sem-info-bg)] p-3 text-sm text-[var(--sem-info)]">
                   <AlertCircle className="mt-0.5 size-4 shrink-0" />
                   <span>هذا الطلب يحوي تفاصيل تخصيص محفوظة لكل صنف. يمكنك تعديل بيانات المستلم فقط؛ تعديل الأصناف يتطلب إنشاء طلب جديد كي لا تضيع تعليمات الزبون.</span>
                 </div>
@@ -794,7 +794,7 @@ export function EditOnlineOrderDialog({
                           <div className="text-xs text-muted-foreground">
                             {[it.variantLabel, it.unitName].filter(Boolean).join(" — ")}
                           </div>
-                          {it.customizationSummary && <div className="mt-1 text-xs font-semibold text-blue-700 dark:text-blue-300">تخصيص: {it.customizationSummary}</div>}
+                          {it.customizationSummary && <div className="mt-1 text-xs font-semibold text-[var(--sem-info)]">تخصيص: {it.customizationSummary}</div>}
                           <OrderCustomizationAssets
                             previewAssetUrl={it.previewAssetUrl}
                             logoAssetUrl={it.logoAssetUrl}
@@ -809,6 +809,7 @@ export function EditOnlineOrderDialog({
                               type="button"
                               variant="ghost"
                               size="sm"
+                              aria-label={`تقليل كمية ${it.productName}`}
                               className="size-6 p-0 h-6"
                               onClick={() => handleQuantityChange(idx, it.quantity - 1)}
                               disabled={itemsLocked || it.quantity <= 1}
@@ -845,6 +846,7 @@ export function EditOnlineOrderDialog({
                               type="button"
                               variant="ghost"
                               size="sm"
+                              aria-label={`زيادة كمية ${it.productName}`}
                               className="size-6 p-0 h-6"
                               onClick={() => handleQuantityChange(idx, it.quantity + 1)}
                               disabled={
@@ -862,12 +864,13 @@ export function EditOnlineOrderDialog({
                             type="button"
                             variant="ghost"
                             size="sm"
+                            aria-label={`حذف ${it.productName} من الطلب`}
                             className="size-8 p-0 text-destructive hover:text-destructive hover:bg-destructive/10"
                             onClick={() => handleRemoveItem(idx)}
                             disabled={itemsLocked || items.length <= 1}
                             title={itemsLocked ? "لا يمكن تعديل أصناف طلب يحمل كوبوناً أو تخصيصاً" : "حذف الصنف من الطلب"}
                           >
-                            <Trash2 className="size-4" />
+                            <Trash2 aria-hidden className="size-4" />
                           </Button>
                         </td>
                       </tr>
@@ -911,7 +914,7 @@ export function EditOnlineOrderDialog({
                   ):
                 </span>
                 {isFreeDelivery ? (
-                  <div className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 font-bold">
+                  <div className="flex items-center gap-1.5 text-[var(--sem-pos)] font-bold">
                     <span className="line-through text-muted-foreground font-normal">{fmtInt(baseDeliveryFee)} د.ع</span>
                     <span>
                       {couponShippingFree
@@ -925,7 +928,7 @@ export function EditOnlineOrderDialog({
               </div>
 
               {hasCoupon && couponDiscount > 0 && (
-                <div className="flex justify-between text-emerald-600 dark:text-emerald-400">
+                <div className="flex justify-between text-[var(--sem-pos)]">
                   <span>كوبون الخصم ({detailFrame?.couponCode}):</span>
                   <span className="font-semibold">{fmtInt(couponDiscount)} د.ع (مطبّق ومخصوم ضمن البنود)</span>
                 </div>
@@ -937,7 +940,7 @@ export function EditOnlineOrderDialog({
               </div>
 
               {isFreeDelivery && (
-                <div className="text-xs text-emerald-600 dark:text-emerald-400 flex items-center gap-1 mt-1">
+                <div className="text-xs text-[var(--sem-pos)] flex items-center gap-1 mt-1">
                   <AlertCircle className="size-3.5" />
                   {couponShippingFree
                     ? `شحن مجاني مفعّل عبر الكوبون (${detailFrame?.couponCode ?? ""})`

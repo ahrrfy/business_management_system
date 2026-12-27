@@ -91,42 +91,54 @@ export default function ReceptionDraftsPage() {
         <>
           {/* شريط أدوات الفرز والبحث */}
           <Card className="flex flex-row flex-wrap items-center justify-between gap-3 p-3 shadow-xs">
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex flex-wrap rounded-lg border bg-muted/50 p-0.5 text-xs font-medium">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <div
+                role="tablist"
+                aria-label="تصنيف مسودات الاستقبال"
+                className="inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 text-xs font-medium shadow-[var(--macos-trough-shadow)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              >
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={filterTab === "FUNDED"}
                   onClick={() => setFilterTab("FUNDED")}
-                  className={`flex items-center gap-1 rounded-md px-2.5 py-1.5 transition-colors ${
-                    filterTab === "FUNDED" ? "bg-background text-foreground shadow-xs font-bold" : "text-muted-foreground hover:text-foreground"
+                  className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-1.5 transition-colors ${
+                    filterTab === "FUNDED" ? "bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)] font-bold" : "text-muted-foreground hover:text-foreground"
                   }`}
                 >
-                  <Banknote className="size-3.5 text-[var(--sem-warn)]" />
+                  <Banknote aria-hidden className="size-3.5 text-[var(--sem-warn)]" />
                   الممولة (عليها عربون)
                 </button>
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={filterTab === "STALE"}
                   onClick={() => setFilterTab("STALE")}
-                  className={`flex items-center gap-1 rounded-md px-2.5 py-1.5 transition-colors ${
-                    filterTab === "STALE" ? "bg-background text-foreground shadow-xs font-bold" : "text-muted-foreground hover:text-foreground"
+                  className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-1.5 transition-colors ${
+                    filterTab === "STALE" ? "bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)] font-bold" : "text-muted-foreground hover:text-foreground"
                   }`}
                 >
-                  <Clock className="size-3.5 text-destructive" />
+                  <Clock aria-hidden className="size-3.5 text-destructive" />
                   المعلقة (+24 ساعة)
                 </button>
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={filterTab === "ALL"}
                   onClick={() => setFilterTab("ALL")}
-                  className={`flex items-center gap-1 rounded-md px-2.5 py-1.5 transition-colors ${
-                    filterTab === "ALL" ? "bg-background text-foreground shadow-xs font-bold" : "text-muted-foreground hover:text-foreground"
+                  className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-1.5 transition-colors ${
+                    filterTab === "ALL" ? "bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)] font-bold" : "text-muted-foreground hover:text-foreground"
                   }`}
                 >
                   الكل
                 </button>
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={filterTab === "MINE"}
                   onClick={() => setFilterTab("MINE")}
-                  className={`flex items-center gap-1 rounded-md px-2.5 py-1.5 transition-colors ${
-                    filterTab === "MINE" ? "bg-background text-foreground shadow-xs font-bold" : "text-muted-foreground hover:text-foreground"
+                  className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-1.5 transition-colors ${
+                    filterTab === "MINE" ? "bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)] font-bold" : "text-muted-foreground hover:text-foreground"
                   }`}
                 >
                   مسوداتي
@@ -134,15 +146,21 @@ export default function ReceptionDraftsPage() {
               </div>
 
               {/* فلتر حالة المسودة */}
-              <div className="inline-flex rounded-lg border bg-muted/30 p-0.5 text-xs">
+              <div
+                role="tablist"
+                aria-label="حالة المسودة"
+                className="inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 text-xs shadow-[var(--macos-trough-shadow)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              >
                 {(["OPEN", "COMMITTED", "CANCELLED"] as const).map((st) => (
                   <button
                     key={st}
                     type="button"
+                    role="tab"
+                    aria-selected={statusFilter === st}
                     onClick={() => setStatusFilter(st)}
-                    className={`rounded-md px-2 py-1 transition-colors ${
+                    className={`shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1 transition-colors ${
                       statusFilter === st
-                        ? "bg-primary text-primary-foreground font-bold shadow-xs"
+                        ? "bg-[var(--macos-pill-bg,var(--card))] text-foreground font-bold shadow-[var(--macos-pill-shadow)]"
                         : "text-muted-foreground hover:text-foreground"
                     }`}
                   >
@@ -218,7 +236,7 @@ export default function ReceptionDraftsPage() {
                             <div className="flex items-center gap-1.5">
                               <span className="font-mono font-bold">{d.draftNumber}</span>
                               {d.moneyLocked && (
-                                <span className="inline-flex items-center gap-0.5 rounded bg-[var(--sem-warn-bg)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--sem-warn)]">
+                                <span className="inline-flex items-center gap-0.5 rounded bg-[var(--sem-warn-bg)] px-1.5 py-0.5 text-2xs font-bold text-[var(--sem-warn)]">
                                   <Banknote className="size-2.5" />
                                   ممول
                                 </span>
@@ -232,7 +250,7 @@ export default function ReceptionDraftsPage() {
                               {d.contactPhone && (
                                 <a
                                   href={`tel:${d.contactPhone}`}
-                                  className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-primary dir-ltr"
+                                  className="inline-flex items-center gap-1 text-2xs text-muted-foreground hover:text-primary dir-ltr"
                                 >
                                   <Phone className="size-2.5" />
                                   <span>{d.contactPhone}</span>
@@ -247,7 +265,7 @@ export default function ReceptionDraftsPage() {
                                 <Calendar className="size-3" />
                                 <span>{fmtDate(createdAtDate)}</span>
                               </div>
-                              <div className={`flex items-center gap-1 text-[11px] ${isStale ? "text-destructive font-bold" : "text-muted-foreground"}`}>
+                              <div className={`flex items-center gap-1 text-2xs ${isStale ? "text-destructive font-bold" : "text-muted-foreground"}`}>
                                 <Clock className="size-3" />
                                 <span>منذ {ageHours} ساعة</span>
                                 {isStale && <AlertTriangle className="size-3" />}
@@ -286,7 +304,7 @@ export default function ReceptionDraftsPage() {
                                 <Button
                                   variant="default"
                                   size="sm"
-                                  className="h-7 px-2 text-[11px] gap-1"
+                                  className="h-7 px-2 text-xs gap-1"
                                   onClick={() => {
                                     navigate(`/pos?mode=RECEPTION&draftId=${d.id}${branchId ? `&branchId=${branchId}` : ""}`);
                                   }}
@@ -300,7 +318,7 @@ export default function ReceptionDraftsPage() {
                               <Button
                                 variant="outline"
                                 size="sm"
-                                className="h-7 px-2 text-[11px] gap-1"
+                                className="h-7 px-2 text-xs gap-1"
                                 onClick={() => setSelectedDraftId(d.id)}
                                 title="معاينة تفاصيل الطلب والعرابين"
                               >
@@ -526,6 +544,8 @@ export function DraftDetailsModal({
           <button
             type="button"
             onClick={onClose}
+            aria-label="إغلاق تفاصيل المسودة"
+            title="إغلاق"
             className="rounded-lg p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
           >
             <X className="size-5" />
@@ -589,7 +609,7 @@ export function DraftDetailsModal({
                           <TableCell className="p-2">
                             <p className="font-medium text-foreground">{l.title || "بند مخصص"}</p>
                             {l.customizationText && (
-                              <p className="text-[11px] text-muted-foreground">{l.customizationText}</p>
+                              <p className="text-2xs text-muted-foreground">{l.customizationText}</p>
                             )}
                           </TableCell>
                           <TableCell className="p-2 font-mono">{formatQuantity(l.quantity)}</TableCell>
@@ -640,18 +660,18 @@ export function DraftDetailsModal({
                             <div className="flex items-center gap-2">
                               <span className="font-bold font-mono text-sm">{fmtAr(p.amount)}</span>
                               {p.method && (
-                                <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium">
+                                <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-2xs font-medium">
                                   {p.method === "CARD" && <CardBrandLogos size="xs" />}
                                   <span>{p.method === "TRANSFER" ? "تحويل" : p.method === "CARD" ? "بطاقة" : p.method === "CASH" ? "نقداً" : p.method === "TELECOM" ? "رصيد اتصالات" : p.method}</span>
                                 </span>
                               )}
-                              <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                              <span className={`rounded px-1.5 py-0.5 text-2xs font-bold ${
                                 isHeld ? "bg-destructive/10 text-destructive" : "bg-muted text-muted-foreground"
                               }`}>
                                 {statusLabel}
                               </span>
                             </div>
-                            <div className="text-[11px] text-muted-foreground flex items-center gap-3">
+                            <div className="text-2xs text-muted-foreground flex items-center gap-3">
                               {p.receiptId != null && <span>إيصال #{p.receiptId}</span>}
                               {p.referenceNumber && <span>مرجع: {p.referenceNumber}</span>}
                               <span>{fmtDate(p.createdAt)}</span>
@@ -672,6 +692,7 @@ export function DraftDetailsModal({
                                     />
                                     <Input
                                       type="text"
+                                      aria-label="سبب الرد"
                                       placeholder="سبب الرد (إلزامي)..."
                                       value={refundReason}
                                       onChange={(e) => setRefundReason(e.target.value)}
@@ -689,6 +710,7 @@ export function DraftDetailsModal({
                                       </AppSelect>
                                     ) : (
                                       <Input
+                                        aria-label="رقم المرجع البنكي"
                                         placeholder="رقم المرجع البنكي (اختياري)..."
                                         value={refundReference}
                                         onChange={(e) => setRefundReference(e.target.value)}
@@ -714,7 +736,7 @@ export function DraftDetailsModal({
                                     </Button>
                                   </div>
                                   {isCashLikeRefund && refundCashBucket === "TREASURY" && shiftQ.data?.id != null && (
-                                    <div className="mt-1.5 rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn)]/10 px-2 py-1 text-[11px] font-semibold text-foreground">
+                                    <div className="mt-1.5 rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn)]/10 px-2 py-1 text-2xs font-semibold text-foreground">
                                       تنبيه: سيُخصم المبلغ من الخزينة الإدارية — لا تسحب النقد من درج الكاشير.
                                     </div>
                                   )}
@@ -777,12 +799,12 @@ export function DraftDetailsModal({
                     إلغاء المسودة
                   </Button>
                   {cancelBlockedByDeposit && (
-                    <span className="text-[11px] font-semibold text-[var(--sem-warn)]">
+                    <span className="text-2xs font-semibold text-[var(--sem-warn)]">
                       رد العربون أعلاه أولاً ثم ألغِ المسودة
                     </span>
                   )}
                   {cancelBlockedByMoneyLock && (
-                    <span className="text-[11px] font-semibold text-muted-foreground">
+                    <span className="text-2xs font-semibold text-muted-foreground">
                       إلغاء هذه المسودة يتطلب صلاحية مدير
                     </span>
                   )}

@@ -260,7 +260,7 @@ export default function CancelWorkOrderDialog({
                   key={r}
                   type="button"
                   onClick={() => setReason(r)}
-                  className={`rounded-full border px-2.5 py-1 text-2xs font-bold transition-colors ${
+                  className={`rounded-full border px-2.5 py-1 text-xs font-bold transition-colors ${
                     reason === r ? "border-transparent bg-primary text-primary-foreground" : "hover:bg-muted"
                   }`}
                 >
@@ -271,6 +271,7 @@ export default function CancelWorkOrderDialog({
             <Input
               value={reason}
               onChange={(e) => setReason(e.target.value)}
+              aria-label="سبب إلغاء طلب العمل"
               placeholder="أو اكتب السبب…"
               className="mt-2"
               maxLength={500}
@@ -339,7 +340,7 @@ export default function CancelWorkOrderDialog({
                 </p>
               )}
               {!anyWaste && (
-                <label className="mt-2 flex cursor-pointer items-start gap-2 rounded-md border bg-muted/20 p-2 text-2xs font-bold">
+                <label className="mt-2 flex cursor-pointer items-start gap-2 rounded-md border bg-muted/20 p-2 text-xs font-bold">
                   <Checkbox
                     checked={allReturnedConfirmed}
                     onCheckedChange={(checked) => setAllReturnedConfirmed(checked === true)}

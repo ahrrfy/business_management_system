@@ -313,30 +313,46 @@ export function UnitSplitAndRepairDialog({
         </DialogHeader>
 
         {/* شريط التبويبات الثلاثة */}
-        <div className="grid grid-cols-3 gap-1.5 rounded-lg border bg-muted/40 p-1 text-xs">
+        <div
+          role="tablist"
+          aria-label="نوع معالجة الوحدة"
+          className="inline-flex w-full max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 text-xs shadow-[var(--macos-trough-shadow)] backdrop-blur-lg [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
           <button
             type="button"
+            role="tab"
+            aria-selected={tab === "split"}
             onClick={() => setTab("split")}
-            className={`rounded-md px-2.5 py-2 font-medium transition ${
-              tab === "split" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
+            className={`flex-1 min-h-8 shrink-0 whitespace-nowrap rounded-lg border px-2.5 py-1.5 font-medium transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] ${
+              tab === "split"
+                ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] font-semibold text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+                : "border-transparent text-muted-foreground hover:text-foreground"
             }`}
           >
             تفكيك وحدة إلى وحدتين
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={tab === "supersede"}
             onClick={() => setTab("supersede")}
-            className={`rounded-md px-2.5 py-2 font-medium transition ${
-              tab === "supersede" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
+            className={`flex-1 min-h-8 shrink-0 whitespace-nowrap rounded-lg border px-2.5 py-1.5 font-medium transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] ${
+              tab === "supersede"
+                ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] font-semibold text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+                : "border-transparent text-muted-foreground hover:text-foreground"
             }`}
           >
             تعديل عبوة ومعاملها
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={tab === "rename"}
             onClick={() => setTab("rename")}
-            className={`rounded-md px-2.5 py-2 font-medium transition ${
-              tab === "rename" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
+            className={`flex-1 min-h-8 shrink-0 whitespace-nowrap rounded-lg border px-2.5 py-1.5 font-medium transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] ${
+              tab === "rename"
+                ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] font-semibold text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+                : "border-transparent text-muted-foreground hover:text-foreground"
             }`}
           >
             تصحيح اسم وحدة
@@ -352,15 +368,15 @@ export function UnitSplitAndRepairDialog({
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div>
-                <label className="mb-1 block font-medium">اسم وحدة القطعة (الأساس) *</label>
-                <Input value={newBaseName} onChange={(e) => setNewBaseName(e.target.value)} placeholder="قطعة" className="h-8 text-xs" />
+                <label htmlFor="unit-split-base-name" className="mb-1 block font-medium">اسم وحدة القطعة (الأساس) *</label>
+                <Input id="unit-split-base-name" value={newBaseName} onChange={(e) => setNewBaseName(e.target.value)} placeholder="قطعة" className="h-8 text-xs" />
               </div>
               <div>
-                <label className="mb-1 block font-medium">اسم وحدة العبوة الكبرى *</label>
-                <Input value={packName} onChange={(e) => setPackName(e.target.value)} placeholder="كرتون / باكيت / درزن" className="h-8 text-xs" />
+                <label htmlFor="unit-split-pack-name" className="mb-1 block font-medium">اسم وحدة العبوة الكبرى *</label>
+                <Input id="unit-split-pack-name" value={packName} onChange={(e) => setPackName(e.target.value)} placeholder="كرتون / باكيت / درزن" className="h-8 text-xs" />
               </div>
               <div>
-                <label className="mb-1 block font-medium">عدد القطع بالعبوة *</label>
+                <span className="mb-1 block font-medium">عدد القطع بالعبوة *</span>
                 <NumberInput value={splitFactor} onChange={setSplitFactor} placeholder="12" className="h-8 text-center text-xs" ariaLabel="عدد القطع بالعبوة" />
               </div>
             </div>
@@ -374,7 +390,7 @@ export function UnitSplitAndRepairDialog({
                     type="button"
                     variant="outline"
                     size="sm"
-                    className="h-6 px-2 text-[11px]"
+                    className="h-6 px-2 text-2xs"
                     onClick={() => setBaseRetail(String(Math.round(packDerivedPiecePrice)))}
                   >
                     تعبئة من قسمة العبوة ({packDerivedPiecePrice.toLocaleString("en-US")} د.ع)
@@ -383,22 +399,22 @@ export function UnitSplitAndRepairDialog({
               </div>
               <div className="grid grid-cols-3 gap-2">
                 <div>
-                  <label className="mb-1 block text-[11px] text-muted-foreground">سعر المفرد (د.ع) *</label>
-                  <MoneyInput value={baseRetail} onChange={setBaseRetail} placeholder="مفرد القطعة" className="h-8 text-xs" ariaLabel="سعر مفرد القطعة" />
+                  <label htmlFor="unit-split-base-retail" className="mb-1 block text-2xs text-muted-foreground">سعر المفرد (د.ع) *</label>
+                  <MoneyInput id="unit-split-base-retail" value={baseRetail} onChange={setBaseRetail} placeholder="مفرد القطعة" className="h-8 text-xs" ariaLabel="سعر مفرد القطعة" />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[11px] text-muted-foreground">سعر الجملة (د.ع)</label>
-                  <MoneyInput value={baseWholesale} onChange={setBaseWholesale} placeholder="اختياري" className="h-8 text-xs" ariaLabel="سعر جملة القطعة" />
+                  <label htmlFor="unit-split-base-wholesale" className="mb-1 block text-2xs text-muted-foreground">سعر الجملة (د.ع)</label>
+                  <MoneyInput id="unit-split-base-wholesale" value={baseWholesale} onChange={setBaseWholesale} placeholder="اختياري" className="h-8 text-xs" ariaLabel="سعر جملة القطعة" />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[11px] text-muted-foreground">مؤسسات ودوائر (د.ع)</label>
-                  <MoneyInput value={baseGov} onChange={setBaseGov} placeholder="اختياري" className="h-8 text-xs" ariaLabel="سعر مؤسسات القطعة" />
+                  <label htmlFor="unit-split-base-gov" className="mb-1 block text-2xs text-muted-foreground">مؤسسات ودوائر (د.ع)</label>
+                  <MoneyInput id="unit-split-base-gov" value={baseGov} onChange={setBaseGov} placeholder="اختياري" className="h-8 text-xs" ariaLabel="سعر مؤسسات القطعة" />
                 </div>
               </div>
               {singleVariantId != null && (
                 <div>
-                  <label className="mb-1 block text-[11px] text-muted-foreground">باركود القطعة المفردة (اختياري)</label>
-                  <Input dir="ltr" value={pieceBarcode} onChange={(e) => setPieceBarcode(e.target.value)} placeholder="اتركه فارغاً أو امسح باركود القطعة" className="h-8 font-mono text-xs" />
+                  <label htmlFor="unit-split-piece-barcode" className="mb-1 block text-2xs text-muted-foreground">باركود القطعة المفردة (اختياري)</label>
+                  <Input id="unit-split-piece-barcode" dir="ltr" value={pieceBarcode} onChange={(e) => setPieceBarcode(e.target.value)} placeholder="اتركه فارغاً أو امسح باركود القطعة" className="h-8 font-mono text-xs" />
                 </div>
               )}
             </div>
@@ -410,29 +426,29 @@ export function UnitSplitAndRepairDialog({
                   2) أسعار «{packName || "العبوة"}» ({validSplitFactor ? `${numericSplitFactor} ${newBaseName || "قطعة"}` : "—"})
                 </span>
                 {packDerivedPiecePrice != null && (
-                  <Badge variant="secondary" className="text-[11px]">
+                  <Badge variant="secondary" className="text-2xs">
                     = تكافئ {packDerivedPiecePrice.toLocaleString("en-US")} د.ع للقطعة الواحدة
                   </Badge>
                 )}
               </div>
               <div className="grid grid-cols-3 gap-2">
                 <div>
-                  <label className="mb-1 block text-[11px] text-muted-foreground">سعر المفرد (د.ع) *</label>
-                  <MoneyInput value={packRetail} onChange={setPackRetail} placeholder="مفرد العبوة" className="h-8 text-xs" ariaLabel="سعر مفرد العبوة" />
+                  <label htmlFor="unit-split-pack-retail" className="mb-1 block text-2xs text-muted-foreground">سعر المفرد (د.ع) *</label>
+                  <MoneyInput id="unit-split-pack-retail" value={packRetail} onChange={setPackRetail} placeholder="مفرد العبوة" className="h-8 text-xs" ariaLabel="سعر مفرد العبوة" />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[11px] text-muted-foreground">سعر الجملة (د.ع)</label>
-                  <MoneyInput value={packWholesale} onChange={setPackWholesale} placeholder="اختياري" className="h-8 text-xs" ariaLabel="سعر جملة العبوة" />
+                  <label htmlFor="unit-split-pack-wholesale" className="mb-1 block text-2xs text-muted-foreground">سعر الجملة (د.ع)</label>
+                  <MoneyInput id="unit-split-pack-wholesale" value={packWholesale} onChange={setPackWholesale} placeholder="اختياري" className="h-8 text-xs" ariaLabel="سعر جملة العبوة" />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[11px] text-muted-foreground">مؤسسات ودوائر (د.ع)</label>
-                  <MoneyInput value={packGov} onChange={setPackGov} placeholder="اختياري" className="h-8 text-xs" ariaLabel="سعر مؤسسات العبوة" />
+                  <label htmlFor="unit-split-pack-gov" className="mb-1 block text-2xs text-muted-foreground">مؤسسات ودوائر (د.ع)</label>
+                  <MoneyInput id="unit-split-pack-gov" value={packGov} onChange={setPackGov} placeholder="اختياري" className="h-8 text-xs" ariaLabel="سعر مؤسسات العبوة" />
                 </div>
               </div>
               {singleVariantId != null && (
                 <div>
-                  <label className="mb-1 block text-[11px] text-muted-foreground">باركود العبوة الكبرى (اختياري)</label>
-                  <Input dir="ltr" value={packBarcode} onChange={(e) => setPackBarcode(e.target.value)} placeholder="باركود الكرتون أو الباكيت" className="h-8 font-mono text-xs" />
+                  <label htmlFor="unit-split-pack-barcode" className="mb-1 block text-2xs text-muted-foreground">باركود العبوة الكبرى (اختياري)</label>
+                  <Input id="unit-split-pack-barcode" dir="ltr" value={packBarcode} onChange={(e) => setPackBarcode(e.target.value)} placeholder="باركود الكرتون أو الباكيت" className="h-8 font-mono text-xs" />
                 </div>
               )}
               <div className="flex flex-wrap items-center gap-4 pt-1">
@@ -468,7 +484,7 @@ export function UnitSplitAndRepairDialog({
               <div className="rounded-lg border border-primary/30 bg-primary/5 p-3 space-y-2">
                 <div className="font-semibold text-foreground">المعاينة الحسابية قبل التنفيذ:</div>
                 {previewQ.data.variants.map((v) => (
-                  <div key={v.variantId} className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <div key={v.variantId} className="flex flex-wrap items-center justify-between gap-2 text-2xs">
                     <span>تكلفة ({v.sku}):</span>
                     <span dir="ltr" className="font-mono">
                       {Number(v.oldCostPrice).toLocaleString("en-US")} د.ع &rarr; <b>{Number(v.newCostPrice).toLocaleString("en-US")} د.ع / {newBaseName || "قطعة"}</b>
@@ -476,7 +492,7 @@ export function UnitSplitAndRepairDialog({
                   </div>
                 ))}
                 {previewQ.data.branchRows.length > 0 ? (
-                  <div className="space-y-1 border-t pt-1.5 text-[11px]">
+                  <div className="space-y-1 border-t pt-1.5 text-2xs">
                     {previewQ.data.branchRows.map((r) => (
                       <div key={`${r.branchId}-${r.variantId}`} className="flex items-center justify-between">
                         <span>رصيد الفرع #{r.branchId} ({r.sku}):</span>
@@ -494,10 +510,10 @@ export function UnitSplitAndRepairDialog({
                     </div>
                   </div>
                 ) : (
-                  <div className="text-[11px] text-muted-foreground">الرصيد المخزني الحالي صفري — سيُضبط هيكل الوحدتين والتكلفة والأسعار فوراً.</div>
+                  <div className="text-2xs text-muted-foreground">الرصيد المخزني الحالي صفري — سيُضبط هيكل الوحدتين والتكلفة والأسعار فوراً.</div>
                 )}
                 {previewQ.data.warnings.length > 0 && (
-                  <div className="rounded border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] p-2 text-[11px] text-[var(--sem-warn)] space-y-0.5">
+                  <div className="rounded border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] p-2 text-2xs text-[var(--sem-warn)] space-y-0.5">
                     {previewQ.data.warnings.map((w, idx) => (
                       <div key={idx}>• {w}</div>
                     ))}
@@ -507,8 +523,9 @@ export function UnitSplitAndRepairDialog({
             )}
 
             <div>
-              <label className="mb-1 block font-medium">سبب التفكيك والتصحيح (إلزامي للتدقيق) *</label>
+              <label htmlFor="unit-split-reason" className="mb-1 block font-medium">سبب التفكيك والتصحيح (إلزامي للتدقيق) *</label>
               <Input
+                id="unit-split-reason"
                 value={splitReason}
                 onChange={(e) => setSplitReason(e.target.value)}
                 placeholder="مثال: أُدخل الصنف بالكرتون (12 قطعة) والصحيح بيعه بالقطعة وبالكرتون"
@@ -531,8 +548,8 @@ export function UnitSplitAndRepairDialog({
                 </div>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <div>
-                    <label className="mb-1 block font-medium">العبوة الحالية</label>
-                    <AppSelect value={targetSubName} onValueChange={handleSelectSubTarget} className="h-8 text-xs">
+                    <label htmlFor="unit-supersede-current" className="mb-1 block font-medium">العبوة الحالية</label>
+                    <AppSelect id="unit-supersede-current" aria-label="العبوة الحالية" value={targetSubName} onValueChange={handleSelectSubTarget} className="h-8 text-xs">
                       {subUnits.map((u) => (
                         <option key={u.name} value={u.name}>
                           {u.name} (×{u.factor})
@@ -541,11 +558,11 @@ export function UnitSplitAndRepairDialog({
                     </AppSelect>
                   </div>
                   <div>
-                    <label className="mb-1 block font-medium">الاسم المصحّح للعبوة *</label>
-                    <Input value={nextSubName} onChange={(e) => setNextSubName(e.target.value)} className="h-8 text-xs" />
+                    <label htmlFor="unit-supersede-name" className="mb-1 block font-medium">الاسم المصحّح للعبوة *</label>
+                    <Input id="unit-supersede-name" value={nextSubName} onChange={(e) => setNextSubName(e.target.value)} className="h-8 text-xs" />
                   </div>
                   <div>
-                    <label className="mb-1 block font-medium">عدد القطع بالعبوة *</label>
+                    <span className="mb-1 block font-medium">عدد القطع بالعبوة *</span>
                     <NumberInput value={nextSubFactor} onChange={setNextSubFactor} className="h-8 text-center text-xs" ariaLabel="عدد القطع بالعبوة" />
                   </div>
                 </div>
@@ -553,29 +570,29 @@ export function UnitSplitAndRepairDialog({
                   <div className="flex items-center justify-between">
                     <span className="font-semibold">أسعار العبوة المصحّحة</span>
                     {subDerivedPiecePrice != null && (
-                      <Badge variant="secondary" className="text-[11px]">
+                      <Badge variant="secondary" className="text-2xs">
                         = تكافئ {subDerivedPiecePrice.toLocaleString("en-US")} د.ع للقطعة
                       </Badge>
                     )}
                   </div>
                   <div className="grid grid-cols-3 gap-2">
                     <div>
-                      <label className="mb-1 block text-[11px] text-muted-foreground">سعر المفرد (د.ع) *</label>
-                      <MoneyInput value={subRetail} onChange={setSubRetail} className="h-8 text-xs" ariaLabel="سعر مفرد العبوة" />
+                      <label htmlFor="unit-supersede-retail" className="mb-1 block text-2xs text-muted-foreground">سعر المفرد (د.ع) *</label>
+                      <MoneyInput id="unit-supersede-retail" value={subRetail} onChange={setSubRetail} className="h-8 text-xs" ariaLabel="سعر مفرد العبوة" />
                     </div>
                     <div>
-                      <label className="mb-1 block text-[11px] text-muted-foreground">سعر الجملة (د.ع)</label>
-                      <MoneyInput value={subWholesale} onChange={setSubWholesale} className="h-8 text-xs" ariaLabel="سعر جملة العبوة" />
+                      <label htmlFor="unit-supersede-wholesale" className="mb-1 block text-2xs text-muted-foreground">سعر الجملة (د.ع)</label>
+                      <MoneyInput id="unit-supersede-wholesale" value={subWholesale} onChange={setSubWholesale} className="h-8 text-xs" ariaLabel="سعر جملة العبوة" />
                     </div>
                     <div>
-                      <label className="mb-1 block text-[11px] text-muted-foreground">مؤسسات ودوائر (د.ع)</label>
-                      <MoneyInput value={subGov} onChange={setSubGov} className="h-8 text-xs" ariaLabel="سعر مؤسسات العبوة" />
+                      <label htmlFor="unit-supersede-gov" className="mb-1 block text-2xs text-muted-foreground">مؤسسات ودوائر (د.ع)</label>
+                      <MoneyInput id="unit-supersede-gov" value={subGov} onChange={setSubGov} className="h-8 text-xs" ariaLabel="سعر مؤسسات العبوة" />
                     </div>
                   </div>
                   {singleVariantId != null && (
                     <div>
-                      <label className="mb-1 block text-[11px] text-muted-foreground">باركود العبوة (اختياري)</label>
-                      <Input dir="ltr" value={subBarcode} onChange={(e) => setSubBarcode(e.target.value)} className="h-8 font-mono text-xs" />
+                      <label htmlFor="unit-supersede-barcode" className="mb-1 block text-2xs text-muted-foreground">باركود العبوة (اختياري)</label>
+                      <Input id="unit-supersede-barcode" dir="ltr" value={subBarcode} onChange={(e) => setSubBarcode(e.target.value)} className="h-8 font-mono text-xs" />
                     </div>
                   )}
                   <label className="flex items-center gap-1.5 pt-1 cursor-pointer">
@@ -584,8 +601,8 @@ export function UnitSplitAndRepairDialog({
                   </label>
                 </div>
                 <div>
-                  <label className="mb-1 block font-medium">سبب التعديل (اختياري)</label>
-                  <Input value={subReason} onChange={(e) => setSubReason(e.target.value)} placeholder="مثال: العبوة الفعلية من المورّد تحتوي 12 قطعة بدلاً من 10" className="h-8 text-xs" />
+                  <label htmlFor="unit-supersede-reason" className="mb-1 block font-medium">سبب التعديل (اختياري)</label>
+                  <Input id="unit-supersede-reason" value={subReason} onChange={(e) => setSubReason(e.target.value)} placeholder="مثال: العبوة الفعلية من المورّد تحتوي 12 قطعة بدلاً من 10" className="h-8 text-xs" />
                 </div>
               </>
             )}
@@ -599,8 +616,10 @@ export function UnitSplitAndRepairDialog({
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
-                <label className="mb-1 block font-medium">الوحدة المراد تصحيح اسمها</label>
+                <label htmlFor="unit-rename-target" className="mb-1 block font-medium">الوحدة المراد تصحيح اسمها</label>
                 <AppSelect
+                  id="unit-rename-target"
+                  aria-label="الوحدة المراد تصحيح اسمها"
                   value={renameTarget}
                   onValueChange={(val) => {
                     setRenameTarget(val);
@@ -616,13 +635,13 @@ export function UnitSplitAndRepairDialog({
                 </AppSelect>
               </div>
               <div>
-                <label className="mb-1 block font-medium">الاسم الصحيح الجديد *</label>
-                <Input value={renameValue} onChange={(e) => setRenameValue(e.target.value)} placeholder="قطعة / باكيت / رزمة / كرتون" className="h-8 text-xs" />
+                <label htmlFor="unit-rename-value" className="mb-1 block font-medium">الاسم الصحيح الجديد *</label>
+                <Input id="unit-rename-value" value={renameValue} onChange={(e) => setRenameValue(e.target.value)} placeholder="قطعة / باكيت / رزمة / كرتون" className="h-8 text-xs" />
               </div>
             </div>
             <div>
-              <label className="mb-1 block font-medium">ملاحظة التدقيق (اختياري)</label>
-              <Input value={renameReason} onChange={(e) => setRenameReason(e.target.value)} placeholder="تصحيح مسمّى الوحدة" className="h-8 text-xs" />
+              <label htmlFor="unit-rename-reason" className="mb-1 block font-medium">ملاحظة التدقيق (اختياري)</label>
+              <Input id="unit-rename-reason" value={renameReason} onChange={(e) => setRenameReason(e.target.value)} placeholder="تصحيح مسمّى الوحدة" className="h-8 text-xs" />
             </div>
           </div>
         )}

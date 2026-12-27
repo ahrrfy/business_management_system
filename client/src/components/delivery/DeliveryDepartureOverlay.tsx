@@ -203,11 +203,14 @@ export function DeliveryDepartureOverlay({
   return (
     <AnimatePresence>
       <div
-        className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/80 backdrop-blur-md p-4"
+        className="fixed inset-0 z-[120] flex items-center justify-center bg-[var(--pos-overlay)] backdrop-blur-md p-4"
         dir="rtl"
         onClick={onClose}
       >
         <motion.div
+          role="dialog"
+          aria-modal="true"
+          aria-label="تأكيد انطلاق الشحنة"
           initial={{ opacity: 0, scale: 0.9, y: 20 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.9, y: 20 }}
@@ -230,7 +233,7 @@ export function DeliveryDepartureOverlay({
             <button
               type="button"
               onClick={() => setIsPaused((prev) => !prev)}
-              className="rounded-full border border-border/70 bg-background/80 px-2.5 py-1 text-[11px] font-bold text-foreground hover:bg-muted transition-colors"
+              className="rounded-full border border-border/70 bg-background/80 px-2.5 py-1 text-2xs font-bold text-foreground hover:bg-muted transition-colors"
               title={isPaused ? "استئناف العد التلقائي" : "إيقاف مؤقت للعد"}
               aria-label={isPaused ? "استئناف العد التلقائي" : "إيقاف مؤقت للعد"}
               aria-pressed={isPaused}
@@ -259,34 +262,34 @@ export function DeliveryDepartureOverlay({
           </div>
 
           {/* مشهد انطلاق سيارة التوصيل المتحركة (SVG Animation Scene) */}
-          <div className="relative h-48 w-full overflow-hidden bg-gradient-to-b from-slate-900 via-slate-800 to-slate-950 flex flex-col justify-end select-none">
+          <div className="relative flex h-48 w-full select-none flex-col justify-end overflow-hidden bg-[var(--sidebar-solid)]">
             {/* نجوم / أضواء ليلية في الخلفية */}
             <div className="absolute inset-0 opacity-40">
-              <div className="absolute top-4 right-8 size-1 rounded-full bg-blue-300 animate-ping" />
-              <div className="absolute top-8 left-16 size-1 rounded-full bg-amber-200" />
-              <div className="absolute top-6 left-1/3 size-1.5 rounded-full bg-white/80" />
-              <div className="absolute top-12 right-1/4 size-1 rounded-full bg-sky-200" />
+              <div className="absolute top-4 right-8 size-1 rounded-full bg-[var(--sem-info)] animate-ping" />
+              <div className="absolute top-8 left-16 size-1 rounded-full bg-[var(--sem-warn)]" />
+              <div className="absolute top-6 left-1/3 size-1.5 rounded-full bg-primary-foreground/80" />
+              <div className="absolute top-12 right-1/4 size-1 rounded-full bg-[var(--sem-info)]" />
             </div>
 
             {/* سحاب / ضباب خلفي خفيف */}
-            <div className="absolute top-10 inset-x-0 flex justify-around opacity-20 pointer-events-none">
-              <div className="w-28 h-6 rounded-full bg-sky-400 blur-md" />
-              <div className="w-40 h-8 rounded-full bg-indigo-400 blur-lg" />
+            <div className="pointer-events-none absolute inset-x-0 top-10 flex justify-around opacity-20">
+              <div className="h-6 w-28 rounded-full bg-[var(--sem-info)] blur-md" />
+              <div className="h-8 w-40 rounded-full bg-primary blur-lg" />
             </div>
 
             {/* خطوط سرعة الرياح (Speed wind streaks) */}
             {!prefersReducedMotion && (
-              <div className="absolute inset-x-0 top-16 h-12 pointer-events-none overflow-hidden opacity-60">
+              <div className="pointer-events-none absolute inset-x-0 top-16 h-12 overflow-hidden opacity-60">
                 <motion.div
                   animate={{ x: [200, -300] }}
                   transition={{ repeat: Infinity, duration: 0.8, ease: "linear" }}
-                  className="h-0.5 w-16 bg-gradient-to-l from-sky-400 to-transparent rounded-full"
+                  className="h-0.5 w-16 rounded-full bg-gradient-to-l from-[var(--sem-info)] to-transparent"
                   style={{ position: "absolute", top: "25%", right: "10%" }}
                 />
                 <motion.div
                   animate={{ x: [250, -250] }}
                   transition={{ repeat: Infinity, duration: 0.6, ease: "linear", delay: 0.2 }}
-                  className="h-0.5 w-24 bg-gradient-to-l from-white to-transparent rounded-full"
+                  className="h-0.5 w-24 rounded-full bg-gradient-to-l from-primary-foreground to-transparent"
                   style={{ position: "absolute", top: "60%", right: "20%" }}
                 />
               </div>
@@ -356,7 +359,7 @@ export function DeliveryDepartureOverlay({
                           duration: 0.5,
                           ease: "easeOut",
                         }}
-                        className="size-3.5 rounded-full bg-slate-400/50 blur-[1px]"
+                        className="size-3.5 rounded-full bg-muted-foreground/50 blur-[1px]"
                       />
                     </div>
                   )}
@@ -419,14 +422,14 @@ export function DeliveryDepartureOverlay({
                       />
                     </g>
                     <text
-                      x="106"
-                      y="40"
+                      x="98"
+                      y="41"
                       fill="#f0f9ff"
-                      fontSize="9"
+                      fontSize="12"
                       fontWeight="bold"
                       fontFamily="Cairo, sans-serif"
                     >
-                      توصيل سريع
+                      توصيل
                     </text>
 
                     {/* الصدام والمصابيح */}
@@ -483,7 +486,7 @@ export function DeliveryDepartureOverlay({
             </div>
 
             {/* طريق الأسفلت وخطوط الطريق البيضاء المتقطعة المتحركة */}
-            <div className="relative h-6 w-full bg-slate-950 border-t-2 border-slate-700 overflow-hidden flex items-center">
+            <div className="relative flex h-6 w-full items-center overflow-hidden border-t-2 border-border/50 bg-[var(--sidebar-solid)]">
               {!prefersReducedMotion ? (
                 <motion.div
                   animate={{ x: [0, -60] }}
@@ -493,7 +496,7 @@ export function DeliveryDepartureOverlay({
                   {Array.from({ length: 16 }).map((_, idx) => (
                     <div
                       key={idx}
-                      className="h-1 w-8 bg-white/70 rounded-full shrink-0 shadow-sm"
+                      className="h-1 w-8 shrink-0 rounded-full bg-primary-foreground/70 shadow-sm"
                     />
                   ))}
                 </motion.div>
@@ -502,7 +505,7 @@ export function DeliveryDepartureOverlay({
                   {Array.from({ length: 8 }).map((_, idx) => (
                     <div
                       key={idx}
-                      className="h-1 w-8 bg-white/70 rounded-full shrink-0"
+                      className="h-1 w-8 shrink-0 rounded-full bg-primary-foreground/70"
                     />
                   ))}
                 </div>
@@ -535,7 +538,7 @@ export function DeliveryDepartureOverlay({
 
               {/* بطاقة المبلغ المطلوب تحصيله (COD) */}
               <div className="text-start rounded-xl border border-[var(--sem-info)]/30 bg-[var(--sem-info-bg)] px-3 py-2">
-                <span className="block text-[11px] font-medium text-muted-foreground">
+                <span className="block text-2xs font-medium text-muted-foreground">
                   التحصيل عند التسليم
                 </span>
                 <span className="text-base font-black text-[var(--sem-info)] tabular-nums" dir="ltr">
@@ -547,7 +550,7 @@ export function DeliveryDepartureOverlay({
             {/* شبكة معلومات العميل والوجهة */}
             <div className="grid grid-cols-2 gap-2.5 rounded-xl border bg-muted/40 p-3 text-xs">
               <div className="space-y-1">
-                <span className="text-muted-foreground block text-[11px]">المستلم:</span>
+                <span className="text-muted-foreground block text-2xs">المستلم:</span>
                 <div className="font-bold flex items-center gap-1">
                   <span>{data.customerName || "عميل نقدي"}</span>
                 </div>
@@ -560,7 +563,7 @@ export function DeliveryDepartureOverlay({
               </div>
 
               <div className="space-y-1">
-                <span className="text-muted-foreground block text-[11px]">عنوان التوصيل:</span>
+                <span className="text-muted-foreground block text-2xs">عنوان التوصيل:</span>
                 <div className="font-medium flex items-start gap-1 text-foreground">
                   <MapPin className="size-3.5 shrink-0 text-destructive mt-0.5" />
                   <span className="line-clamp-2 leading-relaxed">

@@ -412,7 +412,7 @@ export function PurchaseDetailDrawer({
             <NextActionChip nextAction={d.nextAction ?? null} terminalReason={d.nextActionReason ?? null} />
 
             <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as "details" | "governance")} className="w-full">
-              <TabsList className="grid w-full grid-cols-2">
+              <TabsList className="w-full [&>[role=tab]]:flex-1">
                 <TabsTrigger value="details">تفاصيل الأمر والبنود</TabsTrigger>
                 <TabsTrigger value="governance" className="flex items-center gap-1.5">
                   <ShieldCheck aria-hidden className="size-4" />
@@ -712,28 +712,28 @@ export function PurchaseDetailDrawer({
                       <div>
                         {d.shippingPayment?.obligationStatus === "PAID" ? (
                           d.shippingPayment.cashBucket === "DRAWER" ? (
-                            <Badge variant="outline" className="border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] text-[var(--sem-pos)] gap-1 text-[11px] py-0.5">
+                            <Badge variant="outline" className="border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] text-[var(--sem-pos)] gap-1 text-2xs py-0.5">
                               <CheckCircle2 className="size-3" aria-hidden />
                               مدفوع نقداً من درج الوردية #{d.shippingPayment.shiftId}
                             </Badge>
                           ) : d.shippingPayment.cashBucket === "TREASURY" ? (
-                            <Badge variant="outline" className="border-[var(--sem-info)]/40 bg-[var(--sem-info-bg)] text-[var(--sem-info)] gap-1 text-[11px] py-0.5">
+                            <Badge variant="outline" className="border-[var(--sem-info)]/40 bg-[var(--sem-info-bg)] text-[var(--sem-info)] gap-1 text-2xs py-0.5">
                               <Landmark className="size-3" aria-hidden />
                               مدفوع من الخزينة الإدارية
                             </Badge>
                           ) : (
-                            <Badge variant="outline" className="border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] text-[var(--sem-pos)] gap-1 text-[11px] py-0.5">
+                            <Badge variant="outline" className="border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] text-[var(--sem-pos)] gap-1 text-2xs py-0.5">
                               <CheckCircle2 className="size-3" aria-hidden />
                               تم السداد
                             </Badge>
                           )
                         ) : d.shippingPayment?.obligationStatus === "PAYMENT_PENDING" ? (
-                          <Badge variant="outline" className="border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] text-[var(--sem-warn)] gap-1 text-[11px] py-0.5">
+                          <Badge variant="outline" className="border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] text-[var(--sem-warn)] gap-1 text-2xs py-0.5">
                             <Clock className="size-3" aria-hidden />
                             بانتظار الاعتماد
                           </Badge>
                         ) : (
-                          <Badge variant="outline" className="border-[var(--sem-danger)]/40 bg-[var(--sem-danger-bg)] text-[var(--sem-danger)] gap-1 text-[11px] py-0.5">
+                          <Badge variant="outline" className="border-[var(--sem-danger)]/40 bg-[var(--sem-danger-bg)] text-[var(--sem-danger)] gap-1 text-2xs py-0.5">
                             <AlertTriangle className="size-3" aria-hidden />
                             {purchaseShippingAdjustmentLabel(
                               d.shippingPayment?.obligationStatus,
@@ -745,7 +745,7 @@ export function PurchaseDetailDrawer({
 
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                       <div>
-                        <span className="text-muted-foreground block text-[11px]">
+                        <span className="text-muted-foreground block text-2xs">
                           الشحن:
                         </span>
                         <span className="font-medium">
@@ -753,7 +753,7 @@ export function PurchaseDetailDrawer({
                         </span>
                       </div>
                       <div>
-                        <span className="text-muted-foreground block text-[11px]">
+                        <span className="text-muted-foreground block text-2xs">
                           الكمرك:
                         </span>
                         <span className="font-medium">
@@ -761,7 +761,7 @@ export function PurchaseDetailDrawer({
                         </span>
                       </div>
                       <div>
-                        <span className="text-muted-foreground block text-[11px]">
+                        <span className="text-muted-foreground block text-2xs">
                           الإجمالي:
                         </span>
                         <span className="font-bold text-foreground">
@@ -775,7 +775,7 @@ export function PurchaseDetailDrawer({
                         </span>
                       </div>
                       <div>
-                        <span className="text-muted-foreground block text-[11px]">
+                        <span className="text-muted-foreground block text-2xs">
                           سند الصرف:
                         </span>
                         {d.shippingPayment?.voucherNumber ? (
@@ -819,7 +819,7 @@ export function PurchaseDetailDrawer({
                     d.shippingPayment?.obligationStatus !== "PAID" &&
                     d.status === "RECEIVED" ? (
                       <div className="pt-2 border-t flex items-center justify-between gap-2 flex-wrap">
-                        <span className="text-[11px] text-muted-foreground">صرف نقدي من الدرج المفتوح للوردية</span>
+                        <span className="text-2xs text-muted-foreground">صرف نقدي من الدرج المفتوح للوردية</span>
                         <Button
                           size="sm"
                           variant="outline"

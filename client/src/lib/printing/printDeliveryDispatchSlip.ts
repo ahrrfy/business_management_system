@@ -3,8 +3,10 @@ import {
   type DeliverySourceReference,
 } from "@shared/deliverySource";
 import { moneyInput, round2 } from "@/lib/money";
+import { notify } from "@/lib/notify";
 import { CO, fmt } from "./brand";
 import { printDoc, type PrintDoc, type PrintResult, type PrintWindowOptions } from "./print";
+import { printedItemSummary } from "./printedItemSummary";
 import {
   createDeliveryDocumentSnapshot,
   deliveryDocumentAuditLines,
@@ -146,6 +148,9 @@ export function buildDeliveryDispatchSlipDoc(
     columns: ["البند", "الكمية", "المبلغ"],
     rows,
     totals: [
+      ...(d.items && d.items.length > 0
+        ? [{ label: "ملخّص الأصناف", value: printedItemSummary(d.items.map((item) => ({ quantity: item.quantity ?? 1 }))) }]
+        : []),
       ...(hasSalePrice
         ? [{ label: "قيمة الطلب", value: `${fmt(d.salePrice!)} د.ع` }]
         : []),
@@ -163,14 +168,6 @@ export function buildDeliveryDispatchSlipDoc(
               label: "أجرة التوصيل على العميل",
               value: "مجاناً (على المكتبة)",
             },
-            ...(hasFee && feeDec.gt(0)
-              ? [
-                  {
-                    label: "أجرة جهة التوصيل (تسوية المكتبة)",
-                    value: `${fmt(feeDec.toFixed(2))} د.ع`,
-                  },
-                ]
-              : []),
           ]
         : [
             {
@@ -203,11 +200,20 @@ export function buildDeliveryDispatchSlipDoc(
   };
 }
 
-export function printDeliveryDispatchSlip(d: DispatchSlipData, options?: PrintWindowOptions): boolean {
-  void printDeliveryDispatchSlipAsync(d, options).catch((error) => {
-    console.warn("[dispatch-slip] فشل الطباعة:", error);
-  });
-  return true;
+export function printDeliveryDispatchSlip(d: DispatchSlipData, options?: PrintWindowOptions): Promise<boolean> {
+  return printDeliveryDispatchSlipAsync(d, options)
+    .then((result) => {
+      const ok = typeof result === "boolean" ? result : result.ok;
+      if (!ok) {
+        notify.err("تعذّر فتح نافذة طباعة بوليصة التوصيل — تحقق من السماح بالنوافذ المنبثقة.");
+      }
+      return ok;
+    })
+    .catch((error) => {
+      console.warn("[dispatch-slip] فشل الطباعة:", error);
+      notify.err("تعذّر طباعة بوليصة التوصيل.");
+      return false;
+    });
 }
 
 export function printDeliveryDispatchSlipAsync(

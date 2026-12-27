@@ -300,8 +300,9 @@ export default function ReorderAlerts() {
         <CardHeader><CardTitle className="text-base">الفلاتر</CardTitle></CardHeader>
         <CardContent className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
           <div className="space-y-1">
-            <Label>الفرع</Label>
+            <Label htmlFor="reorder-filter-branch">الفرع</Label>
             <ScopedBranchSelect
+              id="reorder-filter-branch"
               className="h-9"
               user={me.data}
               branches={branches.data}
@@ -311,8 +312,8 @@ export default function ReorderAlerts() {
             />
           </div>
           <div className="space-y-1">
-            <Label>بحث (اسم / متغيّر / رمز الصنف) — في الصفحة المحمَّلة</Label>
-            <UnifiedSearchInput barcode={false} debounceMs={0} value={search} onChange={setSearch} placeholder="مثال: ورق A4" />
+            <Label htmlFor="reorder-filter-search">بحث (اسم / متغيّر / رمز الصنف) — في الصفحة المحمَّلة</Label>
+            <UnifiedSearchInput id="reorder-filter-search" barcode={false} debounceMs={0} value={search} onChange={setSearch} placeholder="مثال: ورق A4" />
           </div>
         </CardContent>
       </Card>
@@ -405,7 +406,7 @@ export default function ReorderAlerts() {
                         {r.branchName}
                         {r.overrideActive && (
                           <span
-                            className="mx-1 text-[10px] rounded border border-primary/40 bg-primary/10 px-1 py-0.5 text-primary"
+                            className="mx-1 text-2xs rounded border border-primary/40 bg-primary/10 px-1 py-0.5 text-primary"
                             title="عتبتان مخصّصتان لهذا الفرع — تسودان على الافتراض العام"
                           >
                             مخصّص
@@ -446,7 +447,7 @@ export default function ReorderAlerts() {
                         {r.dailyVelocity > 0 ? (
                           <div title={`إجمالي مبيعات 30 يوماً: ${formatQuantity(r.sales30d)} قطعة`}>
                             <span className="font-semibold">{r.dailyVelocity}</span>
-                            <span className="text-muted-foreground text-[10px] mx-1">/ يوم</span>
+                            <span className="text-muted-foreground text-2xs mx-1">/ يوم</span>
                           </div>
                         ) : (
                           <span className="text-muted-foreground">—</span>
@@ -463,15 +464,15 @@ export default function ReorderAlerts() {
                       </TableCell>
                       <TableCell className="text-center text-xs">
                         {r.urgency === "CRITICAL" ? (
-                          <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-destructive/15 text-destructive border border-destructive/30">
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded text-2xs font-semibold bg-destructive/15 text-destructive border border-destructive/30">
                             حرجة
                           </span>
                         ) : r.urgency === "WARNING" ? (
-                          <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[var(--sem-warn-bg)] text-[var(--sem-warn)] border border-[var(--sem-warn)]/30">
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded text-2xs font-semibold bg-[var(--sem-warn-bg)] text-[var(--sem-warn)] border border-[var(--sem-warn)]/30">
                             تحذيرية
                           </span>
                         ) : (
-                          <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-muted text-muted-foreground border border-muted">
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded text-2xs font-medium bg-muted text-muted-foreground border border-muted">
                             مستقرة
                           </span>
                         )}
@@ -480,7 +481,7 @@ export default function ReorderAlerts() {
                         <div>
                           <span>{formatQuantity(r.suggestedQty)}</span>
                           {r.dailyVelocity > 0 && (
-                            <span className="block text-[9px] text-muted-foreground font-normal">
+                            <span className="block text-2xs text-muted-foreground font-normal">
                               تنبؤ ١٤ يوم + أمان
                             </span>
                           )}
@@ -490,7 +491,7 @@ export default function ReorderAlerts() {
                         <TableCell className="text-center">
                           {isEditing ? (
                             <div className="flex flex-col items-center gap-1">
-                              <div className="flex items-center gap-1 text-[11px]">
+                              <div className="flex items-center gap-1 text-2xs">
                                 <label className={`px-2 py-0.5 rounded border cursor-pointer ${scope === "branch" ? "bg-primary/10 border-primary text-primary" : "border-input"}`}>
                                   <input
                                     type="radio"
@@ -597,8 +598,10 @@ export default function ReorderAlerts() {
 
           <div className="space-y-3">
             <div className="space-y-1">
-              <Label>المورّد</Label>
+              <Label htmlFor="reorder-draft-supplier">المورّد</Label>
               <AppSelect
+                id="reorder-draft-supplier"
+                aria-label="المورّد"
                 className="h-9"
                 value={String(supplierId ?? "")}
                 searchable searchPlaceholder="ابحث عن المورّد..." onValueChange={(next) => setSupplierId(next === "" ? null : Number(next))}
@@ -858,8 +861,11 @@ function BranchOverridesPanel(props: {
           </DialogHeader>
           <div className="space-y-3">
             <div className="space-y-1">
-              <Label>الفرع</Label>
-              <AppSelect className="h-9 border-input px-3 text-sm"
+              <Label htmlFor="reorder-override-branch">الفرع</Label>
+              <AppSelect
+                id="reorder-override-branch"
+                aria-label="الفرع"
+                className="h-9 border-input px-3 text-sm"
                 value={String(addBranchId ?? "")}
                 disabled={!props.canPickBranch}
                 onValueChange={(next) => setAddBranchId(next === "" ? null : Number(next))}>
@@ -872,8 +878,8 @@ function BranchOverridesPanel(props: {
               </AppSelect>
             </div>
             <div className="space-y-1">
-              <Label>رمز الصنف للمتغيّر (طابق حرفياً)</Label>
-              <Input dir="ltr" value={addSku} onChange={(e) => setAddSku(e.target.value)} placeholder="PEN-1"
+              <Label htmlFor="reorder-add-sku">رمز الصنف للمتغيّر (طابق حرفياً)</Label>
+              <Input id="reorder-add-sku" dir="ltr" value={addSku} onChange={(e) => setAddSku(e.target.value)} placeholder="PEN-1"
                 aria-describedby="sku-help" />
               <p id="sku-help" className="text-xs text-muted-foreground">
                 اكتب ≥ ٢ محارف لبدء البحث في الفرع المختار. النتائج المطابقة لرمز الصنف حرفياً وحدها تُقبَل.
@@ -891,13 +897,13 @@ function BranchOverridesPanel(props: {
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
-                <Label>الحدّ الأدنى (اختياري)</Label>
-                <Input dir="ltr" inputMode="numeric" value={addMin}
+                <Label htmlFor="reorder-add-min">الحدّ الأدنى (اختياري)</Label>
+                <Input id="reorder-add-min" dir="ltr" inputMode="numeric" value={addMin}
                   onChange={(e) => setAddMin(e.target.value.replace(/[^\d]/g, ""))} />
               </div>
               <div className="space-y-1">
-                <Label>حدّ إعادة الطلب (اختياري)</Label>
-                <Input dir="ltr" inputMode="numeric" value={addReorder}
+                <Label htmlFor="reorder-add-point">حدّ إعادة الطلب (اختياري)</Label>
+                <Input id="reorder-add-point" dir="ltr" inputMode="numeric" value={addReorder}
                   onChange={(e) => setAddReorder(e.target.value.replace(/[^\d]/g, ""))} />
               </div>
             </div>

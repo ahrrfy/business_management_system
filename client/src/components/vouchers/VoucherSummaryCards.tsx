@@ -60,7 +60,7 @@ export function VoucherSummaryCards({
             {fmt(netTotal.toFixed(2))}
           </div>
           {reversedCount > 0 && (
-            <div className="text-[11px] text-muted-foreground mt-0.5">
+            <div className="text-2xs text-muted-foreground mt-0.5">
               {reversedCount.toLocaleString("ar-IQ-u-nu-latn")} سند مُلغى في النطاق
             </div>
           )}
@@ -82,7 +82,7 @@ export function VoucherSummaryCards({
           >
             {fmt(pendingTotal)}
           </div>
-          <div className="text-[11px] text-muted-foreground mt-0.5">
+          <div className="text-2xs text-muted-foreground mt-0.5">
             {pendingCount.toLocaleString("ar-IQ-u-nu-latn")} سند معلّق
           </div>
         </CardContent>

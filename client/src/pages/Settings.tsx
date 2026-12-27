@@ -23,6 +23,7 @@ import { OWNER_RESTORE_STATUS_PATH, ownerRestoreConfirmation, ownerRestoreStatus
 import { useQuery } from "@tanstack/react-query";
 import { Download, FlaskConical, RotateCcw, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { Link } from "wouter";
 
 function fmtKb(kb: number): string {
   return kb >= 1024 ? `${(kb / 1024).toFixed(1)} م.ب` : `${kb} ك.ب`;
@@ -411,13 +412,16 @@ export default function Settings() {
     <div className="space-y-4">
       <PageHeader title="الإعدادات والنسخ الاحتياطي" description="معلومات النظام والنسخ الاحتياطي والاستعادة وإعدادات الطباعة." />
 
-      {/* فهرس مراسٍ سريع — الصفحة طويلة بعدّة أقسام مستقلّة. */}
-      <nav aria-label="أقسام الإعدادات" className="flex flex-wrap gap-1.5 rounded-lg border bg-muted/30 p-2 text-xs">
+      {/* فهرس مراسٍ سريع — الصفحة طويلة بعدّة أقسام مستقلّة بنمط شريط كبسولة macOS Sequoia أحادي السطر */}
+      <nav
+        aria-label="أقسام الإعدادات"
+        className="flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 text-xs shadow-[var(--macos-trough-shadow)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
         {SETTINGS_SECTIONS.map((s) => (
           <a
             key={s.id}
             href={`#${s.id}`}
-            className="rounded-md px-2.5 py-1 font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            className="shrink-0 whitespace-nowrap rounded-lg border border-transparent px-3 py-1.5 font-semibold text-muted-foreground transition-all duration-150 outline-none hover:bg-[var(--macos-pill-bg,var(--card))] hover:text-foreground hover:shadow-[var(--macos-pill-shadow)] focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]"
           >
             {s.label}
           </a>
@@ -745,7 +749,7 @@ export default function Settings() {
             {isOwner && onlineMaintenanceEnabled && encryptedRestoreBlockReason && (
               <p role="status" className="text-xs text-warning">{encryptedRestoreBlockReason}</p>
             )}
-            <input ref={fileRef} type="file" accept=".sql,.sql.gpg" onChange={onPickFile} className="hidden" disabled={!isOwner || !onlineMaintenanceEnabled} />
+            <input ref={fileRef} type="file" accept=".sql,.sql.gpg" aria-label="اختيار ملف نسخة احتياطية للاستعادة" onChange={onPickFile} className="hidden" disabled={!isOwner || !onlineMaintenanceEnabled} />
             <Button variant="outline" disabled={!isOwner || !onlineMaintenanceEnabled} onClick={() => fileRef.current?.click()}>اختر ملف نسخة للاستعادة…</Button>
           </CardContent>
         </Card>
@@ -775,9 +779,9 @@ export default function Settings() {
               </p>
             )}
             <div className="pt-1">
-              <a href="/print-studio" className="inline-flex items-center rounded-md border px-3 py-1.5 text-xs font-bold hover:bg-muted">
-                فتح استوديو ومعاينة قوالب الطباعة
-              </a>
+              <Button asChild variant="outline" size="sm" className="text-xs font-bold">
+                <Link href="/print-studio">فتح استوديو ومعاينة قوالب الطباعة</Link>
+              </Button>
             </div>
           </CardContent>
         </Card>
@@ -958,7 +962,7 @@ export default function Settings() {
         </CardContent>
       </Card>
 
-      {/* منطقة الخطر — التصفير */}
+      {/* منطقة الخطر — التصفير (محصور بالمالك فقط — يطابق ownerProcedure في الخادم) */}
       <div id="sec-danger" className="scroll-mt-4">
         <Card className="border-destructive/40">
           <CardHeader><CardTitle className="text-base text-destructive">منطقة الخطر — تصفير النظام</CardTitle></CardHeader>
@@ -967,7 +971,11 @@ export default function Settings() {
               يمسح كل البيانات المُدخلة (فواتير، مخزون، عملاء، منتجات…) ويُبقي المستخدمين والفروع فقط — للبدء من جديد بنظام فارغ.
               عملية لا رجعة فيها؛ تتطلّب اسم القاعدة + كلمة المرور، وتُؤخذ نسخة أمان أولاً.
             </p>
-            <Button variant="destructive" disabled={!onlineMaintenanceEnabled} onClick={() => setDanger({ kind: "reset" })}>تصفير النظام…</Button>
+            {isOwner ? (
+              <Button variant="destructive" disabled={!onlineMaintenanceEnabled} onClick={() => setDanger({ kind: "reset" })}>تصفير النظام…</Button>
+            ) : (
+              <p className="text-xs font-medium text-muted-foreground">هذه العملية محصورة بمالك النظام فقط.</p>
+            )}
           </CardContent>
         </Card>
       </div>

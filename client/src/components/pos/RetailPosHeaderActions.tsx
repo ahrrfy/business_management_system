@@ -105,6 +105,7 @@ export function RetailPosHeaderActions({
         <button
           type="button"
           onClick={onCashDrop}
+          aria-label="سحب نقدي من الدرج إلى الخزينة"
           title="سحب نقدي من الدرج إلى الخزينة"
           className="inline-flex h-[var(--ui-control)] shrink-0 items-center gap-1.5 rounded-lg border bg-muted/40 px-2.5 text-xs font-bold"
         >
@@ -121,6 +122,7 @@ export function RetailPosHeaderActions({
               else notify.err("تعذّر فتح الدرج", "تأكد من توصيل الطابعة الحرارية وربطها");
             });
           }}
+          aria-label="فتح درج النقود"
           title="فتح درج النقود يدوياً (F10)"
           className="inline-flex h-[var(--ui-control)] shrink-0 items-center gap-1.5 rounded-lg border bg-muted/40 px-2.5 text-xs font-bold active:scale-[0.98] transition-transform"
         >
@@ -131,6 +133,7 @@ export function RetailPosHeaderActions({
       <button
         type="button"
         onClick={onCloseShift}
+        aria-label="إغلاق الوردية"
         title="إغلاق الوردية"
         className="inline-flex h-[var(--ui-control)] shrink-0 items-center gap-1.5 rounded-lg border bg-muted/40 px-2.5 text-xs font-bold"
       >

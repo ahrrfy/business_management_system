@@ -457,7 +457,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
             >
               <Search className="size-3.5 shrink-0" />
               <span className="flex-1 text-start">بحث سريع…</span>
-              <kbd className="rounded px-1 font-mono text-[10px]">Ctrl+K</kbd>
+              <kbd className="rounded px-1 font-mono text-2xs">Ctrl+K</kbd>
             </button>
           </div>
         )}
@@ -503,7 +503,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
             <div className="min-w-0 flex-1">
               <div className="truncate font-bold leading-tight text-xs">{displayName}</div>
               <div className={cn(
-                "truncate text-[10px] leading-tight",
+                "truncate text-2xs leading-tight",
                 loc === "/account" ? "opacity-80" : "sb-sub",
               )}>
                 حسابي{displayRole ? ` · ${me.data?.isOwner ? "مالك النظام" : (me.data?.customRoleLabel ?? ROLE_LABEL[displayRole] ?? displayRole)}` : ""}

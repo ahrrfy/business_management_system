@@ -254,8 +254,8 @@ export function PlanDetailDialog({
               </DialogDescription>
             </DialogHeader>
             <div className="space-y-1">
-              <Label>سبب الارتجاع</Label>
-              <Textarea value={bounceNote} onChange={(e) => setBounceNote(e.target.value)} rows={2} maxLength={255} placeholder="مثال: رصيد غير كافٍ" />
+              <Label htmlFor="plan-bounce-note">سبب الارتجاع</Label>
+              <Textarea id="plan-bounce-note" aria-label="سبب الارتجاع" value={bounceNote} onChange={(e) => setBounceNote(e.target.value)} rows={2} maxLength={255} placeholder="مثال: رصيد غير كافٍ" />
             </div>
             <DialogFooter>
               <Button variant="outline" onClick={() => setBounceTarget(null)}>تراجع</Button>
@@ -278,8 +278,8 @@ export function PlanDetailDialog({
               <DialogDescription>تُلغى الخطة وكل أقساطها المعلَّقة — متاح فقط لخطة بلا أي قسط مسدَّد.</DialogDescription>
             </DialogHeader>
             <div className="space-y-1">
-              <Label>سبب الإلغاء</Label>
-              <Textarea value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} rows={2} maxLength={500} placeholder="اختياري" />
+              <Label htmlFor="plan-cancel-reason">سبب الإلغاء</Label>
+              <Textarea id="plan-cancel-reason" aria-label="سبب الإلغاء" value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} rows={2} maxLength={500} placeholder="اختياري" />
             </div>
             <DialogFooter>
               <Button variant="outline" onClick={() => setCancelOpen(false)}>تراجع</Button>

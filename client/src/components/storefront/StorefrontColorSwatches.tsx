@@ -38,7 +38,7 @@ export function StorefrontColorSwatches({
           />
         );
       })}
-      {extra > 0 && <span className="text-[9px] font-bold text-slate-400">+{extra}</span>}
+      {extra > 0 && <span className="text-2xs font-bold text-slate-400">+{extra}</span>}
     </div>
   );
 }

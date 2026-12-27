@@ -104,7 +104,7 @@ export function CustomerSearchPicker({
                       <div className="flex items-center gap-2 text-xs text-muted-foreground">
                         {c.phone && <span dir="ltr">{c.phone}</span>}
                         {c.customerType && (
-                          <Badge variant="outline" className="text-[10px] py-0 px-1.5">
+                          <Badge variant="outline" className="text-2xs py-0 px-1.5">
                             {c.customerType}
                           </Badge>
                         )}
@@ -124,7 +124,7 @@ export function CustomerSearchPicker({
                         {fmtAr(c.currentBalance)} د.ع
                       </span>
                     )}
-                    <Badge variant="secondary" className="gap-1 text-[10px] hidden sm:inline-flex">
+                    <Badge variant="secondary" className="gap-1 text-2xs hidden sm:inline-flex">
                       <User className="size-3" aria-hidden />
                       <span>الملف الشامل</span>
                     </Badge>

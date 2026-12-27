@@ -46,7 +46,7 @@ export function BranchBalanceCard({
           <div>
             <div className="font-semibold">{branchName}</div>
             {branchTypeBadge && (
-              <div className="text-[10px] text-muted-foreground">{branchTypeBadge}</div>
+              <div className="text-2xs text-muted-foreground">{branchTypeBadge}</div>
             )}
           </div>
         </div>
@@ -64,7 +64,7 @@ export function BranchBalanceCard({
               <div className="text-sm font-bold text-muted-foreground mb-1">
                 محجوب للجرد الأعمى
               </div>
-              <div className="text-[11px] text-muted-foreground">
+              <div className="text-2xs text-muted-foreground">
                 {drawer.openShifts.toLocaleString("ar-IQ-u-nu-latn")} وردية مفتوحة
               </div>
             </>
@@ -73,7 +73,7 @@ export function BranchBalanceCard({
               <div className="text-xl font-bold tabular-nums mb-1" dir="ltr">
                 <LiveValue value={fmtAr(drawer.expected)} />
               </div>
-              <div className="text-[11px] text-muted-foreground">
+              <div className="text-2xs text-muted-foreground">
                 افتتاحي: <span dir="ltr" className="tabular-nums">{fmtAr(drawer.opening)}</span>
                 <span className="mx-1">·</span>
                 {drawer.openShifts.toLocaleString("ar-IQ-u-nu-latn")} وردية مفتوحة
@@ -86,13 +86,13 @@ export function BranchBalanceCard({
         {treasury && (
           <div className="rounded-lg border bg-muted/30 p-3">
             <div className="flex items-center gap-1.5 mb-1.5">
-              <Vault className="h-3.5 w-3.5 text-violet-600" />
+              <Vault className="h-3.5 w-3.5 text-[var(--sec3-icon)]" />
               <span className="text-xs text-muted-foreground">نقد الخزينة</span>
             </div>
             <div className="text-xl font-bold tabular-nums mb-1" dir="ltr">
               <LiveValue value={fmtAr(treasury.balance)} />
             </div>
-            <div className="text-[11px] text-muted-foreground">رصيد تراكمي</div>
+            <div className="text-2xs text-muted-foreground">رصيد تراكمي</div>
           </div>
         )}
       </div>
@@ -101,7 +101,7 @@ export function BranchBalanceCard({
       {alerts && alerts.length > 0 && (
         <div className="mt-3 space-y-1.5">
           {alerts.map((a, i) => (
-            <div key={i} className={cn("text-[11px] border rounded-md px-2 py-1.5", SEVERITY_CLS[a.severity])}>
+            <div key={i} className={cn("text-2xs border rounded-md px-2 py-1.5", SEVERITY_CLS[a.severity])}>
               {a.text}
             </div>
           ))}

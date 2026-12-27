@@ -230,7 +230,7 @@ export function ReceptionCommandAlert({ branchId, className }: ReceptionCommandA
               </p>
 
               <div className="flex flex-wrap items-center gap-2 pt-1">
-                <div className="flex items-center gap-1 text-[11px] text-muted-foreground bg-muted/40 px-2 py-1 rounded-md">
+                <div className="flex items-center gap-1 text-2xs text-muted-foreground bg-muted/40 px-2 py-1 rounded-md">
                   <ShieldAlert aria-hidden className="size-3 text-muted-foreground" />
                   <span>الغاء طلب المتجر يتطلب توثيق السبب واعتماد المشرف عند اللزوم</span>
                 </div>

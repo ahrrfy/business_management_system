@@ -219,7 +219,7 @@ export default function Recruitment() {
                     <ExternalLink className="size-3.5" /> فتح
                   </a>
                 </Button>
-                <span className="text-[11px] text-muted-foreground tabular-nums" dir="rtl">
+                <span className="text-2xs text-muted-foreground tabular-nums" dir="rtl">
                   ({externalCount} عبر الرابط · {paperCount} ورقية/مؤرشفة)
                 </span>
               </div>
@@ -277,7 +277,7 @@ export default function Recruitment() {
                 {APPLICANT_STAGES.map((st) => {
                   const targetStage = st.key;
                   const items = rows.filter((a) => a.stage === targetStage);
-                  const color = STAGE_COLOR[targetStage] ?? "#64748b";
+                  const color = STAGE_COLOR[targetStage] ?? "var(--muted-foreground)";
                   const isDropTarget = draggedApplicantId != null && dropStage === targetStage;
                   return (
                     <section
@@ -536,7 +536,7 @@ function VacanciesTab({
                 <ExternalLink className="size-3.5" /> فتح المعرض
               </a>
             </Button>
-            <span className="text-[11px] text-muted-foreground tabular-nums" dir="rtl">
+            <span className="text-2xs text-muted-foreground tabular-nums" dir="rtl">
               ({rows.length} وظيفة · {publishedCount} منشورة)
             </span>
           </div>
@@ -583,9 +583,9 @@ function VacanciesTab({
                     }}
                   />
                 )}
-                <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent" />
+                <div className="absolute inset-0 bg-gradient-to-t from-background/80 to-transparent" />
                 <div className="relative z-10 p-3 w-full flex items-center justify-between">
-                  {v.department && <Badge className="bg-black/40 text-white border-white/30">{v.department}</Badge>}
+                  {v.department && <Badge className="border-border/70 bg-card/88 text-card-foreground backdrop-blur-md">{v.department}</Badge>}
                   <Badge variant={publiclyPublished ? "default" : "secondary"} className={publiclyPublished ? "badge-status-active border-transparent" : ""}>
                     {publiclyPublished ? "منشورة" : requiresDetails ? "تحتاج تفاصيل" : "مخفية"}
                   </Badge>
@@ -594,7 +594,7 @@ function VacanciesTab({
               <CardContent className="pt-3 space-y-2.5">
                 <div className="font-semibold leading-tight">{v.title}</div>
                 {v.summary && <p className="text-xs text-muted-foreground line-clamp-2 leading-5">{v.summary}</p>}
-                <div className="flex flex-wrap gap-1.5 text-[11px] text-muted-foreground">
+                <div className="flex flex-wrap gap-1.5 text-2xs text-muted-foreground">
                   <span className="inline-flex items-center gap-1 bg-muted rounded px-1.5 py-0.5">{employmentTypeLabel(v.employmentType)}</span>
                   {v.location && (
                     <span className="inline-flex items-center gap-1 bg-muted rounded px-1.5 py-0.5">
@@ -621,6 +621,8 @@ function VacanciesTab({
                       size="sm"
                       variant="ghost"
                       className="h-7 px-2 text-destructive"
+                      aria-label={`حذف وظيفة ${v.title}`}
+                      title="حذف الوظيفة"
                       disabled={del.isPending}
                       onClick={async () => {
                         if (
@@ -757,14 +759,14 @@ function VacancyDialog({
 
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
           <div className="space-y-1.5 sm:col-span-2 lg:col-span-3">
-            <Label>
+            <Label htmlFor="vac-title">
               عنوان الوظيفة <span className="text-destructive">*</span>
             </Label>
-            <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="مثال: مصمم جرافيك" />
+            <Input id="vac-title" aria-label="عنوان الوظيفة" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="مثال: مصمم جرافيك" />
           </div>
           <div className="space-y-1.5">
-            <Label>القسم</Label>
-            <Input value={department} onChange={(e) => setDepartment(e.target.value)} placeholder="اختر أو اكتب" list="vac-depts" />
+            <Label htmlFor="vac-dept">القسم</Label>
+            <Input id="vac-dept" aria-label="القسم" value={department} onChange={(e) => setDepartment(e.target.value)} placeholder="اختر أو اكتب" list="vac-depts" />
             <datalist id="vac-depts">
               {HR_DEPARTMENTS.map((d) => (
                 <option key={d} value={d} />
@@ -772,8 +774,8 @@ function VacancyDialog({
             </datalist>
           </div>
           <div className="space-y-1.5">
-            <Label>نوع التعاقد</Label>
-            <AppSelect className={selectClsSm + " w-full"} value={employmentType} onValueChange={(next) => setEmploymentType(next)}>
+            <Label htmlFor="vac-emptype">نوع التعاقد</Label>
+            <AppSelect id="vac-emptype" aria-label="نوع التعاقد" className={selectClsSm + " w-full"} value={employmentType} onValueChange={(next) => setEmploymentType(next)}>
               {EMPLOYMENT_TYPES.map((t) => (
                 <option key={t.key} value={t.key}>
                   {t.label}
@@ -782,8 +784,10 @@ function VacancyDialog({
             </AppSelect>
           </div>
           <div className="space-y-1.5">
-            <Label>فرع المتابعة الادارية</Label>
+            <Label htmlFor="vac-branch">فرع المتابعة الادارية</Label>
             <AppSelect
+              id="vac-branch"
+              aria-label="فرع المتابعة الإدارية"
               className={selectClsSm + " w-full"}
               value={branchId}
               onValueChange={setBranchId}
@@ -798,28 +802,28 @@ function VacancyDialog({
             </AppSelect>
           </div>
           <div className="space-y-1.5">
-            <Label>المكان المعلن</Label>
-            <Input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="مثال: الفرع الرئيسي" />
+            <Label htmlFor="vac-location">المكان المعلن</Label>
+            <Input id="vac-location" aria-label="المكان المعلن" value={location} onChange={(e) => setLocation(e.target.value)} placeholder="مثال: الفرع الرئيسي" />
           </div>
           <div className="space-y-1.5">
-            <Label>عدد الشواغر</Label>
-            <Input type="number" min={1} value={openings} onChange={(e) => setOpenings(e.target.value)} dir="ltr" className="text-right" />
+            <Label htmlFor="vac-openings">عدد الشواغر</Label>
+            <Input id="vac-openings" aria-label="عدد الشواغر" type="number" min={1} value={openings} onChange={(e) => setOpenings(e.target.value)} dir="ltr" className="text-right" />
           </div>
           <div className="space-y-1.5">
-            <Label>ترتيب العرض</Label>
-            <Input type="number" min={0} max={9999} value={sortOrder} onChange={(e) => setSortOrder(e.target.value)} dir="ltr" className="text-right" />
+            <Label htmlFor="vac-sort">ترتيب العرض</Label>
+            <Input id="vac-sort" aria-label="ترتيب العرض" type="number" min={0} max={9999} value={sortOrder} onChange={(e) => setSortOrder(e.target.value)} dir="ltr" className="text-right" />
           </div>
           <div className="space-y-1.5 sm:col-span-2 lg:col-span-3">
-            <Label>سطر تشويقي (يظهر على البطاقة)</Label>
-            <Input value={summary} onChange={(e) => setSummary(e.target.value)} placeholder="جملة قصيرة جذّابة تلخّص الوظيفة" maxLength={200} />
+            <Label htmlFor="vac-summary">سطر تشويقي (يظهر على البطاقة)</Label>
+            <Input id="vac-summary" aria-label="سطر تشويقي للبطاقة" value={summary} onChange={(e) => setSummary(e.target.value)} placeholder="جملة قصيرة جذّابة تلخّص الوظيفة" maxLength={200} />
           </div>
           <div className="space-y-1.5 sm:col-span-2 lg:col-span-3">
-            <Label>الوصف {isPublished && <span className="text-destructive">*</span>}</Label>
-            <Textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={3} placeholder="مهام الوظيفة وتفاصيلها…" />
+            <Label htmlFor="vac-desc">الوصف {isPublished && <span className="text-destructive">*</span>}</Label>
+            <Textarea id="vac-desc" aria-label="وصف الوظيفة" value={description} onChange={(e) => setDescription(e.target.value)} rows={3} placeholder="مهام الوظيفة وتفاصيلها…" />
           </div>
           <div className="space-y-1.5 sm:col-span-2 lg:col-span-3">
-            <Label>المتطلّبات {isPublished && <span className="text-destructive">*</span>}</Label>
-            <Textarea value={requirements} onChange={(e) => setRequirements(e.target.value)} rows={3} placeholder="الخبرة والمهارات والمؤهلات المطلوبة…" />
+            <Label htmlFor="vac-reqs">المتطلّبات {isPublished && <span className="text-destructive">*</span>}</Label>
+            <Textarea id="vac-reqs" aria-label="متطلّبات الوظيفة" value={requirements} onChange={(e) => setRequirements(e.target.value)} rows={3} placeholder="الخبرة والمهارات والمؤهلات المطلوبة…" />
           </div>
           <div className="space-y-1.5 sm:col-span-2 lg:col-span-3">
             <Label className="flex items-center gap-1.5">
@@ -829,10 +833,10 @@ function VacancyDialog({
           </div>
           <div className="sm:col-span-2 lg:col-span-3 flex items-center justify-between rounded-lg border p-3 bg-muted/30">
             <div>
-              <div className="text-sm font-medium">نشر في المعرض العام</div>
+              <Label htmlFor="vac-published" className="text-sm font-medium cursor-pointer">نشر في المعرض العام</Label>
               <div className="text-xs text-muted-foreground">يلزم وصف تفصيلي ومتطلبات واضحة قبل النشر في المعرض العام.</div>
             </div>
-            <Switch checked={isPublished} onCheckedChange={setIsPublished} />
+            <Switch id="vac-published" aria-label="نشر في المعرض العام" checked={isPublished} onCheckedChange={setIsPublished} />
           </div>
         </div>
 

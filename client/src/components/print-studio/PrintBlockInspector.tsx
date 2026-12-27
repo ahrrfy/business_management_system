@@ -133,42 +133,52 @@ export function PrintBlockInspector({
 
   return (
     <aside className="flex flex-col overflow-hidden rounded-2xl border border-border/80 bg-card/95 shadow-xs">
-      {/* تبويبات المفتّش الاحترافي: المكوّن | الورقة | القوالب */}
-      <div className="grid grid-cols-3 border-b border-border/70 bg-muted/40 p-1">
+      {/* تبويبات المفتّش الاحترافي: المكوّن | الورقة | القوالب — كبسولة macOS Sequoia */}
+      <div
+        role="tablist"
+        aria-label="أقسام مفتّش المطبوعات"
+        className="m-2 flex flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
         <button
           type="button"
+          role="tab"
+          aria-selected={tab === "block"}
           onClick={() => setTab("block")}
-          className={`inline-flex h-8 items-center justify-center gap-1 rounded-lg text-[11px] font-extrabold transition ${
+          className={`inline-flex h-8 flex-1 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-xs font-extrabold transition ${
             tab === "block"
-              ? "bg-card text-foreground shadow-2xs"
+              ? "bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)]"
               : "text-muted-foreground hover:text-foreground"
           }`}
         >
-          <Sliders className="size-3.5" />
+          <Sliders aria-hidden className="size-3.5" />
           المكوّن
         </button>
         <button
           type="button"
+          role="tab"
+          aria-selected={tab === "page"}
           onClick={() => setTab("page")}
-          className={`inline-flex h-8 items-center justify-center gap-1 rounded-lg text-[11px] font-extrabold transition ${
+          className={`inline-flex h-8 flex-1 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-xs font-extrabold transition ${
             tab === "page"
-              ? "bg-card text-foreground shadow-2xs"
+              ? "bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)]"
               : "text-muted-foreground hover:text-foreground"
           }`}
         >
-          <FileText className="size-3.5" />
+          <FileText aria-hidden className="size-3.5" />
           الورقة
         </button>
         <button
           type="button"
+          role="tab"
+          aria-selected={tab === "templates"}
           onClick={() => setTab("templates")}
-          className={`inline-flex h-8 items-center justify-center gap-1 rounded-lg text-[11px] font-extrabold transition ${
+          className={`inline-flex h-8 flex-1 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-xs font-extrabold transition ${
             tab === "templates"
-              ? "bg-card text-foreground shadow-2xs"
+              ? "bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)]"
               : "text-muted-foreground hover:text-foreground"
           }`}
         >
-          <FolderOpen className="size-3.5" />
+          <FolderOpen aria-hidden className="size-3.5" />
           القوالب
         </button>
       </div>
@@ -178,17 +188,18 @@ export function PrintBlockInspector({
         {tab === "templates" && (
           <div className="space-y-3.5">
             <div>
-              <div className="text-[11px] font-bold text-muted-foreground">إدارة قوالب الطباعة</div>
+              <div className="text-xs font-bold text-muted-foreground">إدارة قوالب الطباعة</div>
               <div className="text-sm font-extrabold text-foreground">
                 القالب النشط: {config.activeTemplateName || "قياسي مكتبة العربية"}
               </div>
             </div>
 
             <div className="space-y-1.5 rounded-xl border border-border/70 bg-muted/25 p-2.5">
-              <span className="block text-[11px] font-bold">حفظ التصميم الحالي كقالب مسمّى</span>
+              <span className="block text-xs font-bold">حفظ التصميم الحالي كقالب مسمّى</span>
               <div className="flex gap-1.5">
                 <input
                   type="text"
+                  aria-label="اسم قالب الطباعة الجديد"
                   placeholder="مثال: فاتورة المدارس والجملة"
                   value={newTemplateName}
                   onChange={(e) => setNewTemplateName(e.target.value)}
@@ -211,11 +222,11 @@ export function PrintBlockInspector({
             </div>
 
             <div className="space-y-1.5">
-              <span className="block text-[11px] font-extrabold text-muted-foreground">
+              <span className="block text-xs font-extrabold text-muted-foreground">
                 القوالب المحفوظة ({config.savedTemplates?.length ?? 0})
               </span>
               {!config.savedTemplates?.length ? (
-                <div className="rounded-xl border border-dashed border-border p-3 text-center text-[11px] text-muted-foreground">
+                <div className="rounded-xl border border-dashed border-border p-3 text-center text-xs text-muted-foreground">
                   لم تحفظ قوالب مخصّصة بعد. احفظ التصميم أعلاه للتبديل السريع بين الفواتير.
                 </div>
               ) : (
@@ -231,7 +242,7 @@ export function PrintBlockInspector({
                         className="min-w-0 flex-1 text-right font-bold hover:text-primary"
                       >
                         <div className="truncate">{tpl.name}</div>
-                        <div className="text-[10px] text-muted-foreground">انقر لتطبيق القالب</div>
+                        <div className="text-xs text-muted-foreground">انقر لتطبيق القالب</div>
                       </button>
                       <button
                         type="button"
@@ -268,6 +279,7 @@ export function PrintBlockInspector({
               <input
                 ref={fileInputRef}
                 type="file"
+                aria-label="استيراد ملف قالب JSON"
                 accept="application/json,.json"
                 className="hidden"
                 onChange={(e) => {
@@ -295,14 +307,14 @@ export function PrintBlockInspector({
             {/* سجل الإصدارات المحفوظة على الخادم (آخر 10 نسخ) */}
             <div className="space-y-1.5 border-t border-border/70 pt-3">
               <div className="flex items-center justify-between">
-                <span className="flex items-center gap-1 text-[11px] font-extrabold text-foreground">
+                <span className="flex items-center gap-1 text-xs font-extrabold text-foreground">
                   <History className="size-3.5 text-primary" />
                   سجل الإصدارات المعتمدة ({versionHistory.length})
                 </span>
-                <span className="font-mono text-[10px] text-muted-foreground">v{config.version}</span>
+                <span className="font-mono text-xs text-muted-foreground">v{config.version}</span>
               </div>
               {versionHistory.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-border p-2.5 text-center text-[10.5px] text-muted-foreground">
+                <div className="rounded-xl border border-dashed border-border p-2.5 text-center text-xs text-muted-foreground">
                   يُحفظ سجل تلقائي لآخر 10 نسخ عند كل عملية «حفظ وتطبيق».
                 </div>
               ) : (
@@ -310,13 +322,13 @@ export function PrintBlockInspector({
                   {versionHistory.map((entry) => (
                     <div
                       key={entry.version}
-                      className="flex items-center justify-between gap-2 rounded-xl border border-border/70 bg-background px-2.5 py-1.5 text-[11px]"
+                      className="flex items-center justify-between gap-2 rounded-xl border border-border/70 bg-background px-2.5 py-1.5 text-xs"
                     >
                       <div className="min-w-0 flex-1">
                         <div className="truncate font-extrabold text-foreground">
                           نسخة v{entry.version} · {entry.templateName}
                         </div>
-                        <div className="truncate text-[10px] text-muted-foreground">
+                        <div className="truncate text-xs text-muted-foreground">
                           {entry.savedBy} · {new Date(entry.savedAt).toLocaleString("ar-IQ-u-nu-latn", { dateStyle: "short", timeStyle: "short" })}
                         </div>
                       </div>
@@ -324,7 +336,7 @@ export function PrintBlockInspector({
                         type="button"
                         disabled={!canEdit}
                         onClick={() => onRollbackVersion(entry.version)}
-                        className="shrink-0 rounded-lg border border-primary/40 bg-primary/10 px-2 py-1 text-[10.5px] font-bold text-primary hover:bg-primary/15 disabled:opacity-40"
+                        className="shrink-0 rounded-lg border border-primary/40 bg-primary/10 px-2 py-1 text-xs font-bold text-primary hover:bg-primary/15 disabled:opacity-40"
                       >
                         استعادة
                       </button>
@@ -341,7 +353,7 @@ export function PrintBlockInspector({
           <div className="space-y-3.5">
             <div className="flex items-center justify-between border-b border-border/60 pb-2">
               <div>
-                <div className="text-[11px] font-bold text-muted-foreground">إعدادات الورقة بالمليمتر</div>
+                <div className="text-xs font-bold text-muted-foreground">إعدادات الورقة بالمليمتر</div>
                 <div className="text-sm font-extrabold text-foreground">
                   {surface === "thermal80"
                     ? `رول حراري (${activeSurface.paperWidthMm} مم)`
@@ -363,7 +375,7 @@ export function PrintBlockInspector({
               <button
                 type="button"
                 onClick={onResetDefaults}
-                className="inline-flex h-7 items-center gap-1 rounded-lg border border-border px-2 text-[11px] font-bold text-muted-foreground hover:bg-muted hover:text-foreground"
+                className="inline-flex h-7 items-center gap-1 rounded-lg border border-border px-2 text-xs font-bold text-muted-foreground hover:bg-muted hover:text-foreground"
               >
                 <RotateCcw className="size-3" />
                 قياسي
@@ -407,7 +419,7 @@ export function PrintBlockInspector({
                     key={f.v}
                     type="button"
                     onClick={() => onUpdateSurface({ fontFamily: f.v })}
-                    className={`h-8 rounded-lg border px-1.5 text-[11px] font-bold transition ${
+                    className={`h-8 rounded-lg border px-1.5 text-xs font-bold transition ${
                       activeSurface.fontFamily === f.v
                         ? "border-primary bg-primary/10 text-primary"
                         : "border-border bg-background hover:bg-muted"
@@ -467,6 +479,7 @@ export function PrintBlockInspector({
                 <>
                   <input
                     type="text"
+                    aria-label="نص العلامة المائية"
                     value={activeSurface.watermarkText}
                     onChange={(e) => onUpdateSurface({ watermarkText: e.target.value })}
                     placeholder="مكتبة العربية / أصلي"
@@ -493,11 +506,13 @@ export function PrintBlockInspector({
                     <button
                       key={sw.hex}
                       type="button"
+                      aria-label={`لون ${sw.name}`}
+                      aria-pressed={activeSurface.accentHex.toUpperCase() === sw.hex}
                       onClick={() => onUpdateSurface({ accentHex: sw.hex, tableHeaderBg: sw.hex })}
                       title={sw.name}
                       className={`size-7 rounded-full border-2 transition ${
                         activeSurface.accentHex.toUpperCase() === sw.hex
-                          ? "scale-110 border-sky-500 ring-2 ring-sky-500/30"
+                          ? "scale-110 border-[var(--macos-focus)] ring-2 ring-[var(--macos-focus-ring)]"
                           : "border-border"
                       }`}
                       style={{ backgroundColor: sw.hex }}
@@ -505,6 +520,7 @@ export function PrintBlockInspector({
                   ))}
                   <input
                     type="color"
+                    aria-label="اختيار لون هوية مخصّص"
                     value={activeSurface.accentHex}
                     onChange={(e) => onUpdateSurface({ accentHex: e.target.value, tableHeaderBg: e.target.value })}
                     className="h-7 w-9 cursor-pointer rounded border border-border bg-transparent p-0.5"
@@ -525,7 +541,7 @@ export function PrintBlockInspector({
                   <button
                     type="button"
                     onClick={() => onUpdateSurface({ customCss: "" })}
-                    className="text-[10.5px] font-bold text-destructive hover:underline"
+                    className="text-xs font-bold text-destructive hover:underline"
                   >
                     مسح
                   </button>
@@ -534,10 +550,11 @@ export function PrintBlockInspector({
               <textarea
                 dir="ltr"
                 rows={4}
+                aria-label="CSS طباعي متقدّم"
                 value={activeSurface.customCss}
                 onChange={(e) => onUpdateSurface({ customCss: e.target.value })}
                 placeholder=".receipt-brand b { letter-spacing: 0.5px; }"
-                className="w-full rounded-lg border border-input bg-background p-2 font-mono text-[11px] leading-relaxed"
+                className="w-full rounded-lg border border-input bg-background p-2 font-mono text-xs leading-relaxed"
               />
             </div>
           </div>
@@ -548,7 +565,7 @@ export function PrintBlockInspector({
           <div className="space-y-3">
             <div className="flex items-start justify-between gap-2 border-b border-border/60 pb-2">
               <div className="min-w-0">
-                <div className="text-[11px] font-bold text-sky-600">عنصر حر 2D فوق الورقة</div>
+                <div className="text-xs font-bold text-[var(--sem-info)]">عنصر حر 2D فوق الورقة</div>
                 <div className="truncate text-sm font-extrabold text-foreground">{selectedFloatingElement.label}</div>
               </div>
               <div className="flex shrink-0 items-center gap-1">
@@ -598,6 +615,7 @@ export function PrintBlockInspector({
                 <input
                   ref={floatImageRef}
                   type="file"
+                  aria-label="رفع صورة ختم أو توقيع"
                   accept="image/png,image/webp,image/jpeg"
                   className="hidden"
                   onChange={(e) => {
@@ -623,7 +641,7 @@ export function PrintBlockInspector({
                     e.target.value = "";
                   }}
                 />
-                <p className="text-[10.5px] text-muted-foreground">
+                <p className="text-xs text-muted-foreground">
                   الحد الأقصى 200 كيلوبايت لضمان سرعة الطباعة الحرارية الفورية.
                 </p>
               </div>
@@ -642,7 +660,7 @@ export function PrintBlockInspector({
                         key={preset}
                         type="button"
                         onClick={() => onUpdateFloatingElement(selectedFloatingElement.id, { text: preset })}
-                        className="rounded-md border border-border bg-background px-1.5 py-0.5 text-[10px] font-bold hover:border-primary/60 hover:text-primary"
+                        className="rounded-md border border-border bg-background px-1.5 py-0.5 text-xs font-bold hover:border-primary/60 hover:text-primary"
                       >
                         {preset}
                       </button>
@@ -659,7 +677,7 @@ export function PrintBlockInspector({
                         value={selectedFloatingElement.qrValue ?? ""}
                         onChange={(e) => onUpdateFloatingElement(selectedFloatingElement.id, { qrValue: e.target.value })}
                         placeholder="https://alarabiya.online/store"
-                        className="h-8 w-full rounded-lg border border-input bg-background px-2 font-mono text-[11px]"
+                        className="h-8 w-full rounded-lg border border-input bg-background px-2 font-mono text-xs"
                       />
                     </label>
                     <div className="flex flex-wrap gap-1">
@@ -672,7 +690,7 @@ export function PrintBlockInspector({
                           key={q.l}
                           type="button"
                           onClick={() => onUpdateFloatingElement(selectedFloatingElement.id, { qrValue: q.u, text: q.l })}
-                          className="rounded-md border border-border bg-background px-1.5 py-0.5 text-[10px] font-bold hover:border-primary/60 hover:text-primary"
+                          className="rounded-md border border-border bg-background px-1.5 py-0.5 text-xs font-bold hover:border-primary/60 hover:text-primary"
                         >
                           {q.l}
                         </button>
@@ -717,7 +735,7 @@ export function PrintBlockInspector({
             )}
 
             <div className="grid grid-cols-2 gap-2">
-              <label className="flex items-center justify-between rounded-lg border border-border bg-background px-2 py-1 text-[11px] font-bold">
+              <label className="flex items-center justify-between rounded-lg border border-border bg-background px-2 py-1 text-xs font-bold">
                 <span>اللون</span>
                 <input
                   type="color"
@@ -726,7 +744,7 @@ export function PrintBlockInspector({
                   className="h-6 w-8 cursor-pointer border-0 bg-transparent"
                 />
               </label>
-              <label className="flex items-center justify-between rounded-lg border border-border bg-background px-2 py-1 text-[11px] font-bold">
+              <label className="flex items-center justify-between rounded-lg border border-border bg-background px-2 py-1 text-xs font-bold">
                 <span>الإطار</span>
                 <input
                   type="color"
@@ -754,11 +772,11 @@ export function PrintBlockInspector({
           <div className="space-y-3.5">
             <div className="flex items-start justify-between gap-2 border-b border-border/60 pb-2.5">
               <div className="min-w-0">
-                <div className="text-[11px] font-bold text-muted-foreground">المكوّن المحدّد</div>
+                <div className="text-xs font-bold text-muted-foreground">المكوّن المحدّد</div>
                 <div className="truncate text-sm font-extrabold text-foreground">{selectedBlock.label}</div>
               </div>
               {isLocked && (
-                <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-muted px-1.5 py-0.5 text-[10px] font-bold text-muted-foreground">
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-muted px-1.5 py-0.5 text-xs font-bold text-muted-foreground">
                   <Lock className="size-3" />
                   محمي
                 </span>
@@ -779,7 +797,7 @@ export function PrintBlockInspector({
                     key={k}
                     type="button"
                     onClick={() => onUpdateBlock(selectedBlock.id, { align: k })}
-                    className={`inline-flex h-7 items-center justify-center gap-1 rounded-lg border text-[11px] font-bold transition ${
+                    className={`inline-flex h-7 items-center justify-center gap-1 rounded-lg border text-xs font-bold transition ${
                       selectedBlock.align === k
                         ? "border-primary bg-primary/10 text-primary"
                         : "border-border bg-background text-muted-foreground hover:text-foreground"
@@ -802,7 +820,7 @@ export function PrintBlockInspector({
                 <button
                   type="button"
                   onClick={() => onUpdateBlock(selectedBlock.id, { italic: !selectedBlock.italic })}
-                  className={`h-7 rounded-lg border text-[11px] font-bold italic ${
+                  className={`h-7 rounded-lg border text-xs font-bold italic ${
                     selectedBlock.italic ? "border-primary bg-primary/10 text-primary" : "border-border bg-background text-muted-foreground"
                   }`}
                 >
@@ -811,7 +829,7 @@ export function PrintBlockInspector({
                 <button
                   type="button"
                   onClick={() => onUpdateBlock(selectedBlock.id, { underline: !selectedBlock.underline })}
-                  className={`h-7 rounded-lg border text-[11px] font-bold underline ${
+                  className={`h-7 rounded-lg border text-xs font-bold underline ${
                     selectedBlock.underline ? "border-primary bg-primary/10 text-primary" : "border-border bg-background text-muted-foreground"
                   }`}
                 >
@@ -821,14 +839,14 @@ export function PrintBlockInspector({
 
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <span className="mb-1 block text-[10.5px] font-bold text-muted-foreground">فاصل علوي</span>
+                  <span className="mb-1 block text-xs font-bold text-muted-foreground">فاصل علوي</span>
                   <div className="flex flex-wrap gap-1">
                     {DIVIDER_OPTIONS.map((o) => (
                       <button
                         key={o.value}
                         type="button"
                         onClick={() => onUpdateBlock(selectedBlock.id, { dividerTop: o.value })}
-                        className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${
+                        className={`rounded-md border px-1.5 py-0.5 text-xs font-bold ${
                           (selectedBlock.dividerTop ?? "none") === o.value
                             ? "border-primary bg-primary/10 text-primary"
                             : "border-border bg-background text-muted-foreground"
@@ -840,14 +858,14 @@ export function PrintBlockInspector({
                   </div>
                 </div>
                 <div>
-                  <span className="mb-1 block text-[10.5px] font-bold text-muted-foreground">فاصل سفلي</span>
+                  <span className="mb-1 block text-xs font-bold text-muted-foreground">فاصل سفلي</span>
                   <div className="flex flex-wrap gap-1">
                     {DIVIDER_OPTIONS.map((o) => (
                       <button
                         key={o.value}
                         type="button"
                         onClick={() => onUpdateBlock(selectedBlock.id, { dividerBottom: o.value })}
-                        className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${
+                        className={`rounded-md border px-1.5 py-0.5 text-xs font-bold ${
                           (selectedBlock.dividerBottom ?? "none") === o.value
                             ? "border-primary bg-primary/10 text-primary"
                             : "border-border bg-background text-muted-foreground"
@@ -862,11 +880,12 @@ export function PrintBlockInspector({
 
               {!isLocked && (
                 <div className="space-y-1.5 border-t border-border/60 pt-2">
-                  <span className="flex items-center gap-1 text-[10.5px] font-extrabold text-foreground">
+                  <span className="flex items-center gap-1 text-xs font-extrabold text-foreground">
                     <Code2 className="size-3 text-primary" />
                     شرط الإظهار البرمجي
                   </span>
                   <select
+                    aria-label="شرط الإظهار البرمجي"
                     value={selectedBlock.condition?.type ?? "always"}
                     onChange={(e) =>
                       onUpdateBlock(selectedBlock.id, {
@@ -876,7 +895,7 @@ export function PrintBlockInspector({
                         },
                       })
                     }
-                    className="h-8 w-full rounded-lg border border-input bg-background px-2 text-[11px] font-bold"
+                    className="h-8 w-full rounded-lg border border-input bg-background px-2 text-xs font-bold"
                   >
                     {CONDITION_OPTIONS.map((opt) => (
                       <option key={opt.value} value={opt.value}>
@@ -885,7 +904,7 @@ export function PrintBlockInspector({
                     ))}
                   </select>
                   {selectedBlock.condition?.type === "total_gte" && (
-                    <label className="flex items-center justify-between gap-2 text-[11px] font-bold">
+                    <label className="flex items-center justify-between gap-2 text-xs font-bold">
                       <span>الحد الأدنى (د.ع):</span>
                       <input
                         type="number"
@@ -906,7 +925,7 @@ export function PrintBlockInspector({
 
               {surface === "a4" && (
                 <div>
-                  <span className="mb-1 block text-[10.5px] font-bold text-muted-foreground">خلفية المكوّن (A4)</span>
+                  <span className="mb-1 block text-xs font-bold text-muted-foreground">خلفية المكوّن (A4)</span>
                   <div className="grid grid-cols-3 gap-1">
                     {(
                       [
@@ -919,7 +938,7 @@ export function PrintBlockInspector({
                         key={opt.v}
                         type="button"
                         onClick={() => onUpdateBlock(selectedBlock.id, { bgTint: opt.v })}
-                        className={`h-7 rounded-lg border text-[10.5px] font-bold ${
+                        className={`h-7 rounded-lg border text-xs font-bold ${
                           (selectedBlock.bgTint ?? "none") === opt.v
                             ? "border-primary bg-primary/10 text-primary"
                             : "border-border bg-background text-muted-foreground"
@@ -952,6 +971,7 @@ export function PrintBlockInspector({
                   <>
                     <input
                       type="text"
+                      aria-label="اسم الشركة القانوني"
                       placeholder="اسم الشركة الافتراضي من الإعدادات"
                       value={activeSurface.legalCompanyText}
                       onChange={(e) => onUpdateSurface({ legalCompanyText: e.target.value })}
@@ -965,6 +985,7 @@ export function PrintBlockInspector({
                 {activeSurface.showSubtitle && (
                   <input
                     type="text"
+                    aria-label="الوصف الفرعي للترويسة"
                     placeholder="الوصف الافتراضي (للطباعة والقرطاسية)"
                     value={activeSurface.subtitleText}
                     onChange={(e) => onUpdateSurface({ subtitleText: e.target.value })}
@@ -1043,7 +1064,7 @@ export function PrintBlockInspector({
                 <ToggleRow label="إظهار عنوان العميل" checked={activeSurface.showCustomerAddress} onChange={(v) => onUpdateSurface({ showCustomerAddress: v })} />
 
                 <div className="space-y-1.5 border-t border-border/60 pt-2">
-                  <span className="block text-[11px] font-extrabold text-muted-foreground">تخصيص مسميات الحقول</span>
+                  <span className="block text-xs font-extrabold text-muted-foreground">تخصيص مسميات الحقول</span>
                   <div className="grid grid-cols-2 gap-1.5">
                     {(
                       [
@@ -1058,6 +1079,7 @@ export function PrintBlockInspector({
                       <input
                         key={key}
                         type="text"
+                        aria-label={`تسمية حقل ${ph}`}
                         placeholder={ph}
                         value={activeSurface.metaLabels[key]}
                         onChange={(e) =>
@@ -1065,7 +1087,7 @@ export function PrintBlockInspector({
                             metaLabels: { ...activeSurface.metaLabels, [key]: e.target.value },
                           })
                         }
-                        className="h-7 rounded-lg border border-input bg-background px-2 text-[11px] font-bold"
+                        className="h-7 rounded-lg border border-input bg-background px-2 text-xs font-bold"
                       />
                     ))}
                   </div>
@@ -1084,7 +1106,7 @@ export function PrintBlockInspector({
                 <ToggleRow label="تظليل الصفوف المتبادلة (Zebra)" checked={activeSurface.tableZebra} onChange={(v) => onUpdateSurface({ tableZebra: v })} />
 
                 <div className="grid grid-cols-2 gap-2">
-                  <label className="flex items-center justify-between rounded-lg border border-border bg-background px-2 py-1 text-[11px] font-bold">
+                  <label className="flex items-center justify-between rounded-lg border border-border bg-background px-2 py-1 text-xs font-bold">
                     <span>خلفية الرأس</span>
                     <input
                       type="color"
@@ -1093,7 +1115,7 @@ export function PrintBlockInspector({
                       className="h-6 w-8 cursor-pointer rounded border-0 bg-transparent"
                     />
                   </label>
-                  <label className="flex items-center justify-between rounded-lg border border-border bg-background px-2 py-1 text-[11px] font-bold">
+                  <label className="flex items-center justify-between rounded-lg border border-border bg-background px-2 py-1 text-xs font-bold">
                     <span>نص الرأس</span>
                     <input
                       type="color"
@@ -1128,7 +1150,7 @@ export function PrintBlockInspector({
                 </div>
 
                 <div className="space-y-1.5 border-t border-border/60 pt-2">
-                  <span className="block text-[11px] font-extrabold text-muted-foreground">عروض الأعمدة (%)</span>
+                  <span className="block text-xs font-extrabold text-muted-foreground">عروض الأعمدة (%)</span>
                   <div className="grid grid-cols-2 gap-1.5">
                     {(
                       [
@@ -1159,7 +1181,7 @@ export function PrintBlockInspector({
                 </div>
 
                 <div className="space-y-1.5 border-t border-border/60 pt-2">
-                  <span className="block text-[11px] font-extrabold text-muted-foreground">ترتيب أعمدة الجدول</span>
+                  <span className="block text-xs font-extrabold text-muted-foreground">ترتيب أعمدة الجدول</span>
                   <div className="space-y-1">
                     {((activeSurface.tableColOrder?.length ? activeSurface.tableColOrder : DEFAULT_TABLE_COL_ORDER) as PrintTableColKey[]).map(
                       (colKey, idx, arr) => {
@@ -1183,27 +1205,29 @@ export function PrintBlockInspector({
                         return (
                           <div
                             key={colKey}
-                            className="flex items-center justify-between rounded-lg border border-border/70 bg-background px-2 py-1 text-[11px] font-bold"
+                            className="flex items-center justify-between rounded-lg border border-border/70 bg-background px-2 py-1 text-xs font-bold"
                           >
                             <span>{colNameMap[colKey]}</span>
                             <div className="flex items-center gap-0.5">
                               <button
                                 type="button"
                                 disabled={idx === 0}
+                                aria-label={`تحريك العمود ${colNameMap[colKey]} يميناً`}
                                 onClick={() => moveCol(-1)}
                                 className="inline-flex size-5 items-center justify-center rounded hover:bg-muted disabled:opacity-30"
                                 title="تحريك العمود يميناً"
                               >
-                                <ArrowUp className="size-3" />
+                                <ArrowUp aria-hidden className="size-3" />
                               </button>
                               <button
                                 type="button"
                                 disabled={idx === arr.length - 1}
+                                aria-label={`تحريك العمود ${colNameMap[colKey]} يساراً`}
                                 onClick={() => moveCol(1)}
                                 className="inline-flex size-5 items-center justify-center rounded hover:bg-muted disabled:opacity-30"
                                 title="تحريك العمود يساراً"
                               >
-                                <ArrowDown className="size-3" />
+                                <ArrowDown aria-hidden className="size-3" />
                               </button>
                             </div>
                           </div>
@@ -1214,7 +1238,7 @@ export function PrintBlockInspector({
                 </div>
 
                 <div className="space-y-1.5 border-t border-border/60 pt-2">
-                  <span className="block text-[11px] font-extrabold text-muted-foreground">عناوين الأعمدة</span>
+                  <span className="block text-xs font-extrabold text-muted-foreground">عناوين الأعمدة</span>
                   <div className="grid grid-cols-2 gap-1.5">
                     {(
                       [
@@ -1228,6 +1252,7 @@ export function PrintBlockInspector({
                       <input
                         key={key}
                         type="text"
+                        aria-label={`تسمية عمود ${ph}`}
                         placeholder={ph}
                         value={activeSurface.tableColLabels[key]}
                         onChange={(e) =>
@@ -1235,7 +1260,7 @@ export function PrintBlockInspector({
                             tableColLabels: { ...activeSurface.tableColLabels, [key]: e.target.value },
                           })
                         }
-                        className="h-7 rounded-lg border border-input bg-background px-2 text-[11px] font-bold"
+                        className="h-7 rounded-lg border border-input bg-background px-2 text-xs font-bold"
                       />
                     ))}
                   </div>
@@ -1266,7 +1291,7 @@ export function PrintBlockInspector({
                         key={st.v}
                         type="button"
                         onClick={() => onUpdateSurface({ totalsBoxStyle: st.v })}
-                        className={`h-7 rounded-lg border text-[11px] font-bold ${
+                        className={`h-7 rounded-lg border text-xs font-bold ${
                           activeSurface.totalsBoxStyle === st.v
                             ? "border-primary bg-primary/10 text-primary"
                             : "border-border bg-background"
@@ -1311,7 +1336,7 @@ export function PrintBlockInspector({
                             signatureLabels: [...activeSurface.signatureLabels, "اعتماد الإدارة"],
                           })
                         }
-                        className="inline-flex items-center gap-0.5 text-[11px] font-bold text-primary hover:underline"
+                        className="inline-flex items-center gap-0.5 text-xs font-bold text-primary hover:underline"
                       >
                         <Plus className="size-3" />
                         إضافة خانة
@@ -1322,6 +1347,7 @@ export function PrintBlockInspector({
                     <div key={idx} className="flex items-center gap-1">
                       <input
                         type="text"
+                        aria-label={`عنوان خانة التوقيع ${idx + 1}`}
                         value={lbl}
                         onChange={(e) => {
                           const next = [...activeSurface.signatureLabels];
@@ -1359,6 +1385,7 @@ export function PrintBlockInspector({
                 {activeSurface.showPhones && (
                   <textarea
                     rows={1}
+                    aria-label="أرقام التواصل المطبوعة"
                     placeholder="أرقام التواصل المطبوعة (اختياري)"
                     value={activeSurface.customPhonesText}
                     onChange={(e) => onUpdateSurface({ customPhonesText: e.target.value })}
@@ -1369,6 +1396,7 @@ export function PrintBlockInspector({
                 {activeSurface.showAddress && (
                   <input
                     type="text"
+                    aria-label="العنوان المطبوع"
                     placeholder="عنوان مخصّص (اختياري)"
                     value={activeSurface.customAddressText}
                     onChange={(e) => onUpdateSurface({ customAddressText: e.target.value })}
@@ -1379,6 +1407,7 @@ export function PrintBlockInspector({
                 {activeSurface.showSocialHandle && (
                   <input
                     type="text"
+                    aria-label="حسابات المتجر والتواصل"
                     value={activeSurface.socialHandle}
                     onChange={(e) => onUpdateSurface({ socialHandle: e.target.value })}
                     className="h-8 w-full rounded-lg border border-input bg-background px-2 font-mono text-xs"
@@ -1438,7 +1467,7 @@ export function PrintBlockInspector({
                                 rows: [...(selectedBlock.rows ?? []), { label: "حقل جديد", value: "{{invoiceNumber}}" }],
                               })
                             }
-                            className="inline-flex items-center gap-0.5 text-[11px] font-bold text-primary hover:underline"
+                            className="inline-flex items-center gap-0.5 text-xs font-bold text-primary hover:underline"
                           >
                             <Plus className="size-3" />
                             إضافة صف
@@ -1448,6 +1477,7 @@ export function PrintBlockInspector({
                           <div key={idx} className="grid grid-cols-[1fr_1fr_auto] items-center gap-1">
                             <input
                               type="text"
+                              aria-label={`تسمية الصف ${idx + 1}`}
                               value={rw.label}
                               placeholder="التسمية"
                               onChange={(e) => {
@@ -1455,10 +1485,11 @@ export function PrintBlockInspector({
                                 next[idx] = { ...rw, label: e.target.value };
                                 onUpdateBlock(selectedBlock.id, { rows: next });
                               }}
-                              className="h-7 rounded-md border border-input bg-background px-1.5 text-[11px] font-bold"
+                              className="h-7 rounded-md border border-input bg-background px-1.5 text-xs font-bold"
                             />
                             <input
                               type="text"
+                              aria-label={`قيمة الصف ${idx + 1}`}
                               value={rw.value}
                               placeholder="القيمة أو {{...}}"
                               onChange={(e) => {
@@ -1466,7 +1497,7 @@ export function PrintBlockInspector({
                                 next[idx] = { ...rw, value: e.target.value };
                                 onUpdateBlock(selectedBlock.id, { rows: next });
                               }}
-                              className="h-7 rounded-md border border-input bg-background px-1.5 text-[11px]"
+                              className="h-7 rounded-md border border-input bg-background px-1.5 text-xs"
                             />
                             <button
                               type="button"
@@ -1516,7 +1547,7 @@ export function PrintBlockInspector({
                             key={w.value}
                             type="button"
                             onClick={() => onUpdateBlock(selectedBlock.id, { fontWeight: w.value })}
-                            className={`h-7 rounded-lg border text-[11px] font-bold ${
+                            className={`h-7 rounded-lg border text-xs font-bold ${
                               (selectedBlock.fontWeight ?? "bold") === w.value
                                 ? "border-primary bg-primary/10 text-primary"
                                 : "border-border bg-background"
@@ -1550,7 +1581,7 @@ export function PrintBlockInspector({
 function VariableChips({ onInsert }: { onInsert: (token: string) => void }) {
   return (
     <div className="space-y-1">
-      <span className="block text-[10px] font-bold text-muted-foreground">إدراج متغير حي من الفاتورة:</span>
+      <span className="block text-xs font-bold text-muted-foreground">إدراج متغير حي من الفاتورة:</span>
       <div className="flex flex-wrap gap-1">
         {PRINT_TEMPLATE_VARIABLES.slice(0, 7).map((v) => (
           <button
@@ -1558,7 +1589,7 @@ function VariableChips({ onInsert }: { onInsert: (token: string) => void }) {
             type="button"
             onClick={() => onInsert(v.token)}
             title={v.token}
-            className="rounded-md border border-primary/30 bg-primary/8 px-1.5 py-0.5 text-[10px] font-bold text-primary hover:bg-primary/15"
+            className="rounded-md border border-primary/30 bg-primary/8 px-1.5 py-0.5 text-xs font-bold text-primary hover:bg-primary/15"
           >
             + {v.label}
           </button>
@@ -1613,10 +1644,11 @@ function NumericSlider({
   return (
     <div className="space-y-1">
       <div className="flex items-center justify-between gap-1 text-xs font-bold">
-        <span className={compact ? "text-[10.5px] text-muted-foreground" : ""}>{label}</span>
+        <span className={compact ? "text-xs text-muted-foreground" : ""}>{label}</span>
         <div className="flex items-center gap-0.5 rounded-md border border-border bg-background px-1">
           <input
             type="number"
+            aria-label={label}
             min={min}
             max={max}
             step={step}
@@ -1626,13 +1658,14 @@ function NumericSlider({
               if (Number.isFinite(n)) onChange(Math.min(max, Math.max(min, n)));
             }}
             dir="ltr"
-            className="w-11 bg-transparent py-0.5 text-center font-mono text-[10.5px] font-extrabold outline-none"
+            className="w-11 bg-transparent py-0.5 text-center font-mono text-xs font-extrabold outline-none"
           />
-          <span className="font-mono text-[9.5px] text-muted-foreground">{unit}</span>
+          <span className="font-mono text-xs text-muted-foreground">{unit}</span>
         </div>
       </div>
       <input
         type="range"
+        aria-label={label}
         min={min}
         max={max}
         step={step}

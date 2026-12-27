@@ -51,7 +51,7 @@ export function StoreTrustAndHelp({
             href={`https://wa.me/${toIraqiWhatsAppDigits(cleanWhatsapp)}`}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 rounded-full bg-[#0A6B53]/10 px-2.5 py-1 text-[11px] font-bold text-[#0A6B53] transition hover:bg-[#0A6B53]/15 dark:text-emerald-400"
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#0A6B53]/10 px-2.5 py-1 text-2xs font-bold text-[#0A6B53] transition hover:bg-[#0A6B53]/15 dark:text-emerald-400"
           >
             <MessageCircle aria-hidden className="size-3.5" />
             <span>مساعدة واتساب المباشرة</span>

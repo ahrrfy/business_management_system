@@ -226,12 +226,12 @@ export function PushNotificationPrompt({ className }: { className?: string }) {
     >
       <div className="flex items-center gap-2 min-w-0 flex-1">
         <div className="flex size-6 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
-          <Bell className="size-3.5 animate-pulse" aria-hidden />
+          <Bell className="size-3.5" aria-hidden />
         </div>
         <div className="min-w-0 flex-1 flex items-center gap-2 text-xs">
           <span className="font-bold text-foreground shrink-0">تفعيل إشعارات الهاتف الفورية</span>
           {isStandalonePwa() && (
-            <span className="inline-flex items-center gap-0.5 rounded-full bg-primary/10 px-1.5 py-0.2 text-[10px] text-primary shrink-0">
+            <span className="inline-flex items-center gap-0.5 rounded-full bg-primary/10 px-1.5 py-0.5 text-2xs text-primary shrink-0">
               <Smartphone className="size-2.5" aria-hidden />
               تطبيق مثبت
             </span>

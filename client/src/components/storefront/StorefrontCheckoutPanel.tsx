@@ -298,7 +298,7 @@ export function StorefrontCheckoutPanel({
               <button
                 type="button"
                 onClick={() => setPanel("cart")}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800 transition hover:bg-slate-50"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
               >
                 <ShoppingCart aria-hidden className="size-3.5" />
                 مراجعة السلة

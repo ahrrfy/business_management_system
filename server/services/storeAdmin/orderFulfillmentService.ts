@@ -11,6 +11,7 @@ import Decimal from "decimal.js";
 import { TRPCError } from "@trpc/server";
 import { withTxNamedLock } from "../../lib/mysqlNamedLock";
 import { appErrorMessage } from "@shared/errors";
+import { orderStatusLabel } from "@shared/onlineOrderStatus";
 import { mysqlCodeFrom } from "@shared/errorMap.ar";
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, like, lt, ne, or, sql, type SQL } from "drizzle-orm";
 import { ARABIC_FOLD_PAIRS, normalizeSearchText } from "@shared/searchNormalize";
@@ -53,6 +54,7 @@ import {
 } from "./loyaltyService";
 import {
   confirmCouponReservationForOnlineOrder,
+  unconfirmCouponReservationForOnlineOrder,
   lockCouponForSale,
   releaseCouponReservationForOnlineOrder,
   reserveCouponForOnlineOrder,
@@ -68,7 +70,6 @@ import {
   type StorefrontPricingBenefitType,
 } from "../onlineOrderService";
 import { normalizeIraqPhoneE164 } from "../../lib/phone";
-import { orderStatusLabel } from "@shared/onlineOrderStatus";
 import { GOVERNORATES, governorateById, isBaghdadGovernorate } from "@shared/governorates";
 import { computeDeliveryFee, type DeliveryPricingRuleInput } from "@shared/deliveryPricing";
 import type { OnlineOrderLifecycle } from "@shared/onlineOrderLifecycle";
@@ -847,7 +848,10 @@ export async function setOnlineOrderStatus(
     const from = order.status as OnlineOrderStatus;
     if (from === input.status) return { id: input.id, from, to: input.status };
     if (!ALLOWED_TRANSITIONS[from].includes(input.status)) {
-      throw new TRPCError({ code: "BAD_REQUEST", message: `انتقال غير مسموح: ${from} ← ${input.status}` });
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: `انتقال حالة الطلب غير مسموح: من «${orderStatusLabel(from)}» إلى «${orderStatusLabel(input.status)}»`,
+      });
     }
     if (from === "PENDING" && input.status === "CONFIRMED") {
       // صف الطلب مقفول أعلاه؛ ساعة MySQL نفسها تمنع سباق التأكيد مع عامل الانتهاء.
@@ -2436,7 +2440,33 @@ export async function updateOnlineOrderContact(
     }
 
     const isConfirming = input.contactStatus === "CALLED_CONFIRMED" && order.status === "PENDING";
-    const nextStatus = isConfirming ? "CONFIRMED" : order.status;
+    const isRevertingConfirmation =
+      order.status === "CONFIRMED" &&
+      order.invoiceId == null &&
+      (input.contactStatus === "NOT_CONTACTED" ||
+        input.contactStatus === "NO_ANSWER" ||
+        input.contactStatus === "RETRY");
+    if (isRevertingConfirmation) {
+      const [restoredWindow] = await tx
+        .select({
+          reservationExpiresAt: sql<Date>`COALESCE(\`onlineOrders\`.\`reservationExpiresAt\`, DATE_ADD(\`onlineOrders\`.\`orderDate\`, INTERVAL 24 HOUR))`,
+        })
+        .from(onlineOrders)
+        .where(eq(onlineOrders.id, input.id))
+        .limit(1);
+      if (restoredWindow?.reservationExpiresAt) {
+        await unconfirmCouponReservationForOnlineOrder(
+          tx,
+          input.id,
+          new Date(restoredWindow.reservationExpiresAt),
+        );
+      }
+    }
+    const nextStatus = isConfirming
+      ? "CONFIRMED"
+      : isRevertingConfirmation
+        ? "PENDING"
+        : order.status;
     const patch: Record<string, any> = {
       contactStatus: input.contactStatus,
       contactNotes: input.contactNotes !== undefined ? input.contactNotes : order.contactNotes,

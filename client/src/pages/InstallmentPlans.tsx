@@ -238,8 +238,10 @@ export default function InstallmentPlans() {
       <div className="flex flex-wrap items-end gap-3">
         {isCrossBranchUser && (
           <div className="space-y-1">
-            <Label className="text-xs">الفرع</Label>
+            <Label htmlFor="inst-branch-filter" className="text-xs">الفرع</Label>
             <AppSelect
+              id="inst-branch-filter"
+              aria-label="الفرع"
               value={String(branchFilter ?? "")}
               onValueChange={(value) => { setBranchFilter(value ? Number(value) : undefined); setOffset(0); }}
               className="h-9 border-input px-3 text-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
@@ -252,8 +254,10 @@ export default function InstallmentPlans() {
           </div>
         )}
         <div className="space-y-1">
-          <Label className="text-xs">الحالة</Label>
+          <Label htmlFor="inst-status-filter" className="text-xs">الحالة</Label>
           <AppSelect
+            id="inst-status-filter"
+            aria-label="الحالة"
             value={statusFilter}
             onValueChange={(value) => { setStatusFilter(value as typeof statusFilter); setOffset(0); }}
             className="h-9 border-input px-3 text-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
@@ -284,12 +288,12 @@ export default function InstallmentPlans() {
           />
         </div>
         <div className="space-y-1">
-          <Label className="text-xs">أُنشئت من</Label>
-          <Input type="date" dir="ltr" value={from} onChange={(e) => { setFrom(e.target.value); setOffset(0); }} className="h-9" />
+          <Label htmlFor="inst-from-date" className="text-xs">أُنشئت من</Label>
+          <Input id="inst-from-date" aria-label="أُنشئت من" type="date" dir="ltr" value={from} onChange={(e) => { setFrom(e.target.value); setOffset(0); }} className="h-9" />
         </div>
         <div className="space-y-1">
-          <Label className="text-xs">أُنشئت إلى</Label>
-          <Input type="date" dir="ltr" value={to} onChange={(e) => { setTo(e.target.value); setOffset(0); }} className="h-9" />
+          <Label htmlFor="inst-to-date" className="text-xs">أُنشئت إلى</Label>
+          <Input id="inst-to-date" aria-label="أُنشئت إلى" type="date" dir="ltr" value={to} onChange={(e) => { setTo(e.target.value); setOffset(0); }} className="h-9" />
         </div>
         <Button variant="outline" size="sm" onClick={() => list.refetch()} className="gap-1.5">
           <RotateCcw className="size-3.5" aria-hidden /> تحديث
@@ -655,8 +659,10 @@ function CreatePlanDialog({
             </div>
             {canCrossBranches && (
               <div className="space-y-1">
-                <Label>الفرع *</Label>
+                <Label htmlFor="inst-create-branch">الفرع *</Label>
                 <AppSelect
+                  id="inst-create-branch"
+                  aria-label="الفرع"
                   value={String(effectiveBranch ?? "")}
                   onValueChange={(value) => {
                     setBranchId(value ? Number(value) : null);
@@ -711,7 +717,7 @@ function CreatePlanDialog({
             <div className="space-y-1">
               <Label>إجمالي الخطة الحي (د.ع)</Label>
               <MoneyInput value={total} onChange={() => {}} ariaLabel="إجمالي الخطة الحي" readOnly />
-              <p className="text-[11px] text-muted-foreground">مشتق من إجمالي الفاتورة ناقص المدفوع والمرتجع، ويُعاد التحقق منه عند الحفظ تحت القفل.</p>
+              <p className="text-2xs text-muted-foreground">مشتق من إجمالي الفاتورة ناقص المدفوع والمرتجع، ويُعاد التحقق منه عند الحفظ تحت القفل.</p>
             </div>
             <div className="space-y-1 sm:col-span-2">
               <p className="rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
@@ -724,8 +730,10 @@ function CreatePlanDialog({
           <div className="rounded-lg border bg-muted/30 p-3">
             <div className="flex flex-wrap items-end gap-3">
               <div className="space-y-1">
-                <Label className="text-xs">عدد الأقساط</Label>
+                <Label htmlFor="inst-count" className="text-xs">عدد الأقساط</Label>
                 <Input
+                  id="inst-count"
+                  aria-label="عدد الأقساط"
                   type="number"
                   min={1}
                   max={60}
@@ -736,12 +744,14 @@ function CreatePlanDialog({
                 />
               </div>
               <div className="space-y-1">
-                <Label className="text-xs">أول استحقاق</Label>
-                <Input type="date" value={firstDue} min={todayYmd()} onChange={(e) => setFirstDue(e.target.value)} className="h-9 w-40" dir="ltr" />
+                <Label htmlFor="inst-first-due" className="text-xs">أول استحقاق</Label>
+                <Input id="inst-first-due" aria-label="أول استحقاق" type="date" value={firstDue} min={todayYmd()} onChange={(e) => setFirstDue(e.target.value)} className="h-9 w-40" dir="ltr" />
               </div>
               <div className="space-y-1">
-                <Label className="text-xs">الفاصل (أيام)</Label>
+                <Label htmlFor="inst-interval-days" className="text-xs">الفاصل (أيام)</Label>
                 <Input
+                  id="inst-interval-days"
+                  aria-label="الفاصل بالأيام"
                   type="number"
                   min={1}
                   max={365}
@@ -777,7 +787,7 @@ function CreatePlanDialog({
                       <TableRow key={i}>
                         <TableCell className="text-center tabular-nums">{i + 1}</TableCell>
                         <TableCell>
-                          <Input type="date" value={l.dueDate} onChange={(e) => updateLine(i, { dueDate: e.target.value })} className="h-8 w-36" dir="ltr" />
+                          <Input aria-label={`تاريخ استحقاق القسط ${i + 1}`} type="date" value={l.dueDate} onChange={(e) => updateLine(i, { dueDate: e.target.value })} className="h-8 w-36" dir="ltr" />
                         </TableCell>
                         <TableCell>
                           <MoneyInput value={l.amount} onChange={(v) => updateLine(i, { amount: v })} className="h-8 w-32" ariaLabel={`مبلغ القسط ${i + 1}`} />
@@ -805,8 +815,8 @@ function CreatePlanDialog({
           )}
 
           <div className="space-y-1">
-            <Label>ملاحظات</Label>
-            <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} maxLength={1000} placeholder="اتفاق التقسيط، ضمانات، …" />
+            <Label htmlFor="inst-plan-notes">ملاحظات</Label>
+            <Textarea id="inst-plan-notes" aria-label="ملاحظات" value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} maxLength={1000} placeholder="اتفاق التقسيط، ضمانات، …" />
           </div>
         </div>
 
@@ -996,8 +1006,10 @@ function PayLineDialog({
 
         <div className="space-y-3">
           <div className="space-y-1">
-            <Label>طريقة السداد</Label>
+            <Label htmlFor="inst-pay-method">طريقة السداد</Label>
             <AppSelect
+              id="inst-pay-method"
+              aria-label="طريقة السداد"
               value={method}
               disabled={approval != null || (externalConfirmed && method !== "CASH")}
               onValueChange={(value) => {
@@ -1076,8 +1088,8 @@ function PayLineDialog({
             يدخل الخزينة نقداً: <span dir="ltr">{method === "CASH" ? fmt(target.amount) : "0"}</span> د.ع · يُسجَّل غير نقدي: <span dir="ltr">{method !== "CASH" ? fmt(target.amount) : "0"}</span> د.ع · المتبقي على القسط: <span dir="ltr">0</span> د.ع
           </div>
           <div className="space-y-1">
-            <Label>ملاحظة</Label>
-            <Input value={note} onChange={(e) => setNote(e.target.value)} maxLength={255} placeholder="اختياري" />
+            <Label htmlFor="inst-pay-note">ملاحظة</Label>
+            <Input id="inst-pay-note" aria-label="ملاحظة" value={note} onChange={(e) => setNote(e.target.value)} maxLength={255} placeholder="اختياري" />
           </div>
           <div className="space-y-1">
             <Label>مُرفَق السند (اختياري)</Label>

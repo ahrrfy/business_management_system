@@ -253,20 +253,43 @@ function CustomerComplaintsView() {
       <Card className="border-border/70 shadow-xs">
         <CardContent className="space-y-3 p-3">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2.5">
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
               <span className="text-xs font-semibold text-muted-foreground">محطة الطباعة والعمل:</span>
-              <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-border/75 bg-muted/55 p-1">
+              <div
+                role="tablist"
+                aria-label="محطة الطباعة والعمل"
+                onKeyDown={(e) => {
+                  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+                  const idx = PRINTING_STATIONS.findIndex((s) => s.id === stationFilter);
+                  if (idx < 0 || PRINTING_STATIONS.length < 2) return;
+                  e.preventDefault();
+                  const delta = e.key === "ArrowLeft" ? 1 : -1;
+                  const nextIdx = (idx + delta + PRINTING_STATIONS.length) % PRINTING_STATIONS.length;
+                  const next = PRINTING_STATIONS[nextIdx];
+                  if (next) {
+                    setStationFilter(next.id);
+                    const tabs = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+                    tabs[nextIdx]?.focus();
+                  }
+                }}
+                className="inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              >
                 {PRINTING_STATIONS.map((station) => {
                   const isActive = stationFilter === station.id;
                   return (
                     <button
                       key={station.id}
                       type="button"
+                      role="tab"
+                      aria-selected={isActive}
                       onClick={() => setStationFilter(station.id)}
+                      onFocus={(e) =>
+                        e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })
+                      }
                       className={cn(
-                        "inline-flex h-7 cursor-pointer select-none items-center rounded-lg border px-2.5 text-xs font-bold transition-all duration-150",
+                        "inline-flex h-7 shrink-0 cursor-pointer select-none items-center whitespace-nowrap rounded-lg border px-2.5 text-xs font-bold transition-all duration-150 outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]",
                         isActive
-                          ? "border-border/80 bg-card text-foreground shadow-xs"
+                          ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
                           : "border-transparent text-muted-foreground hover:bg-background/60 hover:text-foreground",
                       )}
                     >
@@ -279,9 +302,25 @@ function CustomerComplaintsView() {
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
               <span className="text-xs font-semibold text-muted-foreground">حالة الشكوى:</span>
-              <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-border/75 bg-muted/55 p-1">
+              <div
+                role="tablist"
+                aria-label="حالة الشكوى"
+                onKeyDown={(e) => {
+                  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+                  const order = ["ALL", "NEW", "IN_PROGRESS", "RESOLVED", "CLOSED"] as const;
+                  const idx = order.indexOf(statusFilter as (typeof order)[number]);
+                  if (idx < 0) return;
+                  e.preventDefault();
+                  const delta = e.key === "ArrowLeft" ? 1 : -1;
+                  const nextIdx = (idx + delta + order.length) % order.length;
+                  setStatusFilter(order[nextIdx]!);
+                  const tabs = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+                  tabs[nextIdx]?.focus();
+                }}
+                className="inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              >
                 {[
                   { id: "ALL", label: "كافة الحالات" },
                   { id: "NEW", label: "جديدة" },
@@ -294,11 +333,16 @@ function CustomerComplaintsView() {
                     <button
                       key={status.id}
                       type="button"
+                      role="tab"
+                      aria-selected={isActive}
                       onClick={() => setStatusFilter(status.id)}
+                      onFocus={(e) =>
+                        e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })
+                      }
                       className={cn(
-                        "inline-flex h-7 cursor-pointer select-none items-center rounded-lg border px-2.5 text-xs font-bold transition-all duration-150",
+                        "inline-flex h-7 shrink-0 cursor-pointer select-none items-center whitespace-nowrap rounded-lg border px-2.5 text-xs font-bold transition-all duration-150 outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]",
                         isActive
-                          ? "border-border/80 bg-card text-foreground shadow-xs"
+                          ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
                           : "border-transparent text-muted-foreground hover:bg-background/60 hover:text-foreground",
                       )}
                     >
@@ -365,7 +409,7 @@ function CustomerComplaintsView() {
                 <CardContent className="p-4 space-y-3 flex-1 flex flex-col justify-between">
                   <div className="space-y-3">
                     <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-1">
+                      <div role="img" aria-label={`التقييم ${item.rating} من 5`} className="flex items-center gap-1">
                         {Array.from({ length: 5 }).map((_, i) => (
                           <Star
                             key={i}
@@ -373,7 +417,7 @@ function CustomerComplaintsView() {
                               "size-3.5",
                               i < item.rating
                                 ? "fill-primary text-primary"
-                                : "text-muted-foreground/30",
+                                : "text-muted-foreground/50",
                             )}
                             aria-hidden
                           />
@@ -387,7 +431,7 @@ function CustomerComplaintsView() {
                               ? "secondary"
                               : "outline"
                         }
-                        className="text-[10px]"
+                        className="text-2xs"
                       >
                         {statusLabel}
                       </Badge>
@@ -405,7 +449,7 @@ function CustomerComplaintsView() {
                       )}
                     </div>
 
-                    <div className="flex flex-wrap gap-1.5 text-[11px]">
+                    <div className="flex flex-wrap gap-1.5 text-2xs">
                       <span className="rounded-md bg-accent px-2 py-0.5 text-muted-foreground">
                         {categoryLabel}
                       </span>
@@ -423,13 +467,13 @@ function CustomerComplaintsView() {
                     {/* شارات إضافية: كوبون الترضية أو دعوة تقييم خرائط Google */}
                     <div className="flex flex-wrap gap-1.5 pt-1">
                       {item.giftCouponCode && (
-                        <Badge variant="outline" className="text-[10px] text-[var(--sem-warn)] border-[var(--sem-warn)]/30 gap-1 bg-[var(--sem-warn-bg)]">
+                        <Badge variant="outline" className="text-2xs text-[var(--sem-warn)] border-[var(--sem-warn)]/30 gap-1 bg-[var(--sem-warn-bg)]">
                           <Gift className="size-3" aria-hidden />
                           <span>كوبون ترضية: #{item.giftCouponCode}</span>
                         </Badge>
                       )}
                       {item.googleReviewInviteSent && (
-                        <Badge variant="outline" className="text-[10px] text-[var(--sem-pos)] border-[var(--sem-pos)]/30 gap-1 bg-[var(--sem-pos-bg)]">
+                        <Badge variant="outline" className="text-2xs text-[var(--sem-pos)] border-[var(--sem-pos)]/30 gap-1 bg-[var(--sem-pos-bg)]">
                           <CheckCircle2 className="size-3" aria-hidden />
                           <span>تم إرسال دعوة Google</span>
                         </Badge>
@@ -663,7 +707,7 @@ const tabClass = cn(
   "text-muted-foreground hover:bg-background/60 hover:text-foreground",
   "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
   "active:scale-[0.98]",
-  "data-[state=active]:border-border/80 data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-xs",
+  "data-[state=active]:border-border/80 data-[state=active]:bg-[var(--macos-pill-bg,var(--card))] data-[state=active]:font-semibold data-[state=active]:text-foreground data-[state=active]:shadow-[var(--macos-pill-shadow)] dark:data-[state=active]:border-[#2a3850]",
 );
 
 function CrmWingTabs({
@@ -766,7 +810,7 @@ function CrmWingTabs({
       <div className="mx-auto w-full min-w-0 max-w-7xl px-2 sm:px-4">
         <TabsPrimitive.List
           aria-label={ariaLabel}
-          className="inline-flex min-w-0 max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-muted/55 p-1 scroll-px-1 [scrollbar-width:none] md:flex-wrap md:overflow-x-visible [&::-webkit-scrollbar]:hidden"
+          className="inline-flex min-w-0 max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] backdrop-blur-lg scroll-px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
           {visible.map((t) => (
             <TabsPrimitive.Trigger
@@ -903,7 +947,21 @@ export default function CrmHub() {
         <div
           role="tablist"
           aria-label="أجنحة إدارة العملاء والعمليات"
-          className="flex flex-nowrap items-center gap-1 overflow-x-auto scrollbar-none rounded-xl border border-border/75 bg-muted/55 p-1"
+          onKeyDown={(e) => {
+            if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+            const idx = visibleWingConfigs.findIndex((w) => w.id === activeWing);
+            if (idx < 0 || visibleWingConfigs.length < 2) return;
+            e.preventDefault();
+            const delta = e.key === "ArrowLeft" ? 1 : -1;
+            const nextIdx = (idx + delta + visibleWingConfigs.length) % visibleWingConfigs.length;
+            const next = visibleWingConfigs[nextIdx];
+            if (next) {
+              handleSelectWing(next.id);
+              const tabs = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+              tabs[nextIdx]?.focus();
+            }
+          }}
+          className="flex flex-nowrap items-center gap-1 overflow-x-auto scrollbar-none rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] backdrop-blur-lg [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
           {visibleWingConfigs.map((wing) => {
             const WingIcon = wing.icon;
@@ -915,12 +973,15 @@ export default function CrmHub() {
                 role="tab"
                 aria-selected={isSelected}
                 onClick={() => handleSelectWing(wing.id)}
+                onFocus={(e) =>
+                  e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })
+                }
                 className={cn(
                   "inline-flex h-8 flex-1 shrink-0 min-w-[115px] sm:min-w-[130px] items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-xs font-bold transition-all duration-150 select-none cursor-pointer outline-none",
                   isSelected
-                    ? "border-border/80 bg-card text-foreground shadow-xs"
-                    : "border-transparent bg-transparent text-muted-foreground hover:bg-background/60 hover:text-foreground",
-                  "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
+                    ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+                    : "border-transparent bg-transparent text-muted-foreground hover:text-foreground",
+                  "focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]",
                 )}
               >
                 <WingIcon className="size-3.5 shrink-0" aria-hidden />

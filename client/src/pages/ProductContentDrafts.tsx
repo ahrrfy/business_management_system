@@ -139,7 +139,7 @@ export default function ProductContentDrafts() {
             >
               {row.original.productName}
             </Link>
-            <span className="text-[10px] text-muted-foreground">
+            <span className="text-2xs text-muted-foreground">
               #{row.original.productId}
             </span>
           </div>
@@ -164,7 +164,7 @@ export default function ProductContentDrafts() {
             <div className="grid gap-1.5 py-1 text-xs">
               <div className="grid gap-1 sm:grid-cols-2">
                 <div className="rounded-md border border-border/60 bg-muted/20 px-2 py-1">
-                  <span className="block text-[10px] font-semibold text-muted-foreground">
+                  <span className="block text-2xs font-semibold text-muted-foreground">
                     عنوان المتجر (SEO)
                   </span>
                   <span className="whitespace-pre-wrap break-words text-foreground font-medium">
@@ -172,7 +172,7 @@ export default function ProductContentDrafts() {
                   </span>
                 </div>
                 <div className="rounded-md border border-border/60 bg-muted/20 px-2 py-1">
-                  <span className="block text-[10px] font-semibold text-muted-foreground">
+                  <span className="block text-2xs font-semibold text-muted-foreground">
                     تسمية الكاشير المختصرة
                   </span>
                   <span className="whitespace-pre-wrap break-words text-foreground font-medium">
@@ -181,7 +181,7 @@ export default function ProductContentDrafts() {
                 </div>
               </div>
               <div className="rounded-md border border-border/60 bg-muted/20 px-2 py-1">
-                <span className="block text-[10px] font-semibold text-muted-foreground">
+                <span className="block text-2xs font-semibold text-muted-foreground">
                   الوصف الكامل
                 </span>
                 <p className="whitespace-pre-wrap break-words leading-relaxed text-foreground">
@@ -189,7 +189,7 @@ export default function ProductContentDrafts() {
                 </p>
               </div>
               <div className="rounded-md border border-border/60 bg-muted/20 px-2 py-1">
-                <span className="block text-[10px] font-semibold text-muted-foreground">
+                <span className="block text-2xs font-semibold text-muted-foreground">
                   النص التسويقي
                 </span>
                 <p className="whitespace-pre-wrap break-words leading-relaxed text-foreground">
@@ -206,19 +206,19 @@ export default function ProductContentDrafts() {
         cell: ({ row }) => (
           <div className="flex flex-col gap-1">
             <div className="flex flex-wrap items-center gap-1">
-              <Badge variant={row.original.status === "APPROVED" ? "default" : "outline"} className="w-fit text-[10px]">
+              <Badge variant={row.original.status === "APPROVED" ? "default" : "outline"} className="w-fit text-2xs">
                 {row.original.status === "APPROVED" ? "معتمدة بانتظار التطبيق" : "مسودة جديدة"}
               </Badge>
-              <Badge variant="outline" className="w-fit text-[10px]">
+              <Badge variant="outline" className="w-fit text-2xs">
                 {row.original.promptVersion.includes("vision") ? "بصري" : "نصي"}
               </Badge>
             </div>
             {row.original.eventsCount > 0 && (
-              <span className="text-[10px] text-muted-foreground whitespace-pre-wrap break-words">
+              <span className="text-2xs text-muted-foreground whitespace-pre-wrap break-words">
                 سجل التدقيق: {row.original.eventsCount} حدث{row.original.lastEventNote ? ` — ${row.original.lastEventNote}` : ""}
               </span>
             )}
-            <span dir="ltr" className="text-[10px] text-muted-foreground tabular-nums">
+            <span dir="ltr" className="text-2xs text-muted-foreground tabular-nums">
               {dateFmt.format(new Date(row.original.createdAt))}
             </span>
           </div>

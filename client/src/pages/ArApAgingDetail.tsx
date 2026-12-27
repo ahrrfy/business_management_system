@@ -135,7 +135,7 @@ export default function ArApAgingDetail() {
         cell: ({ row }) => (
           <div className="flex flex-col items-start gap-0.5 text-xs">
             <span className="font-mono tabular-nums"><bdi dir="ltr">{row.original.date}</bdi></span>
-            <div className="flex flex-wrap items-center gap-1 text-[11px] text-muted-foreground">
+            <div className="flex flex-wrap items-center gap-1 text-2xs text-muted-foreground">
               {row.original.dueDate && (
                 <span title="تاريخ الاستحقاق">
                   استحقاق: <span className="font-mono tabular-nums"><bdi dir="ltr">{row.original.dueDate}</bdi></span>
@@ -242,8 +242,10 @@ export default function ArApAgingDetail() {
       filters={
         <div className="flex flex-wrap items-end gap-3">
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground">النوع</label>
+            <label htmlFor="aging-detail-side" className="text-2xs text-muted-foreground">النوع</label>
             <AppSelect
+              id="aging-detail-side"
+              aria-label="النوع"
               className="h-9"
               value={side}
               onValueChange={(value) => setSide(value as Side)}
@@ -253,8 +255,10 @@ export default function ArApAgingDetail() {
             </AppSelect>
           </div>
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground">الفرع</label>
+            <label htmlFor="aging-detail-branch" className="text-2xs text-muted-foreground">الفرع</label>
             <AppSelect
+              id="aging-detail-branch"
+              aria-label="الفرع"
               className="h-9"
               value={String(branchId)}
               onValueChange={(value) => setBranchId(value ? Number(value) : "")}
@@ -268,14 +272,14 @@ export default function ArApAgingDetail() {
             </AppSelect>
           </div>
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground">الشريحة العمرية</label>
-            <AppSelect className="h-9" value={bucket} onValueChange={(value) => setBucket(value)}>
+            <label htmlFor="aging-detail-bucket" className="text-2xs text-muted-foreground">الشريحة العمرية</label>
+            <AppSelect id="aging-detail-bucket" aria-label="الشريحة العمرية" className="h-9" value={bucket} onValueChange={(value) => setBucket(value)}>
               <option value="">الكل</option>
               {BUCKET_OPTIONS.map((b) => (<option key={b} value={b}>{b}</option>))}
             </AppSelect>
           </div>
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground">بحث</label>
+            <label className="text-2xs text-muted-foreground">بحث</label>
             <UnifiedSearchInput
               barcode={false}
               debounceMs={0}

@@ -33,7 +33,7 @@ function WageDiffList({ from, to }: { from: unknown; to: unknown }) {
   const rows = describeWageDiff(from as WageProfileShape | null, to as WageProfileShape | null);
   if (!rows.length) return null;
   return (
-    <ul className="mt-1 space-y-0.5 text-[11px]">
+    <ul className="mt-1 space-y-0.5 text-2xs">
       {rows.map((r, i) => (
         <li key={`${r.key}-${i}`} className="flex flex-wrap items-baseline justify-end gap-1">
           <span className="text-muted-foreground">{r.label}:</span>
@@ -166,7 +166,7 @@ export function PromotionsListSection({
       cell: ({ row }) => (
         <div className="flex items-center gap-2">
           <EmpAvatar name={row.original.employeeName} color={row.original.colorTag} photoUrl={row.original.photoUrl} sizePx={28} />
-          <span className="text-[13px] font-medium">{row.original.employeeName}</span>
+          <span className="text-sm font-medium">{row.original.employeeName}</span>
         </div>
       ),
     },
@@ -180,7 +180,7 @@ export function PromotionsListSection({
       id: "toTitle",
       header: "إلى مسمّى",
       accessorFn: (p) => p.toTitle || "—",
-      cell: ({ row }) => <span className="text-[13px] font-medium">{row.original.toTitle || "—"}</span>,
+      cell: ({ row }) => <span className="text-sm font-medium">{row.original.toTitle || "—"}</span>,
     },
     {
       id: "salaryChange",
@@ -195,7 +195,7 @@ export function PromotionsListSection({
             <span className="font-medium text-money-positive">{p.toSalary != null ? iqd(p.toSalary) : "—"}</span>
             {p.toWage != null && (
               <div dir="rtl">
-                <span className="mt-0.5 flex items-center justify-end gap-1 text-[11px] text-muted-foreground">
+                <span className="mt-0.5 flex items-center justify-end gap-1 text-2xs text-muted-foreground">
                   <Wallet aria-hidden className="size-3" /> حزمة أجر
                 </span>
                 <WageDiffList from={p.fromWage} to={p.toWage} />
@@ -213,7 +213,7 @@ export function PromotionsListSection({
       accessorFn: (p) => promoStatusLabel(p.status),
       meta: { kind: "status" },
       cell: ({ row }) => (
-        <span className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ${promoStatusCls[row.original.status] ?? "bg-muted text-muted-foreground"}`}>
+        <span className={`inline-flex rounded-full px-2 py-0.5 text-2xs font-medium ${promoStatusCls[row.original.status] ?? "bg-muted text-muted-foreground"}`}>
           {promoStatusLabel(row.original.status)}
         </span>
       ),

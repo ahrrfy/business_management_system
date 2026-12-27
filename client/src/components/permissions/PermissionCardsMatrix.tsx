@@ -134,6 +134,7 @@ export function PermissionCardsMatrix({
         <label className="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer">
           <span>{seesCost ? "التكلفة مرئية" : "التكلفة محجوبة"}</span>
           <Switch
+            aria-label="رؤية أسعار التكلفة وهوامش الربح"
             checked={seesCost}
             disabled={disabled || baseRole === "admin"}
             onCheckedChange={handleToggleCostVisibility}
@@ -189,12 +190,12 @@ export function PermissionCardsMatrix({
                         {card.title}
                       </h4>
                       {state.level === "CUSTOM" && (
-                        <Badge variant="outline" className="text-[10px] border-primary/40 text-primary">
+                        <Badge variant="outline" className="text-2xs border-primary/40 text-primary">
                           مخصّص ({state.enabledCount}/{state.totalCount})
                         </Badge>
                       )}
                       {mode === "user" && state.hasUserOverrides && (
-                        <Badge variant="secondary" className="text-[10px]">
+                        <Badge variant="secondary" className="text-2xs">
                           استثناء فردي
                         </Badge>
                       )}
@@ -205,7 +206,7 @@ export function PermissionCardsMatrix({
                   </div>
                 </div>
 
-                <span className="shrink-0 rounded-md bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
+                <span className="shrink-0 rounded-md bg-muted px-2 py-0.5 font-mono text-xs text-muted-foreground tabular-nums">
                   {state.enabledCount}/{state.totalCount}
                 </span>
               </div>
@@ -294,7 +295,7 @@ export function PermissionCardsMatrix({
                           : null,
                       );
                     }}
-                    className="h-7 px-2 text-[11px] gap-1 text-muted-foreground"
+                    className="h-7 px-2 text-xs gap-1 text-muted-foreground"
                   >
                     <RotateCcw aria-hidden strokeWidth={1.75} className="size-3" />
                     <span>إرجاع لوراثة الدور</span>
@@ -314,6 +315,7 @@ export function PermissionCardsMatrix({
                       className="size-3.5 text-muted-foreground absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
                     />
                     <Input
+                      aria-label={`بحث في عمليات ${card.title}`}
                       value={cardSearch}
                       onChange={(e) => setCardSearch(e.target.value)}
                       placeholder="ابحث داخل عمليات هذه البطاقة..."
@@ -353,12 +355,12 @@ export function PermissionCardsMatrix({
                               {op.label}
                             </span>
                             {userOverridden && (
-                              <Badge variant="outline" className="text-[10px] px-1 py-0">
+                              <Badge variant="outline" className="text-2xs px-1 py-0">
                                 استثناء
                               </Badge>
                             )}
                           </div>
-                          <code className="shrink-0 font-mono text-[10px] text-muted-foreground" dir="ltr">
+                          <code className="shrink-0 font-mono text-2xs text-muted-foreground" dir="ltr">
                             {op.path}
                           </code>
                         </label>

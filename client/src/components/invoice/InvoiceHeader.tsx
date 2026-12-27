@@ -16,7 +16,7 @@ import {
 import { trpc } from "@/lib/trpc";
 import { notify } from "@/lib/notify";
 import { cn } from "@/lib/utils";
-import { useRef, useState, type Dispatch } from "react";
+import { cloneElement, isValidElement, useId, useRef, useState, type Dispatch, type ReactElement } from "react";
 import {
   FileText, Hash, Calendar, Building, User, Factory, Tag,
   ClipboardList, Clock, DollarSign, UserCheck, Pin, CalendarDays, NotebookPen, Loader2,
@@ -77,14 +77,18 @@ function FieldGroup({
   required?: boolean;
   children: React.ReactNode;
 }) {
+  const autoId = useId();
+  const rawEl = isValidElement(children) ? (children as ReactElement<{ id?: string }>) : null;
+  const bindable = rawEl && (rawEl.type === Input || rawEl.type === MoneyInput) ? rawEl : null;
+  const controlId = bindable ? (bindable.props.id ?? autoId) : undefined;
   return (
     <div className="flex flex-col gap-0.5">
-      <Label className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-muted-foreground">
+      <Label htmlFor={controlId} className="flex items-center gap-1 text-xs font-semibold text-muted-foreground">
         {Icon && <Icon aria-hidden className="size-3 opacity-70" />}
         {label}
         {required && <span className="text-destructive">*</span>}
       </Label>
-      {children}
+      {bindable ? cloneElement(bindable, { id: controlId }) : children}
     </div>
   );
 }
@@ -102,7 +106,7 @@ function HeaderSection({
 }) {
   return (
     <div>
-      <div className="mb-1 flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-primary">
+      <div className="mb-1 flex items-center gap-1 text-xs font-bold text-primary">
         {Icon && <Icon aria-hidden className="size-3.5" />}
         {title}
         <div className="ms-1 h-px flex-1 bg-border" />
@@ -337,7 +341,7 @@ export function InvoiceHeader({ state, dispatch, invoiceType, salesReps, statusB
             <typeInfo.icon aria-hidden className="size-3.5" />
           </div>
           <span className="text-xs font-extrabold text-foreground">{typeInfo.label}</span>
-          <span className="rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--sem-warn)]">
+          <span className="rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-1.5 py-0.5 text-2xs font-bold text-[var(--sem-warn)]">
             {statusBadge ?? "مسوّدة"}
           </span>
         </div>
@@ -434,7 +438,7 @@ export function InvoiceHeader({ state, dispatch, invoiceType, salesReps, statusB
               onValueChange={(v) => dispatch({ type: "SET_FIELD", field: "branchId", value: Number(v) })}
               disabled={!canChangeBranch}
             >
-              <SelectTrigger>
+              <SelectTrigger aria-label={canChangeBranch ? "الفرع" : "الفرع المثبّت للحساب"}>
                 <SelectValue placeholder="—" />
               </SelectTrigger>
               <SelectContent>
@@ -464,7 +468,7 @@ export function InvoiceHeader({ state, dispatch, invoiceType, salesReps, statusB
                 disabled={isRepricing}
                 onValueChange={(v) => void changePriceTier(v as PriceTier)}
               >
-                <SelectTrigger aria-busy={isRepricing}>
+                <SelectTrigger aria-label="فئة السعر" aria-busy={isRepricing}>
                   {isRepricing && <Loader2 aria-hidden className="size-3.5 animate-spin" />}
                   <SelectValue />
                 </SelectTrigger>
@@ -483,7 +487,7 @@ export function InvoiceHeader({ state, dispatch, invoiceType, salesReps, statusB
                 value={state.paymentTerms}
                 onValueChange={(v) => dispatch({ type: "SET_FIELD", field: "paymentTerms", value: v as PaymentTerm })}
               >
-                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectTrigger aria-label="شروط الدفع"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {(isPurchase
                     ? PAYMENT_TERMS.filter((t) => t.value !== "INSTALLMENT")
@@ -524,7 +528,7 @@ export function InvoiceHeader({ state, dispatch, invoiceType, salesReps, statusB
                 value={state.currency}
                 onValueChange={(v) => dispatch({ type: "SET_FIELD", field: "currency", value: v as Currency })}
               >
-                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectTrigger aria-label="العملة"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {CURRENCIES.map((c) => (
                     <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>
@@ -556,7 +560,7 @@ export function InvoiceHeader({ state, dispatch, invoiceType, salesReps, statusB
                   dispatch({ type: "SET_FIELD", field: "salesRepId", value: v ? Number(v) : "" });
                 }}
               >
-                <SelectTrigger><SelectValue placeholder="— اختياري —" /></SelectTrigger>
+                <SelectTrigger aria-label="مندوب المبيعات"><SelectValue placeholder="— اختياري —" /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="__NONE__">— بلا مندوب —</SelectItem>
                   {salesReps.map((r) => (

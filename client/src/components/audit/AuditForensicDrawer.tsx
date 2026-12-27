@@ -254,7 +254,7 @@ export function AuditForensicDrawer({
               <div className="flex items-center gap-2 text-xs font-bold text-[var(--sem-danger)]">
                 <ShieldAlert aria-hidden className="size-4 shrink-0" />
                 <span>تشخيص سبب الفشل أو الرفض</span>
-                {failureInfo.codeAr && <span className="ms-auto rounded border border-[var(--sem-danger)]/30 bg-background/80 px-2 py-0.5 text-[11px]">{failureInfo.codeAr}</span>}
+                {failureInfo.codeAr && <span className="ms-auto rounded border border-[var(--sem-danger)]/30 bg-background/80 px-2 py-0.5 text-xs">{failureInfo.codeAr}</span>}
               </div>
               <p className="text-sm font-medium leading-relaxed text-foreground">{failureInfo.reasonAr}</p>
             </section>
@@ -265,7 +265,7 @@ export function AuditForensicDrawer({
               <h3 className="text-xs font-bold text-foreground">
                 {isDiffComparison ? "جدول المقارنة التفصيلي (قبل ← بعد)" : "بيانات وتفاصيل العملية المسجّلة"}
               </h3>
-              {businessRows.length > 0 && <span className="text-[11px] text-muted-foreground">{businessRows.length.toLocaleString("ar-IQ-u-nu-latn")} حقل</span>}
+              {businessRows.length > 0 && <span className="text-xs text-muted-foreground tabular-nums">{businessRows.length.toLocaleString("ar-IQ-u-nu-latn")} حقل</span>}
             </div>
             {businessRows.length === 0 ? (
               <div className="rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground">
@@ -301,23 +301,23 @@ export function AuditForensicDrawer({
             <h3 className="text-xs font-bold text-foreground">بيانات المنفّذ والجلسة والجهاز</h3>
             <dl className="grid grid-cols-1 gap-2.5 text-xs sm:grid-cols-2">
               <div className="rounded-lg bg-muted/30 p-2.5">
-                <dt className="text-[11px] text-muted-foreground">المنفّذ وصفة الهوية</dt>
+                <dt className="text-xs text-muted-foreground">المنفّذ وصفة الهوية</dt>
                 <dd className="mt-0.5 font-semibold">{actorName}</dd>
-                <dd className="text-[11px] text-muted-foreground">{actorSourceRoleAr(actor.source)}</dd>
+                <dd className="text-xs text-muted-foreground">{actorSourceRoleAr(actor.source)}</dd>
               </div>
               <div className="rounded-lg bg-muted/30 p-2.5">
-                <dt className="text-[11px] text-muted-foreground">الفرع</dt>
+                <dt className="text-xs text-muted-foreground">الفرع</dt>
                 <dd className="mt-0.5 font-semibold">{branchAr}</dd>
               </div>
               <div className="rounded-lg bg-muted/30 p-2.5">
-                <dt className="text-[11px] text-muted-foreground">النافذة المبلّغ عنها</dt>
+                <dt className="text-xs text-muted-foreground">النافذة المبلّغ عنها</dt>
                 <dd className="mt-0.5 font-semibold">{screenAr}</dd>
-                {rawScreenPath && <dd className="mt-0.5 font-mono text-[11px] text-muted-foreground"><bdi dir="ltr">{rawScreenPath}</bdi></dd>}
+                {rawScreenPath && <dd className="mt-0.5 font-mono text-xs text-muted-foreground"><bdi dir="ltr">{rawScreenPath}</bdi></dd>}
               </div>
               <div className="rounded-lg bg-muted/30 p-2.5">
-                <dt className="text-[11px] text-muted-foreground">عنوان الشبكة والجهاز</dt>
+                <dt className="text-xs text-muted-foreground">عنوان الشبكة والجهاز</dt>
                 <dd className="mt-0.5 font-mono font-semibold"><bdi dir="ltr">{row.ipAddress ?? "غير متاح"}</bdi></dd>
-                <dd className="text-[11px] text-muted-foreground">{parsedDevice ?? "بصمة المتصفح غير مسجّلة في هذا السجل"}</dd>
+                <dd className="text-xs text-muted-foreground">{parsedDevice ?? "بصمة المتصفح غير مسجّلة في هذا السجل"}</dd>
               </div>
             </dl>
           </section>
@@ -331,12 +331,12 @@ export function AuditForensicDrawer({
             </CollapsibleTrigger>
             <CollapsibleContent className="space-y-3 border-t px-4 py-3 text-xs">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] text-muted-foreground">مخصّص للمراجعة الجنائية ومطابقة سجلات الخادم</span>
-                <Button type="button" size="sm" variant="outline" className="h-7 gap-1.5 text-[11px]" onClick={handleCopyTechnicalJson}>
+                <span className="text-xs text-muted-foreground">مخصّص للمراجعة الجنائية ومطابقة سجلات الخادم</span>
+                <Button type="button" size="sm" variant="outline" className="h-7 gap-1.5 text-xs" onClick={handleCopyTechnicalJson}>
                   <Copy aria-hidden className="size-3" /> نسخ JSON التقني
                 </Button>
               </div>
-              <div className="grid grid-cols-1 gap-1.5 font-mono text-[11px] sm:grid-cols-2" dir="ltr">
+              <div className="grid grid-cols-1 gap-1.5 font-mono text-xs sm:grid-cols-2" dir="ltr">
                 <div>auditId: #{String(row.id)}</div>
                 <div>action: {row.action}</div>
                 <div>entity: {row.entityType}{row.entityId ? ` / ${row.entityId}` : ""}</div>
@@ -346,16 +346,16 @@ export function AuditForensicDrawer({
               </div>
               {technicalRows.length > 0 && (
                 <div className="space-y-1 border-t pt-2">
-                  <div className="text-[11px] font-semibold text-muted-foreground">مفاتيح التتبّع التقنية:</div>
+                  <div className="text-xs font-semibold text-muted-foreground">مفاتيح التتبّع التقنية:</div>
                   {technicalRows.map((tr) => (
-                    <div key={tr.key} className="flex flex-wrap justify-between gap-2 text-[11px]">
+                    <div key={tr.key} className="flex flex-wrap justify-between gap-2 text-xs">
                       <span className="text-muted-foreground">{tr.labelAr}:</span>
                       <bdi dir="ltr" className="font-mono">{tr.afterAr ?? tr.beforeAr ?? "—"}</bdi>
                     </div>
                   ))}
                 </div>
               )}
-              <pre dir="ltr" className="max-h-60 overflow-auto rounded-lg border bg-background p-2.5 font-mono text-[11px] leading-relaxed">
+              <pre dir="ltr" className="max-h-60 overflow-auto rounded-lg border bg-background p-2.5 font-mono text-xs leading-relaxed">
                 {JSON.stringify({ oldValue: unwrapAuditJson(row.oldValue), newValue: unwrapAuditJson(row.newValue), operation: unwrapAuditJson(row.operation) }, null, 2)}
               </pre>
             </CollapsibleContent>

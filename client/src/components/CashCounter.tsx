@@ -40,10 +40,10 @@ export function CashCounter({ value, onChange, disabled }: CashCounterProps) {
   };
 
   return (
-    <div className="rounded-lg border bg-card">
+    <div className="rounded-xl border border-border/80 bg-card shadow-xs">
       <div className="px-4 py-2.5 border-b flex items-center justify-between">
         <h4 className="text-sm font-semibold">عدّاد فئات العملة (د.ع)</h4>
-        <span className="text-[11px] text-muted-foreground">دليل العد</span>
+        <span className="text-xs text-muted-foreground">دليل العد</span>
       </div>
       <div className="p-3 space-y-1.5">
         {IQD_DENOMINATIONS.map((denom) => {
@@ -61,6 +61,7 @@ export function CashCounter({ value, onChange, disabled }: CashCounterProps) {
                 max={PER_BILL_CAP}
                 step={1}
                 inputMode="numeric"
+                aria-label={`عدد أوراق فئة ${denom.toLocaleString("en-US")} دينار`}
                 value={n || ""}
                 disabled={disabled}
                 onChange={(e) => handleSet(denom, e.target.value)}

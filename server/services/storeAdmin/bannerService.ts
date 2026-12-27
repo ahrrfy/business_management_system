@@ -229,21 +229,31 @@ async function resolveLivePromoIds(
   return hasValidTarget;
 }
 
-/** كل البنرات (لوحة الإدارة) — مرتّبة بالترتيب ثم الأحدث، مع كشف ارتباط البنر بعرض متوقف أو منتهٍ. */
+/** كل البنرات (لوحة الإدارة) — مرتّبة بالترتيب ثم الأحدث، مع كشف ارتباط البنر أو أيٍّ من شرائحه بعرض متوقف أو منتهٍ. */
 export async function listBanners() {
   const db = getDb();
   if (!db) return [];
   const today = todayYmdBaghdad();
   const rows = await db.select().from(storeBanners).orderBy(asc(storeBanners.sortOrder), desc(storeBanners.id));
-  const promoIds = rows
-    .map((r) => extractLinkedPromoId(r.ctaUrl))
-    .filter((id): id is number => id != null);
+  const collectBannerPromoIds = (row: (typeof rows)[number]): number[] => {
+    const ids = new Set<number>();
+    const topId = extractLinkedPromoId(row.ctaUrl);
+    if (topId != null) ids.add(topId);
+    if (Array.isArray(row.images)) {
+      for (const slide of row.images as Array<{ ctaUrl?: string | null }>) {
+        const slideId = extractLinkedPromoId(slide?.ctaUrl ?? null);
+        if (slideId != null) ids.add(slideId);
+      }
+    }
+    return Array.from(ids);
+  };
+  const promoIds = rows.flatMap(collectBannerPromoIds);
   const liveSet = await resolveLivePromoIds(promoIds, today);
   return rows.map((r) => {
-    const linkedPromoId = extractLinkedPromoId(r.ctaUrl);
+    const linkedIds = collectBannerPromoIds(r);
     return {
       ...r,
-      linkedPromoInactive: linkedPromoId != null && !liveSet.has(linkedPromoId),
+      linkedPromoInactive: linkedIds.some((id) => !liveSet.has(id)),
     };
   });
 }

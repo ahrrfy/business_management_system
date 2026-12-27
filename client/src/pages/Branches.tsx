@@ -328,17 +328,18 @@ export default function Branches() {
           <div className="space-y-3">
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1">
-                <label className="text-sm font-medium">اسم الفرع</label>
-                <Input value={fName} onChange={(e) => setFName(e.target.value)} placeholder="فرع الكرادة" dir="auto" autoFocus />
+                <label htmlFor="branch-name" className="text-sm font-medium">اسم الفرع</label>
+                <Input id="branch-name" value={fName} onChange={(e) => setFName(e.target.value)} placeholder="فرع الكرادة" dir="auto" autoFocus />
               </div>
               <div className="space-y-1">
-                <label className="text-sm font-medium">الرمز</label>
-                <Input value={fCode} onChange={(e) => setFCode(e.target.value.toUpperCase())} placeholder="SALES-2" dir="ltr" className="font-mono" />
+                <label htmlFor="branch-code" className="text-sm font-medium">الرمز</label>
+                <Input id="branch-code" value={fCode} onChange={(e) => setFCode(e.target.value.toUpperCase())} placeholder="SALES-2" dir="ltr" className="font-mono" />
               </div>
             </div>
             <div className="space-y-1">
-              <label className="text-sm font-medium">النوع</label>
+              <label htmlFor="branch-type" className="text-sm font-medium">النوع</label>
               <AppSelect
+                id="branch-type"
                 value={fType}
                 onValueChange={(next) => setFType(next as BranchType)}
                 className="h-9 border-input px-3 text-sm"
@@ -348,12 +349,12 @@ export default function Branches() {
               </AppSelect>
             </div>
             <div className="space-y-1">
-              <label className="text-sm font-medium">العنوان (اختياري)</label>
-              <Textarea rows={2} value={fAddress} onChange={(e) => setFAddress(e.target.value)} placeholder="العنوان التفصيلي…" />
+              <label htmlFor="branch-address" className="text-sm font-medium">العنوان (اختياري)</label>
+              <Textarea id="branch-address" rows={2} value={fAddress} onChange={(e) => setFAddress(e.target.value)} placeholder="العنوان التفصيلي…" />
             </div>
             <div className="space-y-1">
-              <label className="text-sm font-medium">الهاتف (اختياري)</label>
-              <IntlPhoneInput value={fPhone} onChange={setFPhone} ariaLabel="هاتف الفرع" />
+              <label htmlFor="branch-phone" className="text-sm font-medium">الهاتف (اختياري)</label>
+              <IntlPhoneInput id="branch-phone" value={fPhone} onChange={setFPhone} ariaLabel="هاتف الفرع" />
             </div>
           </div>
           <DialogFooter>

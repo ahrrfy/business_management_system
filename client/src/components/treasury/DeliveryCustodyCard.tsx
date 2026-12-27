@@ -109,12 +109,12 @@ export function DeliveryCustodyCard({ branchId }: { branchId?: number | null } =
                 عهد ونقد التوصيل لدى المناديب
               </h3>
               {!isClear && (
-                <span className="rounded-full bg-[var(--sem-warn)]/15 px-2 py-0.5 text-[10px] font-bold text-[var(--sem-warn)]">
+                <span className="rounded-full bg-[var(--sem-warn)]/15 px-2 py-0.5 text-2xs font-bold text-[var(--sem-warn)]">
                   {couriersWithCash.length} مناديب
                 </span>
               )}
             </div>
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-2xs text-muted-foreground">
               {isClear
                 ? "كافة عهد التوصيل مصفّرة — لا يوجد نقد معلّق في الشارع."
                 : "نقد طرود مُسلّمة بانتظار التوريد والإقفال في درج الوردية."}
@@ -125,7 +125,7 @@ export function DeliveryCustodyCard({ branchId }: { branchId?: number | null } =
         <div className="flex items-center gap-3">
           {!isClear && (
             <div className="text-end">
-              <span className="block text-[10px] text-muted-foreground">
+              <span className="block text-2xs text-muted-foreground">
                 المبلغ المعلّق للتحصيل
               </span>
               <span
@@ -153,7 +153,7 @@ export function DeliveryCustodyCard({ branchId }: { branchId?: number | null } =
       </div>
 
       {totalStaleParcels > 0 && (
-        <div className="mt-2 flex items-center gap-1.5 rounded-md border border-[var(--sem-warn)]/20 bg-[var(--sem-warn-bg)]/40 px-2.5 py-1 text-[11px] text-[var(--sem-warn)] font-medium">
+        <div className="mt-2 flex items-center gap-1.5 rounded-md border border-[var(--sem-warn)]/20 bg-[var(--sem-warn-bg)]/40 px-2.5 py-1 text-2xs text-[var(--sem-warn)] font-medium">
           <AlertTriangle className="size-3.5 shrink-0" />
           <span>
             تنبيه رقابي: يوجد {totalStaleParcels} طرد متأخر تجاوز مهلة التسليم المحددة.

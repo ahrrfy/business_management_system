@@ -105,6 +105,9 @@ export function receptionDuplicatePhoneForms(raw: string): string[] {
     canonical,
     canonical.slice(1),
     `00${canonical.slice(1)}`,
+    `+9640${national}`,
+    `9640${national}`,
+    `009640${national}`,
     `0${national}`,
   ];
   const arabic = (s: string, digits: string) =>
@@ -419,14 +422,6 @@ export async function getReceptionDuplicateOrders(
       and(
         eq(workOrders.branchId, input.branchId),
         inArray(workOrders.status, [...WO_ACTIVE_STATUSES]),
-        inArray(workOrders.receptionChannel, [
-          ...(input.channel === "WALK_IN" ? (["WALK_IN"] as const) : []),
-          "WHATSAPP",
-          "INSTAGRAM",
-          "PHONE",
-          "TIKTOK",
-          "OTHER",
-        ]),
         or(
           inArray(workOrders.contactPhone, forms),
           inArray(workOrders.channelHandle, forms),

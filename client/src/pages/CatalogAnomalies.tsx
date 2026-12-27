@@ -231,7 +231,7 @@ export default function CatalogAnomalies() {
         meta: { kind: "status" },
         cell: ({ row }) =>
           row.original.override ? (
-            <Badge variant="secondary" className="text-[10px]">
+            <Badge variant="secondary" className="text-2xs">
               {overrideStatusLabel(row.original)}
             </Badge>
           ) : (
@@ -359,7 +359,7 @@ export default function CatalogAnomalies() {
           />
         </FilterField>
         <FilterField label="العدسة">
-          <AppSelect value={codeFilter} onValueChange={(v) => { setCodeFilter(v as LensCode | ""); setPage(0); }}>
+          <AppSelect aria-label="العدسة" value={codeFilter} onValueChange={(v) => { setCodeFilter(v as LensCode | ""); setPage(0); }}>
             <option value="">كل العدسات</option>
             {(Object.keys(LENS_LABELS) as LensCode[]).map((k) => (
               <option key={k} value={k}>{LENS_LABELS[k]}</option>
@@ -367,7 +367,7 @@ export default function CatalogAnomalies() {
           </AppSelect>
         </FilterField>
         <FilterField label="الحدّة">
-          <AppSelect value={sevFilter} onValueChange={(v) => { setSevFilter(v as Severity | ""); setPage(0); }}>
+          <AppSelect aria-label="الحدّة" value={sevFilter} onValueChange={(v) => { setSevFilter(v as Severity | ""); setPage(0); }}>
             <option value="">كل الحدّات</option>
             <option value="blocker">حاجز</option>
             <option value="warning">تحذير</option>
@@ -506,7 +506,7 @@ function CostChangeLogSection({ legacyWrite }: { legacyWrite: boolean }) {
         cell: ({ row }) => (
           <span className="block max-w-xs truncate" title={row.original.productName ?? ""}>
             {row.original.productName ?? `رقم المتغيّر ${row.original.variantId}`}{" "}
-            <span className="text-[10px] text-muted-foreground">{row.original.sku ?? ""}</span>
+            <span className="text-2xs text-muted-foreground">{row.original.sku ?? ""}</span>
           </span>
         ),
       },
@@ -520,7 +520,7 @@ function CostChangeLogSection({ legacyWrite }: { legacyWrite: boolean }) {
           <div className="space-y-0.5">
             <span className="text-xs">{costChangeText(row.original)}</span>
             {row.original.reason && (
-              <span className="block max-w-xs truncate text-[11px] text-muted-foreground" title={row.original.reason}>
+              <span className="block max-w-xs truncate text-2xs text-muted-foreground" title={row.original.reason}>
                 السبب: {row.original.reason}
               </span>
             )}
@@ -558,7 +558,7 @@ function CostChangeLogSection({ legacyWrite }: { legacyWrite: boolean }) {
           return (
             <span className="text-xs">
               {r.reverted ? (
-                <Badge variant="secondary" className="text-[10px]">مستعاد سابقا</Badge>
+                <Badge variant="secondary" className="text-2xs">مستعاد سابقا</Badge>
               ) : canWrite && Number(r.directRevertAllowed) === 1 ? (
                 <Button
                   size="sm"
@@ -603,13 +603,13 @@ function CostChangeLogSection({ legacyWrite }: { legacyWrite: boolean }) {
       <CardHeader className="flex flex-row items-center justify-between gap-2">
         <CardTitle className="text-base">سجلّ تغيّرات التكلفة التلقائي</CardTitle>
         <div className="flex items-center gap-2">
-          <AppSelect value={minSeverity} onValueChange={(v) => setMinSeverity(v as typeof minSeverity)} className="h-8 w-36 text-xs">
+          <AppSelect aria-label="الحد الأدنى للحدّة" value={minSeverity} onValueChange={(v) => setMinSeverity(v as typeof minSeverity)} className="h-8 w-36 text-xs">
             <option value="info">إخبار فأعلى</option>
             <option value="warning">تحذير فأعلى</option>
             <option value="blocker">حاجز فأعلى</option>
             <option value="catastrophic">كارثيّ فقط</option>
           </AppSelect>
-          <AppSelect value={String(days)} onValueChange={(v) => setDays(Number(v))} className="h-8 w-28 text-xs">
+          <AppSelect aria-label="الفترة الزمنية بالأيام" value={String(days)} onValueChange={(v) => setDays(Number(v))} className="h-8 w-28 text-xs">
             <option value={7}>7 أيام</option>
             <option value={30}>30 يوماً</option>
             <option value={90}>90 يوماً</option>
@@ -659,8 +659,9 @@ function MarkOverrideDialog({
         </DialogHeader>
         <div className="space-y-3">
           <div>
-            <label className="text-xs font-medium">التبرير <span className="text-[var(--sem-neg)]">*</span> (≥ 10 محارف)</label>
+            <label htmlFor="anomaly-justification" className="text-xs font-medium">التبرير <span className="text-[var(--sem-neg)]">*</span> (≥ 10 محارف)</label>
             <Textarea
+              id="anomaly-justification"
               value={justification}
               onChange={(e) => setJustification(e.target.value)}
               placeholder={info.kind === "INTENTIONAL" ? "مثال: تصفية مذكرات ٢٠٢٧ — قرار المالك ١/٩" : "مثال: هامش تاريخيّ متعمّد لمنتج ولاء"}
@@ -669,8 +670,9 @@ function MarkOverrideDialog({
           </div>
           {info.kind === "INTENTIONAL" && (
             <div>
-              <label className="text-xs font-medium">مدّة الاستثناء (اختياري — يعود للطابور بعدها)</label>
+              <label htmlFor="anomaly-exclude-until" className="text-xs font-medium">مدّة الاستثناء (اختياري — يعود للطابور بعدها)</label>
               <Input
+                id="anomaly-exclude-until"
                 type="date"
                 value={excludeUntil}
                 onChange={(e) => setExcludeUntil(e.target.value)}

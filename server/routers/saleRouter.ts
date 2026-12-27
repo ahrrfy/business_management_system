@@ -47,6 +47,7 @@ import {
 } from "@shared/invoiceStatus";
 import { isDeadInvoice } from "@shared/predicates";
 import { openBalanceExpr } from "@shared/predicates/openBalance";
+import { invoiceBadDebtWrittenOffSql } from "../services/commissions/badDebtWriteOff";
 import { isOpenConsignmentStatus } from "@shared/deliveryOpenParcel";
 import { nextActionTerminalReason } from "@shared/nextAction";
 import { moduleAccessAllowed, type PermissionMap } from "@shared/permissions";
@@ -195,14 +196,14 @@ const unifiedConsignmentStatus = sql<
  * بالضبط نوعُ الاختلاف الذي لا يراه أحدٌ حتى ينحرف.
  * (كائنُ `SQL` غيرُ قابلٍ للتغيير فيصحّ تشاركُه بين الاستعلامات — نظير `unifiedConsignmentStatus`.)
  */
-const INVOICE_GOODS_OPEN_BALANCE = openBalanceExpr(
+const INVOICE_GOODS_OPEN_BALANCE = sql<string>`GREATEST(${openBalanceExpr(
   {
     total: invoices.total,
     paidAmount: invoices.paidAmount,
     returnedTotal: invoices.returnedTotal,
   },
   "COLLECTIBLE",
-);
+)} - ${invoiceBadDebtWrittenOffSql(invoices.id)}, 0)`;
 const INVOICE_OPEN_BALANCE = sql`(${INVOICE_GOODS_OPEN_BALANCE} + COALESCE((SELECT SUM(GREATEST(0, fc.amount - fc.paidAmount)) FROM fulfillmentCharges fc WHERE fc.invoiceId = ${invoices.id} AND fc.status IN ('APPROVED', 'COMPLETED')), 0))`;
 
 // تحصين verifyManagerApproval ضدّ تخمين كلمة المرور:
@@ -2722,8 +2723,8 @@ export const saleRouter = router({
           count: sql<number>`COUNT(*)`,
           totalAmount: sql<string>`COALESCE(SUM(CASE WHEN ${invoices.status} != 'SUPERSEDED' THEN ${invoices.total} ELSE 0 END), 0)`,
           paidAmount: sql<string>`COALESCE(SUM(CASE WHEN ${invoices.status} != 'SUPERSEDED' THEN ${invoices.paidAmount} ELSE 0 END), 0)`,
-          dueAmount: sql<string>`COALESCE(SUM(CASE WHEN ${invoices.status} NOT IN ('CANCELLED', 'SUPERSEDED')
-            THEN CAST(${invoices.total} AS DECIMAL(15,2)) - CAST(${invoices.paidAmount} AS DECIMAL(15,2)) - CAST(${invoices.returnedTotal} AS DECIMAL(15,2)) ELSE 0 END), 0)`,
+          dueAmount: sql<string>`COALESCE(SUM(CASE WHEN ${invoices.status} NOT IN ('CANCELLED', 'RETURNED', 'SUPERSEDED')
+            THEN ${INVOICE_GOODS_OPEN_BALANCE} ELSE 0 END), 0)`,
         })
         .from(invoices)
         .$dynamic();

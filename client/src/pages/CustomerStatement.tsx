@@ -365,7 +365,7 @@ export default function CustomerStatement() {
       <Card>
         <CardContent className="p-2.5 space-y-2.5">
           <div className="space-y-1">
-            <Label className="text-[11px] text-muted-foreground">العميل</Label>
+            <Label className="text-2xs text-muted-foreground">العميل</Label>
             <CustomerSearchPicker
               customers={index.data ?? []}
               value={customerId}
@@ -630,9 +630,9 @@ export default function CustomerStatement() {
 function Stat({ label, value, sub, emphasis }: { label: string; value: string | number; sub?: string; emphasis?: boolean }) {
   return (
     <div className={`rounded-md px-2.5 py-2 space-y-0.5 ${emphasis ? "bg-primary/5" : "bg-muted/40"}`}>
-      <div className="text-[11px] text-muted-foreground leading-tight">{label}</div>
+      <div className="text-2xs text-muted-foreground leading-tight">{label}</div>
       <div className={`tabular-nums ${emphasis ? "text-base font-bold" : "text-sm font-semibold"}`} dir="ltr">{fmt(value)}</div>
-      {sub && <div className="text-[11px] text-muted-foreground">{sub}</div>}
+      {sub && <div className="text-2xs text-muted-foreground">{sub}</div>}
     </div>
   );
 }
@@ -643,7 +643,7 @@ function StatBalance({ label, value }: { label: string; value: string | number }
   const neg = numD.lt(0);
   return (
     <div className={`rounded-md px-2.5 py-2 ${pos ? "badge-status-active" : neg ? "badge-stock-out" : "bg-muted/40"}`}>
-      <div className="text-[11px] opacity-80 leading-tight">{label}</div>
+      <div className="text-2xs opacity-80 leading-tight">{label}</div>
       <div className={`tabular-nums text-base font-bold ${pos ? "text-money-positive" : neg ? "text-money-negative" : ""}`} dir="ltr">
         {fmt(numD.abs().toFixed(2))}
       </div>

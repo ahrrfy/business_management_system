@@ -156,7 +156,7 @@ export function CompanyStatementScanQueue({
                     <span className="font-black"><DeliverySourceLink source={candidate} /></span>
                     <span className="font-mono text-primary" dir="ltr">{candidate.shipmentTrackingRef ?? candidate.externalTrackingRef}</span>
                   </div>
-                  <p className="truncate text-[11px] text-muted-foreground">
+                  <p className="truncate text-2xs text-muted-foreground">
                     {candidate.customerName ?? candidate.recipientName ?? "عميل نقدي"}
                     {(candidate.customerPhone ?? candidate.recipientPhone) && ` · ${candidate.customerPhone ?? candidate.recipientPhone}`}
                     {(candidate.address ?? candidate.deliveryAddress) && ` · ${candidate.address ?? candidate.deliveryAddress}`}

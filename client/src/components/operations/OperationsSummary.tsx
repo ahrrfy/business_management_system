@@ -50,7 +50,7 @@ export function OperationsSummary({
                   {loading ? "…" : metric.value}
                 </strong>
                 {metric.detail && (
-                  <span className="hidden xl:inline text-[11px] text-muted-foreground">
+                  <span className="hidden xl:inline text-xs text-muted-foreground">
                     ({metric.detail})
                   </span>
                 )}
@@ -101,7 +101,7 @@ export function OperationsSummary({
               <>
                 <span className="text-xs text-muted-foreground">{metric.label}</span>
                 <strong className="mt-1 block text-lg tabular-nums">{loading ? "…" : metric.value}</strong>
-                {metric.detail && <span className="mt-1 block text-[11px] text-muted-foreground">{metric.detail}</span>}
+                {metric.detail && <span className="mt-1 block text-xs text-muted-foreground">{metric.detail}</span>}
               </>
             );
             const cls = cn(

@@ -330,11 +330,11 @@ export default function ProductionNew() {
         <div key={l.key} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center border rounded-md p-2">
           <div className="col-span-1 sm:col-span-4"><div className="font-medium text-sm">{l.productName}</div><div className="text-xs text-muted-foreground font-mono" dir="ltr">{l.sku}</div></div>
           <div className="col-span-1 sm:col-span-3">
-            <AppSelect className="h-9" value={String(l.productUnitId ?? "")} onValueChange={(value) => { const u = l.units.find((x) => x.productUnitId === Number(value)); setLine(list, setList, l.key, { productUnitId: Number(value), conversionFactor: String(u?.conversionFactor ?? "1") }); }}>
+            <AppSelect aria-label={`وحدة ${l.productName}`} className="h-9" value={String(l.productUnitId ?? "")} onValueChange={(value) => { const u = l.units.find((x) => x.productUnitId === Number(value)); setLine(list, setList, l.key, { productUnitId: Number(value), conversionFactor: String(u?.conversionFactor ?? "1") }); }}>
               {l.units.map((u) => <option key={u.productUnitId} value={u.productUnitId}>{u.unitName}{u.isBaseUnit ? " (أساس)" : ` × ${u.conversionFactor}`}</option>)}
             </AppSelect>
           </div>
-          <div className="col-span-1 sm:col-span-2"><Input dir="ltr" value={l.qty} onChange={(e) => setLine(list, setList, l.key, { qty: e.target.value })} /></div>
+          <div className="col-span-1 sm:col-span-2"><Input aria-label={`كمية ${l.productName}`} dir="ltr" value={l.qty} onChange={(e) => setLine(list, setList, l.key, { qty: e.target.value })} /></div>
           <div className="col-span-1 sm:col-span-2 text-start sm:text-left text-sm tabular-nums" dir="ltr">{kind === "in" ? fmt(round2(D(l.costPriceBase).times(base)).toString()) : <span className="text-[var(--sem-info)]">{fmt(unitOutCost.toString())}/و</span>}</div>
           <div className="col-span-1 sm:col-span-1 text-end sm:text-left"><button type="button" className="text-destructive text-sm" onClick={() => setList(list.filter((x) => x.key !== l.key))}>حذف</button></div>
           {!valid && <div className="col-span-1 sm:col-span-12 text-xs text-destructive">{kind === "in" ? "الكمية يجب ان تكون موجبة باربع منازل عشرية كحد اقصى من الوحدة الاساس." : "الكمية يجب ان تنتج عددا صحيحا موجبا من الوحدة الاساس."}</div>}
@@ -363,10 +363,38 @@ export default function ProductionNew() {
         }
       />
 
-      {/* محدّد الوضع */}
-      <div className="inline-flex gap-1 rounded-lg bg-muted p-0.5">
-        <button onClick={() => setMode("recipe")} className={`px-3 py-1 rounded-md text-xs font-semibold ${mode === "recipe" ? "bg-background shadow text-foreground" : "text-muted-foreground"}`}>بوصفة (مُوصى)</button>
-        <button onClick={() => setMode("manual")} className={`px-3 py-1 rounded-md text-xs font-semibold ${mode === "manual" ? "bg-background shadow text-foreground" : "text-muted-foreground"}`}>يدوي (حرّ)</button>
+      {/* محدّد الوضع — كبسولة macOS Sequoia */}
+      <div
+        role="tablist"
+        aria-label="وضع إنشاء مستند الإنتاج"
+        className="inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === "recipe"}
+          onClick={() => setMode("recipe")}
+          className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+            mode === "recipe"
+              ? "bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)]"
+              : "text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          بوصفة (مُوصى)
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === "manual"}
+          onClick={() => setMode("manual")}
+          className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+            mode === "manual"
+              ? "bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)]"
+              : "text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          يدوي (حرّ)
+        </button>
       </div>
 
       <Card>
@@ -390,8 +418,8 @@ export default function ProductionNew() {
               <CardHeader><CardTitle className="text-sm font-bold">الوصفة والفرع</CardTitle></CardHeader>
               <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                 <div className="space-y-1">
-                  <Label>الوصفة *</Label>
-                  <AppSelect className="h-8" searchable searchPlaceholder="ابحث عن وصفة..." value={recipeId === "" ? "" : String(recipeId)} onValueChange={(next) => {
+                  <Label htmlFor="prod-new-recipe">الوصفة *</Label>
+                  <AppSelect id="prod-new-recipe" aria-label="الوصفة" className="h-8" searchable searchPlaceholder="ابحث عن وصفة..." value={recipeId === "" ? "" : String(recipeId)} onValueChange={(next) => {
                     setRecipeId(next ? Number(next) : "");
                     setRecipeSelectionError("");
                   }}>
@@ -417,13 +445,13 @@ export default function ProductionNew() {
                   <CardContent className="space-y-3">
                     <div className="grid grid-cols-[1fr_auto_1fr_auto_1fr] gap-2 items-end">
                       <div className="space-y-1">
-                        <Label className="flex items-center gap-1">الدفعة <span title="العدد المطلوب تشغيله — هو وحده يقود استهلاك المواد." className="inline-grid place-items-center w-4 h-4 rounded-full bg-muted text-[10px] text-muted-foreground cursor-help">؟</span></Label>
-                        <Input dir="ltr" className="h-8" value={batch} onChange={(e) => setBatch(e.target.value)} />
+                        <Label htmlFor="prod-new-batch" className="flex items-center gap-1">الدفعة <span title="العدد المطلوب تشغيله — هو وحده يقود استهلاك المواد." className="inline-grid place-items-center w-4 h-4 rounded-full bg-muted text-2xs text-muted-foreground cursor-help">؟</span></Label>
+                        <Input id="prod-new-batch" dir="ltr" className="h-8" value={batch} onChange={(e) => setBatch(e.target.value)} />
                       </div>
                       <div className="text-lg text-muted-foreground pb-1.5">−</div>
                       <div className="space-y-1">
-                        <Label>التالف (هدر)</Label>
-                        <Input dir="ltr" className="h-8 border-[var(--stock-low)]" value={scrap} onChange={(e) => setScrap(e.target.value)} />
+                        <Label htmlFor="prod-new-scrap">التالف (هدر)</Label>
+                        <Input id="prod-new-scrap" dir="ltr" className="h-8 border-[var(--stock-low)]" value={scrap} onChange={(e) => setScrap(e.target.value)} />
                       </div>
                       <div className="text-lg text-muted-foreground pb-1.5">=</div>
                       <div className="space-y-1">
@@ -493,7 +521,7 @@ export default function ProductionNew() {
                             <div className="flex items-center gap-2">
                               <span className="font-medium text-sm">{i.productName}</span>
                               {isSubstituted && (
-                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-primary/10 text-primary font-bold">
+                                <span className="text-2xs px-1.5 py-0.5 rounded bg-primary/10 text-primary font-bold">
                                   مادة بديلة
                                 </span>
                               )}
@@ -564,12 +592,12 @@ export default function ProductionNew() {
                   <CardHeader><CardTitle className="text-sm font-bold">عمالة وربط</CardTitle></CardHeader>
                   <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                     <div className="space-y-1">
-                      <Label>عمالة مقطوعة / وحدة</Label>
-                      <Input dir="ltr" className="h-8" value={labor} onChange={(e) => setLabor(e.target.value)} />
-                      <p className="text-[11px] text-muted-foreground">إن سجّلت أجر العامل كمصروف رواتب منفصل اتركها صفراً (تفادي الاحتساب المزدوج).</p>
+                      <Label htmlFor="prod-new-labor">عمالة مقطوعة / وحدة</Label>
+                      <Input id="prod-new-labor" dir="ltr" className="h-8" value={labor} onChange={(e) => setLabor(e.target.value)} />
+                      <p className="text-xs text-muted-foreground">إن سجّلت أجر العامل كمصروف رواتب منفصل اتركها صفراً (تفادي الاحتساب المزدوج).</p>
                     </div>
                     <div className="space-y-1">
-                      <Label className="flex items-center gap-1">ربط بطلب شغل مفتوح (اختياري) <span title="إن كان الإنتاج لطلب شغل بعينه، اربطه فعلياً لتفادي خصم الورق مرّتين." className="inline-grid place-items-center w-4 h-4 rounded-full bg-muted text-[10px] text-muted-foreground cursor-help">؟</span></Label>
+                      <Label className="flex items-center gap-1">ربط بطلب شغل مفتوح (اختياري) <span title="إن كان الإنتاج لطلب شغل بعينه، اربطه فعلياً لتفادي خصم الورق مرّتين." className="inline-grid place-items-center w-4 h-4 rounded-full bg-muted text-2xs text-muted-foreground cursor-help">؟</span></Label>
                       {selectedWO ? (
                         <div className="flex h-8 items-center justify-between gap-2 rounded-md border bg-muted/30 px-2.5 text-xs">
                           <span className="truncate" dir="ltr">{selectedWO.orderNumber} <span className="text-muted-foreground">— {selectedWO.title}</span></span>
@@ -599,21 +627,21 @@ export default function ProductionNew() {
                                   className="w-full text-right px-3 py-1.5 hover:bg-accent text-xs border-b last:border-b-0"
                                 >
                                   <span className="font-mono text-xs" dir="ltr">{o.orderNumber}</span> — {o.title}
-                                  <span className="block text-[11px] text-muted-foreground">{o.customerName ?? "عميل نقدي"}</span>
+                                  <span className="block text-2xs text-muted-foreground">{o.customerName ?? "عميل نقدي"}</span>
                                 </button>
                               ))}
                             </div>
                           )}
                         </div>
                       )}
-                      {selectedWO && <p className="text-[11px] text-[var(--stock-low)]">تأكّد أن الورق لا يُخصَم مرّتين (هنا وداخل طلب الشغل).</p>}
+                      {selectedWO && <p className="text-2xs text-[var(--stock-low)]">تأكّد أن الورق لا يُخصَم مرّتين (هنا وداخل طلب الشغل).</p>}
                     </div>
                   </CardContent>
                 </Card>
 
                 <div className="space-y-1 max-w-xl">
-                  <Label>ملاحظة (اختياري)</Label>
-                  <Textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value.slice(0, 500))} placeholder="تفاصيل…" />
+                  <Label htmlFor="prod-new-recipe-notes">ملاحظة (اختياري)</Label>
+                  <Textarea id="prod-new-recipe-notes" rows={2} value={notes} onChange={(e) => setNotes(e.target.value.slice(0, 500))} placeholder="تفاصيل…" />
                 </div>
 
                 {error && <p className="text-xs text-destructive">{error}</p>}
@@ -661,21 +689,21 @@ export default function ProductionNew() {
               <CardContent>
                 <div className="flex items-stretch gap-2">
                   <div className="flex-1 text-center p-2 rounded-md bg-muted/50">
-                    <div className="text-[10px] text-muted-foreground font-bold">قبل</div>
+                    <div className="text-2xs text-muted-foreground font-bold">قبل</div>
                     <div className="text-base font-bold" dir="ltr">{formatQuantity(pv?.wavg.oldQty ?? 0)}</div>
-                    <div className="text-[11px] text-muted-foreground" dir="ltr">{fmt(pv?.wavg.oldCost ?? 0)}</div>
+                    <div className="text-2xs text-muted-foreground" dir="ltr">{fmt(pv?.wavg.oldCost ?? 0)}</div>
                   </div>
                   <div className="flex items-center text-muted-foreground">←</div>
                   <div className="flex-1 text-center p-2 rounded-md bg-[var(--sem-info-bg)]">
-                    <div className="text-[10px] text-muted-foreground font-bold">يُضاف</div>
+                    <div className="text-2xs text-muted-foreground font-bold">يُضاف</div>
                     <div className="text-base font-bold" dir="ltr">+{formatQuantity(pv?.wavg.addQty ?? 0)}</div>
-                    <div className="text-[11px] text-muted-foreground" dir="ltr">{fmt(pv?.unitCost ?? 0)}</div>
+                    <div className="text-2xs text-muted-foreground" dir="ltr">{fmt(pv?.unitCost ?? 0)}</div>
                   </div>
                   <div className="flex items-center text-muted-foreground">←</div>
                   <div className="flex-1 text-center p-2 rounded-md bg-[var(--sem-pos-bg)]">
-                    <div className="text-[10px] text-muted-foreground font-bold">بعد</div>
+                    <div className="text-2xs text-muted-foreground font-bold">بعد</div>
                     <div className="text-base font-bold" dir="ltr">{formatQuantity(pv?.wavg.newQty ?? 0)}</div>
-                    <div className="text-[11px] text-muted-foreground" dir="ltr">{fmt(pv?.wavg.newCost ?? 0)}</div>
+                    <div className="text-2xs text-muted-foreground" dir="ltr">{fmt(pv?.wavg.newCost ?? 0)}</div>
                   </div>
                 </div>
                 {pv && <p className="text-xs text-muted-foreground text-center mt-3 leading-6">كلفة المنتج ستتغيّر من <b className="text-foreground" dir="ltr">{fmt(pv.wavg.oldCost)}</b> إلى <b className="text-foreground" dir="ltr">{fmt(pv.wavg.newCost)}</b> — احسبها قبل الترحيل لتسعير صحيح.</p>}
@@ -697,8 +725,8 @@ export default function ProductionNew() {
               <CardHeader><CardTitle className="text-base">عمالة/تشغيل (اختياري)</CardTitle></CardHeader>
               <CardContent>
                 <div className="space-y-1">
-                  <Label>كلفة العمالة الكلية</Label>
-                  <Input dir="ltr" value={mLabor} onChange={(e) => setMLabor(e.target.value)} placeholder="0" />
+                  <Label htmlFor="prod-new-manual-labor">كلفة العمالة الكلية</Label>
+                  <Input id="prod-new-manual-labor" dir="ltr" value={mLabor} onChange={(e) => setMLabor(e.target.value)} placeholder="0" />
                 </div>
               </CardContent>
             </Card>
@@ -729,8 +757,8 @@ export default function ProductionNew() {
             </CardContent>
           </Card>
           <div className="space-y-1 max-w-xl">
-            <Label>ملاحظة (اختياري)</Label>
-            <Textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value.slice(0, 500))} placeholder="تفاصيل…" />
+            <Label htmlFor="prod-new-manual-notes">ملاحظة (اختياري)</Label>
+            <Textarea id="prod-new-manual-notes" rows={2} value={notes} onChange={(e) => setNotes(e.target.value.slice(0, 500))} placeholder="تفاصيل…" />
           </div>
           {error && <p className="text-sm text-destructive">{error}</p>}
           <div className="flex gap-2">

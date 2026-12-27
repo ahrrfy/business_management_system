@@ -516,25 +516,37 @@ export default function ReceptionOrderQueue({
 
       {shelfAuditPanelOpen && (
         <div className="space-y-3 rounded-xl border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] p-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
+          <div
+            role="tablist"
+            aria-label="وضع جرد الرف"
+            className="inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
+            <button
               type="button"
-              size="sm"
-              variant={shelfAuditTab === "PREPAID" ? "default" : "outline"}
-              className="text-xs font-bold"
+              role="tab"
+              aria-selected={shelfAuditTab === "PREPAID"}
+              className={`shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                shelfAuditTab === "PREPAID"
+                  ? "bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)]"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
               onClick={() => setShelfAuditTab("PREPAID")}
             >
               جرد وتسليم المدفوع ({fmtInt(eligibleShelfRows.length)})
-            </Button>
-            <Button
+            </button>
+            <button
               type="button"
-              size="sm"
-              variant={shelfAuditTab === "ABANDONED" ? "default" : "outline"}
-              className="text-xs font-bold"
+              role="tab"
+              aria-selected={shelfAuditTab === "ABANDONED"}
+              className={`shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                shelfAuditTab === "ABANDONED"
+                  ? "bg-[var(--macos-pill-bg,var(--card))] text-foreground shadow-[var(--macos-pill-shadow)]"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
               onClick={() => setShelfAuditTab("ABANDONED")}
             >
               معالجة الطلبات المهملة على الرف ({fmtInt(abandonedShelfRows.length)})
-            </Button>
+            </button>
           </div>
 
           {shelfAuditTab === "PREPAID" ? (
@@ -543,7 +555,7 @@ export default function ReceptionOrderQueue({
                 <div className="text-xs font-extrabold text-[var(--sem-warn)]">
                   وضع جرد الرفّ — المحدّد: {fmtInt(selectedIds.length)} من {fmtInt(eligibleShelfRows.length)} طلب مؤهل
                 </div>
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-2xs text-muted-foreground">
                   تحديد فردي يدوي بعد مراجعة الرفّ — لا يوجد تحديد للكل
                 </p>
               </div>
@@ -585,11 +597,11 @@ export default function ReceptionOrderQueue({
                           <div className="flex flex-wrap items-center gap-1.5 font-bold">
                             <span dir="ltr">#{r.orderNumber}</span>
                             <span>— {r.title}</span>
-                            <span className="rounded-full bg-destructive/15 px-2 py-0.5 text-[11px] font-extrabold text-destructive">
+                            <span className="rounded-full bg-destructive/15 px-2 py-0.5 text-2xs font-extrabold text-destructive">
                               مهمل {ageTier} ({fmtInt(ageDays)} يوم)
                             </span>
                           </div>
-                          <div className="text-[11px] text-muted-foreground">
+                          <div className="text-2xs text-muted-foreground">
                             الزبون: {r.customerName ?? "غير مسجّل"} {r.customerPhone ? `(${r.customerPhone})` : ""} · الإجمالي: {fmt(total)} د.ع · العربون: {fmt(dep)} د.ع · المتبقي: {fmt(rem)} د.ع
                           </div>
                         </div>
@@ -743,7 +755,7 @@ export default function ReceptionOrderQueue({
                     <span className="font-extrabold" dir="ltr">#{ord.orderNumber}</span>
                     <span className="mx-1.5 text-muted-foreground">—</span>
                     <span className="font-semibold">{ord.title}</span>
-                    <div className="text-[11px] text-muted-foreground">
+                    <div className="text-2xs text-muted-foreground">
                       {ord.customerName ?? "عميل نقدي"}
                     </div>
                   </div>
@@ -1174,7 +1186,7 @@ function QueueRowItem({ row: r, canFulfill, canReclassify, canDispatch, canCance
       )}
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className={cn("rounded px-1.5 py-0.5 text-[11px] font-bold", workOrderStatusBadgeCls(r.status))}>
+          <span className={cn("rounded px-1.5 py-0.5 text-2xs font-bold", workOrderStatusBadgeCls(r.status))}>
             {isReady
               ? (() => {
                   if (hasLiveConsignment) return "قيد التوصيل مع المندوب";
@@ -1206,7 +1218,7 @@ function QueueRowItem({ row: r, canFulfill, canReclassify, canDispatch, canCance
           </span>
           {!hasLiveConsignment && ageLevel !== "UNKNOWN" && ageMin != null && (
             <span
-              className={cn("inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-bold", slaLevelChipClass(ageLevel))}
+              className={cn("inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-2xs font-bold", slaLevelChipClass(ageLevel))}
               title={ageLevel === "BREACHED" ? "تجاوز عتبة الـSLA — يحتاج تحرّكاً فورياً" : ageLevel === "WARNING" ? "اقترب من عتبة الـSLA" : "ضمن الوقت المتوقّع"}
             >
               <Clock aria-hidden className="size-3" />
@@ -1214,24 +1226,24 @@ function QueueRowItem({ row: r, canFulfill, canReclassify, canDispatch, canCance
             </span>
           )}
           {r.hasDelivery ? (
-            <span className="inline-flex items-center gap-1 rounded bg-[var(--sem-info-bg)] px-1.5 py-0.5 text-[11px] font-bold text-[var(--sem-info)]">
+            <span className="inline-flex items-center gap-1 rounded bg-[var(--sem-info-bg)] px-1.5 py-0.5 text-2xs font-bold text-[var(--sem-info)]">
               <Truck aria-hidden className="size-3" /> توصيل
             </span>
           ) : (
-            <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[11px] font-bold text-muted-foreground">
+            <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-2xs font-bold text-muted-foreground">
               <Store aria-hidden className="size-3" /> استلام مباشر
             </span>
           )}
           {hasLiveConsignment ? (
             <a
               href="/delivery?tab=transit"
-              className={cn("rounded border px-1.5 py-0.5 text-[11px] font-extrabold", WO_DELIVERY_STATE_CLS[deliveryState])}
+              className={cn("rounded border px-1.5 py-0.5 text-2xs font-extrabold", WO_DELIVERY_STATE_CLS[deliveryState])}
               title="افتح تبويب «قيد التوصيل» لمتابعة الطرد"
             >
               {woDeliveryStateLabel(deliveryState)}{r.deliveryPartyName ? ` · ${r.deliveryPartyName}` : ""}
             </a>
           ) : r.consignmentNumber ? (
-            <span className="text-[11px] text-muted-foreground">
+            <span className="text-2xs text-muted-foreground">
               {r.deliveryPartyName ? `${r.deliveryPartyName} — ` : ""}
               {r.consignmentStatus === "DELIVERED" ? "سُلِّمت" : r.consignmentStatus === "RETURNED" ? "أُرجعت" : "أُلغي الإسناد"}
             </span>
@@ -1239,7 +1251,7 @@ function QueueRowItem({ row: r, canFulfill, canReclassify, canDispatch, canCance
           <span className="font-bold text-xs">{r.orderNumber}</span>
         </div>
         <p className="mt-0.5 truncate text-xs font-medium">{r.title}</p>
-        <p className="mt-0.5 text-[11px] text-muted-foreground">
+        <p className="mt-0.5 text-2xs text-muted-foreground">
           {r.customerName ?? "عميل نقدي"}
           {r.customerPhone ? ` · ${r.customerPhone}` : ""}
           {r.hasDelivery && r.deliveryAddress ? ` · ${r.deliveryAddress}` : ""}
@@ -1250,7 +1262,7 @@ function QueueRowItem({ row: r, canFulfill, canReclassify, canDispatch, canCance
         {D(effectiveRowDeposit(r) ?? "0").gt(0) && (() => {
           const rem = round2(D(effectiveRowSalePrice(r)).minus(D(effectiveRowDeposit(r) ?? "0")));
           return (
-            <div className="mt-0.5 space-y-0.5 text-[10px] font-semibold">
+            <div className="mt-0.5 space-y-0.5 text-2xs font-semibold">
               <div className="text-money-positive">عربون: {fmt(effectiveRowDeposit(r) ?? "0")}</div>
               <div className="text-[var(--sem-warn)]">
                 متبقّي: {fmt((rem.gt(0) ? rem : D(0)).toFixed(2))}

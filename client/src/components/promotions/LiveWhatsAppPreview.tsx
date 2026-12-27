@@ -187,7 +187,7 @@ export function LiveWhatsAppPreview({ data }: LiveWhatsAppPreviewProps) {
           <MessageSquare className="size-3.5 text-primary" />
           <span>معاينة رسالة واتساب</span>
         </div>
-        <div className="text-[10px] text-muted-foreground flex items-center gap-1 font-medium">
+        <div className="text-2xs text-muted-foreground flex items-center gap-1 font-medium">
           <span>رابط المتجر الرسمي</span>
         </div>
       </div>
@@ -199,7 +199,7 @@ export function LiveWhatsAppPreview({ data }: LiveWhatsAppPreviewProps) {
           {isCustomEditing ? (
             <button
               type="button"
-              className="text-[11px] text-primary hover:underline flex items-center gap-1 font-medium"
+              className="text-2xs text-primary hover:underline flex items-center gap-1 font-medium"
               onClick={handleResetToGenerated}
             >
               <RotateCcw className="size-3" />
@@ -208,7 +208,7 @@ export function LiveWhatsAppPreview({ data }: LiveWhatsAppPreviewProps) {
           ) : (
             <button
               type="button"
-              className="text-[11px] text-muted-foreground hover:text-foreground flex items-center gap-1 font-medium"
+              className="text-2xs text-muted-foreground hover:text-foreground flex items-center gap-1 font-medium"
               onClick={handleStartCustomEdit}
             >
               <Edit3 className="size-3" />
@@ -221,7 +221,7 @@ export function LiveWhatsAppPreview({ data }: LiveWhatsAppPreviewProps) {
           <div className="grid grid-cols-3 gap-1 pt-1">
             <button
               type="button"
-              className={`py-1 px-1.5 rounded text-[10.5px] font-semibold transition-colors border ${
+              className={`py-1 px-1.5 rounded text-2xs font-semibold transition-colors border ${
                 style === "PROMO"
                   ? "bg-primary text-primary-foreground border-primary"
                   : "bg-background hover:bg-muted text-muted-foreground border-border"
@@ -232,7 +232,7 @@ export function LiveWhatsAppPreview({ data }: LiveWhatsAppPreviewProps) {
             </button>
             <button
               type="button"
-              className={`py-1 px-1.5 rounded text-[10.5px] font-semibold transition-colors border ${
+              className={`py-1 px-1.5 rounded text-2xs font-semibold transition-colors border ${
                 style === "GIFT"
                   ? "bg-primary text-primary-foreground border-primary"
                   : "bg-background hover:bg-muted text-muted-foreground border-border"
@@ -243,7 +243,7 @@ export function LiveWhatsAppPreview({ data }: LiveWhatsAppPreviewProps) {
             </button>
             <button
               type="button"
-              className={`py-1 px-1.5 rounded text-[10.5px] font-semibold transition-colors border ${
+              className={`py-1 px-1.5 rounded text-2xs font-semibold transition-colors border ${
                 style === "FLASH"
                   ? "bg-primary text-primary-foreground border-primary"
                   : "bg-background hover:bg-muted text-muted-foreground border-border"
@@ -256,6 +256,7 @@ export function LiveWhatsAppPreview({ data }: LiveWhatsAppPreviewProps) {
         ) : (
           <div className="pt-1">
             <Textarea
+              aria-label="نص الرسالة الترويجية"
               value={customText}
               onChange={(e) => setCustomText(e.target.value)}
               className="text-xs font-sans min-h-[90px] leading-relaxed resize-y bg-background"
@@ -275,23 +276,23 @@ export function LiveWhatsAppPreview({ data }: LiveWhatsAppPreviewProps) {
             </div>
             <div>
               <div className="text-xs font-bold leading-tight">{CO.short}</div>
-              <div className="text-[10px] text-emerald-200">حساب تجاري موثق</div>
+              <div className="text-2xs text-white/80">حساب تجاري موثق</div>
             </div>
           </div>
-          <Send className="size-4 text-emerald-200" />
+          <Send className="size-4 text-white/80" />
         </div>
 
         {/* جسم المحادثة والفقاعة الخضراء الفاتحة */}
         <CardContent className="p-3 space-y-2">
-          <div className="bg-[#DCF8C6] dark:bg-emerald-950/60 dark:text-emerald-100 text-neutral-900 p-3 rounded-lg rounded-tr-none shadow-sm text-xs leading-relaxed border border-emerald-200/50 dark:border-emerald-800/40 relative">
+          <div className="bg-[#DCF8C6] dark:bg-[var(--sem-pos-bg)] dark:text-foreground text-neutral-900 p-3 rounded-lg rounded-tr-none shadow-sm text-xs leading-relaxed border border-black/10 dark:border-[var(--sem-pos)]/30 relative">
             <pre className="whitespace-pre-wrap font-sans text-xs select-text leading-relaxed">
               {activeMessage}
             </pre>
 
             {/* وقت الإرسال وعلامة القراءة المزدوجة */}
-            <div className="mt-2 flex items-center justify-end gap-1 text-[10px] text-muted-foreground font-mono">
+            <div className="mt-2 flex items-center justify-end gap-1 text-2xs text-muted-foreground font-mono">
               <span>الآن</span>
-              <CheckCheck className="size-3.5 text-blue-500" />
+              <CheckCheck className="size-3.5 text-[#007AFF] dark:text-[#0A84FF]" />
             </div>
           </div>
         </CardContent>

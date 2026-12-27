@@ -383,7 +383,7 @@ export default function AuditLogs() {
         }
         return (
           <span
-            className="inline-flex items-center gap-1 rounded-full border bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground"
+            className="inline-flex items-center gap-1 rounded-full border bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground"
             title="عملية مسجّلة قبل تفعيل حقل النتيجة التفصيلي"
           >
             <Clock3 aria-hidden className="size-3" /> مسجّلة
@@ -779,7 +779,7 @@ export default function AuditLogs() {
               role="status"
               data-testid="audit-storage-efficiency"
               title={`لا يُحمّل المتصفح سوى 50 صفاً في الصفحة، وتُجمَّع نبضات الطوابير الخلفية تلقائياً لمنع تضخم القاعدة والنسخ الاحتياطية — البيانات: ${formatMegabytesAr(storageHealth.dataMb)} م.ب · الفهارس: ${formatMegabytesAr(storageHealth.indexMb)} م.ب`}
-              className="flex flex-wrap items-center gap-1 border-t border-border/50 px-3 py-1.5 text-[11px] text-muted-foreground/75"
+              className="flex flex-wrap items-center gap-1 border-t border-border/50 px-3 py-1.5 text-xs text-muted-foreground/80"
             >
               <Database aria-hidden className="size-3 shrink-0 opacity-60" />
               <span>

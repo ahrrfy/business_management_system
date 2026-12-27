@@ -4,7 +4,13 @@ import { money } from "../money";
 
 const SALE_CORRECTION_REVERSAL_PREFIX = "SALE_CORRECTION_REVERSAL:";
 const SALE_CORRECTION_REVERSAL_RE = /^SALE_CORRECTION_REVERSAL:\d+:(\d+)$/;
+const EXPENSE_CANCEL_REVERSAL_RE = /^EXPENSE_CANCEL_REVERSAL:\d+:(\d+)$/;
+const CASH_DROP_CANCEL_REVERSAL_RE = /^CASH_DROP_CANCEL_REVERSAL:\d+:(\d+)$/;
 const CORR_REV_REF_RE = /^CORR-REV-(\d+)$/i;
+const CANCEL_VCH_REF_RE = /^CANCEL-VCH-(\d+)$/i;
+const CANCEL_EXP_REF_RE = /^CANCEL-EXP-(\d+)$/i;
+const CD_CANCEL_REF_RE = /^CD-CANCEL-(\d+)$/i;
+const CD_DROP_REF_IN_DESC_RE = /\b(CD-[A-Za-z0-9-]+)\b/;
 
 export function isSaleCorrectionBookReversalNote(
   internalNote: string | null | undefined,
@@ -41,37 +47,146 @@ export interface NettableShiftReceiptRow {
   status?: string | null;
   referenceNumber?: string | null;
   internalNote?: string | null;
+  description?: string | null;
+  expenseId?: number | string | null;
+}
+
+function sameBucketAndAmount(
+  a: NettableShiftReceiptRow,
+  b: NettableShiftReceiptRow,
+): boolean {
+  const sameShift = Number(a.shiftId ?? 0) === Number(b.shiftId ?? 0);
+  const sameBucket = (a.cashBucket ?? null) === (b.cashBucket ?? null);
+  const sameMethod = (a.paymentMethod ?? "CASH") === (b.paymentMethod ?? "CASH");
+  return sameShift && sameBucket && sameMethod && money(a.amount).eq(money(b.amount));
+}
+
+function parseCompensatingTarget(
+  row: NettableShiftReceiptRow,
+  outByExpenseId: Map<number, NettableShiftReceiptRow[]>,
+  outByDropRef: Map<string, NettableShiftReceiptRow[]>,
+): { origId: number; requireReversedStatus: boolean; expectedOrigDirection: "IN" | "OUT" } | null {
+  const ref = typeof row.referenceNumber === "string" ? row.referenceNumber.trim() : "";
+  const note = typeof row.internalNote === "string" ? row.internalNote.trim() : "";
+
+  // 1) CORR-REV-<origReceiptId> (تصحيح فاتورة: الأصل IN/REVERSED والبديل OUT)
+  if (row.direction === "OUT") {
+    const corrOrig = parseSaleCorrectionReversedReceiptId(row);
+    if (corrOrig != null) {
+      return { origId: corrOrig, requireReversedStatus: true, expectedOrigDirection: "IN" };
+    }
+  }
+
+  // 2) CANCEL-VCH-<origReceiptId> (إلغاء سند: الأصل IN أو OUT بحالة REVERSED والعكس بالاتجاه المقابل)
+  const vchMatch = CANCEL_VCH_REF_RE.exec(ref);
+  if (vchMatch && (row.direction === "IN" || row.direction === "OUT")) {
+    const origId = Number(vchMatch[1]);
+    if (Number.isSafeInteger(origId) && origId > 0) {
+      return {
+        origId,
+        requireReversedStatus: true,
+        expectedOrigDirection: row.direction === "IN" ? "OUT" : "IN",
+      };
+    }
+  }
+
+  // 3) CANCEL-EXP-<expenseId> (إلغاء مصروف: الأصل OUT/REVERSED والعكس IN)
+  const expRefMatch = CANCEL_EXP_REF_RE.exec(ref);
+  if (expRefMatch && row.direction === "IN") {
+    const expNoteMatch = EXPENSE_CANCEL_REVERSAL_RE.exec(note);
+    if (expNoteMatch) {
+      const origId = Number(expNoteMatch[1]);
+      if (Number.isSafeInteger(origId) && origId > 0) {
+        return { origId, requireReversedStatus: true, expectedOrigDirection: "OUT" };
+      }
+    }
+    const expId = Number(expRefMatch[1]);
+    const expOrigCandidates = outByExpenseId.get(expId) ?? [];
+    if (expOrigCandidates.length === 1) {
+      return {
+        origId: Number(expOrigCandidates[0]!.id),
+        requireReversedStatus: true,
+        expectedOrigDirection: "OUT",
+      };
+    }
+  }
+
+  // 4) CD-CANCEL-<treasuryInId> (إلغاء سحب نقدي معلّق: الأصل على الدرج OUT/COMPLETED والعكس IN)
+  const cdRefMatch = CD_CANCEL_REF_RE.exec(ref);
+  if (cdRefMatch && row.direction === "IN") {
+    const cdNoteMatch = CASH_DROP_CANCEL_REVERSAL_RE.exec(note);
+    if (cdNoteMatch) {
+      const origId = Number(cdNoteMatch[1]);
+      if (Number.isSafeInteger(origId) && origId > 0) {
+        return { origId, requireReversedStatus: false, expectedOrigDirection: "OUT" };
+      }
+    }
+    const desc = typeof row.description === "string" ? row.description : "";
+    const dropRefMatch = CD_DROP_REF_IN_DESC_RE.exec(desc);
+    if (dropRefMatch) {
+      const dropOutCandidates = outByDropRef.get(dropRefMatch[1]!) ?? [];
+      if (dropOutCandidates.length === 1) {
+        return {
+          origId: Number(dropOutCandidates[0]!.id),
+          requireReversedStatus: false,
+          expectedOrigDirection: "OUT",
+        };
+      }
+    }
+  }
+
+  return null;
 }
 
 /**
- * يصافر أزواج العكس الدفتري الصرف لتصحيح الفاتورة (`IN` بحالة `REVERSED` + `OUT` التعويضي
- * `CORR-REV-<id>` / `SALE_CORRECTION_REVERSAL:<inv>:<id>`) متى وقعا في نفس الوردية ونفس الدلو
- * ونفس طريقة الدفع وبنفس المبلغ تماماً (1-لـ-1).
+ * يصافر أزواج العكس الدفتري غير المادي (1-لـ-1) الواقعة في نفس الوردية ونفس الدلو ونفس طريقة الدفع
+ * وبنفس المبلغ تماماً عبر العائلات الأربع:
+ *   1. `CORR-REV-<origId>` (`SALE_CORRECTION_REVERSAL`)
+ *   2. `CANCEL-VCH-<origId>` (إلغاء السندات في نفس الوردية والدلو)
+ *   3. `CANCEL-EXP-<expenseId>` (`EXPENSE_CANCEL_REVERSAL`)
+ *   4. `CD-CANCEL-<treasuryInId>` (`CASH_DROP_CANCEL_REVERSAL` لإلغاء السحب المعلّق على نفس الوردية)
  *
- * الرياضيّات الحاكمة:
- *   • قبل المصافرة: الدرج يرى (+X ملغى) + (-X عكس تعويضي) + (+R المستلَم الصافي بعد الخصم/التعديل).
- *   • بعد المصافرة: يُحذف الزوج الدفتري (+X و -X) معاً، فيبقى (+R) وحده بلا تضخيم وهمي لـ`cashOut`
- *     ولا `cashRefunds` ولا `operatingOut`، بينما يبقى صافي الدرج `expectedCash` مطابقاً 100% فلساً بفلس.
+ * الرياضيّات الحاكمة: حذف الزوج المتعاكس (+X و -X) يحفظ صافي `expectedCash` فلساً بفلس مع منع
+ * تضخم إجماليات المقبوضات والمدفوعات بحركات ورقية لم تدخل ولم تخرج مادياً من الدرج أو الخزينة.
  */
 export function filterNettedSameBucketCorrectionReceipts<
   T extends NettableShiftReceiptRow,
 >(rows: readonly T[]): T[] {
   if (rows.length < 2) return [...rows];
 
-  const inReversedById = new Map<number, T>();
+  const byId = new Map<number, T>();
+  const outByExpenseId = new Map<number, T[]>();
+  const outByDropRef = new Map<string, T[]>();
+
   for (const row of rows) {
-    if (row.direction !== "IN") continue;
-    if (row.status != null && row.status !== "REVERSED") continue;
     const id = Number(row.id);
     if (Number.isSafeInteger(id) && id > 0) {
-      inReversedById.set(id, row);
+      byId.set(id, row);
+    }
+    if (row.direction === "OUT") {
+      if (row.expenseId != null) {
+        const expId = Number(row.expenseId);
+        if (Number.isSafeInteger(expId) && expId > 0) {
+          const list = outByExpenseId.get(expId) ?? [];
+          list.push(row);
+          outByExpenseId.set(expId, list);
+        }
+      }
+      const ref = typeof row.referenceNumber === "string" ? row.referenceNumber.trim() : "";
+      if (ref.startsWith("CD-") && !ref.startsWith("CD-CANCEL-")) {
+        const list = outByDropRef.get(ref) ?? [];
+        list.push(row);
+        outByDropRef.set(ref, list);
+      }
     }
   }
-  if (inReversedById.size === 0) return [...rows];
 
-  const candidatesByOrigId = new Map<number, T[]>();
+  const candidatesByOrigId = new Map<
+    number,
+    Array<{ rev: T; requireReversedStatus: boolean; expectedOrigDirection: "IN" | "OUT" }>
+  >();
+
   for (const row of rows) {
-    if (row.direction !== "OUT") continue;
     if (
       row.status != null &&
       row.status !== "COMPLETED" &&
@@ -79,28 +194,37 @@ export function filterNettedSameBucketCorrectionReceipts<
     ) {
       continue;
     }
-    const origId = parseSaleCorrectionReversedReceiptId(row);
-    if (origId == null) continue;
-    const list = candidatesByOrigId.get(origId) ?? [];
-    list.push(row);
-    candidatesByOrigId.set(origId, list);
+    const target = parseCompensatingTarget(row, outByExpenseId, outByDropRef);
+    if (!target) continue;
+    const list = candidatesByOrigId.get(target.origId) ?? [];
+    list.push({
+      rev: row,
+      requireReversedStatus: target.requireReversedStatus,
+      expectedOrigDirection: target.expectedOrigDirection,
+    });
+    candidatesByOrigId.set(target.origId, list);
   }
+
   if (candidatesByOrigId.size === 0) return [...rows];
 
   const excludedIds = new Set<number>();
   for (const [origId, candidates] of Array.from(candidatesByOrigId.entries())) {
     if (candidates.length !== 1) continue;
-    const rev = candidates[0]!;
-    const orig = inReversedById.get(origId);
-    if (!orig) continue;
-    const sameShift = Number(orig.shiftId ?? 0) === Number(rev.shiftId ?? 0);
-    const sameBucket = (orig.cashBucket ?? null) === (rev.cashBucket ?? null);
-    const sameMethod =
-      (orig.paymentMethod ?? "CASH") === (rev.paymentMethod ?? "CASH");
-    if (!sameShift || !sameBucket || !sameMethod) continue;
-    if (!money(orig.amount).eq(money(rev.amount))) continue;
+    const { rev, requireReversedStatus, expectedOrigDirection } = candidates[0]!;
+    const revId = Number(rev.id);
+    if (!Number.isSafeInteger(revId) || revId <= 0 || revId === origId) continue;
+    if (excludedIds.has(origId) || excludedIds.has(revId)) continue;
+    const orig = byId.get(origId);
+    if (!orig || orig.direction !== expectedOrigDirection) continue;
+    if (requireReversedStatus && orig.status != null && orig.status !== "REVERSED") {
+      continue;
+    }
+    if (!requireReversedStatus && orig.status != null && orig.status !== "COMPLETED" && orig.status !== "REVERSED") {
+      continue;
+    }
+    if (!sameBucketAndAmount(orig, rev)) continue;
     excludedIds.add(origId);
-    excludedIds.add(Number(rev.id));
+    excludedIds.add(revId);
   }
 
   if (excludedIds.size === 0) return [...rows];
@@ -108,6 +232,25 @@ export function filterNettedSameBucketCorrectionReceipts<
 }
 
 export type NettingDateAxis = "NONE" | "CASH_EVENT_DAY" | "CREATED_AT_DAY";
+
+function buildSameDateSql(
+  peerAlias: string,
+  outerRef: {
+    cashEventAt: SQL;
+    createdAt: SQL;
+    createdBy: SQL;
+  },
+  dateAxis: NettingDateAxis,
+): SQL {
+  const peer = sql.raw(peerAlias);
+  if (dateAxis === "CASH_EVENT_DAY") {
+    return sql`AND DATE(${peer}.cashEventAt) = DATE(${outerRef.cashEventAt})`;
+  }
+  if (dateAxis === "CREATED_AT_DAY") {
+    return sql`AND DATE(${peer}.createdAt) = DATE(${outerRef.createdAt}) AND (${peer}.cashBucket IS NOT NULL OR ${peer}.createdBy <=> ${outerRef.createdBy})`;
+  }
+  return sql``;
+}
 
 function buildNotNettedPairSql(
   outerRef: {
@@ -127,18 +270,14 @@ function buildNotNettedPairSql(
   },
   dateAxis: NettingDateAxis,
 ): SQL {
-  const sameDateOrig =
-    dateAxis === "CASH_EVENT_DAY"
-      ? sql`AND DATE(corr_orig.cashEventAt) = DATE(${outerRef.cashEventAt})`
-      : dateAxis === "CREATED_AT_DAY"
-        ? sql`AND DATE(corr_orig.createdAt) = DATE(${outerRef.createdAt}) AND (corr_orig.cashBucket IS NOT NULL OR corr_orig.createdBy <=> ${outerRef.createdBy})`
-        : sql``;
-  const sameDateRev =
-    dateAxis === "CASH_EVENT_DAY"
-      ? sql`AND DATE(corr_rev.cashEventAt) = DATE(${outerRef.cashEventAt})`
-      : dateAxis === "CREATED_AT_DAY"
-        ? sql`AND DATE(corr_rev.createdAt) = DATE(${outerRef.createdAt}) AND (corr_rev.cashBucket IS NOT NULL OR corr_rev.createdBy <=> ${outerRef.createdBy})`
-        : sql``;
+  const sameDateOrig = buildSameDateSql("corr_orig", outerRef, dateAxis);
+  const sameDateRev = buildSameDateSql("corr_rev", outerRef, dateAxis);
+  const sameDateVchOrig = buildSameDateSql("vch_orig", outerRef, dateAxis);
+  const sameDateVchRev = buildSameDateSql("vch_rev", outerRef, dateAxis);
+  const sameDateExpOrig = buildSameDateSql("exp_orig", outerRef, dateAxis);
+  const sameDateExpRev = buildSameDateSql("exp_rev", outerRef, dateAxis);
+  const sameDateCdOrig = buildSameDateSql("cd_orig", outerRef, dateAxis);
+  const sameDateCdRev = buildSameDateSql("cd_rev", outerRef, dateAxis);
 
   return sql`NOT (
     (
@@ -197,6 +336,155 @@ function buildNotNettedPairSql(
           AND corr_cnt.receiptStatus IN ('COMPLETED', 'REVERSED')
           AND corr_cnt.receiptApprovalStatus = 'APPROVED'
       ) = 1
+    )
+    OR (
+      ${outerRef.shiftId} IS NOT NULL
+      AND ${outerRef.referenceNumber} LIKE 'CANCEL-VCH-%'
+      AND EXISTS (
+        SELECT 1
+        FROM receipts vch_orig
+        WHERE vch_orig.id = CAST(SUBSTRING(${outerRef.referenceNumber}, 12) AS UNSIGNED)
+          AND vch_orig.direction != ${outerRef.direction}
+          AND vch_orig.receiptStatus = 'REVERSED'
+          AND vch_orig.receiptApprovalStatus = 'APPROVED'
+          AND vch_orig.branchId <=> ${outerRef.branchId}
+          AND vch_orig.shiftId <=> ${outerRef.shiftId}
+          AND vch_orig.cashBucket <=> ${outerRef.cashBucket}
+          AND vch_orig.paymentMethod = ${outerRef.paymentMethod}
+          AND vch_orig.amount = ${outerRef.amount}
+          ${sameDateVchOrig}
+      )
+      AND (
+        SELECT COUNT(*)
+        FROM receipts vch_cnt
+        WHERE vch_cnt.referenceNumber = ${outerRef.referenceNumber}
+          AND vch_cnt.receiptStatus IN ('COMPLETED', 'REVERSED')
+          AND vch_cnt.receiptApprovalStatus = 'APPROVED'
+      ) = 1
+    )
+    OR (
+      ${outerRef.shiftId} IS NOT NULL
+      AND ${outerRef.status} = 'REVERSED'
+      AND EXISTS (
+        SELECT 1
+        FROM receipts vch_rev
+        WHERE vch_rev.referenceNumber = CONCAT('CANCEL-VCH-', ${outerRef.id})
+          AND vch_rev.direction != ${outerRef.direction}
+          AND vch_rev.receiptStatus IN ('COMPLETED', 'REVERSED')
+          AND vch_rev.receiptApprovalStatus = 'APPROVED'
+          AND vch_rev.branchId <=> ${outerRef.branchId}
+          AND vch_rev.shiftId <=> ${outerRef.shiftId}
+          AND vch_rev.cashBucket <=> ${outerRef.cashBucket}
+          AND vch_rev.paymentMethod = ${outerRef.paymentMethod}
+          AND vch_rev.amount = ${outerRef.amount}
+          ${sameDateVchRev}
+      )
+      AND (
+        SELECT COUNT(*)
+        FROM receipts vch_cnt
+        WHERE vch_cnt.referenceNumber = CONCAT('CANCEL-VCH-', ${outerRef.id})
+          AND vch_cnt.receiptStatus IN ('COMPLETED', 'REVERSED')
+          AND vch_cnt.receiptApprovalStatus = 'APPROVED'
+      ) = 1
+    )
+    OR (
+      ${outerRef.direction} = 'IN'
+      AND ${outerRef.referenceNumber} LIKE 'CANCEL-EXP-%'
+      AND EXISTS (
+        SELECT 1
+        FROM expenses exp_row
+        INNER JOIN receipts exp_orig ON exp_orig.id = exp_row.receiptId
+        WHERE exp_row.id = CAST(SUBSTRING(${outerRef.referenceNumber}, 12) AS UNSIGNED)
+          AND exp_row.expenseStatus = 'CANCELLED'
+          AND exp_orig.direction = 'OUT'
+          AND exp_orig.receiptStatus = 'REVERSED'
+          AND exp_orig.receiptApprovalStatus = 'APPROVED'
+          AND exp_orig.branchId <=> ${outerRef.branchId}
+          AND exp_orig.shiftId <=> ${outerRef.shiftId}
+          AND exp_orig.cashBucket <=> ${outerRef.cashBucket}
+          AND exp_orig.paymentMethod = ${outerRef.paymentMethod}
+          AND exp_orig.amount = ${outerRef.amount}
+          ${sameDateExpOrig}
+      )
+      AND (
+        SELECT COUNT(*)
+        FROM receipts exp_cnt
+        WHERE exp_cnt.referenceNumber = ${outerRef.referenceNumber}
+          AND exp_cnt.direction = 'IN'
+          AND exp_cnt.receiptStatus IN ('COMPLETED', 'REVERSED')
+          AND exp_cnt.receiptApprovalStatus = 'APPROVED'
+      ) = 1
+    )
+    OR (
+      ${outerRef.direction} = 'OUT'
+      AND ${outerRef.status} = 'REVERSED'
+      AND EXISTS (
+        SELECT 1
+        FROM expenses exp_row
+        INNER JOIN receipts exp_rev ON exp_rev.referenceNumber = CONCAT('CANCEL-EXP-', exp_row.id)
+        WHERE exp_row.receiptId = ${outerRef.id}
+          AND exp_row.expenseStatus = 'CANCELLED'
+          AND exp_rev.direction = 'IN'
+          AND exp_rev.receiptStatus IN ('COMPLETED', 'REVERSED')
+          AND exp_rev.receiptApprovalStatus = 'APPROVED'
+          AND exp_rev.branchId <=> ${outerRef.branchId}
+          AND exp_rev.shiftId <=> ${outerRef.shiftId}
+          AND exp_rev.cashBucket <=> ${outerRef.cashBucket}
+          AND exp_rev.paymentMethod = ${outerRef.paymentMethod}
+          AND exp_rev.amount = ${outerRef.amount}
+          ${sameDateExpRev}
+      )
+    )
+    OR (
+      ${outerRef.direction} = 'IN'
+      AND ${outerRef.referenceNumber} LIKE 'CD-CANCEL-%'
+      AND EXISTS (
+        SELECT 1
+        FROM receipts cd_in
+        INNER JOIN receipts cd_orig
+          ON cd_orig.branchId = cd_in.branchId
+          AND cd_orig.referenceNumber = cd_in.referenceNumber
+          AND cd_orig.direction = 'OUT'
+          AND cd_orig.cashBucket = 'DRAWER'
+        WHERE cd_in.id = CAST(SUBSTRING(${outerRef.referenceNumber}, 11) AS UNSIGNED)
+          AND cd_in.direction = 'IN'
+          AND cd_in.cashBucket = 'TREASURY'
+          AND cd_in.receiptStatus = 'REVERSED'
+          AND cd_orig.receiptStatus IN ('COMPLETED', 'REVERSED')
+          AND cd_orig.receiptApprovalStatus = 'APPROVED'
+          AND cd_orig.branchId <=> ${outerRef.branchId}
+          AND cd_orig.shiftId <=> ${outerRef.shiftId}
+          AND cd_orig.cashBucket <=> ${outerRef.cashBucket}
+          AND cd_orig.paymentMethod = ${outerRef.paymentMethod}
+          AND cd_orig.amount = ${outerRef.amount}
+          ${sameDateCdOrig}
+      )
+    )
+    OR (
+      ${outerRef.direction} = 'OUT'
+      AND ${outerRef.cashBucket} = 'DRAWER'
+      AND ${outerRef.referenceNumber} LIKE 'CD-%'
+      AND ${outerRef.referenceNumber} NOT LIKE 'CD-CANCEL-%'
+      AND EXISTS (
+        SELECT 1
+        FROM receipts cd_in
+        INNER JOIN receipts cd_rev
+          ON cd_rev.branchId = cd_in.branchId
+          AND cd_rev.referenceNumber = CONCAT('CD-CANCEL-', cd_in.id)
+          AND cd_rev.direction = 'IN'
+        WHERE cd_in.branchId = ${outerRef.branchId}
+          AND cd_in.referenceNumber = ${outerRef.referenceNumber}
+          AND cd_in.direction = 'IN'
+          AND cd_in.cashBucket = 'TREASURY'
+          AND cd_in.receiptStatus = 'REVERSED'
+          AND cd_rev.receiptStatus IN ('COMPLETED', 'REVERSED')
+          AND cd_rev.receiptApprovalStatus = 'APPROVED'
+          AND cd_rev.shiftId <=> ${outerRef.shiftId}
+          AND cd_rev.cashBucket <=> ${outerRef.cashBucket}
+          AND cd_rev.paymentMethod = ${outerRef.paymentMethod}
+          AND cd_rev.amount = ${outerRef.amount}
+          ${sameDateCdRev}
+      )
     )
   )`;
 }

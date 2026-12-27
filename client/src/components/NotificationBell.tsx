@@ -153,17 +153,17 @@ export function NotificationBell({ enabled, identity }: { enabled: boolean; iden
         >
           <Bell className="size-5" aria-hidden />
           {unreadCount > 0 && (
-            <span className="absolute end-0 top-0 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--sem-danger)] px-1 text-[9px] font-black leading-none text-background tabular-nums">
+            <span className="absolute end-0 top-0 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--sem-danger)] px-1 text-2xs font-black leading-none text-background tabular-nums">
               {notificationBadgeLabel(unreadCount)}
             </span>
           )}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" sideOffset={8} dir="rtl" className="w-[min(24rem,calc(100vw-1rem))] p-0 text-start">
+      <PopoverContent align="end" sideOffset={8} dir="rtl" className="w-[min(24rem,calc(100vw-1rem))] overflow-hidden rounded-2xl border-border/80 bg-popover/95 p-0 text-start backdrop-blur-2xl shadow-xl dark:bg-[#141d2b]/95">
         <div className="flex items-center justify-between border-b px-3 py-2.5">
           <div>
             <p className="text-sm font-extrabold">الإشعارات</p>
-            <p className="text-[11px] text-muted-foreground">{unreadCount > 0 ? `${unreadCount} غير مقروء` : "كلها مقروءة"}</p>
+            <p className="text-xs text-muted-foreground">{unreadCount > 0 ? `${unreadCount} غير مقروء` : "كلها مقروءة"}</p>
           </div>
           {unreadCount > 0 && (
             <Button
@@ -208,13 +208,13 @@ export function NotificationBell({ enabled, identity }: { enabled: boolean; iden
                     )} aria-hidden />
                     <span className="min-w-0 flex-1">
                       <span className="flex items-center gap-2">
-                        <span className="rounded border px-1.5 py-0.5 text-[10px] font-bold text-muted-foreground">
+                        <span className="rounded border px-1.5 py-0.5 text-2xs font-bold text-muted-foreground">
                           {familyLabel(row.family)}
                         </span>
                         <span className="truncate text-xs font-bold">{row.title}</span>
                       </span>
-                      <span className="mt-1 line-clamp-2 block text-[11px] leading-5 text-muted-foreground">{row.body}</span>
-                      <span className="mt-1 flex items-center gap-1 text-[10px] text-muted-foreground">
+                      <span className="mt-1 line-clamp-2 block text-xs leading-5 text-muted-foreground">{row.body}</span>
+                      <span className="mt-1 flex items-center gap-1 text-2xs text-muted-foreground tabular-nums">
                         {fmtDateTime(row.createdAt)}
                         <ExternalLink className="size-3" aria-hidden />
                       </span>

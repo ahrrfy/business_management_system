@@ -56,11 +56,11 @@ export function PredictiveRecipeSuggestions({
           <div>
             <h4 className="text-xs font-bold text-foreground flex items-center gap-2">
               وصفات مقترحة لمنتجات مشابهة
-              <Badge variant="secondary" className="text-[10px] font-normal py-0 px-1.5">
+              <Badge variant="secondary" className="text-2xs font-normal py-0 px-1.5">
                 {suggestions.length} اقتراحات
               </Badge>
             </h4>
-            <p className="text-[11px] text-muted-foreground mt-0.5">
+            <p className="text-2xs text-muted-foreground mt-0.5">
               حلّل النظام صنف هذا المنتج واسمه واقترح هذه الوصفات لتطبيقها كقالب جاهز للبدء بنقرة واحدة
             </p>
           </div>
@@ -81,19 +81,19 @@ export function PredictiveRecipeSuggestions({
                     <span className="font-bold text-xs text-foreground block truncate">
                       {sug.productName}
                     </span>
-                    <span className="text-[11px] text-muted-foreground block truncate">
+                    <span className="text-2xs text-muted-foreground block truncate">
                       {sug.recipeName}
                     </span>
                   </div>
                   <Badge
                     variant="outline"
-                    className="border-primary/30 text-primary bg-primary/5 text-[10px] shrink-0"
+                    className="border-primary/30 text-primary bg-primary/5 text-2xs shrink-0"
                   >
                     {sug.matchReason}
                   </Badge>
                 </div>
 
-                <div className="flex items-center justify-between text-[11px] border-t border-border/50 pt-2 text-muted-foreground">
+                <div className="flex items-center justify-between text-2xs border-t border-border/50 pt-2 text-muted-foreground">
                   <div className="flex items-center gap-2">
                     <span className="flex items-center gap-1">
                       <Layers className="size-3 text-muted-foreground/70" />
@@ -111,7 +111,7 @@ export function PredictiveRecipeSuggestions({
                       variant="ghost"
                       size="sm"
                       onClick={() => setExpandedRecipeId(isExpanded ? null : sug.recipeId)}
-                      className="h-7 px-2 text-[11px] gap-1 text-muted-foreground hover:text-foreground"
+                      className="h-7 px-2 text-2xs gap-1 text-muted-foreground hover:text-foreground"
                     >
                       {isExpanded ? (
                         <>
@@ -141,7 +141,7 @@ export function PredictiveRecipeSuggestions({
                           lines: sug.lines,
                         })
                       }
-                      className="h-7 px-2.5 text-[11px] gap-1 bg-primary hover:bg-primary/90"
+                      className="h-7 px-2.5 text-2xs gap-1 bg-primary hover:bg-primary/90"
                     >
                       <Check className="size-3" />
                       تطبيق كقالب
@@ -152,11 +152,11 @@ export function PredictiveRecipeSuggestions({
                 {/* التفاصيل الموسعة لمعاينة المواد */}
                 {isExpanded && (
                   <div className="pt-2 border-t border-border/60 space-y-1.5 animate-in fade-in-50 duration-150">
-                    <span className="text-[10px] font-semibold text-muted-foreground block">
+                    <span className="text-2xs font-semibold text-muted-foreground block">
                       مواد الوصفة المقترحة:
                     </span>
                     <div className="rounded border bg-muted/20 overflow-hidden">
-                      <table className="w-full text-[10px] border-collapse">
+                      <table className="w-full text-2xs border-collapse">
                         <thead className="bg-muted/40 text-muted-foreground border-b">
                           <tr>
                             <th className="py-1 px-2 text-start font-medium">المادة الخام</th>

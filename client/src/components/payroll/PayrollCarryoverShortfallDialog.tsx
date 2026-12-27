@@ -131,7 +131,7 @@ export function PayrollCarryoverShortfallDialog({
                         }))
                       }
                     />
-                    <p className="mt-1 text-[11px] text-muted-foreground">
+                    <p className="mt-1 text-2xs text-muted-foreground">
                       الطول الحالي: {trimmedLen} / 10 أحرف كحد أدنى
                     </p>
                   </div>

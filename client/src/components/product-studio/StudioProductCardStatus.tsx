@@ -277,18 +277,18 @@ export function StudioProductCardStatus({
       {isLocked && (
         <div
           data-testid="studio-lock-warning-banner"
-          className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-amber-700 dark:text-amber-300 flex items-start gap-2.5"
+          className="rounded-lg border border-[var(--sem-warn)]/35 bg-[var(--sem-warn-bg)] p-3 text-[var(--sem-warn)] flex items-start gap-2.5"
         >
-          <Lock aria-hidden className="size-5 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+          <Lock aria-hidden className="size-5 shrink-0 mt-0.5 text-[var(--sem-warn)]" />
           <div className="text-xs sm:text-sm space-y-0.5">
             <p className="font-bold">
               المنتج قيد التصوير حالياً بواسطة:{" "}
-              <span className="underline decoration-amber-500/50">
+              <span className="underline decoration-[var(--sem-warn)]/50">
                 {lock?.activePhotographerName || "موظف آخر"}
               </span>
             </p>
             {lock?.remainingSeconds != null && lock.remainingSeconds > 0 && (
-              <p className="text-[11px] sm:text-xs text-amber-600/90 dark:text-amber-400/90">
+              <p className="text-xs text-[var(--sem-warn)]">
                 ينتهي القفل التزامني تلقائياً خلال {lock.remainingSeconds} ثانية في حال عدم إتمام الرفع.
               </p>
             )}
@@ -391,7 +391,7 @@ export function StudioProductCardStatus({
           {status === "PREVIOUSLY_PHOTOGRAPHED" && (
             <Badge
               data-testid="status-badge-previously-photographed"
-              className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 gap-1.5 py-1 px-2.5 text-xs font-bold"
+              className="badge-status-active border-[var(--sem-pos)]/30 gap-1.5 py-1 px-2.5 text-xs font-bold"
             >
               <Check aria-hidden className="size-3.5" />
               <span>مصور مسبقاً</span>
@@ -401,7 +401,7 @@ export function StudioProductCardStatus({
           {status === "PENDING_REVIEW" && (
             <Badge
               data-testid="status-badge-pending-review"
-              className="bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30 gap-1.5 py-1 px-2.5 text-xs font-bold"
+              className="badge-stock-low border-[var(--sem-warn)]/30 gap-1.5 py-1 px-2.5 text-xs font-bold"
             >
               <Clock aria-hidden className="size-3.5" />
               <span>بانتظار الاعتماد</span>
@@ -532,22 +532,22 @@ export function StudioProductCardStatus({
       {status === "PENDING_REVIEW" && (
         <div
           data-testid="pending-review-details"
-          className="rounded-lg border border-amber-500/25 bg-amber-500/5 p-3.5 space-y-3"
+          className="rounded-lg border border-[var(--sem-warn)]/30 bg-[var(--sem-warn-bg)] p-3.5 space-y-3"
         >
           <div className="flex items-center gap-3">
             {activeJob?.candidateThumb ? (
               <img
                 src={activeJob.candidateThumb}
                 alt="الصورة قيد المراجعة"
-                className="w-16 h-16 object-cover rounded-lg border border-amber-500/30 shrink-0"
+                className="w-16 h-16 object-cover rounded-lg border border-[var(--sem-warn)]/35 shrink-0"
               />
             ) : (
-              <div className="w-16 h-16 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-center justify-center shrink-0 text-amber-600">
+              <div className="w-16 h-16 rounded-lg bg-[var(--sem-warn-bg)] border border-[var(--sem-warn)]/30 flex items-center justify-center shrink-0 text-[var(--sem-warn)]">
                 <Clock aria-hidden className="size-6" />
               </div>
             )}
             <div className="space-y-1 text-xs sm:text-sm">
-              <p className="font-bold text-amber-700 dark:text-amber-300">
+              <p className="font-bold text-[var(--sem-warn)]">
                 توجد لقطة جديدة مرفوعة بانتظار موافقة الإدارة
               </p>
               <p className="text-muted-foreground text-xs leading-relaxed">

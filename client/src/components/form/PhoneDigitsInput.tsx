@@ -39,15 +39,27 @@ const formatDisplayGroups = (national: string): string => {
 };
 
 interface PhoneDigitsInputProps {
+  id?: string;
   /** أرقامٌ فقط (حتى ١١). */
   value: string;
   onChange: (digits: string) => void;
   className?: string;
   ariaLabel?: string;
+  "aria-label"?: string;
+  "aria-describedby"?: string;
   compact?: boolean;
 }
 
-export function PhoneDigitsInput({ value, onChange, className, ariaLabel, compact = false }: PhoneDigitsInputProps) {
+export function PhoneDigitsInput({
+  id,
+  value,
+  onChange,
+  className,
+  ariaLabel,
+  "aria-label": ariaLabelAttr,
+  "aria-describedby": ariaDescribedBy,
+  compact = false,
+}: PhoneDigitsInputProps) {
   const [national, setNational] = useState<string>(() => toDisplayNational(value || ""));
   const emittedRef = useRef<string>(toLocalIqMobileDigits(value || ""));
 
@@ -82,13 +94,13 @@ export function PhoneDigitsInput({ value, onChange, className, ariaLabel, compac
     <div
       dir="ltr"
       role="group"
-      aria-label={ariaLabel ?? "رقم الهاتف العراقي"}
+      aria-label={ariaLabel ?? ariaLabelAttr ?? "رقم الهاتف العراقي"}
       className={cn("inline-flex items-center", className)}
     >
       <span
         aria-hidden
         className={cn(
-          "inline-flex shrink-0 items-center rounded-l-lg border border-r-0 px-2 font-mono text-xs font-black tabular-nums",
+          "inline-flex shrink-0 items-center rounded-l-[var(--ui-radius-control)] border border-r-0 px-2 font-mono text-xs font-black tabular-nums",
           compact ? "h-8" : "h-11",
           valid
             ? "border-[var(--sem-pos)] bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]"
@@ -98,22 +110,24 @@ export function PhoneDigitsInput({ value, onChange, className, ariaLabel, compac
         +964
       </span>
       <input
+        id={id}
         type="tel"
         inputMode="numeric"
         autoComplete="tel-national"
         data-compact-control={compact ? "" : undefined}
         value={formatDisplayGroups(national)}
         placeholder="770 123 4567"
-        aria-label={ariaLabel ?? "رقم الهاتف العراقي (10 أرقام بعد +964)"}
+        aria-label={ariaLabel ?? ariaLabelAttr ?? "رقم الهاتف العراقي (10 أرقام بعد +964)"}
+        aria-describedby={ariaDescribedBy}
         onChange={handleChange}
         onPaste={handlePaste}
         className={cn(
-          "w-[162px] rounded-r-lg border px-2 font-mono text-sm font-bold tracking-wide tabular-nums outline-none transition-colors",
+          "w-[162px] rounded-r-[var(--ui-radius-control)] border px-2 font-mono text-sm font-bold tracking-wide tabular-nums outline-none transition-[color,border-color,box-shadow] duration-150",
           compact ? "h-8" : "h-11",
-          "focus:border-primary focus:ring-1 focus:ring-primary",
+          "focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]",
           valid
             ? "border-[var(--sem-pos)] bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]"
-            : "border-input bg-background text-foreground",
+            : "border-input bg-[var(--macos-well-bg,var(--card))] text-foreground shadow-[var(--macos-well-shadow)]",
         )}
       />
     </div>

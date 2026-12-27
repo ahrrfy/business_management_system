@@ -107,7 +107,7 @@ export function ReceptionPaymentActions(
           <>
             <Check aria-hidden className="size-4" />
             <span>{primaryLabel}</span>
-            <kbd className="ms-1 rounded bg-white/25 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-white">
+            <kbd className="ms-1 rounded bg-white/25 px-1.5 py-0.5 font-mono text-2xs font-extrabold text-white">
               F4
             </kbd>
           </>

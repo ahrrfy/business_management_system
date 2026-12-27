@@ -338,7 +338,7 @@ export default function VerifyDocument(props?: { params?: { id?: string } }) {
               </div>
 
               {/* شريط الضمان والتأكيد */}
-              <div className="rounded-lg bg-[var(--sem-pos-bg)]/60 border border-[var(--sem-pos)]/20 p-2.5 text-center text-[11px] text-[var(--sem-pos)] font-medium leading-relaxed">
+              <div className="rounded-lg bg-[var(--sem-pos-bg)]/60 border border-[var(--sem-pos)]/20 p-2.5 text-center text-2xs text-[var(--sem-pos)] font-medium leading-relaxed">
                 هذه الوثيقة صادرة رسمياً من مكتبة ومطبعة العربية وسجلاتها الإلكترونية مطابقة للنظام المركزي.
               </div>
             </CardContent>
@@ -410,7 +410,7 @@ export default function VerifyDocument(props?: { params?: { id?: string } }) {
           </Card>
         )}
 
-        <div className="text-center text-[11px] text-muted-foreground">
+        <div className="text-center text-2xs text-muted-foreground">
           جميع الحقوق محفوظة © {new Date().getFullYear()} — مكتبة العربية للطباعة والقرطاسية
         </div>
       </div>

@@ -316,7 +316,7 @@ export function BulkPicker({ open, onClose, onAddItems, invoiceType, branchId, t
                     />
                     {isSelected && orderNum !== undefined && (
                       <span
-                        className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary text-[10px] font-black text-primary-foreground shadow-xs animate-in zoom-in-50 duration-150"
+                        className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary text-2xs font-black text-primary-foreground shadow-xs animate-in zoom-in-50 duration-150 tabular-nums"
                         title={`ترتيب الإضافة: #${orderNum}`}
                         aria-label={`ترتيب الاختيار ${orderNum}`}
                       >
@@ -328,13 +328,13 @@ export function BulkPicker({ open, onClose, onAddItems, invoiceType, branchId, t
                     <div className="truncate text-sm font-semibold">
                       {p.name}
                       {p.isService && (
-                        <span className="me-2 rounded-full bg-[var(--sem-pos-bg)] px-2 py-0.5 text-[10px] font-bold text-[var(--sem-pos)]">خدمة</span>
+                        <span className="me-2 rounded-full bg-[var(--sem-pos-bg)] px-2 py-0.5 text-2xs font-bold text-[var(--sem-pos)]">خدمة</span>
                       )}
                       {p.isBundle && (
-                        <span className="me-2 rounded-full bg-[var(--sem-info-bg)] px-2 py-0.5 text-[10px] font-bold text-[var(--sem-info)]">بكج</span>
+                        <span className="me-2 rounded-full bg-[var(--sem-info-bg)] px-2 py-0.5 text-2xs font-bold text-[var(--sem-info)]">بكج</span>
                       )}
                     </div>
-                    <div className="mt-0.5 flex gap-2 text-[11px] text-muted-foreground">
+                    <div className="mt-0.5 flex gap-2 text-xs text-muted-foreground">
                       <span>{p.sku}</span>
                       <span>•</span>
                       <span>{p.unitName}</span>
@@ -355,14 +355,14 @@ export function BulkPicker({ open, onClose, onAddItems, invoiceType, branchId, t
                     </div>
                   </div>
                   <div className="shrink-0 text-left">
-                    <div dir="ltr" className="text-sm font-extrabold text-primary">
+                    <div dir="ltr" className="text-sm font-extrabold text-primary tabular-nums">
                       {fmtNum(p.price)}
                     </div>
-                    <div className="text-center text-[10px] text-muted-foreground">
+                    <div className="text-center text-2xs text-muted-foreground">
                       د.ع
                       {/* PUR-UNIT-01: تقديرٌ من آخر تكلفةٍ × معامل الوحدة — قابل للتعديل قبل الإرسال. */}
                       {isPurchase && (
-                        <span className="ms-1 rounded bg-muted px-1 py-0.5 text-[9px] font-bold text-muted-foreground">
+                        <span className="ms-1 rounded bg-muted px-1 py-0.5 text-2xs font-bold text-muted-foreground">
                           تقديريّ
                         </span>
                       )}
@@ -388,7 +388,7 @@ export function BulkPicker({ open, onClose, onAddItems, invoiceType, branchId, t
               تم تحديد <span className="text-base font-extrabold text-primary">{selectedMap.size}</span> منتج
             </div>
             {selectedMap.size > 1 && (
-              <span className="text-[11px] text-muted-foreground">
+              <span className="text-xs text-muted-foreground">
                 ستُضاف إلى الجدول بتسلسل التحديد ({selectedMap.size} أصناف)
               </span>
             )}

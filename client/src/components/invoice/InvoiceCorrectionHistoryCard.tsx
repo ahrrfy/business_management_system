@@ -70,7 +70,7 @@ export function InvoiceCorrectionHistoryCard({
                 </span>
               </div>
               {isReissue && (
-                <span className="inline-flex w-fit items-center gap-1 rounded-md bg-primary/10 px-1.5 py-0.5 text-[10px] font-extrabold text-primary">
+                <span className="inline-flex w-fit items-center gap-1 rounded-md bg-primary/10 px-1.5 py-0.5 text-2xs font-extrabold text-primary">
                   <FileWarning aria-hidden className="size-3" />
                   تصحيح كامل (عكس وإعادة إصدار)
                 </span>

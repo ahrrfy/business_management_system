@@ -134,12 +134,12 @@ export function DeviceLinkCard({
                     <span>{l.deviceName}</span>
                     {l.branchName && <span className="text-xs text-muted-foreground">({l.branchName})</span>}
                     {l.deviceEnabled && onlineSet.has(l.deviceId) && (
-                      <span className="rounded-full bg-[var(--sem-pos-bg)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--sem-pos)]">
+                      <span className="rounded-full bg-[var(--sem-pos-bg)] px-1.5 py-0.5 text-2xs font-medium text-[var(--sem-pos)]">
                         متصل الآن
                       </span>
                     )}
                     {!l.deviceEnabled && (
-                      <span className="rounded-full border px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                      <span className="rounded-full border px-1.5 py-0.5 text-2xs text-muted-foreground">
                         جهاز غير معتمَد
                       </span>
                     )}

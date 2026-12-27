@@ -127,7 +127,7 @@ export function LiveEffectiveMirrorPanel({
               <span>الشاشات الظاهرة في شريط الموظف ({visibleScreens.length}):</span>
             </span>
             {isStudioOnly && (
-              <Badge variant="default" className="text-[11px]">
+              <Badge variant="default" className="text-xs">
                 واجهة مصوّر مركّزة (الاستوديو فقط)
               </Badge>
             )}
@@ -162,9 +162,9 @@ export function LiveEffectiveMirrorPanel({
                 data-testid={`mirror-diag-${diag.id}`}
                 className={`rounded-lg border p-2.5 text-xs space-y-1.5 ${
                   isWarn
-                    ? "border-amber-500/40 bg-amber-500/10 text-foreground"
+                    ? "border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] text-foreground"
                     : isPos
-                      ? "border-emerald-500/30 bg-emerald-500/5 text-foreground"
+                      ? "border-[var(--sem-pos)]/35 bg-[var(--sem-pos-bg)] text-foreground"
                       : "border-border/70 bg-muted/30 text-foreground"
                 }`}
               >
@@ -174,13 +174,13 @@ export function LiveEffectiveMirrorPanel({
                       <AlertTriangle
                         aria-hidden
                         strokeWidth={1.75}
-                        className="size-3.5 text-amber-600 shrink-0"
+                        className="size-3.5 text-[var(--sem-warn)] shrink-0"
                       />
                     ) : isPos ? (
                       <CheckCircle2
                         aria-hidden
                         strokeWidth={1.75}
-                        className="size-3.5 text-emerald-600 shrink-0"
+                        className="size-3.5 text-[var(--sem-pos)] shrink-0"
                       />
                     ) : (
                       <Info
@@ -199,7 +199,7 @@ export function LiveEffectiveMirrorPanel({
                       variant="outline"
                       onClick={() => handleAutoFix(diag.autoFixPaths!)}
                       data-testid={`btn-autofix-${diag.id}`}
-                      className="h-7 gap-1 text-[11px] font-semibold"
+                      className="h-7 gap-1 text-xs font-semibold"
                     >
                       <Wrench aria-hidden strokeWidth={1.75} className="size-3" />
                       <span>إصلاح التبعيات تلقائياً</span>

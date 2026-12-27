@@ -161,7 +161,7 @@ export default function AssetCustodyReport() {
             count={filteredByEmployee.length}
             search={{ value: search, onChange: setSearch, placeholder: "بحث (موظف/أصل/رمز/تسلسلي)" }}
             filters={
-              <AppSelect value={branchId} onValueChange={setBranchId} className="h-8 w-40" size="sm" placeholder="كل الفروع">
+              <AppSelect aria-label="تصفية حسب الفرع" value={branchId} onValueChange={setBranchId} className="h-8 w-40" size="sm" placeholder="كل الفروع">
                 <option value="">كل الفروع</option>
                 {branchOptions.map((b) => <option key={b.id} value={String(b.id)}>{b.name}</option>)}
               </AppSelect>
@@ -187,7 +187,7 @@ export default function AssetCustodyReport() {
           <ScrollTableShell bordered={false}>
           <table className="w-full text-sm">
             <thead className="bg-muted/50"><tr>
-              <th className="p-2 w-8"></th>
+              <th className="p-2 w-8"><span className="sr-only">توسيع التفاصيل</span></th>
               <th className="p-2">الموظف</th>
               <th className="p-2 text-center">عدد الأصول</th>
               <th className="p-2 text-right">القيمة الدفترية</th>
@@ -197,7 +197,20 @@ export default function AssetCustodyReport() {
               {filteredByEmployee.map((e) => (
                 <Fragment key={e.employeeId}>
                   <tr className="border-t hover:bg-accent/50 cursor-pointer" onClick={() => toggle(e.employeeId)}>
-                    <td className="p-2 text-muted-foreground">{open.has(e.employeeId) ? <ChevronDown className="size-4" /> : <ChevronLeft className="size-4" />}</td>
+                    <td className="p-2 text-muted-foreground">
+                      <button
+                        type="button"
+                        aria-expanded={open.has(e.employeeId)}
+                        aria-label={`تفاصيل عهد ${e.employeeName ?? "موظف"}`}
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          toggle(e.employeeId);
+                        }}
+                        className="inline-flex size-6 items-center justify-center rounded hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        {open.has(e.employeeId) ? <ChevronDown aria-hidden className="size-4" /> : <ChevronLeft aria-hidden className="size-4" />}
+                      </button>
+                    </td>
                     <td className="p-2 font-medium">{e.employeeName ?? "موظف"}</td>
                     <td className="p-2 text-center tabular-nums">{e.count}</td>
                     <td className="p-2 text-right tabular-nums font-medium" dir="ltr">{iqd(e.value)}</td>

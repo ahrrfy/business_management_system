@@ -230,7 +230,6 @@ export async function printReadyOrderLabel(
       ...(feeCollection === "SHOP"
         ? {
             shopBorneDelivery: true,
-            waivedShippingAmount: feeD.isPositive() ? feeD.toFixed(2) : null,
           }
         : {}),
       qrUrl: order.qrUrl ?? null,

@@ -1255,7 +1255,7 @@ function StorefrontContent() {
           href={`https://wa.me/${toIraqiWhatsAppDigits(effectiveWhatsappNumber)}`}
           target="_blank"
           rel="noopener noreferrer"
-          className="fixed left-4 z-20 hidden sm:inline-flex h-9 items-center gap-1.5 rounded-full border border-white/20 bg-[#0A6B53]/95 px-3 text-[11px] font-bold text-white shadow-md backdrop-blur-xs transition hover:-translate-y-0.5 hover:bg-[#085743]"
+          className="fixed left-4 z-20 hidden sm:inline-flex h-9 items-center gap-1.5 rounded-full border border-white/20 bg-[#0A6B53]/95 px-3 text-2xs font-bold text-white shadow-md backdrop-blur-xs transition hover:-translate-y-0.5 hover:bg-[#085743]"
           style={{ bottom: "calc(0.625rem + env(safe-area-inset-bottom))" }}
           aria-label="تواصل مع مكتبة ومطبعة العربية عبر واتساب"
           title={`تواصل عبر واتساب (${effectiveWhatsappNumber})`}

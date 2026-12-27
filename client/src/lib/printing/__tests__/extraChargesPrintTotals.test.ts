@@ -483,7 +483,7 @@ describe("A4 Sales Invoice & Reprint Converters (invoiceToReceipt / invoiceDetai
 
     // Tafqit reflects combinedCurrentTotal (23,000) and payment method discloses COD instead of trailing em-dash
     expect(text).toContain(formatArabicMoneyWords("23000.00"));
-    expect(text).toContain("بطاقة · دفع عند الاستلام (COD)");
+    expect(text).toContain("بطاقة · دفع عند الاستلام");
     expect(text).not.toContain("· —");
     expect(a4Html).toContain("/visa-mastercard.png");
 

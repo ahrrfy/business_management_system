@@ -124,7 +124,7 @@ export function CustomerFollowUpDialog({
             <Label htmlFor="follow-date">تاريخ المتابعة/الوعد</Label>
             <Input id="follow-date" type="date" dir="ltr" value={date} onChange={(e) => setDate(e.target.value)} />
             {(kind === "PROMISE" || outcome === "PROMISED") && !date && (
-              <p className="text-[11px] text-destructive">حدد تاريخ وعد الدفع لتحديث حالة التحصيل والتذكيرات.</p>
+              <p className="text-2xs text-destructive">حدد تاريخ وعد الدفع لتحديث حالة التحصيل والتذكيرات.</p>
             )}
           </div>
           <div className="space-y-1 sm:col-span-2">

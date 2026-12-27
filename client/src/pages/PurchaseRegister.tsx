@@ -80,7 +80,7 @@ export default function PurchaseRegister() {
               {formatQuantity(row.original.quantity)}
             </span>
             <span
-              className="text-[11px] text-muted-foreground tabular-nums"
+              className="text-2xs text-muted-foreground tabular-nums"
               title={`سعر الوحدة: ${fmtAr(row.original.unitPrice)}`}
             >
               بسعر {fmtAr(row.original.unitPrice)}
@@ -223,15 +223,17 @@ export default function PurchaseRegister() {
         <div className="flex flex-wrap items-end gap-3">
           <PeriodFilter value={period} onChange={changePeriod} />
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground">الفرع</label>
-            <AppSelect className="h-9" value={String(branchId)} onValueChange={(value) => { setBranchId(value ? Number(value) : ""); setPage(0); }}>
+            <label htmlFor="purchase-reg-branch" className="text-2xs text-muted-foreground">الفرع</label>
+            <AppSelect id="purchase-reg-branch" aria-label="الفرع" className="h-9" value={String(branchId)} onValueChange={(value) => { setBranchId(value ? Number(value) : ""); setPage(0); }}>
               <option value="">الكل</option>
               {branches.data?.map((b) => (<option key={b.id} value={b.id}>{b.name}</option>))}
             </AppSelect>
           </div>
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground">المورّد</label>
+            <label htmlFor="purchase-reg-supplier" className="text-2xs text-muted-foreground">المورّد</label>
             <AppSelect
+              id="purchase-reg-supplier"
+              aria-label="المورّد"
               className="w-48"
               value={supplierId ? String(supplierId) : ""}
               onValueChange={(v) => { setSupplierId(v ? Number(v) : ""); setPage(0); }}
@@ -242,7 +244,7 @@ export default function PurchaseRegister() {
             </AppSelect>
           </div>
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground">بحث</label>
+            <label className="text-2xs text-muted-foreground">بحث</label>
             <UnifiedSearchInput
               barcode={false}
               debounceMs={0}

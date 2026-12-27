@@ -75,7 +75,7 @@ export function SplitPaymentSection({
             borderRadius: 7,
             border: `1.5px dashed ${C.primary}`,
             background: C.primarySoft,
-            color: C.primary,
+            color: "var(--pos-primary-ink, var(--pos-primary))",
             fontFamily: "inherit",
             fontSize: 12,
             fontWeight: 800,
@@ -137,7 +137,7 @@ export function SplitPaymentSection({
             background: C.muted,
             color: C.mutedFg,
             fontFamily: "inherit",
-            fontSize: 11,
+            fontSize: 12,
             fontWeight: 700,
             cursor: "pointer",
           }}
@@ -169,7 +169,7 @@ export function SplitPaymentSection({
             }}
           >
             {idx === 0 && D(deliveryFeeHeld).gt(0) && (
-              <div style={{ fontSize: 10.5, fontWeight: 700, color: C.amber }}>
+              <div style={{ fontSize: "var(--text-xs)", fontWeight: 700, color: C.amber }}>
                 يشمل أمانة التوصيل: {fmt(deliveryFeeHeld)} د.ع — الإجمالي على الجهاز: {fmt(D(leg.amount || 0).plus(D(deliveryFeeHeld)).toNumber())} د.ع
               </div>
             )}
@@ -184,7 +184,7 @@ export function SplitPaymentSection({
                   borderRadius: 6,
                   background: tone,
                   color: "#fff",
-                  fontSize: 11.5,
+                  fontSize: "var(--text-xs)",
                   fontWeight: 900,
                   minWidth: 74,
                   justifyContent: "center",
@@ -238,7 +238,7 @@ export function SplitPaymentSection({
                   background: C.card,
                   color: C.primary,
                   fontFamily: "inherit",
-                  fontSize: 11,
+                  fontSize: 12,
                   fontWeight: 800,
                   cursor: "pointer",
                   flexShrink: 0,
@@ -281,7 +281,7 @@ export function SplitPaymentSection({
           borderRadius: 6,
           background: C.card,
           border: `1px solid ${C.border}`,
-          fontSize: 11.5,
+          fontSize: "var(--text-xs)",
           fontWeight: 800,
         }}
       >
@@ -302,7 +302,7 @@ export function SplitPaymentSection({
             borderRadius: 6,
             background: C.dangerSoft,
             color: C.danger,
-            fontSize: 11,
+            fontSize: "var(--text-xs)",
             fontWeight: 700,
           }}
         >

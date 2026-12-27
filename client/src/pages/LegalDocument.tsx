@@ -384,7 +384,7 @@ export default function LegalDocument() {
         {isDeletion && (
           <article className="space-y-7 rounded-3xl border border-black/[0.07] bg-white p-6 shadow-xs md:p-10 dark:border-slate-800 dark:bg-slate-900">
             <div className="flex items-center gap-3 border-b border-slate-100 pb-4 dark:border-slate-800">
-              <span className="flex size-12 items-center justify-center rounded-2xl bg-rose-50 text-[#b43d31]">
+              <span className="flex size-12 items-center justify-center rounded-2xl bg-[var(--sem-neg-bg)] text-[var(--sem-neg)]">
                 <Trash2 className="size-6" />
               </span>
               <div>
@@ -477,7 +477,7 @@ export default function LegalDocument() {
                 )}
 
                 {error && (
-                  <p role="alert" className="mt-1 text-xs font-bold text-red-600">
+                  <p role="alert" className="mt-1 text-xs font-bold text-[var(--sem-neg)]">
                     {error}
                   </p>
                 )}

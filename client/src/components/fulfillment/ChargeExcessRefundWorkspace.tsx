@@ -314,6 +314,7 @@ function ChargeExcessRefundWorkspaceContent({
         <UnifiedSearchInput
           value={search}
           onChange={setSearch}
+          aria-label="بحث في أمانات الأجرة الزائدة"
           placeholder="بحث بالعميل أو الهاتف أو الطلب أو الإرسالية"
         />
         <Button

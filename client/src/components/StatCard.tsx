@@ -45,15 +45,15 @@ export function StatCard({ label, value, sub, icon: Icon, tone = "default", onCl
           }
         : {})}
     >
-      <CardContent className="px-2.5 py-0">
-        <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground leading-tight">
-          {Icon && <Icon className="size-3 shrink-0" aria-hidden="true" />}
+      <CardContent className="px-2.5 py-0.5">
+        <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground leading-tight">
+          {Icon && <Icon className="size-3.5 shrink-0" aria-hidden="true" />}
           <span className="truncate">{label}</span>
         </div>
         <div className={cn("text-sm font-bold tabular-nums leading-snug", TONE_TEXT_CLASS[tone])} dir="auto">
           {typeof value === "string" || typeof value === "number" ? <LiveValue value={value} /> : value}
         </div>
-        {sub && <div className="text-[10px] text-muted-foreground leading-tight">{sub}</div>}
+        {sub && <div className="text-2xs text-muted-foreground leading-tight">{sub}</div>}
       </CardContent>
     </Card>
   );

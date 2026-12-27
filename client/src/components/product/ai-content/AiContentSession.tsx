@@ -30,7 +30,7 @@ export function AiContentSession(props: ProductContentAssistantProps) {
   return (
     <Card
       dir="rtl"
-      className="border-violet-200/70 bg-violet-50/30 dark:border-violet-900/60 dark:bg-violet-950/10"
+      className="border-[var(--sec3-chipbd)] bg-[var(--sec3-chip)]/45"
     >
       <CardHeader className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div>
@@ -76,7 +76,7 @@ export function AiContentSession(props: ProductContentAssistantProps) {
               <p className="font-semibold">{generateError.title}</p>
               <p>{generateError.message}</p>
               {generateError.action && (
-                <p className="text-[11px] opacity-90">{generateError.action}</p>
+                <p className="text-2xs opacity-90">{generateError.action}</p>
               )}
               {generateError.retryable && (
                 <Button
@@ -108,7 +108,7 @@ export function AiContentSession(props: ProductContentAssistantProps) {
               {imagesUsed > 0 && (
                 <Badge
                   variant="secondary"
-                  className="border-violet-400/40 bg-violet-100/60 text-violet-800 dark:bg-violet-900/30 dark:text-violet-200"
+                  className="border-[var(--sec3-chipbd)] bg-[var(--sec3-chip)] text-[var(--sec3-ink)]"
                 >
                   تحليل بصريّ: {imagesUsed} صورة معتمَدة
                 </Badge>

@@ -284,13 +284,13 @@ export default function SalesByDimension() {
         <div className="flex flex-wrap items-end gap-3">
           <PeriodFilter value={period} onChange={setPeriod} />
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground">المحور</label>
-            <AppSelect className="h-9" value={dimension} onValueChange={(value) => setDimension(value as Dimension)}>
+            <label htmlFor="sales-by-dim-select" className="text-2xs text-muted-foreground">المحور</label>
+            <AppSelect id="sales-by-dim-select" aria-label="المحور" className="h-9" value={dimension} onValueChange={(value) => setDimension(value as Dimension)}>
               {DIM_OPTIONS.map((d) => (<option key={d} value={d}>{DIM_LABEL[d]}</option>))}
             </AppSelect>
           </div>
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground">الفرع</label>
+            <label className="text-2xs text-muted-foreground">الفرع</label>
             <ScopedBranchSelect
               className="h-9"
               user={me.data}

@@ -264,18 +264,18 @@ export function PaymentPanel(props: PaymentPanelProps) {
       {deferred && !props.chargesOnly && (
         <div className="grid grid-cols-[auto_auto_1fr] items-center gap-x-4 rounded-lg border border-[var(--sem-warn)]/45 bg-[var(--sem-warn-bg)] px-3 py-1.5 text-[var(--sem-warn)]">
           <div>
-            <div className="text-[9px] font-bold opacity-80">المدفوع الآن</div>
+            <div className="text-2xs font-bold opacity-80">المدفوع الآن</div>
             <div className="text-base font-black tabular-nums" dir="ltr">
               {fmt(paid + (props.upfrontExtra ?? 0) + heldDelivery)} د.ع
             </div>
           </div>
           <div>
-            <div className="text-[9px] font-bold opacity-80">المتبقّي ذمّة</div>
+            <div className="text-2xs font-bold opacity-80">المتبقّي ذمّة</div>
             <div className="text-base font-black tabular-nums" dir="ltr">
               {fmt(Math.max(0, expectedNow - paid - (props.upfrontExtra ?? 0)))} د.ع
             </div>
           </div>
-          <div className="text-end text-[11px] font-extrabold">
+          <div className="text-end text-2xs font-extrabold">
             {paid + (props.upfrontExtra ?? 0) + heldDelivery > 0
               ? `يُسجَّل المتبقي ديناً على ${deferredCustomerName || "العميل المرتبط"}`
               : `سيُسجَّل المبلغ ديناً على ${deferredCustomerName || "العميل المرتبط"} · بلا إيصال قبض أو حركة درج`}
@@ -283,7 +283,7 @@ export function PaymentPanel(props: PaymentPanelProps) {
               <button
                 type="button"
                 onClick={props.onRequestCreditOverride}
-                className="ms-2 inline-flex items-center rounded border border-[var(--sem-warn)] bg-background px-2 py-0.5 text-[10px] font-black text-[var(--sem-warn)] hover:bg-[var(--sem-warn)]/10"
+                className="ms-2 inline-flex items-center rounded border border-[var(--sem-warn)] bg-background px-2 py-0.5 text-xs font-black text-[var(--sem-warn)] hover:bg-[var(--sem-warn)]/10"
               >
                 اعتماد مدير لتجاوز السقف
               </button>

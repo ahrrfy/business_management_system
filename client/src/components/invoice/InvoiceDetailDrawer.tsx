@@ -224,11 +224,11 @@ export function InvoiceDetailDrawer({
                   <div>
                     {sourceTypeLabel(inv.sourceType)}
                     {inv.workOrderNumber && linkedWorkOrderId != null && canUserReadModule(me.data, "workorders") ? (
-                      <Link href={`/work-orders/${linkedWorkOrderId}`} className="block font-mono text-[11px] text-primary hover:underline" dir="ltr">
+                      <Link href={`/work-orders/${linkedWorkOrderId}`} className="block font-mono text-xs text-primary hover:underline" dir="ltr">
                         #{inv.workOrderNumber}
                       </Link>
                     ) : (inv.onlineOrderNumber || inv.workOrderNumber) ? (
-                      <span className="block font-mono text-[11px] text-muted-foreground" dir="ltr">{inv.onlineOrderNumber ?? `#${inv.workOrderNumber}`}</span>
+                      <span className="block font-mono text-xs text-muted-foreground" dir="ltr">{inv.onlineOrderNumber ?? `#${inv.workOrderNumber}`}</span>
                     ) : null}
                   </div>
                 </div>

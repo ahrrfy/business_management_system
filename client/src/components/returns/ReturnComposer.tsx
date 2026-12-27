@@ -165,7 +165,7 @@ export function ReturnComposer(props: ReturnComposerProps) {
       <Card>
         <CardContent className="grid grid-cols-2 gap-2.5 p-2.5 text-xs md:grid-cols-3 xl:grid-cols-6">
           <div>
-            <div className="text-[11px] text-muted-foreground">
+            <div className="text-2xs text-muted-foreground">
               رقم الفاتورة
             </div>
             <div className="font-mono font-bold" dir="ltr">
@@ -173,30 +173,30 @@ export function ReturnComposer(props: ReturnComposerProps) {
             </div>
           </div>
           <div>
-            <div className="text-[11px] text-muted-foreground">العميل</div>
+            <div className="text-2xs text-muted-foreground">العميل</div>
             <div className="font-semibold">
               {inv.customerName ?? "عميل نقدي"}
             </div>
           </div>
           <div>
-            <div className="text-[11px] text-muted-foreground">الإجمالي الكلي</div>
+            <div className="text-2xs text-muted-foreground">الإجمالي الكلي</div>
             <div className="tabular-nums font-bold" dir="ltr">
               {fmt(inv.combinedTotal ?? inv.total)}
             </div>
             {Number(inv.extraCharges?.total ?? 0) > 0 ? (
-              <div className="text-[10px] text-muted-foreground">
+              <div className="text-2xs text-muted-foreground">
                 يشمل أجور إضافية {fmt(inv.extraCharges.total)}
               </div>
             ) : null}
           </div>
           <div>
-            <div className="text-[11px] text-muted-foreground">المقبوض</div>
+            <div className="text-2xs text-muted-foreground">المقبوض</div>
             <div className="tabular-nums" dir="ltr">
               {fmt(inv.combinedPaidAmount ?? inv.paidAmount)}
             </div>
           </div>
           <div>
-            <div className="text-[11px] text-muted-foreground">
+            <div className="text-2xs text-muted-foreground">
               المتاح للاسترداد
             </div>
             <div
@@ -213,7 +213,7 @@ export function ReturnComposer(props: ReturnComposerProps) {
             </div>
           </div>
           <div>
-            <div className="text-[11px] text-muted-foreground">
+            <div className="text-2xs text-muted-foreground">
               المتبقّي على العميل بعد المرتجع
             </div>
             <div
@@ -441,6 +441,7 @@ export function ReturnComposer(props: ReturnComposerProps) {
       {approvingRequestId != null && rejectOpen && (
         <div className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-2.5">
           <Input
+            aria-label="سبب رفض طلب المرتجع"
             value={rejectReason}
             onChange={(e) => setRejectReason(e.target.value)}
             maxLength={500}

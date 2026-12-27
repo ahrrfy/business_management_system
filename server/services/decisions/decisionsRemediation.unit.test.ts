@@ -256,7 +256,7 @@ function current(
 }
 describe("decisions remediation canonical source authority", () => {
   it("uses explicit source-list continuations without fake document IDs", () => {
-    expect(Object.keys(DECISION_SOURCE_CONTINUATIONS)).toHaveLength(19);
+    expect(Object.keys(DECISION_SOURCE_CONTINUATIONS)).toHaveLength(25);
     for (const href of Object.values(DECISION_SOURCE_CONTINUATIONS)) {
       expect(href).not.toMatch(/\/0(?:\?|$)|(?:Id|wave)=0(?:&|$)/);
       expect(href).toMatch(/^\//);

@@ -35,6 +35,11 @@ import {
 import { logAuditTx } from "../auditService";
 import { consignmentCustomerCreditDedupeFilter } from "./consignmentCreditKeys";
 import { deliveryCustomerCollectionIntent } from "./posting";
+import {
+  getInvoiceBadDebtWriteOffTotalTx,
+  getInvoicesBadDebtWriteOffMapTx,
+  invoiceBadDebtWrittenOffSql,
+} from "../commissions/badDebtWriteOff";
 
 export interface ReconcileDeliveryArCandidate {
   consignmentId: number;
@@ -135,7 +140,7 @@ export async function reconcileDeliveryCustomerAr(
     ne(deliveryConsignments.status, "CANCELLED"),
     ne(deliveryConsignments.status, "RETURNED"),
     sql`${invoices.status} IN ('PENDING', 'PARTIALLY_PAID', 'CONFIRMED')`,
-    sql`GREATEST(0, COALESCE(${invoices.total}, 0) - COALESCE(${invoices.paidAmount}, 0) - COALESCE(${invoices.returnedTotal}, 0)) > 0`,
+    sql`GREATEST(0, COALESCE(${invoices.total}, 0) - COALESCE(${invoices.paidAmount}, 0) - COALESCE(${invoices.returnedTotal}, 0) - ${invoiceBadDebtWrittenOffSql(invoices.id)}) > 0`,
     sql`(${deliveryConsignments.status} IN ('DELIVERED', 'PARTIAL') OR ${deliveryConsignments.moneyStatus} IN ('SETTLED', 'PARTIAL') OR ${deliveryConsignments.parcelStatus} = 'DELIVERED' OR COALESCE(${deliveryConsignments.collectedAmount}, 0) > 0)`,
   ];
   if (input.branchId != null) {
@@ -177,17 +182,23 @@ export async function reconcileDeliveryCustomerAr(
     .where(and(...conds))
     .limit(500);
 
+  const badDebtMap = await getInvoicesBadDebtWriteOffMapTx(
+    db,
+    rows.map((r) => Number(r.invoiceId)),
+  );
   const candidates: ReconcileDeliveryArCandidate[] = [];
 
   for (const r of rows) {
     const cnId = Number(r.consignmentId);
     const invId = Number(r.invoiceId);
+    const invBadDebt = badDebtMap.get(invId) ?? money(0);
     const invRemaining = round2(
       Decimal.max(
         0,
         money(r.invoiceTotal)
           .minus(money(r.invoicePaid ?? 0))
-          .minus(money(r.invoiceReturned ?? 0)),
+          .minus(money(r.invoiceReturned ?? 0))
+          .minus(invBadDebt),
       ),
     );
     if (invRemaining.lte(0)) continue;
@@ -295,12 +306,14 @@ export async function reconcileDeliveryCustomerAr(
           .limit(1);
         if (!cust) return false;
 
+        const invBadDebt = await getInvoiceBadDebtWriteOffTotalTx(tx, Number(inv.id));
         const invRem = round2(
           Decimal.max(
             0,
             money(inv.total)
               .minus(money(inv.paidAmount ?? 0))
-              .minus(money(inv.returnedTotal ?? 0)),
+              .minus(money(inv.returnedTotal ?? 0))
+              .minus(invBadDebt),
           ),
         );
         if (invRem.lte(0)) return false;

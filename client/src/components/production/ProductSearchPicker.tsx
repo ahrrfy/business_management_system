@@ -186,16 +186,16 @@ export function ProductSearchPicker({
                           ? "bg-destructive/10 text-destructive"
                           : stockNum < 5
                           ? "bg-[var(--sem-warn-bg)] text-[var(--sem-warn)]"
-                          : "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
+                          : "bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]"
                       )}
                     >
                       {stockNum <= 0 ? "نفد المخزون" : `متاح ${stockNum.toLocaleString("en-US")} ${v.unitName || "وحدة"}`}
                     </span>
                   </div>
                   <div className="text-xs text-muted-foreground font-mono flex items-center justify-between mt-1" dir="ltr">
-                    <span className="bg-muted px-1.5 py-0.5 rounded text-[11px]">{v.sku}</span>
+                    <span className="bg-muted px-1.5 py-0.5 rounded text-2xs">{v.sku}</span>
                     {v.costPriceBase && (
-                      <span className="text-[11px] font-sans font-semibold text-foreground/80">
+                      <span className="text-xs font-sans font-semibold text-foreground/80">
                         تكلفة: {Number(v.costPriceBase).toLocaleString("en-US")} د.ع
                       </span>
                     )}

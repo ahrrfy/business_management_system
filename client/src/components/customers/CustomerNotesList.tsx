@@ -64,17 +64,17 @@ export function CustomerNotesList({ notes, onToggleResolved, onEdit, onDelete, b
               <p className={cn("text-sm whitespace-pre-wrap break-words", n.isResolved && "line-through decoration-muted-foreground/60")}>
                 {n.note}
               </p>
-              <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+              <div className="flex flex-wrap items-center gap-2 text-2xs text-muted-foreground">
                 <span dir="ltr">{fmtDateTime(n.createdAt)}</span>
                 {n.createdByName && <span>— {n.createdByName}</span>}
                 {n.followUpDate && (
-                  <Badge variant={tone === "danger" ? "danger" : tone === "warning" ? "warning" : "neutral"} className="text-[10px]">
+                  <Badge variant={tone === "danger" ? "danger" : tone === "warning" ? "warning" : "neutral"} className="text-2xs">
                     متابعة: {fmtDate(n.followUpDate)}
                     {tone === "danger" && " (متأخرة)"}
                     {tone === "warning" && " (اليوم)"}
                   </Badge>
                 )}
-                <Badge variant={n.isResolved ? "success" : "info"} className="text-[10px]">
+                <Badge variant={n.isResolved ? "success" : "info"} className="text-2xs">
                   {n.isResolved ? "مغلقة" : "مفتوحة"}
                 </Badge>
               </div>

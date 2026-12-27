@@ -292,7 +292,7 @@ export function WhatsAppStageActionsMenu({
         size={size}
         className={`gap-1.5 font-bold ${
           solid
-            ? "bg-[var(--brand-whatsapp)] hover:brightness-105 text-white"
+            ? "bg-[var(--brand-whatsapp)] hover:brightness-105 text-primary-foreground"
             : ghost
             ? "text-[var(--brand-whatsapp)] hover:bg-[var(--brand-whatsapp)]/10 hover:text-[var(--brand-whatsapp)]"
             : "border-[var(--brand-whatsapp)] text-[var(--brand-whatsapp)] hover:bg-[var(--brand-whatsapp)]/10"
@@ -327,42 +327,52 @@ export function WhatsAppStageActionsMenu({
 
           {/* أزرار التبديل بين العميل والمندوب */}
           {target === "both" && (
-            <div className="flex rounded-lg border bg-muted/50 p-1 text-sm font-semibold">
+            <div
+              role="tablist"
+              aria-label="المستلم المستهدف لرسالة واتساب"
+              className="flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 text-sm font-semibold shadow-[var(--macos-trough-shadow)] backdrop-blur-lg [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            >
               <button
                 type="button"
+                role="tab"
+                aria-selected={activeTab === "customer"}
+                onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
                 onClick={() => setActiveTab("customer")}
-                className={`flex-1 flex items-center justify-center gap-2 py-2 rounded-md transition-all ${
+                className={`flex min-h-9 flex-1 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg border px-3 py-1.5 transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring)] ${
                   activeTab === "customer"
-                    ? "bg-card text-foreground shadow-xs font-bold"
-                    : "text-muted-foreground hover:text-foreground"
+                    ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] font-bold text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+                    : "border-transparent text-muted-foreground hover:text-foreground"
                 }`}
               >
                 <span>العميل</span>
                 {customerPhone ? (
-                  <span className="text-[11px] font-mono opacity-80" dir="ltr">
+                  <span className="text-2xs font-mono opacity-80" dir="ltr">
                     ({customerPhone})
                   </span>
                 ) : (
-                  <span className="text-[10px] text-destructive">(بلا رقم)</span>
+                  <span className="text-2xs text-destructive">(بلا رقم)</span>
                 )}
               </button>
 
               <button
                 type="button"
+                role="tab"
+                aria-selected={activeTab === "courier"}
+                onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
                 onClick={() => setActiveTab("courier")}
-                className={`flex-1 flex items-center justify-center gap-2 py-2 rounded-md transition-all ${
+                className={`flex min-h-9 flex-1 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg border px-3 py-1.5 transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring)] ${
                   activeTab === "courier"
-                    ? "bg-card text-foreground shadow-xs font-bold"
-                    : "text-muted-foreground hover:text-foreground"
+                    ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] font-bold text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+                    : "border-transparent text-muted-foreground hover:text-foreground"
                 }`}
               >
                 <span>المندوب</span>
                 {courierPhone ? (
-                  <span className="text-[11px] font-mono opacity-80" dir="ltr">
+                  <span className="text-2xs font-mono opacity-80" dir="ltr">
                     ({courierPhone})
                   </span>
                 ) : (
-                  <span className="text-[10px] text-destructive">(بلا رقم)</span>
+                  <span className="text-2xs text-destructive">(بلا رقم)</span>
                 )}
               </button>
             </div>
@@ -416,7 +426,7 @@ export function WhatsAppStageActionsMenu({
                         variant="default"
                         size="sm"
                         disabled={!currentPhone}
-                        className="h-8 gap-1.5 text-xs bg-[var(--brand-whatsapp)] hover:bg-[var(--brand-whatsapp)]/90 text-white font-bold"
+                        className="h-8 gap-1.5 text-xs bg-[var(--brand-whatsapp)] hover:bg-[var(--brand-whatsapp)]/90 text-primary-foreground font-bold"
                         onClick={() => handleSendWhatsApp(template.buildMessage)}
                         type="button"
                         title={

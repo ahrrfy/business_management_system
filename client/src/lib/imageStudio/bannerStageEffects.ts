@@ -66,7 +66,7 @@ export function extractCutoutProductSprite(img: HTMLImageElement): CutoutProduct
   if (typeof document === "undefined" || nw < 24 || nh < 24) return fallback;
 
   try {
-    const maxDim = 600;
+    const maxDim = 1080;
     const scale = Math.min(1, maxDim / Math.max(nw, nh));
     const w = Math.max(24, Math.round(nw * scale));
     const h = Math.max(24, Math.round(nh * scale));
@@ -897,16 +897,26 @@ function drawSteppedArchitecturalRiser(opts: {
  * - يطبق عزل عدسة بصري خفيف (Shallow Optical DoF) على الأجنحة الخلفية وانعكاساً مرآوياً على سطح الطاولة.
  * - يمنع تقزيم المنتجات العريضة عبر التوزيع الهرمي المتدرج في العمق (2-Plane Amphitheater Staging).
  */
+export interface ProductStageBounds {
+  leftPx: number;
+  rightPx: number;
+  topPx: number;
+  bottomPx: number;
+  centerXPx: number;
+}
+
 export function drawMergedProductEnsemble(opts: {
   ctx: CanvasRenderingContext2D;
   sprites: CutoutProductSprite[];
   width: number;
   height: number;
   isMobile?: boolean;
+  maxProducts?: number;
   isDarkTheme: boolean;
   compositionStyle: BannerCompositionStyle;
   productScaleBoost: number;
   hasPodium: boolean;
+  stageBounds?: ProductStageBounds;
 }) {
   const {
     ctx,
@@ -914,15 +924,25 @@ export function drawMergedProductEnsemble(opts: {
     width,
     height,
     isMobile = false,
+    maxProducts,
     isDarkTheme,
     compositionStyle,
     productScaleBoost,
     hasPodium,
+    stageBounds,
   } = opts;
-  const count = Math.min(sprites.length, isMobile ? 4 : 5);
+  const count = Math.min(sprites.length, maxProducts ?? (isMobile ? 4 : 5));
   if (count === 0) return;
 
+  const isTopDown = compositionStyle === "TOP_DOWN_FLATLAY";
   const scaleMult = Math.max(0.9, Math.min(1.22, productScaleBoost));
+  const effLeft = stageBounds ? stageBounds.leftPx : width * (isMobile ? 0.026 : 0.032);
+  const effRight = stageBounds ? stageBounds.rightPx : width * (isMobile ? 0.465 : 0.515);
+  const effTop = stageBounds ? stageBounds.topPx : 0;
+  const effBottom = stageBounds ? stageBounds.bottomPx : height;
+  const effW = Math.max(80, effRight - effLeft);
+  const effH = Math.max(80, effBottom - effTop);
+  const effCenterX = stageBounds ? stageBounds.centerXPx : width * (isMobile ? 0.245 : 0.268);
 
   interface CameraSlot {
     idx: number;
@@ -940,16 +960,70 @@ export function drawMergedProductEnsemble(opts: {
 
   let slots: CameraSlot[] = [];
 
-  if (compositionStyle === "CLEAN_GRID" && count >= 4) {
+  if (isTopDown) {
+    // زاوية التصوير العلوية المباشرة (Top-Down Flat-Lay): صفر دوران محوري جانبي لحماية دفاتر السلك العلوي (سپيرال)
+    const flatCenterY = effTop + effH * 0.51;
+    const flatTemplates: Record<
+      number,
+      Array<{ xOff: number; yOff: number; wFrac: number; hFrac: number; roll: number; z: number }>
+    > = {
+      1: [{ xOff: 0, yOff: 0, wFrac: 0.78, hFrac: 0.80, roll: 0, z: 10 }],
+      2: [
+        { xOff: -0.18, yOff: 0.02, wFrac: 0.52, hFrac: 0.72, roll: -0.045, z: 4 },
+        { xOff: 0.16, yOff: -0.01, wFrac: 0.56, hFrac: 0.77, roll: 0.02, z: 10 },
+      ],
+      3: [
+        { xOff: -0.25, yOff: 0.03, wFrac: 0.44, hFrac: 0.68, roll: -0.055, z: 3 },
+        { xOff: 0.25, yOff: 0.03, wFrac: 0.44, hFrac: 0.68, roll: 0.055, z: 4 },
+        { xOff: 0, yOff: -0.01, wFrac: 0.50, hFrac: 0.76, roll: 0, z: 10 },
+      ],
+      4: [
+        { xOff: -0.28, yOff: -0.10, wFrac: 0.38, hFrac: 0.58, roll: -0.055, z: 2 },
+        { xOff: 0.28, yOff: -0.10, wFrac: 0.38, hFrac: 0.58, roll: 0.055, z: 3 },
+        { xOff: -0.12, yOff: 0.08, wFrac: 0.42, hFrac: 0.66, roll: -0.025, z: 6 },
+        { xOff: 0.13, yOff: 0.06, wFrac: 0.46, hFrac: 0.72, roll: 0.015, z: 10 },
+      ],
+      5: [
+        { xOff: -0.31, yOff: -0.11, wFrac: 0.34, hFrac: 0.54, roll: -0.065, z: 1 },
+        { xOff: 0.31, yOff: -0.11, wFrac: 0.34, hFrac: 0.54, roll: 0.065, z: 2 },
+        { xOff: -0.17, yOff: 0.08, wFrac: 0.38, hFrac: 0.62, roll: -0.03, z: 5 },
+        { xOff: 0.17, yOff: 0.08, wFrac: 0.38, hFrac: 0.62, roll: 0.03, z: 6 },
+        { xOff: 0, yOff: -0.01, wFrac: 0.44, hFrac: 0.72, roll: 0, z: 10 },
+      ],
+    };
+    const chosen = flatTemplates[count] ?? flatTemplates[1]!;
+    const orderedIndices = count === 1 ? [0] : [...Array.from({ length: count - 1 }, (_, k) => k + 1), 0];
+    slots = chosen.map((tpl, pos) => {
+      const idx = orderedIndices[pos]!;
+      const sp = sprites[idx]!;
+      const fit = Math.min((effW * tpl.wFrac * scaleMult) / sp.sw, (effH * tpl.hFrac * scaleMult) / sp.sh);
+      const tw = sp.sw * fit;
+      const th = sp.sh * fit;
+      const cy = flatCenterY + effH * tpl.yOff;
+      return {
+        idx,
+        cx: effCenterX + effW * tpl.xOff,
+        contactY: cy + th * 0.5,
+        floatGapY: 0,
+        targetW: tw,
+        targetH: th,
+        turnDeg: 0,
+        rollRad: tpl.roll,
+        dofBlurPx: 0,
+        zOrder: tpl.z,
+        riserH: 0,
+      };
+    });
+  } else if (compositionStyle === "CLEAN_GRID" && count >= 4) {
     const gridCoords = [
-      { cx: width * 0.145, cy: height * 0.29, turn: 6 },
-      { cx: width * 0.35, cy: height * 0.29, turn: -6 },
-      { cx: width * 0.145, cy: height * 0.71, turn: 6 },
-      { cx: width * 0.35, cy: height * 0.71, turn: -6 },
+      { cx: effLeft + effW * 0.25, cy: effTop + effH * 0.29, turn: 6 },
+      { cx: effLeft + effW * 0.75, cy: effTop + effH * 0.29, turn: -6 },
+      { cx: effLeft + effW * 0.25, cy: effTop + effH * 0.71, turn: 6 },
+      { cx: effLeft + effW * 0.75, cy: effTop + effH * 0.71, turn: -6 },
     ];
     slots = gridCoords.map((g, i) => {
       const sp = sprites[i]!;
-      const fit = Math.min((width * 0.175 * scaleMult) / sp.sw, (height * 0.37 * scaleMult) / sp.sh);
+      const fit = Math.min((effW * 0.42 * scaleMult) / sp.sw, (effH * 0.37 * scaleMult) / sp.sh);
       const th = sp.sh * fit;
       return {
         idx: i,
@@ -967,12 +1041,12 @@ export function drawMergedProductEnsemble(opts: {
     });
   } else if (count === 1) {
     const sp = sprites[0]!;
-    const fit = Math.min((width * 0.37 * scaleMult) / sp.sw, (height * 0.80 * scaleMult) / sp.sh);
+    const fit = Math.min((effW * 0.78 * scaleMult) / sp.sw, (effH * 0.80 * scaleMult) / sp.sh);
     slots = [
       {
         idx: 0,
-        cx: width * 0.265,
-        contactY: hasPodium ? height * 0.82 : height * 0.895,
+        cx: stageBounds ? effCenterX : width * 0.265,
+        contactY: effTop + effH * (hasPodium ? 0.82 : 0.895),
         floatGapY: 0,
         targetW: sp.sw * fit,
         targetH: sp.sh * fit,
@@ -1004,7 +1078,7 @@ export function drawMergedProductEnsemble(opts: {
     > = {
       0: {
         hFrac: 0.77,
-        wFrac: count >= 4 ? 0.255 : 0.285,
+        wFrac: count >= 4 ? 0.53 : 0.59,
         minHFrac: 0.52,
         baseYFrac: hasPodium ? 0.835 : 0.905,
         turn: 0,
@@ -1016,7 +1090,7 @@ export function drawMergedProductEnsemble(opts: {
       },
       1: {
         hFrac: 0.70,
-        wFrac: 0.205,
+        wFrac: 0.43,
         minHFrac: 0.44,
         baseYFrac: hasPodium ? 0.79 : 0.848,
         turn: isCascade ? 16 : 14,
@@ -1028,7 +1102,7 @@ export function drawMergedProductEnsemble(opts: {
       },
       2: {
         hFrac: 0.70,
-        wFrac: 0.205,
+        wFrac: 0.43,
         minHFrac: 0.44,
         baseYFrac: hasPodium ? 0.79 : 0.848,
         turn: isCascade ? -16 : -14,
@@ -1040,7 +1114,7 @@ export function drawMergedProductEnsemble(opts: {
       },
       3: {
         hFrac: 0.61,
-        wFrac: 0.165,
+        wFrac: 0.34,
         minHFrac: 0.38,
         baseYFrac: hasPodium ? 0.745 : 0.792,
         turn: 20,
@@ -1052,7 +1126,7 @@ export function drawMergedProductEnsemble(opts: {
       },
       4: {
         hFrac: 0.61,
-        wFrac: 0.165,
+        wFrac: 0.34,
         minHFrac: 0.38,
         baseYFrac: hasPodium ? 0.745 : 0.792,
         turn: -20,
@@ -1067,11 +1141,11 @@ export function drawMergedProductEnsemble(opts: {
     const computeSize = (idx: number) => {
       const sp = sprites[idx]!;
       const r = camRig[idx]!;
-      const maxH = height * r.hFrac * scaleMult;
-      const maxW = width * r.wFrac * scaleMult;
+      const maxH = effH * r.hFrac * scaleMult;
+      const maxW = effW * r.wFrac * scaleMult;
       let fit = Math.min(maxW / sp.sw, maxH / sp.sh);
-      const minH = height * r.minHFrac;
-      if (sp.sh * fit < minH && sp.sw * (minH / sp.sh) <= width * 0.30) {
+      const minH = effH * r.minHFrac;
+      if (sp.sh * fit < minH && sp.sw * (minH / sp.sh) <= effW * 0.62) {
         fit = minH / sp.sh;
       }
       const tw = sp.sw * fit;
@@ -1081,23 +1155,27 @@ export function drawMergedProductEnsemble(opts: {
     };
 
     const s0 = computeSize(0);
-    const stageLeft = width * (isMobile ? 0.026 : 0.032);
-    const stageRight = width * (isMobile ? 0.465 : 0.515);
-    const heroCx = count === 2 ? width * (isMobile ? 0.275 : 0.305) : width * (isMobile ? 0.245 : 0.268);
+    const stageLeft = effLeft;
+    const stageRight = effRight;
+    const heroCx = stageBounds
+      ? effCenterX
+      : count === 2
+        ? width * (isMobile ? 0.275 : 0.305)
+        : width * (isMobile ? 0.245 : 0.268);
 
     const built: CameraSlot[] = [
       {
         idx: 0,
         cx: heroCx,
-        contactY: height * s0.r.baseYFrac,
-        floatGapY: height * s0.r.floatFrac,
+        contactY: effTop + effH * s0.r.baseYFrac,
+        floatGapY: effH * s0.r.floatFrac,
         targetW: s0.tw,
         targetH: s0.th,
         turnDeg: s0.r.turn,
         rollRad: s0.r.roll,
         dofBlurPx: s0.r.dof,
         zOrder: s0.r.z,
-        riserH: height * s0.r.riserFrac,
+        riserH: effH * s0.r.riserFrac,
       },
     ];
 
@@ -1106,41 +1184,41 @@ export function drawMergedProductEnsemble(opts: {
 
     if (count >= 2) {
       const s1 = computeSize(1);
-      const step1 = Math.max(width * 0.075, s0.projW * 0.42 + s1.projW * 0.36);
+      const step1 = Math.max(effW * 0.16, s0.projW * 0.42 + s1.projW * 0.36);
       const cx1 = Math.max(stageLeft + s1.projW * 0.48, heroCx - step1);
       s1EdgeLeft = cx1 - s1.projW * 0.5;
       built.push({
         idx: 1,
         cx: cx1,
-        contactY: height * s1.r.baseYFrac,
-        floatGapY: height * s1.r.floatFrac,
+        contactY: effTop + effH * s1.r.baseYFrac,
+        floatGapY: effH * s1.r.floatFrac,
         targetW: s1.tw,
         targetH: s1.th,
         turnDeg: s1.r.turn,
         rollRad: s1.r.roll,
         dofBlurPx: s1.r.dof,
         zOrder: s1.r.z,
-        riserH: height * s1.r.riserFrac,
+        riserH: effH * s1.r.riserFrac,
       });
     }
 
     if (count >= 3) {
       const s2 = computeSize(2);
-      const step2 = Math.max(width * 0.075, s0.projW * 0.42 + s2.projW * 0.36);
+      const step2 = Math.max(effW * 0.16, s0.projW * 0.42 + s2.projW * 0.36);
       const cx2 = Math.min(stageRight - s2.projW * 0.48, heroCx + step2);
       s2EdgeRight = cx2 + s2.projW * 0.5;
       built.push({
         idx: 2,
         cx: cx2,
-        contactY: height * s2.r.baseYFrac,
-        floatGapY: height * s2.r.floatFrac,
+        contactY: effTop + effH * s2.r.baseYFrac,
+        floatGapY: effH * s2.r.floatFrac,
         targetW: s2.tw,
         targetH: s2.th,
         turnDeg: s2.r.turn,
         rollRad: s2.r.roll,
         dofBlurPx: s2.r.dof,
         zOrder: s2.r.z,
-        riserH: height * s2.r.riserFrac,
+        riserH: effH * s2.r.riserFrac,
       });
     }
 
@@ -1154,15 +1232,15 @@ export function drawMergedProductEnsemble(opts: {
       built.push({
         idx: 3,
         cx: cx3,
-        contactY: elevate3 ? height * (s3.r.baseYFrac - 0.085) : height * s3.r.baseYFrac,
-        floatGapY: height * s3.r.floatFrac,
+        contactY: effTop + (elevate3 ? effH * (s3.r.baseYFrac - 0.085) : effH * s3.r.baseYFrac),
+        floatGapY: effH * s3.r.floatFrac,
         targetW: s3.tw,
         targetH: s3.th,
         turnDeg: s3.r.turn,
         rollRad: s3.r.roll,
         dofBlurPx: s3.r.dof,
         zOrder: s3.r.z,
-        riserH: elevate3 ? 0 : height * s3.r.riserFrac,
+        riserH: elevate3 ? 0 : effH * s3.r.riserFrac,
       });
     }
 
@@ -1176,21 +1254,21 @@ export function drawMergedProductEnsemble(opts: {
       built.push({
         idx: 4,
         cx: cx4,
-        contactY: elevate4 ? height * (s4.r.baseYFrac - 0.085) : height * s4.r.baseYFrac,
-        floatGapY: height * s4.r.floatFrac,
+        contactY: effTop + (elevate4 ? effH * (s4.r.baseYFrac - 0.085) : effH * s4.r.baseYFrac),
+        floatGapY: effH * s4.r.floatFrac,
         targetW: s4.tw,
         targetH: s4.th,
         turnDeg: s4.r.turn,
         rollRad: s4.r.roll,
         dofBlurPx: s4.r.dof,
         zOrder: s4.r.z,
-        riserH: elevate4 ? 0 : height * s4.r.riserFrac,
+        riserH: elevate4 ? 0 : effH * s4.r.riserFrac,
       });
     }
 
     const minLeft = Math.min(...built.map((b) => b.cx - b.targetW * 0.46));
     const maxRight = Math.max(...built.map((b) => b.cx + b.targetW * 0.46));
-    const desiredCenter = width * (isMobile ? 0.245 : 0.268);
+    const desiredCenter = effCenterX;
     const currentCenter = (minLeft + maxRight) * 0.5;
     const shiftX = Math.max(
       stageLeft - minLeft,
@@ -1199,7 +1277,7 @@ export function drawMergedProductEnsemble(opts: {
     slots = built.map((b) => ({ ...b, cx: b.cx + shiftX }));
   }
 
-  const stageCenter = width * (isMobile ? 0.245 : 0.268);
+  const stageCenter = effCenterX;
   slots.sort((a, b) => a.zOrder - b.zOrder);
 
   for (const slot of slots) {
@@ -1221,18 +1299,18 @@ export function drawMergedProductEnsemble(opts: {
     const drawX = Math.round(slot.cx - pw / 2);
     const drawY = Math.round(productBottomY - ph);
 
-    if (slot.riserH > 4) {
+    if (!isTopDown && slot.riserH > 4) {
       drawSteppedArchitecturalRiser({
         ctx,
         cx: slot.cx,
         topY: slot.contactY - slot.riserH,
-        riserW: Math.max(pw * 1.08, width * 0.085),
+        riserW: Math.max(pw * 1.08, effW * 0.17),
         riserH: slot.riserH,
         isDarkTheme,
       });
     }
 
-    if (!hasPodium && slot.riserH === 0) {
+    if (!isTopDown && !hasPodium && slot.riserH === 0) {
       drawFloorMirrorReflection({
         ctx,
         perspCanvas,
@@ -1242,30 +1320,32 @@ export function drawMergedProductEnsemble(opts: {
       });
     }
 
-    ctx.save();
-    const shadowScale = slot.floatGapY > 0 ? 0.82 : 1;
-    const shadowRx = Math.max(pw * 0.54 * shadowScale, height * 0.04);
-    const shadowGrad = ctx.createRadialGradient(
-      slot.cx,
-      slot.contactY - slot.riserH,
-      shadowRx * 0.06,
-      slot.cx,
-      slot.contactY - slot.riserH,
-      shadowRx,
-    );
-    const umbraAlpha = slot.floatGapY > 0 ? (isDarkTheme ? 0.42 : 0.14) : isDarkTheme ? 0.64 : 0.23;
-    shadowGrad.addColorStop(0, `rgba(15, 23, 42, ${umbraAlpha})`);
-    shadowGrad.addColorStop(0.52, `rgba(15, 23, 42, ${umbraAlpha * 0.32})`);
-    shadowGrad.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = shadowGrad;
-    ctx.save();
-    ctx.translate(slot.cx, slot.contactY - slot.riserH);
-    ctx.scale(1, 0.17);
-    ctx.beginPath();
-    ctx.arc(0, 0, shadowRx, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-    ctx.restore();
+    if (!isTopDown) {
+      ctx.save();
+      const shadowScale = slot.floatGapY > 0 ? 0.82 : 1;
+      const shadowRx = Math.max(pw * 0.54 * shadowScale, effH * 0.04);
+      const shadowGrad = ctx.createRadialGradient(
+        slot.cx,
+        slot.contactY - slot.riserH,
+        shadowRx * 0.06,
+        slot.cx,
+        slot.contactY - slot.riserH,
+        shadowRx,
+      );
+      const umbraAlpha = slot.floatGapY > 0 ? (isDarkTheme ? 0.42 : 0.14) : isDarkTheme ? 0.64 : 0.23;
+      shadowGrad.addColorStop(0, `rgba(15, 23, 42, ${umbraAlpha})`);
+      shadowGrad.addColorStop(0.52, `rgba(15, 23, 42, ${umbraAlpha * 0.32})`);
+      shadowGrad.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = shadowGrad;
+      ctx.save();
+      ctx.translate(slot.cx, slot.contactY - slot.riserH);
+      ctx.scale(1, 0.17);
+      ctx.beginPath();
+      ctx.arc(0, 0, shadowRx, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      ctx.restore();
+    }
 
     ctx.save();
     ctx.translate(slot.cx, drawY + ph / 2);
@@ -1274,13 +1354,18 @@ export function drawMergedProductEnsemble(opts: {
       ctx.filter = `blur(${slot.dofBlurPx}px)`;
     }
 
-    const lateralShadowX =
-      slot.idx === 0 ? 0 : slot.cx < stageCenter ? Math.round(height * 0.015) : -Math.round(height * 0.015);
+    const lateralShadowX = isTopDown
+      ? Math.round(effH * 0.008)
+      : slot.idx === 0
+        ? 0
+        : slot.cx < stageCenter
+          ? Math.round(effH * 0.015)
+          : -Math.round(effH * 0.015);
 
-    ctx.shadowColor = isDarkTheme ? "rgba(0,0,0,0.58)" : "rgba(15,23,42,0.22)";
-    ctx.shadowBlur = Math.round(height * 0.045);
+    ctx.shadowColor = isDarkTheme ? "rgba(0,0,0,0.56)" : "rgba(15,23,42,0.22)";
+    ctx.shadowBlur = Math.round(effH * (isTopDown ? 0.032 : 0.045));
     ctx.shadowOffsetX = lateralShadowX;
-    ctx.shadowOffsetY = Math.round(height * 0.018);
+    ctx.shadowOffsetY = Math.round(effH * (isTopDown ? 0.014 : 0.018));
     ctx.drawImage(perspCanvas, -pw / 2, -ph / 2);
 
     ctx.shadowColor = isDarkTheme ? "rgba(255,255,255,0.36)" : "rgba(255,255,255,0.92)";

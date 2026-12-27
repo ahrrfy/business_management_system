@@ -16,6 +16,7 @@ import { D, formatIqd } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { confirm } from "@/lib/confirm";
 import { AppSelect } from "@/components/ui/AppSelect";
+import { PageHeader } from "@/components/PageHeader";
 import { ScopedBranchSelect, canUserCrossBranches } from "@/components/form/ScopedBranchSelect";
 import { LoadingState, ErrorState, TableEmptyRow } from "@/components/PageState";
 import { Badge } from "@/components/ui/badge";
@@ -214,13 +215,11 @@ export default function CashVarianceResolutionPanel() {
         : "مصروف خسائر خزينة معتمد بلا إسناد لموظف";
 
   return (
-    <div className="space-y-4 p-4">
-      <div>
-        <h1 className="text-xl font-semibold">تسوية فروقات النقد</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          يسجل المنشئ السبب والدليل، ثم يعتمد مراجع مستقل. عجز العهدة فقط يصبح ذمةً على مسؤولها المشتق من العقد؛ عجز الخزينة اليومية خسارة معتمدة، والزيادة التزام معلّق.
-        </p>
-      </div>
+    <div className="space-y-4">
+      <PageHeader
+        title="تسوية فروقات النقد"
+        description="يسجل المنشئ السبب والدليل، ثم يعتمد مراجع مستقل. عجز العهدة فقط يصبح ذمةً على مسؤولها المشتق من العقد؛ عجز الخزينة اليومية خسارة معتمدة، والزيادة التزام معلّق."
+      />
 
       {canPropose && <Card>
         <CardHeader><CardTitle className="text-base">اقتراح حالة</CardTitle></CardHeader>
@@ -294,7 +293,7 @@ export default function CashVarianceResolutionPanel() {
                 reader.readAsDataURL(file);
               }}
             />
-            {evidenceDocumentId != null && <span className="text-xs text-emerald-700">موثق: {evidenceFileName} — #{evidenceDocumentId}</span>}
+            {evidenceDocumentId != null && <span className="text-xs font-semibold text-[var(--sem-pos)]">موثق: {evidenceFileName} — #{evidenceDocumentId}</span>}
           </label>
           <label className="space-y-1 text-sm md:col-span-3">
             <span>التفسير التشغيلي</span>
@@ -462,7 +461,7 @@ export default function CashVarianceResolutionPanel() {
                               {selected.decisionPolicy.blockedReason}
                             </p>
                           )}
-                          <Textarea value={decisionNote} onChange={(event) => setDecisionNote(event.target.value)} rows={2} placeholder="ملاحظة المراجع؛ إلزامية عند الرفض" />
+                          <Textarea aria-label="ملاحظة المراجع" value={decisionNote} onChange={(event) => setDecisionNote(event.target.value)} rows={2} placeholder="ملاحظة المراجع؛ إلزامية عند الرفض" />
                           <div className="flex gap-2">
                             {allowApproveAction && (
                               <Button disabled={deciding} onClick={async () => {

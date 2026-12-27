@@ -147,7 +147,7 @@ function NavBadge({ href, count }: { href: string; count: number }) {
     <span
       aria-label={label}
       title={title}
-      className="ms-auto inline-flex min-w-[1.5rem] items-center justify-center rounded-full bg-[var(--sem-warn)] px-1.5 py-0.5 text-[10px] font-black text-background tabular-nums"
+      className="ms-auto inline-flex min-w-[1.5rem] items-center justify-center rounded-full bg-[var(--sem-warn)] px-1.5 py-0.5 text-2xs font-black text-background tabular-nums"
     >
       {count > 99 ? "99+" : String(count)}
     </span>
@@ -253,7 +253,7 @@ export function HybridSidebarNav({
 
       {primaryNav.length > 0 && (
         <section aria-label="عملي" className="mb-1">
-          <div className="px-3 pb-0.5 pt-0.5 text-[10px] font-semibold sb-sub">عملي</div>
+          <div className="px-3 pb-0.5 pt-0.5 text-2xs font-semibold sb-sub">عملي</div>
           {primaryNav.map((item) => {
             const module = findSidebarModule(item.href, visibleModules);
             const Icon = module?.icon ?? ClipboardCheck;
@@ -363,13 +363,13 @@ export function HybridSidebarNav({
           <CollapsibleTrigger className="group mx-2 flex min-h-[33px] w-[calc(100%-1rem)] items-center gap-2 rounded-md px-2 text-[13px] font-medium sb-item">
             <Menu className="size-4 shrink-0" aria-hidden />
             <span className="flex-1 text-start">كل الوحدات</span>
-            <span className="text-[10px] tabular-nums opacity-60">{visibleModules.length}</span>
+            <span className="text-2xs tabular-nums opacity-60">{visibleModules.length}</span>
             <ChevronDown className="size-3.5 transition-transform group-data-[state=open]:rotate-180" aria-hidden />
           </CollapsibleTrigger>
           <CollapsibleContent className="pt-0.5">
             {groupedNav.map((group) => (
               <section key={group.id} aria-label={group.label} className="pb-0.5">
-                <div className="px-3 pb-0.5 pt-1 text-[10px] font-medium sb-sub">{group.label}</div>
+                <div className="px-3 pb-0.5 pt-1 text-2xs font-medium sb-sub">{group.label}</div>
                 {group.modules.map((module) => {
                   const rawActive = isSidebarHrefActive(currentPath, currentSearch, module.href);
                   const active = rawActive && !primaryRouteActive && !shortcutActive;

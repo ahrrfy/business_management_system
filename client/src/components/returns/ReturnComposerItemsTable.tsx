@@ -176,13 +176,13 @@ export function ReturnComposerItemsTable({
                         {it.variantLabel ? ` — ${it.variantLabel}` : ""}
                       </div>
                       {it.isBundle && (
-                        <div className="text-[11px] font-medium text-primary">
+                        <div className="text-2xs font-medium text-primary">
                           يُرجع كبكج كامل؛ وعند إعادته للمخزون يعيد النظام
                           مكوّناته تلقائياً
                         </div>
                       )}
                       {it.conversionFactor > 1 && (
-                        <div className="text-[11px] text-muted-foreground">
+                        <div className="text-2xs text-muted-foreground">
                           ١ {it.unitName} = {it.conversionFactor}{" "}
                           {it.baseUnitName}
                         </div>
@@ -273,7 +273,7 @@ export function ReturnComposerItemsTable({
                           <Button
                             size="sm"
                             variant="ghost"
-                            className="h-8 px-2 text-[11px] font-bold"
+                            className="h-8 px-2 text-2xs font-bold"
                             disabled={
                               isLocked || qtyLocked || v >= it.remaining
                             }
@@ -307,11 +307,11 @@ export function ReturnComposerItemsTable({
                     <td className="p-2">
                       <div className="flex flex-wrap items-center gap-1.5 font-semibold">
                         <span>{ch.description || "أجور إضافية"}</span>
-                        <Badge variant="outline" className="text-[10px]">
+                        <Badge variant="outline" className="text-2xs">
                           أجور إضافية
                         </Badge>
                       </div>
-                      <div className="text-[11px] text-muted-foreground">
+                      <div className="text-2xs text-muted-foreground">
                         تُعكس وتُسترد ذريا مع الفاتورة ضمن الإجمالي المالي
                       </div>
                     </td>

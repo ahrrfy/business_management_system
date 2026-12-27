@@ -659,7 +659,7 @@ export default function DigitalPricing() {
               maxLength={300}
               placeholder="مثال: تغيّر سعر جهاز المزوّد أو عرض منافس"
             />
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-2xs text-muted-foreground">
               يُحفظ السبب مع قرار السعر المنشور لسهولة المراجعة والتدقيق.
             </p>
           </div>
@@ -993,10 +993,12 @@ export default function DigitalPricing() {
                   )}
               </div>
               <div className="space-y-1">
-                <label className="text-xs font-medium block">
+                <label htmlFor="dp-mismatch-notes" className="text-xs font-medium block">
                   ملاحظة القرار (اختياري)
                 </label>
                 <Input
+                  id="dp-mismatch-notes"
+                  aria-label="ملاحظة القرار"
                   value={mismatchModal.notes}
                   onChange={(e) =>
                     setMismatchModal((prev) =>

@@ -37,7 +37,7 @@ export function ReceptionOpenShift({
     >
       <div className="w-full max-w-md rounded-2xl border bg-card p-7 shadow-lg">
         <div className="mb-1 flex items-center gap-2">
-          <span className="grid size-9 place-items-center rounded-lg bg-violet-100 text-violet-700">
+          <span className="grid size-9 place-items-center rounded-lg bg-[var(--chan-reception-bg)] text-[var(--chan-reception)]">
             <Palette aria-hidden className="size-5" />
           </span>
           <h2 className="text-xl font-extrabold">ابدأ الوردية</h2>
@@ -45,10 +45,11 @@ export function ReceptionOpenShift({
         <p className="mb-5 text-sm text-muted-foreground">
           أدخل المبلغ الموجود في درج النقدية، ثم ابدأ استقبال العملاء والطلبات.
         </p>
-        <label className="mb-1.5 block text-sm font-bold">
+        <label htmlFor="rec-open-shift-cash" className="mb-1.5 block text-sm font-bold">
           المبلغ الموجود في الدرج الآن (د.ع)
         </label>
         <Input
+          id="rec-open-shift-cash"
           dir="ltr"
           inputMode="decimal"
           value={opening}

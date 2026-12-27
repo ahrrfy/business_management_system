@@ -47,14 +47,14 @@ export function CustomerCodBalanceBadges({
     >
       <Badge
         variant="outline"
-        className="border-slate-300 bg-slate-50 text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 text-[11px] font-medium"
+        className="border-border bg-muted/60 text-foreground text-2xs font-medium"
       >
         ذمة آجلة فعلية: {fmtIqd(realCredit)} د.ع
       </Badge>
       {hasOverdueCod ? (
         <Badge
           variant="outline"
-          className="border-amber-400 bg-amber-50 text-amber-900 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-200 text-[11px] font-medium gap-1"
+          className="border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] text-[var(--sem-warn)] text-2xs font-medium gap-1"
           title="توصيل دفع عند الاستلام تجاوز مهلة ٧ أيام — يُتابع داخلياً مع المندوب دون إزعاج العميل"
         >
           <AlertTriangle className="h-3 w-3 shrink-0" />
@@ -63,7 +63,7 @@ export function CustomerCodBalanceBadges({
       ) : (
         <Badge
           variant="outline"
-          className="border-sky-300 bg-sky-50 text-sky-900 dark:border-sky-700 dark:bg-sky-950/60 dark:text-sky-200 text-[11px] font-medium gap-1"
+          className="border-[var(--sem-info)]/40 bg-[var(--sem-info-bg)] text-[var(--sem-info)] text-2xs font-medium gap-1"
           title="مبلغ الفاتورة قيد التحصيل لدى جهة التوصيل ومستثنى من حد الائتمان ومطالبات الواتساب"
         >
           <Truck className="h-3 w-3 shrink-0" />

@@ -102,7 +102,7 @@ export function InvoiceCustomerFilter({
                   >
                     <span className="truncate">{s.name}</span>
                     {s.phone && (
-                      <span className="shrink-0 text-[11px] text-muted-foreground" dir="ltr">
+                      <span className="shrink-0 text-xs text-muted-foreground tabular-nums" dir="ltr">
                         {s.phone}
                       </span>
                     )}

@@ -57,14 +57,21 @@ function TrackingRefEditor({ consignmentId, current }: { consignmentId: number; 
   });
   if (!editing) {
     return (
-      <Button size="icon" variant="ghost" className="size-7 shrink-0" onClick={() => { setValue(current ?? ""); setEditing(true); }}>
-        <Pencil aria-label="تعديل رقم التتبع" className="size-3.5" />
+      <Button
+        size="icon"
+        variant="ghost"
+        className="size-7 shrink-0"
+        aria-label="تعديل رقم التتبع"
+        title="تعديل رقم التتبع"
+        onClick={() => { setValue(current ?? ""); setEditing(true); }}
+      >
+        <Pencil aria-hidden className="size-3.5" />
       </Button>
     );
   }
   return (
     <form className="flex gap-1.5" onSubmit={(e) => { e.preventDefault(); update.mutate({ consignmentId, externalTrackingRef: value.trim() || null }); }}>
-      <Input value={value} onChange={(e) => setValue(e.target.value)} maxLength={100} className="h-7 w-44 text-xs font-mono" dir="ltr" autoFocus />
+      <Input aria-label="رقم التتبع الخارجي" value={value} onChange={(e) => setValue(e.target.value)} maxLength={100} className="h-7 w-44 text-xs font-mono" dir="ltr" autoFocus />
       <Button type="submit" size="sm" variant="default" className="h-7 px-2 text-xs" disabled={update.isPending}>حفظ</Button>
       <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setEditing(false)}>إلغاء</Button>
     </form>
@@ -116,7 +123,7 @@ export function ConsignmentTimelineDrawer({ consignmentId, onClose }: Consignmen
             <Package aria-hidden className="size-5 text-primary" />
             <span dir="ltr" className="tabular-nums">{cn_?.consignmentNumber ?? `#${consignmentId ?? ""}`}</span>
             {viewKey && (
-              <span className={cn("rounded-md border px-2 py-0.5 text-[11px] font-extrabold", CONSIGNMENT_VIEW_CLS[viewKey])}>
+              <span className={cn("rounded-md border px-2 py-0.5 text-2xs font-extrabold", CONSIGNMENT_VIEW_CLS[viewKey])}>
                 {CONSIGNMENT_VIEW_AR[viewKey]}
               </span>
             )}
@@ -159,7 +166,13 @@ export function ConsignmentTimelineDrawer({ consignmentId, onClose }: Consignmen
                     <Phone aria-hidden className="size-3.5 text-muted-foreground" />
                     <a href={`tel:${phone}`} dir="ltr" className="font-mono text-primary hover:underline">{phone}</a>
                     <Button asChild size="sm" variant="outline" className="ms-auto h-7 px-2">
-                      <a href={`https://wa.me/${phone.replace(/[^\d]/g, "")}`} target="_blank" rel="noreferrer">
+                      <a
+                        href={`https://wa.me/${phone.replace(/[^\d]/g, "")}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        aria-label="مراسلة المستلم عبر واتساب"
+                        title="مراسلة المستلم عبر واتساب"
+                      >
                         <MessageCircle aria-hidden className="size-3" />
                       </a>
                     </Button>
@@ -178,7 +191,7 @@ export function ConsignmentTimelineDrawer({ consignmentId, onClose }: Consignmen
             <section>
               <h3 className="mb-2 text-xs font-black text-muted-foreground">المستند المصدر</h3>
               <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-card/50 p-3 text-sm">
-                <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-bold text-muted-foreground">
+                <span className="rounded bg-muted px-1.5 py-0.5 text-2xs font-bold text-muted-foreground">
                   {deliverySourceView(cn_).label}
                 </span>
                 <DeliverySourceLink source={cn_} />
@@ -218,12 +231,12 @@ export function ConsignmentTimelineDrawer({ consignmentId, onClose }: Consignmen
               <div className="grid grid-cols-2 gap-x-3 gap-y-2 rounded-lg border bg-card/50 p-3 text-sm">
                 <div className="flex justify-between border-b pb-1"><span className="text-muted-foreground">مبلغ COD</span><span dir="ltr" className="tabular-nums font-bold">{fmt(cn_.codAmount)}</span></div>
                 <div className="flex justify-between border-b pb-1"><span className="text-muted-foreground">المُحصَّل</span><span dir="ltr" className="tabular-nums font-bold text-[var(--sem-pos)]">{fmt(cn_.collectedAmount)}</span></div>
-                <div className="flex justify-between border-b pb-1"><span className="text-muted-foreground">سُدِّد بالكاونتر</span><span dir="ltr" className="tabular-nums font-bold text-sky-600">{fmt(cn_.counterSettledAmount ?? "0")}</span></div>
+                <div className="flex justify-between border-b pb-1"><span className="text-muted-foreground">سُدِّد بالكاونتر</span><span dir="ltr" className="tabular-nums font-bold text-[var(--sem-info)]">{fmt(cn_.counterSettledAmount ?? "0")}</span></div>
                 <div className="flex justify-between border-b pb-1">
                   <span className="text-muted-foreground">الأجرة</span>
                   <span dir="ltr" className="tabular-nums font-bold">{fmt(cn_.deliveryFee)}</span>
                 </div>
-                <div className="col-span-2 flex justify-between text-[11px] text-muted-foreground">
+                <div className="col-span-2 flex justify-between text-2xs text-muted-foreground">
                   <span>طريقة قبض الأجرة</span>
                   <span className="font-bold">
                     {cn_.feeCollection === "COURIER" ? "يقبضها المندوب من العميل" : cn_.feeCollection === "COUNTER" ? "قُبضت بالدرج أمانةً" : "على المكتبة"}
@@ -264,21 +277,21 @@ export function ConsignmentTimelineDrawer({ consignmentId, onClose }: Consignmen
                         <div className="rounded-md border bg-card/50 p-2 text-sm">
                           <div className="flex items-center justify-between gap-2">
                             <span className="font-black">{deliveryEventLabel(ev.eventType)}</span>
-                            <span className="text-[10px] text-muted-foreground" dir="ltr">{fmtDateTime(ev.occurredAt as unknown as string)}</span>
+                            <span className="text-2xs text-muted-foreground" dir="ltr">{fmtDateTime(ev.occurredAt as unknown as string)}</span>
                           </div>
-                          <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[11px] text-muted-foreground">
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1 text-2xs text-muted-foreground">
                             <span>الفاعل: {ev.actorName ?? "النظام"}</span>
                             {sourceLabel && (
                               <span className="rounded bg-muted px-1.5 py-px font-bold">{sourceLabel}</span>
                             )}
                             {ev.fromParcelStatus && ev.toParcelStatus && ev.fromParcelStatus !== ev.toParcelStatus && (
-                              <span className="text-[10px]" dir="ltr">
+                              <span className="text-2xs" dir="ltr">
                                 {ev.fromParcelStatus} → {ev.toParcelStatus}
                               </span>
                             )}
                           </div>
                           {reason && (
-                            <div className="mt-1 text-[11px] font-bold text-[var(--sem-danger)]">{reason}</div>
+                            <div className="mt-1 text-2xs font-bold text-[var(--sem-danger)]">{reason}</div>
                           )}
                           {ev.eventType === "SHOP_FEE_AUTO_OFFSET" && (() => {
                             const p = ev.payload as {
@@ -300,7 +313,7 @@ export function ConsignmentTimelineDrawer({ consignmentId, onClose }: Consignmen
                                     type="button"
                                     size="sm"
                                     variant="outline"
-                                    className="h-7 px-2 text-[11px]"
+                                    className="h-7 px-2 text-2xs"
                                     onClick={() =>
                                       printShopFeeSettlementVoucher(cn_.partyName ?? "جهة التوصيل", {
                                         consignmentNumber: cn_.consignmentNumber,
@@ -322,12 +335,12 @@ export function ConsignmentTimelineDrawer({ consignmentId, onClose }: Consignmen
                                   </Button>
                                 </div>
                                 {p.partyBalanceBefore != null && p.partyBalanceAfter != null && (
-                                  <p className="text-[11px] text-muted-foreground">
+                                  <p className="text-2xs text-muted-foreground">
                                     ذمة جهة التوصيل: قبل الحركة <strong dir="ltr">{fmt(p.partyBalanceBefore)} د.ع</strong> ← بعد الحركة <strong dir="ltr">{fmt(p.partyBalanceAfter)} د.ع</strong>
                                   </p>
                                 )}
                                 {Array.isArray(p.parcelAllocations) && p.parcelAllocations.length > 0 && (
-                                  <p className="text-[11px] text-muted-foreground">
+                                  <p className="text-2xs text-muted-foreground">
                                     خصمت من عهدة {p.parcelAllocations.length} إرسالية مسلمة مفتوحة ({p.parcelAllocations.map((a) => `#${a.consignmentId}: ${fmt(a.amount)} د.ع`).join(" · ")}).
                                   </p>
                                 )}
@@ -378,7 +391,7 @@ export function ConsignmentTimelineDrawer({ consignmentId, onClose }: Consignmen
                 <h3 className="mb-2 text-xs font-black text-muted-foreground">قيود دفتر التوصيل ({q.data.ledger.length})</h3>
                 <div className="rounded-lg border bg-card/50">
                   <table className="w-full text-xs">
-                    <thead className="border-b bg-muted/40 text-[10px] text-muted-foreground">
+                    <thead className="border-b bg-muted/40 text-xs text-muted-foreground">
                       <tr>
                         <th className="p-2 text-start">التاريخ</th>
                         <th className="p-2 text-start">النوع</th>
@@ -390,7 +403,7 @@ export function ConsignmentTimelineDrawer({ consignmentId, onClose }: Consignmen
                         const sign = deliveryLedgerEntrySign(l.entryType);
                         return (
                           <tr key={l.id} className="border-b last:border-0">
-                            <td className="p-2 text-[10px] text-muted-foreground" dir="ltr">{fmtDateTime(l.occurredAt as unknown as string)}</td>
+                            <td className="p-2 text-xs text-muted-foreground" dir="ltr">{fmtDateTime(l.occurredAt as unknown as string)}</td>
                             <td className="p-2 font-medium">{deliveryLedgerEntryLabel(l.entryType)}</td>
                             <td className={cn("p-2 text-end tabular-nums font-bold", sign > 0 ? "text-[var(--money-positive)]" : "text-[var(--money-negative)]")} dir="ltr">
                               {sign > 0 ? "+" : "−"}{fmt(l.amount)}

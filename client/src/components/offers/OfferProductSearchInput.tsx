@@ -10,6 +10,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, Barcode, Check, Loader2, Package, Plus, Search } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { playAudioFeedback } from "@/lib/audioFeedback";
 import { ScanBurstDetector } from "@/lib/barcodeScanTiming";
@@ -333,6 +334,7 @@ export function OfferProductSearchInput({
           <Input
             ref={inputRef}
             type="text"
+            aria-label="امسح الباركود أو ابحث باسم المادة أو الكود"
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
@@ -381,30 +383,29 @@ export function OfferProductSearchInput({
             <div className="space-y-1">
               <div className="sticky top-0 z-10 flex items-center justify-between gap-2 rounded bg-muted/80 px-2.5 py-1.5 backdrop-blur-sm text-xs">
                 <label className="flex items-center gap-2 cursor-pointer font-medium">
-                  <input
-                    type="checkbox"
+                  <Checkbox
+                    aria-label="تحديد الكل من نتائج البحث"
                     checked={
                       searchQ.data.some((p) => !selectedItems.some((i) => i.variantId === p.variantId)) &&
                       searchQ.data
                         .filter((p) => !selectedItems.some((i) => i.variantId === p.variantId))
                         .every((p) => checkedIds.has(p.variantId))
                     }
-                    onChange={(e) => {
+                    onCheckedChange={(checked) => {
                       const next = new Set(checkedIds);
                       for (const p of searchQ.data ?? []) {
                         if (selectedItems.some((i) => i.variantId === p.variantId)) continue;
-                        if (e.target.checked) next.add(p.variantId);
+                        if (checked === true) next.add(p.variantId);
                         else next.delete(p.variantId);
                       }
                       setCheckedIds(next);
                     }}
-                    className="rounded border-border text-primary"
                   />
                   <span>تحديد الكل من نتائج البحث</span>
                 </label>
                 <div className="flex items-center gap-1.5">
                   {checkedIds.size > 0 && (
-                    <Button type="button" size="sm" className="h-6 px-2.5 text-[11px] gap-1" onClick={handleBatchAdd}>
+                    <Button type="button" size="sm" className="h-6 px-2.5 text-xs gap-1" onClick={handleBatchAdd}>
                       <Plus className="size-3" /> إضافة المحدد ({checkedIds.size})
                     </Button>
                   )}
@@ -412,7 +413,7 @@ export function OfferProductSearchInput({
                     type="button"
                     size="sm"
                     variant="ghost"
-                    className="h-6 px-2 text-[11px]"
+                    className="h-6 px-2 text-xs"
                     onClick={() => {
                       setIsOpen(false);
                       ensureFocus();
@@ -433,11 +434,11 @@ export function OfferProductSearchInput({
                       key={p.variantId}
                       className="w-full flex items-center justify-between p-2 text-right hover:bg-muted/50 rounded transition-colors gap-2"
                     >
-                      <input
-                        type="checkbox"
+                      <Checkbox
                         disabled={isSelected}
                         checked={isSelected || isChecked}
-                        onChange={() => {
+                        aria-label={`تحديد ${p.productName}`}
+                        onCheckedChange={() => {
                           setCheckedIds((prev) => {
                             const next = new Set(prev);
                             if (next.has(p.variantId)) next.delete(p.variantId);
@@ -445,7 +446,6 @@ export function OfferProductSearchInput({
                             return next;
                           });
                         }}
-                        className="rounded border-border text-primary shrink-0 cursor-pointer"
                       />
                       <button
                         type="button"
@@ -460,16 +460,16 @@ export function OfferProductSearchInput({
                             <div className="flex items-center gap-2">
                               <span className="text-xs font-semibold">{p.productName}</span>
                               {p.isConsignment ? (
-                                <Badge variant="outline" className="text-[10px] py-0 px-1 border-[var(--sem-warn)]/40 text-[var(--sem-warn)] bg-[var(--sem-warn-bg)]">
+                                <Badge variant="outline" className="text-2xs py-0 px-1 border-[var(--sem-warn)]/40 text-[var(--sem-warn)] bg-[var(--sem-warn-bg)]">
                                   بضاعة أمانة
                                 </Badge>
                               ) : (
-                                <Badge variant="outline" className="text-[10px] py-0 px-1 border-[var(--sem-info)]/30 text-[var(--sem-info)] bg-[var(--sem-info-bg)]">
+                                <Badge variant="outline" className="text-2xs py-0 px-1 border-[var(--sem-info)]/30 text-[var(--sem-info)] bg-[var(--sem-info-bg)]">
                                   مملوك
                                 </Badge>
                               )}
                             </div>
-                            <div className="text-[11px] text-muted-foreground flex items-center gap-2 mt-0.5">
+                            <div className="text-xs text-muted-foreground flex items-center gap-2 mt-0.5">
                               <span>رمز: {p.productCode ?? p.sku}</span>
                               <span>•</span>
                               <span>وحدة: {baseUnit?.unitName ?? "قطعة"}</span>
@@ -485,7 +485,7 @@ export function OfferProductSearchInput({
 
                         <div>
                           {isSelected ? (
-                            <Badge variant="outline" className="border-[var(--sem-pos)]/30 bg-[var(--sem-pos-bg)] text-[var(--sem-pos)] text-[10px]">
+                            <Badge variant="outline" className="border-[var(--sem-pos)]/30 bg-[var(--sem-pos-bg)] text-[var(--sem-pos)] text-2xs">
                               <Check className="size-3 ml-1" /> مضاف
                             </Badge>
                           ) : (

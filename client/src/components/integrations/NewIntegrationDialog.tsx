@@ -41,8 +41,9 @@ export function NewIntegrationDialog({
         <div className="space-y-3">
           <div className="grid gap-3 sm:grid-cols-2 items-start">
             <div>
-              <label className="text-xs text-muted-foreground">الفرع</label>
+              <label htmlFor="new-integ-branch" className="text-xs text-muted-foreground">الفرع</label>
               <AppSelect
+                id="new-integ-branch"
                 value={String(branchId || "")}
                 onValueChange={(value) => setBranchId(Number(value))}
                 className="mt-1"
@@ -52,8 +53,9 @@ export function NewIntegrationDialog({
               </AppSelect>
             </div>
             <div>
-              <label className="text-xs text-muted-foreground">القناة</label>
+              <label htmlFor="new-integ-channel" className="text-xs text-muted-foreground">القناة</label>
               <AppSelect
+                id="new-integ-channel"
                 value={channel}
                 onValueChange={(value) => setChannel(value as IntegrationConnectionChannel)}
                 className="mt-1"

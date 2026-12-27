@@ -123,7 +123,7 @@ export function FinancialSourceBadge({
       variant={sourceTone(semanticSource)}
       className={cn(
         "max-w-full flex-wrap whitespace-normal [overflow-wrap:anywhere]",
-        compact ? "min-h-5 px-1.5 text-[10px]" : "min-h-6",
+        compact ? "min-h-5 px-1.5 text-2xs" : "min-h-6",
         className,
       )}
       {...props}

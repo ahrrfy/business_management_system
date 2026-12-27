@@ -75,7 +75,7 @@ export function WorkOrderTimelineCard({ workOrderId, statusHue }: Props) {
                   />
                   <div className="ps-3">
                     <div className="text-sm font-semibold">{workOrderTimelineLabel(r.action)}</div>
-                    <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
+                    <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-2xs text-muted-foreground">
                       <span dir="ltr" className="tabular-nums">{fmtDateTime(r.createdAt)}</span>
                       {r.userName ? <span>— {r.userName as string}</span> : null}
                     </div>

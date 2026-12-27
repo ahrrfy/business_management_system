@@ -39,7 +39,7 @@ export function SplitTenderButton({
           type="button"
           size="sm"
           data-compact-control={compact ? "" : undefined}
-          className={compact ? "h-7 gap-1 px-2 text-[11px] font-bold" : undefined}
+          className={compact ? "h-7 gap-1 px-2 text-xs font-bold" : undefined}
           variant={draft.active ? "default" : "outline"}
           disabled={disabled}
           onClick={() => {

@@ -5,6 +5,9 @@ import { getDb } from "../db";
 import { escLike } from "../lib/sqlLike";
 import { normalizeSearchText } from "../../shared/searchNormalize";
 import { openBalanceExpr } from "../../shared/predicates/openBalance";
+import { invoiceBadDebtWrittenOffSql } from "./commissions/badDebtWriteOff";
+
+const BAGHDAD_TODAY_SQL = sql`DATE(DATE_ADD(UTC_TIMESTAMP(), INTERVAL 3 HOUR))`;
 import { phoneSuffix10 } from "../lib/phone";
 import { getCustomerInTransitCodExposure } from "./delivery/inTransitCodExposure";
 import type { CustomerType, PriceTier } from "./customerService";
@@ -196,24 +199,24 @@ function derivedCustomers(input: CustomerOperationsInput): SQL {
          توسيعُها يُدخل فواتيرَ جديدةً في «المتأخّر» ويرفع رقماً يراه المالك ⇒ قرارُ سياسة لا
          توحيدُ مسند. المُوحَّد هنا **الحسابُ وحده**. (جرد الانحراف، بند د.) */
       COALESCE((
-        SELECT SUM(${openBalanceExpr(INVOICE_ALIAS_OPEN_BALANCE_COLS, "COLLECTIBLE")})
+        SELECT SUM(GREATEST(${openBalanceExpr(INVOICE_ALIAS_OPEN_BALANCE_COLS, "COLLECTIBLE")} - ${invoiceBadDebtWrittenOffSql(sql`i.id`)}, 0))
         FROM ${invoices} i
         WHERE i.customerId = ${customers.id}
           AND i.invoiceStatus IN ('PENDING', 'PARTIALLY_PAID', 'CONFIRMED')
-          AND DATE(COALESCE(i.dueDate, i.invoiceDate)) < UTC_DATE()
+          AND DATE(COALESCE(i.dueDate, i.invoiceDate)) < ${BAGHDAD_TODAY_SQL}
       ), 0) AS overdueAmount,
       (
         SELECT DATE_FORMAT(MIN(DATE(COALESCE(i.dueDate, i.invoiceDate))), '%Y-%m-%d')
         FROM ${invoices} i
         WHERE i.customerId = ${customers.id}
           AND i.invoiceStatus IN ('PENDING', 'PARTIALLY_PAID', 'CONFIRMED')
-          AND ${openBalanceExpr(INVOICE_ALIAS_OPEN_BALANCE_COLS, "COLLECTIBLE")} > 0
+          AND GREATEST(${openBalanceExpr(INVOICE_ALIAS_OPEN_BALANCE_COLS, "COLLECTIBLE")} - ${invoiceBadDebtWrittenOffSql(sql`i.id`)}, 0) > 0
       ) AS oldestDueDate,
       (
         SELECT DATE_FORMAT(MAX(DATE(i.invoiceDate)), '%Y-%m-%d')
         FROM ${invoices} i
         WHERE i.customerId = ${customers.id}
-          AND i.invoiceStatus NOT IN ('CANCELLED', 'RETURNED')
+          AND i.invoiceStatus NOT IN ('CANCELLED', 'RETURNED', 'SUPERSEDED')
       ) AS lastPurchaseDate,
       (
         SELECT DATE_FORMAT(MAX(n.createdAt), '%Y-%m-%d')
@@ -258,8 +261,8 @@ function operationalConditions(input: CustomerOperationsInput): SQL[] {
   if (input.balance === "CREDIT") conditions.push(sql`op.currentBalance < 0`);
   if (input.balance === "ZERO") conditions.push(sql`op.currentBalance = 0`);
   if (input.collection === "OVERDUE") conditions.push(sql`op.overdueAmount > 0 AND op.currentBalance > 0`);
-  if (input.collection === "PROMISE_DUE") conditions.push(sql`op.promisedDate <= UTC_DATE() AND op.currentBalance > 0`);
-  if (input.collection === "PROMISE_FUTURE") conditions.push(sql`op.promisedDate > UTC_DATE() AND op.currentBalance > 0`);
+  if (input.collection === "PROMISE_DUE") conditions.push(sql`op.promisedDate <= ${BAGHDAD_TODAY_SQL} AND op.currentBalance > 0`);
+  if (input.collection === "PROMISE_FUTURE") conditions.push(sql`op.promisedDate > ${BAGHDAD_TODAY_SQL} AND op.currentBalance > 0`);
   if (input.collection === "NO_FOLLOWUP") conditions.push(sql`op.currentBalance > 0 AND op.lastContactAt IS NULL AND op.lastReminderAt IS NULL`);
   if (input.credit === "CASH_ONLY") conditions.push(sql`op.creditLimit = 0`);
   if (input.credit === "UNLIMITED") conditions.push(sql`op.creditLimit IS NULL`);

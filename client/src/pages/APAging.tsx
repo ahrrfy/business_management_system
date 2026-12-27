@@ -195,7 +195,7 @@ export default function APAging() {
             {fmt(D(row.original.currentBalance || 0).toFixed(2))}
           </span>
           <span
-            className="text-[11px] text-[var(--sem-info)] tabular-nums"
+            className="text-2xs text-[var(--sem-info)] tabular-nums"
             title="غير مفوتر/افتتاحي: يشمل الرصيد الافتتاحي المستورد أو الحركات غير الموثقة بفاتورة"
           >
             افتتاحي: {fmt(unbilledOf(row.original).toFixed(2))}
@@ -261,7 +261,7 @@ export default function APAging() {
       <Card>
         <CardContent className="flex flex-wrap items-end gap-2.5 p-2.5">
           <FilterField label="الفرع" className="w-44">
-            <AppSelect value={f.branch} onValueChange={(v) => setF({ branch: v })}>
+            <AppSelect aria-label="الفرع" value={f.branch} onValueChange={(v) => setF({ branch: v })}>
               <option value="">— كل الفروع —</option>
               {(branches.data ?? []).map((b) => <option key={b.id} value={String(b.id)}>{b.name}</option>)}
             </AppSelect>
@@ -276,7 +276,7 @@ export default function APAging() {
             />
           </FilterField>
           <FilterField label="الشريحة العمرية" className="w-40">
-            <AppSelect value={f.bucket} onValueChange={(v) => setF({ bucket: v })}>
+            <AppSelect aria-label="الشريحة العمرية" value={f.bucket} onValueChange={(v) => setF({ bucket: v })}>
               <option value="">الكل</option>
               {BUCKETS.map((b) => <option key={b.key} value={b.key}>{b.label}</option>)}
             </AppSelect>

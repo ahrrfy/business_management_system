@@ -33,7 +33,7 @@ export function BundleKitSuccessStep({
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-lg mx-auto text-start">
         <div className="rounded-lg border bg-card p-3">
-          <span className="text-[11px] text-muted-foreground block">
+          <span className="text-2xs text-muted-foreground block">
             إجمالي تكلفة كافة أوامر الإنتاج
           </span>
           <span className="font-bold text-base text-[var(--sem-pos)] font-mono tabular-nums" dir="ltr">
@@ -42,7 +42,7 @@ export function BundleKitSuccessStep({
         </div>
 
         <div className="rounded-lg border bg-card p-3">
-          <span className="text-[11px] text-muted-foreground block">
+          <span className="text-2xs text-muted-foreground block">
             تكلفة وحدة البكج المحدثة (WAVG)
           </span>
           <span className="font-bold text-base text-foreground font-mono tabular-nums" dir="ltr">

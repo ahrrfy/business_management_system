@@ -297,7 +297,7 @@ export function ZakatAnnualWorksheetView({
         accessorKey: "iraqiAccountCode",
         header: "الرمز",
         cell: ({ row }) => (
-          <Badge variant="outline" className="text-[11px] px-1.5">
+          <Badge variant="outline" className="text-2xs px-1.5">
             {row.original.iraqiAccountCode}
           </Badge>
         ),
@@ -311,7 +311,7 @@ export function ZakatAnnualWorksheetView({
             <div className="font-semibold text-xs sm:text-sm leading-snug">
               {row.original.label}
             </div>
-            <div className="text-[11px] text-muted-foreground leading-snug">
+            <div className="text-2xs text-muted-foreground leading-snug">
               {row.original.note}
             </div>
           </div>
@@ -560,7 +560,7 @@ export function ZakatAnnualWorksheetView({
     <div className="rounded-lg border bg-card p-3 space-y-1 text-xs">
       <div className="flex items-start justify-between gap-2">
         <div className="space-y-0.5">
-          <Badge variant="outline" className="text-[10px] px-1.5">
+          <Badge variant="outline" className="text-2xs px-1.5">
             {line.iraqiAccountCode}
           </Badge>
           <div className="font-bold text-sm leading-snug pt-0.5">
@@ -792,6 +792,7 @@ export function ZakatAnnualWorksheetView({
                 <button
                   key={valMode}
                   type="button"
+                  aria-pressed={selected}
                   disabled={isReadOnlyCertView}
                   onClick={() => setInventoryValuationMode(valMode)}
                   className={`rounded-md border p-3 text-start transition-colors disabled:opacity-75 disabled:cursor-default ${

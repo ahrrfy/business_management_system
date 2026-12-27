@@ -1,4 +1,5 @@
 import { recordCreditCollectionChoiceTx } from "./creditCollectionTerms";
+import { getInvoiceBadDebtWriteOffTotalTx } from "../commissions/badDebtWriteOff";
 import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
 // ٥/٨ — إسناد **فاتورةٍ قائمة** للتوصيل (لا أمر شغل).
 //
@@ -820,10 +821,12 @@ export async function dispatchInvoiceInTx(
     // مراجعة عدائية ٩/٨: يُطرح returnedTotal أيضاً — مرتجعٌ جزئي قبل الإسناد كان يُنتج codAmount
     // منتفخاً بقيمته ⇒ عهدة وهمية على المندوب لا يمكن توريدها (حزام التوريد يسقفها بمتبقّي
     // الفاتورة الحيّ) فتعلق PARTIAL للأبد.
+    const priorWrittenOff = await getInvoiceBadDebtWriteOffTotalTx(tx, input.invoiceId);
     const remaining = round2(
       money(inv.total)
         .minus(money(inv.returnedTotal ?? "0"))
-        .minus(money(inv.paidAmount ?? "0")),
+        .minus(money(inv.paidAmount ?? "0"))
+        .minus(priorWrittenOff),
     );
     if (remaining.lt(0))
       throw new TRPCError({

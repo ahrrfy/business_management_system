@@ -195,7 +195,7 @@ export default function DepositDialog({
           </div>
         )}
         <div className="space-y-1">
-          <Label className="text-[11px]">مبلغ العربون</Label>
+          <Label className="text-xs">مبلغ العربون</Label>
           <MoneyInput
             value={splitTender.active ? splitTender.tendered : amount}
             onChange={setAmount}
@@ -204,7 +204,7 @@ export default function DepositDialog({
             className="h-10 text-sm font-bold"
           />
           {exceeds && (
-            <p className="text-[11px] font-bold text-destructive" role="alert">
+            <p className="text-xs font-bold text-destructive" role="alert">
               يتجاوز المتبقّي من قيمة الطلب ({fmt(remainingCap.toFixed(2))} د.ع)
             </p>
           )}
@@ -260,6 +260,7 @@ export default function DepositDialog({
             <Input
               value={reference}
               onChange={(e) => { setReference(e.target.value); setExternalError(null); }}
+              aria-label="رقم عملية البطاقة"
               placeholder="رقم عملية البطاقة"
               className="h-9 text-xs"
               dir="ltr"
@@ -286,7 +287,7 @@ export default function DepositDialog({
           </div>
         )}
         {/* I15: «سيدخل درجك» للنقد وحده — لغيره الوردية للمحاسبة ولا يدخل الدرج. */}
-        <p className="rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2.5 py-1.5 text-[11px] font-bold text-[var(--sem-warn)]">
+        <p className="rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2.5 py-1.5 text-2xs font-bold text-[var(--sem-warn)]">
           <Banknote aria-hidden className="me-1 inline size-3.5" />
           {splitTender.active ? (
             <>

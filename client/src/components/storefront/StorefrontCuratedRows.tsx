@@ -82,13 +82,13 @@ function CuratedProductCard({
         </div>
 
         {onSale && pct > 0 && (
-          <span className="absolute right-2 top-2 rounded-md bg-[var(--store-accent)] px-2 py-0.5 text-[10px] font-extrabold text-[#1d1d1f] shadow-2xs whitespace-nowrap tabular-nums">
+          <span className="absolute right-2 top-2 rounded-md bg-[var(--store-accent)] px-2 py-0.5 text-2xs font-extrabold text-[#1d1d1f] shadow-2xs whitespace-nowrap tabular-nums">
             خصم {pct}٪
           </span>
         )}
 
         {p.inStock === false && (
-          <span className="absolute inset-x-0 bottom-0 bg-[#1d1d1f]/85 py-1.5 text-center text-[11px] font-bold text-white backdrop-blur-xs">
+          <span className="absolute inset-x-0 bottom-0 bg-[#1d1d1f]/85 py-1.5 text-center text-2xs font-bold text-white backdrop-blur-xs">
             نافد حالياً
           </span>
         )}
@@ -97,7 +97,7 @@ function CuratedProductCard({
       <div className="flex flex-1 flex-col p-3">
         {p.hasAlternatives && (
           <div className="mb-1 flex h-4 items-center">
-            <span className="inline-flex items-center gap-1 rounded bg-[#f5f5f7] px-1.5 py-0.5 text-[9px] font-bold text-[#6e6e73] dark:bg-slate-800 dark:text-slate-300 whitespace-nowrap">
+            <span className="inline-flex items-center gap-1 rounded bg-[#f5f5f7] px-1.5 py-0.5 text-2xs font-bold text-[#6e6e73] dark:bg-slate-800 dark:text-slate-300 whitespace-nowrap">
               <Layers aria-hidden className="size-2.5" /> ماركات متعددة
             </span>
           </div>
@@ -122,18 +122,18 @@ function CuratedProductCard({
               {priceLabel(p.salePrice ?? p.price)}
             </span>
             {p.unitName && (
-              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[9.5px] font-medium text-slate-600 no-underline whitespace-nowrap dark:bg-slate-800 dark:text-slate-300">
+              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-2xs font-medium text-slate-600 no-underline whitespace-nowrap dark:bg-slate-800 dark:text-slate-300">
                 / {p.unitName}
               </span>
             )}
             {onSale && (
-              <span className="text-[10px] text-[#6e6e73] line-through whitespace-nowrap tabular-nums">
+              <span className="text-2xs text-[#6e6e73] line-through whitespace-nowrap tabular-nums">
                 {money(p.price)}
               </span>
             )}
           </div>
           {onSale && savings > 0 ? (
-            <span className="text-[10px] font-semibold text-[var(--store-brand)] whitespace-nowrap tabular-nums">
+            <span className="text-2xs font-semibold text-[var(--store-brand)] whitespace-nowrap tabular-nums">
               توفير {money(savings)} د.ع
             </span>
           ) : (
@@ -156,9 +156,9 @@ function CuratedProductCard({
               <Minus aria-hidden className="size-3 stroke-[2.5]" />
             </button>
 
-            <div className="flex min-w-0 flex-1 items-center justify-center gap-1 px-0.5 font-mono text-[11px] font-black tabular-nums">
+            <div className="flex min-w-0 flex-1 items-center justify-center gap-1 px-0.5 font-mono text-2xs font-black tabular-nums">
               <span className="shrink-0">{formatQuantity(cartQuantity)}</span>
-              <span className="truncate text-[9px] font-bold text-slate-600 dark:text-slate-300">
+              <span className="truncate text-2xs font-bold text-slate-600 dark:text-slate-300">
                 {p.unitName ? p.unitName : "بالسلة"}
               </span>
             </div>
@@ -340,12 +340,12 @@ export function CuratedRow({
           <div>
             <h3 className="store-display-title flex items-center gap-2 text-base sm:text-xl font-bold text-[#1d1d1f] dark:text-slate-100">
               <span>{title}</span>
-              <span className="rounded-full bg-[#f5f5f7] px-2 py-0.5 text-[11px] font-bold text-[#6e6e73] tabular-nums dark:bg-slate-800 dark:text-slate-300">
+              <span className="rounded-full bg-[#f5f5f7] px-2 py-0.5 text-2xs font-bold text-[#6e6e73] tabular-nums dark:bg-slate-800 dark:text-slate-300">
                 {displayProducts.length} صنف متوفر
               </span>
             </h3>
             {subtitle && (
-              <p className="text-[11px] font-medium text-[#6e6e73] dark:text-slate-400">
+              <p className="text-2xs font-medium text-[#6e6e73] dark:text-slate-400">
                 {subtitle}
               </p>
             )}

@@ -225,6 +225,7 @@ export function CompanyConsignmentDriver({
       )}
       {lifecycleActionAllowed(me.data, "delivery.reassignConsignment", canEdit) && canReassign && c.shipmentLeaderConsignmentId == null && (
           <AppSelect
+            aria-label={`تغيير المندوب للإرسالية ${c.consignmentNumber ?? c.id}`}
             value={String(c.assignedUserId ?? "")}
             disabled={reassignM.isPending}
             onValueChange={(next) =>
@@ -336,7 +337,7 @@ export function companyConsignmentColumns(
               <span className="inline-block rounded border border-primary/40 bg-primary/10 px-1.5 py-0.5 font-extrabold text-primary">
                 على المكتبة · <span dir="ltr" className="tabular-nums">{fmt(feeD.toFixed(2))}</span> د.ع
               </span>
-              <div className={cn("text-[11px]", settled ? "font-bold text-[var(--sem-pos)]" : c.parcelStatus === "DELIVERED" && feeDueD.gt(0) ? "font-bold text-[var(--sem-warn)]" : "text-muted-foreground")}>
+              <div className={cn("text-2xs", settled ? "font-bold text-[var(--sem-pos)]" : c.parcelStatus === "DELIVERED" && feeDueD.gt(0) ? "font-bold text-[var(--sem-warn)]" : "text-muted-foreground")}>
                 {stateText}
               </div>
             </div>

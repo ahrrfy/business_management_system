@@ -199,7 +199,7 @@ export function BalanceSnapshotStrip({
       )}
     >
       <div className="space-y-0.5 rounded-md bg-background/80 px-2.5 py-1.5 border">
-        <div className="text-[11px] text-muted-foreground">قبل الحركة</div>
+        <div className="text-xs text-muted-foreground">قبل الحركة</div>
         <div className="flex items-baseline justify-between gap-2 text-sm font-semibold tabular-nums">
           <bdi dir="ltr">
             {fmt(snap.beforeAbs)} {unit}
@@ -211,7 +211,7 @@ export function BalanceSnapshotStrip({
       </div>
 
       <div className="space-y-0.5 rounded-md bg-background/80 px-2.5 py-1.5 border">
-        <div className="text-[11px] text-muted-foreground">أثر الحركة ({effectPrefix})</div>
+        <div className="text-xs text-muted-foreground">أثر الحركة ({effectPrefix})</div>
         <div
           className={cn(
             "text-sm font-bold tabular-nums",
@@ -226,7 +226,7 @@ export function BalanceSnapshotStrip({
       </div>
 
       <div className="space-y-0.5 rounded-md bg-background px-2.5 py-1.5 border">
-        <div className="text-[11px] text-muted-foreground">الرصيد بعد الحركة</div>
+        <div className="text-xs text-muted-foreground">الرصيد بعد الحركة</div>
         <div className="flex items-baseline justify-between gap-2 text-sm font-bold tabular-nums">
           <bdi dir="ltr">
             {fmt(snap.afterAbs)} {unit}
@@ -239,7 +239,7 @@ export function BalanceSnapshotStrip({
 
       {hasPending ? (
         <div className="space-y-0.5 rounded-md bg-background/80 px-2.5 py-1.5 border">
-          <div className="text-[11px] text-muted-foreground">معلق بالاعتماد</div>
+          <div className="text-xs text-muted-foreground">معلق بالاعتماد</div>
           <div className="text-sm font-semibold tabular-nums text-[var(--sem-warn)]">
             <bdi dir="ltr">
               {fmt(pendingReserved)} {unit}

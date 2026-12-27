@@ -262,22 +262,38 @@ export default function Transfers() {
       />
 
       {/* تبويبا الشاشة: إنشاء سند | سجلّ السندات (مع شارة الوارد بالطريق) */}
-      <div className="flex items-center gap-1.5 border-b">
+      <div
+        role="tablist"
+        aria-label="أقسام التحويلات بين الفروع"
+        className="inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] backdrop-blur-lg [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
         <button
           type="button"
+          role="tab"
+          aria-selected={tab === "new"}
           onClick={() => setTab("new")}
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs border-b-2 -mb-px ${tab === "new" ? "border-primary font-semibold text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}
+          className={`inline-flex min-h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-medium transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] ${
+            tab === "new"
+              ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] font-semibold text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+              : "border-transparent text-muted-foreground hover:text-foreground"
+          }`}
         >
           <PackagePlus aria-hidden className="size-3.5" /> إنشاء تحويل
         </button>
         <button
           type="button"
+          role="tab"
+          aria-selected={tab === "log"}
           onClick={() => setTab("log")}
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs border-b-2 -mb-px ${tab === "log" ? "border-primary font-semibold text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}
+          className={`inline-flex min-h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-medium transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] ${
+            tab === "log"
+              ? "border-border/80 bg-[var(--macos-pill-bg,var(--card))] font-semibold text-foreground shadow-[var(--macos-pill-shadow)] dark:border-[#2a3850]"
+              : "border-transparent text-muted-foreground hover:text-foreground"
+          }`}
         >
           <Inbox aria-hidden className="size-3.5" /> سجلّ التحويلات
           {(pending.data ?? 0) > 0 && (
-            <span className="rounded-full bg-[var(--sem-warn-bg)] text-[var(--sem-warn)] text-[11px] px-1.5 py-0.5 tabular-nums">
+            <span className="rounded-full bg-[var(--sem-warn-bg)] text-[var(--sem-warn)] text-2xs px-1.5 py-0.5 tabular-nums">
               {fmtInt(pending.data ?? 0)} بانتظار الاستلام
             </span>
           )}
@@ -308,14 +324,14 @@ export default function Transfers() {
             />
             <div className="flex justify-center pb-0.5">
               {canCrossBranches && (
-                <Button type="button" variant="outline" size="icon" title="عكس الاتجاه" onClick={swap} className="size-8 rounded-full">
+                <Button type="button" variant="outline" size="icon" aria-label="عكس الاتجاه" title="عكس الاتجاه" onClick={swap} className="size-8 rounded-full">
                   <ArrowRightLeft aria-hidden className="h-3.5 w-3.5" />
                 </Button>
               )}
             </div>
             <div className="space-y-1">
-              <Label>إلى فرع *</Label>
-              <AppSelect className="h-8" value={String(effectiveTo || "")} onValueChange={(next) => setToBranchId(next ? Number(next) : "")}>
+              <Label htmlFor="transfer-to-branch">إلى فرع *</Label>
+              <AppSelect id="transfer-to-branch" aria-label="إلى فرع" className="h-8" value={String(effectiveTo || "")} onValueChange={(next) => setToBranchId(next ? Number(next) : "")}>
                 <option value="">— اختر —</option>
                 {(branches.data ?? []).filter((b) => Number(b.id) !== Number(effectiveFrom)).map(branchOption)}
               </AppSelect>
@@ -384,7 +400,7 @@ export default function Transfers() {
             <div className="flex justify-between"><span className="text-muted-foreground">أصناف السند</span><span className="font-semibold tabular-nums" dir="ltr">{fmtInt(aggregated.length)}</span></div>
             <div className="flex justify-between"><span className="text-muted-foreground">إجمالي وحدات السند</span><span className="font-semibold tabular-nums" dir="ltr">{formatQuantity(totalBase)}</span></div>
             {cart.length > aggregated.length && (
-              <p className="text-[11px] text-muted-foreground">وحدات متعددة لنفس المنتج تُدمَج في بندٍ واحد بالوحدة الأساس.</p>
+              <p className="text-2xs text-muted-foreground">وحدات متعددة لنفس المنتج تُدمَج في بندٍ واحد بالوحدة الأساس.</p>
             )}
             {blocking && <p className="text-xs text-destructive" role="alert">{blocking}</p>}
             {error && <p className="text-xs text-destructive" role="alert">{error}</p>}

@@ -105,7 +105,7 @@ export function StudioMySubmissionsTab({
                 }`}
               >
                 <span>{chip.label}</span>
-                <span className="rounded bg-background/20 px-1.5 py-0.5 font-mono text-[11px]">
+                <span className="rounded bg-background/20 px-1.5 py-0.5 font-mono text-2xs">
                   {chip.count}
                 </span>
               </button>
@@ -188,17 +188,17 @@ export function StudioMySubmissionsTab({
                           {item.productName ?? `منتج #${item.productId ?? ""}`}
                         </h4>
                         {isRejected ? (
-                          <Badge variant="destructive" className="gap-1 text-[11px]">
+                          <Badge variant="destructive" className="gap-1 text-2xs">
                             <AlertCircle aria-hidden strokeWidth={1.75} className="size-3" />
                             <span>مرفوضة</span>
                           </Badge>
                         ) : isApproved ? (
-                          <Badge variant="secondary" className="gap-1 text-[11px] text-emerald-700 dark:text-emerald-400">
+                          <Badge variant="secondary" className="gap-1 text-2xs text-[var(--sem-pos)]">
                             <CheckCircle2 aria-hidden strokeWidth={1.75} className="size-3" />
                             <span>معتمدة</span>
                           </Badge>
                         ) : (
-                          <Badge variant="outline" className="gap-1 text-[11px]">
+                          <Badge variant="outline" className="gap-1 text-2xs">
                             <Clock aria-hidden strokeWidth={1.75} className="size-3" />
                             <span>قيد المراجعة</span>
                           </Badge>

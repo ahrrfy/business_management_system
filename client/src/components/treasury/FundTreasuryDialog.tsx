@@ -83,34 +83,63 @@ export function FundTreasuryDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4"
       dir="rtl"
       onClick={() => onOpenChange(false)}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          onOpenChange(false);
+        }
+      }}
     >
       <div
-        className="w-full max-w-md rounded-lg border bg-card p-5 shadow-xl"
+        className="w-full max-w-md rounded-xl border border-border/80 bg-card p-5 shadow-xl"
         role="dialog"
         aria-modal="true"
-        aria-label="تمويل الخزينة"
+        aria-labelledby="fund-treasury-dialog-title"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-1 flex items-center gap-2">
-          <Vault className="h-5 w-5 text-primary" />
-          <h2 className="text-base font-bold">تمويل الخزينة</h2>
+          <Vault aria-hidden className="h-5 w-5 text-primary" />
+          <h2 id="fund-treasury-dialog-title" className="text-base font-bold">تمويل الخزينة</h2>
         </div>
-        <div className="mb-3 flex gap-1.5" role="tablist">
+        <div
+          className="mb-3 inline-flex w-full max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border/75 bg-[var(--macos-trough-bg,var(--muted))] p-1 shadow-[var(--macos-trough-shadow)] backdrop-blur-lg [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          role="tablist"
+          aria-label="وضع عملية الخزينة"
+          onKeyDown={(e) => {
+            if (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "Home" || e.key === "End") {
+              e.preventDefault();
+              const next =
+                e.key === "Home"
+                  ? "FUND"
+                  : e.key === "End"
+                    ? "REVERSE"
+                    : mode === "FUND"
+                      ? "REVERSE"
+                      : "FUND";
+              setMode(next);
+              setRequestId(newClientRequestId());
+              const btns = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+              btns[next === "FUND" ? 0 : 1]?.focus();
+            }
+          }}
+        >
           <button
             type="button"
             role="tab"
+            tabIndex={mode === "FUND" ? 0 : -1}
             aria-selected={mode === "FUND"}
+            onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
             onClick={() => {
               setMode("FUND");
               setRequestId(newClientRequestId());
             }}
             className={
               mode === "FUND"
-                ? "flex-1 rounded-md border border-primary bg-primary px-3 py-1.5 text-xs font-bold text-primary-foreground"
-                : "flex-1 rounded-md border bg-muted/30 px-3 py-1.5 text-xs font-semibold hover:bg-muted"
+                ? "flex-1 min-h-8 shrink-0 whitespace-nowrap rounded-lg border border-border/80 bg-[var(--macos-pill-bg,var(--card))] px-3 py-1.5 text-xs font-bold text-foreground shadow-[var(--macos-pill-shadow)] transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))] dark:border-[#2a3850]"
+                : "flex-1 min-h-8 shrink-0 whitespace-nowrap rounded-lg border border-transparent px-3 py-1.5 text-xs font-semibold text-muted-foreground transition-[color,background-color,border-color,box-shadow,transform] duration-150 hover:text-foreground active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]"
             }
           >
             تمويل الخزينة (رأس مال)
@@ -118,15 +147,17 @@ export function FundTreasuryDialog({
           <button
             type="button"
             role="tab"
+            tabIndex={mode === "REVERSE" ? 0 : -1}
             aria-selected={mode === "REVERSE"}
+            onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
             onClick={() => {
               setMode("REVERSE");
               setRequestId(newClientRequestId());
             }}
             className={
               mode === "REVERSE"
-                ? "flex-1 rounded-md border border-destructive bg-destructive px-3 py-1.5 text-xs font-bold text-destructive-foreground"
-                : "flex-1 rounded-md border bg-muted/30 px-3 py-1.5 text-xs font-semibold hover:bg-muted"
+                ? "flex-1 min-h-8 shrink-0 whitespace-nowrap rounded-lg border border-[var(--sem-neg)]/40 bg-[var(--sem-neg-bg)] px-3 py-1.5 text-xs font-bold text-[var(--sem-neg)] shadow-xs transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]"
+                : "flex-1 min-h-8 shrink-0 whitespace-nowrap rounded-lg border border-transparent px-3 py-1.5 text-xs font-semibold text-muted-foreground transition-[color,background-color,border-color,box-shadow,transform] duration-150 hover:text-foreground active:scale-[0.985] focus-visible:outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]"
             }
           >
             عكس تغذية رأس المال
@@ -139,10 +170,11 @@ export function FundTreasuryDialog({
             </p>
             <div className="grid gap-3">
               <div>
-                <label className="mb-1 block text-xs text-muted-foreground">
+                <label htmlFor="fund-treasury-reverse-id" className="mb-1 block text-xs text-muted-foreground">
                   رقم معرّف سند التمويل الأصلي (Receipt ID) *
                 </label>
                 <input
+                  id="fund-treasury-reverse-id"
                   value={reverseReceiptId}
                   dir="ltr"
                   placeholder="مثال: 1042"
@@ -151,10 +183,11 @@ export function FundTreasuryDialog({
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs text-muted-foreground">
+                <label htmlFor="fund-treasury-reverse-reason" className="mb-1 block text-xs text-muted-foreground">
                   سبب عكس تغذية رأس المال (٥ أحرف على الأقل) *
                 </label>
                 <input
+                  id="fund-treasury-reverse-reason"
                   value={reverseReason}
                   maxLength={500}
                   placeholder="مثال: إدخال مبلغ رأس مال بالخطأ وتصحيحه بسند جديد"
@@ -199,11 +232,13 @@ export function FundTreasuryDialog({
         </p>
         <div className="grid gap-3">
           <div>
-            <label className="mb-1 block text-xs text-muted-foreground">
+            <label htmlFor="fund-treasury-branch" className="mb-1 block text-xs text-muted-foreground">
               الفرع
             </label>
             {isAdmin ? (
               <AppSelect
+                id="fund-treasury-branch"
+                aria-label="الفرع"
                 className={selectCls + " w-full"}
                 value={String(branch)}
                 onValueChange={(value) =>
@@ -226,9 +261,9 @@ export function FundTreasuryDialog({
             )}
           </div>
           <div>
-            <label className="mb-1 block text-xs text-muted-foreground">
+            <span className="mb-1 block text-xs text-muted-foreground">
               المبلغ (د.ع)
-            </label>
+            </span>
             <MoneyInput
               value={amount}
               onChange={setAmount}
@@ -238,10 +273,11 @@ export function FundTreasuryDialog({
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs text-muted-foreground">
+            <label htmlFor="fund-treasury-desc" className="mb-1 block text-xs text-muted-foreground">
               التبرير / المصدر (إلزامي)
             </label>
             <input
+              id="fund-treasury-desc"
               value={description}
               maxLength={500}
               placeholder="مثال: إيداع رأس مال أوّليّ من المالك"
@@ -250,10 +286,11 @@ export function FundTreasuryDialog({
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs text-muted-foreground">
+            <label htmlFor="fund-treasury-notes" className="mb-1 block text-xs text-muted-foreground">
               ملاحظة (اختياري)
             </label>
             <input
+              id="fund-treasury-notes"
               value={notes}
               maxLength={500}
               onChange={(e) => setNotes(e.target.value)}

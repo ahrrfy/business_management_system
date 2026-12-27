@@ -31,19 +31,19 @@ export function VoucherDrilldownView({ receiptId }: { receiptId: number }) {
     <div className="space-y-4 pt-2 text-sm">
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-lg bg-muted/20 p-3 border">
         <div>
-          <span className="text-[11px] text-muted-foreground">رقم السند</span>
+          <span className="text-2xs text-muted-foreground">رقم السند</span>
           <p className="font-mono font-bold text-base" dir="ltr">
             {vch.voucherNumber ?? `#${vch.id}`}
           </p>
         </div>
         <div>
-          <span className="text-[11px] text-muted-foreground">نوع السند</span>
+          <span className="text-2xs text-muted-foreground">نوع السند</span>
           <p className="font-bold text-primary">
             {isReceipt ? "سند قبض (مقبوضات)" : "سند صرف (مدفوعات)"}
           </p>
         </div>
         <div>
-          <span className="text-[11px] text-muted-foreground">التاريخ</span>
+          <span className="text-2xs text-muted-foreground">التاريخ</span>
           <p className="font-medium">
             {fmtDate(
               vch.voucherDate ? new Date(vch.voucherDate) : vch.createdAt,
@@ -51,7 +51,7 @@ export function VoucherDrilldownView({ receiptId }: { receiptId: number }) {
           </p>
         </div>
         <div>
-          <span className="text-[11px] text-muted-foreground">
+          <span className="text-2xs text-muted-foreground">
             حالة الاعتماد
           </span>
           <p className="font-medium">

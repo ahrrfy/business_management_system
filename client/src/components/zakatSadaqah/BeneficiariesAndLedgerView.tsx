@@ -228,7 +228,7 @@ export function BeneficiariesAndLedgerView({
               header: "إجراء المالك",
               cell: ({ row }: { row: { original: DisbursementRow } }) =>
                 row.original.receiptStatus === "REVERSED" ? (
-                  <Badge variant="outline" className="text-[11px] border-destructive/40 text-destructive">
+                  <Badge variant="outline" className="text-2xs border-destructive/40 text-destructive">
                     معكوس
                   </Badge>
                 ) : (
@@ -328,7 +328,7 @@ export function BeneficiariesAndLedgerView({
       <Card className="overflow-hidden py-0 gap-0">
         <div className="flex items-center justify-between gap-2 border-b bg-muted/20 px-3 py-1.5">
           <h2 className="text-xs font-bold">سجل دفعات وسندات الصرف الفعلية</h2>
-          <span className="text-[11px] text-muted-foreground tabular-nums">
+          <span className="text-2xs text-muted-foreground tabular-nums">
             {filteredDisbursements.length} سند
           </span>
         </div>

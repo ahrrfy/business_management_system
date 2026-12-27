@@ -19,6 +19,7 @@ import { retryOnDeadlock } from "../../lib/retryDeadlock";
 import { hashCouponCode } from "../couponService";
 import { type DecimalInput, money, round2, toDbMoney } from "../money";
 import { withTx } from "../tx";
+import { logger } from "../../logger";
 
 export type LoyaltyRulesInput = {
   name: string;
@@ -1025,7 +1026,9 @@ export async function adjustLoyaltyPoints(
 }
 
 export async function loyaltyOverview(limit = 30) {
-  await sweepExpiredLoyaltyPoints().catch(() => undefined);
+  await sweepExpiredLoyaltyPoints().catch((err) => {
+    logger.warn({ err }, "loyalty expiry sweep failed during overview");
+  });
   const db = getDb();
   if (!db) return { accounts: [], totalPoints: "0" };
   const accounts = await db
@@ -1055,7 +1058,9 @@ export async function listLoyaltyLedgerEntries(input?: {
   limit?: number;
   entryType?: LoyaltyLedgerEntryType;
 }) {
-  await sweepExpiredLoyaltyPoints().catch(() => undefined);
+  await sweepExpiredLoyaltyPoints().catch((err) => {
+    logger.warn({ err }, "loyalty expiry sweep failed during ledger read");
+  });
   const db = getDb();
   if (!db) return [];
   const safeLimit = Math.min(Math.max(input?.limit ?? 100, 1), 200);

@@ -532,7 +532,7 @@ export function InvoiceDispatchDialog({
             <div
               role="status"
               data-testid="invoice-dispatch-auto-held-banner"
-              className="flex items-start gap-2 rounded-md border border-emerald-500/40 bg-emerald-500/10 p-2.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300"
+              className="flex items-start gap-2 rounded-md border border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] p-2.5 text-xs font-semibold text-[var(--sem-pos)]"
             >
               <CheckCircle2 aria-hidden className="mt-0.5 size-4 shrink-0" />
               <span>
@@ -544,7 +544,7 @@ export function InvoiceDispatchDialog({
             <div
               role="status"
               data-testid="invoice-dispatch-header-fee-banner"
-              className="flex items-start gap-2 rounded-md border border-emerald-500/40 bg-emerald-500/10 p-2.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300"
+              className="flex items-start gap-2 rounded-md border border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] p-2.5 text-xs font-semibold text-[var(--sem-pos)]"
             >
               <CheckCircle2 aria-hidden className="mt-0.5 size-4 shrink-0" />
               <span>
@@ -554,8 +554,8 @@ export function InvoiceDispatchDialog({
           )}
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1">
-              <Label>اسم المستلم</Label>
-              <Input value={name} onChange={(e) => setName(e.target.value)} />
+              <Label htmlFor="inv-dispatch-name">اسم المستلم</Label>
+              <Input id="inv-dispatch-name" aria-label="اسم المستلم" value={name} onChange={(e) => setName(e.target.value)} />
             </div>
             <div className="space-y-1">
               <Label>هاتف المستلم</Label>
@@ -569,7 +569,7 @@ export function InvoiceDispatchDialog({
           {isFreeShipping && (
             <div
               role="status"
-              className="flex items-start gap-2 rounded-md border border-emerald-500/40 bg-emerald-500/10 p-2.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300"
+              className="flex items-start gap-2 rounded-md border border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] p-2.5 text-xs font-semibold text-[var(--sem-pos)]"
             >
               <CheckCircle2 aria-hidden className="mt-0.5 size-4 shrink-0" />
               <span>
@@ -579,8 +579,9 @@ export function InvoiceDispatchDialog({
           )}
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1">
-              <Label>المحافظة</Label>
+              <Label htmlFor="inv-dispatch-gov">المحافظة</Label>
               <AppSelect
+                id="inv-dispatch-gov"
                 value={governorate}
                 onValueChange={(value) => {
                   setGovernorate(value);
@@ -600,8 +601,10 @@ export function InvoiceDispatchDialog({
               </AppSelect>
             </div>
             <div className="space-y-1">
-              <Label>عنوان التوصيل</Label>
+              <Label htmlFor="inv-dispatch-address">عنوان التوصيل</Label>
               <Input
+                id="inv-dispatch-address"
+                aria-label="عنوان التوصيل"
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
               />

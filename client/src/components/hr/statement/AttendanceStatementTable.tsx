@@ -72,7 +72,7 @@ export function AttendanceStatementTable({
                   x.needsReview
                     ? "bg-[var(--sem-warn-bg)]/50"
                     : x.state === "inProgress"
-                      ? "bg-emerald-500/[0.04]"
+                      ? "bg-[var(--sem-pos-bg)]/45"
                       : x.state === "restDay"
                         ? "bg-muted/20 text-muted-foreground"
                         : ""
@@ -91,7 +91,7 @@ export function AttendanceStatementTable({
                       {x.checkOut}
                       {x.checkOutNextDay ? (
                         <span
-                          className="ms-1 text-[10px] text-muted-foreground"
+                          className="ms-1 text-2xs text-muted-foreground"
                           title="انصراف بعد منتصف الليل (اليوم التالي)"
                         >
                           (+1)
@@ -129,11 +129,11 @@ export function AttendanceStatementTable({
                 <td className="p-2 text-start">
                   <div className="flex flex-wrap items-center gap-1">
                     {x.state === "inProgress" ? (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                      <span className="inline-flex items-center gap-1 rounded-full border border-[var(--sem-pos)]/35 bg-[var(--sem-pos-bg)] px-2 py-0.5 text-2xs font-semibold text-[var(--sem-pos)]">
                         {STATE_LABEL[x.state] ?? x.state}
                       </span>
                     ) : x.state === "restDay" ? (
-                      <span className="inline-flex items-center rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                      <span className="inline-flex items-center rounded bg-muted px-1.5 py-0.5 text-2xs font-medium text-muted-foreground">
                         {STATE_LABEL[x.state] ?? x.state}
                       </span>
                     ) : (
@@ -142,13 +142,13 @@ export function AttendanceStatementTable({
                       </span>
                     )}
                     {x.source === "manual" ? (
-                      <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                      <span className="rounded bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">
                         تعديل يدوي
                       </span>
                     ) : null}
                     {breakMins > 0 && (
                       <span
-                        className="inline-flex items-center gap-1 rounded bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20 px-1.5 py-0.5 text-[10px]"
+                        className="inline-flex items-center gap-1 rounded border border-[var(--sem-warn)]/30 bg-[var(--sem-warn-bg)] px-1.5 py-0.5 text-2xs text-[var(--sem-warn)]"
                         title="مدّة الاستراحة أو الزمنية المطروحة من إجمالي وقت البقاء"
                       >
                         <Coffee aria-hidden className="size-2.5" />
@@ -157,7 +157,7 @@ export function AttendanceStatementTable({
                     )}
                   </div>
                   {hasMultiSessions && (
-                    <div className="mt-1 flex flex-wrap items-center gap-1 text-[10px] text-muted-foreground">
+                    <div className="mt-1 flex flex-wrap items-center gap-1 text-2xs text-muted-foreground">
                       <Clock
                         aria-hidden
                         className="size-2.5 shrink-0 text-primary"
@@ -184,14 +184,14 @@ export function AttendanceStatementTable({
                     </div>
                   )}
                   {x.cleanNotes && (
-                    <div className="mt-0.5 text-[10px] text-muted-foreground">
+                    <div className="mt-0.5 text-2xs text-muted-foreground">
                       {x.cleanNotes}
                     </div>
                   )}
                   {x.needsReview &&
                     x.reviewReason &&
                     x.reviewReason !== "manual_late_override" && (
-                      <div className="mt-0.5 text-[10px] text-[var(--sem-warn)] font-medium">
+                      <div className="mt-0.5 text-2xs text-[var(--sem-warn)] font-medium">
                         {x.reviewReason}
                       </div>
                     )}

@@ -176,6 +176,7 @@ export function ImageUploader({
           type="file"
           accept={accept}
           multiple
+          aria-label="اختيار صور من المعرض"
           className="hidden"
           disabled={busy}
           onChange={(e) => { const files = Array.from(e.target.files || []); e.currentTarget.value = ""; void intake(files); }}
@@ -195,6 +196,8 @@ export function ImageUploader({
         type="file"
         accept={accept}
         capture="environment"
+        aria-label="التقاط صورة بالكاميرا الخلفية"
+        tabIndex={-1}
         disabled={busy}
         className="sr-only"
         onChange={(e) => {
@@ -222,12 +225,12 @@ export function ImageUploader({
               <div className="relative aspect-square bg-muted/30">
                 <img src={img.dataUrl || img.url} alt={img.name || "صورة"} className="size-full object-cover" />
                 {img.isPrimary && singlePrimary && (
-                  <div className="absolute top-1 right-1 rounded bg-primary px-1.5 py-0.5 text-[10px] font-medium text-primary-foreground">
+                  <div className="absolute top-1 right-1 rounded bg-primary px-1.5 py-0.5 text-2xs font-medium text-primary-foreground">
                     رئيسية
                   </div>
                 )}
                 {activeEditIds?.has(img.id) && (
-                  <div className="absolute top-1 left-1 rounded bg-[#007AFF] dark:bg-[#0A84FF] px-1.5 py-0.5 text-[10px] font-medium text-white">
+                  <div className="absolute top-1 left-1 rounded bg-[#007AFF] dark:bg-[#0A84FF] px-1.5 py-0.5 text-2xs font-medium text-white">
                     قيد التعديل
                   </div>
                 )}

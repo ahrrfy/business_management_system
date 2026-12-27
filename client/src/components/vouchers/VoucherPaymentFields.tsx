@@ -130,7 +130,7 @@ export function VoucherPaymentFields({
             className="text-end"
           />
           {awaitsOwnerDisbursement && (
-            <p className="text-[11px] text-[var(--sem-warn)] mt-0.5">
+            <p className="text-2xs text-[var(--sem-warn)] mt-0.5">
               طلب معلق حتى اعتماد المالك وصرفه.
             </p>
           )}
@@ -145,6 +145,7 @@ export function VoucherPaymentFields({
             <Info aria-hidden className="size-3 text-muted-foreground" />
           </Label>
           <Input
+            aria-label="تاريخ السند"
             type="date"
             dir="ltr"
             value={voucherDate}
@@ -156,7 +157,7 @@ export function VoucherPaymentFields({
         </div>
         <div className="space-y-1">
           <div className="flex flex-wrap items-center justify-between gap-1">
-            <Label className="inline-flex items-center gap-1.5">
+            <Label htmlFor="voucher-payment-method" className="inline-flex items-center gap-1.5">
               <span>طريقة الدفع *</span>
               {method === "CARD" && <CardBrandLogos size="xs" />}
             </Label>
@@ -169,6 +170,8 @@ export function VoucherPaymentFields({
             ) : null}
           </div>
           <AppSelect
+            id="voucher-payment-method"
+            aria-label="طريقة الدفع"
             className="h-9"
             value={method}
             onValueChange={(value) => setMethod(value as MethodValue)}
@@ -189,10 +192,11 @@ export function VoucherPaymentFields({
           method === "CARD" ||
           method === "WALLET") && (
           <div className="space-y-1">
-            <Label>
+            <Label htmlFor="voucher-ref-number">
               الرقم المرجعي {method === "TRANSFER" ? "*" : "(اختياري)"}
             </Label>
             <Input
+              id="voucher-ref-number"
               value={referenceNumber}
               onChange={(e) => setReferenceNumber(e.target.value)}
               placeholder="رقم العملية/التحويل"
@@ -201,7 +205,7 @@ export function VoucherPaymentFields({
             {duplicateMatches.length > 0 && (
               <div
                 role="alert"
-                className="mt-1 rounded-md border border-[var(--sem-warn)]/50 bg-[var(--sem-warn-bg)] px-2.5 py-1.5 text-[11px] text-[var(--sem-warn)]"
+                className="mt-1 rounded-md border border-[var(--sem-warn)]/50 bg-[var(--sem-warn-bg)] px-2.5 py-1.5 text-2xs text-[var(--sem-warn)]"
               >
                 <p className="flex items-center gap-1 font-semibold">
                   <AlertTriangle aria-hidden className="size-3.5 shrink-0" />
@@ -221,11 +225,12 @@ export function VoucherPaymentFields({
         )}
         {method === "CARD" && (
           <div className="space-y-1">
-            <Label className="inline-flex items-center gap-1.5">
+            <Label htmlFor="voucher-card-last-four" className="inline-flex items-center gap-1.5">
               <CardBrandLogos size="xs" />
               <span>آخر 4 من البطاقة *</span>
             </Label>
             <Input
+              id="voucher-card-last-four"
               value={cardLastFour}
               onChange={(e) =>
                 setCardLastFour(e.target.value.replace(/\D/g, "").slice(0, 4))
@@ -240,6 +245,7 @@ export function VoucherPaymentFields({
         <div className="space-y-1 md:col-span-2">
           <div className="flex items-center justify-between gap-2">
             <Label
+              htmlFor="voucher-category-select"
               className="flex items-center gap-1"
               title={
                 partyType === "OTHER"
@@ -260,7 +266,7 @@ export function VoucherPaymentFields({
             <div className="flex items-center gap-2">
               <Link
                 href="/voucher-categories"
-                className="text-[11px] text-muted-foreground underline"
+                className="text-2xs text-muted-foreground underline"
               >
                 إدارة الفئات
               </Link>
@@ -269,7 +275,7 @@ export function VoucherPaymentFields({
                   type="button"
                   variant="outline"
                   size="sm"
-                  className="h-6 px-2 text-[11px]"
+                  className="h-6 px-2 text-2xs"
                   onClick={() => setShowCategoryDialog(true)}
                 >
                   <Plus aria-hidden className="size-3 ms-1" /> فئة جديدة
@@ -278,6 +284,8 @@ export function VoucherPaymentFields({
             </div>
           </div>
           <AppSelect
+            id="voucher-category-select"
+            aria-label="فئة السند المحاسبية"
             className="h-9"
             value={voucherCategoryId === "" ? "" : String(voucherCategoryId)}
             onValueChange={(value) =>
@@ -313,7 +321,7 @@ export function VoucherPaymentFields({
                 <Info aria-hidden className="size-3.5 text-primary shrink-0" />
                 {selectedCategory.name}
                 {selectedCategoryReady && (
-                  <span className="font-normal text-[11px] text-muted-foreground">
+                  <span className="font-normal text-2xs text-muted-foreground">
                     (
                     {voucherCategoryAccountingGuidance(
                       direction,
@@ -325,7 +333,7 @@ export function VoucherPaymentFields({
               </span>
               <span
                 className={cn(
-                  "text-[11px] font-medium px-2 py-0.5 rounded",
+                  "text-2xs font-medium px-2 py-0.5 rounded",
                   selectedCategoryReady
                     ? "text-primary bg-primary/10"
                     : "text-[var(--sem-warn)] bg-[var(--sem-warn-bg)] border border-[var(--sem-warn)]/30",
@@ -340,7 +348,7 @@ export function VoucherPaymentFields({
           {partyType === "OTHER" &&
             readyCategoryCount === 0 &&
             !categories.isLoading && (
-              <div className="rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] p-2 text-[11px] text-[var(--sem-warn)] space-y-1.5">
+              <div className="rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] p-2 text-2xs text-[var(--sem-warn)] space-y-1.5">
                 <p className="flex items-start gap-1.5 font-medium">
                   <AlertTriangle
                     aria-hidden

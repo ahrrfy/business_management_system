@@ -57,6 +57,7 @@ export function ReturnComposerDocumentation({
             </div>
             <Input
               id="ret-reason"
+              aria-label="سبب المرتجع"
               value={reason}
               maxLength={500}
               disabled={isLocked || qtyLocked}
@@ -88,7 +89,7 @@ export function ReturnComposerDocumentation({
                 className={`rounded-lg border p-2.5 text-start text-xs font-bold transition-all ${restock ? "border-primary bg-primary/10 text-primary" : "bg-card hover:bg-muted text-muted-foreground"}`}
               >
                 سليمة — تعود للرفّ
-                <div className="mt-0.5 text-[10px] font-normal text-muted-foreground">
+                <div className="mt-0.5 text-2xs font-normal text-muted-foreground">
                   تُضاف للمخزون للبيع ثانية
                 </div>
               </button>
@@ -101,7 +102,7 @@ export function ReturnComposerDocumentation({
                 className={`rounded-lg border p-2.5 text-start text-xs font-bold transition-all ${!restock ? "border-[var(--sem-warn)] bg-[var(--sem-warn-bg)]/60 text-stock-low" : "bg-card hover:bg-muted text-muted-foreground"}`}
               >
                 تالفة — هدر وعزل
-                <div className="mt-0.5 text-[10px] font-normal text-muted-foreground">
+                <div className="mt-0.5 text-2xs font-normal text-muted-foreground">
                   خسارة ولا تُضاف للرفّ
                 </div>
               </button>

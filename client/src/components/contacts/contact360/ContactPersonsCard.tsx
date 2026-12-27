@@ -161,7 +161,7 @@ export function ContactPersonsCard({
                     />
                   )}
                   {!person.isActive && (
-                    <Badge variant="neutral" className="shrink-0 text-[10px]">
+                    <Badge variant="neutral" className="shrink-0 text-2xs">
                       معطَّل
                     </Badge>
                   )}

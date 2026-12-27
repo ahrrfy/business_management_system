@@ -45,7 +45,7 @@ export function EmployeeEarningsWidget({ compact = false, className }: EmployeeE
         </div>
         <div className="flex flex-col">
           <span className="font-bold text-foreground leading-tight">{employeeName}</span>
-          <span className="text-[10px] text-muted-foreground font-medium">
+          <span className="text-2xs text-muted-foreground font-medium">
             {hasPlan
               ? `عمولة متوقعة: ${fmtInt(projectedCommission)} د.ع`
               : "مسؤول الخدمة والتجهيز"}
@@ -54,7 +54,7 @@ export function EmployeeEarningsWidget({ compact = false, className }: EmployeeE
         {achievementPct != null && (
           <span
             className={cn(
-              "ms-1 rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums",
+              "ms-1 rounded-md px-1.5 py-0.5 text-2xs font-bold tabular-nums",
               achievementPct >= 100
                 ? "bg-[var(--sem-pos-bg)] text-[var(--sem-pos)] border border-[var(--sem-pos)]/30"
                 : "bg-muted text-foreground",
@@ -86,7 +86,7 @@ export function EmployeeEarningsWidget({ compact = false, className }: EmployeeE
               </div>
             )}
             <div
-              className="absolute -bottom-1 -right-1 grid size-4 place-items-center rounded-full bg-primary text-[8px] text-primary-foreground font-black"
+              className="absolute -bottom-1 -right-1 grid size-4 place-items-center rounded-full bg-primary text-2xs text-primary-foreground font-black"
               title="موظف معتمد"
             >
               <Zap aria-hidden className="size-2.5" />
@@ -96,7 +96,7 @@ export function EmployeeEarningsWidget({ compact = false, className }: EmployeeE
           <div>
             <div className="flex items-center gap-1.5">
               <span className="font-black text-sm text-foreground">{employeeName}</span>
-              <span className="rounded-md bg-primary/15 px-1.5 py-0.5 text-[10px] font-bold text-primary">
+              <span className="rounded-md bg-primary/15 px-1.5 py-0.5 text-2xs font-bold text-primary">
                 {status?.planName || "خطة المبيعات"}
               </span>
             </div>
@@ -112,7 +112,7 @@ export function EmployeeEarningsWidget({ compact = false, className }: EmployeeE
         <div className="flex items-center gap-3">
           {hasPlan && (
             <div className="flex flex-col items-end border-s border-border/80 ps-3">
-              <div className="flex items-center gap-1 text-[11px] font-bold text-muted-foreground">
+              <div className="flex items-center gap-1 text-2xs font-bold text-muted-foreground">
                 <Award aria-hidden className="size-3.5 text-primary" />
                 <span>العمولة التقديرية</span>
               </div>
@@ -124,7 +124,7 @@ export function EmployeeEarningsWidget({ compact = false, className }: EmployeeE
 
           {achievementPct != null && (
             <div className="flex min-w-[120px] flex-col gap-1 border-s border-border/80 ps-3">
-              <div className="flex items-center justify-between text-[11px]">
+              <div className="flex items-center justify-between text-2xs">
                 <span className="inline-flex items-center gap-1 text-muted-foreground font-bold">
                   <Target aria-hidden className="size-3 text-muted-foreground" />
                   تحقيق الهدف

@@ -192,8 +192,10 @@ export default function SelfApprovalAudit() {
       filters={
         <div className="flex flex-wrap items-end gap-3">
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground">النوع</label>
+            <label htmlFor="self-approval-kind" className="text-2xs text-muted-foreground">النوع</label>
             <AppSelect
+              id="self-approval-kind"
+              aria-label="النوع"
               className="h-9"
               value={kind}
               onValueChange={(value) => setKind((value as SelfApprovalKind) || "")}
@@ -207,8 +209,10 @@ export default function SelfApprovalAudit() {
             </AppSelect>
           </div>
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground">الفرع</label>
+            <label htmlFor="self-approval-branch" className="text-2xs text-muted-foreground">الفرع</label>
             <AppSelect
+              id="self-approval-branch"
+              aria-label="الفرع"
               className="h-9"
               value={String(branchId)}
               onValueChange={(value) => setBranchId(value ? Number(value) : "")}
@@ -222,12 +226,12 @@ export default function SelfApprovalAudit() {
             </AppSelect>
           </div>
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground">من تاريخ</label>
-            <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="h-9 w-36 text-xs" />
+            <label htmlFor="self-approval-from" className="text-2xs text-muted-foreground">من تاريخ</label>
+            <Input id="self-approval-from" type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="h-9 w-36 text-xs" />
           </div>
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground">إلى تاريخ</label>
-            <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="h-9 w-36 text-xs" />
+            <label htmlFor="self-approval-to" className="text-2xs text-muted-foreground">إلى تاريخ</label>
+            <Input id="self-approval-to" type="date" value={to} onChange={(e) => setTo(e.target.value)} className="h-9 w-36 text-xs" />
           </div>
         </div>
       }

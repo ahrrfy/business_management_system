@@ -176,7 +176,7 @@ export function invoiceItemColumns(subtotal: string): ColumnDef<InvoiceItemRow, 
               {it.productName ?? "—"}
               {desc ? <span className="text-muted-foreground font-normal"> — {desc}</span> : null}{" "}
               {it.isGift && (
-                <span className="badge-status-active inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-extrabold">
+                <span className="badge-status-active inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-2xs font-extrabold">
                   <Gift aria-hidden className="size-3" /> هدية
                 </span>
               )}
@@ -325,7 +325,7 @@ export function invoicePaymentColumns(canOpenVouchers: boolean): ColumnDef<Invoi
             {(() => {
               const safeHref = sanitizeAttachmentHref(p.attachmentUrl);
               return safeHref ? (
-                <a href={safeHref} target="_blank" rel="noopener noreferrer" title="فتح المُرفق" className="ms-1 inline-block">
+                <a href={safeHref} target="_blank" rel="noopener noreferrer" aria-label="فتح المرفق" title="فتح المُرفق" className="ms-1 inline-block">
                   <Paperclip aria-hidden className="size-3.5 text-[var(--sem-pos)] inline" />
                 </a>
               ) : null;

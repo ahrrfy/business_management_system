@@ -28,6 +28,7 @@ import { confirm } from "@/lib/confirm";
 import { fmtInt } from "@/lib/money";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { PageHeader } from "@/components/PageHeader";
 import {
   BannerStudioComposer,
   type BannerPlacementOption,
@@ -101,6 +102,14 @@ export default function BannerManager() {
     onError: (e) => notify.err(e),
   });
 
+  // تحديث سريع للترتيب والتفعيل دون إغلاق استوديو البنرات المفتوح أو إتلاف مسودة التصميم الجارية
+  const quickPatchM = trpc.storeAdmin.banners.update.useMutation({
+    onSuccess: () => {
+      invalidate();
+    },
+    onError: (e) => notify.err(e),
+  });
+
   const removeM = trpc.storeAdmin.banners.remove.useMutation({
     onSuccess: () => {
       notify.ok("حُذف البنر");
@@ -132,7 +141,7 @@ export default function BannerManager() {
       .filter((u) => u.prev !== u.next);
     if (updates.length === 0) return;
     try {
-      await Promise.all(updates.map((u) => updateM.mutateAsync({ id: u.id, sortOrder: u.next })));
+      await Promise.all(updates.map((u) => quickPatchM.mutateAsync({ id: u.id, sortOrder: u.next })));
       invalidate();
     } catch (err) {
       notify.err(err);
@@ -149,11 +158,15 @@ export default function BannerManager() {
 
   return (
     <div className="space-y-4">
+      <PageHeader
+        title="بنرات المتجر الإعلانية"
+        description="استوديو تصميم البنرات الذكي بوكيلَي الصياغة التسويقية والإخراج البصري العالمي."
+      />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-bold">بنرات المتجر الإعلانية</h2>
+          <h2 className="text-lg font-bold">بنرات المتجر واستوديو الحملات الذكي</h2>
           <p className="text-xs text-muted-foreground">
-            تصميم ونشر بنرات المنتجات والأقسام والعروض لسطح المكتب والهاتف.
+            تصميم وإنتاج بنرات إعلانية وترويجية فائقة الدقة لسطح المكتب والهاتف ومنصات التواصل وفق هوية المكتبة العربية.
           </p>
         </div>
         {!composerOpen && (
@@ -239,11 +252,11 @@ export default function BannerManager() {
                       </div>
                     )}
                     <div className="absolute right-2 top-2 flex flex-wrap gap-1">
-                      <span className="rounded-full bg-background/90 px-2.5 py-0.5 text-[10px] font-bold text-foreground shadow-xs">
+                      <span className="rounded-full bg-background/90 px-2.5 py-0.5 text-2xs font-bold text-foreground shadow-xs">
                         {PLACEMENT_BADGE[placementKey] ?? PLACEMENT_BADGE.HERO}
                       </span>
                       {slideCount > 1 && (
-                        <span className="rounded-full bg-background/90 px-2 py-0.5 text-[10px] font-bold text-muted-foreground shadow-xs">
+                        <span className="rounded-full bg-background/90 px-2 py-0.5 text-2xs font-bold text-muted-foreground shadow-xs">
                           {slideCount} شرائح
                         </span>
                       )}
@@ -254,17 +267,17 @@ export default function BannerManager() {
                     <div className="flex flex-wrap items-center gap-1.5">
                       <p className="truncate text-sm font-bold">{b.title}</p>
                       {!b.isActive && (
-                        <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-bold text-muted-foreground">
+                        <span className="rounded-full bg-muted px-2 py-0.5 text-2xs font-bold text-muted-foreground">
                           متوقف
                         </span>
                       )}
                       {b.linkedPromoInactive && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--sem-warn-bg)] px-2 py-0.5 text-[10px] font-bold text-[var(--sem-warn)]">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--sem-warn-bg)] px-2 py-0.5 text-2xs font-bold text-[var(--sem-warn)]">
                           <TriangleAlert aria-hidden className="size-2.5" /> محجوب لانتهاء العرض
                         </span>
                       )}
                       {missingTarget && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--sem-warn-bg)] px-2 py-0.5 text-[10px] font-bold text-[var(--sem-warn)]">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--sem-warn-bg)] px-2 py-0.5 text-2xs font-bold text-[var(--sem-warn)]">
                           <TriangleAlert aria-hidden className="size-2.5" /> بلا رابط وجهة
                         </span>
                       )}
@@ -272,7 +285,7 @@ export default function BannerManager() {
                     {b.subtitle && <p className="mt-0.5 truncate text-xs text-muted-foreground">{b.subtitle}</p>}
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2 text-[11px] text-muted-foreground">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2 text-2xs text-muted-foreground">
                     <div className="flex flex-wrap items-center gap-2">
                       {stat ? (
                         <span className="font-semibold text-foreground tabular-nums">
@@ -281,7 +294,7 @@ export default function BannerManager() {
                       ) : (
                         <span>جاهز لتتبّع المشاهدات والنقرات</span>
                       )}
-                      {b.ctaUrl && <code dir="ltr" className="text-[10px] opacity-80">{b.ctaUrl}</code>}
+                      {b.ctaUrl && <code dir="ltr" className="text-2xs opacity-80">{b.ctaUrl}</code>}
                     </div>
 
                     <div className="flex items-center gap-1">
@@ -311,8 +324,8 @@ export default function BannerManager() {
                       )}
                       <button
                         type="button"
-                        onClick={() => updateM.mutate({ id: b.id, isActive: !b.isActive })}
-                        disabled={updateM.isPending}
+                        onClick={() => quickPatchM.mutate({ id: b.id, isActive: !b.isActive })}
+                        disabled={quickPatchM.isPending || updateM.isPending}
                         className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-semibold transition ${
                           b.isActive
                             ? "border-[var(--sem-pos)]/35 bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]"

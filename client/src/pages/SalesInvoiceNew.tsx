@@ -1216,7 +1216,7 @@ export default function SalesInvoice() {
           <Tag aria-hidden className="size-3.5 shrink-0" />
           <span>تتضمن الفاتورة بنوداً مشمولة بعروض ترويجية نشطة:</span>
           {state.items.filter((item) => item.promotionId != null).map((item, idx) => (
-            <span key={idx} className="rounded bg-[var(--sem-pos)]/10 px-2 py-0.5 text-[11px] font-bold">
+            <span key={idx} className="rounded bg-[var(--sem-pos)]/10 px-2 py-0.5 text-2xs font-bold">
               {item.name} {item.promotionName ? `· ${item.promotionName}` : ""} {item.promotionDiscount && D(item.promotionDiscount).gt(0) ? `(خصم ${fmt(D(item.promotionDiscount).toFixed(2))} د.ع)` : ""}
             </span>
           ))}
@@ -1362,12 +1362,13 @@ export default function SalesInvoice() {
           </DialogHeader>
           {!isCorrection && <div className="space-y-3 py-2">
             <div className="space-y-1.5">
-              <Label className="text-xs">اسم مستخدم المدير (أو البريد)</Label>
-              <Input dir="ltr" type="text" autoComplete="username" value={mgrEmail} onChange={(e) => setMgrEmail(e.target.value)} placeholder="اسم المستخدم أو البريد" autoFocus />
+              <Label htmlFor="mgr-approve-email" className="text-xs">اسم مستخدم المدير (أو البريد)</Label>
+              <Input id="mgr-approve-email" dir="ltr" type="text" autoComplete="username" value={mgrEmail} onChange={(e) => setMgrEmail(e.target.value)} placeholder="اسم المستخدم أو البريد" autoFocus />
             </div>
             <div className="space-y-1.5">
-              <Label className="text-xs">كلمة المرور</Label>
+              <Label htmlFor="mgr-approve-pwd" className="text-xs">كلمة المرور</Label>
               <Input
+                id="mgr-approve-pwd"
                 dir="ltr"
                 type="password"
                 value={mgrPwd}

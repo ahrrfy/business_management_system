@@ -436,6 +436,22 @@ export async function confirmCouponReservationForOnlineOrder(tx: Tx, onlineOrder
   return extractAffectedRows(result);
 }
 
+/** التراجع عن التأكيد الهاتفي لطلب لم يُفوتر بعد يعيد نافذة انتهاء حجز الكوبون بدل قفله للأبد. */
+export async function unconfirmCouponReservationForOnlineOrder(
+  tx: Tx,
+  onlineOrderId: number,
+  expiresAt: Date,
+): Promise<number> {
+  const result = await tx
+    .update(couponReservations)
+    .set({ expiresAt })
+    .where(and(
+      eq(couponReservations.onlineOrderId, onlineOrderId),
+      eq(couponReservations.status, "ACTIVE"),
+    ));
+  return extractAffectedRows(result);
+}
+
 /** إلغاء/انتهاء قبل SHIPPED يحرر الحجز فقط؛ الاسترداد بعد الإرسال سياسة مالية مستقلة. */
 export async function releaseCouponReservationForOnlineOrder(
   tx: Tx,

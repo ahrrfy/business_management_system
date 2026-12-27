@@ -36,7 +36,7 @@ export function QuickRecipeMaterialsEditor({
             المواد الخام الداخلة في التركيبة ({lines.length})
           </span>
         </div>
-        <span className="text-[11px] text-muted-foreground">
+        <span className="text-2xs text-muted-foreground">
           الكميات لكل 1 {effectiveBaseUnitName}
         </span>
       </div>
@@ -88,7 +88,7 @@ export function QuickRecipeMaterialsEditor({
                       <div className="font-semibold text-foreground">
                         {line.inputProductName}
                       </div>
-                      <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground mt-0.5">
+                      <div className="flex items-center gap-1.5 text-2xs text-muted-foreground mt-0.5">
                         <span className="font-mono tabular-nums" dir="ltr">
                           {line.inputSku}
                         </span>
@@ -201,7 +201,7 @@ export function QuickRecipeMaterialsEditor({
                         {mat.variantName && ` (${mat.variantName})`}
                       </div>
                       <div
-                        className="text-[10px] text-muted-foreground font-mono"
+                        className="text-2xs text-muted-foreground font-mono"
                         dir="ltr"
                       >
                         {mat.sku} • {mat.unitName}

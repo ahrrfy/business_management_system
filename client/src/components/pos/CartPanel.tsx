@@ -109,7 +109,7 @@ export function CartSalesRepButton({
           fontFamily: "inherit",
           fontSize: 12.5,
           fontWeight: 700,
-          color: salesRepId ? C.primary : C.fg,
+          color: salesRepId ? "var(--pos-primary-ink, var(--pos-primary))" : C.fg,
           display: "flex",
           alignItems: "center",
           gap: 5,
@@ -202,7 +202,7 @@ export function CartSalesRepButton({
                       <div className="font-bold">{r.name}</div>
                       <div
                         className={cn(
-                          "text-[11px]",
+                          "text-2xs",
                           isSelected
                             ? "text-primary-foreground/80"
                             : "text-muted-foreground",
@@ -548,7 +548,7 @@ export function CartPanel({
             onSelect={handleSalesRepChange}
           />
 
-          <span style={{ fontSize: 11.5, color: C.mutedFg }}>
+          <span style={{ fontSize: "var(--text-2xs)", color: C.mutedFg }}>
             F2 · F4 · F12
           </span>
           {cart.length > 0 && (
@@ -562,7 +562,7 @@ export function CartPanel({
                 borderRadius: 8,
                 cursor: "pointer",
                 fontSize: 12.5,
-                color: C.danger,
+                color: "var(--pos-danger-ink, var(--pos-danger))",
                 fontFamily: "inherit",
                 fontWeight: 700,
               }}
@@ -769,7 +769,7 @@ export function CartPanel({
                     {!c.row.isService && !isKnown && (
                       <span
                         style={{
-                          fontSize: 11,
+                          fontSize: "var(--text-2xs)",
                           color: C.mutedFg,
                           fontWeight: 700,
                           marginRight: 5,
@@ -781,7 +781,7 @@ export function CartPanel({
                     {(c.cartPromo?.promotionName ?? (c.cartPromo === undefined ? c.row.promotionName : null)) && (
                       <span
                         style={{
-                          fontSize: 11,
+                          fontSize: "var(--text-2xs)",
                           color: C.success,
                           fontWeight: 700,
                           marginRight: 5,
@@ -793,7 +793,7 @@ export function CartPanel({
                     {c.disc != null && c.disc > 0 && (
                       <span
                         style={{
-                          fontSize: 11,
+                          fontSize: "var(--text-2xs)",
                           color: C.danger,
                           fontWeight: 700,
                           marginRight: 4,
@@ -809,7 +809,7 @@ export function CartPanel({
                           display: "inline-flex",
                           alignItems: "center",
                           gap: 4,
-                          fontSize: 11.5,
+                          fontSize: "var(--text-xs)",
                           color: C.primaryFg,
                           background: C.primary,
                           fontWeight: 800,
@@ -837,7 +837,7 @@ export function CartPanel({
                             display: "inline-flex",
                             alignItems: "center",
                             gap: 4,
-                            fontSize: 11.5,
+                            fontSize: "var(--text-xs)",
                             fontWeight: 700,
                             borderRadius: 6,
                             padding: "2px 8px",
@@ -863,7 +863,7 @@ export function CartPanel({
                           flexWrap: "wrap",
                           gap: "2px 10px",
                           marginTop: 5,
-                          fontSize: 11.5,
+                          fontSize: "var(--text-xs)",
                           fontWeight: 700,
                           color: C.mutedFg,
                         }}
@@ -906,7 +906,7 @@ export function CartPanel({
                               color: C.modeFg,
                               borderRadius: 5,
                               padding: "2px 7px",
-                              fontSize: 11.5,
+                              fontSize: "var(--text-xs)",
                               fontWeight: 800,
                             }}
                           >
@@ -949,7 +949,7 @@ export function CartPanel({
                           display: "inline-flex",
                           alignItems: "center",
                           gap: 4,
-                          fontSize: 11.5,
+                          fontSize: "var(--text-xs)",
                           color: "#241900",
                           background: C.amber,
                           fontWeight: 800,
@@ -972,7 +972,7 @@ export function CartPanel({
                             display: "inline-flex",
                             alignItems: "center",
                             gap: 4,
-                            fontSize: 11.5,
+                            fontSize: "var(--text-xs)",
                             color: "#241900",
                             background: C.amber,
                             fontWeight: 800,
@@ -992,7 +992,7 @@ export function CartPanel({
                           display: "inline-flex",
                           alignItems: "center",
                           gap: 4,
-                          fontSize: 11.5,
+                          fontSize: "var(--text-xs)",
                           color: "#fff",
                           background: C.danger,
                           fontWeight: 800,
@@ -1011,7 +1011,7 @@ export function CartPanel({
                           display: "inline-flex",
                           alignItems: "center",
                           gap: 4,
-                          fontSize: 11.5,
+                          fontSize: "var(--text-xs)",
                           color: "#241900",
                           background: C.amber,
                           fontWeight: 800,

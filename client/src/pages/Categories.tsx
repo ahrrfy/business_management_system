@@ -387,16 +387,18 @@ export default function Categories() {
           </DialogHeader>
           <div className="space-y-3">
             <div className="space-y-1">
-              <label className="text-sm font-medium">اسم الفئة</label>
-              <Input value={fName} onChange={(e) => setFName(e.target.value)} placeholder="مثال: قرطاسية مدرسية" dir="auto" autoFocus />
+              <label htmlFor="cat-form-name" className="text-sm font-medium">اسم الفئة</label>
+              <Input id="cat-form-name" value={fName} onChange={(e) => setFName(e.target.value)} placeholder="مثال: قرطاسية مدرسية" dir="auto" autoFocus />
             </div>
             <div className="space-y-1">
-              <label className="text-sm font-medium">الوصف (اختياري)</label>
-              <Textarea rows={2} value={fDesc} onChange={(e) => setFDesc(e.target.value)} placeholder="وصف مختصر…" />
+              <label htmlFor="cat-form-desc" className="text-sm font-medium">الوصف (اختياري)</label>
+              <Textarea id="cat-form-desc" rows={2} value={fDesc} onChange={(e) => setFDesc(e.target.value)} placeholder="وصف مختصر…" />
             </div>
             <div className="space-y-1">
-              <label className="text-sm font-medium">الفئة الرئيسية (اختياري)</label>
+              <label htmlFor="cat-form-parent" className="text-sm font-medium">الفئة الرئيسية (اختياري)</label>
               <AppSelect
+                id="cat-form-parent"
+                aria-label="الفئة الرئيسية"
                 value={fParentId === "" ? "" : String(fParentId)}
                 onValueChange={(next) => setFParentId(next === "" ? "" : Number(next))}
                 disabled={editHasChildren}
@@ -446,8 +448,10 @@ export default function Categories() {
           </DialogHeader>
           {delChildrenCount === 0 && delTarget && delTarget.productCount > 0 && (
             <div className="space-y-1">
-              <label className="text-sm font-medium">نقل المنتجات إلى</label>
+              <label htmlFor="cat-del-reassign" className="text-sm font-medium">نقل المنتجات إلى</label>
               <AppSelect
+                id="cat-del-reassign"
+                aria-label="نقل المنتجات إلى"
                 value={reassignTo == null ? "" : String(reassignTo)}
                 onValueChange={(next) => setReassignTo(next === "" ? null : Number(next))}
                 className="h-9 border-input px-3 text-sm"
@@ -476,8 +480,10 @@ export default function Categories() {
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-1">
-            <label className="text-sm font-medium">الفئة الهدف (تبقى)</label>
+            <label htmlFor="cat-merge-target" className="text-sm font-medium">الفئة الهدف (تبقى)</label>
             <AppSelect
+              id="cat-merge-target"
+              aria-label="الفئة الهدف"
               value={mergeTarget == null ? "" : String(mergeTarget)}
               onValueChange={(next) => setMergeTarget(next === "" ? null : Number(next))}
               className="h-9 border-input px-3 text-sm"

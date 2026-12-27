@@ -34,6 +34,7 @@ import { eq } from "drizzle-orm";
 import { componentRightsAdjustments } from "../../../drizzle/fulfillmentRightsSchema";
 import { fulfillmentError } from "../fulfillment/core";
 import { voidUnusedCouponsIssuedByInvoiceTx } from "../couponService";
+import { reverseExcessInvoiceBadDebtWriteOffInTx } from "../commissions/badDebtWriteOff";
 
 /** منفّذو فاتورة البيع — يعلون على السجلّ العامّ حيث يختلف القيدُ بحسب المستند. */
 export const INVOICE_EXECUTORS: ExecutorRegistry = {
@@ -121,6 +122,19 @@ export async function reverseInvoiceSaleInTx(
   const refund = readRefundState(result.run);
   // A3 (PR #6 / 0449): إبطال قسائم العودة غير المستخدمة الصادرة من هذه الفاتورة عند إلغائها أو إرجاعها بالكامل.
   await voidUnusedCouponsIssuedByInvoiceTx(tx, input.invoiceId);
+  // عكس شطب الديون المعدومة الفائض حتى لا يُخصم الرصيد مرتين ويبقى حساب الخسائر متوازناً عند الإلغاء أو المرتجع الكامل.
+  if (before.customerId != null) {
+    await reverseExcessInvoiceBadDebtWriteOffInTx(tx, {
+      invoiceId: input.invoiceId,
+      invoiceNumber: before.invoiceNumber,
+      branchId: Number(before.branchId),
+      customerId: Number(before.customerId),
+      maxRetainedWriteOff: money(0),
+      reason: input.flavor === "CANCEL" ? "إلغاء الفاتورة بالكامل" : "مرتجع كامل للفاتورة",
+      dedupeSuffix: `${input.flavor}:FULL`,
+      actorUserId: actor.userId,
+    });
+  }
   return {
     remainingAmount: ledger?.remainingAmount ?? money(0),
     remainingDocumentTotal,

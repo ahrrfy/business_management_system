@@ -530,6 +530,7 @@ const INVENTORY: Record<string, DecisionSpec> = {
     approver: "INDEPENDENT_REVIEWER",
     withdrawable: false,
     procedure: { router: "stocktakes", name: "approve" },
+    mode: "OPEN_ONLY",
     href: (id) => `/stocktakes/${id}/report`,
   }),
 };
@@ -962,6 +963,7 @@ const HR: Record<string, DecisionSpec> = {
     approver: "OWNER_ONLY",
     withdrawable: false,
     procedure: { router: "payroll", name: "approve" },
+    mode: "OPEN_ONLY",
     href: () => "/hr?tab=payroll",
   }),
 
@@ -1189,7 +1191,7 @@ const HR: Record<string, DecisionSpec> = {
     withdrawable: false,
     procedure: { router: "hrEnterprise.penalties", name: "approve" },
     mode: "OPEN_ONLY",
-    href: (id) => `/hr?tab=employees&penalty=${id}`,
+    href: (id) => `/hr/employees/${id}?tab=compensation`,
   }),
 
   /** [`hrEnterpriseRouter.ts:166`](../server/routers/hrEnterpriseRouter.ts#L166) ⇐ `approveEmployeeContract`. */
@@ -1208,7 +1210,7 @@ const HR: Record<string, DecisionSpec> = {
     withdrawable: false,
     procedure: { router: "hrEnterprise.contracts", name: "approve" },
     mode: "OPEN_ONLY",
-    href: (id) => `/hr?tab=employees&contract=${id}`,
+    href: (id) => `/hr/employees/${id}?tab=contracts`,
   }),
 
   /** [`hrEnterpriseRouter.ts:218`](../server/routers/hrEnterpriseRouter.ts#L218) ⇐ `approveSpotBonus`. */
@@ -1507,7 +1509,25 @@ const DIGITAL_CARDS: Record<string, DecisionSpec> = {
     href: (id) => `/invoices/${id}`,
   }),
 
-  /** [`digitalCards/reversalRouter.ts:53`](../server/routers/digitalCards/reversalRouter.ts#L53). */
+  /** [`digitalCards/reversalRouter.ts:47`](../server/routers/digitalCards/reversalRouter.ts#L47). */
+  "digitalCards.lossRefund.approve": spec({
+    kind: "digitalCards.lossRefund.approve",
+    title: "اعتماد رد خسارة بطاقة",
+    why: "رد مبلغ بطاقة رقمية متعذرة الاسترجاع يخرج مالا فعليا للعميل ويسجل خسارة مباشرة على المكتبة، فيلزم مراجعة الفاتورة والدليل وقناة الرد في شاشة الفاتورة.",
+    decidesOn: [
+      "الفاتورة والبطاقات المعنية",
+      "قيمة الخسارة وقناة الرد",
+      "سبب تعذر استرجاع البطاقة",
+      "الموظف طالب الرد",
+    ],
+    approver: "MANAGER",
+    withdrawable: false,
+    mode: "OPEN_ONLY",
+    procedure: { router: "digitalCards.reversal", name: "lossRefund" },
+    href: (id) => `/invoices/${id}`,
+  }),
+
+  /** [`digitalCards/reversalRouter.ts:61`](../server/routers/digitalCards/reversalRouter.ts#L61). */
   "digitalCards.lossRefund.reject": spec({
     kind: "digitalCards.lossRefund.reject",
     title: "رفض رد خسارة بطاقة",
@@ -1521,6 +1541,7 @@ const DIGITAL_CARDS: Record<string, DecisionSpec> = {
     approver: "MANAGER",
     withdrawable: false,
     procedure: { router: "digitalCards.reversal", name: "rejectLossRefund" },
+    mode: "OPEN_ONLY",
     href: (id) => `/invoices/${id}`,
   }),
 

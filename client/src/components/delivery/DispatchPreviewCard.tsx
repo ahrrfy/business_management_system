@@ -96,7 +96,7 @@ export function DispatchPreviewCard({
           <div className="flex items-center gap-2">
             <Package aria-hidden className="size-5 text-primary" />
             <span className="text-lg font-extrabold font-mono">#{order.orderNumber}</span>
-            <Badge variant="outline" className="border-green-500 text-green-600 font-bold">
+            <Badge variant="outline" className="border-[var(--sem-pos)]/50 text-[var(--sem-pos)] font-bold">
               {docLabel} — جاهز
             </Badge>
           </div>
@@ -181,23 +181,23 @@ export function DispatchPreviewCard({
             <div>
               <p className="text-xs text-muted-foreground">قيمة البضاعة والحساب</p>
               <div className="flex items-center gap-2">
-                <p className="font-bold font-mono">{fmt(order.salePrice)} د.ع</p>
+                <p className="font-bold font-mono tabular-nums">{fmt(order.salePrice)} د.ع</p>
                 {D(codAmount).isZero() ? (
-                  <Badge variant="outline" className="border-emerald-500 text-emerald-700 bg-emerald-50 text-[11px] font-bold">
+                  <Badge variant="outline" className="border-[var(--sem-pos)]/40 text-[var(--sem-pos)] bg-[var(--sem-pos-bg)] text-2xs font-bold">
                     مدفوعة بالكامل بالكاشير
                   </Badge>
                 ) : (
-                  <Badge variant="outline" className="border-amber-500 text-amber-700 bg-amber-50 text-[11px] font-bold">
+                  <Badge variant="outline" className="border-[var(--sem-warn)]/40 text-[var(--sem-warn)] bg-[var(--sem-warn-bg)] text-2xs font-bold">
                     متبقي للتحصيل
                   </Badge>
                 )}
               </div>
               {D(codAmount).isZero() ? (
-                <p className="text-xs text-emerald-700 font-bold">
+                <p className="text-xs text-[var(--sem-pos)] font-bold">
                   المطلوب تحصيله للبضاعة (COD): 0 د.ع
                 </p>
               ) : D(order.deposit ?? "0").gt(0) ? (
-                <p className="text-xs text-emerald-600 font-bold">
+                <p className="text-xs text-[var(--sem-pos)] font-bold">
                   عربون مسدد {fmt(order.deposit!)} د.ع · متبقي {fmt(codAmount)} د.ع على المندوب
                 </p>
               ) : (
@@ -218,8 +218,10 @@ export function DispatchPreviewCard({
 
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
-                <label className="mb-1 block text-xs font-bold">اسم المستلم (إن اختلف عن العميل)</label>
+                <label htmlFor="preview-recipient-name" className="mb-1 block text-xs font-bold">اسم المستلم (إن اختلف عن العميل)</label>
                 <Input
+                  id="preview-recipient-name"
+                  aria-label="اسم المستلم"
                   value={recipientName}
                   onChange={(e) => onRecipientNameChange(e.target.value)}
                   placeholder={order.customerName ?? "اسم المستلم..."}
@@ -231,6 +233,7 @@ export function DispatchPreviewCard({
                 <IntlPhoneInput
                   value={recipientPhone}
                   onChange={onRecipientPhoneChange}
+                  ariaLabel="هاتف المستلم"
                   placeholder="770 123 4567"
                   className="h-10"
                 />
@@ -239,11 +242,13 @@ export function DispatchPreviewCard({
 
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
-                <label className="mb-1 flex items-center gap-1 text-xs font-bold">
+                <label htmlFor="preview-delivery-address" className="mb-1 flex items-center gap-1 text-xs font-bold">
                   <Truck aria-hidden className="size-3.5 text-muted-foreground" />
                   عنوان التوصيل
                 </label>
                 <Input
+                  id="preview-delivery-address"
+                  aria-label="عنوان التوصيل"
                   value={deliveryAddress}
                   onChange={(e) => onDeliveryAddressChange(e.target.value)}
                   placeholder="المحافظة - المدينة - الحي - أقرب نقطة دالة..."
@@ -263,11 +268,13 @@ export function DispatchPreviewCard({
             </div>
 
             <div>
-              <label className="mb-1 flex items-center gap-1 text-xs font-bold">
+              <label htmlFor="preview-delivery-notes" className="mb-1 flex items-center gap-1 text-xs font-bold">
                 <FileText aria-hidden className="size-3.5 text-muted-foreground" />
                 ملاحظات التوصيل
               </label>
               <Input
+                id="preview-delivery-notes"
+                aria-label="ملاحظات التوصيل"
                 value={deliveryNotes}
                 onChange={(e) => onDeliveryNotesChange(e.target.value)}
                 placeholder="أي تعليمات للمندوب أو وقت التسليم المفضل..."
@@ -277,11 +284,13 @@ export function DispatchPreviewCard({
 
             {isCompanyParty && (
               <div>
-                <label className="mb-1 flex items-center gap-1 text-xs font-bold">
+                <label htmlFor="preview-tracking-ref" className="mb-1 flex items-center gap-1 text-xs font-bold">
                   <Package aria-hidden className="size-3.5 text-muted-foreground" />
                   رقم تتبع / بوليصة الشركة الخارجية <span className="text-destructive font-black">*</span>
                 </label>
                 <Input
+                  id="preview-tracking-ref"
+                  aria-label="رقم تتبع أو بوليصة الشركة الخارجية"
                   value={externalTrackingRef}
                   onChange={(e) => onExternalTrackingRefChange(e.target.value)}
                   placeholder="رقم البوليصة أو شحنة الشركة..."

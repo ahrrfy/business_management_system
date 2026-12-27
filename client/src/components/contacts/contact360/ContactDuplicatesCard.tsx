@@ -67,7 +67,7 @@ export function DuplicatesCard({
                   {m.phone}
                 </span>
               )}
-              <Badge variant="neutral" className="text-[10px]">
+              <Badge variant="neutral" className="text-2xs">
                 {m.matchedOn === "phone"
                   ? "تطابق هاتف"
                   : m.matchedOn === "both"
@@ -75,7 +75,7 @@ export function DuplicatesCard({
                     : "تشابه اسم"}
               </Badge>
               {!m.isActive && (
-                <Badge variant="neutral" className="text-[10px]">
+                <Badge variant="neutral" className="text-2xs">
                   معطَّل
                 </Badge>
               )}

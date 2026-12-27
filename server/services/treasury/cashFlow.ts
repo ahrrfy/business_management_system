@@ -43,7 +43,7 @@ export async function getCashFlowSeries(
       FROM receipts r
       WHERE r.receiptStatus ${MATERIALIZED_RECEIPT_STATUS_SQL}
         AND r.receiptApprovalStatus = 'APPROVED'
-        AND ${RECEIPT_CASH_EVENT_AT_SQL} >= DATE_SUB(CURDATE(), INTERVAL ${days - 1} DAY)
+        AND ${RECEIPT_CASH_EVENT_AT_SQL} >= DATE_SUB(UTC_DATE(), INTERVAL ${days - 1} DAY)
         AND ${notNettedSaleCorrectionReversalRawSql("r", "CASH_EVENT_DAY")}
         ${branchFilter}
         ${bucketFilter}

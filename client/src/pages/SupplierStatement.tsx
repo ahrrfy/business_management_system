@@ -114,7 +114,7 @@ function getLedgerColumns(
                   if (r.poId) onOpenPo(r.poId);
                   else if (r.receiptId) onOpenVoucher(r.receiptId);
                 }}
-                className="text-[11px] text-primary hover:underline cursor-pointer"
+                className="text-2xs text-primary hover:underline cursor-pointer"
                 title="عرض المستند الأصلي"
               >
                 عرض
@@ -146,9 +146,9 @@ function getLedgerColumns(
                 <PaymentMethodChip method={r.paymentMethod} cashBucket={r.cashBucket} cardLastFour={r.cardLastFour} />
               )}
             </div>
-            {r.descriptionSub && <div className="text-[11px] text-muted-foreground">{r.descriptionSub}</div>}
+            {r.descriptionSub && <div className="text-2xs text-muted-foreground">{r.descriptionSub}</div>}
             {detailLevel === "detailed" && r.items && r.items.length > 0 && (
-              <div className="space-y-0.5 rounded border border-border/50 bg-muted/30 px-2 py-1 text-[11px] text-muted-foreground">
+              <div className="space-y-0.5 rounded border border-border/50 bg-muted/30 px-2 py-1 text-2xs text-muted-foreground">
                 {r.items.map((it, idx) => (
                   <div key={idx} className="flex items-center justify-between gap-2">
                     <span>{it.productName}{it.unitName ? ` (${it.unitName})` : ""}</span>
@@ -828,12 +828,12 @@ export default function SupplierStatement() {
                             <span className="font-semibold text-foreground">{r.receiptNumber}</span>
                             {r.receivedAt && <span className="text-muted-foreground">{fmtDate(r.receivedAt)}</span>}
                             {r.poNumber && (
-                              <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                              <span className="rounded bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">
                                 أمر شراء: {r.poNumber}
                               </span>
                             )}
                           </div>
-                          {r.notes && <p className="text-[11px] text-muted-foreground">{cleanStmtNotes(r.notes)}</p>}
+                          {r.notes && <p className="text-2xs text-muted-foreground">{cleanStmtNotes(r.notes)}</p>}
                         </div>
                         <div className="flex items-center gap-3">
                           <span className="tabular-nums font-semibold text-foreground" dir="ltr">{fmt(r.totalAmount)}</span>
@@ -931,9 +931,9 @@ export default function SupplierStatement() {
 function Stat({ label, value, sub, emphasis }: { label: string; value: string | number; sub?: string; emphasis?: boolean }) {
   return (
     <div className={`rounded-md px-2.5 py-2 space-y-0.5 ${emphasis ? "bg-primary/5" : "bg-muted/40"}`}>
-      <div className="text-[11px] text-muted-foreground leading-tight">{label}</div>
+      <div className="text-2xs text-muted-foreground leading-tight">{label}</div>
       <div className={`tabular-nums ${emphasis ? "text-base font-bold" : "text-sm font-semibold"}`} dir="ltr">{fmt(value)}</div>
-      {sub && <div className="text-[11px] text-muted-foreground">{sub}</div>}
+      {sub && <div className="text-2xs text-muted-foreground">{sub}</div>}
     </div>
   );
 }
@@ -953,7 +953,7 @@ function StatBalance({
 
   return (
     <div className={`rounded-md px-2.5 py-2 ${hasIqd ? (weHaveClaimIqd ? "badge-status-active" : "badge-stock-out") : hasUsd ? (weHaveClaimUsd ? "badge-status-active" : "badge-stock-out") : "bg-muted/40"}`}>
-      <div className="text-[11px] text-muted-foreground leading-tight">{label}</div>
+      <div className="text-2xs text-muted-foreground leading-tight">{label}</div>
       <div className={`tabular-nums text-base font-bold ${hasIqd ? (weHaveClaimIqd ? "text-money-positive" : "text-money-negative") : ""}`} dir="ltr">
         {fmt(numD.abs().toFixed(2))}
       </div>

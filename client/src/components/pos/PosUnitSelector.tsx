@@ -35,6 +35,7 @@ export function PosUnitSelector({
 
   return (
     <select
+      aria-label="وحدة البيع"
       value={currentUnitId}
       disabled={disabled}
       onClick={(e) => e.stopPropagation()}
@@ -51,7 +52,7 @@ export function PosUnitSelector({
         background: C.card,
         color: C.fg,
         padding: "0 4px",
-        fontSize: 11.5,
+        fontSize: "var(--text-xs)",
         fontWeight: 800,
         outline: "none",
         cursor: "pointer",

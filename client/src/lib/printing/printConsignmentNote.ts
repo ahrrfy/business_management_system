@@ -52,8 +52,14 @@ export function printConsignmentNote(note: ConsignmentNoteForPrint): boolean {
       </tr>`,
     )
     .join("");
-  const d = new Date(note.createdAt);
-  const dateStr = `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}`;
+  const dateStr = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Baghdad",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  })
+    .format(new Date(note.createdAt))
+    .replace(/-/g, "/");
 
   const html = `<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8">
 <title>سند أمانة ${esc(note.noteNumber)}</title>${CAIRO_FONT}

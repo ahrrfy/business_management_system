@@ -398,7 +398,7 @@ export default function Reconcile() {
       <Card>
         <CardContent className="flex flex-wrap items-end gap-2.5 p-2.5">
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground">
+            <label className="text-2xs text-muted-foreground">
               شهر المطابقة
             </label>
             <MonthPicker
@@ -408,8 +408,10 @@ export default function Reconcile() {
             />
           </div>
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground">الفرع</label>
+            <label htmlFor="reconcile-branch" className="text-2xs text-muted-foreground">الفرع</label>
             <AppSelect
+              id="reconcile-branch"
+              aria-label="الفرع"
               className="h-8 text-xs"
               value={String(branchId)}
               onValueChange={(next) =>
@@ -426,7 +428,7 @@ export default function Reconcile() {
               ))}
             </AppSelect>
           </div>
-          <p className="max-w-xl text-[11px] text-muted-foreground">
+          <p className="max-w-xl text-2xs text-muted-foreground">
             نطاق التقرير يتبع تاريخ القيد داخل الشهر والفرع المختارين. بوابة التفعيل الرسمي مستقلة وتفحص كل الأحداث منذ بدء المطابقة الموازية على جميع الفروع.
           </p>
         </CardContent>
@@ -636,7 +638,7 @@ export default function Reconcile() {
                             {matchedSections.map((s) => (
                               <span
                                 key={s.key}
-                                className="rounded-full border border-[var(--sem-pos)]/20 bg-background/75 px-2 py-0.5 text-[11px] text-muted-foreground"
+                                className="rounded-full border border-[var(--sem-pos)]/20 bg-background/75 px-2 py-0.5 text-2xs text-muted-foreground"
                               >
                                 {s.title}
                               </span>
