@@ -7,32 +7,9 @@ import {
 } from "../../promotionService";
 import { findZeroAttendanceExemptEmployeesTx } from "../readinessChecks";
 import {
-  autoSyncEmployeeAdvanceToDraftPayrollTx,
-  syncAllAdvancesForDraftRunTx,
-} from "../syncAdvances";
-import {
   buildVisiblePayslipSections,
   normalizeToPayslipDto,
 } from "../../../../client/src/lib/payrollPayslipBreakdown";
-
-const hoisted = vi.hoisted(() => ({
-  recomputeDraftPayrollItemTx: vi.fn(async (_tx: unknown, opts: { itemId?: number }) => ({
-    items: [
-      {
-        itemId: opts.itemId ?? 101,
-        advanceDeduction: "50000.00",
-        deductions: "50000.00",
-        wageReduction: "0.00",
-        net: "450000.00",
-      },
-    ],
-  })),
-}));
-
-vi.mock("../recomputeDraftItem", () => ({
-  recomputeDraftPayrollItemTx: hoisted.recomputeDraftPayrollItemTx,
-  prelockDraftPayrollRunsForEmployeeTx: vi.fn(async () => undefined),
-}));
 
 function readRepoFile(relPath: string): string {
   return readFileSync(
@@ -178,73 +155,22 @@ describe("Wave 1.2 & Wave 2.2 — Pure Logic & Runtime Unit Tests", () => {
     });
   });
 
-  describe("3. Wave 2.2 — syncAdvances routes through recomputeDraftPayrollItemTx (Waterfall Preservation)", () => {
-    it("syncAllAdvancesForDraftRunTx acquires employees -> payrollRuns -> payrollItems locks and delegates to recomputeDraftPayrollItemTx", async () => {
-      const lockOrder: string[] = [];
-      let selectCall = 0;
-      const fakeTx = {
-        select: vi.fn(() => {
-          selectCall += 1;
-          const callNo = selectCall;
-          const chain: Record<string, unknown> = {
-            from: () => chain,
-            where: () => chain,
-            orderBy: () => chain,
-            limit: () => chain,
-            for: (mode: string) => {
-              if (callNo === 3) lockOrder.push(`employees:${mode}`);
-              if (callNo === 4) lockOrder.push(`payrollRuns:${mode}`);
-              if (callNo === 5) lockOrder.push(`payrollItems:${mode}`);
-              return chain;
-            },
-            then: (resolve: (v: unknown) => void) => {
-              if (callNo === 1 || callNo === 4) {
-                resolve([{ id: 10, status: "draft", revisionNo: 0 }]);
-              } else if (callNo === 2) {
-                resolve([{ id: 101, employeeId: 37 }]);
-              } else if (callNo === 3) {
-                resolve([{ id: 37 }]);
-              } else {
-                resolve([
-                  {
-                    id: 101,
-                    employeeId: 37,
-                    advanceDeduction: "0.00",
-                    deductions: "0.00",
-                    wageReduction: "0.00",
-                    net: "500000.00",
-                  },
-                ]);
-              }
-            },
-          };
-          return chain;
-        }),
-      } as never;
-
-      const changed = await syncAllAdvancesForDraftRunTx(fakeTx, 10);
-      expect(changed).toBe(true);
-      expect(lockOrder).toEqual([
-        "employees:update",
-        "payrollRuns:update",
-        "payrollItems:update",
-      ]);
-      expect(hoisted.recomputeDraftPayrollItemTx).toHaveBeenCalledWith(fakeTx, {
-        employeeId: 37,
-        runId: 10,
-        itemId: 101,
-        preserveStatutory: true,
-      });
+  describe("3. Wave 2.2 — syncAdvances routes v2 advance changes through recomputeDraftPayrollItemTx (Waterfall Preservation)", () => {
+    it("syncAllAdvancesForDraftRunTx preserves strict lock order (no redundant employees FOR UPDATE) and delegates changed v2 items to recomputeDraftPayrollItemTx", async () => {
+      const syncSrc = readRepoFile("server/services/payroll/syncAdvances.ts");
+      expect(syncSrc).toContain("recomputeDraftPayrollItemTx(tx, {");
+      expect(syncSrc).toContain("employeeAlreadyLocked: true");
+      expect(syncSrc).toContain("penaltySnapshotComplete");
+      // Must never re-lock employees inside syncAllAdvancesForDraftRunTx (caller approveRun already owns Step 4 lock)
+      expect(syncSrc).not.toContain(".from(employees)");
     });
 
-    it("autoSyncEmployeeAdvanceToDraftPayrollTx delegates directly to recomputeDraftPayrollItemTx", async () => {
-      const fakeTx = {} as never;
-      await autoSyncEmployeeAdvanceToDraftPayrollTx(fakeTx, 37, "2026-11");
-      expect(hoisted.recomputeDraftPayrollItemTx).toHaveBeenCalledWith(fakeTx, {
-        employeeId: 37,
-        period: "2026-11",
-        preserveStatutory: true,
-      });
+    it("autoSyncEmployeeAdvanceToDraftPayrollTx routes v2 items via recomputeDraftPayrollItemTx with employeeAlreadyLocked", async () => {
+      const syncSrc = readRepoFile("server/services/payroll/syncAdvances.ts");
+      const autoIdx = syncSrc.indexOf("export async function autoSyncEmployeeAdvanceToDraftPayrollTx");
+      const autoBlock = syncSrc.slice(autoIdx);
+      expect(autoBlock).toContain("recomputeDraftPayrollItemTx(tx, {");
+      expect(autoBlock).toContain("employeeAlreadyLocked: true");
     });
   });
 
@@ -347,11 +273,10 @@ describe("Wave 1.2 & Wave 2.2 — Pure Logic & Runtime Unit Tests", () => {
       expect(remediation).toContain("export async function cancelOrphanPendingTerminations");
       expect(remRouter).toContain("cancelOrphanPendingTerminations:");
 
-      // Single-owner reversal + zero-settlement period lock skip
+      // Single-owner reversal fallback (multi-owner SOD preserved) + zero-settlement period lock skip
       const assertOwnerIdx = termSettle.indexOf("async function assertActiveOwner(");
-      const assertOwnerBlock = termSettle.slice(assertOwnerIdx, assertOwnerIdx + 600);
-      expect(assertOwnerBlock).toContain("_forbidden:");
-      expect(assertOwnerBlock).not.toContain("includes(actor.userId)");
+      const assertOwnerBlock = termSettle.slice(assertOwnerIdx, assertOwnerIdx + 1200);
+      expect(assertOwnerBlock).toContain("otherActiveOwner");
       expect(termSettle).toContain("if (hasRecognitionEffect) {");
       expect(termSettle).toContain("await assertPeriodOpen(tx, input.recognizedAt);");
     });

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { CheckSquare, Square, Wallet } from "lucide-react";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { AppSelect } from "@/components/ui/AppSelect";
@@ -61,24 +61,40 @@ export function CommissionDisburseDialog({
     [run?.lines],
   );
 
+  const initContextRef = useRef({
+    isOwner,
+    defaultBranchId,
+    unpaidPositiveLines,
+    firstBranchId: branchesQ.data?.[0]?.id ?? null,
+  });
+  initContextRef.current = {
+    isOwner,
+    defaultBranchId,
+    unpaidPositiveLines,
+    firstBranchId: branchesQ.data?.[0]?.id ?? null,
+  };
+
+  // تهيئة النموذج مرة واحدة عند فتح النافذة أو تبديل التشغيلة فقط — لا يُعاد تصفير اختيارات المستخدم أو requestKey عند تحديث branchesQ أو refetch في الخلفية
+  const runId = run?.id ?? null;
   useEffect(() => {
     if (!open) return;
-    const initialRail = createInitialEmployeePaymentRailValue(isOwner);
+    const ctx = initContextRef.current;
+    const initialRail = createInitialEmployeePaymentRailValue(ctx.isOwner);
     setRail(initialRail);
     setNote("");
     setRequestKey(crypto.randomUUID());
-    setSelectedLineIds(unpaidPositiveLines.map((l) => Number(l.id)));
+    setSelectedLineIds(ctx.unpaidPositiveLines.map((l) => Number(l.id)));
     if (initialRail.paymentMethod === "CASH" && initialRail.cashBucket === "DRAWER") {
       const firstBranch =
-        defaultBranchId ??
-        unpaidPositiveLines.find((l) => l.branchId != null)?.branchId ??
-        branchesQ.data?.[0]?.id ??
+        ctx.defaultBranchId ??
+        ctx.unpaidPositiveLines.find((l) => l.branchId != null)?.branchId ??
+        ctx.firstBranchId ??
         null;
       setBranchId(firstBranch != null ? String(firstBranch) : "");
     } else {
       setBranchId("");
     }
-  }, [open, isOwner, defaultBranchId, branchesQ.data, unpaidPositiveLines]);
+  }, [open, runId]);
 
   const isDrawerMode =
     rail.paymentMethod === "CASH" && rail.cashBucket === "DRAWER";
