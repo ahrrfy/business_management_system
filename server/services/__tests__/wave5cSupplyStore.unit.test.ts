@@ -435,9 +435,11 @@ describe("Wave 5C — Purchasing, Inventory, Storefront SRQ, Digital Cards & Mig
 
     it("reportMismatch blocks duplicate OPEN mismatch report per (branchId, offeringId)", async () => {
       const { tx } = makeFakeTx([
-        // 1. digitalOfferings + digitalCurrentPrices
+        // 1. digitalOfferings + digitalCurrentPrices snapshot
         [{ providerId: 3, priceVersionId: 19 }],
-        // 2. existing OPEN report -> found #77
+        // 2. digitalOfferings parent row FOR UPDATE lock
+        [{ id: 22 }],
+        // 3. existing OPEN report -> found #77
         [{ id: 77 }],
       ]);
 

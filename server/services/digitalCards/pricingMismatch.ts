@@ -40,7 +40,6 @@ export async function reportMismatch(
       ),
     )
     .where(eq(digitalOfferings.id, input.offeringId))
-    .for("update")
     .limit(1);
   if (!row) {
     throw new TRPCError({
@@ -53,6 +52,14 @@ export async function reportMismatch(
   if (share.lt(0)) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "التكلفة المُبلَّغة لا تكون سالبة" });
   }
+
+  // نقفل صف العرض الرقمي الأم وحدَه أولاً (دون digitalCurrentPrices) للحفاظ على ترتيب أقفال رتيب لا يتعارض مع approveMismatch (digitalOfferings -> digitalPriceChangeReports -> digitalCurrentPrices).
+  await tx
+    .select({ id: digitalOfferings.id })
+    .from(digitalOfferings)
+    .where(eq(digitalOfferings.id, input.offeringId))
+    .for("update")
+    .limit(1);
 
   // حارس منع تكرار بلاغ تغيّر سعر مفتوح لنفس البطاقة والفرع
   const [existingOpen] = await tx
