@@ -26,6 +26,7 @@ import { previewExcessFeeRefund, requestExcessFeeRefund } from "../delivery/exce
 import {
   approveDeliveryPaymentRefund,
   createPendingDeliveryRefundTx,
+  listDeliveryPaymentRefunds,
   rejectDeliveryPaymentRefund,
   settleDeliveryPaymentRefundAlternativeCash,
 } from "../delivery/paymentRefunds";
@@ -840,6 +841,81 @@ describe("Adversarial post-merge verification across Waves 1–5", () => {
       OWNER,
     );
     expect(altRes.replacementReceiptId).toBeGreaterThan(0);
+    // A subsequent refund that fails externally AND is explicitly dismissed closes permanently without staying actionable
+    const feeReqDismiss = await requestExcessFeeRefund(
+      {
+        sourceKind: "INVOICE",
+        sourceId: sale.invoiceId,
+        expectedReceiptId: feePrev.receipt.id,
+        expectedAmount: feePrev.receipt.amount,
+        reason: "اختبار إغلاق طلب رد متعذر خارجياً",
+        clientRequestId: "adv-excess-fee-req-dismiss",
+      },
+      CASHIER1,
+    ).catch(() => null);
+    // Since fee was already refunded via altRes above, requestExcessFeeRefund rightly rejects; test dismiss on an independent pending refund row
+    expect(feeReqDismiss).toBeNull();
+    let dismissTargetId = 0;
+    await withTx(async (tx) => {
+      dismissTargetId = await createPendingDeliveryRefundTx(
+        tx,
+        {
+          invoiceSource: {
+            invoiceId: sale.invoiceId,
+            branchId: 1,
+            sourceNumber: invRow!.invoiceNumber,
+          },
+          kind: "FEE",
+          method: "WALLET",
+          amount: "2000.00",
+          sourceReceiptIds: [feePrev.receipt.id],
+          customerId: 1,
+        },
+        CASHIER1,
+      );
+    });
+    // Step 1: external failure keeps row actionable
+    await rejectDeliveryPaymentRefund(
+      {
+        branchId: 1,
+        receiptId: dismissTargetId,
+        reason: "فشل استرداد المحفظة خارجياً",
+        clientRequestId: "adv-dismiss-step-1",
+      },
+      OWNER,
+    );
+    // Step 2: explicit dismiss closes the FAILED/REJECTED row permanently (:DISMISSED)
+    await rejectDeliveryPaymentRefund(
+      {
+        branchId: 1,
+        receiptId: dismissTargetId,
+        reason: "إغلاق نهائي للطلب بعد التسوية",
+        dismiss: true,
+        clientRequestId: "adv-dismiss-step-2",
+      },
+      OWNER,
+    );
+    const listedAfterDismiss = await listDeliveryPaymentRefunds(
+      { branchId: 1 },
+      OWNER,
+    );
+    const dismissedRow = listedAfterDismiss.pending.find(
+      (r) => r.id === dismissTargetId,
+    );
+    expect(dismissedRow?.providerReference).toBe(":DISMISSED");
+    await expect(
+      settleDeliveryPaymentRefundAlternativeCash(
+        {
+          branchId: 1,
+          receiptId: dismissTargetId,
+          reason: "محاولة صرف نقد لطلب مغلق نهائياً",
+          alternativeBucket: "TREASURY",
+          clientRequestId: "adv-alt-after-dismiss-blocked",
+        },
+        OWNER,
+      ),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+
     const monthNow = new Date().toISOString().slice(0, 7);
     const glRec = await reconcileDoubleEntry({ month: monthNow });
     expect({

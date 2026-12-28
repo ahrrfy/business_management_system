@@ -888,6 +888,7 @@ export async function rejectDeliveryPaymentRefund(
     branchId: number;
     receiptId: number;
     reason: string;
+    dismiss?: boolean;
     clientRequestId: string;
   },
   actor: Actor,
@@ -938,11 +939,11 @@ export async function rejectDeliveryPaymentRefund(
         replayed: true,
       };
     }
-    if (
-      refund.status === "FAILED" &&
-      refund.approvalStatus === "REJECTED" &&
-      !isReplacedOrDismissedRefundNote(refund.internalNote)
-    ) {
+    const rawNote = refund.internalNote ?? "";
+    const alreadyDismissed = rawNote.includes(":DISMISSED");
+    const alreadyAltCashReplaced =
+      rawNote.includes('"ALT-CASH-#') || rawNote.includes(":REPLACED_BY:");
+    if (alreadyDismissed) {
       return {
         receiptId: input.receiptId,
         status: "FAILED" as const,
@@ -950,13 +951,18 @@ export async function rejectDeliveryPaymentRefund(
         replayed: true,
       };
     }
-    if (
-      refund.status !== "PENDING" ||
-      refund.approvalStatus !== "PENDING_APPROVAL" ||
-      refund.direction !== "OUT"
-    ) {
+    if (alreadyAltCashReplaced || refund.direction !== "OUT") {
+      throw deliveryRefundError("حالة طلب الرد لا تسمح برفضه أو إغلاقه");
+    }
+    const isPending =
+      refund.status === "PENDING" &&
+      refund.approvalStatus === "PENDING_APPROVAL";
+    const isFailedUnsettled =
+      refund.status === "FAILED" && refund.approvalStatus === "REJECTED";
+    if (!isPending && !isFailedUnsettled) {
       throw deliveryRefundError("حالة طلب الرد لا تسمح برفضه");
     }
+    const shouldDismiss = input.dismiss === true || isFailedUnsettled;
     await tx
       .update(receipts)
       .set({
@@ -964,20 +970,30 @@ export async function rejectDeliveryPaymentRefund(
         approvalStatus: "REJECTED",
         approvedBy: actor.userId,
         approvedAt: new Date(),
-        description: `${refund.description ?? "طلب رد توصيل غير نقدي"} — مرفوض: ${reason}`.slice(0, 500),
+        ...(shouldDismiss
+          ? {
+              internalNote: JSON.stringify({
+                deliveryRefund: { ...note, providerReference: ":DISMISSED" },
+              }),
+            }
+          : {}),
+        description: `${refund.description ?? "طلب رد توصيل غير نقدي"} — ${shouldDismiss ? "أُغلق نهائياً بلا صرف" : "مرفوض"}: ${reason}`.slice(0, 500),
       })
       .where(eq(receipts.id, input.receiptId));
     await logAuditTx(
       tx,
       { userId: actor.userId, branchId: Number(refund.branchId) },
       {
-        action: "delivery.refund.reject",
+        action: shouldDismiss
+          ? "delivery.refund.dismiss"
+          : "delivery.refund.reject",
         entityType: "receipt",
         entityId: String(input.receiptId),
         oldValue: { status: refund.status, approvalStatus: refund.approvalStatus },
         newValue: {
           status: "FAILED",
           approvalStatus: "REJECTED",
+          ...(shouldDismiss ? { dismissed: true } : {}),
           kind: note.kind,
           invoiceId: note.invoiceId,
           amount: refund.amount,

@@ -107,18 +107,22 @@ export function DeliveryPaymentRefunds({
       setError(e instanceof Error ? e.message : "تعذّر اعتماد الاسترداد");
     }
   }
-  async function handleReject(row: Row) {
+  async function handleReject(row: Row, dismiss = false) {
     setError(null);
     const note = (actionNotes[row.id] ?? "").trim();
     if (note.length < 3) {
-      setError("اذكر سبب الرفض (3 أحرف فأكثر)");
+      setError(
+        dismiss
+          ? "اذكر سبب إغلاق الطلب بلا صرف (3 أحرف فأكثر)"
+          : "اذكر سبب الرفض (3 أحرف فأكثر)",
+      );
       return;
     }
     try {
       if (row.workOrderId != null) {
         await approveWorkOrder.mutateAsync({
           receiptId: row.id,
-          mode: "REJECT",
+          mode: dismiss ? "DISMISS" : "REJECT",
           reason: note,
         });
       } else {
@@ -126,11 +130,17 @@ export function DeliveryPaymentRefunds({
           branchId,
           receiptId: row.id,
           reason: note,
-          clientRequestId: `refund-reject-${row.id}`,
+          clientRequestId: dismiss
+            ? `refund-dismiss-${row.id}`
+            : `refund-reject-${row.id}`,
         });
       }
       await q.refetch();
-      notify.ok("تم رفض طلب الرد وإغلاقه دون إخراج نقد");
+      notify.ok(
+        dismiss
+          ? "أُغلق طلب الرد نهائياً دون إخراج نقد"
+          : "سُجّل تعذر الاسترداد الخارجي؛ يمكنك التسوية النقدية البديلة أو الإغلاق النهائي",
+      );
     } catch (e) {
       setError(e instanceof Error ? e.message : "تعذر رفض طلب الرد");
     }
@@ -272,9 +282,14 @@ export function DeliveryPaymentRefunds({
             return <span dir="ltr">{row.original.providerReference}</span>;
           }
           if (isAltCashSettled || isDismissed) {
+            const displayRef =
+              row.original.providerReference &&
+              row.original.providerReference !== ":DISMISSED"
+                ? row.original.providerReference
+                : "أُغلق الطلب بلا صرف";
             return (
               <span className="text-xs text-muted-foreground" dir="ltr">
-                {row.original.providerReference || "أُغلق الطلب"}
+                {displayRef}
               </span>
             );
           }
@@ -343,17 +358,17 @@ export function DeliveryPaymentRefunds({
                 >
                   تسوية نقدية بديلة
                 </Button>
-                {!isRejectedUnsettled && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="text-destructive"
-                    disabled={anyRowPending || noteVal.trim().length < 3}
-                    onClick={() => void handleReject(row.original)}
-                  >
-                    رفض
-                  </Button>
-                )}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="text-destructive"
+                  disabled={anyRowPending || noteVal.trim().length < 3}
+                  onClick={() =>
+                    void handleReject(row.original, isRejectedUnsettled)
+                  }
+                >
+                  {isRejectedUnsettled ? "إغلاق بلا صرف" : "رفض"}
+                </Button>
               </div>
             </div>
           );
