@@ -882,24 +882,29 @@ export default function ReceptionOrderQueue({
             void printReadyOrderLabel(ord, { partyName: party?.name ?? null, trackingNumber: r.consignmentNumber, cod: r.codAmount, externalTrackingRef, into: labelWin });
             if (slipWin) printDeliverySlip(ord, party, { ...r, externalTrackingRef }, { into: slipWin });
             else printDeliverySlip(ord, party, { ...r, externalTrackingRef });
-            if (feeWin && feeCollection === "COUNTER" && deliveryFeeTender != null && D(fee || 0).gt(0)) {
+            const collectedFeeNum = Number(r.collectedFee ?? 0);
+            if (feeCollection === "COUNTER" && deliveryFeeTender != null && collectedFeeNum > 0) {
               void printDeliveryFeeHeldReceipt(
                 {
-                  receiptNumber: r.consignmentNumber,
+                  receiptNumber: r.feeReceiptId != null ? `DLV-FEE-${r.feeReceiptId}` : r.consignmentNumber,
                   documentNumber: ord.orderNumber,
                   documentKind: "WORK_ORDER",
                   customerName: recipientName || ord.customerName,
                   recipientPhone: recipientPhone || ord.deliveryPhone || ord.customerPhone,
                   deliveryAddress: deliveryAddress || ord.deliveryAddress,
                   deliveryGovernorate: governorate ?? null,
-                  amount: fee,
+                  amount: String(r.collectedFee),
                   paymentMethod: deliveryFeeTender.method,
                   paymentReference: deliveryFeeTender.reference ?? null,
                   shiftId: deliveryFeeTender.shiftId ?? null,
                   cashierName: me.data?.name ?? null,
                 },
-                { into: feeWin },
-              );
+                feeWin ? { into: feeWin } : undefined,
+              ).catch(() => {
+                try { feeWin?.close(); } catch { /* noop */ }
+              });
+            } else if (feeWin) {
+              try { feeWin.close(); } catch { /* noop */ }
             }
             setDepartureData({
               consignmentNumber: r.consignmentNumber,

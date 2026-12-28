@@ -186,8 +186,9 @@ async function validateAndLockDeliveryRefundSourceTx(
       { lock: true, allowedPendingReceiptId: receiptId },
     );
     if (
-      source.receipt.id !== note.sourceReceiptIds[0] ||
-      !money(source.amount).eq(money(initialRefund.amount))
+      note.sourceReceiptIds.length === 0 ||
+      !note.sourceReceiptIds.every((id) => source.allSourceIds.includes(id)) ||
+      !money(initialRefund.amount).lte(money(source.amount))
     )
       throw deliveryRefundError(
         "تغير مصدر الأجرة الزائدة منذ تقديم طلب الرد",
@@ -267,6 +268,7 @@ async function validateAndLockDeliveryRefundSourceTx(
       throw deliveryRefundError(
         "أجرة الناقل سددت فعلياً؛ ردها للعميل يحتاج قرار مصروف مستقل",
       );
+    const currentSourceIds = new Set(note.sourceReceiptIds.map(Number));
     const sources = await tx
       .select()
       .from(receipts)
@@ -281,7 +283,11 @@ async function validateAndLockDeliveryRefundSourceTx(
       )
       .for("update");
     const outs = await tx
-      .select({ amount: receipts.amount })
+      .select({
+        amount: receipts.amount,
+        paymentMethod: receipts.paymentMethod,
+        internalNote: receipts.internalNote,
+      })
       .from(receipts)
       .where(
         and(
@@ -294,15 +300,23 @@ async function validateAndLockDeliveryRefundSourceTx(
             sql`EXISTS (SELECT 1 FROM accountingEntries ae WHERE ae.receiptId = ${receipts.id} AND ae.entryType = 'DELIVERY_FEE_HELD')`,
           ),
           eq(receipts.direction, "OUT"),
-          eq(receipts.paymentMethod, currentRefund.paymentMethod),
           eq(receipts.status, "COMPLETED"),
           eq(receipts.approvalStatus, "APPROVED"),
         ),
       )
       .for("update");
+    const attributableOuts = outs.filter((out) =>
+      isOutAttributableToSourcePool(
+        out,
+        currentSourceIds,
+        currentRefund.paymentMethod,
+      ),
+    );
     const remainingHeld = sources
       .reduce((s, r) => s.plus(money(r.amount)), money(0))
-      .minus(outs.reduce((s, r) => s.plus(money(r.amount)), money(0)));
+      .minus(
+        attributableOuts.reduce((s, r) => s.plus(money(r.amount)), money(0)),
+      );
     if (
       sources.length !== new Set(note.sourceReceiptIds).size ||
       sources.some(
@@ -483,7 +497,12 @@ export async function createPendingDeliveryRefundTx(
       ),
     )
     .for("update");
-  const matching = rows.find((r) => {
+  const sourceIdsKey = (ids: number[]) =>
+    Array.from(new Set(ids.map(Number))).sort((a, b) => a - b).join(",");
+  const targetSourceKey = sourceIdsKey(input.sourceReceiptIds);
+  const matchingPending = rows.find((r) => {
+    if (r.status !== "PENDING" || r.approvalStatus !== "PENDING_APPROVAL")
+      return false;
     const n = parseNote(r.internalNote);
     return (
       n?.consignmentId === consignmentId &&
@@ -491,12 +510,26 @@ export async function createPendingDeliveryRefundTx(
       r.paymentMethod === input.method
     );
   });
-  if (matching) {
-    if (!money(matching.amount).eq(money(input.amount)))
+  if (matchingPending) {
+    if (!money(matchingPending.amount).eq(money(input.amount)))
       throw deliveryRefundError(
         "مبلغ طلب الاسترداد السابق يختلف عن تخصيص القبض الحالي",
       );
-    return Number(matching.id);
+    return Number(matchingPending.id);
+  }
+  if (consignmentId != null) {
+    const matchingCompleted = rows.find((r) => {
+      if (r.status !== "COMPLETED") return false;
+      const n = parseNote(r.internalNote);
+      return (
+        n?.consignmentId === consignmentId &&
+        n.kind === input.kind &&
+        r.paymentMethod === input.method &&
+        sourceIdsKey(n.sourceReceiptIds) === targetSourceKey &&
+        money(r.amount).eq(money(input.amount))
+      );
+    });
+    if (matchingCompleted) return Number(matchingCompleted.id);
   }
   const note: RefundNote = {
     kind: input.kind,

@@ -166,20 +166,58 @@ export async function loadExcessFeeSourceTx(
     throw deliveryRefundError(
       "الأجرة لها طلب رد معلق؛ راجع الإيصالات ولا تنشئ رداً مكرراً",
     );
-  const completedOut = feeRows
-    .filter(
-      (r) =>
-        r.direction === "OUT" &&
-        r.status === "COMPLETED" &&
-        r.approvalStatus === "APPROVED",
-    )
-    .reduce((sum, r) => sum.plus(money(r.amount)), money(0));
+  const completedOutRows = feeRows.filter(
+    (r) =>
+      r.direction === "OUT" &&
+      r.status === "COMPLETED" &&
+      r.approvalStatus === "APPROVED",
+  );
+  const completedOut = completedOutRows.reduce(
+    (sum, r) => sum.plus(money(r.amount)),
+    money(0),
+  );
   const totalIn = round2(
     sources.reduce((sum, r) => sum.plus(money(r.amount)), money(0)),
   );
   const amount = round2(totalIn.minus(completedOut));
   if (!amount.gt(0))
     throw deliveryRefundError("رصيد الأجرة المحتجز صفري أو مسترد بالكامل");
+  const sourceRemaining = sources.map((s) => ({
+    row: s,
+    remaining: round2(money(s.amount)),
+  }));
+  const unmatchedOuts: typeof completedOutRows = [];
+  for (const outRow of completedOutRows) {
+    let remOut = round2(money(outRow.amount));
+    for (const entry of sourceRemaining) {
+      if (!remOut.gt(0)) break;
+      if (entry.row.paymentMethod !== outRow.paymentMethod || !entry.remaining.gt(0))
+        continue;
+      const take = entry.remaining.lt(remOut) ? entry.remaining : remOut;
+      entry.remaining = round2(entry.remaining.minus(take));
+      remOut = round2(remOut.minus(take));
+    }
+    if (remOut.gt(0)) {
+      unmatchedOuts.push({ ...outRow, amount: toDbMoney(remOut) });
+    }
+  }
+  for (const outRow of unmatchedOuts) {
+    let remOut = round2(money(outRow.amount));
+    for (const entry of sourceRemaining) {
+      if (!remOut.gt(0)) break;
+      if (!entry.remaining.gt(0)) continue;
+      const take = entry.remaining.lt(remOut) ? entry.remaining : remOut;
+      entry.remaining = round2(entry.remaining.minus(take));
+      remOut = round2(remOut.minus(take));
+    }
+  }
+  const remainingCashSources = sourceRemaining
+    .filter((e) => e.row.paymentMethod === "CASH" && e.remaining.gt(0))
+    .map((e) => e.row);
+  const hasCashRemaining = remainingCashSources.length > 0;
+  const lastRemainingCash = remainingCashSources[remainingCashSources.length - 1];
+  const cashShiftId =
+    lastRemainingCash?.shiftId == null ? null : Number(lastRemainingCash.shiftId);
   const evidence = await tx
     .select({ amount: accountingEntries.amount })
     .from(accountingEntries)
@@ -214,15 +252,26 @@ export async function loadExcessFeeSourceTx(
     );
   if (!["CASH", "CARD", "TRANSFER", "WALLET"].includes(receipt.paymentMethod))
     throw deliveryRefundError("وسيلة الأجرة لا تدعم الرد قبل التجميع");
-  const collectingShift =
-    receipt.shiftId == null
-      ? undefined
-      : (
-          await tx
-            .select()
-            .from(shifts)
-            .where(eq(shifts.id, Number(receipt.shiftId)))
-        )[0];
+  const cashShiftIds = Array.from(
+    new Set(
+      remainingCashSources
+        .map((s) => (s.shiftId == null ? null : Number(s.shiftId)))
+        .filter((id): id is number => id != null),
+    ),
+  );
+  const collectingShifts = cashShiftIds.length
+    ? await tx.select().from(shifts).where(inArray(shifts.id, cashShiftIds))
+    : [];
+  const collectingShiftById = new Map(
+    collectingShifts.map((sh) => [Number(sh.id), sh]),
+  );
+  const needsManagerApproval =
+    hasCashRemaining &&
+    remainingCashSources.some((s) => {
+      const sh =
+        s.shiftId == null ? undefined : collectingShiftById.get(Number(s.shiftId));
+      return !(sh?.status === "OPEN" && Number(sh.userId) === actor.userId);
+    });
   return {
     sourceKind: input.sourceKind,
     sourceId: input.sourceId,
@@ -236,14 +285,12 @@ export async function loadExcessFeeSourceTx(
     sourcesIncludeInv: sources.some((s) =>
       String(s.referenceNumber ?? "").startsWith("DLV-FEE-INV-"),
     ),
+    allSourceIds: sources.map((s) => Number(s.id)),
+    hasCashRemaining,
+    cashShiftId,
     receipt,
     amount: toDbMoney(amount),
-    needsManagerApproval:
-      receipt.paymentMethod === "CASH" &&
-      !(
-        collectingShift?.status === "OPEN" &&
-        Number(collectingShift.userId) === actor.userId
-      ),
+    needsManagerApproval,
   };
 }
 
@@ -375,14 +422,11 @@ export async function requestExcessFeeRefund(
     if (replay != null) return { receiptId: replay, replayed: true };
     const preview = await loadExcessFeeSourceTx(tx, input, actor);
     let cash: { shiftId: number } | null = null;
-    if (preview.receipt.paymentMethod === "CASH") {
+    if (preview.hasCashRemaining) {
       cash = await resolveBranchCashShiftTx(
         tx,
         actor.branchId,
-        input.refundShiftId ??
-          (preview.receipt.shiftId == null
-            ? null
-            : Number(preview.receipt.shiftId)),
+        input.refundShiftId ?? preview.cashShiftId,
       );
       await lockCashSourceForUpdate(tx, {
         branchId: actor.branchId,
@@ -401,9 +445,8 @@ export async function requestExcessFeeRefund(
         "تغير إيصال الأجرة أو مبلغها منذ المعاينة؛ أعد مسح المصدر",
       );
     if (
-      (current.needsManagerApproval ||
-        cash?.shiftId !== current.receipt.shiftId) &&
-      current.receipt.paymentMethod === "CASH"
+      current.hasCashRemaining &&
+      (current.needsManagerApproval || cash?.shiftId !== current.cashShiftId)
     ) {
       const manager =
         input.approvedByManagerId == null

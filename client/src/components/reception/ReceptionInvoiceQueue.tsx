@@ -454,8 +454,15 @@ export function ReceptionInvoiceQueue({
                                 paymentMode: row.paymentMode,
                                 customerName: row.customerName ?? row.contactName ?? null,
                                 customerPhone: row.customerPhone ?? row.contactPhone ?? row.deliveryPhone ?? null,
+                                hasDelivery: Boolean(row.hasDelivery),
                                 deliveryAddress: row.deliveryAddress ?? null,
                                 deliveryPhone: row.deliveryPhone ?? null,
+                                deliveryGovernorate: row.deliveryGovernorate ?? null,
+                                plannedDeliveryFee: row.plannedDeliveryFee ?? null,
+                                deliveryFeeCollection: row.deliveryFeeCollection ?? null,
+                                deliveryFree: Boolean(row.deliveryFree),
+                                deliveryWaivedAmount: row.deliveryWaivedAmount ?? null,
+                                heldDeliveryFee: row.heldDeliveryFee ?? null,
                                 consignmentStatus: row.consignmentStatus ?? null,
                               })
                             }
@@ -535,6 +542,12 @@ export function ReceptionInvoiceQueue({
             customerName: dispatchTarget.customerName ?? dispatchTarget.contactName,
             customerPhone: dispatchTarget.customerPhone ?? dispatchTarget.contactPhone ?? dispatchTarget.deliveryPhone,
             deliveryAddress: dispatchTarget.deliveryAddress,
+            governorate: dispatchTarget.deliveryGovernorate ?? null,
+            plannedDeliveryFee: dispatchTarget.plannedDeliveryFee ?? null,
+            deliveryFeeCollection: dispatchTarget.deliveryFeeCollection ?? null,
+            deliveryFree: Boolean(dispatchTarget.deliveryFree),
+            deliveryWaivedAmount: dispatchTarget.deliveryWaivedAmount ?? null,
+            heldDeliveryFee: dispatchTarget.heldDeliveryFee ?? null,
             branchId,
           }}
           onOpenChange={(open) => { if (!open) setDispatchTarget(null); }}

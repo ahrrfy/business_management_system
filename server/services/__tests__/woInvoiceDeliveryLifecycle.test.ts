@@ -2101,3 +2101,304 @@ describe("3. 2-Phase External Card Payment RBAC Parity Across 4 Roles & PrintPOS
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 });
+
+describe("4. Codex PR #1818 Held-Fee & Refund Regression", () => {
+  it("Codex P1 #1: approves CONSOLIDATION non-cash refund after reducing plannedDeliveryFee on a CARD-paid invoice and leaves net held fee at 3,000", async () => {
+    const retailCaller = callerForUser({
+      id: 3,
+      role: "cashier",
+      branchId: 1,
+      name: "كاشير التجزئة",
+      permissionsOverride: retailSpec.permissions,
+    });
+    const sale = await createConfirmedPosSale(
+      {
+        branchId: 1,
+        shiftId: 2,
+        deviceId: DEVICE_ID,
+        sourceType: "POS",
+        customerId: 1,
+        clientRequestId: nextKey("CDX-P1-1-SALE"),
+        lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
+        payment: { method: "CASH", amount: "30000.00" },
+      },
+      retailActor,
+    );
+
+    const cardAttempt = await confirmCardProof("5000.00", "SALES_COLLECTION", retailActor);
+    await retailCaller.sales.switchDeliveryMethod({
+      invoiceId: sale.invoiceId,
+      hasDelivery: true,
+      deliveryAddress: "بغداد — المنصور",
+      deliveryPhone: "07701234567",
+      deliveryFee: "5000.00",
+      deliveryFeeCollection: "COUNTER",
+      deliveryFeeTender: {
+        method: "CARD",
+        reference: nextKey("CDX-P1-1-CARD"),
+        externalPaymentAttemptId: cardAttempt,
+        externalPaymentDeviceId: DEVICE_ID,
+        channel: "SALES_COLLECTION",
+      },
+      clientRequestId: nextKey("CDX-P1-1-SW1"),
+    });
+
+    const reduced = await retailCaller.sales.switchDeliveryMethod({
+      invoiceId: sale.invoiceId,
+      hasDelivery: true,
+      deliveryAddress: "بغداد — المنصور",
+      deliveryPhone: "07701234567",
+      deliveryFee: "3000.00",
+      deliveryFeeCollection: "COUNTER",
+      confirmFeeRefund: true,
+      refundShiftId: 2,
+      clientRequestId: nextKey("CDX-P1-1-RED"),
+    });
+    expect(reduced.pendingRefundReceiptId).toBeGreaterThan(0);
+
+    await withTx((tx) =>
+      reserveExternalRefundConfirmationTx(tx, {
+        receiptId: reduced.pendingRefundReceiptId!,
+        method: "CARD",
+        reference: "CDX-P1-1-REF-2000",
+      }),
+    );
+    const approved = await approveDeliveryPaymentRefund(
+      {
+        receiptId: reduced.pendingRefundReceiptId!,
+        providerReference: "CDX-P1-1-REF-2000",
+        clientRequestId: nextKey("CDX-P1-1-APR"),
+      },
+      ownerActor,
+    );
+    expect(approved.receiptId).toBe(reduced.pendingRefundReceiptId);
+
+    const preflight = await retailCaller.sales.invoiceFeeHeldPreflight({
+      invoiceId: sale.invoiceId,
+    });
+    expect(preflight.net).toBe("3000.00");
+  });
+
+  it("Codex P1 #2: second CARD fee + pickup revert creates a fresh PENDING OUT refund instead of reusing the prior COMPLETED receipt", async () => {
+    const retailCaller = callerForUser({
+      id: 3,
+      role: "cashier",
+      branchId: 1,
+      name: "كاشير التجزئة",
+      permissionsOverride: retailSpec.permissions,
+    });
+    const sale = await createConfirmedPosSale(
+      {
+        branchId: 1,
+        shiftId: 2,
+        deviceId: DEVICE_ID,
+        sourceType: "POS",
+        customerId: 1,
+        clientRequestId: nextKey("CDX-P1-2-SALE"),
+        lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
+        payment: { method: "CASH", amount: "30000.00" },
+      },
+      retailActor,
+    );
+
+    const card1 = await confirmCardProof("4000.00", "SALES_COLLECTION", retailActor);
+    await retailCaller.sales.switchDeliveryMethod({
+      invoiceId: sale.invoiceId,
+      hasDelivery: true,
+      deliveryAddress: "بغداد",
+      deliveryPhone: "07701234567",
+      deliveryFee: "4000.00",
+      deliveryFeeCollection: "COUNTER",
+      deliveryFeeTender: {
+        method: "CARD",
+        reference: nextKey("CDX-P1-2-C1"),
+        externalPaymentAttemptId: card1,
+        externalPaymentDeviceId: DEVICE_ID,
+        channel: "SALES_COLLECTION",
+      },
+      clientRequestId: nextKey("CDX-P1-2-SW1"),
+    });
+
+    const rev1 = await retailCaller.sales.switchDeliveryMethod({
+      invoiceId: sale.invoiceId,
+      hasDelivery: false,
+      confirmFeeRefund: true,
+      refundShiftId: 2,
+      clientRequestId: nextKey("CDX-P1-2-REV1"),
+    });
+    expect(rev1.pendingRefundReceiptId).toBeGreaterThan(0);
+
+    await withTx((tx) =>
+      reserveExternalRefundConfirmationTx(tx, {
+        receiptId: rev1.pendingRefundReceiptId!,
+        method: "CARD",
+        reference: "CDX-P1-2-REF1",
+      }),
+    );
+    await approveDeliveryPaymentRefund(
+      {
+        receiptId: rev1.pendingRefundReceiptId!,
+        providerReference: "CDX-P1-2-REF1",
+        clientRequestId: nextKey("CDX-P1-2-APR1"),
+      },
+      ownerActor,
+    );
+
+    // Collect a second CARD fee (6,000) on the same invoice and revert to pickup again
+    const card2 = await confirmCardProof("6000.00", "SALES_COLLECTION", retailActor);
+    await retailCaller.sales.switchDeliveryMethod({
+      invoiceId: sale.invoiceId,
+      hasDelivery: true,
+      deliveryAddress: "بغداد",
+      deliveryPhone: "07701234567",
+      deliveryFee: "6000.00",
+      deliveryFeeCollection: "COUNTER",
+      deliveryFeeTender: {
+        method: "CARD",
+        reference: nextKey("CDX-P1-2-C2"),
+        externalPaymentAttemptId: card2,
+        externalPaymentDeviceId: DEVICE_ID,
+        channel: "SALES_COLLECTION",
+      },
+      clientRequestId: nextKey("CDX-P1-2-SW2"),
+    });
+
+    const rev2 = await retailCaller.sales.switchDeliveryMethod({
+      invoiceId: sale.invoiceId,
+      hasDelivery: false,
+      confirmFeeRefund: true,
+      refundShiftId: 2,
+      clientRequestId: nextKey("CDX-P1-2-REV2"),
+    });
+    expect(rev2.pendingRefundReceiptId).toBeGreaterThan(rev1.pendingRefundReceiptId!);
+
+    const [newRefundRow] = await db()
+      .select()
+      .from(s.receipts)
+      .where(eq(s.receipts.id, rev2.pendingRefundReceiptId!));
+    expect(newRefundRow).toMatchObject({
+      direction: "OUT",
+      status: "PENDING",
+      paymentMethod: "CARD",
+      amount: "6000.00",
+    });
+
+    await withTx((tx) =>
+      reserveExternalRefundConfirmationTx(tx, {
+        receiptId: rev2.pendingRefundReceiptId!,
+        method: "CARD",
+        reference: "CDX-P1-2-REF2",
+      }),
+    );
+    await approveDeliveryPaymentRefund(
+      {
+        receiptId: rev2.pendingRefundReceiptId!,
+        providerReference: "CDX-P1-2-REF2",
+        clientRequestId: nextKey("CDX-P1-2-APR2"),
+      },
+      ownerActor,
+    );
+
+    const preflightAfter = await retailCaller.sales.invoiceFeeHeldPreflight({
+      invoiceId: sale.invoiceId,
+    });
+    expect(preflightAfter.net).toBe("0.00");
+  });
+
+  it("Codex P2 #3: mixed CASH (3,000) + CARD (2,000) requestExcessFeeRefund refunds CASH from drawer and creates PENDING non-cash refund cleanly", async () => {
+    const retailCaller = callerForUser({
+      id: 3,
+      role: "cashier",
+      branchId: 1,
+      name: "كاشير التجزئة",
+      permissionsOverride: retailSpec.permissions,
+    });
+    const sale = await createConfirmedPosSale(
+      {
+        branchId: 1,
+        shiftId: 2,
+        deviceId: DEVICE_ID,
+        sourceType: "POS",
+        customerId: 1,
+        clientRequestId: nextKey("CDX-P2-3-SALE"),
+        lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
+        payment: { method: "CASH", amount: "30000.00" },
+      },
+      retailActor,
+    );
+
+    await retailCaller.sales.switchDeliveryMethod({
+      invoiceId: sale.invoiceId,
+      hasDelivery: true,
+      deliveryAddress: "بغداد — الكرادة",
+      deliveryPhone: "07701234567",
+      deliveryFee: "3000.00",
+      deliveryFeeCollection: "COUNTER",
+      deliveryFeeTender: { method: "CASH", shiftId: 2 },
+      clientRequestId: nextKey("CDX-P2-3-CASH"),
+    });
+
+    const cardTopup = await confirmCardProof("2000.00", "SALES_COLLECTION", retailActor);
+    await retailCaller.sales.switchDeliveryMethod({
+      invoiceId: sale.invoiceId,
+      hasDelivery: true,
+      deliveryAddress: "بغداد — الكرادة",
+      deliveryPhone: "07701234567",
+      deliveryFee: "5000.00",
+      deliveryFeeCollection: "COUNTER",
+      deliveryFeeTender: {
+        method: "CARD",
+        reference: nextKey("CDX-P2-3-CARD"),
+        externalPaymentAttemptId: cardTopup,
+        externalPaymentDeviceId: DEVICE_ID,
+        channel: "SALES_COLLECTION",
+      },
+      clientRequestId: nextKey("CDX-P2-3-TOPUP"),
+    });
+
+    const [invRow] = await db()
+      .select()
+      .from(s.invoices)
+      .where(eq(s.invoices.id, sale.invoiceId));
+    const drawerBefore = await drawerNetForShift(2);
+
+    const preview = await previewExcessFeeRefund(
+      { documentNumber: invRow!.invoiceNumber },
+      retailActor,
+    );
+    expect(preview.eligible).toBe(true);
+    if (!preview.eligible) throw new Error("expected eligible mixed excess fee refund");
+    expect(preview.amount).toBe("5000.00");
+
+    await requestExcessFeeRefund(
+      {
+        sourceKind: "INVOICE",
+        sourceId: sale.invoiceId,
+        reason: "رد فائض أجرة مختلط نقد + بطاقة",
+        clientRequestId: nextKey("CDX-P2-3-REQ"),
+        expectedReceiptId: preview.receipt!.id,
+        expectedAmount: preview.amount,
+        refundShiftId: 2,
+      },
+      retailActor,
+    );
+
+    const drawerAfter = await drawerNetForShift(2);
+    expect(money(drawerBefore).minus(money(drawerAfter)).toFixed(2)).toBe("3000.00");
+
+    const outRefunds = await db()
+      .select()
+      .from(s.receipts)
+      .where(
+        and(
+          eq(s.receipts.invoiceId, sale.invoiceId),
+          eq(s.receipts.direction, "OUT"),
+          like(s.receipts.referenceNumber, `DLV-FEE-INV-${sale.invoiceId}%`),
+        ),
+      );
+    const cashRefund = outRefunds.find((r) => r.paymentMethod === "CASH");
+    const cardRefund = outRefunds.find((r) => r.paymentMethod === "CARD");
+    expect(cashRefund).toMatchObject({ status: "COMPLETED", shiftId: 2, amount: "3000.00" });
+    expect(cardRefund).toMatchObject({ status: "PENDING", amount: "2000.00" });
+  });
+});
