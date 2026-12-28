@@ -378,7 +378,6 @@ async function validateAndLockDeliveryRefundSourceTx(
         "الرد يتجاوز صافي مقبوضات الأجور الإضافية أو يخالف وسيلة القبض الأصلية",
       );
   } else {
-    const currentSourceIds = new Set(note.sourceReceiptIds.map(Number));
     const cap = await loadRefundCaps(tx, note.invoiceId, { lock: true });
     const altGoodsOuts = await tx
       .select({
@@ -397,14 +396,40 @@ async function validateAndLockDeliveryRefundSourceTx(
         ),
       )
       .for("update");
+    const legacySourceIds = Array.from(
+      new Set(
+        altGoodsOuts.flatMap((out) => {
+          const attr = parseRefundOutAttribution(out.internalNote);
+          return attr && !attr.originalMethod ? attr.sourceReceiptIds : [];
+        }),
+      ),
+    );
+    const legacySourceRows =
+      legacySourceIds.length > 0
+        ? await tx
+            .select({
+              id: receipts.id,
+              paymentMethod: receipts.paymentMethod,
+            })
+            .from(receipts)
+            .where(inArray(receipts.id, legacySourceIds))
+        : [];
+    const legacyMethodById = new Map(
+      legacySourceRows.map((r) => [Number(r.id), r.paymentMethod]),
+    );
     const altConsumedOnMethod = altGoodsOuts
-      .filter((out) =>
-        isOutAttributableToSourcePool(
-          out,
-          currentSourceIds,
-          currentRefund.paymentMethod,
-        ),
-      )
+      .filter((out) => {
+        const attr = parseRefundOutAttribution(out.internalNote);
+        if (attr?.originalMethod) {
+          return attr.originalMethod === currentRefund.paymentMethod;
+        }
+        if (attr && attr.sourceReceiptIds.length > 0) {
+          return attr.sourceReceiptIds.some(
+            (id) => legacyMethodById.get(id) === currentRefund.paymentMethod,
+          );
+        }
+        return out.paymentMethod === currentRefund.paymentMethod;
+      })
       .reduce((s, r) => s.plus(money(r.amount)), money(0));
     const effectiveMethodCap = (
       cap.netByMethod.get(currentRefund.paymentMethod as NonCashRail) ??
