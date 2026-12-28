@@ -102,7 +102,11 @@ export function AttendanceStatementSummary({
                     )}
                   </div>
                   <bdi dir="ltr" className="tabular-nums font-bold text-[var(--sem-neg)] shrink-0">
-                    −{iqd(line.deductedInRun ?? line.deducted ?? line.dueAmount ?? line.amount ?? 0)} د.ع
+                    −{iqd(
+                      snap
+                        ? (line.deductedInRun ?? line.deducted ?? line.dueAmount ?? line.amount ?? 0)
+                        : (line.dueAmount ?? line.deducted ?? line.deductedInRun ?? line.amount ?? 0),
+                    )} د.ع
                   </bdi>
                 </div>
               ))}

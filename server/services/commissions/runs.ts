@@ -26,6 +26,7 @@ import {
   employeeAdvanceRepaymentRequests,
   employeeAdvances,
   employees,
+  payrollItems,
   payrollRuns,
 } from "../../../drizzle/schema";
 import type { Tx } from "../../db";
@@ -38,6 +39,10 @@ import { logAuditTx } from "../auditService";
 import { resolveSelfDealingActorTx } from "../hr/selfDealingGuard";
 import { postEntry } from "../ledgerService";
 import { money, round2, toDbMoney } from "../money";
+import {
+  markReopenedDraftNeedsRegenerateTx,
+  recomputeRunTotals,
+} from "../payroll/helpers";
 import {
   prelockDraftPayrollRunsForEmployeeTx,
   recomputeDraftPayrollItemTx,
@@ -500,7 +505,11 @@ export async function reopenOrReverseRun(
     }
 
     const [preview] = await tx
-      .select({ id: commissionRuns.id, period: commissionRuns.period })
+      .select({
+        id: commissionRuns.id,
+        period: commissionRuns.period,
+        payrollRunId: commissionRuns.payrollRunId,
+      })
       .from(commissionRuns)
       .where(eq(commissionRuns.id, runId))
       .limit(1);
@@ -538,8 +547,20 @@ export async function reopenOrReverseRun(
             : like(employeeAdvances.note, `%(COMMISSION_CLAWBACK)%#${runId} /%`),
         ),
       );
+    const previewDraftPayrollEmpIds =
+      preview.payrollRunId != null
+        ? (
+            await tx
+              .select({ employeeId: payrollItems.employeeId })
+              .from(payrollItems)
+              .where(eq(payrollItems.runId, Number(preview.payrollRunId)))
+          ).map((r) => Number(r.employeeId))
+        : [];
     const affectedEmpIds = Array.from(
-      new Set(previewAdvances.map((a) => Number(a.employeeId))),
+      new Set([
+        ...previewAdvances.map((a) => Number(a.employeeId)),
+        ...previewDraftPayrollEmpIds,
+      ]),
     ).sort((a, b) => a - b);
     if (affectedEmpIds.length > 0) {
       await tx
@@ -558,6 +579,7 @@ export async function reopenOrReverseRun(
       .select({
         id: payrollRuns.id,
         status: payrollRuns.status,
+        revisionNo: payrollRuns.revisionNo,
       })
       .from(payrollRuns)
       .where(eq(payrollRuns.period, preview.period))
@@ -595,12 +617,17 @@ export async function reopenOrReverseRun(
 
     // ١) حارس الالتقاط في مسيّر رواتب معتمد أو مدفوع
     let requiresPayrollRegeneration = false;
+    let draftPayrollToClear: { id: number; revisionNo: number } | null = null;
     if (run.payrollRunId != null) {
       const [capturedPayroll] =
         payroll && Number(payroll.id) === Number(run.payrollRunId)
           ? [payroll]
           : await tx
-              .select({ id: payrollRuns.id, status: payrollRuns.status })
+              .select({
+                id: payrollRuns.id,
+                status: payrollRuns.status,
+                revisionNo: payrollRuns.revisionNo,
+              })
               .from(payrollRuns)
               .where(eq(payrollRuns.id, Number(run.payrollRunId)))
               .for("update")
@@ -620,6 +647,10 @@ export async function reopenOrReverseRun(
       }
       if (capturedPayroll?.status === "draft") {
         requiresPayrollRegeneration = true;
+        draftPayrollToClear = {
+          id: Number(capturedPayroll.id),
+          revisionNo: Number(capturedPayroll.revisionNo ?? 0),
+        };
       }
     }
 
@@ -763,8 +794,47 @@ export async function reopenOrReverseRun(
         await recomputeDraftPayrollItemTx(tx, {
           employeeId: Number(adv.employeeId),
           period: run.period,
+          employeeAlreadyLocked: affectedEmpIds.includes(Number(adv.employeeId)),
         });
       }
+    }
+
+    // ٤) تصفير العمولات الملتقطة وإعادة احتساب بنود مسودة المسيّر ذرّياً قبل فك الربط
+    if (draftPayrollToClear) {
+      const draftCommissionItems = await tx
+        .select({
+          id: payrollItems.id,
+          employeeId: payrollItems.employeeId,
+          commission: payrollItems.commission,
+        })
+        .from(payrollItems)
+        .where(
+          and(
+            eq(payrollItems.runId, draftPayrollToClear.id),
+            eq(payrollItems.revisionNo, draftPayrollToClear.revisionNo),
+          ),
+        )
+        .for("update");
+      let clearedAnyCommission = false;
+      for (const it of draftCommissionItems) {
+        if (!money(it.commission).isZero()) {
+          await tx
+            .update(payrollItems)
+            .set({ commission: "0.00" })
+            .where(eq(payrollItems.id, Number(it.id)));
+          await recomputeDraftPayrollItemTx(tx, {
+            employeeId: Number(it.employeeId),
+            runId: draftPayrollToClear.id,
+            itemId: Number(it.id),
+            employeeAlreadyLocked: affectedEmpIds.includes(Number(it.employeeId)),
+          });
+          clearedAnyCommission = true;
+        }
+      }
+      if (clearedAnyCommission) {
+        await recomputeRunTotals(tx, draftPayrollToClear.id);
+      }
+      await markReopenedDraftNeedsRegenerateTx(tx, run.period);
     }
 
     const cleanedNotes = run.notes

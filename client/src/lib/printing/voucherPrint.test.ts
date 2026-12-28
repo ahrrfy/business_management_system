@@ -264,6 +264,43 @@ describe("voucherPrint & thermal brand-first engine", () => {
           net: "900000",
         },
       }),
+      buildAttendanceStatementThermalDoc({
+        employeeId: 9,
+        employeeName: "سجاد كريم",
+        period: "2026-12",
+        from: "2026-12-01",
+        to: "2026-12-31",
+        amountDue: "900000",
+        totals: {
+          scheduledHours: "208",
+          payableHours: "208",
+          unpaidHours: "0",
+          basePay: "900000",
+          overtimeHours: "0",
+          overtimePay: "0",
+          absentDays: 0,
+          unpaidLeaveDays: 0,
+          shortHours: "0",
+          reviewDays: 0,
+        },
+        advances: {
+          totalDue: "150000.00",
+          totalDeducted: "0.00",
+          lines: [
+            {
+              id: 2,
+              sourceType: "SALARY_ADVANCE",
+              amount: "150000.00",
+              remaining: "150000.00",
+              dueAmount: "150000.00",
+              deductedInRun: "0.00",
+              payrollPeriod: "2026-12",
+              voucherNumber: "PV-2026-088",
+            },
+          ],
+        },
+        payrollSnapshot: null,
+      }),
       buildTerminationSettlementThermalDoc({
         id: 14,
         employeeName: "زيد كريم",
@@ -334,5 +371,16 @@ describe("voucherPrint & thermal brand-first engine", () => {
       expect(html).toContain(CO.short);
       expect(html).toContain(doc.title);
     }
+
+    // Without a payrollSnapshot, thermal attendance statement must display dueAmount (150,000), not zero deductedInRun.
+    const liveAdvanceDoc = docs.find((d) =>
+      d.meta?.some((m) => m.includes("سجاد كريم")),
+    );
+    expect(liveAdvanceDoc).toBeDefined();
+    expect(
+      liveAdvanceDoc?.rows?.some(
+        (r) => r[0].includes("PV-2026-088") && r[1].includes("150,000"),
+      ),
+    ).toBe(true);
   });
 });

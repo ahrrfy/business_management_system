@@ -268,7 +268,11 @@ export function printAttendanceStatement(d: AttendanceStatementData, days: State
                   ]
                     .filter(Boolean)
                     .join(" — "),
-                  deducted: `−${fmt(l.deductedInRun ?? l.deducted ?? l.dueAmount ?? l.amount ?? "0")}`,
+                  deducted: `−${fmt(
+                    snap
+                      ? (l.deductedInRun ?? l.deducted ?? l.dueAmount ?? l.amount ?? "0")
+                      : (l.dueAmount ?? l.deducted ?? l.deductedInRun ?? l.amount ?? "0"),
+                  )}`,
                   rem: l.remaining != null ? fmt(l.remaining) : "—",
                 })),
                 { hideIndex: true },
@@ -372,7 +376,11 @@ export function buildAttendanceStatementThermalDoc(
     ...(snap && D(snap.deductions).gt(0) ? [["استقطاعات المسيّر", `−${fmt(snap.deductions)} د.ع`]] : []),
     ...(adv?.lines ?? []).map((l) => [
       `سلفة ${l.voucherNumber || (l.id != null ? `#${l.id}` : "")}`,
-      `−${fmt(l.deductedInRun ?? l.deducted ?? l.dueAmount ?? l.amount ?? "0")} د.ع`,
+      `−${fmt(
+        snap
+          ? (l.deductedInRun ?? l.deducted ?? l.dueAmount ?? l.amount ?? "0")
+          : (l.dueAmount ?? l.deducted ?? l.deductedInRun ?? l.amount ?? "0"),
+      )} د.ع`,
     ]),
   ];
 

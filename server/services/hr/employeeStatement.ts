@@ -760,6 +760,7 @@ export async function getEmployeeStatement(input: EmployeeStatementInput) {
     voucherNumber: string | null;
     amount: string;
     remaining: string;
+    dueAmount: string;
     deductedInRun: string;
     grantedAt: string | null;
     payrollPeriod: string | null;
@@ -942,6 +943,7 @@ export async function getEmployeeStatement(input: EmployeeStatementInput) {
         voucherNumber: active?.voucherNumber ?? settled?.row.voucherNumber ?? null,
         amount: toDbMoney(money(active?.amount ?? settled!.row.amount)),
         remaining: toDbMoney(money(active?.remaining ?? settled!.row.remaining)),
+        dueAmount: toDbMoney(dueForLine),
         deductedInRun: toDbMoney(deducted),
         grantedAt: grantedAtYmd,
         payrollPeriod:

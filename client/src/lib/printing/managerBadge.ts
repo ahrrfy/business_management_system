@@ -372,7 +372,14 @@ export async function printManagerBadge(
   format: ManagerBadgePrintFormat = "card",
   options?: PrintWindowOptions,
 ): Promise<boolean> {
-  if (format === "thermal-58" || format === "thermal" || format === "thermal-80") {
+  if (format === "thermal-58") {
+    return openPrintWindow(
+      buildManagerBadgeThermalHtml(data, { paperWidth: "58mm" }),
+      "width=340,height=640",
+      options,
+    );
+  }
+  if (format === "thermal" || format === "thermal-80") {
     const res = await printDoc(buildManagerBadgeThermalDoc(data), options);
     return res.ok;
   }

@@ -26,6 +26,7 @@ import {
   invoiceItems,
   invoices,
   onlineOrders,
+  payrollObligations,
   payrollRuns,
   products,
   productVariants,
@@ -102,14 +103,68 @@ function derivePayoutState(opts: {
   runStatus: "draft" | "approved";
   payrollRunId: number | null;
   payrollStatus: string | null;
+  employeePayrollPaid?: boolean | null;
   hasStandaloneReceipt: boolean;
 }): CommissionPayoutState {
   if (opts.runStatus !== "approved") return "draft";
   if (opts.hasStandaloneReceipt) return "standalone_paid";
   if (opts.payrollRunId != null) {
-    return opts.payrollStatus === "paid" ? "payroll_paid" : "payroll_captured";
+    const isPaid =
+      opts.employeePayrollPaid != null
+        ? opts.employeePayrollPaid
+        : opts.payrollStatus === "paid";
+    return isPaid ? "payroll_paid" : "payroll_captured";
   }
   return "approved_pending";
+}
+
+/**
+ * اشتقاق حالة صرف الراتب لكل موظف على حدة من التزامات صافي الراتب (`payrollObligations`)
+ * حتى لا تُصنَّف عمولة موظفٍ صُرف راتبه جزئياً عبر `payroll.pay(itemIds)` كمعلّقة لحين صرف بقية الموظفين.
+ */
+async function loadEmployeePayrollPaidMap(
+  db: DB | Tx,
+  employeeId: number,
+  rows: Array<{ payrollRunId: number | null; payrollRevisionNo: number | null }>,
+): Promise<Map<number, boolean>> {
+  const revByRunId = new Map<number, number>();
+  for (const r of rows) {
+    if (r.payrollRunId != null) {
+      revByRunId.set(Number(r.payrollRunId), Number(r.payrollRevisionNo ?? 0));
+    }
+  }
+  const runIds = Array.from(revByRunId.keys());
+  const paidByRunId = new Map<number, boolean>();
+  if (runIds.length === 0) return paidByRunId;
+
+  const obligations = await db
+    .select({
+      runId: payrollObligations.runId,
+      revisionNo: payrollObligations.revisionNo,
+      status: payrollObligations.status,
+      remainingAmount: payrollObligations.remainingAmount,
+    })
+    .from(payrollObligations)
+    .where(
+      and(
+        inArray(payrollObligations.runId, runIds),
+        eq(payrollObligations.employeeId, employeeId),
+        eq(payrollObligations.kind, "SALARY_NET"),
+        ne(payrollObligations.status, "REVERSED"),
+      ),
+    );
+
+  for (const ob of obligations) {
+    if (ob.runId == null) continue;
+    const rid = Number(ob.runId);
+    const expectedRev = revByRunId.get(rid);
+    if (expectedRev != null && Number(ob.revisionNo ?? 0) !== expectedRev) continue;
+    const settled = ob.status === "SETTLED" || money(ob.remainingAmount).lte(0);
+    // إذا وُجد أكثر من سجل غير معكوس لنفس (المسيّر، الموظف)، يُعدّ مدفوعاً فقط إن سُدّد الكل.
+    const prev = paidByRunId.get(rid);
+    paidByRunId.set(rid, prev == null ? settled : prev && settled);
+  }
+  return paidByRunId;
 }
 
 export interface LeaderboardRow {
@@ -459,6 +514,7 @@ export async function getMyStatus(userId: number, period?: string): Promise<MySt
         computedAt: commissionRuns.computedAt,
         payrollRunId: commissionRuns.payrollRunId,
         payrollStatus: payrollRuns.status,
+        payrollRevisionNo: payrollRuns.revisionNo,
         baseSales: commissionRunLines.baseSales,
         baseReturns: commissionRunLines.baseReturns,
         baseConsignDeduction: commissionRunLines.baseConsignDeduction,
@@ -612,9 +668,20 @@ export async function getMyStatus(userId: number, period?: string): Promise<MySt
     }
   }
 
+  const employeePayrollPaidByRunId = await loadEmployeePayrollPaidMap(
+    db,
+    employeeId,
+    lineRows.map((l) => ({
+      payrollRunId: l.payrollRunId != null ? Number(l.payrollRunId) : null,
+      payrollRevisionNo:
+        l.payrollRevisionNo != null ? Number(l.payrollRevisionNo) : null,
+    })),
+  );
+
   const toHistoryRow = (l: (typeof lineRows)[number]): MyHistoryRow => {
     const receipt = standaloneMapsByRun.get(Number(l.runId))?.get(Number(l.lineId)) ?? null;
     const parsed = parseLineDetailSummary(l.detail, l.planName, l.planBasis ?? null);
+    const prId = l.payrollRunId != null ? Number(l.payrollRunId) : null;
     return {
       runId: Number(l.runId),
       lineId: Number(l.lineId),
@@ -624,8 +691,12 @@ export async function getMyStatus(userId: number, period?: string): Promise<MySt
       status: l.status,
       payoutState: derivePayoutState({
         runStatus: l.status,
-        payrollRunId: l.payrollRunId != null ? Number(l.payrollRunId) : null,
+        payrollRunId: prId,
         payrollStatus: l.payrollStatus ?? null,
+        employeePayrollPaid:
+          prId != null && employeePayrollPaidByRunId.has(prId)
+            ? employeePayrollPaidByRunId.get(prId)!
+            : null,
         hasStandaloneReceipt: receipt != null,
       }),
       payrollRunId: l.payrollRunId != null ? Number(l.payrollRunId) : null,
@@ -836,6 +907,7 @@ export async function getEmployeeCommissionSummary(
         computedAt: commissionRuns.computedAt,
         payrollRunId: commissionRuns.payrollRunId,
         payrollStatus: payrollRuns.status,
+        payrollRevisionNo: payrollRuns.revisionNo,
         baseSales: commissionRunLines.baseSales,
         baseReturns: commissionRunLines.baseReturns,
         baseConsignDeduction: commissionRunLines.baseConsignDeduction,
@@ -963,6 +1035,16 @@ export async function getEmployeeCommissionSummary(
     }
   }
 
+  const employeePayrollPaidByRunId = await loadEmployeePayrollPaidMap(
+    db,
+    employeeId,
+    lineRows.map((l) => ({
+      payrollRunId: l.payrollRunId != null ? Number(l.payrollRunId) : null,
+      payrollRevisionNo:
+        l.payrollRevisionNo != null ? Number(l.payrollRevisionNo) : null,
+    })),
+  );
+
   let totalEarned = new Decimal(0);
   let totalClawbacks = new Decimal(0);
   let totalPaidPayroll = new Decimal(0);
@@ -972,10 +1054,15 @@ export async function getEmployeeCommissionSummary(
   const history = lineRows.map((l) => {
     const receipt = standaloneMapsByRun.get(Number(l.runId))?.get(Number(l.lineId)) ?? null;
     const parsed = parseLineDetailSummary(l.detail, l.planName, l.planBasis ?? null);
+    const prId = l.payrollRunId != null ? Number(l.payrollRunId) : null;
     const payoutState = derivePayoutState({
       runStatus: l.status,
-      payrollRunId: l.payrollRunId != null ? Number(l.payrollRunId) : null,
+      payrollRunId: prId,
       payrollStatus: l.payrollStatus ?? null,
+      employeePayrollPaid:
+        prId != null && employeePayrollPaidByRunId.has(prId)
+          ? employeePayrollPaidByRunId.get(prId)!
+          : null,
       hasStandaloneReceipt: receipt != null,
     });
     const commDec = money(l.commissionAmount);
