@@ -1,6 +1,7 @@
-import { and, desc, eq, isNotNull, lt, lte, sql } from "drizzle-orm";
+import { and, desc, eq, isNotNull, isNull, lt, lte, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
+import { getOperationPermission } from "@shared/operationPermissions";
 import { employeeContracts, employees, type EmployeeContract } from "../../drizzle/schema";
 import { logAuditTx } from "./auditService";
 import { getDb, type Tx } from "../db";
@@ -221,6 +222,32 @@ export async function createEmployeeContract(
       },
     );
     validateContractDates(input);
+
+    const [existingDraft] = await tx
+      .select({
+        id: employeeContracts.id,
+        contractNumber: employeeContracts.contractNumber,
+      })
+      .from(employeeContracts)
+      .where(
+        and(
+          eq(employeeContracts.employeeId, input.employeeId),
+          eq(employeeContracts.status, "DRAFT"),
+          isNull(employeeContracts.approvedAt),
+        ),
+      )
+      .for("update")
+      .limit(1);
+    if (existingDraft) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "يوجد عقد عمل بوضع مسودة غير معتمدة لهذا الموظف بالفعل",
+          why: `لا يمكن إنشاء مسودة عقد جديدة قبل اعتماد أو إلغاء المسودة القائمة${existingDraft.contractNumber ? ` (${existingDraft.contractNumber})` : ` (#${existingDraft.id})`}`,
+          doThis: "اعتمد المسودة القائمة أو ألغِها أولاً ثم أنشئ العقد الجديد",
+        }),
+      });
+    }
 
     // التحقق من فترة التجربة: لا تتجاوز 3 أشهر (المادة 33 من قانون العمل العراقي)
     if (input.probationEndDate) {
@@ -518,6 +545,107 @@ export async function terminateEmployeeContract(
     );
 
     return { id, status: "TERMINATED", cancelledScheduled: reviewedDraft };
+  });
+}
+
+/**
+ * إلغاء مسودة عقد عمل غير معتمدة (`status = "DRAFT" && approvedAt IS NULL`):
+ * - لا يمسّ أي عقد سارٍ أو حقول راتب الموظف، ولا يشترط فتح الفترة المحاسبية (صفر أثر محاسبي).
+ * - ينقل المسودة إلى `TERMINATED` (وفق التعداد المعتمد للمخطّط) مع توثيق السبب وسجل التدقيق.
+ */
+export async function cancelDraftEmployeeContract(
+  actor: MaybeScopedActor,
+  id: number,
+  reason: string,
+) {
+  const cleanReason = reason?.trim() ?? "";
+  if (cleanReason.length < 3 || cleanReason.length > 500) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "سبب إلغاء مسودة العقد غير مستوفٍ",
+        why: "يلزم إدخال سبب واضح لإلغاء المسودة بطول لا يقل عن 3 أحرف ولا يتجاوز 500 حرف",
+        doThis: "اكتب سبب إلغاء المسودة وأعد المحاولة",
+      }),
+    });
+  }
+
+  return withTx(async (tx) => {
+    const cancelOpPath = getOperationPermission("hrEnterprise.contracts.cancel")
+      ? "hrEnterprise.contracts.cancel"
+      : "hrEnterprise.contracts.terminate";
+    const currentActor = await resolveHrActorTx(tx, actor, cancelOpPath);
+    const { contract: c, employee } = await lockEmployeeContractTx(
+      tx,
+      currentActor,
+      id,
+    );
+
+    if (!c || !employee) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر إلغاء مسودة العقد",
+          why: "العقد المطلوب غير موجود في سجلات الموظفين",
+          doThis: "تحقّق من قائمة عقود الموظف وأعد المحاولة",
+        }),
+      });
+    }
+
+    assertNotSelfBeneficiary(
+      { userId: currentActor.userId, isOwner: currentActor.isOwner === true },
+      employee.userId,
+      {
+        what: "غير مصرّح بإلغاء مسودة عقدك الشخصي",
+        why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر تعديل أو إلغاء مسودة عقدك الشخصي لغير المالك النشط",
+        doThis: "اطلب من مالك النظام أو مسؤول الموارد البشرية المختص تنفيذ الإجراء",
+      },
+    );
+
+    if (c.status !== "DRAFT" || c.approvedAt != null) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "لا يمكن إلغاء هذه المسودة",
+          why:
+            c.status === "DRAFT" && c.approvedAt != null
+              ? "هذا العقد معتمد ومؤجل السريان؛ استخدم إجراء «إلغاء العقد المؤجل» بدلاً من إلغاء المسودة"
+              : `حالة العقد الحالية هي (${c.status}) وليست مسودة غير معتمدة`,
+          doThis: "يمكن إلغاء مسودات العقود غير المعتمدة فقط من هذا الإجراء",
+        }),
+      });
+    }
+
+    const todayStr = baghdadToday();
+    const updatedTerms =
+      `${c.terms || ""}\n[أُلغيت مسودة العقد بتاريخ ${todayStr}: ${cleanReason}]`.trim();
+
+    await tx
+      .update(employeeContracts)
+      .set({ status: "TERMINATED", terms: updatedTerms })
+      .where(eq(employeeContracts.id, id));
+
+    await logAuditTx(
+      tx,
+      { userId: currentActor.userId, branchId: c.branchId },
+      {
+        action: "employeeContract.cancelDraft",
+        entityType: "employeeContract",
+        entityId: String(id),
+        oldValue: {
+          status: c.status,
+          startDate: c.startDate,
+          endDate: c.endDate,
+        },
+        newValue: {
+          mode: "CANCEL_DRAFT",
+          status: "TERMINATED",
+          reason: cleanReason,
+        },
+      },
+    );
+
+    return { id, status: "TERMINATED" as const, cancelledDraft: true as const };
   });
 }
 

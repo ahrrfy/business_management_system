@@ -68,6 +68,7 @@ vi.mock("wouter", () => ({
     </a>
   ),
   useLocation: () => ["/hr/employees/37", vi.fn()],
+  useSearch: () => "",
   useParams: () => ({ id: "37" }),
 }));
 

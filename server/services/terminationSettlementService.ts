@@ -1,6 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import Decimal from "decimal.js";
-import { and, asc, desc, eq, inArray, like } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, like, ne } from "drizzle-orm";
 import { appErrorMessage } from "@shared/errors";
 import { fullEmployeeName } from "@shared/hr";
 import {
@@ -556,7 +556,6 @@ export async function recognizeTerminationSettlementTx(
       message: "استحقاق تسوية نهاية الخدمة مثبت مسبقاً.",
     });
   }
-  await assertPeriodOpen(tx, input.recognizedAt);
 
   const evidenceNote = input.evidenceNote.trim();
   if (!input.zeroAmountsAttested || evidenceNote.length < 10) {
@@ -1011,6 +1010,7 @@ export async function recognizeTerminationSettlementTx(
     provisionAvailable.gt(0) ||
     effectiveExcessHandling === "WRITE_OFF_WITH_WAIVER";
   if (hasRecognitionEffect) {
+    await assertPeriodOpen(tx, input.recognizedAt);
     // Clear each historical branch's provision in that same branch and move
     // it through inter-branch clearing. Its event owns only that branch's EOS
     // allocations, so reversal can reconstruct the exact branch snapshot.
@@ -1574,11 +1574,34 @@ async function assertActiveOwner(
   if (!row?.isActive || !row.isOwner) {
     throw new TRPCError({ code: "FORBIDDEN", message: `${operation}: يلزم مالك نشط.` });
   }
-  if (forbidden.filter((id): id is number => id != null).map(Number).includes(Number(row.id))) {
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message: `${operation}: يلزم مالك مستقل عن مُنشئ/مثبت التسوية.`,
-    });
+  const isSelfMaker = forbidden
+    .filter((id): id is number => id != null)
+    .map(Number)
+    .includes(Number(row.id));
+  if (isSelfMaker) {
+    // فصل المهام عند وجود مالك نشط آخر، مع منع الباب المغلق في المنشآت ذات المالك النشط الوحيد
+    const [otherActiveOwner] = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(
+        and(
+          eq(users.isOwner, true),
+          eq(users.isActive, true),
+          ne(users.id, Number(row.id)),
+        ),
+      )
+      .for("share")
+      .limit(1);
+    if (otherActiveOwner) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: `${operation}: يلزم مالك مستقل عن مُنشئ/مثبت التسوية`,
+          why: "يوجد مالك نشط آخر في النظام فيلزم تطبيق فصل المهام بين المُنشئ والمعتمِد للعكس",
+          doThis: "اطلب من المالك النشط الآخر تنفيذ عملية العكس",
+        }),
+      });
+    }
   }
 }
 

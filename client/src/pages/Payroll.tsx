@@ -218,14 +218,11 @@ export default function Payroll() {
       const pendingAdvanceCount =
         (readinessWarnings?.pendingLoanRequests?.length ?? 0) +
         (readinessWarnings?.pendingAdvanceReceipts?.length ?? 0);
-      const zeroExemptCount =
-        readinessWarnings?.zeroAttendanceExemptEmployees?.length ?? 0;
-      if (openCount > 0 || unmappedCount > 0 || pendingAdvanceCount > 0 || zeroExemptCount > 0) {
+      if (openCount > 0 || unmappedCount > 0 || pendingAdvanceCount > 0) {
         const details: string[] = [];
         if (openCount > 0) details.push(`${openCount} موظف بأيام بلا انصراف`);
         if (unmappedCount > 0) details.push(`${unmappedCount} بصمة غير مربوطة بموظف`);
         if (pendingAdvanceCount > 0) details.push(`${pendingAdvanceCount} طلب/سند سلفة غير مصروف`);
-        if (zeroExemptCount > 0) details.push(`${zeroExemptCount} موظف راتب ثابت بصفر حضور`);
         notify.warn(
           `تم توليد مسوّدة المسيّر — ${details.join(" و ")}`,
           "يُرجى مراجعة الحضور والسلف وتأكيد الجاهزية قبل اعتماد الاستحقاق.",
@@ -290,21 +287,16 @@ export default function Payroll() {
     { period: run?.period ?? "" },
     { enabled: ownerAccess && isDraft && !!run?.period },
   );
-  const confirmedZeroExemptSet = new Set(confirmedZeroExemptIds);
   const pendingAdvancePreflightCount =
     (preflightQ.data?.pendingLoanRequests.length ?? 0) +
     (preflightQ.data?.pendingAdvanceReceipts.length ?? 0);
   const pendingTerminationCount = preflightQ.data?.pendingTerminations.length ?? 0;
   const terminatedInDraftCount =
     preflightQ.data?.terminatedInDraftEmployees?.length ?? 0;
-  const unconfirmedZeroExemptCount = (preflightQ.data?.zeroAttendanceExemptEmployees ?? []).filter(
-    (emp) => !confirmedZeroExemptSet.has(emp.employeeId),
-  ).length;
   const preflightPendingCount =
     pendingAdvancePreflightCount +
     pendingTerminationCount +
-    terminatedInDraftCount +
-    unconfirmedZeroExemptCount;
+    terminatedInDraftCount;
   const reopenedDraftNeedsRegen = isDraft && String(run?.notes ?? "").includes("[REOPENED_DRAFT_NEEDS_REGENERATE]");
   const advancePreflightBlocking = isDraft && (reopenedDraftNeedsRegen || preflightQ.isLoading || preflightQ.isError || preflightPendingCount > 0);
   const advancePreflightTitle = reopenedDraftNeedsRegen
@@ -317,9 +309,7 @@ export default function Payroll() {
         ? "توجد أسماء منتهية خدمتهم داخل مسودة المسيّر — احذف المسودة وأعد التوليد أولاً"
         : pendingTerminationCount > 0
           ? "توجد إجراءات إنهاء خدمة معلّقة — أكملها من شاشة الترقيات وإنهاء الخدمة أولاً"
-          : unconfirmedZeroExemptCount > 0
-            ? "يلزم تأكيد بقاء الموظفين المعفيين من الحضور بصفر بصمات على رأس العمل أولاً"
-            : "توجد طلبات أو سندات سلف غير مصروفة/معلقة لهذا الشهر — قم بصرفها أو إلغائها أولاً";
+          : "توجد طلبات أو سندات سلف غير مصروفة/معلقة لهذا الشهر — قم بصرفها أو إلغائها أولاً";
   const activeRevisionSalaryObligations = (run?.obligations ?? []).filter(
     (obligation) =>
       obligation.kind === "SALARY_NET" &&
@@ -550,6 +540,13 @@ export default function Payroll() {
     const commission = run?.activeTotals?.totalCommission ?? run?.totalCommission ?? "0";
     const deductions = run?.activeTotals?.totalDeductions ?? run?.totalDeductions ?? "0";
     const net = run?.activeTotals?.totalNet ?? run?.totalNet ?? "0";
+    const advanceDeduction =
+      run?.activeTotals?.totalAdvanceDeduction ??
+      (items.length === 0
+        ? "0.00"
+        : round2(
+            activeItems.reduce((s, it) => s.plus(D(it.advanceDeduction ?? 0)), D(0)),
+          ).toFixed(2));
     if (items.length === 0) {
       return {
         gross,
@@ -558,6 +555,7 @@ export default function Payroll() {
         overtime,
         commission,
         deductions,
+        advanceDeduction,
         net,
       };
     }
@@ -578,6 +576,7 @@ export default function Payroll() {
       overtime,
       commission,
       deductions,
+      advanceDeduction,
       net,
     };
   }, [run, items.length, activeItems]);
@@ -697,6 +696,19 @@ export default function Payroll() {
       footer: showItemTotals ? () => <span className="text-money-positive">+{iqd(totals.commission)}</span> : undefined,
       cell: ({ row }) => (
         <span className="text-money-positive">{D(row.original.commission).gt(0) ? `+${iqd(row.original.commission)}` : "—"}</span>
+      ),
+    },
+    {
+      id: "advanceDeduction",
+      header: "استقطاع السلف",
+      accessorFn: (p) => (D(p.advanceDeduction ?? 0).gt(0) ? `−${iqd(p.advanceDeduction)}` : "—"),
+      enableSorting: false,
+      meta: { kind: "money" },
+      footer: showItemTotals ? () => <span className="text-money-negative">−{iqd(totals.advanceDeduction)}</span> : undefined,
+      cell: ({ row }) => (
+        <span className="text-money-negative">
+          {D(row.original.advanceDeduction ?? 0).gt(0) ? `−${iqd(row.original.advanceDeduction)}` : "—"}
+        </span>
       ),
     },
     {
@@ -843,10 +855,11 @@ export default function Payroll() {
       )}
 
       {/* المؤشّرات */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-2">
         <StatCard label="الأجر الأساس والمخصصات" value={iqd(totals.gross)} sub="قبل الإضافي والعمولة" icon={<Banknote aria-hidden className="size-4" />} />
         <StatCard label="العمل الإضافي" value={iqd(totals.overtime)} sub="د.ع" accent="var(--sem-pos)" icon={<AlarmClock aria-hidden className="size-4" />} />
-        <StatCard label="الاستقطاعات" value={iqd(totals.deductions)} sub="سلف وغياب وعقوبات" accent="var(--money-negative)" icon={<Minus aria-hidden className="size-4" />} />
+        <StatCard label="استقطاع السلف" value={iqd(totals.advanceDeduction)} sub="سلف وأقساط قروض" accent="var(--sem-warn)" icon={<Minus aria-hidden className="size-4" />} />
+        <StatCard label="إجمالي الاستقطاعات" value={iqd(totals.deductions)} sub="سلف وغياب وعقوبات" accent="var(--money-negative)" icon={<Minus aria-hidden className="size-4" />} />
         <StatCard label="الصافي المستحق" value={iqd(totals.net)} sub={run ? `د.ع — مسيّر ${run.period}` : "د.ع"} accent="var(--sem-info)" icon={<Wallet aria-hidden className="size-4" />} />
       </div>
 
@@ -1155,7 +1168,7 @@ export default function Payroll() {
           }
         }}
       >
-        <DialogContent className="max-h-[90dvh] overflow-y-auto">
+        <DialogContent className="sm:max-w-2xl max-h-[90dvh] overflow-y-auto">
           <DialogHeader><DialogTitle>توليد مسيّر رواتب</DialogTitle></DialogHeader>
           <div className="space-y-3 py-1">
             <div>

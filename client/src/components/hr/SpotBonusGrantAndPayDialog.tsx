@@ -87,6 +87,7 @@ export function SpotBonusGrantAndPayDialog({
   const [disbursementType, setDisbursementType] = useState<
     "PAYROLL_ADDITION" | "CASH_TREASURY"
   >("PAYROLL_ADDITION");
+  const [printMode, setPrintMode] = useState<"thermal" | "a4">("thermal");
   const [rail, setRail] = useState<EmployeePaymentRailValue>(() =>
     createInitialEmployeePaymentRailValue(isOwner),
   );
@@ -125,7 +126,9 @@ export function SpotBonusGrantAndPayDialog({
       }
       await onCompleted();
       onClose();
-      if (result.status === "PAID" && result.receiptId) await printVoucher(result.receiptId);
+      if (result.status === "PAID" && result.receiptId) {
+        await printVoucher(result.receiptId, undefined, printMode);
+      }
     },
     onError: (err) => notify.err(err),
   });
@@ -136,7 +139,7 @@ export function SpotBonusGrantAndPayDialog({
       await onCompleted();
       onClose();
       const rid = (res as { receiptId?: number | null })?.receiptId;
-      if (rid) await printVoucher(rid);
+      if (rid) await printVoucher(rid, undefined, printMode);
     },
     onError: (err) => notify.err(err),
   });
@@ -305,6 +308,19 @@ export function SpotBonusGrantAndPayDialog({
                     القنوات الأخرى تُعتمد وتُوجَّه لصرف المالك بضغطة واحدة دون
                     إنشاء سند معلّق.
                   </p>
+                )}
+                {(isPayMode || !nonOwnerQueuesForOwner) && (
+                  <div className="space-y-1.5">
+                    <Label htmlFor="bonus-print-mode">صيغة طباعة سند الصرف</Label>
+                    <AppSelect
+                      id="bonus-print-mode"
+                      value={printMode}
+                      onValueChange={(v) => setPrintMode(v as "thermal" | "a4")}
+                    >
+                      <option value="thermal">إيصال حراري 80مم</option>
+                      <option value="a4">سند رسمي A4</option>
+                    </AppSelect>
+                  </div>
                 )}
               </>
             )}

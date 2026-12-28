@@ -67,6 +67,8 @@ export default function Shifts() {
       const s = sp.get("status")?.toUpperCase();
       if (s === "OPEN" || s === "CLOSED") return s;
       if (s === "ALL") return "";
+      const sid = Number(sp.get("shiftId"));
+      if (Number.isInteger(sid) && sid > 0) return "";
     } catch {}
     return "OPEN";
   }, [searchStr]);
@@ -74,14 +76,17 @@ export default function Shifts() {
     try {
       const sp = new URLSearchParams(searchStr);
       const b = Number(sp.get("branch"));
+      const sid = Number(sp.get("shiftId"));
+      const validShiftId = Number.isInteger(sid) && sid > 0 ? sid : null;
       return {
         branch: (Number.isInteger(b) && b > 0 ? b : "") as number | "",
         from: sp.get("from")?.trim() ?? "",
         to: sp.get("to")?.trim() ?? "",
-        q: sp.get("q")?.trim() ?? "",
+        q: sp.get("q")?.trim() || (validShiftId ? String(validShiftId) : ""),
+        shiftId: validShiftId,
       };
     } catch {
-      return { branch: "" as const, from: "", to: "", q: "" };
+      return { branch: "" as const, from: "", to: "", q: "", shiftId: null as number | null };
     }
   }, [searchStr]);
 
@@ -116,6 +121,15 @@ export default function Shifts() {
       if (sp.has("from")) setDateFrom(sp.get("from")?.trim() ?? "");
       if (sp.has("to")) setDateTo(sp.get("to")?.trim() ?? "");
       if (sp.has("q")) setQuery(sp.get("q")?.trim() ?? "");
+      if (sp.has("shiftId")) {
+        const sid = Number(sp.get("shiftId"));
+        if (Number.isInteger(sid) && sid > 0) {
+          setQuery(String(sid));
+          setPage(0);
+          if (!sp.has("status")) setStatus("");
+          if (sp.get("view") === "invoices") setInvoicesShiftId(sid);
+        }
+      }
     } catch {}
   }, [searchStr]);
   const [printing, setPrinting] = useState<number | null>(null);
@@ -1023,7 +1037,7 @@ export default function Shifts() {
                 id: "actions",
                 header: "إجراء",
                 enableSorting: false,
-                meta: { kind: "actions" },
+                meta: { kind: "actions", stickyActions: true },
                 cell: ({ row }) => {
                   const r = row.original;
                   return (

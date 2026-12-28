@@ -444,19 +444,26 @@ export async function approvePayrollAccrualTx(
     });
   }
 
-  const preSettlementMonthlyAdvances = await tx
-    .select({
-      id: employeeAdvances.id,
-      remaining: employeeAdvances.remaining,
-    })
-    .from(employeeAdvances)
-    .where(
-      and(
-        eq(employeeAdvances.sourceType, "SALARY_ADVANCE"),
-        eq(employeeAdvances.payrollPeriod, input.run.period),
-        eq(employeeAdvances.status, "ACTIVE"),
-      ),
-    );
+  const runEmployeeIds = Array.from(
+    new Set(frozen.map((item) => Number(item.row.employeeId))),
+  );
+  const preSettlementMonthlyAdvances =
+    runEmployeeIds.length > 0
+      ? await tx
+          .select({
+            id: employeeAdvances.id,
+            remaining: employeeAdvances.remaining,
+          })
+          .from(employeeAdvances)
+          .where(
+            and(
+              inArray(employeeAdvances.employeeId, runEmployeeIds),
+              eq(employeeAdvances.sourceType, "SALARY_ADVANCE"),
+              eq(employeeAdvances.payrollPeriod, input.run.period),
+              eq(employeeAdvances.status, "ACTIVE"),
+            ),
+          )
+      : [];
   const preSettlementRemainingByAdvanceId = new Map<number, Decimal>(
     preSettlementMonthlyAdvances.map((adv) => [
       Number(adv.id),
@@ -575,20 +582,29 @@ export async function approvePayrollAccrualTx(
     }
   }
 
-  const unsettledMonthlyAdvances = (
-    await tx
-      .select()
-      .from(employeeAdvances)
-      .where(
-        and(
-          eq(employeeAdvances.sourceType, "SALARY_ADVANCE"),
-          eq(employeeAdvances.payrollPeriod, input.run.period),
-          eq(employeeAdvances.status, "ACTIVE"),
-        ),
-      )
-      .orderBy(asc(employeeAdvances.id))
-      .for("update")
-  ).filter((adv) => money(adv.remaining).gt(0));
+  const rawUnsettledMonthlyAdvances =
+    runEmployeeIds.length > 0
+      ? (
+          await tx
+            .select()
+            .from(employeeAdvances)
+            .where(
+              and(
+                inArray(employeeAdvances.employeeId, runEmployeeIds),
+                eq(employeeAdvances.sourceType, "SALARY_ADVANCE"),
+                eq(employeeAdvances.payrollPeriod, input.run.period),
+                eq(employeeAdvances.status, "ACTIVE"),
+              ),
+            )
+            .orderBy(asc(employeeAdvances.id))
+            .for("update")
+        ).filter((adv) => money(adv.remaining).gt(0))
+      : [];
+  const unsettledMonthlyAdvances = await filterDisbursedActiveAdvancesTx(
+    tx,
+    rawUnsettledMonthlyAdvances,
+    { lockCurrent: true },
+  );
 
   if (unsettledMonthlyAdvances.length > 0) {
     const carryOverByAdvanceId = new Map(

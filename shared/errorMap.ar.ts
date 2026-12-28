@@ -248,6 +248,7 @@ export const UNIQUE_AR: Record<string, UniqueInfo> = {
   uq_paypenalty_penalty_term: { msg: "هذا القرار مرتبط بتسوية نهاية الخدمة نفسها مسبقاً؛ راجع التخصيص قبل إعادة المحاولة." },
   uq_paypenalty_reversal: { msg: "تخصيص العقوبة في التسوية النهائية معكوس مسبقاً." },
   uq_advsettle_source: { msg: "تسوية السلفة لهذا المصدر مسجّلة مسبقاً." },
+  uq_branch_target_period: { msg: "يوجد هدف مبيعات مسجّل لهذا الفرع في الفترة نفسها مسبقاً — عدّل الهدف القائم بدلاً من إنشاء هدف مكرّر." },
   uq_payroll_event_reversal_once: { msg: "حدث الرواتب معكوس مسبقاً." },
   uq_payroll_allocation_reversal_once: { msg: "تخصيص الرواتب معكوس مسبقاً." },
   uq_period_close_revision: { msg: "مراجعة إقفال هذه الفترة مسجّلة مسبقاً." },

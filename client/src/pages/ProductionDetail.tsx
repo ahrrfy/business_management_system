@@ -9,9 +9,10 @@ import { fmtDate, fmtDateTime } from "@/lib/date";
 import { fmt, fmtInt, formatQuantity, pct } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { printProductionDoc } from "@/lib/printing/printTemplates";
+import { printProductionTicketThermal } from "@/lib/printing/thermalAdminReceipts";
 import { trpc } from "@/lib/trpc";
 import { moduleAccessAllowed, type PermissionMap, type RoleKey } from "@shared/permissions";
-import { Printer } from "lucide-react";
+import { Printer, Receipt } from "lucide-react";
 import { Link, useRoute } from "wouter";
 import { ACTION_LABELS } from "@shared/actionLabels";
 
@@ -105,20 +106,84 @@ export default function ProductionDetail() {
   const abnormalUnits = Number(doc.abnormalUnits ?? 0);
   const yieldPct = doc.yieldPct != null ? Number(doc.yieldPct) : null;
 
+  const statusLabel = doc.status === "CANCELLED" ? "ملغى" : "مُرحَّل";
+  const extraCosts = doc.extraCosts ?? doc.overheadCost ?? null;
+
   function printDocument() {
     const out0: any = outputs[0] ?? {};
-    printProductionDoc({
-      docNumber: doc.docNumber, date: fmtDate(doc.createdAt), branchName: doc.branchName, recipeName: doc.recipeName,
-      outputName: out0.productName ?? "", outputUnit: out0.unitName,
+    const opened = printProductionDoc({
+      docNumber: doc.docNumber,
+      date: fmtDate(doc.createdAt),
+      statusLabel,
+      branchName: doc.branchName,
+      recipeName: doc.recipeName,
+      outputName: lineName(out0) || (out0.productName ?? ""),
+      outputUnit: out0.unitName,
+      outputs: outputs.map((o: any) => ({
+        name: lineName(o) || (o.productName ?? ""),
+        unit: o.unitName ?? null,
+        planned: batchQ > 0 && outputs.length === 1 ? batchQ : o.baseQuantity,
+        good: o.baseQuantity,
+        scrap: outputs.length === 1 ? doc.scrapQty ?? 0 : null,
+        unitCost: o.unitCost ?? null,
+      })),
       planned: batchQ || Number(out0.baseQuantity ?? 0),
       good: Number(doc.goodQty ?? out0.baseQuantity ?? 0),
       scrap: Number(doc.scrapQty ?? 0),
       wasteStdPct: wasteStd,
-      normalAllow, abnormalUnits, yieldPct,
-      inputs: inputs.map((i: any) => ({ name: i.productName ?? "", sku: i.sku, perUnit: batchQ > 0 ? Number(i.baseQuantity) / batchQ : Number(i.baseQuantity), consumed: Number(i.baseQuantity), short: false })),
-      materialsCost: doc.materialsCost, laborCost: doc.laborCost, totalCost: doc.totalCost,
-      abnormalLoss: doc.abnormalLoss, unitCost: out0.unitCost ?? "0",
+      normalAllow,
+      abnormalUnits,
+      yieldPct,
+      inputs: inputs.map((i: any) => ({
+        name: lineName(i) || (i.productName ?? ""),
+        sku: i.sku,
+        perUnit: batchQ > 0 ? Number(i.baseQuantity) / batchQ : Number(i.baseQuantity),
+        consumed: Number(i.baseQuantity),
+        short: false,
+      })),
+      materialsCost: doc.materialsCost,
+      laborCost: doc.laborCost,
+      extraCosts,
+      totalCost: doc.totalCost,
+      abnormalLoss: doc.abnormalLoss,
+      unitCost: out0.unitCost ?? "0",
+      notes: doc.notes ?? null,
+      printedByName: me.data?.name ?? null,
+      printRequestedAt: fmtDateTime(new Date()),
     }, "document");
+    if (!opened) {
+      notify.err("تعذّر فتح نافذة الطباعة — تحقّق من مانع النوافذ المنبثقة");
+    }
+  }
+
+  async function printThermalTicket() {
+    try {
+      const res = await printProductionTicketThermal({
+        orderNumber: doc.docNumber ?? `#${doc.id}`,
+        date: fmtDate(doc.createdAt),
+        statusLabel,
+        branchName: doc.branchName ?? null,
+        outputs: outputs.map((o: any) => ({
+          name: lineName(o) || (o.productName ?? "منتج"),
+          quantity: o.baseQuantity ?? 0,
+          unitCost: o.unitCost ?? null,
+        })),
+        materials: inputs.map((i: any) => ({
+          name: lineName(i) || (i.productName ?? "مادة"),
+          quantity: i.baseQuantity ?? 0,
+          totalCost: i.lineCost ?? null,
+        })),
+        totalMaterialCost: doc.materialsCost ?? null,
+        extraCosts: extraCosts ?? doc.laborCost ?? null,
+        grandTotalCost: doc.totalCost ?? null,
+        notes: doc.notes ?? null,
+      });
+      if (!res.ok) {
+        notify.err("تعذّر الطباعة الحرارية — تحقّق من الطابعة أو مانع النوافذ المنبثقة");
+      }
+    } catch (e) {
+      notify.err(e);
+    }
   }
 
   return (
@@ -126,7 +191,16 @@ export default function ProductionDetail() {
       <PageHeader
         title={<>مستند إنتاج <span className="font-mono text-lg" dir="ltr">{doc.docNumber}</span></>}
         backHref="/production"
-        actions={<Button variant="outline" size="sm" onClick={printDocument}><Printer aria-hidden className="size-4" /> طباعة المستند</Button>}
+        actions={
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button variant="outline" size="sm" onClick={printDocument}>
+              <Printer aria-hidden className="size-4" /> طباعة A4
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => void printThermalTicket()}>
+              <Receipt aria-hidden className="size-4" /> تذكرة ورشة 80مم
+            </Button>
+          </div>
+        }
       />
 
       <Card>
@@ -135,12 +209,15 @@ export default function ProductionDetail() {
           <div><div className="text-xs text-muted-foreground">الفرع</div><div>{doc.branchName}</div></div>
           <div><div className="text-xs text-muted-foreground">الحالة</div>
             <span className={`inline-block rounded-full px-2 py-0.5 text-xs ${doc.status === "CANCELLED" ? "badge-status-cancelled" : "badge-status-active"}`}>
-              {doc.status === "CANCELLED" ? "ملغى" : "مُرحَّل"}
+              {statusLabel}
             </span>
           </div>
-          <div><div className="text-xs text-muted-foreground">كلفة المواد</div><div className="tabular-nums" dir="ltr">{fmt(doc.materialsCost)}</div></div>
-          <div><div className="text-xs text-muted-foreground">العمالة</div><div className="tabular-nums" dir="ltr">{fmt(doc.laborCost)}</div></div>
-          <div><div className="text-xs text-muted-foreground">الكلفة الكلية</div><div className="font-bold text-primary tabular-nums" dir="ltr">{fmt(doc.totalCost)}</div></div>
+          <div><div className="text-xs text-muted-foreground">كلفة المواد</div><div className="tabular-nums text-right" dir="ltr">{fmt(doc.materialsCost)}</div></div>
+          <div><div className="text-xs text-muted-foreground">العمالة</div><div className="tabular-nums text-right" dir="ltr">{fmt(doc.laborCost)}</div></div>
+          {extraCosts != null && Number(extraCosts) > 0 && (
+            <div><div className="text-xs text-muted-foreground">تكاليف إضافية</div><div className="tabular-nums text-right" dir="ltr">{fmt(extraCosts)}</div></div>
+          )}
+          <div><div className="text-xs text-muted-foreground">الكلفة الكلية</div><div className="font-bold text-primary tabular-nums text-right" dir="ltr">{fmt(doc.totalCost)}</div></div>
           <div><div className="text-xs text-muted-foreground">التاريخ</div><div className="text-xs">{fmtDateTime(doc.createdAt)}</div></div>
           {doc.recipeName && <div><div className="text-xs text-muted-foreground">وصفة</div><div>{doc.recipeName}</div></div>}
           {doc.notes && <div className="col-span-2"><div className="text-xs text-muted-foreground">ملاحظة</div><div>{doc.notes}</div></div>}
@@ -151,11 +228,11 @@ export default function ProductionDetail() {
         <Card>
           <CardHeader><CardTitle className="text-base">الإنتاجية والهدر</CardTitle></CardHeader>
           <CardContent className="grid grid-cols-2 md:grid-cols-5 gap-3 text-sm">
-            <div><div className="text-xs text-muted-foreground">الدفعة</div><div className="font-semibold tabular-nums" dir="ltr">{formatQuantity(doc.batchQty)}</div></div>
-            <div><div className="text-xs text-muted-foreground">السليم</div><div className="font-semibold text-money-positive tabular-nums" dir="ltr">{formatQuantity(doc.goodQty)}</div></div>
-            <div><div className="text-xs text-muted-foreground">التالف</div><div className="font-semibold text-[var(--stock-low)] tabular-nums" dir="ltr">{formatQuantity(doc.scrapQty)}</div></div>
-            <div><div className="text-xs text-muted-foreground">الإنتاجية</div><div className="font-semibold tabular-nums" dir="ltr">{yieldPct != null ? pct(yieldPct) : "—"}</div></div>
-            <div><div className="text-xs text-muted-foreground">خسارة هدر غير طبيعي</div><div className={`font-semibold tabular-nums ${abLoss > 0 ? "text-money-negative" : "text-muted-foreground"}`} dir="ltr">{abLoss > 0 ? `${fmt(doc.abnormalLoss)} (${formatQuantity(abnormalUnits)} وحدة)` : "لا يوجد"}</div></div>
+            <div><div className="text-xs text-muted-foreground">الدفعة</div><div className="font-semibold tabular-nums text-right" dir="ltr">{formatQuantity(doc.batchQty)}</div></div>
+            <div><div className="text-xs text-muted-foreground">السليم</div><div className="font-semibold text-money-positive tabular-nums text-right" dir="ltr">{formatQuantity(doc.goodQty)}</div></div>
+            <div><div className="text-xs text-muted-foreground">التالف</div><div className="font-semibold text-[var(--stock-low)] tabular-nums text-right" dir="ltr">{formatQuantity(doc.scrapQty)}</div></div>
+            <div><div className="text-xs text-muted-foreground">الإنتاجية</div><div className="font-semibold tabular-nums text-right" dir="ltr">{yieldPct != null ? pct(yieldPct) : "—"}</div></div>
+            <div><div className="text-xs text-muted-foreground">خسارة هدر غير طبيعي</div><div className={`font-semibold tabular-nums text-right ${abLoss > 0 ? "text-money-negative" : "text-muted-foreground"}`} dir="ltr">{abLoss > 0 ? `${fmt(doc.abnormalLoss)} (${formatQuantity(abnormalUnits)} وحدة)` : "لا يوجد"}</div></div>
           </CardContent>
         </Card>
       )}

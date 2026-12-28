@@ -17,7 +17,10 @@ export type HrReceiptMovementKind =
   | "ADVANCE_REPAYMENT_RETURN"
   | "SPOT_BONUS"
   | "SPOT_BONUS_RETURN"
+  | "COMMISSION_STANDALONE_PAYOUT"
+  | "COMMISSION_STANDALONE_PAYOUT_RETURN"
   | "LEAVE_ENCASHMENT"
+  | "LEAVE_ENCASHMENT_RETURN"
   | "TERMINATION_SETTLEMENT"
   | "SHIFT_VARIANCE";
 
@@ -106,6 +109,33 @@ export function classifyHrReceipt(
   }
 
   if (
+    ref.startsWith("COMM-RUN-REV-") ||
+    (ref.startsWith("COMM-RUN-") && dir === "IN") ||
+    noteKind === "COMMISSION_STANDALONE_PAYOUT_RETURN"
+  ) {
+    return {
+      kind: "COMMISSION_STANDALONE_PAYOUT_RETURN",
+      label: "استرداد / عكس صرف عمولات مستقلة",
+      shortCategory: "الرواتب والأجور — عكس عمولات مستقلة",
+      partyKind: "employee",
+      isBalanceSheetSettlement: false,
+    };
+  }
+
+  if (
+    ref.startsWith("COMM-RUN-") ||
+    noteKind === "COMMISSION_STANDALONE_PAYOUT"
+  ) {
+    return {
+      kind: "COMMISSION_STANDALONE_PAYOUT",
+      label: "صرف عمولات مستقلة",
+      shortCategory: "الرواتب والأجور — عمولات مستقلة",
+      partyKind: "employee",
+      isBalanceSheetSettlement: false,
+    };
+  }
+
+  if (
     ref.startsWith("EMP-BONUS-RETURN:") ||
     input.spotBonusReturnLinked === true ||
     (noteKind === "EMPLOYEE_SPOT_BONUS_RETURN" && dir === "IN")
@@ -114,6 +144,19 @@ export function classifyHrReceipt(
       kind: "SPOT_BONUS_RETURN",
       label: "استرداد مكافأة استثنائية فورية",
       shortCategory: "الرواتب والأجور — استرداد مكافآت فورية",
+      partyKind: "employee",
+      isBalanceSheetSettlement: false,
+    };
+  }
+
+  if (
+    ref.startsWith("EMP-LEAVE-ENC-RETURN:") ||
+    (noteKind === "EMPLOYEE_LEAVE_ENCASHMENT_RETURN" && dir === "IN")
+  ) {
+    return {
+      kind: "LEAVE_ENCASHMENT_RETURN",
+      label: "استرداد تعويض إجازات فوري",
+      shortCategory: "الرواتب والأجور — استرداد تعويض إجازات",
       partyKind: "employee",
       isBalanceSheetSettlement: false,
     };
@@ -255,11 +298,24 @@ export async function detectNonCancellableHrSubledgerReceiptTx(
     referenceNumber?: string | null;
     internalNote?: string | null;
   },
-): Promise<"ADVANCE_REPAYMENT" | "SPOT_BONUS" | "PAYROLL_EVENT" | null> {
+): Promise<
+  | "ADVANCE_REPAYMENT"
+  | "SPOT_BONUS"
+  | "PAYROLL_EVENT"
+  | "COMMISSION_STANDALONE_PAYOUT"
+  | null
+> {
   const vNum = (receipt.voucherNumber ?? "").trim().toUpperCase();
   const ref = (receipt.referenceNumber ?? "").trim().toUpperCase();
   const noteKind = readInternalNoteKind(receipt.internalNote);
 
+  if (
+    ref.startsWith("COMM-RUN-") ||
+    noteKind === "COMMISSION_STANDALONE_PAYOUT" ||
+    noteKind === "COMMISSION_STANDALONE_PAYOUT_RETURN"
+  ) {
+    return "COMMISSION_STANDALONE_PAYOUT";
+  }
   if (
     vNum.startsWith("ADVREP-") ||
     ref.startsWith("ADVREP-") ||
@@ -271,9 +327,11 @@ export async function detectNonCancellableHrSubledgerReceiptTx(
     ref.startsWith("EMP-BONUS:") ||
     ref.startsWith("EMP-BONUS-RETURN:") ||
     ref.startsWith("EMP-LEAVE-ENC:") ||
+    ref.startsWith("EMP-LEAVE-ENC-RETURN:") ||
     noteKind === "EMPLOYEE_SPOT_BONUS" ||
     noteKind === "EMPLOYEE_SPOT_BONUS_RETURN" ||
-    noteKind === "EMPLOYEE_LEAVE_ENCASHMENT"
+    noteKind === "EMPLOYEE_LEAVE_ENCASHMENT" ||
+    noteKind === "EMPLOYEE_LEAVE_ENCASHMENT_RETURN"
   ) {
     return "SPOT_BONUS";
   }

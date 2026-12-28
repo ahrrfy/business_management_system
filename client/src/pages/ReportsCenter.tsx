@@ -228,7 +228,12 @@ function saveFavs(s: Set<string>) {
 
 export default function ReportsCenter() {
   const me = trpc.auth.me.useQuery();
-  const metrics = trpc.reports.dashboardMetrics.useQuery(undefined, { staleTime: 60_000 });
+  const canQueryDashboardMetrics =
+    !!me.data && (me.data.role === "admin" || me.data.branchId != null);
+  const metrics = trpc.reports.dashboardMetrics.useQuery(undefined, {
+    staleTime: 60_000,
+    enabled: canQueryDashboardMetrics,
+  });
   const [q, setQ] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [favs, setFavs] = useState<Set<string>>(() => loadFavs());
@@ -364,8 +369,9 @@ export default function ReportsCenter() {
         })}
       </div>
 
-      {metrics.isError && <ErrorState message={metrics.error.message} onRetry={() => void metrics.refetch()} />}
+      {canQueryDashboardMetrics && metrics.isError && <ErrorState message={metrics.error.message} onRetry={() => void metrics.refetch()} />}
       {/* مؤشّرات حيّة */}
+      {canQueryDashboardMetrics ? (
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
         <Card>
           <CardContent className="pt-4 pb-3 text-center">
@@ -386,6 +392,11 @@ export default function ReportsCenter() {
           </CardContent>
         </Card>
       </div>
+      ) : me.data ? (
+        <div className="rounded-lg border border-border/70 bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+          المؤشّرات الحيّة على مستوى الفرع تتطلّب إسناد فرع لحسابك — يمكنك فتح التقارير المتاحة لصلاحياتك أدناه.
+        </div>
+      ) : null}
 
       {/* المفضّلة */}
       {favItems.length > 0 && (

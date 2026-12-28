@@ -911,7 +911,7 @@ export default function Purchases() {
                 id: "actions",
                 header: "إجراء",
                 enableSorting: false,
-                meta: { kind: "actions", stickyActions: false },
+                meta: { kind: "actions", stickyActions: true },
                 cell: ({ row }) => {
                   const p = row.original;
                   const isReceivedOrShortClosed =

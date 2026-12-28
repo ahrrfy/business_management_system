@@ -46,6 +46,7 @@
   --ui-form-min-column: 13.5rem;
   --ui-table-cell-inline: 0.625rem;
   --ui-reading-line: 1.5;
+  --app-sticky-top: 0px;
 }
 
 /* مقياس قراءة آمن: root rem فقط؛ لا CSS zoom ولا transform. الحدود 15–18px تمنع
@@ -255,8 +256,13 @@ body {
 
 /* عند عرض 1024–1279px لا نستهلك ربع الشاشة بشريط جانبي دائم. يبقى الدرج متاحاً من الرأس. */
 @media (min-width: 1024px) and (max-width: 1279px) {
+  :root {
+    --app-sticky-top: 4rem;
+  }
+
   .app-shell {
     flex-direction: column !important;
+    overflow-x: clip;
   }
 
   .app-shell > aside.app-sidebar {

@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { Plus } from "lucide-react";
+import { Play, Plus } from "lucide-react";
 import { ACTION_LABELS } from "@shared/actionLabels";
+import { baghdadTodayYmd } from "@shared/hr";
 import { ScrollTableShell } from "@/components/table/ScrollTableShell";
 import { Button } from "@/components/ui/button";
 import {
@@ -77,21 +78,54 @@ export function EmployeeTransfersPanel({
     onError: (err) => notify.err(err),
   });
 
+  const executePendingMut =
+    trpc.hrEnterprise.transfers.executePending.useMutation({
+      onSuccess: async (res) => {
+        notify.ok(
+          res.executedCount > 0
+            ? `تم تنفيذ ${res.executedCount} قرار نقل مستحق وتحديث بيانات الموظف`
+            : "لا توجد قرارات نقل مستحقة للنفاذ حتى تاريخ اليوم",
+        );
+        await refreshTransfers();
+      },
+      onError: (err) => notify.err(err),
+    });
+
+  const todayYmd = baghdadTodayYmd();
+  const hasDueApproved = (transfersQ.data ?? []).some(
+    (t) =>
+      t.status === "APPROVED" && String(t.effectiveDate).slice(0, 10) <= todayYmd,
+  );
+
   return (
     <div className="space-y-3">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-xs text-muted-foreground">
           توثيق حركة التنقلات بين الفروع والأقسام مع حفظ كامل الأرشيف الوظيفي.
         </span>
-        <Button
-          size="sm"
-          onClick={() => setOpenTransfer(true)}
-          className="gap-1"
-          disabled={!can("hrEnterprise.transfers.request")}
-        >
-          <Plus aria-hidden className="h-3.5 w-3.5" />
-          تسجيل قرار نقل
-        </Button>
+        <div className="flex items-center gap-2">
+          {hasDueApproved && can("hrEnterprise.transfers.executePending") && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => executePendingMut.mutate()}
+              disabled={executePendingMut.isPending}
+              className="gap-1"
+            >
+              <Play aria-hidden className="h-3.5 w-3.5" />
+              تنفيذ التنقلات المستحقة
+            </Button>
+          )}
+          <Button
+            size="sm"
+            onClick={() => setOpenTransfer(true)}
+            className="gap-1"
+            disabled={!can("hrEnterprise.transfers.request")}
+          >
+            <Plus aria-hidden className="h-3.5 w-3.5" />
+            تسجيل قرار نقل
+          </Button>
+        </div>
       </div>
 
       {transfersQ.isLoading ? (
@@ -120,6 +154,9 @@ export function EmployeeTransfersPanel({
               {transfersQ.data.map((t) => {
                 const canReview =
                   isOwner || Number(t.createdById) !== Number(effectiveUserId);
+                const isDueApproved =
+                  t.status === "APPROVED" &&
+                  String(t.effectiveDate).slice(0, 10) <= todayYmd;
                 return (
                   <TableRow key={t.id}>
                     <TableCell dir="ltr" className="text-start font-mono text-xs">
@@ -198,6 +235,18 @@ export function EmployeeTransfersPanel({
                           </Button>
                         </div>
                       )}
+                      {isDueApproved &&
+                        can("hrEnterprise.transfers.executePending") && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 text-xs text-primary"
+                            disabled={executePendingMut.isPending}
+                            onClick={() => executePendingMut.mutate()}
+                          >
+                            تنفيذ الآن
+                          </Button>
+                        )}
                     </TableCell>
                   </TableRow>
                 );

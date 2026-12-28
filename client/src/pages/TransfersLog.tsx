@@ -24,7 +24,8 @@ import { variantDisplayName } from "@shared/variantDisplay";
 import { notify } from "@/lib/notify";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { printTransferDoc } from "@/lib/printing/printTransferDoc";
-import { CheckCheck, PackageCheck, Printer, Undo2 } from "lucide-react";
+import { printStockTransferThermal } from "@/lib/printing/thermalAdminReceipts";
+import { CheckCheck, PackageCheck, Printer, Receipt, Undo2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 
@@ -329,6 +330,34 @@ export default function TransfersLog({
     });
   }
 
+  async function printThermalTransfer() {
+    if (!doc || doc.status === "CANCELLED") return;
+    try {
+      const res = await printStockTransferThermal({
+        transferNumber: doc.transferNumber,
+        date: fmtDateTime(doc.createdAt),
+        statusLabel: doc.status === "IN_TRANSIT" ? "بالطريق" : "مستلَم",
+        fromBranch: doc.fromBranchName,
+        toBranch: doc.toBranchName,
+        actorName: doc.createdByName ?? null,
+        notes: [doc.notes, doc.receiveNotes].filter(Boolean).join(" — ") || null,
+        items: doc.lines.map((l) => ({
+          name: variantDisplayName(l),
+          quantity:
+            doc.status === "RECEIVED" && l.quantityReceived != null
+              ? l.quantityReceived
+              : l.quantitySent,
+          unitName: l.unitLabel,
+        })),
+      });
+      if (!res.ok) {
+        notify.err("تعذّر الطباعة الحرارية — تحقّق من الطابعة أو مانع النوافذ المنبثقة");
+      }
+    } catch (e) {
+      notify.err(e);
+    }
+  }
+
   async function submitCancel() {
     if (!doc) return;
     const ok = await confirm({
@@ -439,10 +468,14 @@ export default function TransfersLog({
           ) : (
             <div className="space-y-3">
               {doc.status !== "CANCELLED" && (
-                <div className="flex justify-start">
+                <div className="flex flex-wrap justify-start gap-2">
                   <Button variant="outline" size="sm" onClick={printDocument}>
                     <Printer aria-hidden className="size-4" />
-                    {doc.status === "IN_TRANSIT" ? "طباعة مستند النقل (يرافق السائق)" : "طباعة محضر المطابقة"}
+                    {doc.status === "IN_TRANSIT" ? "طباعة A4 (يرافق السائق)" : "طباعة محضر المطابقة (A4)"}
+                  </Button>
+                  <Button variant="outline" size="sm" onClick={() => void printThermalTransfer()}>
+                    <Receipt aria-hidden className="size-4" />
+                    إيصال 80مم
                   </Button>
                 </div>
               )}

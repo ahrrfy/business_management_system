@@ -25,6 +25,7 @@ import { iqd } from "@/lib/hr/ui";
 import { D, round2 } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { toExcelMoney } from "@/lib/payrollAccrual";
+import { printDoc } from "@/lib/printing/print";
 import { useSafeHrVoucherPrinter } from "@/lib/printing/triggerHrVoucherPrint";
 import { printReportDoc } from "@/lib/printing/reportDoc";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
@@ -36,6 +37,7 @@ import {
   FileSpreadsheet,
   HandCoins,
   Printer,
+  Receipt,
   RotateCcw,
   ShieldCheck,
   X,
@@ -104,6 +106,41 @@ function repaymentSummaryPrint(
     summary: [{ label: "إجمالي المبلغ", value: `${iqd(request.amount)} د.ع`, bold: true, large: true }],
     tafqit: formatArabicMoneyWords(request.amount),
     signatures: [{ label: "أمين الصندوق / المحاسب" }, { label: "توقيع الموظف" }],
+  });
+}
+
+function repaymentSummaryThermal(
+  request: RepaymentRequestRow,
+  allocations: RepaymentLedger["allocations"],
+) {
+  return printDoc({
+    kind: "opening",
+    title: requestKindLabel(request.requestKind),
+    subtitle: `ADVREP-${request.id}`,
+    meta: [
+      `الموظف: ${request.employeeName || `موظف #${request.employeeId}`}`,
+      `التاريخ: ${fmtDate(request.transactionDate)}`,
+      `الحالة: ${REQUEST_STATUS_LABEL[request.status] ?? request.status}`,
+      `الطريقة: ${formatRepaymentMethod(request.paymentMethod, request.cashBucket)}`,
+      ...(request.referenceNumber ? [`المرجع: ${request.referenceNumber}`] : []),
+      ...(request.evidenceNote ? [`البيان: ${request.evidenceNote}`] : []),
+    ],
+    ...(allocations.length
+      ? {
+          columns: ["السلفة", "المبلغ"],
+          rows: allocations.map((a) => [`سلفة #${a.advanceId}`, `${iqd(a.amount)} د.ع`]),
+        }
+      : {}),
+    totals: [
+      { label: "إجمالي المبلغ", value: `${iqd(request.amount)} د.ع`, emphasize: true },
+      { label: "تفقيط المبلغ", value: formatArabicMoneyWords(request.amount) },
+    ],
+    barcodeSet: {
+      qrPayload: `ADVREP:${request.id}`,
+      barcode128: `ADVREP-${request.id}`,
+      displayLabel: `سداد سلفة #${request.id}`,
+    },
+    footer: "توقيع المحاسب / الموظف: ____________________",
   });
 }
 
@@ -331,20 +368,37 @@ export function EmployeeAdvanceRepaymentPanel({
                         )}
                         {canRequestReturn && <Button size="sm" variant="outline" onClick={() => setDialog({ kind: "RETURN", request })}><RotateCcw className="size-3.5" aria-hidden /> طلب إعادة</Button>}
                         {request.status === "APPROVED" && (
-                          <Button
-                            size="icon"
-                            variant="outline"
-                            aria-label="طباعة سند الحركة"
-                            title="طباعة سند الحركة"
-                            onClick={() =>
-                              request.receiptId
-                                ? void printVoucher(request.receiptId)
-                                : repaymentSummaryPrint(request, allocations)
-                            }
-                          >
-                            <Printer className="size-3.5" aria-hidden />
-                            <span className="sr-only">طباعة</span>
-                          </Button>
+                          <>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-7 px-2 text-xs gap-1"
+                              aria-label="طباعة سند الحركة حرارياً 80مم"
+                              title="طباعة حرارية 80مم"
+                              onClick={() =>
+                                request.receiptId
+                                  ? void printVoucher(request.receiptId, undefined, "thermal")
+                                  : void repaymentSummaryThermal(request, allocations)
+                              }
+                            >
+                              <Receipt className="size-3" aria-hidden /> 80مم
+                            </Button>
+                            <Button
+                              size="icon"
+                              variant="outline"
+                              className="h-7 w-7"
+                              aria-label="طباعة سند الحركة A4"
+                              title="طباعة سند الحركة A4"
+                              onClick={() =>
+                                request.receiptId
+                                  ? void printVoucher(request.receiptId, undefined, "a4")
+                                  : repaymentSummaryPrint(request, allocations)
+                              }
+                            >
+                              <Printer className="size-3.5" aria-hidden />
+                              <span className="sr-only">طباعة A4</span>
+                            </Button>
+                          </>
                         )}
                       </div>
                     </td>

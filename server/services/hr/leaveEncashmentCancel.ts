@@ -8,7 +8,6 @@ import {
   prelockDraftPayrollRunsForEmployeeTx,
   recomputeDraftPayrollItemTx,
 } from "../payroll/recomputeDraftItem";
-import { assertPeriodOpen } from "../periodLockService";
 import { lockBranchMonthCloseGate } from "../reports/monthCloseGate";
 import { withTx, type MaybeScopedActor } from "../tx";
 import {
@@ -63,12 +62,8 @@ export async function cancelLeaveEncashment(
 
     if (branchId > 0) {
       await lockBranchMonthCloseGate(tx, branchId);
-      if (targetPeriod) {
-        await assertPeriodOpen(
-          tx,
-          new Date(`${targetPeriod}-01T00:00:00.000Z`),
-        );
-      }
+      // لا يُشترط assertPeriodOpen لإلغاء PAYROLL_ADDITION غير المستوعَب في مسيّر معتمَد/مدفوع
+      // لأن الإلغاء بلا أثر محاسبي (يعيد رصيد الإجازة ويحدّث المسودة فقط).
     }
 
     const currentActor = await resolveHrActorTx(
@@ -89,7 +84,11 @@ export async function cancelLeaveEncashment(
       doThis: "اطلب من مسؤول موارد بشرية آخر أو من المالك تنفيذ الإلغاء",
     });
 
-    await prelockDraftPayrollRunsForEmployeeTx(tx, emp.id, targetPeriod);
+    await prelockDraftPayrollRunsForEmployeeTx(
+      tx,
+      emp.id,
+      previewEnv?.payrollRunId != null ? undefined : targetPeriod,
+    );
 
     const [lockedRow] = await tx
       .select()
@@ -176,10 +175,12 @@ export async function cancelLeaveEncashment(
       })
       .where(eq(leaveRequests.id, lockedRow.id));
 
-    if (env.payrollPeriod) {
+    if (env.payrollPeriod || env.payrollRunId != null) {
       await recomputeDraftPayrollItemTx(tx, {
         employeeId: emp.id,
-        period: env.payrollPeriod,
+        period:
+          env.payrollRunId != null ? undefined : (env.payrollPeriod ?? undefined),
+        runId: env.payrollRunId ?? undefined,
       });
     }
 

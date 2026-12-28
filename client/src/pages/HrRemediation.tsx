@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
-import { useSearch } from "wouter";
+import { Link, useSearch } from "wouter";
 import type { ColumnDef } from "@tanstack/react-table";
-import { AlertTriangle, CheckCircle2, FlaskConical, RefreshCcw, ShieldAlert } from "lucide-react";
+import { AlertTriangle, CheckCircle2, FlaskConical, RefreshCcw, ShieldAlert, Trash2 } from "lucide-react";
 import { recentBaghdadMonths } from "@shared/hr";
 import { DataTable } from "@/components/data-table/DataTable";
 import { canUserCrossBranches, resolveScopedBranchFilter, ScopedBranchSelect } from "@/components/form/ScopedBranchSelect";
@@ -22,7 +22,6 @@ import { trpc, type RouterOutputs } from "@/lib/trpc";
 type DryRunAudit = RouterOutputs["hrRemediation"]["dryRunAudit"];
 type UndisbursedAdvanceRow = DryRunAudit["undisbursedAdvances"][number];
 type PostTermRow = DryRunAudit["postTerminationPayrollItems"][number];
-type ZeroExemptRow = DryRunAudit["zeroAttendanceExemptItems"][number];
 type PendingTermRow = DryRunAudit["pendingTerminations"][number];
 
 export default function HrRemediation() {
@@ -38,13 +37,14 @@ export default function HrRemediation() {
   }, [params]);
 
   const [period, setPeriod] = useState(initialPeriod);
-  const [branchFilter, setBranchFilter] = useState("all");
+  const [branchFilter, setBranchFilter] = useState("");
   const [employeeFilter, setEmployeeFilter] = useState<number | undefined>(initialEmployee);
   const [expiredTarget, setExpiredTarget] = useState<ExpiredAdvanceTarget | null>(null);
   const [disburseTarget, setDisburseTarget] = useState<AdvanceDisburseTarget | null>(null);
   const [itemTarget, setItemTarget] = useState<PayrollItemRemediationTarget | null>(null);
   const [retroTarget, setRetroTarget] = useState<RetroactiveTerminationTarget | null>(null);
 
+  const utils = typeof trpc.useUtils === "function" ? trpc.useUtils() : null;
   const me = trpc.auth.me.useQuery();
   const isOwner = me.data?.isOwner === true;
   const canCross = canUserCrossBranches(me.data);
@@ -61,7 +61,13 @@ export default function HrRemediation() {
     { enabled: isOwner },
   );
   const resolveExpiredMut = trpc.hrRemediation.resolveExpiredAdvance.useMutation();
-  const refreshAudit = async () => { await auditQ.refetch(); };
+  const refreshAudit = async () => {
+    await auditQ.refetch();
+    await Promise.all([
+      utils?.payroll?.preflightReadiness?.invalidate?.(),
+      utils?.promotions?.listTerminations?.invalidate?.(),
+    ]);
+  };
   const reviewLoanMut = trpc.hrEnterprise.loans.review.useMutation({
     onSuccess: async () => {
       notify.ok("تم اعتماد طلب السلفة");
@@ -76,7 +82,28 @@ export default function HrRemediation() {
     },
     onError: (err) => notify.err(err),
   });
+  const cancelOrphanMut =
+    trpc.hrRemediation.cancelOrphanPendingTerminations.useMutation({
+      onSuccess: async (res) => {
+        notify.ok(
+          res.cancelledCount > 1
+            ? `تم تنظيف ${res.cancelledCount} طلبات إنهاء خدمة معلّقة يتيمة دون تعديل حالة الموظفين`
+            : "تم إلغاء طلب إنهاء الخدمة المعلّق اليتيم دون تعديل حالة الموظف",
+        );
+        await refreshAudit();
+      },
+      onError: (err) => notify.err(err),
+    });
+  const cancelPendingTermMut = trpc.promotions.cancelTermination.useMutation({
+    onSuccess: async () => {
+      notify.ok("تم إلغاء طلب إنهاء الخدمة المعلّق");
+      await refreshAudit();
+    },
+    onError: (err) => notify.err(err),
+  });
   const loanActionBusy = reviewLoanMut.isPending || cancelLoanMut.isPending;
+  const termActionBusy =
+    cancelOrphanMut.isPending || cancelPendingTermMut.isPending;
 
   const advColumns = useMemo<ColumnDef<UndisbursedAdvanceRow>[]>(() => [
     {
@@ -259,56 +286,23 @@ export default function HrRemediation() {
     },
   ], []);
 
-  const zeroExemptColumns = useMemo<ColumnDef<ZeroExemptRow>[]>(() => [
-    {
-      accessorKey: "employeeName",
-      header: "الموظف المعفى (راتب ثابت)",
-      cell: ({ row }) => <span className="font-medium">{row.original.employeeName} #{row.original.employeeId}</span>,
-    },
-    {
-      accessorKey: "absentDays",
-      header: "أيام الغياب",
-      cell: ({ row }) => <span dir="ltr" className="tabular-nums">{row.original.absentDays} يوم</span>,
-    },
-    {
-      accessorKey: "net",
-      header: "صافي الراتب",
-      meta: { kind: "money" },
-      cell: ({ row }) => <div className="text-end tabular-nums" dir="ltr">{iqd(row.original.net)} د.ع</div>,
-    },
-    {
-      id: "actions",
-      header: "إجراء",
-      cell: ({ row }) =>
-        row.original.runId && row.original.itemId && !row.original.alreadyReversed && row.original.runStatus !== "draft" ? (
-          <div className="flex flex-wrap gap-1.5">
-            <Button type="button" size="sm" variant="outline" onClick={() => setItemTarget({
-              runId: row.original.runId!, itemId: row.original.itemId!, employeeId: row.original.employeeId,
-              employeeName: row.original.employeeName, period, branchId: row.original.branchId,
-              gross: row.original.gross, net: row.original.net, activePaymentEventId: row.original.activePaymentEventId,
-              paymentMethod: row.original.paymentMethod, cashBucket: row.original.cashBucket,
-            })}>
-              عكس البند
-            </Button>
-            <Button type="button" size="sm" variant="destructive" onClick={() => setRetroTarget({
-              employeeId: row.original.employeeId, employeeName: row.original.employeeName, branchId: row.original.branchId,
-            })}>
-              إنهاء بأثر رجعي
-            </Button>
-          </div>
-        ) : (
-          <span className="text-xs text-muted-foreground">
-            {row.original.alreadyReversed ? "معكوس" : row.original.runStatus === "draft" ? "مسوّدة" : "للمعاينة"}
-          </span>
-        ),
-    },
-  ], [period]);
-
   const termColumns = useMemo<ColumnDef<PendingTermRow>[]>(() => [
     {
       accessorKey: "employeeName",
       header: "الموظف",
-      cell: ({ row }) => <span className="font-medium">{row.original.employeeName} #{row.original.employeeId}</span>,
+      cell: ({ row }) => (
+        <div className="space-y-0.5">
+          <div className="font-medium">
+            {row.original.employeeName}{" "}
+            <span className="text-xs text-muted-foreground" dir="ltr">#{row.original.employeeId}</span>
+          </div>
+          {row.original.hasCompletedTermination && (
+            <span className="inline-flex rounded-full px-2 py-0.5 text-2xs badge-status-cancelled">
+              طلب معلّق يتيم / مكرر
+            </span>
+          )}
+        </div>
+      ),
     },
     {
       accessorKey: "lastDay",
@@ -333,18 +327,111 @@ export default function HrRemediation() {
     {
       id: "actions",
       header: "إجراء",
-      cell: ({ row }) => (
-        <Button type="button" size="sm" variant="destructive" onClick={() => setRetroTarget({
-          employeeId: row.original.employeeId, employeeName: row.original.employeeName, branchId: row.original.branchId,
-          existingTerminationId: row.original.terminationId, existingLastDay: row.original.lastDay,
-          existingType: row.original.terminationType, existingSettlement: row.original.settlement,
-          conflictingRuns: row.original.conflictingRuns,
-        })}>
-          إكمال وعكس المتداخل
-        </Button>
-      ),
+      cell: ({ row }) => {
+        const t = row.original;
+        if (t.hasCompletedTermination) {
+          const firstConflict = t.conflictingRuns[0] ?? null;
+          return (
+            <div className="flex flex-wrap gap-1.5">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={termActionBusy}
+                onClick={async () => {
+                  const ok = await confirm({
+                    variant: "warning",
+                    title: `إلغاء الطلب اليتيم لـ ${t.employeeName}`,
+                    description:
+                      "للموظف إنهاء خدمة مكتمل مسبقاً؛ سيُحذف هذا الطلب المعلّق المكرّر فقط دون أي تغيير في حالة الموظف.",
+                    confirmText: "إلغاء الطلب اليتيم",
+                  });
+                  if (ok) {
+                    cancelOrphanMut.mutate({
+                      terminationIds: [t.terminationId],
+                      reason: "إلغاء طلب إنهاء خدمة معلّق يتيم من المعالجة التصحيحية",
+                    });
+                  }
+                }}
+              >
+                إلغاء الطلب اليتيم
+              </Button>
+              {firstConflict && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="destructive"
+                  onClick={() =>
+                    setItemTarget({
+                      runId: firstConflict.runId,
+                      itemId: firstConflict.itemId,
+                      employeeId: t.employeeId,
+                      employeeName: t.employeeName,
+                      period: firstConflict.period,
+                      branchId: t.branchId,
+                      gross: firstConflict.gross ?? firstConflict.net,
+                      net: firstConflict.net,
+                      activePaymentEventId: firstConflict.activePaymentEventId ?? null,
+                      paymentMethod: firstConflict.paymentMethod ?? null,
+                      cashBucket: firstConflict.cashBucket ?? null,
+                    })
+                  }
+                >
+                  عكس البند المتداخل
+                </Button>
+              )}
+            </div>
+          );
+        }
+        return (
+          <div className="flex flex-wrap gap-1.5">
+            <Button
+              type="button"
+              size="sm"
+              variant="destructive"
+              onClick={() =>
+                setRetroTarget({
+                  employeeId: t.employeeId,
+                  employeeName: t.employeeName,
+                  branchId: t.branchId,
+                  existingTerminationId: t.terminationId,
+                  existingLastDay: t.lastDay,
+                  existingType: t.terminationType,
+                  existingSettlement: t.settlement,
+                  conflictingRuns: t.conflictingRuns,
+                })
+              }
+            >
+              إكمال وعكس المتداخل
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={termActionBusy}
+              onClick={async () => {
+                const ok = await confirm({
+                  variant: "warning",
+                  title: `إلغاء طلب إنهاء الخدمة المعلّق لـ ${t.employeeName}`,
+                  description:
+                    "سيُلغى الطلب المعلّق دون تعديل الحالة الوظيفية الحالية للموظف.",
+                  confirmText: "إلغاء الطلب المعلّق",
+                });
+                if (ok) {
+                  cancelPendingTermMut.mutate({
+                    id: t.terminationId,
+                    reason: "إلغاء طلب إنهاء خدمة معلّق من شاشة المعالجة التصحيحية",
+                  });
+                }
+              }}
+            >
+              إلغاء الطلب المعلّق
+            </Button>
+          </div>
+        );
+      },
     },
-  ], []);
+  ], [termActionBusy]);
 
   if (!me.isLoading && !isOwner) {
     return (
@@ -359,6 +446,9 @@ export default function HrRemediation() {
   }
 
   const data = auditQ.data;
+  const orphanPendingTerminations = (data?.pendingTerminations ?? []).filter(
+    (t) => t.hasCompletedTermination,
+  );
   return (
     <div className="space-y-4">
       <PageHeader
@@ -402,7 +492,7 @@ export default function HrRemediation() {
 
       {data && (
         <>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <Card><CardContent className="p-3 space-y-1">
               <div className="text-xs text-muted-foreground">سلف غير مصروفة / منتهية</div>
               <div className="text-lg font-bold tabular-nums" dir="ltr">{data.summary.undisbursedLoanCount} ({iqd(data.summary.undisbursedLoanAmount)} د.ع)</div>
@@ -410,10 +500,6 @@ export default function HrRemediation() {
             <Card><CardContent className="p-3 space-y-1">
               <div className="text-xs text-muted-foreground">إنهاءات خدمة معلقة</div>
               <div className="text-lg font-bold tabular-nums" dir="ltr">{data.summary.pendingTerminationCount}</div>
-            </CardContent></Card>
-            <Card><CardContent className="p-3 space-y-1">
-              <div className="text-xs text-muted-foreground">إعفاء حضور بغياب كامل</div>
-              <div className="text-lg font-bold tabular-nums" dir="ltr">{data.summary.zeroAttendanceExemptCount} ({iqd(data.summary.zeroAttendanceExemptPayrollAmount)} د.ع)</div>
             </CardContent></Card>
             <Card><CardContent className="p-3 space-y-1">
               <div className="text-xs text-muted-foreground">رواتب مصروفة بعد الإنهاء</div>
@@ -429,9 +515,14 @@ export default function HrRemediation() {
           )}
 
           {data.pendingAdvanceReceipts.length > 0 && (
-            <Card className="border-[var(--sem-warn)]/40"><CardContent className="p-3 text-xs flex items-center gap-2">
-              <AlertTriangle className="size-4 text-[var(--sem-warn)] shrink-0" />
-              <span>توجد {data.pendingAdvanceReceipts.length} سندات صرف سلف بانتظار الاعتماد بمجموع <strong dir="ltr" className="tabular-nums">{iqd(data.summary.pendingAdvanceReceiptAmount)} د.ع</strong>.</span>
+            <Card className="border-[var(--sem-warn)]/40"><CardContent className="p-3 text-xs flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="size-4 text-[var(--sem-warn)] shrink-0" />
+                <span>توجد {data.pendingAdvanceReceipts.length} سندات صرف سلف بانتظار الاعتماد بمجموع <strong dir="ltr" className="tabular-nums">{iqd(data.summary.pendingAdvanceReceiptAmount)} د.ع</strong>.</span>
+              </div>
+              <Link href="/treasury?tab=vouchers" className="font-medium text-primary underline underline-offset-2 whitespace-nowrap">
+                فتح سندات الخزينة للاعتماد
+              </Link>
             </CardContent></Card>
           )}
 
@@ -443,13 +534,39 @@ export default function HrRemediation() {
             <DataTable columns={postTermColumns} data={data.postTerminationPayrollItems} searchable={false} />
           </CardContent></Card>
 
-          <Card><CardHeader className="pb-2"><CardTitle className="text-base">3. معفى حضور دون دوام ({data.zeroAttendanceExemptItems.length})</CardTitle></CardHeader><CardContent className="p-0">
-            <DataTable columns={zeroExemptColumns} data={data.zeroAttendanceExemptItems} searchable={false} />
-          </CardContent></Card>
-
-          <Card><CardHeader className="pb-2"><CardTitle className="text-base">4. طلبات إنهاء الخدمة المعلقة / بأثر رجعي ({data.pendingTerminations.length})</CardTitle></CardHeader><CardContent className="p-0">
-            <DataTable columns={termColumns} data={data.pendingTerminations} searchable={false} />
-          </CardContent></Card>
+          <Card>
+            <CardHeader className="pb-2 flex flex-row flex-wrap items-center justify-between gap-2">
+              <CardTitle className="text-base">3. طلبات إنهاء الخدمة المعلقة / بأثر رجعي ({data.pendingTerminations.length})</CardTitle>
+              {orphanPendingTerminations.length > 0 && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={termActionBusy}
+                  onClick={async () => {
+                    const ok = await confirm({
+                      variant: "warning",
+                      title: "تنظيف كل الطلبات المعلّقة اليتيمة",
+                      description: `سيُحذف ${orphanPendingTerminations.length} طلب إنهاء خدمة معلّق مكرّر لموظفين لديهم إنهاء خدمة مكتمل مسبقاً، دون المساس بحالة أي موظف.`,
+                      confirmText: "تنظيف الطلبات اليتيمة",
+                    });
+                    if (ok) {
+                      cancelOrphanMut.mutate({
+                        branchId: scopedBranchId,
+                        employeeId: employeeFilter,
+                        reason: "تنظيف جماعي لطلبات إنهاء الخدمة المعلّقة اليتيمة",
+                      });
+                    }
+                  }}
+                >
+                  <Trash2 className="size-3.5" /> تنظيف كل الطلبات المعلّقة اليتيمة ({orphanPendingTerminations.length})
+                </Button>
+              )}
+            </CardHeader>
+            <CardContent className="p-0">
+              <DataTable columns={termColumns} data={data.pendingTerminations} searchable={false} />
+            </CardContent>
+          </Card>
         </>
       )}
 

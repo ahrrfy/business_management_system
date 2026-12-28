@@ -170,8 +170,7 @@ describe("PayrollPreflightBanner", () => {
     expect(container.textContent).toBe("");
   });
 
-  it("renders pending terminations and zero-attendance exempt employees with confirmation checkbox in draft mode", () => {
-    const onToggle = vi.fn();
+  it("renders grouped pending terminations with collapse toggle and hides zero-attendance exempt employees (Decision A2)", () => {
     readinessData = {
       period: "2026-11",
       pendingLoanRequests: [],
@@ -182,6 +181,12 @@ describe("PayrollPreflightBanner", () => {
           employeeId: 40,
           employeeName: "أحمد كريم",
           lastDay: "2026-11-25",
+        },
+        {
+          terminationId: 89,
+          employeeId: 40,
+          employeeName: "أحمد كريم",
+          lastDay: "2026-11-20",
         },
       ],
       zeroAttendanceExemptEmployees: [
@@ -196,31 +201,32 @@ describe("PayrollPreflightBanner", () => {
     };
     act(() =>
       root.render(
-        <PayrollPreflightBanner
-          period="2026-11"
-          mode="draft"
-          confirmedZeroAttendanceEmployeeIds={[]}
-          onToggleZeroAttendanceEmployee={onToggle}
-        />,
+        <PayrollPreflightBanner period="2026-11" mode="draft" />,
       ),
     );
     const text = container.textContent ?? "";
     expect(text).toContain("أحمد كريم");
     expect(text).toContain("2026-11-25");
-    expect(text).toContain("علي الباكستاني");
-    expect(text).toContain("26 يوم");
+    expect(text).toContain("2 طلبات");
+    // Decision A2: zero-attendance exempt employees are never surfaced or gated
+    expect(text).not.toContain("علي الباكستاني");
+    expect(text).not.toContain("26 يوم");
+    expect(container.querySelector('[role="checkbox"]')).toBeNull();
 
     const links = Array.from(container.querySelectorAll("a")).map((a) =>
       a.getAttribute("href"),
     );
     expect(links).toContain("/hr?tab=promotions&sub=terminations&employee=40");
-    expect(links).toContain("/hr/employees/37");
-    expect(links).toContain("/hr?tab=promotions&sub=terminations&employee=37");
+    expect(links).toContain("/hr/employees/40");
 
-    const checkbox = container.querySelector('[role="checkbox"]') as HTMLButtonElement | null;
-    expect(checkbox).not.toBeNull();
-    act(() => checkbox!.click());
-    expect(onToggle).toHaveBeenCalledWith(37, true);
+    // Collapsible toggle hides then shows the grouped list
+    const collapseBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("إخفاء القائمة"),
+    );
+    expect(collapseBtn).toBeTruthy();
+    act(() => collapseBtn!.click());
+    expect(container.textContent).not.toContain("2026-11-25");
+    expect(container.textContent).toContain("عرض القائمة");
   });
 
   it("renders terminatedInDraftEmployees blocker section with delete/regenerate guidance and profile link", () => {

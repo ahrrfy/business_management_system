@@ -17,9 +17,11 @@
 import Decimal from "decimal.js";
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
-import { and, desc, eq, gte, inArray, isNull, lte, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 import {
+  advanceSettlements,
   attendance,
+  employeeAdvances,
   employeeSpotBonuses,
   employees,
   hrAttendanceSettings,
@@ -28,6 +30,7 @@ import {
   payrollAccountingEvents,
   payrollItems,
   payrollRuns,
+  receipts,
 } from "../../../drizzle/schema";
 import { baghdadTodayYmd, fullEmployeeName } from "@shared/hr";
 import {
@@ -48,7 +51,11 @@ export type EmployeeStatementPayrollRunSnapshot = Pick<
   typeof payrollRuns.$inferSelect,
   "id" | "status" | "revisionNo" | "approvedAt" | "paidAt"
 >;
-import { money, round2 } from "../money";
+import { money, round2, toDbMoney } from "../money";
+import {
+  computeDueAdvanceAmountForPeriod,
+  filterDisbursedActiveAdvancesTx,
+} from "../advances";
 import { isLegacyAutoLateDeduction, projectAttendanceWage } from "../attendanceService";
 import {
   computeAttendancePay,
@@ -746,6 +753,218 @@ export async function getEmployeeStatement(input: EmployeeStatementInput) {
     ? round2(money(snapshot.gross).plus(money(snapshot.overtime))).toFixed(2)
     : liveAmountDue;
 
+  // السلف المستحقة والمستقطعة للشهر (من السلف المصروفة فعلياً + تسويات المسيّر المعتمد/المدفوع)
+  const advanceLines: Array<{
+    id: number;
+    sourceType: string;
+    voucherNumber: string | null;
+    amount: string;
+    remaining: string;
+    dueAmount: string;
+    deductedInRun: string;
+    grantedAt: string | null;
+    payrollPeriod: string | null;
+  }> = [];
+  let advancesTotalDue = money(0);
+  let advancesTotalDeducted = money(0);
+
+  if (!input.lockFinancialInputs) {
+    const rawActiveAdvRows = await db
+      .select({
+        id: employeeAdvances.id,
+        receiptId: employeeAdvances.receiptId,
+        sourceType: employeeAdvances.sourceType,
+        amount: employeeAdvances.amount,
+        remaining: employeeAdvances.remaining,
+        monthlyDeduction: employeeAdvances.monthlyDeduction,
+        installmentsCount: employeeAdvances.installmentsCount,
+        payrollPeriod: employeeAdvances.payrollPeriod,
+        deferredForPeriod: employeeAdvances.deferredForPeriod,
+        grantedAt: employeeAdvances.grantedAt,
+        voucherNumber: receipts.voucherNumber,
+      })
+      .from(employeeAdvances)
+      .leftJoin(receipts, eq(employeeAdvances.receiptId, receipts.id))
+      .where(
+        and(
+          eq(employeeAdvances.employeeId, input.employeeId),
+          eq(employeeAdvances.status, "ACTIVE"),
+          or(
+            and(
+              eq(employeeAdvances.sourceType, "SALARY_ADVANCE"),
+              eq(employeeAdvances.payrollPeriod, p),
+            ),
+            and(
+              eq(employeeAdvances.sourceType, "INSTALLMENT_LOAN"),
+              or(
+                isNull(employeeAdvances.deferredForPeriod),
+                ne(employeeAdvances.deferredForPeriod, p),
+              ),
+              or(
+                isNull(employeeAdvances.payrollPeriod),
+                lte(employeeAdvances.payrollPeriod, p),
+              ),
+            ),
+            and(
+              eq(employeeAdvances.sourceType, "OTHER_DEDUCTION"),
+              or(
+                isNull(employeeAdvances.payrollPeriod),
+                lte(employeeAdvances.payrollPeriod, p),
+              ),
+            ),
+          ),
+        ),
+      )
+      .orderBy(asc(employeeAdvances.id));
+
+    const disbursedActiveAdvRows =
+      rawActiveAdvRows.length > 0
+        ? await filterDisbursedActiveAdvancesTx(db as Tx, rawActiveAdvRows)
+        : [];
+
+    const settledByAdvId = new Map<
+      number,
+      {
+        deducted: Decimal;
+        row: {
+          id: number;
+          sourceType: string;
+          amount: string;
+          remaining: string;
+          grantedAt: Date | string | null;
+          payrollPeriod: string | null;
+          voucherNumber: string | null;
+        };
+      }
+    >();
+
+    if (snapshot) {
+      const settlementRows = await db
+        .select({
+          settlementId: advanceSettlements.id,
+          advanceId: advanceSettlements.advanceId,
+          direction: advanceSettlements.direction,
+          reversalOfId: advanceSettlements.reversalOfId,
+          settlementAmount: advanceSettlements.amount,
+          sourceType: employeeAdvances.sourceType,
+          advAmount: employeeAdvances.amount,
+          advRemaining: employeeAdvances.remaining,
+          grantedAt: employeeAdvances.grantedAt,
+          payrollPeriod: employeeAdvances.payrollPeriod,
+          voucherNumber: receipts.voucherNumber,
+        })
+        .from(advanceSettlements)
+        .innerJoin(
+          employeeAdvances,
+          eq(advanceSettlements.advanceId, employeeAdvances.id),
+        )
+        .leftJoin(receipts, eq(employeeAdvances.receiptId, receipts.id))
+        .where(
+          and(
+            eq(advanceSettlements.runId, snapshot.runId),
+            eq(advanceSettlements.revisionNo, snapshot.revisionNo),
+            eq(advanceSettlements.employeeId, input.employeeId),
+          ),
+        )
+        .orderBy(asc(advanceSettlements.id));
+
+      const reversedIds = new Set(
+        settlementRows
+          .filter(
+            (r) => r.direction === "REVERSE" && r.reversalOfId != null,
+          )
+          .map((r) => Number(r.reversalOfId)),
+      );
+      for (const r of settlementRows) {
+        if (r.direction !== "APPLY") continue;
+        if (reversedIds.has(Number(r.settlementId))) continue;
+        const advId = Number(r.advanceId);
+        const cur = settledByAdvId.get(advId) ?? {
+          deducted: money(0),
+          row: {
+            id: advId,
+            sourceType: String(r.sourceType),
+            amount: toDbMoney(money(r.advAmount)),
+            remaining: toDbMoney(money(r.advRemaining)),
+            grantedAt: r.grantedAt ?? null,
+            payrollPeriod: r.payrollPeriod ?? null,
+            voucherNumber: r.voucherNumber ?? null,
+          },
+        };
+        cur.deducted = round2(cur.deducted.plus(money(r.settlementAmount)));
+        settledByAdvId.set(advId, cur);
+      }
+    }
+
+    const activeByAdvId = new Map(
+      disbursedActiveAdvRows.map((row) => [Number(row.id), row]),
+    );
+    const allAdvIds = Array.from(
+      new Set([
+        ...Array.from(activeByAdvId.keys()),
+        ...Array.from(settledByAdvId.keys()),
+      ]),
+    ).sort((a, b) => a - b);
+
+    for (const advId of allAdvIds) {
+      const active = activeByAdvId.get(advId);
+      const settled = settledByAdvId.get(advId);
+      const deducted = settled ? settled.deducted : money(0);
+      const dueForLine =
+        snapshot && deducted.gt(0)
+          ? deducted
+          : active
+            ? computeDueAdvanceAmountForPeriod(
+                {
+                  sourceType: active.sourceType,
+                  remaining: toDbMoney(money(active.remaining)),
+                  monthlyDeduction: active.monthlyDeduction,
+                  installmentsCount: active.installmentsCount,
+                  payrollPeriod: active.payrollPeriod,
+                  deferredForPeriod: active.deferredForPeriod,
+                },
+                p,
+              )
+            : money(0);
+
+      if (!deducted.gt(0) && !dueForLine.gt(0)) continue;
+
+      const rawGranted = active?.grantedAt ?? settled?.row.grantedAt ?? null;
+      const grantedAtYmd =
+        rawGranted instanceof Date
+          ? rawGranted.toISOString().slice(0, 10)
+          : rawGranted != null
+            ? String(rawGranted).slice(0, 10)
+            : null;
+
+      advanceLines.push({
+        id: advId,
+        sourceType: String(active?.sourceType ?? settled!.row.sourceType),
+        voucherNumber: active?.voucherNumber ?? settled?.row.voucherNumber ?? null,
+        amount: toDbMoney(money(active?.amount ?? settled!.row.amount)),
+        remaining: toDbMoney(money(active?.remaining ?? settled!.row.remaining)),
+        dueAmount: toDbMoney(dueForLine),
+        deductedInRun: toDbMoney(deducted),
+        grantedAt: grantedAtYmd,
+        payrollPeriod:
+          active?.payrollPeriod ?? settled?.row.payrollPeriod ?? null,
+      });
+      advancesTotalDue = round2(advancesTotalDue.plus(dueForLine));
+      advancesTotalDeducted = round2(advancesTotalDeducted.plus(deducted));
+    }
+
+    if (
+      snapshot &&
+      advancesTotalDeducted.isZero() &&
+      money(snapshot.advanceDeduction).gt(0)
+    ) {
+      advancesTotalDeducted = round2(money(snapshot.advanceDeduction));
+      if (advancesTotalDue.lt(advancesTotalDeducted)) {
+        advancesTotalDue = advancesTotalDeducted;
+      }
+    }
+  }
+
   return {
     employee: {
       id: Number(emp.id),
@@ -837,6 +1056,11 @@ export async function getEmployeeStatement(input: EmployeeStatementInput) {
       shortHours: pay.shortHours,
       restWorkedHours: pay.restWorkedHours,
       reviewDays: days.filter((d) => d.needsReview).length,
+    },
+    advances: {
+      totalDue: toDbMoney(advancesTotalDue),
+      totalDeducted: toDbMoney(advancesTotalDeducted),
+      lines: advanceLines,
     },
     days,
   };

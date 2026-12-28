@@ -17,6 +17,8 @@ import {
   ArrowUpRight,
   Send,
   Check,
+  Printer,
+  Receipt,
   X,
   Plus,
 } from "lucide-react";
@@ -24,6 +26,10 @@ import { keepPreviousData } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { treasuryOperationAllowed } from "@/lib/treasuryOperationAccess";
 import { RowActions } from "@/components/list";
+import { VoucherDetailDrawer } from "@/components/vouchers/VoucherDetailDrawer";
+import { printReportDoc } from "@/lib/printing/reportDoc";
+import { printTreasuryTransferThermal } from "@/lib/printing/thermalAdminReceipts";
+import { formatArabicMoneyWords } from "@shared/tafqit";
 import {
   TREASURY_TRANSFER_STATUS_LABELS,
   TREASURY_TRANSFER_WARNING_LABELS,
@@ -85,6 +91,7 @@ export default function TreasuryTransfers() {
   const [cancellingId, setCancellingId] = useState<number | null>(null);
   const [cancelReason, setCancelReason] = useState("");
   const [exporting, setExporting] = useState(false);
+  const [drawerVoucherId, setDrawerVoucherId] = useState<number | null>(null);
   // ترقيم فعلي — كان offset مثبَّتاً على صفر صامتاً (٥٠ الأحدث فقط بلا تصفّح لما قبلها).
   // limit+1 يكشف hasMore دون تعديل عقد الراوتر (يعيد مصفوفة صرفة كما هو).
   const [page, setPage] = useState(0);
@@ -144,12 +151,34 @@ export default function TreasuryTransfers() {
               {row.original.transferNumber}
             </div>
             <div className="flex flex-wrap gap-x-2 text-muted-foreground">
-              <span>إرسال R#{row.original.sentReceiptId ?? "—"}</span>
+              {row.original.sentReceiptId ? (
+                <button
+                  type="button"
+                  className="text-primary hover:underline"
+                  onClick={() => setDrawerVoucherId(Number(row.original.sentReceiptId))}
+                >
+                  إرسال R#{row.original.sentReceiptId}
+                </button>
+              ) : (
+                <span>إرسال R#—</span>
+              )}
               {row.original.receivedReceiptId && (
-                <span>استلام R#{row.original.receivedReceiptId}</span>
+                <button
+                  type="button"
+                  className="text-primary hover:underline"
+                  onClick={() => setDrawerVoucherId(Number(row.original.receivedReceiptId))}
+                >
+                  استلام R#{row.original.receivedReceiptId}
+                </button>
               )}
               {row.original.reversalReceiptId && (
-                <span>عكس R#{row.original.reversalReceiptId}</span>
+                <button
+                  type="button"
+                  className="text-primary hover:underline"
+                  onClick={() => setDrawerVoucherId(Number(row.original.reversalReceiptId))}
+                >
+                  عكس R#{row.original.reversalReceiptId}
+                </button>
               )}
             </div>
           </div>
@@ -292,14 +321,73 @@ export default function TreasuryTransfers() {
       {
         header: "إجراء",
         id: "actions",
+        meta: { kind: "actions", stickyActions: true },
         cell: ({ row }) => {
           const r = row.original;
-          if (r.status !== "IN_TRANSIT")
-            return <span className="text-muted-foreground">—</span>;
           return (
             <RowActions
-              mode="inline"
+              mode="auto"
               actions={[
+                {
+                  key: "print-thermal",
+                  kind: "print",
+                  label: "طباعة حرارية 80مم",
+                  icon: Receipt,
+                  onSelect: () =>
+                    void printTreasuryTransferThermal({
+                      reference: r.transferNumber,
+                      date: fmtDT(r.sentAt),
+                      statusLabel: STATUS_AR[r.status] ?? r.status,
+                      fromLabel: r.fromBranchName,
+                      toLabel: r.toBranchName,
+                      amount: r.amount,
+                      senderName: r.sentByName ?? `#${r.sentBy}`,
+                      receiverName: r.receivedByName ?? (r.receivedBy ? `#${r.receivedBy}` : null),
+                      notes: r.notes,
+                    }),
+                },
+                {
+                  key: "print-a4",
+                  kind: "print",
+                  label: "طباعة A4",
+                  icon: Printer,
+                  onSelect: () =>
+                    printReportDoc({
+                      title: "سند تحويل نقدي بين الفروع",
+                      docNum: r.transferNumber,
+                      barcode: r.transferNumber,
+                      docDate: fmtDT(r.sentAt),
+                      headerExtra: [
+                        { label: "الحالة", value: STATUS_AR[r.status] ?? r.status },
+                        { label: "من فرع", value: r.fromBranchName },
+                        { label: "إلى فرع", value: r.toBranchName },
+                      ],
+                      columns: [
+                        { key: "from", label: "الفرع المرسل" },
+                        { key: "to", label: "الفرع المستلم" },
+                        { key: "sender", label: "أرسل بواسطة" },
+                        { key: "receiver", label: "استلم بواسطة" },
+                        { key: "amount", label: "المبلغ", align: "left" },
+                      ],
+                      rows: [
+                        {
+                          from: r.fromBranchName,
+                          to: r.toBranchName,
+                          sender: r.sentByName ?? `#${r.sentBy}`,
+                          receiver: r.receivedByName ?? (r.receivedBy ? `#${r.receivedBy}` : "—"),
+                          amount: `${fmtAr(r.amount)} د.ع`,
+                        },
+                      ],
+                      showIndex: false,
+                      summary: [{ label: "مبلغ التحويل", value: `${fmtAr(r.amount)} د.ع`, bold: true, large: true }],
+                      tafqit: formatArabicMoneyWords(r.amount),
+                      note: r.notes || undefined,
+                      signatures: [
+                        { label: "المُرسِل / أمين الصندوق" },
+                        { label: "المُستلِم / أمين صندوق الفرع" },
+                      ],
+                    }),
+                },
                 {
                   key: "receive",
                   kind: "approve",
@@ -307,6 +395,7 @@ export default function TreasuryTransfers() {
                   icon: Check,
                   onSelect: () => setReceivingId(r.id),
                   hidden:
+                    r.status !== "IN_TRANSIT" ||
                     (r as { sentReceiptApprovalStatus?: string | null }).sentReceiptApprovalStatus === "PENDING_APPROVAL" ||
                     (!isAdmin && (Number(me.data?.branchId) !== r.toBranchId || Number(me.data?.id) === r.sentBy)),
                   gate: {
@@ -323,7 +412,9 @@ export default function TreasuryTransfers() {
                   icon: X,
                   variant: "destructive",
                   onSelect: () => setCancellingId(r.id),
-                  hidden: !isAdmin && Number(me.data?.branchId) !== r.fromBranchId && Number(me.data?.id) !== r.sentBy,
+                  hidden:
+                    r.status !== "IN_TRANSIT" ||
+                    (!isAdmin && Number(me.data?.branchId) !== r.fromBranchId && Number(me.data?.id) !== r.sentBy),
                   gate: {
                     operations: ["cashTransfers.cancel"],
                     roles: ["manager", "accountant"],
@@ -681,6 +772,16 @@ export default function TreasuryTransfers() {
           </Card>
         </div>
       )}
+
+      <VoucherDetailDrawer
+        voucherId={drawerVoucherId}
+        open={drawerVoucherId != null}
+        onOpenChange={(o) => { if (!o) setDrawerVoucherId(null); }}
+        onActionSuccess={() => {
+          void utils.cashTransfers.list.invalidate();
+          void utils.treasury.getDashboard.invalidate();
+        }}
+      />
     </div>
   );
 }

@@ -41,6 +41,7 @@ import type { Tx } from "../../db";
 import {
   advanceWaterfallPriority,
   computeDueAdvanceAmountForPeriod,
+  filterDisbursedActiveAdvancesTx,
 } from "../advances";
 import {
   LEAVE_ENCASHMENT_TYPE,
@@ -597,6 +598,26 @@ export async function buildPayslipDtosForRunTx(
     }
   }
 
+  const draftDisbursedActiveAdvanceIds =
+    run.status === "draft"
+      ? new Set(
+          (
+            await filterDisbursedActiveAdvancesTx(
+              tx,
+              empAdvanceRows
+                .filter((r) => r.advance.status === "ACTIVE")
+                .map((r) => ({
+                  id: Number(r.advance.id),
+                  receiptId:
+                    r.advance.receiptId != null
+                      ? Number(r.advance.receiptId)
+                      : null,
+                })),
+            )
+          ).map((a) => Number(a.id)),
+        )
+      : new Set<number>();
+
   const legalSettings = (
     run.legalPolicySnapshot as {
       settings?: { socialSecurityEmployeeRate?: string | number | null };
@@ -848,21 +869,24 @@ export async function buildPayslipDtosForRunTx(
     const advanceLines: PayslipAdvanceLine[] = [];
     if (run.status === "draft") {
       let left = advanceDeductionDec;
-      const empActiveAdvances = empAdvanceRows
-        .filter(
-          (r) =>
-            Number(r.advance.employeeId) === empId &&
-            r.advance.status === "ACTIVE" &&
-            (r.advance.sourceType === "SALARY_ADVANCE"
-              ? r.advance.payrollPeriod === run.period
-              : r.advance.sourceType === "INSTALLMENT_LOAN"
-                ? (r.advance.deferredForPeriod == null ||
-                    r.advance.deferredForPeriod !== run.period) &&
-                  (r.advance.payrollPeriod == null ||
-                    r.advance.payrollPeriod <= run.period)
-                : r.advance.sourceType === "OTHER_DEDUCTION" &&
-                  (r.advance.payrollPeriod == null ||
-                    r.advance.payrollPeriod <= run.period)),
+      const empDisbursedActive = empAdvanceRows.filter(
+        (r) =>
+          Number(r.advance.employeeId) === empId &&
+          r.advance.status === "ACTIVE" &&
+          draftDisbursedActiveAdvanceIds.has(Number(r.advance.id)),
+      );
+      const empDueAdvances = empDisbursedActive
+        .filter((r) =>
+          r.advance.sourceType === "SALARY_ADVANCE"
+            ? r.advance.payrollPeriod === run.period
+            : r.advance.sourceType === "INSTALLMENT_LOAN"
+              ? (r.advance.deferredForPeriod == null ||
+                  r.advance.deferredForPeriod !== run.period) &&
+                (r.advance.payrollPeriod == null ||
+                  r.advance.payrollPeriod <= run.period)
+              : r.advance.sourceType === "OTHER_DEDUCTION" &&
+                (r.advance.payrollPeriod == null ||
+                  r.advance.payrollPeriod <= run.period),
         )
         .sort((a, b) => {
           const pd =
@@ -871,8 +895,7 @@ export async function buildPayslipDtosForRunTx(
           return pd !== 0 ? pd : Number(a.advance.id) - Number(b.advance.id);
         });
 
-      for (const r of empActiveAdvances) {
-        if (left.lte(0)) break;
+      for (const r of empDueAdvances) {
         const adv = r.advance;
         const prevBal = round2(money(adv.remaining));
         if (prevBal.lte(0)) continue;
@@ -887,8 +910,9 @@ export async function buildPayslipDtosForRunTx(
           },
           run.period,
         );
-        const take = round2(Decimal.min(due, left));
-        if (take.lte(0)) continue;
+        const take = left.gt(0) ? round2(Decimal.min(due, left)) : money(0);
+        const unabsorbed = Decimal.max(0, round2(due.minus(take)));
+        if (take.lte(0) && unabsorbed.lte(0)) continue;
         left = round2(left.minus(take));
         const remAfter = Decimal.max(0, round2(prevBal.minus(take)));
         const instCount = Math.max(1, Number(adv.installmentsCount ?? 1));
@@ -913,8 +937,53 @@ export async function buildPayslipDtosForRunTx(
           previousBalance: toDbMoney(prevBal),
           deductedNow: toDbMoney(take),
           remainingBalance: toDbMoney(remAfter),
-          carryoverAmount: "0.00",
-          carryoverNote: null,
+          carryoverAmount: toDbMoney(unabsorbed),
+          carryoverNote: unabsorbed.gt(0)
+            ? "مؤجل / غير مستوعب بالكامل في راتب هذا الشهر"
+            : null,
+        });
+      }
+
+      // قروض مقسّطة نشطة ومصروفة ومؤجّلة صراحةً لهذا الشهر — تظهر للموظف بوضوح دون استقطاع
+      const empDeferredLoans = empDisbursedActive
+        .filter(
+          (r) =>
+            r.advance.sourceType === "INSTALLMENT_LOAN" &&
+            r.advance.deferredForPeriod === run.period &&
+            money(r.advance.remaining).gt(0),
+        )
+        .sort((a, b) => Number(a.advance.id) - Number(b.advance.id));
+      for (const r of empDeferredLoans) {
+        const adv = r.advance;
+        const prevBal = round2(money(adv.remaining));
+        const monthlyInstallment =
+          adv.monthlyDeduction != null && money(adv.monthlyDeduction).gt(0)
+            ? round2(Decimal.min(prevBal, money(adv.monthlyDeduction)))
+            : prevBal;
+        const instCount = Math.max(1, Number(adv.installmentsCount ?? 1));
+        const priorCount = allSettlements.filter(
+          (st) =>
+            Number(st.settlement.advanceId) === Number(adv.id) &&
+            st.settlement.direction === "APPLY" &&
+            !reversedSettlementIds.has(Number(st.settlement.id)),
+        ).length;
+        const instIdx =
+          instCount > 1 ? Math.min(instCount, priorCount + 1) : null;
+        advanceLines.push({
+          advanceId: Number(adv.id),
+          sourceType: adv.sourceType,
+          label:
+            instCount > 1 && instIdx != null
+              ? `${advanceSourceTypeLabel(adv.sourceType)} ${instIdx}/${instCount}`
+              : advanceSourceTypeLabel(adv.sourceType),
+          voucherNumber: r.voucherNumber ?? null,
+          installmentsCount: instCount,
+          installmentIndex: instIdx,
+          previousBalance: toDbMoney(prevBal),
+          deductedNow: "0.00",
+          remainingBalance: toDbMoney(prevBal),
+          carryoverAmount: toDbMoney(monthlyInstallment),
+          carryoverNote: `قسط مؤجّل عن شهر ${run.period}`,
         });
       }
     } else if (!isReversed) {

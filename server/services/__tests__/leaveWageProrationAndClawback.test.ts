@@ -288,6 +288,26 @@ describe("Task 10 — إغلاق حلقات الإجازات وتعويض الإ
       .where(and(eq(s.attendance.employeeId, 10), eq(s.attendance.attendanceDate, "2026-06-04")));
     expect(foldedAtt.status).toBe("PRESENT");
     expect(Number(foldedAtt.hours)).toBe(8);
+    expect(foldedAtt.needsReview).toBe(true);
+    expect(foldedAtt.reviewReason).toContain("إجازة معتمدة");
+    // طيّ ثانٍ (انصراف لاحق / إعادة طيّ) بينما الإجازة المعتمدة ما زالت قائمة يجب أن يحفظ تحذير تعارض الإجازة
+    await recordAttendance({
+      employeeId: 10,
+      attendanceDate: "2026-06-04",
+      checkIn: "08:00",
+      checkOut: "16:30",
+      hours: "8.5",
+      status: "PRESENT",
+      source: "fingerprint",
+    });
+    const [refoldedAtt] = await d
+      .select()
+      .from(s.attendance)
+      .where(and(eq(s.attendance.employeeId, 10), eq(s.attendance.attendanceDate, "2026-06-04")));
+    expect(refoldedAtt.status).toBe("PRESENT");
+    expect(Number(refoldedAtt.hours)).toBe(8.5);
+    expect(refoldedAtt.needsReview).toBe(true);
+    expect(refoldedAtt.reviewReason).toContain("إجازة معتمدة");
 
     // 1.c) IL-02: معاينة تعويض الإجازات للساعي تحسب dailyWage = 5,000 × 8 = 40,000 (لا 0.00!)
     const hourlyPreview = await leaveSvc.getLeaveEncashmentPreview(11, 1);

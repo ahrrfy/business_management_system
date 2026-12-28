@@ -1,9 +1,10 @@
 import { Button } from "@/components/ui/button";
-import { Download } from "lucide-react";
+import { Download, Printer, Receipt } from "lucide-react";
 import { downloadOfficialPdf } from "@/lib/exportPdf";
 import { AutoPrintOnce } from "@/components/AutoPrintOnce";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { PageHeader } from "@/components/PageHeader";
+import { ErrorState } from "@/components/PageState";
 import { Label } from "@/components/ui/label";
 import { notify } from "@/lib/notify";
 import { DocumentWhatsAppDialog } from "@/components/DocumentWhatsAppDialog";
@@ -22,6 +23,7 @@ import { getDeviceCode } from "@/lib/offline/outbox";
 import { allocateLineTax, splitDocumentNotes } from "@/components/invoice";
 import { cn } from "@/lib/utils";
 import { printQuotation } from "@/lib/printing/printTemplates";
+import { printQuotationThermal } from "@/lib/printing/thermalAdminReceipts";
 import { DataTable } from "@/components/data-table/DataTable";
 import type { ColumnDef } from "@tanstack/react-table";
 import { variantDescriptor, variantDisplayName } from "@shared/variantDisplay";
@@ -253,6 +255,9 @@ export default function QuotationDetail() {
   if (q.isLoading) return (
       <div className="p-10 text-center text-muted-foreground">{ACTION_LABELS.loading}</div>
     );
+  if (q.isError) return (
+      <ErrorState message={q.error.message} onRetry={() => void q.refetch()} />
+    );
   if (!q.data) return (
       <div className="p-10 text-center text-muted-foreground">عرض السعر غير موجود.</div>
     );
@@ -331,11 +336,13 @@ export default function QuotationDetail() {
       String(data.taxAmount ?? "0"),
       taxableBase,
     );
-    printQuotation({
+    void printQuotation({
       quoteNumber: data.quoteNumber,
-      quoteDate: data.quoteDate ? String(data.quoteDate).slice(0, 10) : undefined,
-      validUntil: data.validUntil ? String(data.validUntil).slice(0, 10) : undefined,
+      quoteDate: data.quoteDate ? fmtDate(data.quoteDate) : undefined,
+      validUntil: data.validUntil ? fmtDate(data.validUntil) : undefined,
       customerName: data.customerName,
+      customerPhone: data.customerPhone ?? null,
+      customerAddress: (data as { customerAddress?: string | null }).customerAddress ?? null,
       notes: data.notes,
       items: data.items.map((it, index) => ({
         productName: variantDisplayName({
@@ -358,6 +365,40 @@ export default function QuotationDetail() {
       taxRate: Number(data.taxRatePercent ?? 0),
       total: data.total,
     });
+  }
+
+  async function printQuoteThermal() {
+    try {
+      const res = await printQuotationThermal({
+        quotationNumber: data.quoteNumber,
+        date: data.quoteDate ? fmtDate(data.quoteDate) : fmtDate(new Date()),
+        validUntil: data.validUntil ? fmtDate(data.validUntil) : null,
+        statusLabel: STATUS[data.status] ?? data.status,
+        customerName: data.customerName ?? "عميل نقدي",
+        customerPhone: data.customerPhone ?? null,
+        notes: parsedNotes.notes ?? data.notes ?? null,
+        items: data.items.map((it) => ({
+          name: variantDisplayName({
+            productName: it.productName ?? "",
+            variantName: it.variantName,
+            color: it.color,
+            size: it.size,
+            variantKind: it.variantKind,
+            sku: it.sku,
+          }),
+          quantity: it.quantity,
+          unitPrice: it.unitPrice,
+          total: it.total,
+        })),
+        subtotal: data.subtotal,
+        discount: data.discountAmount,
+        tax: data.taxAmount,
+        total: data.total,
+      });
+      if (!res.ok) notify.err("تعذّر الطباعة الحرارية — تحقّق من الطابعة أو مانع النوافذ المنبثقة");
+    } catch (e) {
+      notify.err(e);
+    }
   }
 
   const parsedNotes = splitDocumentNotes(data.notes);
@@ -386,9 +427,16 @@ export default function QuotationDetail() {
           <div className="grid gap-4 lg:grid-cols-12">
             <div className="lg:col-span-7 grid grid-cols-2 gap-x-4 gap-y-2.5 text-sm content-start">
               <Field label="العميل">{data.customerName ?? "—"}</Field>
+              {data.customerPhone && (
+                <Field label="هاتف العميل">
+                  <span dir="ltr" className="inline-block text-right tabular-nums">
+                    {data.customerPhone}
+                  </span>
+                </Field>
+              )}
               <Field label="فئة السعر">{TIER[data.priceTier] ?? data.priceTier}</Field>
               <Field label="التاريخ">{fmtDate(data.quoteDate)}</Field>
-              <Field label="صالح حتى">{data.validUntil ? String(data.validUntil).slice(0, 10) : "—"}</Field>
+              <Field label="صالح حتى">{data.validUntil ? fmtDate(data.validUntil) : "—"}</Field>
               {data.convertedInvoiceId && (
                 <Field label="الفاتورة">
                   <Link href={`/invoices/${data.convertedInvoiceId}`} className="underline">#{data.convertedInvoiceId}</Link>
@@ -665,7 +713,14 @@ export default function QuotationDetail() {
             رفض
           </Button>
         )}
-        <Button variant="outline" onClick={printQuote}>طباعة العرض</Button>
+        <Button variant="outline" onClick={printQuote}>
+          <Printer aria-hidden className="size-4" />
+          طباعة العرض (A4)
+        </Button>
+        <Button variant="outline" onClick={() => void printQuoteThermal()}>
+          <Receipt aria-hidden className="size-4" />
+          طباعة حرارية 80مم
+        </Button>
         <Button
           variant="outline"
           onClick={() =>
@@ -685,8 +740,8 @@ export default function QuotationDetail() {
           plain={data.quoteNumber}
           whatsapp={formatQuotationAsWhatsApp({
             number: data.quoteNumber,
-            date: data.quoteDate ? String(data.quoteDate) : undefined,
-            validUntil: data.validUntil ? String(data.validUntil) : undefined,
+            date: data.quoteDate ? fmtDate(data.quoteDate) : undefined,
+            validUntil: data.validUntil ? fmtDate(data.validUntil) : undefined,
             customer: data.customerName,
             items: data.items.map((it) => ({
               name: variantDisplayName({
@@ -718,8 +773,8 @@ export default function QuotationDetail() {
           onDocumentSent={markQuotationSentAfterDelivery}
           fallbackMessage={buildQuotationMessage({
             quoteNumber: data.quoteNumber,
-            quoteDate: data.quoteDate ? String(data.quoteDate) : undefined,
-            validUntil: data.validUntil ? String(data.validUntil) : undefined,
+            quoteDate: data.quoteDate ? fmtDate(data.quoteDate) : undefined,
+            validUntil: data.validUntil ? fmtDate(data.validUntil) : undefined,
             customerName: data.customerName,
             items: data.items.map((it) => ({
               productName: variantDisplayName({

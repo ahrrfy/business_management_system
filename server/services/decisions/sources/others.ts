@@ -6,6 +6,7 @@ import { TRPCError } from "@trpc/server";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { decisionSubkindLabel, type DecisionSummaryItem } from "@shared/decisionRegistry";
 import { appErrorMessage } from "@shared/errors";
+import { paymentMethodCompact } from "@shared/terms";
 import {
   commissionRunApprovalRequests,
   commissionRuns,
@@ -24,7 +25,7 @@ import { retryOnDeadlock } from "../../../lib/retryDeadlock";
 import { approveCommissionRunRequest, listCommissionRunApprovalRequests, rejectCommissionRunRequest } from "../../commissions/runApprovals";
 import { commissionReadScope } from "../../commissions/scope";
 import { approveDeliveryCodWriteOff, listDeliveryCodWriteOffRequests, rejectDeliveryCodWriteOff } from "../../delivery/writeoffRequests";
-import { approveGift } from "../../gifts/outbound";
+import { approveGift, cancelOutboundGift } from "../../gifts/outbound";
 import { decideLeaveAndNotify } from "../../leaveService";
 import { approveAdvanceRepaymentRequest, listAdvanceRepaymentRequests, rejectAdvanceRepaymentRequest } from "../../payroll/advanceRepayment";
 import { approveRemittanceRequest, listRemittanceRequests, rejectRemittanceRequest } from "../../payroll/remittance";
@@ -35,6 +36,14 @@ import { scopedBranchIdFor, serviceActor } from "../gate";
 import { buildRow, decided, decisionKeyFor, defaultMessage, itemLabel, outcomeFor, statusOf } from "../rows";
 import type { DecisionSource } from "../types";
 import { branchNames, customerNames, freshnessFrom, ids, scopeBranch, sodHidden, unitNames, userNames, variantLabels } from "./common";
+
+const LEAVE_TYPE_FALLBACK_LABELS: Readonly<Record<string, string>> = {
+  ANNUAL: "سنوية",
+  SICK: "مرضية",
+  MATERNITY: "أمومة",
+  UNPAID: "بدون راتب",
+  EMERGENCY: "طارئة",
+};
 
 // ───────────────────────────── التوصيل: شطب عهدة COD ─────────────────────────────
 
@@ -145,13 +154,14 @@ export const leaveSource: DecisionSource = {
     const branches = await branchNames(db, ids(rows.map((r) => r.employeeBranchId)));
     return rows
       .filter((r) => !sodHidden({ blocked: [r.employeeUserId], actor, trigger: "ERASE_EFFECT" }))
-      .map((r) =>
-        buildRow(
+      .map((r) => {
+        const leaveLabel = LEAVE_TYPE_FALLBACK_LABELS[r.leaveType] ?? r.leaveType;
+        return buildRow(
           {
             kind: "hr.leave.decide",
             id: Number(r.id),
-            title: `اجازة ${r.leaveType}${r.paid ? " مدفوعة" : " بلا راتب"} · ${r.days} يوم`,
-            subkind: r.leaveType,
+            title: `اجازة ${leaveLabel}${r.paid ? " مدفوعة" : " بلا راتب"} · ${r.days} يوم`,
+            subkind: leaveLabel,
             party: `${r.firstName} ${r.lastName}`.trim(),
             branchId: r.employeeBranchId == null ? null : Number(r.employeeBranchId),
             branchName: r.employeeBranchId == null ? null : (branches.get(Number(r.employeeBranchId)) ?? null),
@@ -164,8 +174,8 @@ export const leaveSource: DecisionSource = {
             trigger: null,
           },
           scope.now,
-        ),
-      );
+        );
+      });
   },
   freshness: (id) =>
     freshnessFrom(async () => (await requireDb().select({ status: leaveRequests.status }).from(leaveRequests).where(eq(leaveRequests.id, id)).limit(1))[0]?.status, ["pending"]),
@@ -268,7 +278,7 @@ export const advanceRepaymentSource: DecisionSource = {
           requestedByName: people.get(Number(r.createdBy)) ?? null,
           requestedAt: r.createdAt,
           summaryItems: [
-            { label: `${r.paymentMethod}${r.referenceNumber ? ` · ${r.referenceNumber}` : ""} · ${r.transactionDate}`, unitPrice: r.amount },
+            { label: `${paymentMethodCompact(r.paymentMethod)}${r.referenceNumber ? ` · ${r.referenceNumber}` : ""} · ${r.transactionDate}`, unitPrice: r.amount },
             ...(r.evidenceNote ? [{ label: `الدليل: ${r.evidenceNote}` }] : []),
           ],
           reason: r.evidenceNote,
@@ -479,7 +489,7 @@ export const giftSource: DecisionSource = {
   key: "gifts.request",
   kinds: ["gifts.request.approve"],
   gate: { type: "MODULE_MAP", moduleKey: "gifts", branchScoped: true },
-  supportedActions: ["APPROVE"],
+  supportedActions: ["APPROVE", "REJECT"],
   async list(actor, scope) {
     const branchId = scopeBranch(actor, scope);
     if (branchId === "NONE") return [];
@@ -558,8 +568,9 @@ export const giftSource: DecisionSource = {
             requestedAt: r.createdAt,
             summaryItems: [...lineItems, { label: "تكلفة الاصناف المهداة", unitPrice: r.totalCost }],
             reason: r.reason,
-            allowedActions: ["APPROVE"],
-            rejectReason: "NOT_SUPPORTED",
+            allowedActions: ["APPROVE", "REJECT"],
+            rejectReason: "REQUIRED",
+            reasonMinLength: 3,
             approveBlockedReason: mine.length ? null : GIFT_NO_LINES_REASON,
             trigger: "MONEY_OUT",
           },
@@ -570,9 +581,13 @@ export const giftSource: DecisionSource = {
   freshness: (id) =>
     freshnessFrom(async () => (await requireDb().select({ status: giftVouchers.status }).from(giftVouchers).where(eq(giftVouchers.id, id)).limit(1))[0]?.status, ["PENDING_APPROVAL"]),
   async decide(input, actor) {
+    if (input.action === "REJECT") {
+      const res = await cancelOutboundGift(input.id, serviceActor(actor), input.reason ?? undefined);
+      return decided(input, "REJECTED", `الهدية رقم ${res.giftVoucherId}: رُفض الطلب وأُلغي بلا أثر مخزني أو مالي.`);
+    }
     if (input.action !== "APPROVE") {
       // يحرسه `supportedActions` قبل الوصول؛ يبقى دفاعاً ثانياً: لا فعلَ هنا يعني اعتماداً.
-      throw new TRPCError({ code: "BAD_REQUEST", message: appErrorMessage({ what: "تعذّر حسم طلب الهدية", why: "الهدية الصادرة تُعتمَد فقط من الصندوق، والرفض ليس مساراً لها", doThis: "اطلب من الطالب إلغاء طلبه من شاشة الهدايا الصادرة" }) });
+      throw new TRPCError({ code: "BAD_REQUEST", message: appErrorMessage({ what: "تعذّر حسم طلب الهدية", why: "الفعل المطلوب غير مدعوم لهذا الطلب", doThis: "اختر اعتماداً أو رفضاً من الصندوق" }) });
     }
     const [{ lineCount }] = await requireDb().select({ lineCount: sql<number>`COUNT(*)` }).from(giftVoucherLines).where(eq(giftVoucherLines.giftVoucherId, input.id));
     if (!Number(lineCount)) {

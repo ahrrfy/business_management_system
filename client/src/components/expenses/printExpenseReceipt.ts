@@ -42,8 +42,8 @@ export async function printExpenseReceipt(r: ExpenseRow, options?: PrintWindowOp
   const warnings = warningsOf(r);
   await printDoc({
     kind: "receipt",
-    title: "مكتبة ومطبعة العربية",
-    subtitle: "إيصال صرف — مصروف",
+    title: "إيصال صرف — مصروف",
+    subtitle: r.receiptVoucherNumber ? `سند ${r.receiptVoucherNumber}` : `مصروف #${r.id}`,
     meta: [
       `مصروف #${r.id}`,
       `التاريخ: ${expenseDateStr}`,

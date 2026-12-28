@@ -137,8 +137,14 @@ function makeFakeTx(): Tx {
     }
     if (table === "employeeTerminations") {
       if (joined.includes("employees")) {
+        const nums = paramsOut.filter((p): p is number => typeof p === "number");
+        const isPendingFilter = paramsOut.includes("pending");
         return state.employeeTerminations
-          .filter((t) => t.status === "pending")
+          .filter(
+            (t) =>
+              (!isPendingFilter || t.status === "pending") &&
+              (nums.length === 0 || nums.includes(Number(t.id)) || nums.includes(Number(t.employeeId))),
+          )
           .map((t) => {
             const emp = state.employees.find((e) => Number(e.id) === Number(t.employeeId));
             return {
@@ -149,13 +155,33 @@ function makeFakeTx(): Tx {
               fatherName: emp?.fatherName ?? null,
               grandfatherName: emp?.grandfatherName ?? null,
               lastName: emp?.lastName ?? null,
+              employmentStatus: emp?.employmentStatus ?? "active",
+              employeeTerminationDate: emp?.terminationDate ?? null,
             };
           });
       }
       const nums = paramsOut.filter((p): p is number => typeof p === "number");
       if (paramsOut.includes("pending")) {
+        const { stringsOut } = extractSqlInfo(cond);
+        const hasNe = stringsOut.join(" ").includes("<>") || stringsOut.join(" ").includes("!=");
+        const empPair = eqPairsOut.find((p) => p.col === "employee_id" || p.col === "employeeId");
+        const excludeId = hasNe ? nums.find((n) => !empPair || n !== Number(empPair.val)) : undefined;
         return state.employeeTerminations.filter(
-          (t) => t.status === "pending" && (nums.length === 0 || nums.includes(Number(t.employeeId))),
+          (t) =>
+            t.status === "pending" &&
+            (!empPair || Number(t.employeeId) === Number(empPair.val)) &&
+            (excludeId == null || Number(t.id) !== Number(excludeId)) &&
+            (empPair || excludeId != null || nums.length === 0 || nums.includes(Number(t.employeeId)) || nums.includes(Number(t.id))),
+        );
+      }
+      if (paramsOut.includes("completed")) {
+        const { stringsOut } = extractSqlInfo(cond);
+        const requireUnreversed = stringsOut.join(" ").toLowerCase().includes("is null");
+        return state.employeeTerminations.filter(
+          (t) =>
+            t.status === "completed" &&
+            (!requireUnreversed || t.recognitionReversedAt == null) &&
+            (nums.length === 0 || nums.includes(Number(t.employeeId))),
         );
       }
       return nums.length > 0
@@ -578,6 +604,23 @@ function makeFakeTx(): Tx {
         },
       };
     },
+    delete(table: unknown) {
+      const tableName = getTableName(table as never);
+      return {
+        where(cond: unknown) {
+          const { paramsOut } = extractSqlInfo(cond);
+          const nums = paramsOut.filter((p): p is number => typeof p === "number");
+          if (tableName === "employeeTerminations") {
+            const before = state.employeeTerminations.length;
+            state.employeeTerminations = state.employeeTerminations.filter(
+              (t) => !nums.includes(Number(t.id)),
+            );
+            return Promise.resolve([{ affectedRows: before - state.employeeTerminations.length }]);
+          }
+          return Promise.resolve([{ affectedRows: 0 }]);
+        },
+      };
+    },
   };
 
   return txObj as unknown as Tx;
@@ -704,10 +747,14 @@ import { reopenPayrollAccrualTx } from "../obligations";
 import { readPenaltySourcesTx } from "../penaltyAllocations";
 import { returnSalaryPaymentTx } from "../settlement";
 import {
+  cancelOrphanPendingTerminations,
   dryRunAudit,
   remediateRetroactiveTerminationAndPayroll,
 } from "../../hr/hrRemediationService";
-import { completeTerminationTx } from "../../promotionService";
+import {
+  cancelPendingTermination,
+  completeTerminationTx,
+} from "../../promotionService";
 
 const ownerActor: Actor = { userId: 1, branchId: 1, role: "admin", isOwner: true };
 const managerActor: Actor = { userId: 2, branchId: 1, role: "manager", isOwner: false };
@@ -1094,9 +1141,8 @@ describe("M3 single-employee payroll reversal & retroactive termination unit beh
     expect(preAudit.summary.undisbursedLoanCount).toBe(1);
     expect(preAudit.summary.pendingTerminationCount).toBe(1);
     expect(preAudit.summary.postTerminationPayrollCount).toBe(1);
-    expect(preAudit.summary.zeroAttendanceExemptCount).toBe(1);
-    expect(preAudit.zeroAttendanceExemptItems[0]?.paymentMethod).toBe("CASH");
-    expect(preAudit.zeroAttendanceExemptItems[0]?.cashBucket).toBe("TREASURY");
+    expect(preAudit.summary.zeroAttendanceExemptCount).toBe(0);
+    expect(preAudit.zeroAttendanceExemptItems).toEqual([]);
 
     const retro = await remediateRetroactiveTerminationAndPayroll(ownerActor, {
       employeeId: 37,
@@ -2144,5 +2190,292 @@ describe("M3 single-employee payroll reversal & retroactive termination unit beh
     expect(result.reversedItems).toHaveLength(0);
     expect(state.payrollItems).toHaveLength(1);
     expect(state.payrollItems[0].commission).toBe("75000.00");
+  });
+
+  it("Wave 1.2: cancelPendingTermination NEVER clobbers terminated or leave employee status or hrDeviceUsers", async () => {
+    state.employees.push(
+      {
+        id: 37,
+        branchId: 1,
+        firstName: "علي",
+        lastName: "الباكستاني",
+        employmentStatus: "terminated",
+        isActive: false,
+        terminationDate: "2026-10-31",
+        terminationReason: "استقالة سابقة",
+      },
+      {
+        id: 38,
+        branchId: 1,
+        firstName: "رفل",
+        lastName: "كريم",
+        employmentStatus: "leave",
+        isActive: true,
+        terminationDate: null,
+        terminationReason: null,
+      },
+    );
+    state.employeeTerminations.push(
+      {
+        id: 950,
+        employeeId: 37,
+        terminationType: "استقالة",
+        lastDay: "2026-10-31",
+        status: "pending",
+      },
+      {
+        id: 951,
+        employeeId: 38,
+        terminationType: "استقالة",
+        lastDay: "2026-11-20",
+        status: "pending",
+      },
+    );
+
+    await cancelPendingTermination(950, ownerActor);
+    await cancelPendingTermination(951, ownerActor);
+
+    expect(state.employeeTerminations).toHaveLength(0);
+    const emp37 = state.employees.find((e) => Number(e.id) === 37)!;
+    expect(emp37.employmentStatus).toBe("terminated");
+    expect(emp37.isActive).toBe(false);
+    expect(emp37.terminationDate).toBe("2026-10-31");
+    expect(emp37.terminationReason).toBe("استقالة سابقة");
+
+    const emp38 = state.employees.find((e) => Number(e.id) === 38)!;
+    expect(emp38.employmentStatus).toBe("leave");
+    expect(emp38.isActive).toBe(true);
+  });
+
+  it("Wave 1.2: cancelOrphanPendingTerminations cancels only orphan pendings with completed termination, enforces owner gate, and preserves employee status", async () => {
+    state.employees.push(
+      {
+        id: 37,
+        branchId: 1,
+        firstName: "علي",
+        lastName: "الباكستاني",
+        employmentStatus: "terminated",
+        isActive: false,
+        terminationDate: "2026-10-31",
+      },
+      {
+        id: 38,
+        branchId: 1,
+        firstName: "حسن",
+        lastName: "نوري",
+        employmentStatus: "active",
+        isActive: true,
+        terminationDate: null,
+      },
+    );
+    state.employeeTerminations.push(
+      {
+        id: 960,
+        employeeId: 37,
+        terminationType: "استقالة",
+        lastDay: "2026-10-31",
+        status: "completed",
+        recognitionReversedAt: null,
+      },
+      {
+        id: 961,
+        employeeId: 37,
+        terminationType: "استقالة",
+        lastDay: "2026-10-31",
+        status: "pending",
+      },
+      {
+        id: 962,
+        employeeId: 38,
+        terminationType: "استقالة",
+        lastDay: "2026-11-15",
+        status: "pending",
+      },
+    );
+
+    // Non-owner rejected
+    await expect(
+      cancelOrphanPendingTerminations(managerActor, {}),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    // Explicit non-orphan ID rejected with PRECONDITION_FAILED
+    await expect(
+      cancelOrphanPendingTerminations(ownerActor, { terminationIds: [962] }),
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+
+    // Bulk orphan cleanup deletes ONLY #961, keeps #960 (completed) and #962 (legitimate pending)
+    const res = await cancelOrphanPendingTerminations(ownerActor, {});
+    expect(res.cancelledCount).toBe(1);
+    expect(res.cancelledIds).toEqual([961]);
+    expect(state.employeeTerminations.map((t) => Number(t.id)).sort()).toEqual([960, 962]);
+    expect(state.employees.find((e) => Number(e.id) === 37)?.employmentStatus).toBe("terminated");
+  });
+
+  it("Wave 1.2: remediateRetroactiveTerminationAndPayroll rejects hasCompletedTermination orphan with CONFLICT but allows manually-terminated employee without completed settlement", async () => {
+    state.employees.push(
+      {
+        id: 37,
+        branchId: 1,
+        firstName: "علي",
+        lastName: "يتيم",
+        employmentStatus: "terminated",
+        isActive: false,
+        terminationDate: "2026-10-31",
+      },
+      {
+        id: 38,
+        branchId: 1,
+        firstName: "سامي",
+        lastName: "يدوي",
+        employmentStatus: "terminated",
+        isActive: false,
+        terminationDate: "2026-10-31",
+      },
+    );
+    state.employeeTerminations.push(
+      {
+        id: 970,
+        employeeId: 37,
+        terminationType: "استقالة",
+        lastDay: "2026-10-31",
+        status: "completed",
+        recognitionReversedAt: null,
+      },
+      {
+        id: 971,
+        employeeId: 37,
+        terminationType: "استقالة",
+        lastDay: "2026-10-31",
+        settlement: "0.00",
+        earnedGrossWages: "0.00",
+        wageReductions: "0.00",
+        settlementEvidenceNote: "طلب معلق يتيم مكرر",
+        zeroAmountsAttested: true,
+        settlementPaymentMethod: "CASH",
+        status: "pending",
+        createdBy: 2,
+      },
+      {
+        id: 972,
+        employeeId: 38,
+        terminationType: "استقالة",
+        lastDay: "2026-10-31",
+        settlement: "0.00",
+        earnedGrossWages: "0.00",
+        wageReductions: "0.00",
+        advanceRecovery: "0.00",
+        incomeTax: "0.00",
+        employeeSocialSecurity: "0.00",
+        employerSocialSecurity: "0.00",
+        leaveCompensation: "0.00",
+        noticeCompensation: "0.00",
+        eosBenefit: "0.00",
+        otherSettlement: "0.00",
+        settlementEvidenceNote: "استكمال مخالصة لموظف منتهي يدوياً",
+        zeroAmountsAttested: true,
+        settlementPaymentMethod: "CASH",
+        status: "pending",
+        createdBy: 2,
+      },
+      // Sibling duplicate pending for #38 to verify auto-cleanup on completion
+      {
+        id: 973,
+        employeeId: 38,
+        terminationType: "استقالة",
+        lastDay: "2026-10-31",
+        status: "pending",
+        createdBy: 2,
+      },
+    );
+
+    // Case A: employee #37 already has completed termination -> CONFLICT advising orphan cancel
+    await expect(
+      remediateRetroactiveTerminationAndPayroll(ownerActor, {
+        employeeId: 37,
+        existingTerminationId: 971,
+        payrollReversalMode: "CONVERT_TO_RECEIVABLE",
+        reason: "محاولة إكمال طلب يتيم",
+        clientRequestId: "wave12-catch22-orphan-1",
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+
+    // Case B: employee #38 was manually terminated (no completed settlement) -> SUCCEEDS & auto-cleans sibling #973
+    const manualRes = await remediateRetroactiveTerminationAndPayroll(ownerActor, {
+      employeeId: 38,
+      existingTerminationId: 972,
+      payrollReversalMode: "CONVERT_TO_RECEIVABLE",
+      reason: "إكمال المخالصة لموظف منتهي يدوياً بلا تسوية مكتملة",
+      clientRequestId: "wave12-catch22-manual-1",
+    });
+    expect(manualRes.terminationId).toBe(972);
+    expect(state.employeeTerminations.find((t) => Number(t.id) === 972)?.status).toBe("completed");
+    expect(state.employeeTerminations.find((t) => Number(t.id) === 973)).toBeUndefined();
+    expect(
+      state.auditLogs.some((a) => a.action === "termination.siblingPending.autoCleaned"),
+    ).toBe(true);
+  });
+
+  it("Wave 1.2: dryRunAudit exposes hasCompletedTermination/employmentStatus and treats full-month end-of-month 0-wage termination as non-conflicting with month M", async () => {
+    state.employees.push({
+      id: 37,
+      branchId: 1,
+      firstName: "علي",
+      lastName: "كامل الشهر",
+      payType: "monthly",
+      salary: "540000.00",
+      attendanceExempt: true,
+      employmentStatus: "active",
+      terminationDate: null,
+      isActive: true,
+    });
+    state.payrollRuns.push(
+      { id: 30, period: "2026-10", status: "paid", revisionNo: 0, branchId: 1 },
+      { id: 31, period: "2026-11", status: "paid", revisionNo: 0, branchId: 1 },
+    );
+    state.payrollItems.push(
+      {
+        id: 301,
+        runId: 30,
+        employeeId: 37,
+        branchIdSnapshot: 1,
+        revisionNo: 0,
+        gross: "540000.00",
+        overtime: "0.00",
+        commission: "0.00",
+        deductions: "0.00",
+        net: "540000.00",
+      },
+      {
+        id: 302,
+        runId: 31,
+        employeeId: 37,
+        branchIdSnapshot: 1,
+        revisionNo: 0,
+        gross: "540000.00",
+        overtime: "0.00",
+        commission: "0.00",
+        deductions: "0.00",
+        net: "540000.00",
+      },
+    );
+    state.employeeTerminations.push({
+      id: 980,
+      employeeId: 37,
+      terminationType: "استقالة",
+      lastDay: "2026-10-31",
+      settlement: "0.00",
+      earnedGrossWages: "0.00",
+      wageReductions: "0.00",
+      status: "pending",
+    });
+
+    const audit = await dryRunAudit(ownerActor, { period: "2026-11" });
+    expect(audit.zeroAttendanceExemptItems).toEqual([]);
+    expect(audit.pendingTerminations).toHaveLength(1);
+    const pt = audit.pendingTerminations[0];
+    expect(pt.employmentStatus).toBe("active");
+    expect(pt.hasCompletedTermination).toBe(false);
+    // Month 2026-10 is NOT a conflict (lastDay === 2026-10-31 and earnedGrossWages=0); only 2026-11 conflicts!
+    expect(pt.conflictingRuns.map((r) => r.period)).toEqual(["2026-11"]);
   });
 });

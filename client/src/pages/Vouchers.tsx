@@ -56,6 +56,7 @@ import { D, fmt } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { paymentMethodLabel } from "@/lib/paymentMethod";
 import { printVouchersBatch } from "@/lib/printing/batchInvoicePrint";
+import { releaseReservedPrintWindow, reservePrintWindow } from "@/lib/printing/brand";
 import { treasuryOperationAllowed } from "@/lib/treasuryOperationAccess";
 import { trpc } from "@/lib/trpc";
 import { INBOUND_ENABLED_PAYMENT_METHODS } from "@shared/inboundPaymentPolicy";
@@ -351,10 +352,17 @@ export default function Vouchers() {
   async function batchPrintAll(mode: "merged" | "split") {
     if (batchPrinting) return;
     setBatchPrinting(true);
+    const reserved = mode === "merged" ? reservePrintWindow() : false;
+    if (mode === "merged" && !reserved) {
+      setBatchPrinting(false);
+      notify.err("تعذر فتح نافذة الطباعة — تحقق من مانع النوافذ المنبثقة.");
+      return;
+    }
     try {
       const fetched = await fetchMatchingVouchers();
       const eligible = fetched.filter(canPrintOfficialVoucher);
       if (eligible.length === 0) {
+        if (reserved) releaseReservedPrintWindow();
         notify.err("لا تتاح الطباعة الرسمية قبل اعتماد السندات وتنفيذ أثرها المالي.");
         return;
       }
@@ -373,6 +381,7 @@ export default function Vouchers() {
         }
       }
       if (validDetails.length === 0) {
+        if (reserved) releaseReservedPrintWindow();
         notify.err("تعذر جلب تفاصيل السندات المعتمدة للطباعة.");
         return;
       }
@@ -409,8 +418,14 @@ export default function Vouchers() {
           },
         });
       }
-      if (!opened) notify.err("تعذر فتح نافذة الطباعة — تأكد من السماح بالنوافذ المنبثقة.");
-    } catch (e) { notify.err(e); } finally { setBatchPrinting(false); }
+      if (!opened) {
+        if (reserved) releaseReservedPrintWindow();
+        notify.err("تعذر فتح نافذة الطباعة — تأكد من السماح بالنوافذ المنبثقة.");
+      }
+    } catch (e) {
+      if (reserved) releaseReservedPrintWindow();
+      notify.err(e);
+    } finally { setBatchPrinting(false); }
   }
 
   async function printVoucher(r: VoucherRow, mode: "thermal" | "a4") {
@@ -820,7 +835,7 @@ export default function Vouchers() {
                 id: "actions",
                 header: "إجراء",
                 enableSorting: false,
-                meta: { kind: "actions" },
+                meta: { kind: "actions", stickyActions: true },
                 cell: ({ row }) => {
                   const r = row.original;
                   return (

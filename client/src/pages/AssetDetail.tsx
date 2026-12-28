@@ -17,7 +17,9 @@ import { DataTable } from "@/components/data-table/DataTable";
 import type { ColumnDef } from "@tanstack/react-table";
 import { AssetStatusBadge, categoryIcon, iqd } from "@/lib/assets/ui";
 import { assetSettlementPresentation } from "@/lib/assetAccrualStatus";
-import { printAssetLabel } from "@/lib/assets/print";
+import { printAssetLabel, printCustodyAck } from "@/lib/assets/print";
+import { printCustodyHandoverThermal } from "@/lib/printing/thermalAdminReceipts";
+import { VoucherDetailDrawer } from "@/components/vouchers/VoucherDetailDrawer";
 import { confirm } from "@/lib/confirm";
 import { fmtDate } from "@/lib/date";
 import { notify } from "@/lib/notify";
@@ -26,11 +28,11 @@ import { sanitizeAttachmentHref } from "@shared/attachmentUrl";
 import { assetCategoryLabel, depreciationMethodLabel } from "@shared/assets";
 import { INBOUND_METHOD_OPTIONS } from "@/lib/paymentMethod";
 import type { InboundEnabledPaymentMethod } from "@shared/inboundPaymentPolicy";
-import { PlayCircle, Trash2, Upload, FileText, ExternalLink, ArrowLeftRight, QrCode } from "lucide-react";
+import { PlayCircle, Trash2, Upload, FileText, ExternalLink, ArrowLeftRight, QrCode, Printer, Receipt } from "lucide-react";
 import { AssetQrTagDialog } from "@/components/assets/AssetQrTagDialog";
 import { AssetTransferDialog } from "@/components/assets/AssetTransferDialog";
-import { useMemo, useState } from "react";
-import { Link, useParams } from "wouter";
+import { useEffect, useMemo, useState } from "react";
+import { Link, useParams, useSearch } from "wouter";
 import { selectClsFull } from "@/lib/ui/formStyles";
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -85,14 +87,19 @@ function Field({ label, value, dir }: { label: string; value: React.ReactNode; d
   return (
     <div>
       <div className="text-muted-foreground text-xs">{label}</div>
-      <div className={dir === "ltr" ? "tabular-nums" : ""} dir={dir}>{value ?? "—"}</div>
+      <div className="text-start">
+        {dir === "ltr" ? <bdi dir="ltr" className="tabular-nums">{value ?? "—"}</bdi> : (value ?? "—")}
+      </div>
     </div>
   );
 }
 
+const VALID_ASSET_TABS = new Set(["overview", "depreciation", "maintenance", "custody", "documents"]);
+
 export default function AssetDetail() {
   const { can } = useCatalogPeopleOperationAccess();
   const params = useParams();
+  const search = useSearch();
   const id = Number(params.id);
   const utils = trpc.useUtils();
   const q = trpc.assets.get.useQuery({ id }, { enabled: can("assets.get") && (Number.isFinite(id)) });
@@ -108,7 +115,28 @@ export default function AssetDetail() {
     },
   );
 
-  const [tab, setTab] = useState("overview");
+  const [tab, setTabState] = useState<string>(() => {
+    const t = new URLSearchParams(search).get("tab");
+    return t && VALID_ASSET_TABS.has(t) ? t : "overview";
+  });
+  useEffect(() => {
+    const t = new URLSearchParams(search).get("tab");
+    if (t && VALID_ASSET_TABS.has(t) && t !== tab) {
+      setTabState(t);
+    }
+  }, [search]);
+  const setTab = (next: string) => {
+    const resolved = VALID_ASSET_TABS.has(next) ? next : "overview";
+    setTabState(resolved);
+    if (typeof window !== "undefined") {
+      const sp = new URLSearchParams(window.location.search);
+      if (resolved === "overview") sp.delete("tab");
+      else sp.set("tab", resolved);
+      const qs = sp.toString();
+      window.history.replaceState(null, "", qs ? `${window.location.pathname}?${qs}` : window.location.pathname);
+    }
+  };
+  const [drawerVoucherId, setDrawerVoucherId] = useState<number | null>(null);
   const [openHandover, setOpenHandover] = useState(false);
   const [openMaint, setOpenMaint] = useState(false);
   const [openLabel, setOpenLabel] = useState(false);
@@ -247,7 +275,47 @@ export default function AssetDetail() {
             </div>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
-            {a.status !== "disposed" && a.status !== "retired" && can("assets.update") && <Link href={`/assets/${id}/edit`}><Button variant="outline" size="sm">تعديل</Button></Link>}
+            {a.status !== "disposed" && a.status !== "retired" && can("assets.update") && (
+              <Button asChild variant="outline" size="sm">
+                <Link href={`/assets/${id}/edit`}>تعديل</Link>
+              </Button>
+            )}
+            {a.custodianName && (
+              <>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="flex items-center gap-1.5"
+                  onClick={() =>
+                    printCustodyAck({
+                      employeeName: a.custodianName!,
+                      items: [{ code: a.code, name: a.name, serial: a.serial, bookValue: a.bookValue }],
+                    })
+                  }
+                >
+                  <Printer aria-hidden className="size-3.5" />
+                  <span>إقرار عهدة A4</span>
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="flex items-center gap-1.5"
+                  onClick={async () => {
+                    const res = await printCustodyHandoverThermal({
+                      reference: a.code,
+                      employeeName: a.custodianName!,
+                      branchName: a.branchName ?? null,
+                      date: fmtDate(new Date()),
+                      items: [{ name: a.name, code: a.code, serial: a.serial, value: a.bookValue }],
+                    });
+                    if (!res.ok) notify.err("تعذّر الطباعة الحرارية — تحقّق من الطابعة أو مانع النوافذ المنبثقة");
+                  }}
+                >
+                  <Receipt aria-hidden className="size-3.5" />
+                  <span>عهدة 80مم</span>
+                </Button>
+              </>
+            )}
             {a.settlementStatus === "PAYABLE_UNSETTLED" && <Button variant="outline" size="sm" disabled={!can("assets.requestSupplierSettlement") || (requestSupplierSettlement.isPending)} onClick={() => requestSupplierSettlement.mutate({ assetId: id, clientRequestId: supplierSettlementRequestId })}>طلب سداد ذمة المورد</Button>}
             {canRequestCorrection && <Button variant="outline" size="sm" className="text-destructive" onClick={() => setOpenCorrection(true)}>طلب تصحيح الاقتناء</Button>}
             {canReclassifyToOpening && (
@@ -320,10 +388,33 @@ export default function AssetDetail() {
       {settlement.liabilityOutstanding && (
         <div role="status" className="rounded-md border badge-status-pending px-3 py-2.5 text-xs space-y-1">
           <div className="font-bold text-sm">{settlement.detail}</div>
-          <p>
-            الأصل مُثبت تشغيلياً، وتسوية الالتزام معلّقة.
-            {isPaymentPending ? " لم يخرج نقد بعد." : ""}
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p>
+              الأصل مُثبت تشغيلياً، وتسوية الالتزام معلّقة.
+              {isPaymentPending ? " لم يخرج نقد بعد." : ""}
+            </p>
+            {a.paymentRequestReceiptId != null && (
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-7 text-xs gap-1"
+                  onClick={() => setDrawerVoucherId(Number(a.paymentRequestReceiptId))}
+                >
+                  <Receipt aria-hidden className="size-3.5" />
+                  معاينة السند #{a.paymentRequestReceiptId}
+                </Button>
+                <Link
+                  href={`/treasury?tab=vouchers&voucherId=${a.paymentRequestReceiptId}`}
+                  className="inline-flex items-center gap-1 font-semibold text-primary hover:underline"
+                >
+                  فتح في طابور السندات
+                  <ExternalLink aria-hidden className="size-3" />
+                </Link>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -370,10 +461,10 @@ export default function AssetDetail() {
 
       {/* مؤشّرات */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-        <Card className="py-1.5 gap-0.5"><CardContent className="px-2.5 py-0"><div className="text-muted-foreground text-2xs font-semibold">القيمة الدفترية</div><div className="text-sm font-bold tabular-nums leading-tight" dir="ltr">{iqd(a.bookValue)}</div></CardContent></Card>
-        <Card className="py-1.5 gap-0.5"><CardContent className="px-2.5 py-0"><div className="text-muted-foreground text-2xs font-semibold">قيمة الشراء</div><div className="text-sm font-bold tabular-nums leading-tight" dir="ltr">{iqd(a.purchaseValue)}</div></CardContent></Card>
-        <Card className="py-1.5 gap-0.5"><CardContent className="px-2.5 py-0"><div className="text-muted-foreground text-2xs font-semibold">الإهلاك المتراكم</div><div className="text-sm font-bold tabular-nums leading-tight" dir="ltr">{iqd(a.accumulated)}</div></CardContent></Card>
-        <Card className="py-1.5 gap-0.5"><CardContent className="px-2.5 py-0"><div className="text-muted-foreground text-2xs font-semibold">العمر التشغيلي</div><div className="text-sm font-bold tabular-nums leading-tight" dir="ltr">{a.ageYears} سنة</div></CardContent></Card>
+        <Card className="py-1.5 gap-0.5"><CardContent className="px-2.5 py-0"><div className="text-muted-foreground text-2xs font-semibold">القيمة الدفترية</div><div className="text-sm font-bold tabular-nums leading-tight text-right" dir="ltr">{iqd(a.bookValue)}</div></CardContent></Card>
+        <Card className="py-1.5 gap-0.5"><CardContent className="px-2.5 py-0"><div className="text-muted-foreground text-2xs font-semibold">قيمة الشراء</div><div className="text-sm font-bold tabular-nums leading-tight text-right" dir="ltr">{iqd(a.purchaseValue)}</div></CardContent></Card>
+        <Card className="py-1.5 gap-0.5"><CardContent className="px-2.5 py-0"><div className="text-muted-foreground text-2xs font-semibold">الإهلاك المتراكم</div><div className="text-sm font-bold tabular-nums leading-tight text-right" dir="ltr">{iqd(a.accumulated)}</div></CardContent></Card>
+        <Card className="py-1.5 gap-0.5"><CardContent className="px-2.5 py-0"><div className="text-muted-foreground text-2xs font-semibold">العمر التشغيلي</div><div className="text-sm font-bold tabular-nums leading-tight text-right" dir="ltr">{a.ageYears} سنة</div></CardContent></Card>
       </div>
 
       {Number((a as any).openingDepreciation || 0) > 0 && (
@@ -430,7 +521,22 @@ export default function AssetDetail() {
             <Field label="الفرع" value={a.branchName} />
             <Field label="الموقع" value={a.location} />
             <Field label="العهدة الحالية" value={a.custodianName ?? "بلا عهدة"} />
-            <Field label="المورّد" value={a.supplierName} />
+            <Field label="المورّد" value={a.supplierId ? <Link href={`/suppliers-statement?id=${a.supplierId}`} className="text-primary hover:underline">{a.supplierName ?? `#${a.supplierId}`}</Link> : a.supplierName} />
+            {a.paymentRequestReceiptId != null && (
+              <Field
+                label="سند الصرف المرتبط"
+                value={
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1 font-mono text-primary hover:underline"
+                    onClick={() => setDrawerVoucherId(Number(a.paymentRequestReceiptId))}
+                  >
+                    <Receipt aria-hidden className="size-3.5" />
+                    سند #{a.paymentRequestReceiptId}
+                  </button>
+                }
+              />
+            )}
             <Field label="تاريخ الشراء" value={fmtDate(a.purchaseDate)} dir="ltr" />
             <Field label="نهاية الكفالة" value={fmtDate(a.warrantyEnd)} dir="ltr" />
             <Field label="الحالة الفنية" value={a.condition} />
@@ -490,8 +596,40 @@ export default function AssetDetail() {
 
         <TabsContent value="custody">
           <Card>
-            <CardHeader>
+            <CardHeader className="flex flex-row items-center justify-between gap-2 flex-wrap">
               <CardTitle className="text-base">سلسلة العهدة</CardTitle>
+              {a.custodianName && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      printCustodyAck({
+                        employeeName: a.custodianName!,
+                        items: [{ code: a.code, name: a.name, serial: a.serial, bookValue: a.bookValue }],
+                      })
+                    }
+                  >
+                    <Printer aria-hidden className="size-3.5" /> إقرار عهدة A4
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={async () => {
+                      const res = await printCustodyHandoverThermal({
+                        reference: a.code,
+                        employeeName: a.custodianName!,
+                        branchName: a.branchName ?? null,
+                        date: fmtDate(new Date()),
+                        items: [{ name: a.name, code: a.code, serial: a.serial, value: a.bookValue }],
+                      });
+                      if (!res.ok) notify.err("تعذّر الطباعة الحرارية — تحقّق من الطابعة أو مانع النوافذ المنبثقة");
+                    }}
+                  >
+                    <Receipt aria-hidden className="size-3.5" /> إيصال 80مم
+                  </Button>
+                </div>
+              )}
             </CardHeader>
             <CardContent className="space-y-3">
               {a.custody.length === 0 && <p className="text-sm text-muted-foreground">لا سجلّ عهدة لهذا الأصل.</p>}
@@ -499,7 +637,7 @@ export default function AssetDetail() {
                 <div key={c.id} className="flex items-start gap-3 border-s-2 ps-3 border-border">
                   <div className="flex-1">
                     <div className="font-medium text-sm">{c.employeeName ?? "موظف"}</div>
-                    <div className="text-xs text-muted-foreground" dir="ltr">{fmtDate(c.fromDate)} — {c.toDate ? fmtDate(c.toDate) : "حتى الآن"}</div>
+                    <div className="text-xs text-muted-foreground text-right tabular-nums" dir="ltr">{fmtDate(c.fromDate)} — {c.toDate ? fmtDate(c.toDate) : "حتى الآن"}</div>
                     {c.note && <div className="text-xs text-muted-foreground mt-0.5">{c.note}</div>}
                   </div>
                   {!c.toDate && <span className="badge-status-active rounded-full px-2 py-0.5 text-xs h-fit">جارية</span>}
@@ -769,6 +907,14 @@ export default function AssetDetail() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <VoucherDetailDrawer
+        voucherId={drawerVoucherId}
+        open={drawerVoucherId != null}
+        onOpenChange={(open) => {
+          if (!open) setDrawerVoucherId(null);
+        }}
+      />
     </div>
   );
 }

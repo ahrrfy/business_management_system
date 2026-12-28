@@ -515,7 +515,7 @@ export async function createAdvanceRepaymentRequest(input: CreateAdvanceRepaymen
       .select({ id: employees.id })
       .from(employees)
       .where(eq(employees.id, resolvedInput.employeeId))
-      .for("share")
+      .for("update")
       .limit(1);
     {
       const advances = await tx
@@ -539,17 +539,43 @@ export async function createAdvanceRepaymentRequest(input: CreateAdvanceRepaymen
         (sum, row) => sum.plus(money(row.remaining)),
         money(0),
       );
-      if (outstanding.lt(amount)) {
+      const pendingRepayments = await tx
+        .select({
+          amount: employeeAdvanceRepaymentRequests.amount,
+          targetAdvanceId: employeeAdvanceRepaymentRequests.targetAdvanceId,
+        })
+        .from(employeeAdvanceRepaymentRequests)
+        .where(
+          and(
+            eq(employeeAdvanceRepaymentRequests.employeeId, resolvedInput.employeeId),
+            eq(employeeAdvanceRepaymentRequests.branchId, resolvedInput.branchId),
+            eq(employeeAdvanceRepaymentRequests.requestKind, "REPAYMENT"),
+            eq(employeeAdvanceRepaymentRequests.status, "PENDING"),
+          ),
+        )
+        .for("share");
+      const eligibleIdSet = new Set(eligible.map((a) => Number(a.id)));
+      const pendingReserved = pendingRepayments
+        .filter(
+          (p) =>
+            p.targetAdvanceId == null ||
+            eligibleIdSet.has(Number(p.targetAdvanceId)),
+        )
+        .reduce((sum, row) => sum.plus(money(row.amount)), money(0));
+      const availableOutstanding = round2(outstanding.minus(pendingReserved));
+      if (availableOutstanding.lt(amount)) {
         throw new TRPCError({
-          code: "BAD_REQUEST",
+          code: pendingReserved.gt(0) ? "CONFLICT" : "BAD_REQUEST",
           message: appErrorMessage({
             what: "تعذّر تسجيل سداد السلفة",
-            why:
-              targetAdvanceId == null && advances.length > eligible.length
+            why: pendingReserved.gt(0)
+              ? `توجد طلبات سداد معلّقة بمبلغ ${toDbMoney(pendingReserved)} د.ع، والمتبقّي المتاح للسداد (${toDbMoney(availableOutstanding.lt(0) ? money(0) : availableOutstanding)} د.ع) أقل من المبلغ المطلوب`
+              : targetAdvanceId == null && advances.length > eligible.length
                 ? "التوزيع التلقائي يستثني الذمم التاريخية غير المصنفة، والمبلغ يفوق رصيد السلف والقروض المصنّفة النشطة"
                 : "المبلغ المُرسَل أكبر من إجمالي الرصيد المتبقّي القابل للسداد في فرع الموظّف",
-            doThis:
-              targetAdvanceId == null && advances.length > eligible.length
+            doThis: pendingReserved.gt(0)
+              ? "اعتمد أو ارفض طلبات السداد المعلّقة أولاً، أو خفّض المبلغ ليتوافق مع الرصيد المتاح"
+              : targetAdvanceId == null && advances.length > eligible.length
                 ? "حدّد السلفة التاريخية صراحةً عبر خيار الاستهداف أو طابق مصدرها أولاً"
                 : "افتح شاشة سلف الموظّف وتحقّق من الرصيد الفعليّ، ثمّ خفّض المبلغ ليطابق الرصيد",
           }),
@@ -1082,7 +1108,12 @@ export async function approveAdvanceRepaymentRequest(id: number, actor: Actor) {
       await rail.assertCashOutReadyTx(request.amount);
     }
 
-    const materialized = await materializeReceiptAndEntry(tx, request, employeeName, actor);
+    const effectiveRequest = {
+      ...request,
+      cashBucket: rail.cashBucket,
+      shiftId: rail.shiftId,
+    };
+    const materialized = await materializeReceiptAndEntry(tx, effectiveRequest, employeeName, actor);
     if (request.requestKind === "REPAYMENT") {
       let left = money(request.amount);
       for (const advance of orderedApplyAdvances) {
@@ -1162,6 +1193,8 @@ export async function approveAdvanceRepaymentRequest(id: number, actor: Actor) {
     const reviewedAt = new Date();
     await tx.update(employeeAdvanceRepaymentRequests).set({
       status: "APPROVED",
+      cashBucket: rail.cashBucket,
+      shiftId: rail.shiftId,
       receiptId: materialized.receiptId,
       accountingEntryId: materialized.accountingEntryId,
       reviewedBy: actor.userId,
@@ -1178,7 +1211,7 @@ export async function approveAdvanceRepaymentRequest(id: number, actor: Actor) {
     });
 
     return {
-      ...request,
+      ...effectiveRequest,
       status: "APPROVED" as const,
       receiptId: materialized.receiptId,
       accountingEntryId: materialized.accountingEntryId,

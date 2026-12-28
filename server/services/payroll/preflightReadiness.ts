@@ -1,4 +1,4 @@
-import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import {
   fullEmployeeName,
   type PayrollPreflightReadiness,
@@ -6,7 +6,6 @@ import {
 } from "@shared/hr";
 import {
   employees,
-  employeeTerminations,
   payrollItems,
   payrollRuns,
 } from "../../../drizzle/schema";
@@ -19,9 +18,7 @@ import { money } from "../money";
 import { type Actor, withTx } from "../tx";
 import { assertPeriod, periodAccrualDate } from "./helpers";
 import {
-  findZeroAttendanceExemptEmployeesTx,
   listPendingTerminationsForPeriodTx,
-  type ZeroAttendanceCandidateEmployee,
 } from "./readinessChecks";
 
 export async function getPayrollPreflightReadiness(
@@ -65,7 +62,6 @@ export async function getPayrollPreflightReadiness(
       .limit(1);
 
     let pendingTerminations;
-    let exemptCandidates: ZeroAttendanceCandidateEmployee[];
     const terminatedInDraftEmployees: PayrollPreflightTerminatedInDraft[] = [];
 
     if (draftRun) {
@@ -74,18 +70,12 @@ export async function getPayrollPreflightReadiness(
           gross: payrollItems.gross,
           overtime: payrollItems.overtime,
           id: employees.id,
-          payType: employees.payType,
-          salary: employees.salary,
           firstName: employees.firstName,
           fatherName: employees.fatherName,
           grandfatherName: employees.grandfatherName,
           lastName: employees.lastName,
-          hireDate: employees.hireDate,
           terminationDate: employees.terminationDate,
           employmentStatus: employees.employmentStatus,
-          workSchedule: employees.workSchedule,
-          dayRates: employees.dayRates,
-          attendanceExempt: employees.attendanceExempt,
         })
         .from(payrollItems)
         .innerJoin(employees, eq(payrollItems.employeeId, employees.id))
@@ -115,18 +105,11 @@ export async function getPayrollPreflightReadiness(
           });
         }
       }
-      const staleTerminatedIds = new Set(
-        terminatedInDraftEmployees.map((e) => e.employeeId),
-      );
       const draftEmployeeIds = draftItems.map((item) => Number(item.id));
       pendingTerminations = await listPendingTerminationsForPeriodTx(
         tx,
         periodEndYmd,
         { employeeIds: draftEmployeeIds, branchId },
-      );
-      exemptCandidates = draftItems.filter(
-        (item) =>
-          money(item.gross).gt(0) && !staleTerminatedIds.has(Number(item.id)),
       );
     } else {
       pendingTerminations = await listPendingTerminationsForPeriodTx(
@@ -134,65 +117,19 @@ export async function getPayrollPreflightReadiness(
         periodEndYmd,
         { branchId },
       );
-      const covered = await tx
-        .select({ employeeId: employeeTerminations.employeeId })
-        .from(employeeTerminations)
-        .where(
-          and(
-            eq(employeeTerminations.status, "completed"),
-            isNotNull(employeeTerminations.recognizedAt),
-            isNull(employeeTerminations.recognitionReversedAt),
-            sql`DATE_FORMAT(${employeeTerminations.lastDay}, '%Y-%m') = ${p}`,
-          ),
-        );
-      const coveredIds = new Set(covered.map((row) => Number(row.employeeId)));
-      const eligible = await tx
-        .select({
-          id: employees.id,
-          payType: employees.payType,
-          salary: employees.salary,
-          firstName: employees.firstName,
-          fatherName: employees.fatherName,
-          grandfatherName: employees.grandfatherName,
-          lastName: employees.lastName,
-          hireDate: employees.hireDate,
-          terminationDate: employees.terminationDate,
-          employmentStatus: employees.employmentStatus,
-          workSchedule: employees.workSchedule,
-          dayRates: employees.dayRates,
-          attendanceExempt: employees.attendanceExempt,
-        })
-        .from(employees)
-        .where(
-          and(
-            eq(employees.payType, "monthly"),
-            eq(employees.attendanceExempt, true),
-            sql`(${employees.hireDate} IS NULL OR ${employees.hireDate} <= ${periodEndYmd})`,
-            sql`(${employees.terminationDate} IS NULL OR ${employees.terminationDate} >= ${monthStart})`,
-            sql`(${employees.employmentStatus} <> 'terminated' OR ${employees.terminationDate} IS NOT NULL)`,
-            branchId != null ? eq(employees.branchId, branchId) : undefined,
-          ),
-        );
-      exemptCandidates = eligible.filter(
-        (employee) => !coveredIds.has(Number(employee.id)),
-      );
     }
-
-    const zeroAttendanceExemptEmployees =
-      await findZeroAttendanceExemptEmployeesTx(tx, p, exemptCandidates);
 
     return {
       period: p,
       pendingLoanRequests,
       pendingAdvanceReceipts,
       pendingTerminations,
-      zeroAttendanceExemptEmployees,
+      zeroAttendanceExemptEmployees: [],
       terminatedInDraftEmployees,
       hasBlockers:
         pendingLoanRequests.length > 0 ||
         pendingAdvanceReceipts.length > 0 ||
         pendingTerminations.length > 0 ||
-        zeroAttendanceExemptEmployees.length > 0 ||
         terminatedInDraftEmployees.length > 0,
     };
   });

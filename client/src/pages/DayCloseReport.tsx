@@ -11,7 +11,7 @@ import {
   resolveScopedBranchLabel,
 } from "@/components/form/ScopedBranchSelect";
 import { useEffect, useMemo, useState } from "react";
-import { CheckCircle2, AlertTriangle, Wallet, Building2, Clock, ArrowLeftRight, ChevronLeft, ChevronRight, Vault, LockKeyhole, RotateCcw } from "lucide-react";
+import { CheckCircle2, AlertTriangle, Wallet, Building2, Clock, ArrowLeftRight, ChevronLeft, ChevronRight, Receipt, Vault, LockKeyhole, RotateCcw } from "lucide-react";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { ReportShell, type KpiItem } from "@/components/reports/ReportShell";
 import { Card, CardContent } from "@/components/ui/card";
@@ -23,6 +23,7 @@ import { fmtBaghdadDateTime, fmtDate } from "@/lib/date";
 import { formatCarryoverShiftBadge } from "@shared/shiftCarryover";
 import { exportSheets } from "@/lib/export";
 import { printReportDoc } from "@/lib/printing/reportDoc";
+import { printDayCloseThermal } from "@/lib/printing/thermalAdminReceipts";
 
 import { selectCls } from "@/lib/ui/formStyles";
 import { CashCounter } from "@/components/CashCounter";
@@ -583,6 +584,36 @@ export default function DayCloseReport() {
       description="مطابقة نقد درج الكاشير لكل وردية: المتوقَّع مقابل المعدود مقابل الفرق — بحبيبة الوردية والفرع."
       note={NOTE}
       kpis={kpis}
+      actions={
+        dc && dc.cashPosition && !dailyEvidenceUnavailable && !reportPlaceholderOrStale && dc.withheldBlindCountShiftCount === 0 ? (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() =>
+              void printDayCloseThermal({
+                title: "ملخص إقفال اليوم للنقد (Z)",
+                periodLabel: fmtDate(date),
+                branchLabel,
+                closingBalance: dc.cashPosition!.expectedCashOnHand,
+                totalIn: dc.totals.shiftCashIn,
+                totalOut: dc.totals.shiftOperatingOut,
+                net: dc.directOperations.netCash,
+                shiftsCount: dc.shifts.length,
+                totalCounted: finalCountUsable ? saved!.countedTreasuryCash : dc.totals.counted,
+                totalVariance: finalCountUsable ? finalVariance : dc.totals.drift,
+                extraTotals: [
+                  { label: "رصيد الخزينة التراكمي", value: `${fmtAr(dc.cashPosition!.expectedTreasuryCash)} د.ع` },
+                  { label: "النقد بالأدراج المفتوحة", value: `${fmtAr(dc.cashPosition!.expectedDrawersCash)} د.ع` },
+                  { label: "النقد بالعهدة بالطريق", value: `${fmtAr(dc.cashPosition!.cashInTransit)} د.ع` },
+                ],
+                printedBy: me.data?.name ?? null,
+              })
+            }
+          >
+            <Receipt aria-hidden className="size-3.5" /> طباعة حرارية 80مم
+          </Button>
+        ) : undefined
+      }
       onExport={onExport}
       onPrint={onPrint}
       exportDisabled={!dc || dailyEvidenceUnavailable || !dc.cashPosition || reportPlaceholderOrStale || dc.withheldBlindCountShiftCount > 0}

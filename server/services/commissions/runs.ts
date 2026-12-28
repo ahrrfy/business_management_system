@@ -13,27 +13,55 @@
  * ========================================================================== */
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, like, lt, ne, or, sql } from "drizzle-orm";
 import { fullEmployeeName } from "@shared/hr";
 import {
+  accountingEntries,
+  advanceSettlements,
+  branches,
   commissionPlans,
   commissionRunApprovalRequests,
   commissionRunLines,
   commissionRuns,
+  employeeAdvanceRepaymentRequests,
+  employeeAdvances,
   employees,
+  payrollItems,
   payrollRuns,
 } from "../../../drizzle/schema";
 import type { Tx } from "../../db";
-import { money } from "../money";
-import { prelockDraftPayrollRunsForEmployeeTx } from "../payroll/recomputeDraftItem";
+import {
+  createPostingIntent,
+  creditLine,
+  debitLine,
+} from "../accounting/postingEngine";
+import { logAuditTx } from "../auditService";
+import { resolveSelfDealingActorTx } from "../hr/selfDealingGuard";
+import { postEntry } from "../ledgerService";
+import { money, round2, toDbMoney } from "../money";
+import {
+  markReopenedDraftNeedsRegenerateTx,
+  recomputeRunTotals,
+} from "../payroll/helpers";
+import {
+  prelockDraftPayrollRunsForEmployeeTx,
+  recomputeDraftPayrollItemTx,
+} from "../payroll/recomputeDraftItem";
 import { lockFinancialPostingGate } from "../reports/monthCloseGate";
 import { materializeCommissionClawbacksTx } from "./clawbackPosting";
-import { assertDigitalCommissionPayoutReady } from "./digitalReconciliation";
+import {
+  assertDigitalCommissionPayoutReady,
+  getDigitalCommissionPayoutHold,
+} from "./digitalReconciliation";
 import {
   getStandaloneDisbursedLinesMap,
   STANDALONE_COMMISSION_DISBURSED_MARKER,
 } from "./disbursement";
-import { OWNER_DEFERRED_COMMISSIONS_MARKER } from "./payrollReadiness";
+import { OWNER_DEFERRED_COMMISSIONS_MARKER } from "./period";
+import {
+  PLAN_UPDATED_NEEDS_RECOMPUTE_MARKER,
+  UPSTREAM_REOPENED_NEEDS_RECOMPUTE_MARKER,
+} from "./plans";
 import { assertPeriodOpen } from "../periodLockService";
 import { requireDb, withTx, type Actor } from "../tx";
 
@@ -43,9 +71,7 @@ export async function listRuns(scopedBranchId: number | null = null) {
   const decorateRuns = async <T extends typeof commissionRuns.$inferSelect>(items: T[]) => {
     const out = [];
     for (const r of items) {
-      let standaloneDisbursed = String(r.notes ?? "").includes(
-        STANDALONE_COMMISSION_DISBURSED_MARKER,
-      );
+      let standaloneDisbursed = false;
       let standaloneDisbursedCount = 0;
       let positiveLineCount = 0;
       if (r.status === "approved" && r.payrollRunId == null) {
@@ -65,11 +91,19 @@ export async function listRuns(scopedBranchId: number | null = null) {
           standaloneDisbursed = true;
         }
       }
+      const digitalPayoutHold = standaloneDisbursed
+        ? null
+        : await getDigitalCommissionPayoutHold(db, r);
       out.push({
         ...r,
         standaloneDisbursed,
         standaloneDisbursedCount,
         positiveLineCount,
+        digitalPayoutHold,
+        planUpdatedNeedsRecompute:
+          r.status === "draft" &&
+          (String(r.notes ?? "").includes(PLAN_UPDATED_NEEDS_RECOMPUTE_MARKER) ||
+            String(r.notes ?? "").includes(UPSTREAM_REOPENED_NEEDS_RECOMPUTE_MARKER)),
       });
     }
     return out;
@@ -135,10 +169,13 @@ export async function getRun(id: number, scopedBranchId: number | null = null) {
       colorTag: employees.colorTag,
       photoUrl: employees.photoUrl,
       planName: commissionPlans.name,
+      planBasis: commissionPlans.basis,
+      branchName: branches.name,
     })
     .from(commissionRunLines)
     .leftJoin(employees, eq(employees.id, commissionRunLines.employeeId))
     .leftJoin(commissionPlans, eq(commissionPlans.id, commissionRunLines.planId))
+    .leftJoin(branches, eq(branches.id, commissionRunLines.branchId))
     .where(
       and(
         eq(commissionRunLines.runId, id),
@@ -169,8 +206,20 @@ export async function getRun(id: number, scopedBranchId: number | null = null) {
     standaloneMap.has(Number(l.id)),
   ).length;
   const standaloneDisbursed =
-    String(run.notes ?? "").includes(STANDALONE_COMMISSION_DISBURSED_MARKER) ||
-    (positiveLines.length > 0 && standaloneDisbursedCount >= positiveLines.length);
+    positiveLines.length > 0 && standaloneDisbursedCount >= positiveLines.length;
+  const digitalPayoutHold = standaloneDisbursed
+    ? null
+    : await getDigitalCommissionPayoutHold(db, run);
+
+  let linkedPayrollStatus: string | null = null;
+  if (run.payrollRunId != null) {
+    const [pr] = await db
+      .select({ status: payrollRuns.status })
+      .from(payrollRuns)
+      .where(eq(payrollRuns.id, Number(run.payrollRunId)))
+      .limit(1);
+    linkedPayrollStatus = pr?.status ?? null;
+  }
 
   return {
     ...run,
@@ -182,9 +231,15 @@ export async function getRun(id: number, scopedBranchId: number | null = null) {
           totalCommission: scopedTotals.totalCommission,
         }
       : {}),
+    linkedPayrollStatus,
     standaloneDisbursed,
     standaloneDisbursedCount,
     positiveLineCount: positiveLines.length,
+    digitalPayoutHold,
+    planUpdatedNeedsRecompute:
+      run.status === "draft" &&
+      (String(run.notes ?? "").includes(PLAN_UPDATED_NEEDS_RECOMPUTE_MARKER) ||
+        String(run.notes ?? "").includes(UPSTREAM_REOPENED_NEEDS_RECOMPUTE_MARKER)),
     lines: lines.map((l) => ({
       ...l,
       employeeName: fullEmployeeName(l),
@@ -285,6 +340,48 @@ export async function approveRunInTx(
     throw new TRPCError({ code: "CONFLICT", message: "تغيّرت فترة تشغيلة العمولات أثناء الاعتماد." });
   }
   if (run.status !== "draft") throw new TRPCError({ code: "CONFLICT", message: "التشغيلة معتمدة فعلاً." });
+  const [olderDraft] = await tx
+    .select({ id: commissionRuns.id, period: commissionRuns.period })
+    .from(commissionRuns)
+    .where(and(eq(commissionRuns.status, "draft"), lt(commissionRuns.period, run.period)))
+    .orderBy(asc(commissionRuns.period), asc(commissionRuns.id))
+    .limit(1);
+  if (olderDraft) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: appErrorMessage({
+        what: "لا يمكن اعتماد تشغيلة عمولات قبل إغلاق التشغيلات الأقدم",
+        why: `توجد تشغيلة أقدم لشهر ${olderDraft.period} (#${olderDraft.id}) لا تزال مسودة، والترحيل السالب يعتمد على الأسطر المعتمدة للأشهر السابقة`,
+        doThis: `اعتمد أو احذف تشغيلة شهر ${olderDraft.period} أولاً ثم أعد احتساب شهر ${run.period} قبل اعتماده`,
+      }),
+    });
+  }
+  const [laterApproved] = await tx
+    .select({ id: commissionRuns.id, period: commissionRuns.period })
+    .from(commissionRuns)
+    .where(and(eq(commissionRuns.status, "approved"), gt(commissionRuns.period, run.period)))
+    .orderBy(asc(commissionRuns.period), asc(commissionRuns.id))
+    .limit(1);
+  if (laterApproved) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: appErrorMessage({
+        what: "لا يمكن اعتماد تشغيلة عمولات لشهر يسبق تشغيلة معتمدة لاحقة",
+        why: `توجد تشغيلة عمولات معتمدة لشهر لاحق (${laterApproved.period}) بُني ترحيلها السالب على الأشهر السابقة`,
+        doThis: `أعد فتح تشغيلة شهر ${laterApproved.period} أولاً ثم اعتمد شهر ${run.period} وأعد احتساب اللاحق`,
+      }),
+    });
+  }
+  if (String(run.notes ?? "").includes(UPSTREAM_REOPENED_NEEDS_RECOMPUTE_MARKER)) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: appErrorMessage({
+        what: "تتطلب هذه المسودة إعادة احتساب بعد إعادة فتح تشغيلة أقدم",
+        why: `أُعيد فتح تشغيلة عمولات لشهر يسبق ${run.period}، وقد يتغير الترحيل السالب لهذه التشغيلة بعد تعديل الشهر السابق`,
+        doThis: "أعد احتساب هذه التشغيلة على مستوى الشركة لتحديث الترحيل السالب ثم اعتمدها",
+      }),
+    });
+  }
   if (!actor.isOwner && run.createdBy != null && Number(run.createdBy) === actor.userId) {
     throw new TRPCError({ code: "FORBIDDEN", message: "المعتمد يجب ان يختلف عن من احتسب التشغيلة (فصل مهام)." });
   }
@@ -370,6 +467,7 @@ export async function approveRunInTx(
       negativeLines,
       empBranchById,
       actorUserId: actor.userId,
+      runVersion: Number(run.version),
     });
   }
 
@@ -403,7 +501,495 @@ export async function unapproveRun(
   });
 }
 
-export async function deleteDraft(id: number, scopedBranchId: number | null = null): Promise<{ deleted: true; period: string }> {
+export interface ReopenCommissionRunResult {
+  id: number;
+  period: string;
+  status: "draft";
+  version: number;
+  cancelledClawbackAdvanceIds: number[];
+  requiresPayrollRegeneration: boolean;
+}
+
+/**
+ * إعادة فتح تشغيلة عمولات معتمدة إلى مسودة (Owner-gated + audited):
+ * - مسموحة فقط عندما لا تكون التشغيلة ملتقطة في مسيّر رواتب معتمد أو مدفوع،
+ *   وبلا أي سند صرف مستقل فعّال (يُطلب عكس الصرف المستقل أولاً).
+ * - إذا وُجدت ذمم استرداد عكسي للعمولة (COMMISSION_CLAWBACK) ما تزال نشطة وغير مستقطعة،
+ *   يُلغى أثرها المحاسبي والوظيفي ذرّياً داخل نفس المعاملة (Dr SALARIES / Cr EMPLOYEE_ADVANCES)
+ *   مع إعادة احتساب مسودة الرواتب إن وُجدت.
+ * - تُحدِّث الحالة إلى draft مع رفع version + 1 وتسجيل دليل تدقيق كامل في auditLogs.
+ */
+export async function reopenOrReverseRun(
+  runId: number,
+  actor: Actor,
+  reason: string,
+  scopedBranchId: number | null = null,
+): Promise<ReopenCommissionRunResult> {
+  assertCompanyScope(scopedBranchId);
+  const cleanReason = reason?.trim().replace(/\s+/g, " ") ?? "";
+  if (cleanReason.length < 3 || cleanReason.length > 500) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "سبب إعادة فتح تشغيلة العمولات مطلوب",
+        why: "يجب توثيق سبب واضح بين 3 و500 محرف في سجل التدقيق قبل إعادة الفتح",
+        doThis: "أدخل سبب إعادة الفتح ثم أعد المحاولة",
+      }),
+    });
+  }
+
+  return withTx(async (tx) => {
+    const verifiedActor = await resolveSelfDealingActorTx(tx, actor);
+    if (!verifiedActor.isOwner) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "إعادة فتح تشغيلة العمولات المعتمدة محصور بمالك النظام النشط",
+          why: "التراجع عن اعتماد كشف عمولات شركة وإعادته لمسودة إجراء حوكمة مركزي يتطلب صلاحية المالك حصراً",
+          doThis: "اطلب من مالك النظام النشط مراجعة السبب وتنفيذ إعادة الفتح",
+        }),
+      });
+    }
+
+    const [preview] = await tx
+      .select({
+        id: commissionRuns.id,
+        period: commissionRuns.period,
+        payrollRunId: commissionRuns.payrollRunId,
+      })
+      .from(commissionRuns)
+      .where(eq(commissionRuns.id, runId))
+      .limit(1);
+    if (!preview) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر إعادة فتح تشغيلة العمولات",
+          why: `لم يُعثر على تشغيلة عمولات بالمعرّف #${runId}`,
+          doThis: "حدّث قائمة التشغيلات واختر تشغيلة معتمدة قائمة",
+        }),
+      });
+    }
+
+    await lockFinancialPostingGate(tx);
+
+    // معاينة ذمم الاسترداد العكسي لترتيب الأقفال مع مسودات الرواتب
+    const previewClawbackEntries = await tx
+      .select({ id: accountingEntries.id })
+      .from(accountingEntries)
+      .where(like(accountingEntries.dedupeKey, `COMMISSION_CLAWBACK:${runId}:%`));
+    const previewEntryIds = previewClawbackEntries.map((e) => Number(e.id));
+    const previewAdvances = await tx
+      .select({ id: employeeAdvances.id, employeeId: employeeAdvances.employeeId })
+      .from(employeeAdvances)
+      .where(
+        and(
+          eq(employeeAdvances.sourceType, "OTHER_DEDUCTION"),
+          ne(employeeAdvances.status, "CANCELLED"),
+          previewEntryIds.length > 0
+            ? or(
+                inArray(employeeAdvances.sourceEntryId, previewEntryIds),
+                like(employeeAdvances.note, `%(COMMISSION_CLAWBACK)%#${runId} /%`),
+              )
+            : like(employeeAdvances.note, `%(COMMISSION_CLAWBACK)%#${runId} /%`),
+        ),
+      );
+    const previewDraftPayrollEmpIds =
+      preview.payrollRunId != null
+        ? (
+            await tx
+              .select({ employeeId: payrollItems.employeeId })
+              .from(payrollItems)
+              .where(eq(payrollItems.runId, Number(preview.payrollRunId)))
+          ).map((r) => Number(r.employeeId))
+        : [];
+    const affectedEmpIds = Array.from(
+      new Set([
+        ...previewAdvances.map((a) => Number(a.employeeId)),
+        ...previewDraftPayrollEmpIds,
+      ]),
+    ).sort((a, b) => a - b);
+    if (affectedEmpIds.length > 0) {
+      await tx
+        .select({ id: employees.id })
+        .from(employees)
+        .where(inArray(employees.id, affectedEmpIds))
+        .orderBy(asc(employees.id))
+        .for("update");
+      for (const empId of affectedEmpIds) {
+        await prelockDraftPayrollRunsForEmployeeTx(tx, empId, preview.period);
+      }
+    }
+
+    // Global lock order: payrollRuns(period) -> commissionRuns
+    const [payroll] = await tx
+      .select({
+        id: payrollRuns.id,
+        status: payrollRuns.status,
+        revisionNo: payrollRuns.revisionNo,
+      })
+      .from(payrollRuns)
+      .where(eq(payrollRuns.period, preview.period))
+      .for("update")
+      .limit(1);
+
+    const [run] = await tx
+      .select()
+      .from(commissionRuns)
+      .where(eq(commissionRuns.id, runId))
+      .for("update")
+      .limit(1);
+    if (!run) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر إعادة فتح تشغيلة العمولات",
+          why: `تشغيلة العمولات #${runId} لم تعد موجودة بعد القفل`,
+          doThis: "حدّث قائمة التشغيلات وتحقق من السجل المطلوب",
+        }),
+      });
+    }
+    if (run.status !== "approved") {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "لا يمكن إعادة فتح تشغيلة عمولات غير معتمدة",
+          why: `التشغيلة لشهر ${run.period} هي بالفعل بحالة مسودة ولا تحتاج لإعادة فتح`,
+          doThis: "حدّث الشاشة وتابع تعديل المسودة أو إعادة احتسابها مباشرة",
+        }),
+      });
+    }
+
+    await assertPeriodOpen(tx, new Date(`${run.period}-01`));
+
+    // ٠) حارس الاعتمادية التتابعية (carry-in/carry-out): لا يُعاد فتح تشغيلة أقدم مع وجود تشغيلات لاحقة معتمدة
+    const downstreamRuns = await tx
+      .select({
+        id: commissionRuns.id,
+        period: commissionRuns.period,
+        status: commissionRuns.status,
+        notes: commissionRuns.notes,
+      })
+      .from(commissionRuns)
+      .where(gt(commissionRuns.period, run.period))
+      .orderBy(asc(commissionRuns.period), asc(commissionRuns.id))
+      .for("update");
+    const approvedDownstream = downstreamRuns.filter((d) => d.status === "approved");
+    if (approvedDownstream.length > 0) {
+      const periodsList = approvedDownstream.map((d) => d.period).join("، ");
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن إعادة فتح تشغيلة عمولات قبل فك اعتماد التشغيلات اللاحقة",
+          why: `توجد تشغيلات عمولات معتمدة لاحقة (${periodsList}) بُني ترحيلها السالب على نتائج شهر ${run.period}`,
+          doThis: "أعد فتح التشغيلات المعتمدة اللاحقة بالترتيب العكسي أولاً ثم أعد فتح هذه التشغيلة",
+        }),
+      });
+    }
+
+    // ١) حارس الالتقاط في مسيّر رواتب معتمد أو مدفوع
+    let requiresPayrollRegeneration = false;
+    let draftPayrollToClear: { id: number; revisionNo: number } | null = null;
+    if (run.payrollRunId != null) {
+      const [capturedPayroll] =
+        payroll && Number(payroll.id) === Number(run.payrollRunId)
+          ? [payroll]
+          : await tx
+              .select({
+                id: payrollRuns.id,
+                status: payrollRuns.status,
+                revisionNo: payrollRuns.revisionNo,
+              })
+              .from(payrollRuns)
+              .where(eq(payrollRuns.id, Number(run.payrollRunId)))
+              .for("update")
+              .limit(1);
+      if (
+        capturedPayroll &&
+        (capturedPayroll.status === "approved" || capturedPayroll.status === "paid")
+      ) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "لا يمكن إعادة فتح تشغيلة عمولات مُلتقطة في مسيّر رواتب معتمد أو مدفوع",
+            why: `التشغيلة مرتبطة بمسيّر الرواتب #${capturedPayroll.id} بحالة ${capturedPayroll.status === "paid" ? "مدفوع" : "معتمد"}`,
+            doThis: "أعد مسيّر الرواتب إلى مسودة أولاً أو احذف مسودة المسيّر قبل إعادة فتح العمولات",
+          }),
+        });
+      }
+      if (capturedPayroll?.status === "draft") {
+        requiresPayrollRegeneration = true;
+        draftPayrollToClear = {
+          id: Number(capturedPayroll.id),
+          revisionNo: Number(capturedPayroll.revisionNo ?? 0),
+        };
+      }
+    }
+
+    // ٢) حارس الصرف المستقل الفعّال
+    const activeStandalone = await getStandaloneDisbursedLinesMap(tx, runId);
+    if (activeStandalone.size > 0) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن إعادة فتح تشغيلة عمولات لها سندات صرف مستقلة فعّالة",
+          why: `يوجد ${activeStandalone.size} سند صرف مستقل فعّال لم يُعكس بعد لهذه التشغيلة`,
+          doThis: "نفّذ «عكس الصرف المستقل» أولاً ثم أعد فتح التشغيلة للمراجعة",
+        }),
+      });
+    }
+
+    // ٣) التحقق من ذمم الاسترداد العكسي (COMMISSION_CLAWBACK) وإلغاؤها ذرّياً إن كانت غير مستقطعة
+    const lockedClawbackEntries = await tx
+      .select({ id: accountingEntries.id })
+      .from(accountingEntries)
+      .where(like(accountingEntries.dedupeKey, `COMMISSION_CLAWBACK:${runId}:%`));
+    const lockedEntryIds = lockedClawbackEntries.map((e) => Number(e.id));
+    const clawbackAdvances = await tx
+      .select()
+      .from(employeeAdvances)
+      .where(
+        and(
+          eq(employeeAdvances.sourceType, "OTHER_DEDUCTION"),
+          ne(employeeAdvances.status, "CANCELLED"),
+          lockedEntryIds.length > 0
+            ? or(
+                inArray(employeeAdvances.sourceEntryId, lockedEntryIds),
+                like(employeeAdvances.note, `%(COMMISSION_CLAWBACK)%#${runId} /%`),
+              )
+            : like(employeeAdvances.note, `%(COMMISSION_CLAWBACK)%#${runId} /%`),
+        ),
+      )
+      .for("update");
+
+    const cancelledClawbackAdvanceIds: number[] = [];
+    if (clawbackAdvances.length > 0) {
+      const advIds = clawbackAdvances.map((a) => Number(a.id));
+      const advEmpIds = Array.from(new Set(clawbackAdvances.map((a) => Number(a.employeeId))));
+      const [settlements, repayments] = await Promise.all([
+        tx
+          .select({ advanceId: advanceSettlements.advanceId, direction: advanceSettlements.direction })
+          .from(advanceSettlements)
+          .where(inArray(advanceSettlements.advanceId, advIds)),
+        tx
+          .select({
+            targetAdvanceId: employeeAdvanceRepaymentRequests.targetAdvanceId,
+            employeeId: employeeAdvanceRepaymentRequests.employeeId,
+            status: employeeAdvanceRepaymentRequests.status,
+          })
+          .from(employeeAdvanceRepaymentRequests)
+          .where(
+            or(
+              inArray(employeeAdvanceRepaymentRequests.targetAdvanceId, advIds),
+              and(
+                inArray(employeeAdvanceRepaymentRequests.employeeId, advEmpIds),
+                eq(employeeAdvanceRepaymentRequests.status, "PENDING"),
+              ),
+            ),
+          ),
+      ]);
+
+      for (const adv of clawbackAdvances) {
+        const advId = Number(adv.id);
+        const origAmt = round2(money(adv.amount));
+        const remAmt = round2(money(adv.remaining));
+        const hasActiveSettlement = settlements.some(
+          (s) => Number(s.advanceId) === advId && s.direction !== "REVERSE",
+        );
+        const hasActiveRepayment = repayments.some(
+          (r) =>
+            r.status !== "REJECTED" &&
+            (Number(r.targetAdvanceId) === advId ||
+              (r.targetAdvanceId == null &&
+                Number(r.employeeId) === Number(adv.employeeId) &&
+                r.status === "PENDING")),
+        );
+        if (
+          adv.status !== "ACTIVE" ||
+          !remAmt.eq(origAmt) ||
+          hasActiveSettlement ||
+          hasActiveRepayment
+        ) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: appErrorMessage({
+              what: "لا يمكن إعادة فتح التشغيلة لوجود استرداد عكسي مستقطع أو مُسوّى بالفعل",
+              why: `ذمة استرداد العمولة #${advId} للموظف #${adv.employeeId} لم تعد بكامل رصيدها النشط أو ارتبطت بتسوية/سداد`,
+              doThis: "راجع ذمم الموظف وتسويات الرواتب قبل أي تعديل على هذه التشغيلة",
+            }),
+          });
+        }
+      }
+
+      const cancelledAt = new Date();
+      for (const adv of clawbackAdvances) {
+        const advId = Number(adv.id);
+        const waiverAmount = round2(money(adv.amount));
+        if (waiverAmount.gt(0)) {
+          const postingSourceComponents = {
+            roleDebits: { SALARIES: waiverAmount },
+            roleCredits: { EMPLOYEE_ADVANCES: waiverAmount },
+          };
+          const postingIntent = createPostingIntent(
+            "ADJUST_PAYROLL_ACCRUAL",
+            "ADJUST",
+            [
+              debitLine("SALARIES", waiverAmount),
+              creditLine("EMPLOYEE_ADVANCES", waiverAmount),
+            ],
+            postingSourceComponents,
+          );
+          await postEntry(tx, {
+            entryType: "ADJUST",
+            branchId: Number(adv.branchId),
+            dedupeKey: `COMMISSION_CLAWBACK_WAIVER:${advId}`,
+            amount: waiverAmount,
+            notes:
+              `عكس ذمة استرداد عمولة عند إعادة فتح تشغيلة ${run.period} (#${runId}) — استقطاع #${advId}: ${cleanReason}`.slice(
+                0,
+                255,
+              ),
+            createdBy: actor.userId,
+            postingIntent,
+            postingSourceComponents,
+          });
+        }
+        await tx
+          .update(employeeAdvances)
+          .set({
+            status: "CANCELLED",
+            remaining: "0.00",
+            cancelledAt,
+          })
+          .where(eq(employeeAdvances.id, advId));
+        cancelledClawbackAdvanceIds.push(advId);
+        await recomputeDraftPayrollItemTx(tx, {
+          employeeId: Number(adv.employeeId),
+          period: run.period,
+          employeeAlreadyLocked: affectedEmpIds.includes(Number(adv.employeeId)),
+        });
+      }
+    }
+
+    // ٤) تصفير العمولات الملتقطة وإعادة احتساب بنود مسودة المسيّر ذرّياً قبل فك الربط
+    if (draftPayrollToClear) {
+      const draftCommissionItems = await tx
+        .select({
+          id: payrollItems.id,
+          employeeId: payrollItems.employeeId,
+          commission: payrollItems.commission,
+        })
+        .from(payrollItems)
+        .where(
+          and(
+            eq(payrollItems.runId, draftPayrollToClear.id),
+            eq(payrollItems.revisionNo, draftPayrollToClear.revisionNo),
+          ),
+        )
+        .for("update");
+      let clearedAnyCommission = false;
+      for (const it of draftCommissionItems) {
+        if (!money(it.commission).isZero()) {
+          await tx
+            .update(payrollItems)
+            .set({ commission: "0.00" })
+            .where(eq(payrollItems.id, Number(it.id)));
+          await recomputeDraftPayrollItemTx(tx, {
+            employeeId: Number(it.employeeId),
+            runId: draftPayrollToClear.id,
+            itemId: Number(it.id),
+            employeeAlreadyLocked: affectedEmpIds.includes(Number(it.employeeId)),
+          });
+          clearedAnyCommission = true;
+        }
+      }
+      if (clearedAnyCommission) {
+        await recomputeRunTotals(tx, draftPayrollToClear.id);
+      }
+      await markReopenedDraftNeedsRegenerateTx(tx, run.period);
+    }
+
+    const cleanedNotes = run.notes
+      ? run.notes
+          .split(/\s*\|\s*/)
+          .filter(
+            (part) =>
+              part.trim() &&
+              !part.includes(STANDALONE_COMMISSION_DISBURSED_MARKER),
+          )
+          .join(" | ") || null
+      : null;
+
+    const nextVersion = Number(run.version) + 1;
+    await tx
+      .update(commissionRuns)
+      .set({
+        status: "draft",
+        approvedBy: null,
+        approvedAt: null,
+        payrollRunId: null,
+        notes: cleanedNotes,
+        version: nextVersion,
+      })
+      .where(eq(commissionRuns.id, runId));
+
+    for (const draftDownstream of downstreamRuns) {
+      if (draftDownstream.status !== "draft") continue;
+      const curNotes = String(draftDownstream.notes ?? "").trim();
+      if (!curNotes.includes(UPSTREAM_REOPENED_NEEDS_RECOMPUTE_MARKER)) {
+        const nextNotes = curNotes
+          ? `${curNotes} | ${UPSTREAM_REOPENED_NEEDS_RECOMPUTE_MARKER}`
+          : UPSTREAM_REOPENED_NEEDS_RECOMPUTE_MARKER;
+        await tx
+          .update(commissionRuns)
+          .set({ notes: nextNotes })
+          .where(eq(commissionRuns.id, Number(draftDownstream.id)));
+      }
+    }
+
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: actor.branchId },
+      {
+        action: "commissions.runReopen",
+        entityType: "commissionRun",
+        entityId: runId,
+        oldValue: {
+          period: run.period,
+          status: run.status,
+          version: Number(run.version),
+          approvedBy: run.approvedBy,
+          approvedAt: run.approvedAt,
+          payrollRunId: run.payrollRunId,
+          totalCommission: run.totalCommission,
+        },
+        newValue: {
+          period: run.period,
+          status: "draft",
+          version: nextVersion,
+          reason: cleanReason,
+          cancelledClawbackAdvanceIds,
+          requiresPayrollRegeneration,
+        },
+      },
+    );
+
+    return {
+      id: runId,
+      period: run.period,
+      status: "draft" as const,
+      version: nextVersion,
+      cancelledClawbackAdvanceIds,
+      requiresPayrollRegeneration,
+    };
+  });
+}
+
+export async function deleteDraft(
+  id: number,
+  scopedBranchId: number | null = null,
+  actor?: Actor,
+): Promise<{ deleted: true; period: string; clearedHistoricalRequestCount: number }> {
   assertCompanyScope(scopedBranchId);
   return withTx(async (tx) => {
     const [run] = await tx.select().from(commissionRuns).where(eq(commissionRuns.id, id)).for("update");
@@ -411,20 +997,65 @@ export async function deleteDraft(id: number, scopedBranchId: number | null = nu
     if (run.status !== "draft") {
       throw new TRPCError({ code: "CONFLICT", message: "لا تُحذف تشغيلة معتمدة." });
     }
-    const [approvalEvidence] = await tx
-      .select({ id: commissionRunApprovalRequests.id })
+    const existingRequests = await tx
+      .select({
+        id: commissionRunApprovalRequests.id,
+        status: commissionRunApprovalRequests.status,
+        scopeBranchId: commissionRunApprovalRequests.scopeBranchId,
+        requestedBy: commissionRunApprovalRequests.requestedBy,
+        reviewedBy: commissionRunApprovalRequests.reviewedBy,
+        reason: commissionRunApprovalRequests.reason,
+        reviewNote: commissionRunApprovalRequests.reviewNote,
+      })
       .from(commissionRunApprovalRequests)
       .where(eq(commissionRunApprovalRequests.runId, id))
-      .for("update")
-      .limit(1);
-    if (approvalEvidence) {
+      .for("update");
+
+    const blockingRequest = existingRequests.find(
+      (r) => r.status === "PENDING" || r.status === "APPROVED",
+    );
+    if (blockingRequest) {
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
-        message: "لا تُحذف تشغيلة لها سجل طلب/قرار اعتماد؛ دليل الحوكمة دائم وغير قابل للمحو.",
+        message:
+          "لا تُحذف تشغيلة لها طلب اعتماد معلّق أو معتمد؛ دليل الحوكمة دائم وغير قابل للمحو.",
       });
     }
+
+    const clearedHistoricalRequestCount = existingRequests.length;
+    if (clearedHistoricalRequestCount > 0) {
+      if (actor) {
+        await logAuditTx(
+          tx,
+          { userId: actor.userId, branchId: actor.branchId },
+          {
+            action: "commissions.runDeleteCleanedRequests",
+            entityType: "commissionRun",
+            entityId: id,
+            oldValue: {
+              period: run.period,
+              clearedRequests: existingRequests,
+            },
+            newValue: { deleted: true },
+          },
+        );
+      }
+      await tx
+        .delete(commissionRunApprovalRequests)
+        .where(
+          and(
+            eq(commissionRunApprovalRequests.runId, id),
+            inArray(commissionRunApprovalRequests.status, ["REJECTED", "STALE"]),
+          ),
+        );
+    }
+
     await tx.delete(commissionRunLines).where(eq(commissionRunLines.runId, id));
     await tx.delete(commissionRuns).where(eq(commissionRuns.id, id));
-    return { deleted: true as const, period: run.period };
+    return {
+      deleted: true as const,
+      period: run.period,
+      clearedHistoricalRequestCount,
+    };
   });
 }

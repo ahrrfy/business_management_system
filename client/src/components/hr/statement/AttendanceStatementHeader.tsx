@@ -5,12 +5,17 @@ import { Button } from "@/components/ui/button";
 import { CardHeader, CardTitle } from "@/components/ui/card";
 import { exportRows } from "@/lib/export";
 import { iqd } from "@/lib/hr/ui";
-import { printAttendanceStatement } from "@/lib/printing/printAttendanceStatement";
+import { D } from "@/lib/money";
+import {
+  printAttendanceStatement,
+  printAttendanceStatementThermal,
+} from "@/lib/printing/printAttendanceStatement";
 import { formatDurationArabic } from "@shared/attendanceHours";
 import {
   CalendarDays,
   FileSpreadsheet,
   Printer,
+  Receipt,
   RefreshCw,
   Send,
 } from "lucide-react";
@@ -32,6 +37,9 @@ export function AttendanceStatementHeader({
     recompute,
     totalDue,
     snap,
+    advances,
+    advancesTotal,
+    estimatedNetAfterAdvances,
     dueLabel,
     shareText,
     wa,
@@ -39,6 +47,21 @@ export function AttendanceStatementHeader({
     manualRecomputeRef,
   } = model;
   const d = model.d!;
+  const statementPrintPayload = {
+    employeeName: d.employee.name,
+    employeeId: d.employee.id,
+    position: d.employee.position,
+    department: d.employee.department,
+    branchName: d.employee.branchName,
+    period: d.period,
+    from: d.from,
+    to: d.to,
+    totals: d.totals,
+    amountDue: d.amountDue,
+    dueBasis: d.dueBasis,
+    payrollSnapshot: snap,
+    advances,
+  };
   const baseMonths = recentBaghdadMonths();
   const monthChoices =
     period && !baseMonths.includes(period) ? [period, ...baseMonths] : baseMonths;
@@ -88,27 +111,16 @@ export function AttendanceStatementHeader({
         <Button
           variant="outline"
           size="sm"
-          onClick={() =>
-            printAttendanceStatement(
-              {
-                employeeName: d.employee.name,
-                employeeId: d.employee.id,
-                position: d.employee.position,
-                department: d.employee.department,
-                branchName: d.employee.branchName,
-                period: d.period,
-                from: d.from,
-                to: d.to,
-                totals: d.totals,
-                amountDue: d.amountDue,
-                dueBasis: d.dueBasis,
-                payrollSnapshot: snap,
-              },
-              d.days as never,
-            )
-          }
+          onClick={() => void printAttendanceStatementThermal(statementPrintPayload, d.days as never)}
         >
-          <Printer aria-hidden className="size-3.5" /> طباعة الكشف
+          <Receipt aria-hidden className="size-3.5" /> طباعة حرارية 80مم
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => printAttendanceStatement(statementPrintPayload, d.days as never)}
+        >
+          <Printer aria-hidden className="size-3.5" /> طباعة الكشف (A4)
         </Button>
         <Button
           variant="outline"
@@ -130,6 +142,17 @@ export function AttendanceStatementHeader({
                 },
                 // المستحقّ بأساسه — وإلّا قُرئ مجموعُ عمود «أجر اليوم» (صفرٌ للمُعفى) راتباً.
                 { label: dueLabel, value: iqd(String(totalDue)) },
+                ...(D(advancesTotal).gt(0)
+                  ? [
+                      { label: "السلف والاستقطاعات", value: `−${iqd(advancesTotal)}` },
+                      {
+                        label: snap ? "الصافي المصروف" : "الصافي المتوقع بعد السلف",
+                        value: iqd(estimatedNetAfterAdvances),
+                      },
+                    ]
+                  : snap
+                    ? [{ label: "الصافي المصروف", value: iqd(snap.net) }]
+                    : []),
               ],
               columns: [
                 { key: "date", header: "التاريخ" },

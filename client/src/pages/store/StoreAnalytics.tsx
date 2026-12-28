@@ -9,6 +9,7 @@ import { trpc } from "@/lib/trpc";
 import { Card, CardContent } from "@/components/ui/card";
 import { fmt, fmtInt, formatQuantity } from "@/lib/money";
 import { ONLINE_ORDER_STATUSES, orderStatusLabel, orderStatusChartColor } from "@shared/onlineOrderStatus";
+import { formatOrderGovernorate } from "@/components/store-admin/OrderCustomizationAssets";
 
 // النطاقات بحبيبة يوم بغداد (UTC+3) لتطابق تفسير الخادم — لا بمنطقة المتصفّح (قد تنزلق يوماً على جهازٍ
 // بمنطقةٍ أخرى). نأخذ مكوّنات UTC للحظة (الآن + ٣ ساعات) فتكون التاريخَ التقويميّ ببغداد أياً كان المتصفّح.
@@ -189,7 +190,9 @@ export default function StoreAnalytics() {
                   const maxOrders = Math.max(...d.byGovernorate.map((x) => x.orders), 1);
                   return (
                     <div key={g.governorate} className="flex items-center gap-2 text-xs">
-                      <span className="w-24 shrink-0 truncate text-muted-foreground">{g.governorate}</span>
+                      <span className="w-24 shrink-0 truncate text-muted-foreground">
+                        {formatOrderGovernorate(g.governorate) ?? g.governorate}
+                      </span>
                       <div className="h-4 flex-1 overflow-hidden rounded bg-muted/70">
                         <div className="h-full rounded bg-[#1E3A5F]/85 dark:bg-[#3B73B9]" style={{ width: `${(g.orders / maxOrders) * 100}%` }} />
                       </div>

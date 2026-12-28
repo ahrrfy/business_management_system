@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { Plus, Printer, RotateCcw } from "lucide-react";
-import { printHrDecisionNotice } from "@/lib/printing/printHrDecisionAndPayrollSheet";
+import { Plus, Printer, Receipt, RotateCcw } from "lucide-react";
+import { printHrDecisionNotice, printHrDecisionThermal } from "@/lib/printing/printHrDecisionAndPayrollSheet";
+import { useSafeHrVoucherPrinter } from "@/lib/printing/triggerHrVoucherPrint";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { paymentMethodProse } from "@shared/terms";
 import { ScrollTableShell } from "@/components/table/ScrollTableShell";
@@ -72,6 +73,7 @@ export function EmployeeSpotBonusesPanel({
   can: (path: string) => boolean;
 }) {
   const utils = trpc.useUtils();
+  const printVoucher = useSafeHrVoucherPrinter(can);
   const [openCreate, setOpenCreate] = useState(false);
   const [payTarget, setPayTarget] = useState<SpotBonusRow | null>(null);
   const [returnTarget, setReturnTarget] = useState<SpotBonusRow | null>(null);
@@ -162,14 +164,48 @@ export function EmployeeSpotBonusesPanel({
                     </span>
                   </TableCell>
                   <TableCell>
-                    <div className="flex items-center gap-1">
+                    <div className="flex flex-wrap items-center gap-1">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 px-2 text-xs gap-1"
+                        aria-label="طباعة حرارية 80مم"
+                        title="طباعة حرارية 80مم"
+                        onClick={() => {
+                          const rid = (b as { receiptId?: number | null }).receiptId;
+                          if (b.status === "PAID" && rid) {
+                            void printVoucher(rid, undefined, "thermal");
+                            return;
+                          }
+                          void printHrDecisionThermal({
+                            kind: "SPOT_BONUS",
+                            decisionId: b.id,
+                            decisionNumber: b.decisionNumber || `BON-${b.id}`,
+                            decisionDate: fmtDate(b.createdAt),
+                            employeeName:
+                              employeeName ||
+                              (b as { employeeName?: string }).employeeName ||
+                              `موظف #${employeeId}`,
+                            employeeId,
+                            branchName: branchName ?? null,
+                            jobTitle: jobTitle ?? null,
+                            disbursementLabel: disbursementSummary(b),
+                            amount: String(b.amount),
+                            payrollPeriod: toYearMonth(b.createdAt),
+                            reason: b.reason,
+                          });
+                        }}
+                      >
+                        <Receipt aria-hidden className="size-3" /> 80مم
+                      </Button>
                       <Button
                         type="button"
                         variant="ghost"
                         size="sm"
                         className="h-7 px-2 text-xs"
-                        aria-label="طباعة قرار المكافأة"
-                        title="طباعة قرار المكافأة"
+                        aria-label="طباعة قرار المكافأة A4"
+                        title="طباعة قرار المكافأة A4"
                         onClick={() =>
                           printHrDecisionNotice({
                             kind: "SPOT_BONUS",

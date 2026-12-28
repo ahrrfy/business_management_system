@@ -7,6 +7,7 @@ import {
   isEmployeePaymentRailValid,
   type EmployeePaymentRailValue,
 } from "@/components/hr/EmployeePaymentRailFields";
+import { AppSelect } from "@/components/ui/AppSelect";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -17,6 +18,7 @@ import { newClientRequestId } from "@/lib/countQueue";
 import { iqd } from "@/lib/hr/ui";
 import { D, round2 } from "@/lib/money";
 import { notify } from "@/lib/notify";
+import { useSafeHrVoucherPrinter } from "@/lib/printing/triggerHrVoucherPrint";
 import { trpc } from "@/lib/trpc";
 
 export interface PayrollPayableItemRow {
@@ -55,11 +57,13 @@ export function PayrollPaymentDialog({
   onPaid: () => Promise<void> | void;
 }) {
   const { can } = useCatalogPeopleOperationAccess();
+  const printVoucher = useSafeHrVoucherPrinter(can);
   const me = trpc.auth.me.useQuery(undefined, { enabled: open });
   const owner = me.data?.isOwner === true;
 
   const [rail, setRail] = useState<EmployeePaymentRailValue>(() => createInitialEmployeePaymentRailValue(true));
   const [paymentDate, setPaymentDate] = useState("");
+  const [printMode, setPrintMode] = useState<"none" | "thermal" | "a4">("thermal");
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const clientRequestIdRef = useRef<string>(newClientRequestId());
 
@@ -131,6 +135,13 @@ export function PayrollPaymentDialog({
       }
       onClose();
       await onPaid();
+      if (printMode !== "none") {
+        const payRes = res as { receiptId?: number | null; receiptIds?: number[] } | undefined;
+        const firstReceiptId = payRes?.receiptId ?? payRes?.receiptIds?.[0] ?? null;
+        if (firstReceiptId) {
+          await printVoucher(firstReceiptId, undefined, printMode);
+        }
+      }
     },
     onError: (error) => notify.err(error),
   });
@@ -281,6 +292,22 @@ export function PayrollPaymentDialog({
             <Input id="payroll-payment-date" type="date" value={paymentDate} onChange={(event) => setPaymentDate(event.target.value)} dir="ltr" className="mt-1" />
             <p className="mt-1 text-xs text-muted-foreground">اتركه فارغاً لاستعمال تاريخ بغداد اليوم. لا يجوز أن يسبق تاريخ الاستحقاق.</p>
           </div>
+
+          {!isZeroNetRun && (
+            <div>
+              <Label htmlFor="payroll-print-mode">طباعة سند صرف الدفعة تلقائياً</Label>
+              <AppSelect
+                id="payroll-print-mode"
+                value={printMode}
+                onValueChange={(v) => setPrintMode(v as "none" | "thermal" | "a4")}
+                className="mt-1 w-full"
+              >
+                <option value="thermal">إيصال حراري 80مم</option>
+                <option value="a4">سند صرف رسمي A4</option>
+                <option value="none">بدون طباعة تلقائية</option>
+              </AppSelect>
+            </div>
+          )}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>إلغاء</Button>

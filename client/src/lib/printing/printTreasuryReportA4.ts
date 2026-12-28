@@ -38,6 +38,8 @@ export interface TreasuryReportData {
   totalOut: string;
   net: string;
   cashNet?: string;
+  openingBalance?: string | null;
+  closingBalance?: string | null;
   shiftsCount: number;
   totalCounted: string;
   totalVariance: string;
@@ -62,10 +64,12 @@ export function printTreasuryReportA4(d: TreasuryReportData): boolean {
       title: "حركة وسائل الدفع",
       variant: "green",
       fields: [
+        ...(d.openingBalance != null ? [{ label: "الرصيد الافتتاحي", value: fmt(d.openingBalance) }] : []),
         { label: "المقبوضات", value: fmt(d.totalIn) },
         { label: "المدفوعات", value: fmt(d.totalOut) },
         { label: "صافي حركة الوسائل", value: fmt(d.net) },
         ...(d.cashNet == null ? [] : [{ label: "صافي حركة النقد", value: fmt(d.cashNet) }]),
+        ...(d.closingBalance != null ? [{ label: "الرصيد الختامي", value: fmt(d.closingBalance) }] : []),
       ],
     },
     {

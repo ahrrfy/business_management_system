@@ -8,6 +8,7 @@ import { calculateLeaveEncashment } from "../leaveService";
 import {
   requestEmployeeTransfer,
   approveEmployeeTransfer,
+  cancelEmployeeTransfer,
   executeTransferInTx,
   executePendingTransfers,
   listEmployeeTransfers,
@@ -15,6 +16,7 @@ import {
 import {
   createEmployeeContract,
   approveEmployeeContract,
+  cancelDraftEmployeeContract,
   renewEmployeeContract,
   terminateEmployeeContract,
   listEmployeeContracts,
@@ -246,11 +248,14 @@ describe("HR Enterprise Transactions — Atomic Logic & Legal Compliance", () =>
       const actor = { userId: 1, role: "admin", branchId: 101 } as any;
 
       const types = ["FIXED_TERM", "INDEFINITE", "PROBATION", "SEASONAL"] as const;
-      for (const t of types) {
+      for (let i = 0; i < types.length; i++) {
+        const t = types[i];
+        const empId = 9101 + i;
+        if (i > 0) await seedEmp({ employeeId: empId, branchId: 101 });
         const res = await createEmployeeContract(actor, {
-          employeeId: 9101,
+          employeeId: empId,
           contractType: t,
-          contractNumber: `CNT-9101-${t}`,
+          contractNumber: `CNT-${empId}-${t}`,
           startDate: "2026-01-01",
           endDate: t === "INDEFINITE" ? null : "2026-12-31",
           basicSalary: "850000.00",
@@ -327,6 +332,7 @@ describe("HR Enterprise Transactions — Atomic Logic & Legal Compliance", () =>
       await expect(approveEmployeeContract(nonOwnerAdmin, nonOwnerDraft.id)).rejects.toMatchObject({ code: "FORBIDDEN" });
 
       const owner = { userId: 1, role: "admin", branchId: 101, isOwner: true } as any;
+      await cancelDraftEmployeeContract(owner, nonOwnerDraft.id, "إلغاء المسودة قبل إنشاء عقد المالك");
       const res = await createEmployeeContract(owner, {
         employeeId: 9101,
         contractType: "FIXED_TERM",
@@ -782,6 +788,10 @@ describe("HR Enterprise Transactions — Atomic Logic & Legal Compliance", () =>
       await expect(approveEmployeeTransfer(nonOwnerAdmin, blocked.id)).rejects.toMatchObject({ code: "FORBIDDEN" });
 
       const owner = { userId: 1, role: "admin", branchId: 101, isOwner: true } as any;
+      await cancelEmployeeTransfer(owner, {
+        id: blocked.id,
+        reason: "إلغاء النقل المعلق قبل إنشاء طلب المالك",
+      });
 
       const res = await requestEmployeeTransfer(owner, {
         employeeId: 9301,

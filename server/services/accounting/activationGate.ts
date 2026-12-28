@@ -599,7 +599,8 @@ export async function canActivate(options?: {
       leaveEncashmentByReceiptId.has(Number(row.id)) ||
       Boolean(row.referenceNumber?.startsWith("EMP-BONUS:")) ||
       Boolean(row.referenceNumber?.startsWith("EMP-BONUS-RETURN:")) ||
-      Boolean(row.referenceNumber?.startsWith("EMP-LEAVE-ENC:")),
+      Boolean(row.referenceNumber?.startsWith("EMP-LEAVE-ENC:")) ||
+      Boolean(row.referenceNumber?.startsWith("EMP-LEAVE-ENC-RETURN:")),
   );
   const spotBonusCandidateReceiptIdSet = new Set(
     spotBonusCandidateRows.map((row) => Number(row.id)),

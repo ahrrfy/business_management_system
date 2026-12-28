@@ -1,4 +1,4 @@
-import { CopyInline } from "@/components/CopyButton";
+import { CopyButton } from "@/components/CopyButton";
 import { CustomerDossierDrawer } from "@/components/crm/CustomerDossierDrawer";
 import { AccountLedgerDrilldownDialog, type DrilldownTarget } from "@/components/financial/AccountLedgerDrilldownDialog";
 import { PageHeader } from "@/components/PageHeader";
@@ -35,6 +35,7 @@ import { D, fmt } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { releaseReservedPrintWindow, reservePrintWindow } from "@/lib/printing/brand";
 import { printCustomerStmt } from "@/lib/printing/printTemplates";
+import { printMiniStatementThermal } from "@/lib/printing/thermalAdminReceipts";
 import { customerStatementLedger, statementClosingBalance } from "@/lib/statementPeriodLedger";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { treasuryOperationAllowed } from "@/lib/treasuryOperationAccess";
@@ -42,7 +43,7 @@ import { buildStatementMessage, toIraqiIntl } from "@/lib/whatsapp";
 import { balanceDirectionLabel } from "@shared/balanceTrail";
 import { isDeadInvoice } from "@shared/predicates";
 import { fmtQty } from "@shared/quantityFormat";
-import { FileText, Phone } from "lucide-react";
+import { FileText, Phone, Receipt } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useSearch } from "wouter";
 
@@ -298,6 +299,8 @@ export default function CustomerStatement() {
             currentBalance: d.summary.currentBalance,
             closingBalance: statementClosingBalance(from, to, closingBalance, d.summary.currentBalance),
             heldDepositsTotal: d.summary.heldDepositsTotal ?? null,
+            creditLimit: d.customer.creditLimit ?? null,
+            pendingCodTotal: d.summary.inTransitCodAmount ?? null,
             printedByName: audit.actorName,
             printRequestedAt: fmtDateTime(audit.requestedAt),
           }),
@@ -308,6 +311,30 @@ export default function CustomerStatement() {
     }
   };
 
+  const printStatementThermal = () => {
+    if (!stmt.data || !ledger) return;
+    const d = stmt.data;
+    const periodLbl = [from || "البداية", to || "اليوم"].join(" ← ");
+    const closing = statementClosingBalance(from, to, ledger.closingBalance, d.summary.currentBalance);
+    void printMiniStatementThermal({
+      partyKind: "CUSTOMER",
+      partyName: d.customer.name,
+      partyPhone: d.customer.phone,
+      periodLabel: periodLbl,
+      openingBalance: ledger.openingBeforeFrom,
+      totalDebit: ledger.totDebit,
+      totalCredit: ledger.totCredit,
+      closingBalance: closing,
+      closingLabel: `الرصيد الختامي (${balanceDirectionLabel("CUSTOMER", D(closing))})`,
+      movements: ledger.txs.map((t) => ({
+        date: t.date,
+        label: `${t.ref} ${t.description}`.trim(),
+        amount: t.debit ?? (t.credit ? `-${t.credit}` : "0"),
+        runningBalance: t.balance,
+      })),
+    });
+  };
+
   return (
     <div className="space-y-2.5">
       <PageHeader
@@ -316,6 +343,12 @@ export default function CustomerStatement() {
         description="كل الفواتير والدفعات لعميل واحد، مع ملخّص الرصيد الحالي."
         actions={
           <>
+            {stmt.data && (
+              <Button variant="outline" size="sm" onClick={printStatementThermal}>
+                <Receipt aria-hidden className="size-3.5 ms-1" />
+                حراري 80مم
+              </Button>
+            )}
             {stmt.data && (
               <Button variant="outline" size="sm" disabled={printAudit.pending} onClick={() => void printStatement()}>
                 طباعة / PDF الكشف
@@ -357,7 +390,9 @@ export default function CustomerStatement() {
                 label="إرسال كشف الحساب"
               />
             )}
-            <Link href={customerId > 0 ? `/ar-aging?customerId=${customerId}` : "/ar-aging"}><Button variant="outline">أعمار الذمم</Button></Link>
+            <Button asChild variant="outline" size="sm">
+              <Link href={customerId > 0 ? `/ar-aging?customerId=${customerId}` : "/ar-aging"}>أعمار الذمم</Link>
+            </Button>
           </>
         }
       />
@@ -400,7 +435,7 @@ export default function CustomerStatement() {
                 <div>
                   <div className="text-base font-semibold">{stmt.data.customer.name}</div>
                   {stmt.data.customer.phone && (
-                    <div className="flex items-center gap-2 mt-0.5">
+                    <div className="flex items-center gap-1.5 mt-0.5">
                       <a
                         href={`tel:${toIraqiIntl(stmt.data.customer.phone) || stmt.data.customer.phone}`}
                         className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
@@ -409,7 +444,7 @@ export default function CustomerStatement() {
                         <Phone className="size-3" />
                         {stmt.data.customer.phone}
                       </a>
-                      <CopyInline value={stmt.data.customer.phone} />
+                      <CopyButton value={stmt.data.customer.phone} title="نسخ رقم الهاتف" size="icon-sm" variant="ghost" />
                     </div>
                   )}
                   <div className="text-xs text-muted-foreground mt-0.5">
@@ -422,6 +457,7 @@ export default function CustomerStatement() {
                 <PartyCommandBar
                   partyType="CUSTOMER"
                   partyName={stmt.data.customer.name}
+                  phone={stmt.data.customer.phone}
                   whatsappMessage={canCopyStatement ? buildPlainCopy : undefined}
                   canWriteVoucher={canWriteVoucher}
                   onOpenQuickVoucher={(t) => setQuickVoucherType(t)}
@@ -631,7 +667,7 @@ function Stat({ label, value, sub, emphasis }: { label: string; value: string | 
   return (
     <div className={`rounded-md px-2.5 py-2 space-y-0.5 ${emphasis ? "bg-primary/5" : "bg-muted/40"}`}>
       <div className="text-2xs text-muted-foreground leading-tight">{label}</div>
-      <div className={`tabular-nums ${emphasis ? "text-base font-bold" : "text-sm font-semibold"}`} dir="ltr">{fmt(value)}</div>
+      <div className={`tabular-nums text-right ${emphasis ? "text-base font-bold" : "text-sm font-semibold"}`} dir="ltr">{fmt(value)}</div>
       {sub && <div className="text-2xs text-muted-foreground">{sub}</div>}
     </div>
   );
@@ -644,7 +680,7 @@ function StatBalance({ label, value }: { label: string; value: string | number }
   return (
     <div className={`rounded-md px-2.5 py-2 ${pos ? "badge-status-active" : neg ? "badge-stock-out" : "bg-muted/40"}`}>
       <div className="text-2xs opacity-80 leading-tight">{label}</div>
-      <div className={`tabular-nums text-base font-bold ${pos ? "text-money-positive" : neg ? "text-money-negative" : ""}`} dir="ltr">
+      <div className={`tabular-nums text-right text-base font-bold ${pos ? "text-money-positive" : neg ? "text-money-negative" : ""}`} dir="ltr">
         {fmt(numD.abs().toFixed(2))}
       </div>
       <div className={`text-xs font-semibold ${pos ? "text-money-positive" : neg ? "text-money-negative" : "text-muted-foreground"}`}>
@@ -744,7 +780,7 @@ function CustomerSearchPicker({
                 className={`w-full text-start px-3 py-2 text-sm hover:bg-accent ${i === highlight ? "bg-accent" : ""} ${c.id === value ? "font-bold" : ""}`}
               >
                 <div>{c.name}</div>
-                {c.phone && <div className="text-xs text-muted-foreground" dir="ltr">{c.phone}</div>}
+                {c.phone && <div className="text-xs text-muted-foreground text-right tabular-nums" dir="ltr">{c.phone}</div>}
               </button>
             ))
           )}

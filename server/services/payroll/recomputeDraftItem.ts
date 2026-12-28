@@ -71,6 +71,8 @@ export interface RecomputeDraftPayrollItemInput {
   manualWageReduction?: DecimalInput;
   /** Legacy v2 updateItem preserves pre-existing statutory deductions when manualWageReduction is not explicitly requested. */
   preserveStatutory?: boolean;
+  /** Caller already holds Step 4 `employees(employeeId) FOR UPDATE` (e.g. inside `approveRun` / `activateAdvance`). */
+  employeeAlreadyLocked?: boolean;
 }
 
 export interface RecomputedDraftPayrollItemSummary {
@@ -423,8 +425,8 @@ export async function recomputeDraftPayrollItemTx(
     return { updated: false, items: [] };
   }
 
-  // Step 4: employees(employeeId) FOR UPDATE
-  const [emp] = await tx
+  // Step 4: employees(employeeId) FOR UPDATE (skip redundant FOR UPDATE when caller already holds the Step 4 lock)
+  const empBaseQuery = tx
     .select({
       id: employees.id,
       branchId: employees.branchId,
@@ -439,9 +441,10 @@ export async function recomputeDraftPayrollItemTx(
       employmentStatus: employees.employmentStatus,
     })
     .from(employees)
-    .where(eq(employees.id, employeeId))
-    .for("update")
-    .limit(1);
+    .where(eq(employees.id, employeeId));
+  const [emp] = await (input.employeeAlreadyLocked
+    ? empBaseQuery.limit(1)
+    : empBaseQuery.for("update").limit(1));
   if (!emp) {
     return { updated: false, items: [] };
   }

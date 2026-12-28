@@ -12,6 +12,13 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/trpc", () => ({
   trpc: {
+    auth: {
+      me: {
+        useQuery: () => ({
+          data: { id: 1, role: "admin", isOwner: true, permissionsOverride: null },
+        }),
+      },
+    },
     hrEnterprise: {
       loans: {
         disburseReadiness: { useQuery: mocks.readinessQuery },

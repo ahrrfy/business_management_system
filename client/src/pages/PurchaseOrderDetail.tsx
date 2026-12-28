@@ -1,7 +1,13 @@
-import { PurchasePaymentEvidence, purchasePaymentEvidencePrintMeta } from "@/components/purchases/PurchasePaymentEvidence";
+import { PurchasePaymentEvidence } from "@/components/purchases/PurchasePaymentEvidence";
 import { useState } from "react";
-import { purchaseShippingAdjustmentLabel } from "@/components/purchases/purchaseGovernanceUiPolicy";
-import { PurchaseShippingRefund } from "@/components/purchases/PurchaseShippingRefund";
+import {
+  PurchaseOrderSettleShippingDialog,
+  PurchaseOrderShippingSummaryCard,
+} from "@/components/purchases/PurchaseOrderShippingSummaryCard";
+import {
+  printPurchaseOrderDetailA4,
+  printPurchaseOrderDetailThermal,
+} from "@/components/purchases/purchaseOrderDetailPrint";
 import {
   PurchaseTenderField,
   usePurchaseTenderState,
@@ -9,7 +15,6 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { PageHeader } from "@/components/PageHeader";
@@ -27,18 +32,13 @@ import {
   AlertTriangle,
   Banknote,
   CheckCircle2,
-  Clock,
-  ExternalLink,
   HandCoins,
-  Landmark,
   Pencil,
   Printer,
   Receipt,
   RotateCcw,
-  Truck,
 } from "lucide-react";
 import { Link, useParams } from "wouter";
-import { variantDisplayName } from "@shared/variantDisplay";
 import { poItemColumns, type PoItemRow } from "@/components/purchases/purchaseDetailColumns";
 import {
   PurchaseOrderEmergencyBanner,
@@ -55,7 +55,6 @@ import { PurchaseQuickApproveDialog } from "@/components/purchases/PurchaseQuick
 import { PaymentMethodChip } from "@/components/common/MovementBadges";
 import { getPurchaseSettlementIntentLabel } from "@shared/purchaseSettlement";
 import { purchaseTenderLabel } from "@shared/purchaseTender";
-import { printPurchaseInvoiceV2 } from "@/lib/printing/printTemplates";
 import { splitDocumentNotes } from "@/components/invoice";
 import { DataTable } from "@/components/data-table/DataTable";
 import { NextActionChip } from "@/components/nextAction/NextActionChip";
@@ -395,78 +394,27 @@ export default function PurchaseOrderDetail() {
         : null;
 
   function printOrder() {
-    const useUsdLines =
-      isUsd &&
-      (d.items.length === 0 ||
-        d.items.every((it) => it.usdUnitPrice != null && it.usdTotal != null));
-    const usdSubtotal = useUsdLines
-      ? d.items
-          .reduce((acc, it) => acc.plus(D(it.usdTotal ?? 0)), D(0))
-          .toDecimalPlaces(2)
-      : D(0);
-    const usdTax =
-      useUsdLines && d.usdTotal != null
-        ? D(d.usdTotal).minus(usdSubtotal).toDecimalPlaces(2)
-        : D(0);
-    printPurchaseInvoiceV2({
-      invoiceNumber: d.poNumber ?? `#${d.id}`,
-      invoiceDate: d.orderDate,
+    printPurchaseOrderDetailA4({
+      order: d,
       statusLabel: PO_STATUS[d.status] ?? d.status,
-      supplierName: d.supplierName ?? "—",
-      paymentMethod: getPurchaseSettlementIntentLabel(d.settlementType),
-      cashSourceLabel: costHidden ? null : cashSourceLabel,
-      createdByName:
-        d.createdByName ?? (d.createdBy ? `مستخدم #${d.createdBy}` : null),
-      approvedByName: d.approvedByName ?? null,
-      agreedCurrency: d.agreedCurrency ?? "IQD",
-      agreedRate: costHidden ? null : (d.agreedRate ?? null),
-      usdTotal: costHidden ? null : (d.usdTotal ?? null),
-      items: d.items.map((it) => ({
-        productName: variantDisplayName({
-          productName: it.productName ?? "",
-          variantName: it.variantName,
-          color: it.color,
-          size: it.size,
-          variantKind: it.variantKind,
-          sku: it.sku,
-        }),
-        unitName: it.unitName ?? "قطعة",
-        quantity: it.quantity,
-        unitPrice: costHidden
-          ? "—"
-          : useUsdLines
-            ? (it.usdUnitPrice ?? "0")
-            : (it.unitPrice ?? "0"),
-        total: costHidden
-          ? "—"
-          : ((useUsdLines ? it.usdTotal : it.total) ?? "0"),
-        barcode: it.barcode ?? null,
-      })),
-      subtotal: costHidden
-        ? "—"
-        : useUsdLines
-          ? usdSubtotal.toFixed(2)
-          : (d.subtotal ?? "0"),
-      discountAmount: costHidden
-        ? null
-        : useUsdLines
-          ? (d.usdInvoiceDiscount ?? "0")
-          : (d.invoiceDiscount ?? "0"),
-      taxAmount: costHidden
-        ? null
-        : useUsdLines
-          ? usdTax.toFixed(2)
-          : (d.taxAmount ?? "0"),
-      taxRate: d.taxRatePercent != null ? Number(d.taxRatePercent) : null,
-      total: costHidden ? "—" : (d.total || "0"),
-      paidAmount: costHidden
-        ? null
-        : useUsdLines
-          ? settlement.paidAmount
-          : d.settlementType === "CASH"
-            ? d.linkedCashPaidAmount
-            : d.paidAmount,
-      remainingAmount: remaining ? remaining.toFixed(2) : null,
+      costHidden,
+      isUsd,
+      cashSourceLabel,
+      printedByName: me.data?.name ?? null,
+      parsedNotesText: parsedNotes.notes ?? null,
+      settlement,
+      settlementIqd,
+      remainingText: remaining ? remaining.toFixed(2) : null,
+    });
+  }
+
+  async function printOrderThermal() {
+    await printPurchaseOrderDetailThermal({
+      order: d,
+      statusLabel: PO_STATUS[d.status] ?? d.status,
+      costHidden,
+      parsedNotesText: parsedNotes.notes ?? null,
+      settlementIqd,
     });
   }
 
@@ -537,8 +485,19 @@ export default function PurchaseOrderDetail() {
             ) : null}
             <Button type="button" size="sm" variant="outline" onClick={printOrder}>
               <Printer aria-hidden className="size-4" />
-              طباعة
+              طباعة A4
             </Button>
+            {!costHidden && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => void printOrderThermal()}
+              >
+                <Receipt aria-hidden className="size-4" />
+                حرارية 80مم
+              </Button>
+            )}
             <PrintReceivedBarcodeLabelsButton items={d.items} poNumber={d.poNumber ?? `#${d.id}`} status={d.status} />
             {canEdit && openForEditing ? (
               <Button asChild size="sm" variant="outline">
@@ -948,109 +907,12 @@ export default function PurchaseOrderDetail() {
                 )}
               </div>
 
-              {(D(d.shippingCost ?? 0).gt(0) || D(d.customsCost ?? 0).gt(0)) && (
-                <Card>
-                  <CardContent className="p-3 space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
-                      <div className="flex items-center gap-2">
-                        <Truck className="size-4 text-primary" aria-hidden />
-                        <span className="font-semibold text-sm">أجور الشحن والكمرك والتفريغ</span>
-                      </div>
-                      <div>
-                        {d.shippingPayment?.obligationStatus === "PAID" ? (
-                          d.shippingPayment.cashBucket === "DRAWER" ? (
-                            <Badge variant="outline" className="border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] text-[var(--sem-pos)] gap-1.5 py-0.5">
-                              <CheckCircle2 className="size-3.5" aria-hidden />
-                              مدفوع نقداً من درج الوردية #{d.shippingPayment.shiftId}
-                            </Badge>
-                          ) : d.shippingPayment.cashBucket === "TREASURY" ? (
-                            <Badge variant="outline" className="border-[var(--sem-info)]/40 bg-[var(--sem-info-bg)] text-[var(--sem-info)] gap-1.5 py-0.5">
-                              <Landmark className="size-3.5" aria-hidden />
-                              مدفوع من الخزينة الإدارية
-                            </Badge>
-                          ) : (
-                            <Badge variant="outline" className="border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] text-[var(--sem-pos)] gap-1.5 py-0.5">
-                              <CheckCircle2 className="size-3.5" aria-hidden />
-                              تم السداد بالكامل
-                            </Badge>
-                          )
-                        ) : d.shippingPayment?.obligationStatus === "PAYMENT_PENDING" ? (
-                          <Badge variant="outline" className="border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] text-[var(--sem-warn)] gap-1.5 py-0.5">
-                            <Clock className="size-3.5" aria-hidden />
-                            طلب صرف بانتظار اعتماد المالك
-                          </Badge>
-                        ) : (
-                          <Badge variant="outline" className="border-[var(--sem-danger)]/40 bg-[var(--sem-danger-bg)] text-[var(--sem-danger)] gap-1.5 py-0.5">
-                            <AlertTriangle className="size-3.5" aria-hidden />
-                            {purchaseShippingAdjustmentLabel(d.shippingPayment?.obligationStatus) ?? "مستحق غير مسدد"}
-                          </Badge>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-                      <Field label="أجور الشحن">{fmtAr(d.shippingCost)} د.ع</Field>
-                      <Field label="الرسوم الجمركية">{fmtAr(d.customsCost)} د.ع</Field>
-                      <Field label="إجمالي المصروف الإضافي">
-                        <span className="font-bold text-foreground">
-                          {fmtAr(d.shippingPayment?.totalLanded ?? D(d.shippingCost ?? 0).plus(D(d.customsCost ?? 0)).toString())} د.ع
-                        </span>
-                      </Field>
-                      {d.shippingPayment?.voucherNumber ? (
-                        <Field label="سند الصرف المالي">
-                          <Link
-                            href={`/vouchers?search=${encodeURIComponent(d.shippingPayment.voucherNumber)}`}
-                            className="text-primary hover:underline inline-flex items-center gap-1 font-mono text-xs font-semibold"
-                          >
-                            <Receipt className="size-3.5" aria-hidden />
-                            {d.shippingPayment.voucherNumber}
-                            <ExternalLink className="size-3" aria-hidden />
-                          </Link>
-                        </Field>
-                      ) : (
-                        <Field label="سند الصرف المالي">
-                          <span className="text-muted-foreground text-xs">لم يُنشأ سند بعد</span>
-                        </Field>
-                      )}
-                    </div>
-
-                    <PurchaseShippingRefund refund={d.shippingPayment?.refund} />
-                    {d.shippingPayment?.payee ? (
-                      <div className="text-xs text-muted-foreground flex items-center gap-1 pt-1">
-                        <span>الجهة المستفيدة / الناقل:</span>
-                        <span className="font-medium text-foreground">{d.shippingPayment.payee}</span>
-                      </div>
-                    ) : null}
-
-                    {d.shippingFundingSource === "DRAWER" && d.shippingPayment?.obligationStatus === "PAYMENT_PENDING" ? (
-                      <p className="text-xs text-muted-foreground border-t pt-2">
-                        تصريح الدفع من درج المنشئ ينتظر اعتماد سند الشحن المرتبط أعلاه، مستقلاً عن اعتماد الفاتورة. لا تغلق الوردية قبل توثيقه.
-                      </p>
-                    ) : null}
-                    {canSettleShipping && d.shippingFundingSource !== "DRAWER" && !d.shippingPayment?.hasRecordedPayment && d.shippingPayment?.obligationStatus !== "PAID" && (d.status === "RECEIVED" || d.status === "SHORT_CLOSED") ? (
-                      <div className="pt-2 flex items-center justify-between border-t gap-2 flex-wrap">
-                        <p className="text-xs text-muted-foreground">
-                          يمكن صرف أجور الشحن مباشرةً من درج الوردية النقدية النشطة لتُسجل كنفقات وردية وتُخصم من رصيد الكاشير.
-                        </p>
-                        <Button
-                          size="sm"
-                          onClick={() => setIsSettleShippingOpen(true)}
-                          disabled={settleShippingMut.isPending}
-                          className="gap-1.5 font-medium"
-                        >
-                          <HandCoins className="size-4" aria-hidden />
-                          صرف الشحن من درج الوردية
-                        </Button>
-                      </div>
-                    ) : null}
-
-                    <p className="text-2xs leading-relaxed text-muted-foreground border-t pt-2">
-                      يسجل هذا المبلغ مصروف نقل على الشركة عند الاستلام، ولا يضاف إلى تكلفة المخزون أو ذمة المورد.
-                      مصدر النقد هو درج منفذ الدفع الموثق، وليس وردية المعتمد أو المدقق.
-                    </p>
-                  </CardContent>
-                </Card>
-              )}
+              <PurchaseOrderShippingSummaryCard
+                order={d}
+                canSettleShipping={canSettleShipping}
+                settlePending={settleShippingMut.isPending}
+                onOpenSettleDialog={() => setIsSettleShippingOpen(true)}
+              />
             </div>
           )}
         </CardContent>
@@ -1131,51 +993,21 @@ export default function PurchaseOrderDetail() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={isSettleShippingOpen} onOpenChange={setIsSettleShippingOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <HandCoins className="size-5 text-primary" aria-hidden />
-              تأكيد صرف أجور الشحن من درج الوردية
-            </DialogTitle>
-            <DialogDescription className="space-y-2 pt-2 text-right">
-              <div>
-                أمر الشراء: <span className="font-semibold text-foreground">{d.poNumber}</span>
-              </div>
-              <div>
-                مبلغ الشحن والكمرك المستحق:{" "}
-                <span className="font-bold text-foreground">
-                  {fmtAr(
-                    d.shippingPayment?.totalLanded ??
-                      D(d.shippingCost ?? 0).plus(D(d.customsCost ?? 0)).toString(),
-                  )}{" "}
-                  د.ع
-                </span>
-              </div>
-              <div className="rounded-md border bg-muted/50 p-2.5 text-xs text-muted-foreground leading-relaxed mt-2">
-                يوثق هذا الإجراء دفعاً نقدياً فعلياً من درج منشئ الفاتورة في فرعها، لا درج المعتمد. ينقص النقد المتوقع بمقدار الشحن؛ لا تؤكد الصرف إلا إذا كان هذا مصدر الدفع الحقيقي.
-              </div>
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter className="gap-2 sm:gap-0">
-            <Button
-              variant="outline"
-              onClick={() => setIsSettleShippingOpen(false)}
-              disabled={settleShippingMut.isPending}
-            >
-              إلغاء
-            </Button>
-            <Button
-              onClick={() => {
-                settleShippingMut.mutate({ purchaseOrderId: d.id });
-              }}
-              disabled={settleShippingMut.isPending}
-            >
-              {settleShippingMut.isPending ? ACTION_LABELS.processing : "تأكيد الصرف والخصم من الوردية"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <PurchaseOrderSettleShippingDialog
+        open={isSettleShippingOpen}
+        onOpenChange={setIsSettleShippingOpen}
+        poNumber={d.poNumber}
+        shippingTotal={
+          d.shippingPayment?.totalLanded ??
+          D(d.shippingCost ?? 0)
+            .plus(D(d.customsCost ?? 0))
+            .toString()
+        }
+        pending={settleShippingMut.isPending}
+        onConfirm={() => {
+          settleShippingMut.mutate({ purchaseOrderId: d.id });
+        }}
+      />
 
       <PurchaseQuickApproveDialog
         target={approveTarget}

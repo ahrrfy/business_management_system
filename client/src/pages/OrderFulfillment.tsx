@@ -427,12 +427,12 @@ export default function OrderFulfillment() {
     {
       id: "governorate",
       header: "المحافظة والعنوان",
-      accessorFn: (o) => o.governorate ?? "—",
+      accessorFn: (o) => formatOrderGovernorate(o.governorate) ?? "—",
       cell: ({ row }) => {
         const o = row.original;
         return (
           <div className="flex flex-col gap-0.5">
-            <span>{o.governorate ?? "—"}</span>
+            <span>{formatOrderGovernorate(o.governorate) ?? "—"}</span>
             {o.latitude && o.longitude && (
               <a
                 href={`https://maps.google.com/?q=${encodeURIComponent(`${o.latitude},${o.longitude}`)}`}
@@ -607,7 +607,7 @@ export default function OrderFulfillment() {
       id: "actions",
       header: "الإجراءات",
       enableSorting: false,
-      meta: { kind: "actions" },
+      meta: { kind: "actions", stickyActions: true },
       cell: ({ row }) => {
         const o = row.original;
         const st = normalizeOrderStatus(o.status);
@@ -787,7 +787,7 @@ export default function OrderFulfillment() {
           orderNumber: o.orderNumber,
           customerName: o.customerName ?? "—",
           customerPhone: o.customerPhone ?? "—",
-          governorate: o.governorate ?? "—",
+          governorate: formatOrderGovernorate(o.governorate) ?? "—",
           itemCount: String(o.itemCount),
           total: `${money(o.total)} د.ع`,
           // سبب الإلغاء يظهر تحت شارة الحالة على الشاشة — يبقى ملازماً لها على الورق.
@@ -1001,7 +1001,7 @@ export default function OrderFulfillment() {
             { key: "orderNumber", header: "رقم الطلب" },
             { key: "customerName", header: "العميل" },
             { key: "customerPhone", header: "الهاتف" },
-            { key: "governorate", header: "المحافظة" },
+            { key: "governorate", header: "المحافظة", map: (r) => formatOrderGovernorate(r.governorate) ?? "" },
             { key: "itemCount", header: "عدد الأصناف" },
             { key: "total", header: "الإجمالي (عند التسليم)", money: true },
             { key: "claimedByName", header: "المستلم" },

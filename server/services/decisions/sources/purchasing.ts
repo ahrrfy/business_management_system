@@ -16,6 +16,7 @@ import { money, round2, toDbMoney } from "../../money";
 import { assessUnitCostAnomaly, assessUsdRateSanity } from "@shared/balanceTrail";
 import { getPurchaseSettlementIntentLabel } from "@shared/purchaseSettlement";
 import { purchaseTenderLabel, type PurchaseTenderInput } from "@shared/purchaseTender";
+import { paymentMethodCompact, SUPPLIER_PAYMENT_EVIDENCE_LABELS } from "@shared/terms";
 import { readReferenceUsdRateTx } from "../../purchase/order";
 import {
   goodsReceiptReversalTrigger,
@@ -102,6 +103,68 @@ const TREASURY_GATE = { type: "MODULE", moduleKey: "treasury", roles: ["manager"
 const LIST_LIMIT = 200;
 /** كلُّ مصادر الحوكمة الشرائية تحسم بالاعتماد أو الرفض — لا سحبَ من طرف المعتمِد. */
 const APPROVE_OR_REJECT = ["APPROVE", "REJECT"] as const;
+
+const PURCHASE_CHARGE_TYPE_LABELS: Readonly<Record<string, string>> = {
+  SHIPPING: "شحن",
+  CUSTOMS: "كمرك",
+  FREIGHT: "نقل",
+  INSURANCE: "تأمين",
+  INSPECTION: "فحص",
+  OTHER: "مصروف آخر",
+};
+
+const PURCHASE_EVIDENCE_TYPE_LABELS: Readonly<Record<string, string>> = {
+  ...SUPPLIER_PAYMENT_EVIDENCE_LABELS,
+  SUPPLIER_INVOICE: "فاتورة مورد",
+  CARRIER_INVOICE: "فاتورة ناقل",
+  CUSTOMS_RECEIPT: "إيصال كمرك",
+  RETURN_NOTE: "مذكرة إرجاع",
+  SUPPLIER_ACKNOWLEDGEMENT: "إقرار مورد",
+  EMAIL: "بريد إلكتروني",
+  EDI: "تبادل إلكتروني",
+  SIGNED_APPROVAL: "اعتماد موقع",
+  LEGACY_LEDGER: "دفتر إرثي",
+  CHECK: "صك",
+};
+
+const INTEGRITY_CODE_LABELS: Readonly<Record<string, string>> = {
+  GRN_WITHOUT_POSTED_INVOICE: "استلام بلا فاتورة مرحلة",
+  INVOICE_WITHOUT_GRN: "فاتورة بلا استلام",
+  UNMATCHED_POSTED_INVOICE: "فاتورة مرحلة بلا مطابقة",
+  PAYMENT_EXCEEDS_INVOICE: "سداد يتجاوز الفاتورة",
+  RETURN_EXCEEDS_MATCH: "مرتجع يتجاوز المطابقة",
+  RETURN_WITHOUT_SOURCE: "مرتجع بلا مصدر",
+  CHARGE_WITHOUT_EVIDENCE: "مصروف بلا دليل",
+  AP_LEDGER_MISMATCH: "اختلاف ذمة المورد والدفتر",
+  GRNI_AGING: "استلام غير مفوتر متقادم",
+  DUPLICATE_SUPPLIER_DOCUMENT: "مستند مورد مكرر",
+  LEGACY_AP_CLASSIFICATION: "تصنيف ذمة إرثية",
+  LEGACY_PAYMENT_ALLOCATION_AMBIGUOUS: "تخصيص دفعة إرثية ملتبس",
+  LEGACY_PAYMENT_EVIDENCE_INVALID: "دليل دفعة إرثية غير صالح",
+  LEGACY_PAYMENT_EXCEEDS_INVOICE: "دفعة إرثية تتجاوز الفاتورة",
+  PERIOD_CLOSE_BLOCKER: "مانع إقفال فترة",
+  OTHER: "قضية أخرى",
+};
+
+const INTEGRITY_SEVERITY_LABELS: Readonly<Record<string, string>> = {
+  LOW: "منخفضة",
+  MEDIUM: "متوسطة",
+  HIGH: "عالية",
+  CRITICAL: "حرجة",
+};
+
+const INTEGRITY_STATUS_LABELS: Readonly<Record<string, string>> = {
+  OPEN: "مفتوحة",
+  IN_REVIEW: "قيد المراجعة",
+  PENDING_RESOLUTION: "حل بانتظار اعتماد",
+  RESOLVED: "محلولة",
+  DISMISSED: "مستبعدة بقرار",
+};
+
+function evidenceLabel(type: string | null | undefined): string {
+  if (!type) return "";
+  return PURCHASE_EVIDENCE_TYPE_LABELS[type] ?? type;
+}
 
 /**
  * قضيةُ السلامة لها **نتيجتا اعتماد** في الخدمة (`APPROVE_RESOLVED`/`APPROVE_DISMISSED`) عدا الرفض؛
@@ -606,8 +669,8 @@ export const purchaseChargeControlSource: DecisionSource = {
             requestedAt: r.requestedAt,
             summaryItems: c
               ? [
-                  { label: `نوع المصروف: ${c.chargeType}`, unitPrice: c.amount },
-                  { label: `التسوية: ${c.settlement === "PAID" ? "مدفوع" : "ذمة"}${c.paymentMethod ? ` · ${c.paymentMethod}` : ""}` },
+                  { label: `نوع المصروف: ${PURCHASE_CHARGE_TYPE_LABELS[c.chargeType] ?? c.chargeType}`, unitPrice: c.amount },
+                  { label: `التسوية: ${c.settlement === "PAID" ? "مدفوع" : "ذمة"}${c.paymentMethod ? ` · ${paymentMethodCompact(c.paymentMethod)}` : ""}` },
                   { label: `الدليل: ${r.evidenceReference}` },
                 ]
               : [{ label: `الدليل: ${r.evidenceReference}` }],
@@ -658,7 +721,7 @@ export const purchaseIntegritySource: DecisionSource = {
             kind: "purchase.integrity.resolution",
             id: Number(r.id),
             title: `حل قضية سلامة ${r.caseNumber} · ${r.title}`,
-            subkind: `${r.code} · ${r.severity}`,
+            subkind: `${INTEGRITY_CODE_LABELS[r.code] ?? r.code} · ${INTEGRITY_SEVERITY_LABELS[r.severity] ?? r.severity}`,
             party: look.supplier(r.supplierId),
             amount: r.detectedAmount ?? null,
             branchId: Number(r.branchId),
@@ -692,7 +755,7 @@ export const purchaseIntegritySource: DecisionSource = {
     );
     const outcome = input.action === "APPROVE" ? "EXECUTED" : "REJECTED";
     const chosen = variant ? INTEGRITY_APPROVE_VARIANTS.find((v) => v.key === variant)?.label : null;
-    return decided(input, outcome, `${defaultMessage(outcome, subject)}${chosen ? ` الصيغة: ${chosen}.` : ""} الحالة الآن ${res.status}.`);
+    return decided(input, outcome, `${defaultMessage(outcome, subject)}${chosen ? ` الصيغة: ${chosen}.` : ""} الحالة الآن ${INTEGRITY_STATUS_LABELS[res.status] ?? res.status}.`);
   },
 };
 
@@ -720,7 +783,7 @@ export const purchaseReturnSource: DecisionSource = {
             ...GOVERNANCE_DEFAULTS,
             kind: "purchase.return.decide",
             id: Number(r.id),
-            title: `مرتجع شراء${r.sourceKind === "OWNER_EXCEPTION" ? " — استثناء باعتماد المالك" : ""} · ${r.settlement === "CASH" ? `استرداد نقدي (${r.paymentMethod})` : "خصم من ذمة المورد"}`,
+            title: `مرتجع شراء${r.sourceKind === "OWNER_EXCEPTION" ? " — استثناء باعتماد المالك" : ""} · ${r.settlement === "CASH" ? `استرداد نقدي (${paymentMethodCompact(r.paymentMethod)})` : "خصم من ذمة المورد"}`,
             subkind: r.settlement === "CASH" ? "نقدي" : "ذمة",
             party: look.supplier(r.supplierId),
             amount: r.requestedTotalAmount,
@@ -746,7 +809,7 @@ export const purchaseReturnSource: DecisionSource = {
                     lineTotal: i.totalAmount,
                   };
                 }),
-              { label: `الدليل: ${r.evidenceType} — ${r.evidenceReference}` },
+              { label: `الدليل: ${evidenceLabel(r.evidenceType)} — ${r.evidenceReference}` },
             ],
             reason: r.reason,
             // لا `hrefId`: المرتجعُ (`purchaseReturns`) لا يُنشأ إلّا بالاعتماد، والرابطُ طابورُ الحوكمة.
@@ -837,7 +900,7 @@ export const purchaseReturnReversalSource: DecisionSource = {
                   lineTotal,
                 };
               }),
-              { label: `الدليل: ${r.evidenceType} — ${r.evidenceReference}` },
+              { label: `الدليل: ${evidenceLabel(r.evidenceType)} — ${r.evidenceReference}` },
             ],
             reason: r.reason,
             hrefId: Number(r.purchaseReturnId),
@@ -891,13 +954,14 @@ export const supplierPaymentSource: DecisionSource = {
           r.cashSource?.payerUserId != null
             ? (look.user(r.cashSource.payerUserId) ?? `#${r.cashSource.payerUserId}`)
             : null;
+        const methodLabel = paymentMethodCompact(r.paymentMethod);
         return buildRow(
           {
             ...GOVERNANCE_DEFAULTS,
             kind: "supplier.payment.decide",
             id: Number(r.id),
-            title: `سداد مورد · ${r.paymentMethod}${r.externalReference ? ` · ${r.externalReference}` : ""}`,
-            subkind: r.paymentMethod,
+            title: `سداد مورد · ${methodLabel}${r.externalReference ? ` · ${r.externalReference}` : ""}`,
+            subkind: methodLabel,
             party: look.supplier(r.supplierId),
             amount: usd ? r.requestedCurrencyAmount : r.requestedAmount,
             currency: usd ? "USD" : "IQD",
@@ -913,7 +977,7 @@ export const supplierPaymentSource: DecisionSource = {
                   const inv = invoiceById.get(Number(a.supplierInvoiceId));
                   return { label: `فاتورة ${inv?.externalInvoiceNumber ?? inv?.invoiceNumber ?? `#${a.supplierInvoiceId}`}`, unitPrice: usd ? a.requestedCurrencyAmount : a.requestedAmount };
                 }),
-              { label: `الدليل: ${r.evidenceType} — ${r.evidenceReference}` },
+              { label: `الدليل: ${evidenceLabel(r.evidenceType)} — ${r.evidenceReference}` },
               ...(r.paymentMethod === "CASH" ? [{ label: r.cashSource ? r.cashSource.mode === "DRAWER" ? `مصدر السداد: درج الدافع (${payerName})، وردية #${r.cashSource.shiftId}؛ ليس درج المعتمد` : "مصدر السداد: الخزينة المحددة صراحة في الطلب" : "طلب نقدي بلا مصدر موثق: يلزم رفضه وإعادة تقديمه" }] : []),
             ],
             reason: r.reason,
@@ -971,13 +1035,14 @@ export const supplierPaymentRefundSource: DecisionSource = {
           r.cashSource?.receiverUserId != null
             ? (look.user(r.cashSource.receiverUserId) ?? `#${r.cashSource.receiverUserId}`)
             : null;
+        const refundMethodLabel = paymentMethodCompact(r.refundMethod);
         return buildRow(
           {
             ...GOVERNANCE_DEFAULTS,
             kind: "supplier.payment.refund",
             id: Number(r.id),
-            title: `استرداد سداد مورد ${p?.paymentNumber ?? `#${r.supplierPaymentId}`} · ${r.refundMethod}`,
-            subkind: r.refundMethod,
+            title: `استرداد سداد مورد ${p?.paymentNumber ?? `#${r.supplierPaymentId}`} · ${refundMethodLabel}`,
+            subkind: refundMethodLabel,
             party: look.supplier(p?.supplierId),
             amount: usd ? r.requestedCurrencyAmount : r.requestedAmount,
             currency: usd ? "USD" : "IQD",
@@ -988,7 +1053,7 @@ export const supplierPaymentRefundSource: DecisionSource = {
             requestedAt: r.requestedAt,
             summaryItems: [
               { label: `الدفعة الاصلية ${p?.paymentNumber ?? ""}`, unitPrice: p ? (usd ? p.currencyAmount : p.amount) : null },
-              { label: `الدليل: ${r.evidenceType} — ${r.evidenceReference}` },
+              { label: `الدليل: ${evidenceLabel(r.evidenceType)} — ${r.evidenceReference}` },
               ...(r.refundMethod === "CASH" ? [{ label: r.cashSource ? r.cashSource.mode === "DRAWER" ? `وجهة القبض: درج المستلم (${receiverName})، وردية #${r.cashSource.shiftId}؛ ليس درج المعتمد` : "وجهة القبض: الخزينة المحددة صراحة في الطلب" : "طلب استرداد نقدي بلا وجهة موثقة: يلزم رفضه وإعادة تقديمه" }] : []),
             ],
             reason: r.reason,
@@ -1176,7 +1241,7 @@ export const supplierInvoiceApprovalSource: DecisionSource = {
                     lineTotal: canPairLineTotal ? (usd ? (l.usdTotal ?? l.totalAmount) : l.totalAmount) : null,
                   };
                 }),
-              ...(r.evidenceReference ? [{ label: `الدليل: ${r.evidenceType ?? ""} — ${r.evidenceReference}` }] : []),
+              ...(r.evidenceReference ? [{ label: `الدليل: ${evidenceLabel(r.evidenceType)} — ${r.evidenceReference}` }] : []),
             ],
             reason: r.reason,
             expectedVersion: r.baseInvoiceVersion ?? undefined,

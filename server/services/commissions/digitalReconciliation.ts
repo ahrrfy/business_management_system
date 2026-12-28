@@ -14,7 +14,10 @@ import {
 } from "../../../drizzle/schema";
 import type { DB, Tx } from "../../db";
 import { appErrorMessage } from "../../../shared/errors";
+import { logAuditTx } from "../auditService";
+import { resolveSelfDealingActorTx } from "../hr/selfDealingGuard";
 import { money, toDbMoney } from "../money";
+import { requireDb, withTx, type Actor } from "../tx";
 import { computeNetSalesByUser, type UserMonthBase } from "./base";
 import { assertPeriod, periodDateRange } from "./period";
 
@@ -170,6 +173,10 @@ async function readDigitalSources(
 /** Written only by the canonical draft calculator, never retrofitted to history. */
 export const DIGITAL_COMMISSION_POLICY = "EXCLUDE_DIGITAL_V1";
 
+/** Written only by explicit Owner-attested resolution of a legacy digital payout hold. */
+export const DIGITAL_COMMISSION_OWNER_RESOLVED_POLICY =
+  "OWNER_ATTESTED_RECONCILIATION_V1";
+
 export interface DigitalCommissionPayoutHold {
   reason: "LEGACY_DIGITAL_COMMISSION_REQUIRES_RECONCILIATION";
   affectedEmployeeCount: number;
@@ -198,13 +205,15 @@ export async function getDigitalCommissionPayoutHold(
     })
     .from(commissionRunLines)
     .where(eq(commissionRunLines.runId, run.id));
-  const legacy = lines.filter(
-    ({ detail }) =>
-      !detail ||
-      typeof detail !== "object" ||
-      (detail as { digitalExclusionPolicy?: unknown })
-        .digitalExclusionPolicy !== DIGITAL_COMMISSION_POLICY,
-  );
+  const legacy = lines.filter(({ detail }) => {
+    if (!detail || typeof detail !== "object") return true;
+    const policy = (detail as { digitalExclusionPolicy?: unknown })
+      .digitalExclusionPolicy;
+    return (
+      policy !== DIGITAL_COMMISSION_POLICY &&
+      policy !== DIGITAL_COMMISSION_OWNER_RESOLVED_POLICY
+    );
+  });
   // A branch-only recomputation advances the run timestamp but leaves the other
   // branches' lines intact. Never attribute those later events to an older line.
   const bySnapshot = new Map<number, typeof legacy>();
@@ -253,6 +262,179 @@ export async function assertDigitalCommissionPayoutReady(
       code: "PRECONDITION_FAILED",
       message: digitalCommissionPayoutHoldMessage(run.period),
     });
+}
+
+export interface ResolveDigitalPayoutHoldResult {
+  runId: number;
+  period: string;
+  status: "draft" | "approved";
+  affectedEmployeeCount: number;
+  resolvedLineCount: number;
+  digitalSourceCount: number;
+  resolvedAt: string;
+}
+
+/**
+ * فك تعليق الكروت الرقمية التاريخي (digitalPayoutHold) بتوثيق صريح من المالك النشط:
+ * لا يُعدّل أي مبلغ أو لقطة مجمّدة في السطور، بل يثبت مراجعة المالك لفروقات الكروت الرقمية
+ * ويُسجّل شهادة تدقيق كاملة في auditLogs ويوسم السطور القديمة بسياسة OWNER_ATTESTED_RECONCILIATION_V1
+ * لفك الحظر عن الاعتماد والتقاط الرواتب والصرف المستقل وإقفال الشهر.
+ */
+export async function resolveDigitalPayoutHold(
+  runId: number,
+  actor: Actor,
+  note: string,
+): Promise<ResolveDigitalPayoutHoldResult> {
+  if (!Number.isSafeInteger(runId) || runId <= 0) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "معرّف تشغيلة العمولات غير صالح",
+        why: "يجب تمرير معرّف تشغيلة صحيح وموجب",
+        doThis: "حدّث الشاشة واختر تشغيلة صالحة",
+      }),
+    });
+  }
+  const cleanNote = note?.trim().replace(/\s+/g, " ") ?? "";
+  if (cleanNote.length < 5 || cleanNote.length > 500) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "بيان مراجعة المالك مطلوب لفك تعليق الكروت الرقمية",
+        why: "يجب توثيق سبب وملاحظة المراجعة بين 5 و500 محرف لحفظ دليل الحوكمة",
+        doThis: "اكتب ملاحظة مراجعة واضحة ثم أعد التأكيد",
+      }),
+    });
+  }
+
+  return withTx(async (tx) => {
+    const verifiedActor = await resolveSelfDealingActorTx(tx, actor);
+    if (!verifiedActor.isOwner) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "فك تعليق الكروت الرقمية محصور بمالك النظام النشط",
+          why: "التصديق على تسوية لقطة عمولات تاريخية تحتوي حركة كروت رقمية يتطلب تفويض المالك حصراً",
+          doThis: "اطلب من مالك النظام النشط مراجعة الفروقات والتصديق على فك التعليق",
+        }),
+      });
+    }
+
+    const [run] = await tx
+      .select()
+      .from(commissionRuns)
+      .where(eq(commissionRuns.id, runId))
+      .for("update")
+      .limit(1);
+    if (!run) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تشغيلة العمولات غير موجودة",
+          why: `لم يُعثر على تشغيلة بالمعرّف #${runId}`,
+          doThis: "حدّث الشاشة وتحقق من التشغيلة المختارة",
+        }),
+      });
+    }
+
+    const activeHold = await getDigitalCommissionPayoutHold(tx, run);
+    if (!activeHold) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "لا يوجد تعليق كروت رقمية نشط على هذه التشغيلة",
+          why: `تشغيلة ${run.period} لا تحمل حالياً تعليق digitalPayoutHold أو جرى فكّه مسبقاً`,
+          doThis: "حدّث الشاشة وتابع الاعتماد أو الصرف مباشرة",
+        }),
+      });
+    }
+
+    const lines = await tx
+      .select({
+        id: commissionRunLines.id,
+        employeeId: commissionRunLines.employeeId,
+        userId: commissionRunLines.userId,
+        detail: commissionRunLines.detail,
+        createdAt: commissionRunLines.createdAt,
+      })
+      .from(commissionRunLines)
+      .where(eq(commissionRunLines.runId, runId))
+      .for("update");
+
+    const legacyLines = lines.filter(({ detail }) => {
+      if (!detail || typeof detail !== "object") return true;
+      const policy = (detail as { digitalExclusionPolicy?: unknown })
+        .digitalExclusionPolicy;
+      return (
+        policy !== DIGITAL_COMMISSION_POLICY &&
+        policy !== DIGITAL_COMMISSION_OWNER_RESOLVED_POLICY
+      );
+    });
+
+    const userIds = Array.from(new Set(legacyLines.map((l) => Number(l.userId))));
+    const digitalSources = await readDigitalSources(
+      tx,
+      run.period,
+      userIds,
+      run.computedAt,
+    );
+    const affectedUserIds = new Set(digitalSources.map((s) => Number(s.userId)));
+    const resolvedAt = new Date();
+    const resolvedAtIso = resolvedAt.toISOString();
+
+    for (const line of legacyLines) {
+      const prevDetail =
+        line.detail && typeof line.detail === "object"
+          ? (line.detail as Record<string, unknown>)
+          : {};
+      const nextDetail = {
+        ...prevDetail,
+        digitalExclusionPolicy: DIGITAL_COMMISSION_OWNER_RESOLVED_POLICY,
+        digitalHoldResolution: {
+          policy: DIGITAL_COMMISSION_OWNER_RESOLVED_POLICY,
+          resolvedBy: actor.userId,
+          resolvedAt: resolvedAtIso,
+          note: cleanNote,
+          hadDigitalSources: affectedUserIds.has(Number(line.userId)),
+        },
+      };
+      await tx
+        .update(commissionRunLines)
+        .set({ detail: nextDetail })
+        .where(eq(commissionRunLines.id, line.id));
+    }
+
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: actor.branchId },
+      {
+        action: "commissions.resolveDigitalPayoutHold",
+        entityType: "commissionRun",
+        entityId: runId,
+        newValue: {
+          runId,
+          period: run.period,
+          status: run.status,
+          note: cleanNote,
+          policy: DIGITAL_COMMISSION_OWNER_RESOLVED_POLICY,
+          affectedEmployeeCount: activeHold.affectedEmployeeCount,
+          resolvedLineCount: legacyLines.length,
+          digitalSourceEntryIds: digitalSources.map((s) => s.entryId),
+          resolvedAt: resolvedAtIso,
+        },
+      },
+    );
+
+    return {
+      runId,
+      period: run.period,
+      status: run.status,
+      affectedEmployeeCount: activeHold.affectedEmployeeCount,
+      resolvedLineCount: legacyLines.length,
+      digitalSourceCount: digitalSources.length,
+      resolvedAt: resolvedAtIso,
+    };
+  });
 }
 
 /** Read-only review of frozen approved runs. Never evaluates a mutable plan or
@@ -427,4 +609,13 @@ export async function reviewDigitalCommissionDifferences(
     },
     { isolationLevel: "repeatable read", accessMode: "read only" },
   );
+}
+
+/**
+ * غلاف خدمة للراوتر لقراءة مراجعة فروقات الكروت الرقمية دون تسريب `requireDb()` إلى طبقة الراوترات.
+ */
+export async function reviewDigitalCommissionDifferencesForRun(
+  input: DigitalCommissionReviewInput,
+) {
+  return reviewDigitalCommissionDifferences(requireDb(), input);
 }

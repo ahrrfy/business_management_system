@@ -3,6 +3,11 @@ import { fmt } from "@/lib/money";
 import { paymentMethodLabel } from "@/lib/paymentMethod";
 import { voucherApprovalLabel } from "@/components/vouchers/voucherUiPolicy";
 import {
+  formatCashContainerLabelAr,
+  type TenderBreakdownLeg,
+} from "@shared/tenderBreakdown";
+import { isPaired } from "@/lib/printing/print";
+import {
   printVoucherA4,
   printVoucherReceipt,
   type VoucherPrintData,
@@ -156,17 +161,31 @@ export function toVoucherPrintPayload(
     partyBalanceBefore?: string | null;
     partyBalanceAfter?: string | null;
     supplierReceiptPurpose?: string | null;
+    payments?: readonly TenderBreakdownLeg[] | null;
+    cashSourceLabel?: string | null;
+    shiftUserName?: string | null;
   };
   const pt = v.partyType === "CUSTOMER" || v.partyType === "SUPPLIER" ? v.partyType : undefined;
+  const resolvedCashSourceLabel =
+    extra.cashSourceLabel ??
+    (v.paymentMethod === "EXCHANGE" && v.exchangeHouseName
+      ? `مكتب صيرفة — ${v.exchangeHouseName}`
+      : formatCashContainerLabelAr({
+          cashBucket: v.cashBucket,
+          shiftId: v.shiftId,
+          shiftUserName: extra.shiftUserName,
+        }));
   return {
     voucherNumber: v.voucherNumber ?? "",
     direction: v.direction as "IN" | "OUT",
     voucherDate: String(v.voucherDate ?? fmtDate(v.createdAt)).slice(0, 10),
     createdAt: String(v.createdAt),
-    branchName: branchName ?? null,
+    branchName: branchName ?? v.branchName ?? null,
     amount: fmt(v.amount),
     paymentMethod: v.paymentMethod,
     paymentMethodLabel: paymentMethodLabel(v.paymentMethod),
+    payments: extra.payments ?? null,
+    shiftId: v.shiftId ?? null,
     referenceNumber: v.referenceNumber,
     checkNumber: v.checkNumber,
     cardLastFour: v.cardLastFour,
@@ -193,6 +212,7 @@ export function toVoucherPrintPayload(
     approvedAt: v.approvedAt ? String(v.approvedAt) : null,
     createdByName: v.createdByName,
     cashBucket: v.cashBucket as "DRAWER" | "TREASURY" | null,
+    cashSourceLabel: resolvedCashSourceLabel,
     signatureHash: v.signatureHash,
     attachmentUrl: v.attachmentUrl,
     relatedInvoiceNumber: v.invoiceNumber ?? null,
@@ -207,8 +227,21 @@ export function listRowToBatchPrintPayload(
     approvedByName?: string | null;
     partyBalanceBefore?: string | null;
     partyBalanceAfter?: string | null;
+    payments?: readonly TenderBreakdownLeg[] | null;
+    cashSourceLabel?: string | null;
+    shiftId?: number | string | null;
+    shiftUserName?: string | null;
   };
   const pt = r.partyType === "CUSTOMER" || r.partyType === "SUPPLIER" ? r.partyType : undefined;
+  const resolvedCashSourceLabel =
+    extra.cashSourceLabel ??
+    (r.paymentMethod === "EXCHANGE" && r.exchangeHouseName
+      ? `مكتب صيرفة — ${r.exchangeHouseName}`
+      : formatCashContainerLabelAr({
+          cashBucket: r.cashBucket,
+          shiftId: extra.shiftId,
+          shiftUserName: extra.shiftUserName,
+        }));
   return {
     voucherNumber: r.voucherNumber ?? `#${r.id}`,
     direction: r.direction as "IN" | "OUT",
@@ -221,6 +254,8 @@ export function listRowToBatchPrintPayload(
     amount: fmt(r.amount),
     paymentMethod: r.paymentMethod,
     paymentMethodLabel: paymentMethodLabel(r.paymentMethod),
+    payments: extra.payments ?? null,
+    shiftId: extra.shiftId ?? null,
     referenceNumber: r.referenceNumber,
     checkNumber: r.checkNumber,
     cardLastFour: r.cardLastFour,
@@ -247,6 +282,7 @@ export function listRowToBatchPrintPayload(
     approvedAt: r.approvedAt ? String(r.approvedAt) : null,
     createdByName: r.createdByName ?? null,
     cashBucket: r.cashBucket as "DRAWER" | "TREASURY" | null,
+    cashSourceLabel: resolvedCashSourceLabel,
     signatureHash: r.signatureHash,
     attachmentUrl: r.attachmentUrl,
     relatedInvoiceNumber: r.invoiceNumber ?? null,
@@ -267,14 +303,20 @@ export async function printVoucherWithAudit(args: {
   }) => Promise<unknown>;
   onError: (err: unknown) => void;
 }) {
-  if (args.mode === "a4" && !reservePrintWindow()) {
-    args.onError("تعذر فتح نافذة الطباعة — تحقق من مانع النوافذ المنبثقة");
-    return;
+  let reservedWindow = false;
+  if (args.mode === "a4") {
+    if (!reservePrintWindow()) {
+      args.onError("تعذر فتح نافذة الطباعة — تحقق من مانع النوافذ المنبثقة");
+      return;
+    }
+    reservedWindow = true;
+  } else if (!isPaired()) {
+    reservedWindow = reservePrintWindow("width=380,height=640");
   }
   try {
     const v = await args.fetchVoucher(args.receiptId);
     if (!v) {
-      if (args.mode === "a4") releaseReservedPrintWindow();
+      if (reservedWindow) releaseReservedPrintWindow();
       args.onError("تعذر جلب تفاصيل السند");
       return;
     }
@@ -299,11 +341,14 @@ export async function printVoucherWithAudit(args: {
           : printVoucherReceipt(auditedPayload);
       },
     });
-    if (typeof result === "boolean" && !result) {
+    if (
+      (typeof result === "boolean" && !result) ||
+      (typeof result === "object" && result !== null && "ok" in result && (result as { ok?: boolean }).ok === false)
+    ) {
       args.onError("تعذر فتح نافذة الطباعة — تأكد من السماح بالنوافذ المنبثقة.");
     }
   } catch (e) {
-    if (args.mode === "a4") releaseReservedPrintWindow();
+    if (reservedWindow) releaseReservedPrintWindow();
     args.onError(e);
   }
 }

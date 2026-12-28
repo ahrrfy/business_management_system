@@ -55,12 +55,11 @@ export function InvoiceDigitalCards({
   const override = (me.data?.permissionsOverride ?? null) as PermissionMap | null;
 
   // مرآة `digitalCardsAdminReadProcedure` (manager/accountant/auditor + منح صريح)، مع بديل آمن للكاشير (`printDetails`) بلا تكلفة.
-  const canReadAdmin =
-    digitalAccess.can(
-      "digitalCards.sales.saleDetails",
-      !!me.data?.role &&
-        moduleAccessAllowed(role, override, "digital_cards", "READ", ["manager", "accountant", "auditor"]),
-    ) && digitalAccess.costVisible();
+  const canReadAdmin = digitalAccess.can(
+    "digitalCards.sales.saleDetails",
+    !!me.data?.role &&
+      moduleAccessAllowed(role, override, "digital_cards", "READ", ["manager", "accountant", "auditor"]),
+  );
   const canReadPos = digitalAccess.can(
     "digitalCards.sales.printDetails",
     !!me.data?.role && canUseDigitalCardsSellingStation(role, override),
@@ -284,9 +283,9 @@ function ReversalDialog({
 
   const selectedPending = pendingRows.filter((r) => selected.includes(r.id));
   const selectedIssued = issuedRows.filter((r) => selected.includes(r.id));
-  /** مرآة حارس الخادم: لا يعتمد الطلبَ مَن قدّمه (admin مُستثنى). */
+  /** مرآة حارس الخادم: لا يعتمد الطلبَ مَن قدّمه (المالك فقط مُستثنى). */
   const ownPendingSelected = selectedPending.length > 0 &&
-    me.data?.role !== "admin" &&
+    !me.data?.isOwner &&
     selectedPending.some((r) => Number(r.lossRefundRequestedBy) === Number(me.data?.id));
 
   function submit(kind: "approve" | "requestLoss") {

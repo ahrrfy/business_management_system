@@ -16,8 +16,10 @@ import {
   wrapA4Doc,
   type CompanySettings,
 } from "./docHtml";
-import { fmt, openPrintWindow } from "./brand";
+import { fmt, openPrintWindow, type PrintWindowOptions } from "./brand";
+import { printDoc, type PrintDoc, type PrintResult } from "./print";
 import { formatArabicMoneyWords } from "./tafqit";
+import { D } from "@/lib/money";
 
 export interface MonthlyRow {
   employeeId: number;
@@ -32,6 +34,10 @@ export interface MonthlyRow {
   restWorkedHours: string;
   hourlyRate: string;
   totalDue: string;
+  advancesDue?: string;
+  advancesDeducted?: string;
+  netPayable?: string;
+  frozen?: boolean;
   reviewDays: number;
 }
 
@@ -46,11 +52,17 @@ export interface MonthlyAttendanceData {
     absentDays: number;
     reviewDays: number;
     totalDue: string;
+    advancesDue?: string;
+    netPayable?: string;
   };
   settings?: CompanySettings;
 }
 
 const h2 = (v: string | number) => Number(v).toFixed(2);
+const rowAdvDecimal = (r: MonthlyRow) =>
+  r.frozen
+    ? D(r.advancesDeducted ?? r.advancesDue ?? 0)
+    : D(r.advancesDue ?? r.advancesDeducted ?? 0);
 
 export function printMonthlyAttendance(d: MonthlyAttendanceData): boolean {
   const header = pageHeader(
@@ -69,33 +81,53 @@ export function printMonthlyAttendance(d: MonthlyAttendanceData): boolean {
     d.settings,
   );
 
+  const hasAnyAdvances =
+    D(d.totals.advancesDue ?? 0).gt(0) ||
+    d.rows.some((r) => rowAdvDecimal(r).gt(0));
+
   const table = docTableV2(
     [
-      { key: "name", label: "الموظف", width: 150 },
-      { key: "dept", label: "القسم", width: 88 },
-      { key: "sched", label: "ساعات مطلوبة", width: 62 },
-      { key: "payable", label: "ساعات مدفوعة", width: 64, emphasize: true },
-      { key: "absent", label: "غياب", width: 46 },
-      { key: "leave", label: "إجازة بلا راتب", width: 58 },
-      { key: "ot", label: "عمل إضافي", width: 56 },
-      { key: "rest", label: "عمل يوم عطلة", width: 58 },
-      { key: "rate", label: "سعر الساعة", width: 76 },
-      { key: "due", label: "صافي المستحقّ", width: 92, emphasize: true },
-      { key: "rev", label: "للمراجعة", width: 50 },
+      { key: "name", label: "الموظف", width: 140 },
+      { key: "dept", label: "القسم", width: 80 },
+      { key: "sched", label: "ساعات مطلوبة", width: 58 },
+      { key: "payable", label: "ساعات مدفوعة", width: 60, emphasize: true },
+      { key: "absent", label: "غياب", width: 42 },
+      { key: "leave", label: "إجازة بلا راتب", width: 54 },
+      { key: "ot", label: "عمل إضافي", width: 52 },
+      { key: "rest", label: "عمل يوم عطلة", width: 54 },
+      { key: "rate", label: "سعر الساعة", width: 70 },
+      { key: "due", label: "الأجر المستحقّ", width: 84, emphasize: !hasAnyAdvances },
+      ...(hasAnyAdvances
+        ? [
+            { key: "adv", label: "السلف والاستقطاعات", width: 76, color: "#B42318" },
+            { key: "net", label: "الصافي بعد السلف", width: 84, emphasize: true },
+          ]
+        : []),
+      { key: "rev", label: "للمراجعة", width: 46 },
     ],
-    d.rows.map((r) => ({
-      name: r.employeeName,
-      dept: r.department || "—",
-      sched: h2(r.scheduledHours),
-      payable: h2(r.payableHours),
-      absent: String(r.absentDays || "—"),
-      leave: String(r.unpaidLeaveDays || "—"),
-      ot: Number(r.overtimeHours) > 0 ? h2(r.overtimeHours) : "—",
-      rest: Number(r.restWorkedHours) > 0 ? h2(r.restWorkedHours) : "—",
-      rate: fmt(r.hourlyRate),
-      due: fmt(r.totalDue),
-      rev: String(r.reviewDays || "—"),
-    })),
+    d.rows.map((r) => {
+      const advAmt = rowAdvDecimal(r);
+      const netAmt = r.netPayable ?? D(r.totalDue).minus(advAmt).toFixed(2);
+      return {
+        name: r.employeeName,
+        dept: r.department || "—",
+        sched: h2(r.scheduledHours),
+        payable: h2(r.payableHours),
+        absent: String(r.absentDays || "—"),
+        leave: String(r.unpaidLeaveDays || "—"),
+        ot: Number(r.overtimeHours) > 0 ? h2(r.overtimeHours) : "—",
+        rest: Number(r.restWorkedHours) > 0 ? h2(r.restWorkedHours) : "—",
+        rate: fmt(r.hourlyRate),
+        due: fmt(r.totalDue),
+        ...(hasAnyAdvances
+          ? {
+              adv: advAmt.gt(0) ? `−${fmt(advAmt.toFixed(2))}` : "—",
+              net: fmt(netAmt),
+            }
+          : {}),
+        rev: String(r.reviewDays || "—"),
+      };
+    }),
     { hideIndex: false },
   );
 
@@ -105,6 +137,9 @@ export function printMonthlyAttendance(d: MonthlyAttendanceData): boolean {
       ["إجمالي الساعات الإضافية (أوفر تايم)", h2(d.totals.overtimeHours)],
       ["ساعات عمل أيام العطلة", h2(d.totals.restWorkedHours)],
       ["إجمالي أيام الغياب", String(d.totals.absentDays)],
+      ...(hasAnyAdvances
+        ? [["إجمالي السلف والاستقطاعات", `−${fmt(d.totals.advancesDue ?? 0)} د.ع`]]
+        : []),
     ]
       .map(
         ([l, v]) => `<div style="flex:1;min-width:110px;border:1px solid #D9DDD8;border-radius:4px;padding:5px 8px">
@@ -115,8 +150,13 @@ export function printMonthlyAttendance(d: MonthlyAttendanceData): boolean {
       .join("")}
   </div>`;
 
-  const grand = grandTotalBar("إجمالي الأجور المستحقّة عن الشهر", fmt(d.totals.totalDue), { big: true });
-  const tafqit = tafqitLine(formatArabicMoneyWords(d.totals.totalDue));
+  const grandAmount = hasAnyAdvances ? (d.totals.netPayable ?? d.totals.totalDue) : d.totals.totalDue;
+  const grand = grandTotalBar(
+    hasAnyAdvances ? "صافي الأجور المستحقّة بعد السلف" : "إجمالي الأجور المستحقّة عن الشهر",
+    fmt(grandAmount),
+    { big: true },
+  );
+  const tafqit = tafqitLine(formatArabicMoneyWords(D(grandAmount).abs().toFixed(2)));
 
   const note = `<div style="margin-top:10px;font-size:9.75px;color:#8B8E89">
     يُحتسب هذا التقرير بنفس معادلة مسيّر الرواتب المعتمدة — فأرقامه مطابقة لكشف كل موظف ولما يُدفع فعلياً عند الصرف.
@@ -127,4 +167,48 @@ export function printMonthlyAttendance(d: MonthlyAttendanceData): boolean {
     { rightText: `REF ATT-M/${d.period}` },
   )}`;
   return openPrintWindow(wrapA4Doc(`تقرير الحضور الشهريّ — ${d.period}`, body, { orientation: "landscape" }));
+}
+
+export function buildMonthlyAttendanceThermalDoc(d: MonthlyAttendanceData): PrintDoc {
+  const hasAnyAdvances =
+    D(d.totals.advancesDue ?? 0).gt(0) ||
+    d.rows.some((r) => rowAdvDecimal(r).gt(0));
+  const grandAmount = hasAnyAdvances ? (d.totals.netPayable ?? d.totals.totalDue) : d.totals.totalDue;
+  return {
+    kind: "zreport",
+    title: "ملخص الحضور الشهري",
+    subtitle: `شهر ${d.period}`,
+    meta: [
+      `عدد الموظفين: ${d.totals.employees}`,
+      `الساعات المدفوعة: ${h2(d.totals.payableHours)} س`,
+      `الساعات الإضافية: ${h2(d.totals.overtimeHours)} س`,
+      `أيام الغياب: ${d.totals.absentDays} يوم`,
+      ...(d.totals.reviewDays > 0 ? [`أيام للمراجعة: ${d.totals.reviewDays}`] : []),
+    ],
+    columns: ["الموظف", "المستحق"],
+    rows: d.rows.map((r) => [
+      r.employeeName,
+      fmt(hasAnyAdvances ? (r.netPayable ?? r.totalDue) : r.totalDue),
+    ]),
+    totals: [
+      { label: "إجمالي الأجور", value: `${fmt(d.totals.totalDue)} د.ع` },
+      ...(hasAnyAdvances
+        ? [{ label: "إجمالي السلف", value: `−${fmt(d.totals.advancesDue ?? 0)} د.ع` }]
+        : []),
+      {
+        label: hasAnyAdvances ? "الصافي بعد السلف" : "إجمالي المستحقّ",
+        value: `${fmt(grandAmount)} د.ع`,
+        emphasize: true,
+      },
+      { label: "تفقيط المبلغ", value: formatArabicMoneyWords(D(grandAmount).abs().toFixed(2)) },
+    ],
+    footer: "ملخص إداري للمراجعة — تقرير الحضور الشهري",
+  };
+}
+
+export async function printMonthlyAttendanceThermal(
+  d: MonthlyAttendanceData,
+  options?: PrintWindowOptions,
+): Promise<PrintResult> {
+  return printDoc(buildMonthlyAttendanceThermalDoc(d), options);
 }

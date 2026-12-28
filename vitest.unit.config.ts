@@ -3,6 +3,13 @@ import { defineConfig } from "vitest/config";
 
 /** اختبارات منطقية خالصة لا تحتاج قاعدة MySQL؛ تبقى منفصلة عن حزمة التكامل التي تنظف قاعدة الاختبار. */
 export const UNIT_TEST_FILES: string[] = [
+  "server/services/__tests__/w1MyWorkHrInbox.unit.test.ts",
+  "client/src/pages/__tests__/w1MyWorkHrUi.unit.test.tsx",
+  "server/services/payroll/__tests__/wave12And22HrPayrollFixes.unit.test.ts",
+  "client/src/pages/__tests__/wave12And22HrPayrollUi.test.tsx",
+  "server/services/__tests__/commissionsWave2Lifecycle.unit.test.ts",
+  "client/src/lib/printing/printCommissionV2.test.ts",
+  "client/src/lib/printing/voucherPrint.test.ts",
   "shared/__tests__/pr3UsersAndPermissionCards.unit.test.ts",
   "shared/__tests__/pr1RbacRolesAndServices.unit.test.ts",
   "client/src/components/product-studio/__tests__/pr2StudioPhotographerLifecycle.unit.test.tsx",

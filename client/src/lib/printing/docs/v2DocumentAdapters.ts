@@ -315,6 +315,13 @@ export interface WorkOrderPrintData {
   subtotal: string | number;
   taxAmount?: string | number | null;
   total: string | number;
+  deposit?: string | number | null;
+  remainingDue?: string | number | null;
+  extraTotal?: string | number | null;
+  extraCharges?: Array<{ label: string; amount: string | number }> | null;
+  hasDelivery?: boolean | null;
+  deliveryFee?: string | number | null;
+  deliveryFeeCollection?: "COURIER" | "COUNTER" | "SHOP" | null;
   hideFinancials?: boolean;
 }
 
@@ -340,6 +347,13 @@ export function printWorkOrder(d: WorkOrderPrintData): void {
       total: it.total,
     })),
     total: d.total,
+    deposit: d.deposit ?? null,
+    remainingDue: d.remainingDue ?? null,
+    extraTotal: d.extraTotal ?? null,
+    extraCharges: d.extraCharges ?? null,
+    hasDelivery: d.hasDelivery ?? null,
+    deliveryFee: d.deliveryFee ?? null,
+    deliveryFeeCollection: d.deliveryFeeCollection ?? null,
     operationNotes: d.notes,
     hideFinancials: d.hideFinancials,
     settings: COMPANY_SETTINGS,

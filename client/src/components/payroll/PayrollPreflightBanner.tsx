@@ -1,10 +1,11 @@
+import { useMemo, useState } from "react";
 import { ACTION_LABELS } from "@shared/actionLabels";
+import type { PayrollPreflightPendingTermination } from "@shared/hr";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Checkbox } from "@/components/ui/checkbox";
 import { iqd } from "@/lib/hr/ui";
 import { trpc } from "@/lib/trpc";
-import { AlertTriangle, CheckCircle2, RefreshCcw } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, RefreshCcw } from "lucide-react";
 import { Link } from "wouter";
 
 interface PayrollPreflightBannerProps {
@@ -12,6 +13,7 @@ interface PayrollPreflightBannerProps {
   enabled?: boolean;
   mode: "generate" | "draft";
   onResolved?: () => Promise<void> | void;
+  /** Kept optional for backward compatibility; biometric-exempt employees are never blocked or warned (decision A2). */
   confirmedZeroAttendanceEmployeeIds?: number[];
   onToggleZeroAttendanceEmployee?: (employeeId: number, checked: boolean) => void;
 }
@@ -21,14 +23,43 @@ export function PayrollPreflightBanner({
   enabled = true,
   mode,
   onResolved,
-  confirmedZeroAttendanceEmployeeIds,
-  onToggleZeroAttendanceEmployee,
 }: PayrollPreflightBannerProps) {
   const validPeriod = Boolean(period && /^\d{4}-\d{2}$/.test(period));
+  const [termsExpanded, setTermsExpanded] = useState(true);
   const preflightQ = trpc.payroll.preflightReadiness.useQuery(
     { period },
     { enabled: enabled && validPeriod },
   );
+
+  const groupedPendingTerminations = useMemo(() => {
+    const raw = preflightQ.data?.pendingTerminations ?? [];
+    const byEmp = new Map<
+      number,
+      {
+        employeeId: number;
+        employeeName: string;
+        items: PayrollPreflightPendingTermination[];
+        lastDays: string[];
+      }
+    >();
+    for (const t of raw) {
+      const existing = byEmp.get(t.employeeId);
+      if (existing) {
+        existing.items.push(t);
+        if (!existing.lastDays.includes(t.lastDay)) {
+          existing.lastDays.push(t.lastDay);
+        }
+      } else {
+        byEmp.set(t.employeeId, {
+          employeeId: t.employeeId,
+          employeeName: t.employeeName,
+          items: [t],
+          lastDays: [t.lastDay],
+        });
+      }
+    }
+    return Array.from(byEmp.values());
+  }, [preflightQ.data?.pendingTerminations]);
 
   if (!enabled || !validPeriod) return null;
 
@@ -74,14 +105,11 @@ export function PayrollPreflightBanner({
   const hasReceipts = data.pendingAdvanceReceipts.length > 0;
   const hasTerminations = data.pendingTerminations.length > 0;
   const hasTerminatedInDraft = terminatedInDraft.length > 0;
-  const hasZeroExempt = data.zeroAttendanceExemptEmployees.length > 0;
   const hasAnyWarning =
     hasLoans ||
     hasReceipts ||
     hasTerminations ||
-    hasTerminatedInDraft ||
-    hasZeroExempt;
-  const confirmedSet = new Set(confirmedZeroAttendanceEmployeeIds ?? []);
+    hasTerminatedInDraft;
 
   if (!hasAnyWarning) {
     if (mode === "draft") return null;
@@ -155,7 +183,7 @@ export function PayrollPreflightBanner({
             <div className="font-medium">
               طلبات سلف غير مصروفة ({data.pendingLoanRequests.length}):
             </div>
-            <ul className="space-y-1 pr-5 list-disc text-2xs">
+            <ul className="space-y-1 pr-5 list-disc text-2xs max-h-40 overflow-y-auto">
               {data.pendingLoanRequests.map((loan) => (
                 <li
                   key={loan.requestId}
@@ -190,7 +218,7 @@ export function PayrollPreflightBanner({
               سندات صرف سلف معلّقة بانتظار اعتماد المالك (
               {data.pendingAdvanceReceipts.length}):
             </div>
-            <ul className="space-y-1 pr-5 list-disc text-2xs">
+            <ul className="space-y-1 pr-5 list-disc text-2xs max-h-40 overflow-y-auto">
               {data.pendingAdvanceReceipts.map((r) => (
                 <li
                   key={r.receiptId}
@@ -221,38 +249,70 @@ export function PayrollPreflightBanner({
 
         {hasTerminations && (
           <div className="space-y-1">
-            <div className="font-medium">
-              إجراءات إنهاء خدمة معلّقة ({data.pendingTerminations.length}):
+            <div className="flex items-center justify-between gap-2">
+              <div className="font-medium">
+                إجراءات إنهاء خدمة معلّقة ({data.pendingTerminations.length}
+                {groupedPendingTerminations.length !== data.pendingTerminations.length
+                  ? ` — ${groupedPendingTerminations.length} موظف`
+                  : ""}
+                ):
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-6 px-1.5 text-2xs"
+                onClick={() => setTermsExpanded((prev) => !prev)}
+                aria-expanded={termsExpanded}
+              >
+                {termsExpanded ? (
+                  <>
+                    <ChevronUp className="size-3" aria-hidden /> إخفاء القائمة
+                  </>
+                ) : (
+                  <>
+                    <ChevronDown className="size-3" aria-hidden /> عرض القائمة
+                  </>
+                )}
+              </Button>
             </div>
-            <ul className="space-y-1 pr-5 list-disc text-2xs">
-              {data.pendingTerminations.map((t) => (
-                <li
-                  key={t.terminationId}
-                  className="flex flex-wrap items-center justify-between gap-2"
-                >
-                  <span>
-                    <b>{t.employeeName}</b> — آخر يوم عمل{" "}
-                    <span dir="ltr" className="tabular-nums">
-                      {t.lastDay}
+            {termsExpanded && (
+              <ul className="space-y-1 pr-5 list-disc text-2xs max-h-48 overflow-y-auto">
+                {groupedPendingTerminations.map((g) => (
+                  <li
+                    key={g.employeeId}
+                    className="flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <span>
+                      <b>{g.employeeName}</b>
+                      {g.items.length > 1 && (
+                        <span className="ms-1.5 inline-flex rounded-full bg-destructive/15 px-1.5 py-0.5 text-2xs font-semibold text-destructive">
+                          {g.items.length} طلبات مكررة
+                        </span>
+                      )}{" "}
+                      — آخر يوم عمل{" "}
+                      <span dir="ltr" className="tabular-nums">
+                        {g.lastDays.join("، ")}
+                      </span>
                     </span>
-                  </span>
-                  <span className="flex items-center gap-2">
-                    <Link
-                      href={`/hr?tab=promotions&sub=terminations&employee=${t.employeeId}`}
-                      className="text-primary underline underline-offset-2"
-                    >
-                      استكمال إنهاء الخدمة
-                    </Link>
-                    <Link
-                      href={`/hr/employees/${t.employeeId}`}
-                      className="text-primary underline underline-offset-2"
-                    >
-                      ملف الموظف
-                    </Link>
-                  </span>
-                </li>
-              ))}
-            </ul>
+                    <span className="flex items-center gap-2">
+                      <Link
+                        href={`/hr?tab=promotions&sub=terminations&employee=${g.employeeId}`}
+                        className="text-primary underline underline-offset-2"
+                      >
+                        استكمال إنهاء الخدمة
+                      </Link>
+                      <Link
+                        href={`/hr/employees/${g.employeeId}`}
+                        className="text-primary underline underline-offset-2"
+                      >
+                        ملف الموظف
+                      </Link>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         )}
 
@@ -264,7 +324,7 @@ export function PayrollPreflightBanner({
             <div className="text-2xs text-muted-foreground">
               أُنهيت خدمة الموظفين التاليين قبل هذا الشهر بعد توليد المسوّدة — احذف المسوّدة وأعد توليد المسيّر لاستبعادهم قبل الاعتماد:
             </div>
-            <ul className="space-y-1 pr-5 list-disc text-2xs">
+            <ul className="space-y-1 pr-5 list-disc text-2xs max-h-40 overflow-y-auto">
               {terminatedInDraft.map((e) => (
                 <li
                   key={e.employeeId}
@@ -292,60 +352,6 @@ export function PayrollPreflightBanner({
                   </Link>
                 </li>
               ))}
-            </ul>
-          </div>
-        )}
-
-        {hasZeroExempt && (
-          <div className="space-y-1.5">
-            <div className="font-medium">
-              موظفو راتب ثابت بصفر حضور ({data.zeroAttendanceExemptEmployees.length}):
-            </div>
-            <ul className="space-y-1.5 pr-5 list-disc text-2xs">
-              {data.zeroAttendanceExemptEmployees.map((e) => {
-                const checkboxId = `zero-exempt-confirm-${e.employeeId}`;
-                return (
-                  <li key={e.employeeId} className="space-y-1">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span>
-                        <b>{e.employeeName}</b> — غياب {e.absentDays} يوم (
-                        <span dir="ltr" className="tabular-nums">
-                          {e.scheduledHours}
-                        </span>{" "}
-                        ساعة مجدولة)
-                      </span>
-                      <span className="flex items-center gap-2">
-                        <Link
-                          href={`/hr/employees/${e.employeeId}`}
-                          className="text-primary underline underline-offset-2"
-                        >
-                          ملف الموظف
-                        </Link>
-                        <Link
-                          href={`/hr?tab=promotions&sub=terminations&employee=${e.employeeId}`}
-                          className="text-primary underline underline-offset-2"
-                        >
-                          إنهاء الخدمة
-                        </Link>
-                      </span>
-                    </div>
-                    {mode === "draft" && onToggleZeroAttendanceEmployee && (
-                      <div className="flex items-center gap-2">
-                        <Checkbox
-                          id={checkboxId}
-                          checked={confirmedSet.has(e.employeeId)}
-                          onCheckedChange={(checked) =>
-                            onToggleZeroAttendanceEmployee(e.employeeId, checked === true)
-                          }
-                        />
-                        <label htmlFor={checkboxId} className="cursor-pointer select-none">
-                          تأكيد بقاء الموظف على رأس العمل رغم غياب البصمات
-                        </label>
-                      </div>
-                    )}
-                  </li>
-                );
-              })}
             </ul>
           </div>
         )}

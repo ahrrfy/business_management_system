@@ -42,7 +42,7 @@ async function enableAttendancePay(from = "2026-01-01") {
 beforeEach(async () => {
   await truncateTables([
     "payrollItems", "payrollRuns", "leaveRequests", "attendance",
-    "employeePenalties", "employeeAdvances", "employeeContracts", "employees",
+    "employeePenalties", "employeeAdvances", "receipts", "employeeContracts", "employees",
     "branches", "users",
   ]);
   const d = db();
@@ -120,10 +120,10 @@ describe("Adversarial Empirical Verification: GAP-23 (Monthly Attendance Report 
       const countFor12 = queryCount;
 
       expect(rep12.rows).toHaveLength(12);
-      expect(countFor12).toBeLessThanOrEqual(6);
-      expect(countFor12).toBe(5); // 1: employees, 2: settings, 3: attendance, 4: leaves, 5: payrollRuns
+      expect(countFor12).toBeLessThanOrEqual(7);
+      expect(countFor12).toBe(6); // 1: employees, 2: settings, 3: attendance, 4: leaves, 5: payrollRuns, 6: employeeAdvances (live bulk)
 
-      // Test 1B: With an approved payroll run, query count should be at most 6 (adds payrollItems)
+      // Test 1B: With an approved payroll run covering all 12 employees, query count stays 6 (liveEmployeeIds is empty -> skips advances query)
       const [runRes] = await db().insert(s.payrollRuns).values({
         period: PERIOD,
         branchId: 1,
@@ -143,7 +143,8 @@ describe("Adversarial Empirical Verification: GAP-23 (Monthly Attendance Report 
           payType: "monthly" as const,
           gross: "500000.00",
           overtime: "0.00",
-          net: "500000.00",
+          advanceDeduction: "25000.00",
+          net: "475000.00",
         }))
       );
 
@@ -152,10 +153,15 @@ describe("Adversarial Empirical Verification: GAP-23 (Monthly Attendance Report 
       const countFor12WithRun = queryCount;
 
       expect(rep12WithRun.rows).toHaveLength(12);
-      expect(countFor12WithRun).toBeLessThanOrEqual(6);
+      expect(rep12WithRun.rows[0]!.advancesDeducted).toBe("25000.00");
+      expect(rep12WithRun.rows[0]!.advancesDue).toBe("25000.00");
+      expect(rep12WithRun.rows[0]!.netPayable).toBe("475000.00");
+      expect(rep12WithRun.totals.advancesDue).toBe("300000.00");
+      expect(rep12WithRun.totals.netPayable).toBe("5700000.00");
+      expect(countFor12WithRun).toBeLessThanOrEqual(7);
       expect(countFor12WithRun).toBe(6); // 1: employees, 2: settings, 3: attendance, 4: leaves, 5: payrollRuns, 6: payrollItems
 
-      // Test 1C: Seed branch 2 with only 2 employees and compare query count
+      // Test 1C: Seed branch 2 with only 2 employees (unfrozen) and verify O(1) constant query count
       await db().insert(s.employees).values({
         id: 201,
         firstName: "موظف",
@@ -180,17 +186,19 @@ describe("Adversarial Empirical Verification: GAP-23 (Monthly Attendance Report 
       const countFor2 = queryCount;
 
       expect(rep2.rows).toHaveLength(2);
-      // Since an approved payroll run exists for the period, Query 6 runs for branch 2's employees -> exactly 6 queries
-      expect(countFor2).toBeLessThanOrEqual(6);
-      expect(countFor2).toBe(6);
+      // Approved run exists (query 6: payrollItems) + 2 employees are live/unfrozen (query 7: bulk employeeAdvances) -> strictly O(1) <= 7
+      expect(countFor2).toBeLessThanOrEqual(7);
+      expect(countFor2).toBe(7);
 
-      // Mathematical Proof:
-      // If the algorithm were O(N) (N+1 query problem):
-      // For 12 employees, query count would be 1 + 12 * 5 = 61 queries.
-      // Instead, actual query count for 12 employees is exactly 6 (with payroll run).
-      // The query count for 12 employees (6) equals the query count for 2 employees (6).
-      // Ratio of queries (N=12 vs N=2) = 6/6 = 1.0 (strict O(1) asymptotic complexity).
-      expect(countFor12WithRun).toBe(countFor2);
+      // Adding payrollItems for branch 2's 2 employees yields the exact same 6 queries as 12 employees (ratio = 6/6 = 1.0, strict O(1))
+      await db().insert(s.payrollItems).values([
+        { runId, employeeId: 201, revisionNo: 1, payType: "monthly" as const, gross: "600000.00", overtime: "0.00", net: "600000.00" },
+        { runId, employeeId: 202, revisionNo: 1, payType: "monthly" as const, gross: "600000.00", overtime: "0.00", net: "600000.00" },
+      ]);
+      queryCount = 0;
+      const rep2Frozen = await getMonthlyAttendanceReport({ period: PERIOD, branchId: 2 });
+      expect(rep2Frozen.rows).toHaveLength(2);
+      expect(countFor12WithRun).toBe(queryCount);
     } finally {
       // Restore original select unconditionally
       drizzleDb.select = originalSelect as any;
@@ -216,6 +224,8 @@ describe("Adversarial Empirical Verification: GAP-23 (Monthly Attendance Report 
         absentDays: 0,
         reviewDays: 0,
         totalDue: "0.00",
+        advancesDue: "0.00",
+        netPayable: "0.00",
         withoutSchedule: 0,
         exempt: 0,
       });
@@ -612,6 +622,36 @@ describe("Adversarial Empirical Verification: GAP-23 (Monthly Attendance Report 
 
       const computedTotalDue = report.rows.reduce((sum, r) => sum + Number(r.totalDue), 0);
       expect(Number(report.totals.totalDue)).toBeCloseTo(computedTotalDue, 2);
+
+      // Verify live disbursed advance & netPayable projection on MonthlyAttendanceReport API
+      const [recRes] = await db().insert(s.receipts).values({
+        voucherNumber: "PV-GAP23-ADV-1",
+        direction: "OUT",
+        amount: "120000.00",
+        paymentMethod: "CASH",
+        status: "COMPLETED",
+        branchId: 1,
+        createdBy: 1,
+      });
+      await db().insert(s.employeeAdvances).values({
+        employeeId: emp9Id,
+        branchId: 1,
+        sourceType: "SALARY_ADVANCE",
+        amount: "120000.00",
+        remaining: "120000.00",
+        payrollPeriod: PERIOD,
+        status: "ACTIVE",
+        receiptId: Number((recRes as unknown as { insertId: number }).insertId),
+        createdBy: 1,
+      });
+
+      const liveAdvReport = await getMonthlyAttendanceReport({ period: PERIOD, branchId: 1 });
+      const liveEmp9 = liveAdvReport.rows.find((r) => r.employeeId === emp9Id)!;
+      expect(liveEmp9.frozen).toBe(false);
+      expect(liveEmp9.advancesDue).toBe("120000.00");
+      expect(liveEmp9.advancesDeducted).toBe("0.00");
+      expect(liveEmp9.netPayable).toBe("630000.00");
+      expect(liveAdvReport.totals.advancesDue).toBe("120000.00");
     });
   });
 });

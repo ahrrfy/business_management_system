@@ -86,6 +86,31 @@ export async function requestEmployeeTransfer(
       },
     );
 
+    const [existingPendingTransfer] = await tx
+      .select({
+        id: employeeTransfers.id,
+        decisionNumber: employeeTransfers.decisionNumber,
+      })
+      .from(employeeTransfers)
+      .where(
+        and(
+          eq(employeeTransfers.employeeId, input.employeeId),
+          eq(employeeTransfers.status, "PENDING"),
+        ),
+      )
+      .for("update")
+      .limit(1);
+    if (existingPendingTransfer) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "يوجد قرار نقل معلّق بالفعل لهذا الموظف",
+          why: `قرار النقل #${existingPendingTransfer.id} (${existingPendingTransfer.decisionNumber}) لا يزال بانتظار الاعتماد`,
+          doThis: "اعتمد قرار النقل المعلّق الحالي أو ألغِه قبل تسجيل قرار جديد",
+        }),
+      });
+    }
+
     if (input.toBranchId) {
       const [br] = await tx
         .select({ id: branches.id })

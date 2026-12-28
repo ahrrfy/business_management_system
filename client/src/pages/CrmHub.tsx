@@ -443,7 +443,7 @@ function CustomerComplaintsView() {
                         {item.workOrderNumber ? ` • أمر شغل #${item.workOrderNumber}` : ""}
                       </div>
                       {item.customerPhone && (
-                        <div className="text-xs text-muted-foreground font-mono" dir="ltr">
+                        <div className="text-xs text-muted-foreground font-mono text-right" dir="ltr">
                           {item.customerPhone}
                         </div>
                       )}
@@ -495,7 +495,25 @@ function CustomerComplaintsView() {
                     </Button>
 
                     {canManageComplaints && (
-                      <div className="flex items-center gap-1">
+                      <div className="flex flex-wrap items-center gap-1">
+                        {item.customerPhone && !isSatisfied && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() =>
+                              openWhatsApp(
+                                item.customerPhone!,
+                                `مرحباً ${item.customerName || "عميلنا العزيز"}، نتابع معكم ملاحظتكم الأخيرة لضمان رضاكم التام.`,
+                              )
+                            }
+                            className="h-8 text-xs gap-1"
+                            title="تواصل عبر واتساب لمتابعة الشكوى"
+                          >
+                            <Phone className="size-3.5" aria-hidden />
+                            <span>واتساب</span>
+                          </Button>
+                        )}
                         {/* إجراء سريع: دعوة Google للزبون الراضي */}
                         {isSatisfied && (
                           <Button
@@ -805,7 +823,7 @@ function CrmWingTabs({
       value={active.value}
       onValueChange={onSelectTab}
       dir="rtl"
-      className="min-w-0 max-w-full space-y-2 overflow-x-hidden"
+      className="min-w-0 max-w-full space-y-2 overflow-x-clip"
     >
       <div className="mx-auto w-full min-w-0 max-w-7xl px-2 sm:px-4">
         <TabsPrimitive.List
@@ -918,22 +936,30 @@ export default function CrmHub() {
     WING_CONFIGS.find((w) => w.id === activeWing) ?? WING_CONFIGS[0];
 
   const handleSelectWing = (wingId: CrmWingId) => {
-    const params = new URLSearchParams(search);
+    const cur = new URLSearchParams(search);
+    const params = new URLSearchParams();
     params.set("wing", wingId);
     const targetConfig = WING_CONFIGS.find((w) => w.id === wingId);
-    if (wingId === "overview") {
-      params.delete("tab");
-    } else if (targetConfig) {
+    if (wingId !== "overview" && targetConfig) {
       params.set("tab", targetConfig.defaultTab);
     }
+    const branchId = cur.get("branchId");
+    const branch = cur.get("branch");
+    if (branchId && Number(branchId) > 0) params.set("branchId", branchId);
+    if (branch && Number(branch) > 0) params.set("branch", branch);
     const qs = params.toString();
     navigate(qs ? `${loc}?${qs}` : loc);
   };
 
   const handleSelectTab = (tabValue: string) => {
-    const params = new URLSearchParams(search);
+    const cur = new URLSearchParams(search);
+    const params = new URLSearchParams();
     params.set("wing", activeWing);
     params.set("tab", tabValue);
+    const branchId = cur.get("branchId");
+    const branch = cur.get("branch");
+    if (branchId && Number(branchId) > 0) params.set("branchId", branchId);
+    if (branch && Number(branch) > 0) params.set("branch", branch);
     const qs = params.toString();
     navigate(qs ? `${loc}?${qs}` : loc);
   };

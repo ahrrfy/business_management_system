@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAccess";
 import { newClientRequestId } from "@/lib/countQueue";
+import { ScrollTableShell } from "@/components/table/ScrollTableShell";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -15,7 +16,11 @@ import { ACTION_LABELS } from "@shared/actionLabels";
 import { PENALTY_TYPE_LABELS } from "@shared/hr";
 import { AlertTriangle, CheckCircle, Plus, Printer, ShieldOff, XCircle } from "lucide-react";
 import { printHrDecisionNotice } from "@/lib/printing/printHrDecisionAndPayrollSheet";
-import { PenaltyCancelDialog, PenaltyHistoricalAttestationDialog } from "./PenaltyHistoricalAndCancelDialogs";
+import {
+  PenaltyCancelDialog,
+  PenaltyHistoricalAttestationDialog,
+  PenaltyResolveHistoricalDialog,
+} from "./PenaltyHistoricalAndCancelDialogs";
 import { PenaltyIssueDialog } from "./PenaltyIssueDialog";
 import { PenaltyWaiveDialog, type PenaltyWaiveTarget } from "./PenaltyWaiveDialog";
 
@@ -25,7 +30,12 @@ type PayrollAllocation = {
   runStatus: string;
   amount: string;
 };
-type HistoricalAttestation = { status: "NEEDS_RECONCILIATION"; period: string };
+type HistoricalAttestation = {
+  status: "NEEDS_RECONCILIATION" | "RESOLVED";
+  period: string;
+  resolution?: "MARK_APPLIED_HISTORICAL" | "CANCEL_DRAFT";
+  note?: string | null;
+};
 
 const payrollAllocations = (row: unknown): PayrollAllocation[] | null | undefined =>
   (row as { payrollAllocations?: PayrollAllocation[] | null }).payrollAllocations;
@@ -34,13 +44,22 @@ const historicalAttestation = (row: unknown): HistoricalAttestation | null | und
 const remainingAmountOf = (row: unknown): string =>
   String((row as { remainingAmount?: string }).remainingAmount ?? "0.00");
 
-function renderStatusBadge(status: string, payrollRunId: number | null) {
+function renderStatusBadge(
+  status: string,
+  payrollRunId: number | null,
+  hist?: HistoricalAttestation | null,
+) {
   const map: Record<string, { cls: string; label: string }> = {
     DRAFT: { cls: "badge-status-pending", label: "مسودة" },
     APPROVED: { cls: "bg-primary/10 text-primary", label: "معتمدة" },
     APPLIED: {
       cls: "badge-status-active",
-      label: payrollRunId == null ? "ارتباط المسير غير موثّق" : "مرتبطة بمسير — راجع حالته",
+      label:
+        payrollRunId == null
+          ? hist?.status === "RESOLVED"
+            ? "مطابقة تاريخية محسومة"
+            : "ارتباط المسير غير موثّق"
+          : "مرتبطة بمسير — راجع حالته",
     },
     CANCELLED: { cls: "badge-status-cancelled", label: "ملغاة" },
   };
@@ -89,6 +108,12 @@ export function EmployeePenaltiesTab({
     decisionNumber: string;
     requestKey: string;
   } | null>(null);
+  const [resolveTarget, setResolveTarget] = useState<{
+    id: number;
+    decisionNumber: string;
+    period: string;
+    deductionAmount: string;
+  } | null>(null);
 
   const approveMut = trpc.hrEnterprise.penalties.approve.useMutation({
     onSuccess: async () => {
@@ -96,6 +121,7 @@ export function EmployeePenaltiesTab({
       await Promise.all([
         utils.hrEnterprise.penalties.list.invalidate({ employeeId }),
         utils.payroll.list.invalidate(),
+        utils.decisions?.inbox?.invalidate?.(),
       ]);
     },
     onError: (err) => notify.err(err),
@@ -139,231 +165,258 @@ export function EmployeePenaltiesTab({
             سجل الموظف نظيف، لا توجد عقوبات أو إنذارات مسجلة.
           </div>
         ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>نوع العقوبة</TableHead>
-                <TableHead>رقم القرار</TableHead>
-                <TableHead>تاريخ القرار</TableHead>
-                <TableHead>أيام الاستقطاع</TableHead>
-                <TableHead>المبلغ المحدد بالقرار</TableHead>
-                <TableHead>المبلغ المثبّت في المسير</TableHead>
-                <TableHead>السبب</TableHead>
-                <TableHead>الحالة</TableHead>
-                <TableHead className="w-36">إجراء</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {q.data.map((p) => {
-                const rem = remainingAmountOf(p);
-                const allocs = payrollAllocations(p);
-                const hist = historicalAttestation(p);
-                const hasAlloc = Boolean(allocs?.length);
-                const canCancelRow =
-                  (p.status === "DRAFT" && !hist) ||
-                  (p.status === "APPROVED" && p.payrollRunId == null && !hasAlloc);
-                const canWaiveRow =
-                  isOwner &&
-                  can("hrEnterprise.penalties.waiveRemaining") &&
-                  p.status === "APPROVED" &&
-                  p.penaltyType === "SALARY_DEDUCTION" &&
-                  D(rem).gt(0);
-                return (
-                  <TableRow key={p.id}>
-                    <TableCell className="font-medium text-xs">
-                      {PENALTY_TYPE_LABELS[p.penaltyType] ?? p.penaltyType}
-                    </TableCell>
-                    <TableCell dir="ltr" className="text-start font-mono text-xs">
-                      {p.decisionNumber}
-                    </TableCell>
-                    <TableCell dir="ltr" className="text-start text-xs">
-                      {fmtDate(p.decisionDate)}
-                    </TableCell>
-                    <TableCell className="tabular-nums text-xs">
-                      {p.penaltyType === "SUSPENSION" && p.suspensionFrom && p.suspensionTo ? (
-                        <div>
-                          <span dir="ltr">
-                            {fmtDate(p.suspensionFrom)} .. {fmtDate(p.suspensionTo)}
+          <ScrollTableShell bordered={false}>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>نوع العقوبة</TableHead>
+                  <TableHead>رقم القرار</TableHead>
+                  <TableHead>تاريخ القرار</TableHead>
+                  <TableHead>أيام الاستقطاع</TableHead>
+                  <TableHead>المبلغ المحدد بالقرار</TableHead>
+                  <TableHead>المبلغ المثبّت في المسير</TableHead>
+                  <TableHead>السبب</TableHead>
+                  <TableHead>الحالة</TableHead>
+                  <TableHead className="w-36">إجراء</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {q.data.map((p) => {
+                  const rem = remainingAmountOf(p);
+                  const allocs = payrollAllocations(p);
+                  const hist = historicalAttestation(p);
+                  const hasAlloc = Boolean(allocs?.length);
+                  const canCancelRow =
+                    (p.status === "DRAFT" && !hist) ||
+                    (p.status === "APPROVED" && p.payrollRunId == null && !hasAlloc);
+                  const canWaiveRow =
+                    isOwner &&
+                    can("hrEnterprise.penalties.waiveRemaining") &&
+                    p.status === "APPROVED" &&
+                    p.penaltyType === "SALARY_DEDUCTION" &&
+                    D(rem).gt(0);
+                  return (
+                    <TableRow key={p.id}>
+                      <TableCell className="font-medium text-xs">
+                        {PENALTY_TYPE_LABELS[p.penaltyType] ?? p.penaltyType}
+                      </TableCell>
+                      <TableCell dir="ltr" className="text-start font-mono text-xs">
+                        {p.decisionNumber}
+                      </TableCell>
+                      <TableCell dir="ltr" className="text-start text-xs">
+                        {fmtDate(p.decisionDate)}
+                      </TableCell>
+                      <TableCell className="tabular-nums text-xs">
+                        {p.penaltyType === "SUSPENSION" && p.suspensionFrom && p.suspensionTo ? (
+                          <div>
+                            <span dir="ltr">
+                              {fmtDate(p.suspensionFrom)} .. {fmtDate(p.suspensionTo)}
+                            </span>
+                            <span className="block text-muted-foreground">{p.deductionDays} يوم عمل</span>
+                          </div>
+                        ) : D(p.deductionDays).gt(0) ? (
+                          `${p.deductionDays} يوم`
+                        ) : (
+                          "—"
+                        )}
+                      </TableCell>
+                      <TableCell dir="ltr" className="text-start text-xs tabular-nums">
+                        {p.penaltyType === "SALARY_DEDUCTION" ? (
+                          <div>
+                            <div>{iqd(p.deductionAmount)}</div>
+                            {D(p.waivedAmount ?? 0).gt(0) && (
+                              <span className="block text-muted-foreground">معفى: {iqd(p.waivedAmount)}</span>
+                            )}
+                            {D(rem).gt(0) && <span className="block text-primary">متبقٍّ: {iqd(rem)}</span>}
+                          </div>
+                        ) : (
+                          "—"
+                        )}
+                      </TableCell>
+                      <TableCell className="text-xs tabular-nums max-w-[240px] whitespace-normal">
+                        {allocs?.length
+                          ? allocs.map((a) => (
+                              <div key={`${a.runId}-${a.period}`}>
+                                <span dir="ltr">{iqd(a.amount)}</span>
+                                <span className="block text-muted-foreground">
+                                  مسير {a.period} #{a.runId} — {payrollStatusLabel(a.runStatus)}
+                                </span>
+                              </div>
+                            ))
+                          : p.penaltyType === "SUSPENSION"
+                            ? "يُحسم ضمن تخفيض الأجر (المستوى 0)"
+                            : "لا يوجد تخصيص موثّق"}
+                      </TableCell>
+                      <TableCell className="text-xs text-muted-foreground max-w-[200px] truncate">
+                        {p.reason}
+                      </TableCell>
+                      <TableCell className="max-w-[240px] whitespace-normal">
+                        {renderStatusBadge(p.status, p.payrollRunId, hist)}
+                        {p.payrollRunId != null && (
+                          <span className="block text-xs text-muted-foreground">مسير #{p.payrollRunId}</span>
+                        )}
+                        {hist?.status === "NEEDS_RECONCILIATION" && (
+                          <span className="block mt-1 text-xs text-muted-foreground">
+                            إقرار بحسم يدوي لشهر {hist.period} يحتاج مطابقة السند والخزينة؛ لم يُسجّل خصماً في
+                            المسير.
                           </span>
-                          <span className="block text-muted-foreground">{p.deductionDays} يوم عمل</span>
-                        </div>
-                      ) : D(p.deductionDays).gt(0) ? (
-                        `${p.deductionDays} يوم`
-                      ) : (
-                        "—"
-                      )}
-                    </TableCell>
-                    <TableCell dir="ltr" className="text-start text-xs tabular-nums">
-                      {p.penaltyType === "SALARY_DEDUCTION" ? (
-                        <div>
-                          <div>{iqd(p.deductionAmount)}</div>
-                          {D(p.waivedAmount ?? 0).gt(0) && (
-                            <span className="block text-muted-foreground">معفى: {iqd(p.waivedAmount)}</span>
-                          )}
-                          {D(rem).gt(0) && <span className="block text-primary">متبقٍّ: {iqd(rem)}</span>}
-                        </div>
-                      ) : (
-                        "—"
-                      )}
-                    </TableCell>
-                    <TableCell className="text-xs tabular-nums">
-                      {allocs?.length
-                        ? allocs.map((a) => (
-                            <div key={`${a.runId}-${a.period}`}>
-                              <span dir="ltr">{iqd(a.amount)}</span>
-                              <span className="block text-muted-foreground">
-                                مسير {a.period} #{a.runId} — {payrollStatusLabel(a.runStatus)}
-                              </span>
-                            </div>
-                          ))
-                        : p.penaltyType === "SUSPENSION"
-                          ? "يُحسم ضمن تخفيض الأجر (المستوى 0)"
-                          : "لا يوجد تخصيص موثّق"}
-                    </TableCell>
-                    <TableCell className="text-xs text-muted-foreground max-w-[200px] truncate">
-                      {p.reason}
-                    </TableCell>
-                    <TableCell>
-                      {renderStatusBadge(p.status, p.payrollRunId)}
-                      {p.payrollRunId != null && (
-                        <span className="block text-xs text-muted-foreground">مسير #{p.payrollRunId}</span>
-                      )}
-                      {hist?.status === "NEEDS_RECONCILIATION" && (
-                        <span className="block mt-1 text-xs text-muted-foreground">
-                          إقرار بحسم يدوي لشهر {hist.period} يحتاج مطابقة السند والخزينة؛ لم يُسجّل خصماً في
-                          المسير.
-                        </span>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      {p.status === "DRAFT" && hist?.status === "NEEDS_RECONCILIATION" && (
-                        <span className="text-xs text-muted-foreground">لا تتاح الإجراءات قبل المطابقة</span>
-                      )}
-                      {(canCancelRow || canWaiveRow || p.status === "APPROVED" || p.status === "APPLIED") && (
-                        <div className="flex flex-wrap items-center gap-1">
-                          {(p.status === "APPROVED" || p.status === "APPLIED") && (
+                        )}
+                        {hist?.status === "RESOLVED" && (
+                          <span className="block mt-1 text-xs text-muted-foreground">
+                            تم حسم المطابقة التاريخية لشهر {hist.period}
+                            {hist.note ? ` — ${hist.note}` : ""}
+                          </span>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        {p.status === "DRAFT" && hist?.status === "NEEDS_RECONCILIATION" && (
+                          isOwner ? (
                             <Button
                               type="button"
-                              variant="ghost"
+                              variant="outline"
                               size="sm"
                               className="h-7 px-2 text-xs"
-                              aria-label="طباعة إشعار القرار"
-                              title="طباعة إشعار القرار"
                               onClick={() =>
-                                printHrDecisionNotice({
-                                  kind: p.penaltyType === "SUSPENSION" ? "SUSPENSION" : "PENALTY",
-                                  decisionId: p.id,
+                                setResolveTarget({
+                                  id: p.id,
                                   decisionNumber: p.decisionNumber,
-                                  decisionDate: fmtDate(p.decisionDate),
-                                  employeeName:
-                                    employeeName ||
-                                    (p as { employeeName?: string }).employeeName ||
-                                    `موظف #${employeeId}`,
-                                  employeeId,
-                                  branchName: branchName ?? null,
-                                  jobTitle: jobTitle ?? null,
-                                  penaltyTypeLabel: PENALTY_TYPE_LABELS[p.penaltyType as keyof typeof PENALTY_TYPE_LABELS] ?? p.penaltyType,
-                                  amount: String(p.deductionAmount ?? "0.00"),
-                                  days: p.deductionDays,
-                                  suspensionFrom: (p as { suspensionFrom?: string | null }).suspensionFrom ?? null,
-                                  suspensionTo: (p as { suspensionTo?: string | null }).suspensionTo ?? null,
-                                  payrollPeriod: toYearMonth(p.decisionDate),
-                                  reason: p.reason,
+                                  period: hist.period,
+                                  deductionAmount: String(p.deductionAmount ?? "0.00"),
                                 })
                               }
                             >
-                              <Printer className="h-3.5 w-3.5" aria-hidden />
+                              حسم المطابقة التاريخية
                             </Button>
-                          )}
-                          {p.status === "DRAFT" && !hist && (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="h-7 px-2 text-xs text-primary hover:bg-primary/10 gap-1"
-                              disabled={
-                                !can("hrEnterprise.penalties.approve") ||
-                                approveMut.isPending ||
-                                (p.createdById === currentUserId && !isOwner)
-                              }
-                              onClick={async () => {
-                                const ok = await confirm({
-                                  variant: "warning",
-                                  title: "اعتماد القرار الانضباطي",
-                                  description: `اعتماد القرار رقم ${p.decisionNumber}؟`,
-                                  confirmText: "اعتماد",
-                                });
-                                if (ok) approveMut.mutate({ id: p.id });
-                              }}
-                            >
-                              <CheckCircle className="h-3 w-3" aria-hidden />
-                              اعتماد
-                            </Button>
-                          )}
-                          {p.status === "DRAFT" &&
-                            isOwner &&
-                            p.penaltyType === "SALARY_DEDUCTION" &&
-                            D(p.deductionAmount).gt(0) &&
-                            !hist && (
+                          ) : (
+                            <span className="text-xs text-muted-foreground">لا تتاح الإجراءات قبل المطابقة</span>
+                          )
+                        )}
+                        {(canCancelRow || canWaiveRow || p.status === "APPROVED" || p.status === "APPLIED") && (
+                          <div className="flex flex-wrap items-center gap-1">
+                            {(p.status === "APPROVED" || p.status === "APPLIED") && (
                               <Button
+                                type="button"
                                 variant="ghost"
                                 size="sm"
                                 className="h-7 px-2 text-xs"
+                                aria-label="طباعة إشعار القرار"
+                                title="طباعة إشعار القرار"
                                 onClick={() =>
-                                  setHistoricalTarget({
-                                    id: p.id,
+                                  printHrDecisionNotice({
+                                    kind: p.penaltyType === "SUSPENSION" ? "SUSPENSION" : "PENALTY",
+                                    decisionId: p.id,
                                     decisionNumber: p.decisionNumber,
-                                    requestKey:
-                                      typeof globalThis.crypto?.randomUUID === "function"
-                                        ? globalThis.crypto.randomUUID()
-                                        : newClientRequestId(),
+                                    decisionDate: fmtDate(p.decisionDate),
+                                    employeeName:
+                                      employeeName ||
+                                      (p as { employeeName?: string }).employeeName ||
+                                      `موظف #${employeeId}`,
+                                    employeeId,
+                                    branchName: branchName ?? null,
+                                    jobTitle: jobTitle ?? null,
+                                    penaltyTypeLabel: PENALTY_TYPE_LABELS[p.penaltyType as keyof typeof PENALTY_TYPE_LABELS] ?? p.penaltyType,
+                                    amount: String(p.deductionAmount ?? "0.00"),
+                                    days: p.deductionDays,
+                                    suspensionFrom: (p as { suspensionFrom?: string | null }).suspensionFrom ?? null,
+                                    suspensionTo: (p as { suspensionTo?: string | null }).suspensionTo ?? null,
+                                    payrollPeriod: toYearMonth(p.decisionDate),
+                                    reason: p.reason,
                                   })
                                 }
                               >
-                                إقرار حسم تاريخي
+                                <Printer className="h-3.5 w-3.5" aria-hidden />
                               </Button>
                             )}
-                          {canWaiveRow && (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="h-7 px-2 text-xs gap-1"
-                              onClick={() =>
-                                setWaiveTarget({
-                                  id: p.id,
-                                  decisionNumber: p.decisionNumber,
-                                  remainingAmount: rem,
-                                })
-                              }
-                            >
-                              <ShieldOff className="h-3 w-3" aria-hidden />
-                              إعفاء المتبقي
-                            </Button>
-                          )}
-                          {canCancelRow && (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="h-7 px-2 text-xs text-destructive hover:bg-destructive/10 gap-1"
-                              disabled={!can("hrEnterprise.penalties.cancel")}
-                              onClick={() =>
-                                setCancelTarget({
-                                  id: p.id,
-                                  decisionNumber: p.decisionNumber,
-                                })
-                              }
-                            >
-                              <XCircle className="h-3 w-3" aria-hidden />
-                              <span>إلغاء</span>
-                            </Button>
-                          )}
-                        </div>
-                      )}
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
+                            {p.status === "DRAFT" && !hist && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="h-7 px-2 text-xs text-primary hover:bg-primary/10 gap-1"
+                                disabled={
+                                  !can("hrEnterprise.penalties.approve") ||
+                                  approveMut.isPending ||
+                                  (p.createdById === currentUserId && !isOwner)
+                                }
+                                onClick={async () => {
+                                  const ok = await confirm({
+                                    variant: "warning",
+                                    title: "اعتماد القرار الانضباطي",
+                                    description: `اعتماد القرار رقم ${p.decisionNumber}؟`,
+                                    confirmText: "اعتماد",
+                                  });
+                                  if (ok) approveMut.mutate({ id: p.id });
+                                }}
+                              >
+                                <CheckCircle className="h-3 w-3" aria-hidden />
+                                اعتماد
+                              </Button>
+                            )}
+                            {p.status === "DRAFT" &&
+                              isOwner &&
+                              p.penaltyType === "SALARY_DEDUCTION" &&
+                              D(p.deductionAmount).gt(0) &&
+                              !hist && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  className="h-7 px-2 text-xs"
+                                  onClick={() =>
+                                    setHistoricalTarget({
+                                      id: p.id,
+                                      decisionNumber: p.decisionNumber,
+                                      requestKey:
+                                        typeof globalThis.crypto?.randomUUID === "function"
+                                          ? globalThis.crypto.randomUUID()
+                                          : newClientRequestId(),
+                                    })
+                                  }
+                                >
+                                  إقرار حسم تاريخي
+                                </Button>
+                              )}
+                            {canWaiveRow && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="h-7 px-2 text-xs gap-1"
+                                onClick={() =>
+                                  setWaiveTarget({
+                                    id: p.id,
+                                    decisionNumber: p.decisionNumber,
+                                    remainingAmount: rem,
+                                  })
+                                }
+                              >
+                                <ShieldOff className="h-3 w-3" aria-hidden />
+                                إعفاء المتبقي
+                              </Button>
+                            )}
+                            {canCancelRow && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="h-7 px-2 text-xs text-destructive hover:bg-destructive/10 gap-1"
+                                disabled={!can("hrEnterprise.penalties.cancel")}
+                                onClick={() =>
+                                  setCancelTarget({
+                                    id: p.id,
+                                    decisionNumber: p.decisionNumber,
+                                  })
+                                }
+                              >
+                                <XCircle className="h-3 w-3" aria-hidden />
+                                <span>إلغاء</span>
+                              </Button>
+                            )}
+                          </div>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </ScrollTableShell>
         )}
       </CardContent>
 
@@ -394,6 +447,13 @@ export function EmployeePenaltiesTab({
         <PenaltyCancelDialog
           target={cancelTarget}
           onClose={() => setCancelTarget(null)}
+          employeeId={employeeId}
+        />
+      )}
+      {resolveTarget != null && (
+        <PenaltyResolveHistoricalDialog
+          target={resolveTarget}
+          onClose={() => setResolveTarget(null)}
           employeeId={employeeId}
         />
       )}

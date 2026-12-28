@@ -83,8 +83,8 @@ export function columnPresentationClass<T>(
     !isHeader && presentation.kind === "code" ? "font-mono" : "",
     presentation.kind === "actions" && column.columnDef.meta?.stickyActions === true
       ? isHeader
-        ? "sticky end-0 z-10 bg-muted"
-        : "sticky end-0 z-10 bg-card/95 backdrop-blur-xs"
+        ? "sticky end-0 z-30 bg-muted border-s border-border/70"
+        : "sticky end-0 z-10 bg-card/95 backdrop-blur-xs border-s border-border/70"
       : "",
   ].filter(Boolean).join(" ");
 }

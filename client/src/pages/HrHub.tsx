@@ -117,9 +117,13 @@ export default function HrHub() {
     requested === "plans" ||
     requested === "attribution";
 
+  const isBiometricAlias = requested === "biometric";
   const tabsWithCommissions = TABS.map((tab) => {
     if (tab.value === "commissions" && isLegacyCommissionTab && requested) {
       return { ...tab, value: requested };
+    }
+    if (tab.value === "devices" && isBiometricAlias) {
+      return { ...tab, value: "biometric" };
     }
     return tab;
   });
@@ -128,7 +132,7 @@ export default function HrHub() {
   // المؤكدة، ونبقيها عند التحميل/خطأ الشبكة كي لا تتحول مشكلة اتصال إلى اختفاءٍ مضلّل.
   const hideDevices = bridge.data?.enabled === false;
   const visibleTabs = hideDevices
-    ? tabsWithCommissions.filter((tab) => tab.value !== "devices")
+    ? tabsWithCommissions.filter((tab) => tab.value !== "devices" && tab.value !== "biometric")
     : tabsWithCommissions;
   return <PageTabs tabs={visibleTabs} ariaLabel="أقسام الموارد البشرية" />;
 }

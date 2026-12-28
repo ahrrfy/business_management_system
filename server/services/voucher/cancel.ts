@@ -108,7 +108,11 @@ export async function cancelVoucher(
         }),
       });
     }
-    if (hrSubledgerKind === "SPOT_BONUS" || hrSubledgerKind === "PAYROLL_EVENT") {
+    if (
+      hrSubledgerKind === "SPOT_BONUS" ||
+      hrSubledgerKind === "PAYROLL_EVENT" ||
+      hrSubledgerKind === "COMMISSION_STANDALONE_PAYOUT"
+    ) {
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: appErrorMessage({

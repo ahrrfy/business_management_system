@@ -21,8 +21,9 @@
  * كل الحساب decimal.js (money/round2/toDbMoney) — ممنوع Number على الأموال (§٥).
  * ========================================================================== */
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import Decimal from "decimal.js";
-import { and, asc, eq, inArray, isNotNull, lt, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNotNull, lt, sql } from "drizzle-orm";
 import {
   commissionAssignments,
   commissionPlans,
@@ -47,7 +48,11 @@ import {
   type EligibleWithClawbackFlag,
 } from "./clawbackPosting";
 import { assertPeriod, periodDateRange } from "./period";
-import type { PlanBasis } from "./plans";
+import {
+  PLAN_UPDATED_NEEDS_RECOMPUTE_MARKER,
+  UPSTREAM_REOPENED_NEEDS_RECOMPUTE_MARKER,
+  type PlanBasis,
+} from "./plans";
 import { DIGITAL_COMMISSION_POLICY } from "./digitalReconciliation";
 
 export interface EligibleRow {
@@ -100,10 +105,7 @@ export async function loadEligible(
     .innerJoin(employees, eq(employees.id, commissionAssignments.employeeId))
     .innerJoin(
       commissionPlans,
-      and(
-        eq(commissionPlans.id, commissionAssignments.planId),
-        eq(commissionPlans.isActive, true),
-      ),
+      eq(commissionPlans.id, commissionAssignments.planId),
     )
     .where(
       and(
@@ -600,12 +602,42 @@ export async function computeCommissionRun(
         message: `اعتمد (أو احذف) تشغيلة شهر ${olderDraft.period} أولاً — الترحيل السالب يُبنى على المعتمَد.`,
       });
     }
+    const [laterApproved] = await tx
+      .select({ id: commissionRuns.id, period: commissionRuns.period })
+      .from(commissionRuns)
+      .where(
+        and(eq(commissionRuns.status, "approved"), gt(commissionRuns.period, p)),
+      )
+      .orderBy(asc(commissionRuns.period), asc(commissionRuns.id))
+      .limit(1);
+    if (laterApproved) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن احتساب تشغيلة عمولات لشهر يسبق تشغيلة معتمدة لاحقة",
+          why: `توجد تشغيلة عمولات معتمدة لشهر لاحق (${laterApproved.period}) بُني ترحيلها السالب على الأشهر السابقة`,
+          doThis: `أعد فتح تشغيلة شهر ${laterApproved.period} أولاً قبل احتساب شهر ${p}`,
+        }),
+      });
+    }
 
-    // ٢) رأس التشغيلة تحت قفل.
+    // ٢) رأس التشغيلة ومسودّات الأشهر اللاحقة تحت قفل تصاعدي (period, id) مطابق لـ updatePlan.
     const [existing] = await tx
       .select()
       .from(commissionRuns)
       .where(eq(commissionRuns.period, p))
+      .for("update");
+    const downstreamDrafts = await tx
+      .select({
+        id: commissionRuns.id,
+        period: commissionRuns.period,
+        notes: commissionRuns.notes,
+      })
+      .from(commissionRuns)
+      .where(
+        and(eq(commissionRuns.status, "draft"), gt(commissionRuns.period, p)),
+      )
+      .orderBy(asc(commissionRuns.period), asc(commissionRuns.id))
       .for("update");
     let runId: number;
     let recomputed = false;
@@ -872,6 +904,20 @@ export async function computeCommissionRun(
       })
       .from(commissionRunLines)
       .where(eq(commissionRunLines.runId, runId));
+    const cleanedNotes = existing?.notes
+      ? existing.notes
+          .split(/\s*\|\s*/)
+          .filter(
+            (part) =>
+              part.trim() &&
+              !part.includes(PLAN_UPDATED_NEEDS_RECOMPUTE_MARKER) &&
+              !(
+                scopedBranchId == null &&
+                part.includes(UPSTREAM_REOPENED_NEEDS_RECOMPUTE_MARKER)
+              ),
+          )
+          .join(" | ") || null
+      : existing?.notes ?? null;
     await tx
       .update(commissionRuns)
       .set({
@@ -879,6 +925,7 @@ export async function computeCommissionRun(
         totalBaseSales: toDbMoney(runTotals?.totalBaseSales ?? "0"),
         totalBaseReturns: toDbMoney(runTotals?.totalBaseReturns ?? "0"),
         totalCommission: toDbMoney(runTotals?.totalCommission ?? "0"),
+        ...(existing ? { notes: cleanedNotes } : {}),
         version: sql`${commissionRuns.version} + 1`,
         createdBy:
           scopedBranchId != null && existing?.createdBy != null
@@ -887,6 +934,19 @@ export async function computeCommissionRun(
         computedAt: new Date(),
       })
       .where(eq(commissionRuns.id, runId));
+
+    for (const draftDownstream of downstreamDrafts) {
+      const curNotes = String(draftDownstream.notes ?? "").trim();
+      if (!curNotes.includes(UPSTREAM_REOPENED_NEEDS_RECOMPUTE_MARKER)) {
+        const nextNotes = curNotes
+          ? `${curNotes} | ${UPSTREAM_REOPENED_NEEDS_RECOMPUTE_MARKER}`
+          : UPSTREAM_REOPENED_NEEDS_RECOMPUTE_MARKER;
+        await tx
+          .update(commissionRuns)
+          .set({ notes: nextNotes })
+          .where(eq(commissionRuns.id, Number(draftDownstream.id)));
+      }
+    }
 
     return {
       runId,

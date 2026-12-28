@@ -424,7 +424,11 @@ export default function Inventory() {
     },
     { key: "quantity" as const, header: "الرصيد", map: (r: OnHandRow) => r.quantity },
     { key: "minStock" as const, header: "الحد الأدنى", map: (r: OnHandRow) => r.minStock ?? 0 },
-    { key: "isLow" as const, header: "الحالة", map: (r: OnHandRow) => (r.isLow ? "منخفض" : "متوفّر") },
+    {
+      key: "isLow" as const,
+      header: "الحالة",
+      map: (r: OnHandRow) => (D(r.quantity).lte(0) ? "نفد المخزون" : r.isLow ? "منخفض" : "متوفّر"),
+    },
   ];
 
   /*
@@ -488,13 +492,14 @@ export default function Inventory() {
     {
       id: "isLow",
       header: "الحالة",
-      accessorFn: (r) => (r.isLow ? "منخفض" : "متوفّر"),
+      accessorFn: (r) => (D(r.quantity).lte(0) ? "نفد المخزون" : r.isLow ? "منخفض" : "متوفّر"),
       meta: { kind: "status" },
-      cell: ({ row }) => (
-        <span className={`inline-block rounded-full px-2 py-0.5 text-xs ${row.original.isLow ? "badge-stock-low" : "badge-status-active"}`}>
-          {row.original.isLow ? "منخفض" : "متوفّر"}
-        </span>
-      ),
+      cell: ({ row }) => {
+        const isOut = D(row.original.quantity).lte(0);
+        const label = isOut ? "نفد المخزون" : row.original.isLow ? "منخفض" : "متوفّر";
+        const cls = isOut ? "badge-status-cancelled" : row.original.isLow ? "badge-stock-low" : "badge-status-active";
+        return <span className={`inline-block rounded-full px-2 py-0.5 text-xs ${cls}`}>{label}</span>;
+      },
     },
     {
       id: "lastCountedAt",
@@ -512,7 +517,7 @@ export default function Inventory() {
       id: "actions",
       header: "إجراء",
       enableSorting: false,
-      meta: { kind: "actions", width: "wide" },
+      meta: { kind: "actions", width: "wide", stickyActions: true },
       cell: ({ row }) => {
         const r = row.original;
         if (canInlineAdjust && editing === r.variantId) {

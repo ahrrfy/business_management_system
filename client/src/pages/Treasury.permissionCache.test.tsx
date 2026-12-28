@@ -63,7 +63,7 @@ vi.mock("@/lib/trpc", () => {
   );
   return {
     trpc: {
-      useUtils: () => ({ treasury: procedures }),
+      useUtils: () => ({ treasury: procedures, vouchers: procedures }),
       auth: { me: { useQuery: () => result(state.user) } },
       branches: {
         list: {
@@ -73,6 +73,8 @@ vi.mock("@/lib/trpc", () => {
       },
       treasury: procedures,
       shifts: procedures,
+      vouchers: procedures,
+      printAudit: procedures,
     },
   };
 });

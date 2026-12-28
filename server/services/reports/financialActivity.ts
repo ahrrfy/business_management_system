@@ -76,9 +76,11 @@ function isSpotBonusMovement(row: VoucherActivityRow | undefined): boolean {
       ref.startsWith("EMP-BONUS:") ||
       ref.startsWith("EMP-BONUS-RETURN:") ||
       ref.startsWith("EMP-LEAVE-ENC:") ||
+      ref.startsWith("EMP-LEAVE-ENC-RETURN:") ||
       row.postingProfile === "PAYMENT_IN_SPOT_BONUS_RETURN" ||
       dedupe.startsWith("EMPLOYEE_SPOT_BONUS_CASH:") ||
       dedupe.startsWith("EMPLOYEE_LEAVE_ENCASHMENT_CASH:") ||
+      dedupe.startsWith("EMPLOYEE_LEAVE_ENCASHMENT_RETURN:") ||
       dedupe.startsWith("EMPLOYEE_SPOT_BONUS_RETURN:") ||
       dedupe.startsWith("SPOT_BONUS_RETURN:"),
   );

@@ -7,7 +7,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as s from "../../../drizzle/schema";
 import { getDb } from "../../db";
-import { createEmployee } from "../employeeService";
+import { createEmployee, setEmploymentStatus } from "../employeeService";
 import {
   applyDuePromotions,
   approvePromotion,
@@ -16,6 +16,7 @@ import {
   createTermination as createTerminationRaw,
   listPromotions,
   listTerminations,
+  updatePendingTermination,
 } from "../promotionService";
 import { isLinkEffectiveOn } from "../hrDevices/punchStore";
 import { withTx } from "../tx";
@@ -539,16 +540,32 @@ describe("promotionService — إنهاء الخدمة (تسوية بفصل مه
       ACTOR,
     );
     await completeTermination(t1!.id, MANAGER_A);
-    const t2 = await createTermination(
-      {
-        employeeId: emp!.id,
-        terminationType: "استقالة",
-        lastDay: "2026-07-15",
-        breakdown: { otherSettlement: "100000", otherSettlementLabel: "مكافأة تعاقدية" },
-      },
-      ACTOR,
-    );
-    await expect(completeTermination(t2!.id, MANAGER_A)).rejects.toThrow();
+    await expect(
+      createTermination(
+        {
+          employeeId: emp!.id,
+          terminationType: "استقالة",
+          lastDay: "2026-07-15",
+          breakdown: { otherSettlement: "100000", otherSettlementLabel: "مكافأة تعاقدية" },
+        },
+        ACTOR,
+      ),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    // وحتى لو وُجد صف إنهاء معلّق تاريخي لموظف منتهٍ مسبقاً، يرفض completeTermination إكماله.
+    const [legacyRes] = await db().insert(s.employeeTerminations).values({
+      employeeId: emp!.id,
+      terminationType: "استقالة",
+      lastDay: "2026-07-15",
+      otherSettlement: "100000.00",
+      otherSettlementLabel: "مكافأة تعاقدية",
+      settlementEvidenceNote: "اختبار سجل إنهاء معلّق تاريخي لموظف منتهٍ مسبقاً",
+      zeroAmountsAttested: true,
+      settlement: "100000.00",
+      status: "pending",
+      createdBy: ACTOR.userId,
+    });
+    const legacyId = Number((legacyRes as { insertId: number }).insertId);
+    await expect(completeTermination(legacyId, MANAGER_A)).rejects.toThrow();
   });
 
   it("SEC-03: مدير الفرع لا يرى/ينشئ/يكمل إنهاء فرع آخر", async () => {
@@ -1101,7 +1118,7 @@ describe("promotionService — إنهاء الخدمة (تسوية بفصل مه
       {
         employeeId: wageEmployee!.id,
         terminationType: "استقالة",
-        lastDay: "2026-06-30",
+        lastDay: "2026-06-20",
         breakdown: { earnedGrossWages: "0" },
       },
       ACTOR,
@@ -1110,7 +1127,7 @@ describe("promotionService — إنهاء الخدمة (تسوية بفصل مه
       {
         employeeId: commissionEmployee!.id,
         terminationType: "استقالة",
-        lastDay: "2026-06-30",
+        lastDay: "2026-06-20",
         breakdown: { earnedGrossWages: "0" },
       },
       ACTOR,
@@ -1213,5 +1230,94 @@ describe("promotionService — إنهاء الخدمة (تسوية بفصل مه
       Number(runAfter.status === "approved") +
         Number(terminationAfter.status === "completed"),
     ).toBe(1);
+  });
+
+  it("allows a new termination for a later service period after return-to-work while blocking overlapping dates", async () => {
+    const emp = await createEmployee({
+      firstName: "عائد",
+      lastName: "للعمل",
+      payType: "monthly",
+      salary: "600000",
+      branchId: 1,
+      hireDate: "2026-01-01",
+    });
+
+    const term1 = await createTermination(
+      {
+        employeeId: emp!.id,
+        terminationType: "استقالة",
+        lastDay: "2026-05-31",
+        settlement: "0",
+      },
+      ACTOR,
+    );
+    await completeTermination(term1!.id, MANAGER_A);
+
+    // While still terminated, a second termination is rejected
+    await expect(
+      createTermination(
+        {
+          employeeId: emp!.id,
+          terminationType: "استقالة",
+          lastDay: "2026-08-31",
+          settlement: "0",
+        },
+        ACTOR,
+      ),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+
+    // Return employee to active work via official setEmploymentStatus
+    await setEmploymentStatus(emp!.id, "active", {
+      actorUserId: 1,
+      actorRole: "admin",
+      actorIsOwner: true,
+    });
+
+    // Overlapping date (on or before previous completed termination's lastDay) is still blocked
+    await expect(
+      createTermination(
+        {
+          employeeId: emp!.id,
+          terminationType: "استقالة",
+          lastDay: "2026-05-31",
+          settlement: "0",
+        },
+        ACTOR,
+      ),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+
+    // New termination with a strictly later lastDay in the resumed service period succeeds
+    const term2 = await createTermination(
+      {
+        employeeId: emp!.id,
+        terminationType: "استقالة",
+        lastDay: "2026-09-30",
+        settlement: "0",
+      },
+      ACTOR,
+    );
+    expect(term2?.status).toBe("pending");
+    expect(term2?.lastDay).toBe("2026-09-30");
+
+    // Editing pending termination backward into prior completed service period is rejected
+    await expect(
+      updatePendingTermination(
+        term2!.id,
+        {
+          terminationType: "استقالة",
+          lastDay: "2026-05-31",
+          settlement: "0",
+          zeroAmountsAttested: true,
+          settlementEvidenceNote: "مراجعة بشرية لتعديل تاريخ نهاية الخدمة",
+        },
+        ACTOR,
+      ),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+
+    // Completing the resumed-service termination succeeds cleanly
+    const completed2 = await completeTermination(term2!.id, MANAGER_A);
+    expect(completed2.terminationId).toBe(term2!.id);
+    const termsAfter = await listTerminations(ACTOR, emp!.id);
+    expect(termsAfter.find((r) => r.id === term2!.id)?.status).toBe("completed");
   });
 });

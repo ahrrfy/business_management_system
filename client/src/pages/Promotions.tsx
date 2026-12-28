@@ -114,8 +114,12 @@ export default function Promotions() {
 
   const promotions = trpc.promotions.listPromotions.useQuery();
   const terminations = trpc.promotions.listTerminations.useQuery();
-  const employees = trpc.employees.list.useQuery({ status: "active", limit: 500 });
-  const activeEmps = employees.data?.rows ?? [];
+  // يشمل الموظفين الفعّالين ومن هم في إجازة ("active" + "leave") دون المنتهية خدمتهم.
+  const employees = trpc.employees.list.useQuery({ limit: 500 });
+  const activeEmps = useMemo(
+    () => (employees.data?.rows ?? []).filter((e) => e.employmentStatus !== "terminated"),
+    [employees.data?.rows],
+  );
 
   const [promoOpen, setPromoOpen] = useState(false);
 
@@ -147,15 +151,24 @@ export default function Promotions() {
     const wanted = params.get("employee");
     if (!wanted || empIntentRef.current === search) return;
     if (!employees.isSuccess) return;
+    if (!terminations.isSuccess) return;
     empIntentRef.current = search;
+    const existingPending = (terminations.data ?? []).find(
+      (t) => String(t.employeeId) === wanted && t.status === "pending",
+    );
+    if (existingPending) {
+      setQuery(existingPending.employeeName);
+      setTermOpen(false);
+      return;
+    }
     const match = activeEmps.find((e) => String(e.id) === wanted);
     if (!match) {
-      notify.err("هذا الموظف غير مُدرَج في قائمة إنهاء الخدمة (تشمل الفعّالين فقط) — راجع حالته أو اختره يدوياً.");
+      notify.err("هذا الموظف غير مُدرَج في قائمة إنهاء الخدمة (تشمل الفعّالين وفي إجازة فقط) — راجع حالته أو اختره يدوياً.");
       return;
     }
     setTEmp(String(match.id));
     setTermOpen(true);
-  }, [search, employees.isSuccess, activeEmps]);
+  }, [search, employees.isSuccess, terminations.isSuccess, terminations.data, activeEmps]);
 
   useEffect(() => {
     if (termOpen && editingTermId == null) {
@@ -184,6 +197,7 @@ export default function Promotions() {
   const [reverseTarget, setReverseTarget] = useState<TerminationReverseTarget | null>(null);
   const [retroConflict, setRetroConflict] = useState<{ employeeId: number; lastPeriod: string; message: string } | null>(null);
   const completingTermRef = useRef<{ employeeId: number; lastPeriod: string } | null>(null);
+  const creatingTermRef = useRef<{ employeeId: number; lastPeriod: string } | null>(null);
 
   const resetTerm = () => {
     setEditingTermId(null);
@@ -193,24 +207,49 @@ export default function Promotions() {
     setTEvidenceNote(""); setTZeroAmountsAttested(false); setTReason(""); setTWageReason("");
   };
   const createTerm = trpc.promotions.createTermination.useMutation({
-    onSuccess: async () => { notify.ok("سُجّل إجراء إنهاء الخدمة (قيد التنفيذ)"); setTermOpen(false); resetTerm(); await utils.promotions.listTerminations.invalidate(); },
-    onError: (e) => notify.err(e),
+    onSuccess: async () => {
+      setRetroConflict(null);
+      notify.ok("سُجّل إجراء إنهاء الخدمة بنجاح");
+      setTermOpen(false);
+      resetTerm();
+      await Promise.all([
+        utils.promotions.listTerminations.invalidate(),
+        utils.employees.list.invalidate(),
+        utils.payroll.preflightReadiness.invalidate(),
+      ]);
+    },
+    onError: (e) => {
+      notify.err(e);
+      if (
+        creatingTermRef.current &&
+        (e.message.includes("المعالجة التصحيحية") ||
+          e.message.includes("توجد رواتب معتمدة أو مدفوعة") ||
+          e.message.includes("أجور شهر إنهاء الخدمة مثبتة"))
+      ) {
+        setRetroConflict({ ...creatingTermRef.current, message: e.message });
+        setTermOpen(false);
+      }
+    },
   });
   const updateTerm = trpc.promotions.updateTermination.useMutation({
     onSuccess: async () => {
       notify.ok("تم تحديث بيانات انهاء الخدمة المعلق");
       setTermOpen(false);
       resetTerm();
-      await utils.promotions.listTerminations.invalidate();
+      await Promise.all([
+        utils.promotions.listTerminations.invalidate(),
+        utils.payroll.preflightReadiness.invalidate(),
+      ]);
     },
     onError: (e) => notify.err(e),
   });
   const cancelTerm = trpc.promotions.cancelTermination.useMutation({
     onSuccess: async () => {
-      notify.ok("الغي اجراء انهاء الخدمة المعلق وبقي الموظف نشطا على راس العمل");
+      notify.ok("أُلغي إجراء إنهاء الخدمة المعلّق دون تعديل الحالة الوظيفية الحالية");
       await Promise.all([
         utils.promotions.listTerminations.invalidate(),
         utils.employees.list.invalidate(),
+        utils.payroll.preflightReadiness.invalidate(),
       ]);
     },
     onError: (e) => notify.err(e),
@@ -228,11 +267,15 @@ export default function Promotions() {
       } else {
         notify.ok(`اكتمل إنهاء الخدمة وأُنهيت خدمة الموظف${suffix}`);
       }
-      await Promise.all([utils.promotions.listTerminations.invalidate(), utils.employees.list.invalidate()]);
+      await Promise.all([
+        utils.promotions.listTerminations.invalidate(),
+        utils.employees.list.invalidate(),
+        utils.payroll.preflightReadiness.invalidate(),
+      ]);
     },
     onError: (e) => {
       notify.err(e);
-      if (completingTermRef.current && (e.message.includes("المعالجة التصحيحية") || e.message.includes("توجد رواتب معتمدة أو مدفوعة"))) {
+      if (completingTermRef.current && (e.message.includes("المعالجة التصحيحية") || e.message.includes("توجد رواتب معتمدة أو مدفوعة") || e.message.includes("أجور شهر إنهاء الخدمة مثبتة"))) {
         setRetroConflict({ ...completingTermRef.current, message: e.message });
       }
     },
@@ -322,6 +365,10 @@ export default function Promotions() {
       updateTerm.mutate({ id: editingTermId, ...commonPayload });
       return;
     }
+    creatingTermRef.current = {
+      employeeId: Number(tEmp),
+      lastPeriod: tLastDay.slice(0, 7),
+    };
     createTerm.mutate({
       employeeId: Number(tEmp),
       ...commonPayload,
@@ -441,9 +488,25 @@ export default function Promotions() {
       cell: ({ row }) => {
         const t = row.original;
         return (
-          <RowActions
-            mode="menu"
-            actions={[
+          <div className="flex items-center gap-1.5">
+            {t.status === "pending" && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-7 px-2 text-xs text-destructive"
+                disabled={cancelTerm.isPending}
+                onClick={async () => {
+                  if (!(await confirm({ variant: "warning", title: "إلغاء إجراء إنهاء الخدمة المعلق", description: `سيُلغى إجراء إنهاء خدمة «${t.employeeName}» المعلّق دون تعديل الحالة الوظيفية الحالية.`, confirmText: "إلغاء الإجراء" }))) return;
+                  cancelTerm.mutate({ id: Number(t.id), reason: "إلغاء الإجراء المعلق من شاشة إنهاء الخدمات" });
+                }}
+              >
+                إلغاء
+              </Button>
+            )}
+            <RowActions
+              mode="menu"
+              actions={[
               {
                 key: "print",
                 kind: "print",
@@ -574,7 +637,7 @@ export default function Promotions() {
                   gate: { module: "hr" as const, level: "FULL" as const },
                   disabled: cancelTerm.isPending,
                   onSelect: async () => {
-                    if (!(await confirm({ variant: "warning", title: "إلغاء إجراء إنهاء الخدمة المعلق", description: `سيُلغى إجراء إنهاء خدمة «${t.employeeName}» المعلق ويُستعاد الموظف نشطاً على رأس العمل.`, confirmText: "إلغاء الإجراء" }))) return;
+                    if (!(await confirm({ variant: "warning", title: "إلغاء إجراء إنهاء الخدمة المعلق", description: `سيُلغى إجراء إنهاء خدمة «${t.employeeName}» المعلّق دون تعديل الحالة الوظيفية الحالية.`, confirmText: "إلغاء الإجراء" }))) return;
                     cancelTerm.mutate({ id: Number(t.id), reason: "إلغاء الإجراء المعلق من شاشة إنهاء الخدمات" });
                   },
                 },
@@ -585,10 +648,8 @@ export default function Promotions() {
                 label: "عكس الصرف وإعادة الالتزام",
                 icon: RotateCcw,
                 gate: { module: "hr" as const, level: "FULL" as const },
-                disabled: me.data?.isOwner !== true || Number(me.data?.id) === Number(t.createdBy) || Number(me.data?.id) === Number(t.recognizedBy),
-                disabledReason: me.data?.isOwner !== true
-                  ? "عكس الصرف يتطلب مالكاً نشطاً"
-                  : "يلزم مالك مستقل عن منشئ ومثبت التسوية",
+                disabled: me.data?.isOwner !== true,
+                disabledReason: "عكس الصرف يتطلب مالكاً نشطاً",
                 onSelect: () => setReverseTarget({
                   id: t.id,
                   employeeName: t.employeeName,
@@ -619,10 +680,8 @@ export default function Promotions() {
                 label: "عكس إثبات الاستحقاق",
                 icon: RotateCcw,
                 gate: { module: "hr" as const, level: "FULL" as const },
-                disabled: me.data?.isOwner !== true || Number(me.data?.id) === Number(t.createdBy) || Number(me.data?.id) === Number(t.recognizedBy),
-                disabledReason: me.data?.isOwner !== true
-                  ? "عكس الاستحقاق يتطلب مالكاً نشطاً"
-                  : "يلزم مالك مستقل عن منشئ ومثبت التسوية",
+                disabled: me.data?.isOwner !== true,
+                disabledReason: "عكس الاستحقاق يتطلب مالكاً نشطاً",
                 onSelect: () => setReverseTarget({
                   id: t.id,
                   employeeName: t.employeeName,
@@ -631,8 +690,9 @@ export default function Promotions() {
                   mode: "recognition",
                 }),
               }] : []),
-            ]}
-          />
+              ]}
+            />
+          </div>
         );
       },
     },

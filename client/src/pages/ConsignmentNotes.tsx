@@ -24,8 +24,12 @@ import { ACTION_LABELS } from "@shared/actionLabels";
 import { cn } from "@/lib/utils";
 import { keepPreviousData } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
-import { Handshake, Paperclip, Plus, Printer, RotateCcw, X } from "lucide-react";
+import { Handshake, Paperclip, Plus, Printer, Receipt, RotateCcw, X } from "lucide-react";
+import { fmtDate } from "@/lib/date";
 import { printConsignmentNote } from "@/lib/printing/printConsignmentNote";
+import { printConsignmentThermal } from "@/lib/printing/thermalAdminReceipts";
+import { isPaired } from "@/lib/printing/print";
+import { releaseReservedPrintWindow, reservePrintWindow } from "@/lib/printing/brand";
 import { WhatsAppShare } from "@/components/WhatsAppShare";
 import { buildConsignmentWithdrawMessage } from "@/lib/whatsapp";
 
@@ -146,11 +150,20 @@ export default function ConsignmentNotes() {
             <Button
               size="sm"
               variant="ghost"
-              aria-label={`طباعة السند ${row.original.noteNumber}`}
-              onClick={() => printFromNote(row.original.id)}
-              title="طباعة السند"
+              aria-label={`طباعة A4 للسند ${row.original.noteNumber}`}
+              onClick={() => void printFromNote(row.original.id)}
+              title="طباعة A4"
             >
               <Printer aria-hidden className="size-4" />
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label={`طباعة حرارية 80مم للسند ${row.original.noteNumber}`}
+              onClick={() => void printThermalFromNote(row.original.id)}
+              title="طباعة حرارية 80مم"
+            >
+              <Receipt aria-hidden className="size-4" />
             </Button>
             {!row.original.isVoided && (
               <Button
@@ -314,8 +327,58 @@ export default function ConsignmentNotes() {
   );
 
   async function printFromNote(noteId: number) {
-    const note = await utils.consignments.get.fetch({ noteId });
-    if (note) printConsignmentNote(note);
+    if (!reservePrintWindow()) {
+      notify.err("تعذّر فتح نافذة الطباعة — تحقّق من مانع النوافذ المنبثقة");
+      return;
+    }
+    try {
+      const note = await utils.consignments.get.fetch({ noteId });
+      if (!note) {
+        releaseReservedPrintWindow();
+        notify.err("تعذّر جلب بيانات السند");
+        return;
+      }
+      if (!printConsignmentNote(note)) {
+        notify.err("تعذّر فتح نافذة الطباعة");
+      }
+    } catch (e) {
+      releaseReservedPrintWindow();
+      notify.err(e);
+    }
+  }
+
+  async function printThermalFromNote(noteId: number) {
+    const needsWindow = !isPaired();
+    if (needsWindow && !reservePrintWindow("width=420,height=760")) {
+      notify.err("تعذّر فتح نافذة الطباعة — تحقّق من مانع النوافذ المنبثقة");
+      return;
+    }
+    try {
+      const note = await utils.consignments.get.fetch({ noteId });
+      if (!note) {
+        notify.err("تعذّر جلب بيانات السند");
+        return;
+      }
+      const res = await printConsignmentThermal({
+        kind: "NOTE",
+        number: note.noteNumber,
+        date: fmtDate(note.createdAt),
+        statusLabel: TYPE_META[note.noteType as NoteType]?.label ?? note.noteType,
+        supplierName: note.consignorName,
+        items: note.lines.map((l) => ({
+          name: `${l.lineDirection === "OUT" ? "[سحب] " : ""}${l.productName}`,
+          quantity: l.quantity,
+        })),
+        notes: note.notes ?? null,
+      });
+      if (!res.ok) {
+        notify.err("تعذّر الطباعة الحرارية — تحقّق من الطابعة أو مانع النوافذ المنبثقة");
+      }
+    } catch (e) {
+      notify.err(e);
+    } finally {
+      if (needsWindow) releaseReservedPrintWindow();
+    }
   }
 }
 

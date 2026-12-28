@@ -53,7 +53,12 @@ import {
   prelockDraftPayrollRunsForEmployeeTx,
   recomputeDraftPayrollItemTx,
 } from "./payroll/recomputeDraftItem";
-import { historicalPenaltyAttestationMatches } from "./payroll/historicalPenaltyAttestation";
+import { resolveApprovalActor } from "./approval/ownerGate";
+import {
+  HISTORICAL_PENALTY_ATTESTATION,
+  HISTORICAL_PENALTY_RESOLUTION,
+  historicalPenaltyAttestationMatches,
+} from "./payroll/historicalPenaltyAttestation";
 
 const YMD_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 
@@ -176,6 +181,20 @@ function validHistoricalAttestation(
     recorder?.source === "system" &&
     recorder.label === "External owner confirmation recorded by operator"
   );
+}
+
+/** Shared validator so decision inbox and penalty views agree on valid historical attestations. */
+export function isValidHistoricalPenaltyAttestationAudit(
+  entry: {
+    entityId: string | null;
+    branchId: number | null;
+    value: unknown;
+    operation: unknown;
+  },
+  penalty: typeof employeePenalties.$inferSelect | undefined,
+  employeeId: number,
+): boolean {
+  return validHistoricalAttestation(entry, penalty, employeeId);
 }
 
 /** Governance holds an exclusive company gate; writers hold its shared form.
@@ -915,8 +934,6 @@ export async function cancelEmployeePenalty(
       });
     }
 
-    // Step 1: Month-close & period-lock gate (M-02)
-    await lockPenaltyPeriodGateTx(tx);
     const suspensionPeriods =
       preview.penaltyType === "SUSPENSION" &&
       preview.suspensionFrom &&
@@ -926,12 +943,16 @@ export async function cancelEmployeePenalty(
             String(preview.suspensionTo).slice(0, 10),
           )
         : [];
-    await assertPeriodOpen(
-      tx,
-      new Date(`${String(preview.decisionDate).slice(0, 10)}T12:00:00.000Z`),
-    );
-    for (const sp of suspensionPeriods) {
-      await assertPeriodOpen(tx, new Date(`${sp}-15T12:00:00.000Z`));
+    // Step 1: Month-close & period-lock gate (M-02) — unposted DRAFT has zero GL/payroll/attendance effect
+    if (preview.status !== "DRAFT") {
+      await lockPenaltyPeriodGateTx(tx);
+      await assertPeriodOpen(
+        tx,
+        new Date(`${String(preview.decisionDate).slice(0, 10)}T12:00:00.000Z`),
+      );
+      for (const sp of suspensionPeriods) {
+        await assertPeriodOpen(tx, new Date(`${sp}-15T12:00:00.000Z`));
+      }
     }
 
     // Step 3 & Step 4: Actor + Employee FOR UPDATE
@@ -1110,6 +1131,7 @@ export async function cancelEmployeePenalty(
       .where(eq(employeePenalties.id, id));
 
     if (
+      p.status === "APPROVED" &&
       p.penaltyType === "SUSPENSION" &&
       p.suspensionFrom != null &&
       p.suspensionTo != null
@@ -1138,6 +1160,235 @@ export async function cancelEmployeePenalty(
 
     return { id, status: "CANCELLED" as const };
   });
+}
+
+export type HistoricalPenaltyResolution =
+  | "MARK_APPLIED_HISTORICAL"
+  | "CANCEL_DRAFT";
+
+export interface ResolveHistoricalPenaltyInput {
+  id: number;
+  resolution: HistoricalPenaltyResolution;
+  note: string;
+}
+
+/**
+ * حسم المطابقة التاريخية لعقوبة بوضع مسودة تحمل إقراراً تاريخياً (`NEEDS_RECONCILIATION`):
+ * - محصور بحساب المالك النشط حصراً (`resolveApprovalActor` مع `current: true`).
+ * - لا يفشل على `assertPeriodOpen` لأن العملية تغلق بند مطابقة تاريخي بلا أي خصم رواتب جديد.
+ * - لا يعدّل نص `reason` أو `deductionAmount` حتى تبقى بصمة الإقرار التاريخي سليمة للأبد.
+ */
+export async function resolveHistoricalPenaltyAttestation(
+  actor: MaybeScopedActor,
+  input: ResolveHistoricalPenaltyInput,
+) {
+  const cleanNote = input.note?.trim() ?? "";
+  if (cleanNote.length < 5 || cleanNote.length > 500) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "ملاحظة حسم المطابقة التاريخية غير مستوفية",
+        why: "يلزم توثيق ملاحظة واضحة لا تقل عن 5 أحرف ولا تتجاوز 500 حرف",
+        doThis: "أدخل ملاحظة حسم المطابقة وأعد المحاولة",
+      }),
+    });
+  }
+
+  return withTx(
+    async (tx) => {
+      const owner = await resolveApprovalActor(
+        tx,
+        {
+          userId: actor.userId,
+          branchId: actor.branchId ?? 0,
+          role: actor.role,
+          isOwner: actor.isOwner,
+        },
+        { current: true },
+      );
+      if (!owner.isOwner) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر حسم المطابقة التاريخية",
+            why: "حسم المطابقة التاريخية للعقوبات محصور بحساب المالك النشط فقط",
+            doThis: "اطلب من مالك النظام مراجعة المطابقة التاريخية وحسمها",
+          }),
+        });
+      }
+
+      const [preview] = await tx
+        .select()
+        .from(employeePenalties)
+        .where(eq(employeePenalties.id, input.id))
+        .limit(1);
+      if (!preview) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: appErrorMessage({
+            what: "تعذّر حسم المطابقة التاريخية",
+            why: "سجل العقوبة المطلوب غير موجود",
+            doThis: "حدّث سجل عقوبات الموظف وأعد المحاولة",
+          }),
+        });
+      }
+
+      const emp = await lockHrEmployeeTx(
+        tx,
+        {
+          userId: owner.userId,
+          role: owner.role,
+          isOwner: true,
+          branchId: actor.branchId,
+        },
+        preview.employeeId,
+        preview.branchId,
+      );
+
+      const [p] = await currentPenaltySourceLock(
+        tx
+          .select()
+          .from(employeePenalties)
+          .where(eq(employeePenalties.id, input.id))
+          .for("update", { noWait: true })
+          .limit(1),
+        "اعتماد",
+      );
+      if (!p) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: appErrorMessage({
+            what: "تعذّر حسم المطابقة التاريخية",
+            why: "سجل العقوبة لم يعد موجوداً",
+            doThis: "حدّث الصفحة وأعد المحاولة",
+          }),
+        });
+      }
+      if (p.status !== "DRAFT") {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "لا يمكن حسم المطابقة التاريخية لهذا القرار",
+            why: `حالة القرار الحالية هي (${p.status}) وليست مسودة مفتوحة للمطابقة`,
+            doThis: "يمكن حسم المطابقة التاريخية لمسودات العقوبات فقط",
+          }),
+        });
+      }
+
+      const [existingAlloc] = await tx
+        .select({ id: payrollPenaltyAllocations.id })
+        .from(payrollPenaltyAllocations)
+        .where(eq(payrollPenaltyAllocations.penaltyId, input.id))
+        .for("share")
+        .limit(1);
+      if (p.payrollRunId != null || existingAlloc) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "تعذّر حسم المطابقة التاريخية",
+            why: "للقرار تخصيص محفوظ ضمن مسيّر رواتب بالفعل",
+            doThis: "راجع تخصيصات المسيّر بدلاً من إغلاقها كمطابقة تاريخية",
+          }),
+        });
+      }
+
+      const records = await tx
+        .select({
+          id: auditLogs.id,
+          entityId: auditLogs.entityId,
+          branchId: auditLogs.branchId,
+          value: auditLogs.newValue,
+          operation: auditLogs.operation,
+        })
+        .from(auditLogs)
+        .where(
+          and(
+            eq(auditLogs.action, HISTORICAL_PENALTY_ATTESTATION),
+            eq(auditLogs.entityType, "payrollHistoricalPenalty"),
+            or(
+              eq(auditLogs.entityId, String(p.employeeId)),
+              sql`JSON_UNQUOTE(JSON_EXTRACT(${auditLogs.newValue}, '$.penaltyId')) = ${String(p.id)}`,
+            ),
+          ),
+        )
+        .for("share");
+
+      const matching = records.filter((entry) => {
+        const val = auditObject(entry.value);
+        return (
+          Number(val?.penaltyId) === Number(p.id) &&
+          validHistoricalAttestation(entry, p, Number(p.employeeId))
+        );
+      });
+      if (matching.length !== 1) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "تعذّر حسم المطابقة التاريخية",
+            why:
+              matching.length === 0
+                ? "لا يوجد إقرار تاريخي سليم ومطابق مسجّل لهذا القرار"
+                : "توجد إقرارات تاريخية مكررة لهذا القرار في سجل التدقيق",
+            doThis: "سجّل الإقرار التاريخي أولاً أو راجع سجل التدقيق قبل الحسم",
+          }),
+        });
+      }
+
+      const attestation = matching[0];
+      const attestationVal = auditObject(attestation.value)!;
+      const period = String(
+        attestationVal.period ?? String(p.decisionDate).slice(0, 7),
+      );
+      const nextStatus: PenaltyStatus =
+        input.resolution === "MARK_APPLIED_HISTORICAL"
+          ? "APPLIED"
+          : "CANCELLED";
+
+      await tx
+        .update(employeePenalties)
+        .set({
+          status: nextStatus,
+          ...(nextStatus === "APPLIED"
+            ? { approvedById: owner.userId, approvedAt: new Date() }
+            : {}),
+        })
+        .where(eq(employeePenalties.id, input.id));
+
+      await logAuditTx(
+        tx,
+        { userId: owner.userId, branchId: emp.branchId },
+        {
+          action: HISTORICAL_PENALTY_RESOLUTION,
+          entityType: "payrollHistoricalPenalty",
+          entityId: String(emp.id),
+          oldValue: {
+            penaltyId: Number(p.id),
+            status: p.status,
+            attestationAuditId: Number(attestation.id),
+          },
+          newValue: {
+            penaltyId: Number(p.id),
+            employeeId: Number(emp.id),
+            branchId: Number(p.branchId),
+            decisionNumber: p.decisionNumber,
+            period,
+            attestationAuditId: Number(attestation.id),
+            resolution: input.resolution,
+            status: nextStatus,
+            note: cleanNote,
+          },
+        },
+      );
+
+      return {
+        id: Number(p.id),
+        status: nextStatus,
+        resolution: input.resolution,
+        attestationAuditId: Number(attestation.id),
+      };
+    },
+    { gate: "GOVERNANCE" },
+  );
 }
 
 /**
@@ -1595,7 +1846,7 @@ export async function listEmployeePenalties(
       .from(auditLogs)
       .where(
         and(
-          eq(auditLogs.action, "payroll.historicalPenalty.attest"),
+          eq(auditLogs.action, HISTORICAL_PENALTY_ATTESTATION),
           eq(auditLogs.entityType, "payrollHistoricalPenalty"),
           or(
             eq(auditLogs.entityId, String(employeeId)),
@@ -1607,6 +1858,42 @@ export async function listEmployeePenalties(
           ),
         ),
       );
+    const resolutions = attestations.length
+      ? await tx
+          .select({
+            value: auditLogs.newValue,
+            createdAt: auditLogs.createdAt,
+          })
+          .from(auditLogs)
+          .where(
+            and(
+              eq(auditLogs.action, HISTORICAL_PENALTY_RESOLUTION),
+              eq(auditLogs.entityType, "payrollHistoricalPenalty"),
+              eq(auditLogs.entityId, String(employeeId)),
+            ),
+          )
+          .orderBy(desc(auditLogs.id))
+      : [];
+    const resolutionByPenaltyId = new Map<
+      number,
+      { resolution: HistoricalPenaltyResolution; note: string | null }
+    >();
+    for (const resEntry of resolutions) {
+      const val = auditObject(resEntry.value);
+      const pid = Number(val?.penaltyId);
+      const resKind = val?.resolution;
+      if (
+        Number.isInteger(pid) &&
+        pid > 0 &&
+        !resolutionByPenaltyId.has(pid) &&
+        (resKind === "MARK_APPLIED_HISTORICAL" || resKind === "CANCEL_DRAFT")
+      ) {
+        resolutionByPenaltyId.set(pid, {
+          resolution: resKind,
+          note: typeof val?.note === "string" ? val.note : null,
+        });
+      }
+    }
     for (const entry of attestations) {
       const value = auditObject(entry.value);
       const decision = allDecisions.find(
@@ -1685,8 +1972,10 @@ export async function listEmployeePenalties(
           }),
         });
       let historicalAttestation: {
-        status: "NEEDS_RECONCILIATION";
+        status: "NEEDS_RECONCILIATION" | "RESOLVED";
         period: string;
+        resolution?: HistoricalPenaltyResolution;
+        note?: string | null;
       } | null = null;
       if (related.length) {
         const value = auditObject(related[0].value)!;
@@ -1700,10 +1989,18 @@ export async function listEmployeePenalties(
             }),
           });
         }
-        historicalAttestation = {
-          status: "NEEDS_RECONCILIATION",
-          period: value.period,
-        };
+        const resolved = resolutionByPenaltyId.get(Number(penalty.id));
+        historicalAttestation = resolved && penalty.status !== "DRAFT"
+          ? {
+              status: "RESOLVED",
+              period: value.period,
+              resolution: resolved.resolution,
+              note: resolved.note,
+            }
+          : {
+              status: "NEEDS_RECONCILIATION",
+              period: value.period,
+            };
       }
       return {
         ...penalty,

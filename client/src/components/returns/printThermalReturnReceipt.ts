@@ -1,7 +1,7 @@
 import { D, fmt, fmtQty, round2 } from "@/lib/money";
 import { fmtDateTime } from "@/lib/date";
 import { printDoc, type PrintDoc } from "@/lib/printing/print";
-import type { PrintWindowOptions } from "@/lib/printing/brand";
+import { CO, type PrintWindowOptions } from "@/lib/printing/brand";
 import type { PrintItemBlock } from "@/lib/printing/render";
 
 export interface PrintSalesReturnData {
@@ -124,8 +124,8 @@ export async function printSalesReturnReceipt(
 
   const doc: PrintDoc = {
     kind: "receipt",
-    title: "مكتبة ومطبعة العربية",
-    subtitle: `إيصال مرتجع مبيعات: ${data.returnNumber}`,
+    title: "إيصال مرتجع مبيعات",
+    subtitle: data.returnNumber,
     meta,
     itemBlocks,
     totals,
@@ -134,7 +134,7 @@ export async function printSalesReturnReceipt(
       barcode128: data.returnNumber,
       displayLabel: `سند مرتجع مبيعات: ${data.returnNumber}`,
     },
-    footer: "شكراً لتعاملكم معنا — مكتبة ومطبعة العربية",
+    footer: `شكراً لتعاملكم معنا — ${CO.short}`,
   };
 
   return printDoc(doc, options);
@@ -183,8 +183,8 @@ export async function printPurchaseReturnVoucher(
 
   const doc: PrintDoc = {
     kind: "receipt",
-    title: "مكتبة ومطبعة العربية",
-    subtitle: `سند مرتجع مشتريات: ${data.returnNumber}`,
+    title: "سند مرتجع مشتريات",
+    subtitle: data.returnNumber,
     meta,
     itemBlocks,
     totals,
@@ -193,7 +193,7 @@ export async function printPurchaseReturnVoucher(
       barcode128: data.returnNumber,
       displayLabel: `مرتجع مشتريات للمورد: ${data.returnNumber}`,
     },
-    footer: "سند رسمي صادر من قسم المشتريات والمخازن — مكتبة ومطبعة العربية",
+    footer: `سند رسمي صادر من قسم المشتريات والمخازن — ${CO.short}`,
   };
 
   return printDoc(doc, options);

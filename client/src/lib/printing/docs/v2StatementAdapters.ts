@@ -60,6 +60,8 @@ export interface CustomerStmtPrintData {
   printedByName?: string | null;
   printRequestedAt?: string | null;
   heldDepositsTotal?: string | number | null;
+  creditLimit?: string | number | null;
+  pendingCodTotal?: string | number | null;
   transactions: {
     date: string;
     ref: string;
@@ -96,6 +98,8 @@ export function printCustomerStmt(d: CustomerStmtPrintData): boolean {
     printedByName: d.printedByName,
     printRequestedAt: d.printRequestedAt,
     heldDepositsTotal: d.heldDepositsTotal ?? null,
+    creditLimit: d.creditLimit ?? null,
+    pendingCodTotal: d.pendingCodTotal ?? null,
     openingBalance: d.openingBalance ?? 0,
     currentBalance: d.currentBalance ?? null,
     transactionsCount: d.transactions.length,

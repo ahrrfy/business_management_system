@@ -27,9 +27,12 @@ import {
   commissionAssignments,
   commissionPlans,
   commissionPlanTiers,
+  commissionRunLines,
+  commissionRuns,
   employees,
 } from "../../../drizzle/schema";
 import { extractInsertId } from "../../lib/insertId";
+import { logAuditTx } from "../auditService";
 import { money, toDbMoney } from "../money";
 import { requireDb, withTx, type Actor } from "../tx";
 import {
@@ -38,6 +41,9 @@ import {
 } from "../hr/selfDealingGuard";
 import { assertCommissionPeriodMutableTx, assertPeriod, prevPeriod } from "./period";
 import { assertCompanyCommissionAuthority } from "./scope";
+
+export const PLAN_UPDATED_NEEDS_RECOMPUTE_MARKER = "[PLAN_UPDATED_NEEDS_RECOMPUTE]";
+export const UPSTREAM_REOPENED_NEEDS_RECOMPUTE_MARKER = "[UPSTREAM_REOPENED_NEEDS_RECOMPUTE]";
 
 export type TierMode = "TARGET_PCT" | "AMOUNT_SLAB";
 export type PlanBasis = "NET_SALES" | "COLLECTED" | "PROFIT";
@@ -310,7 +316,13 @@ export async function createPlan(input: CreatePlanInput, actor: Actor): Promise<
   });
 }
 
-export async function updatePlan(input: UpdatePlanInput, actor: Actor): Promise<{ planId: number }> {
+export async function updatePlan(
+  input: UpdatePlanInput,
+  actor: Actor,
+): Promise<{
+  planId: number;
+  affectedDraftRuns: { runId: number; period: string }[];
+}> {
   const name = assertPlanName(input.name);
   const extras = validatePlanExtras(input);
   const tiers = validateTiers(input.tierMode, input.tiers, extras.hasNonTierIncentive);
@@ -325,6 +337,18 @@ export async function updatePlan(input: UpdatePlanInput, actor: Actor): Promise<
       branchId: verifiedActor.branchId ?? actor.branchId,
       isOwner: verifiedActor.isOwner,
     });
+    // ترتيب الأقفال الكلي (مطابق لـ computeCommissionRun): نقفل مسودّات التشغيلات قبل خطة العمولة
+    // لتفادي أي تقاطع أقفال مع احتساب متزامن يحمل قفل التشغيلة ويحتاج قفلاً مشتركاً على الخطة (FK planId).
+    const openDrafts = await tx
+      .select({
+        id: commissionRuns.id,
+        period: commissionRuns.period,
+        notes: commissionRuns.notes,
+      })
+      .from(commissionRuns)
+      .where(eq(commissionRuns.status, "draft"))
+      .orderBy(asc(commissionRuns.period), asc(commissionRuns.id))
+      .for("update");
     const [plan] = await tx.select().from(commissionPlans).where(eq(commissionPlans.id, input.planId)).for("update");
     if (!plan) throw new TRPCError({ code: "NOT_FOUND", message: "الخطة غير موجودة." });
 
@@ -357,7 +381,46 @@ export async function updatePlan(input: UpdatePlanInput, actor: Actor): Promise<
         notes,
       })
       .where(eq(commissionPlans.id, input.planId));
-    return { planId: input.planId };
+
+    // وسم المسودّات المفتوحة التي تشير إلى هذه الخطة حتى تنتبه الواجهة لضرورة إعادة الاحتساب
+    const affectedDraftRuns: { runId: number; period: string }[] = [];
+    if (openDrafts.length > 0) {
+      const [refLines, planAssignments] = await Promise.all([
+        tx
+          .select({ runId: commissionRunLines.runId })
+          .from(commissionRunLines)
+          .where(eq(commissionRunLines.planId, input.planId)),
+        tx
+          .select({
+            effectiveFrom: commissionAssignments.effectiveFrom,
+            effectiveTo: commissionAssignments.effectiveTo,
+          })
+          .from(commissionAssignments)
+          .where(eq(commissionAssignments.planId, input.planId)),
+      ]);
+      const lineRunIds = new Set(refLines.map((l) => Number(l.runId)));
+      for (const dr of openDrafts) {
+        const coveredByAssignment = planAssignments.some(
+          (a) =>
+            a.effectiveFrom <= dr.period &&
+            (a.effectiveTo == null || a.effectiveTo >= dr.period),
+        );
+        if (!lineRunIds.has(Number(dr.id)) && !coveredByAssignment) continue;
+        affectedDraftRuns.push({ runId: Number(dr.id), period: dr.period });
+        const curNotes = String(dr.notes ?? "").trim();
+        if (!curNotes.includes(PLAN_UPDATED_NEEDS_RECOMPUTE_MARKER)) {
+          const nextNotes = curNotes
+            ? `${curNotes} | ${PLAN_UPDATED_NEEDS_RECOMPUTE_MARKER}`
+            : PLAN_UPDATED_NEEDS_RECOMPUTE_MARKER;
+          await tx
+            .update(commissionRuns)
+            .set({ notes: nextNotes })
+            .where(eq(commissionRuns.id, dr.id));
+        }
+      }
+    }
+
+    return { planId: input.planId, affectedDraftRuns };
   });
 }
 
@@ -394,6 +457,7 @@ export interface AssignmentBoardRow {
     id: number;
     planId: number;
     planName: string;
+    planIsActive: boolean;
     effectiveFrom: string;
   } | null;
 }
@@ -415,6 +479,7 @@ export async function listAssignmentBoard(scopedBranchId: number | null = null):
       assignmentId: commissionAssignments.id,
       planId: commissionAssignments.planId,
       planName: commissionPlans.name,
+      planIsActive: commissionPlans.isActive,
       effectiveFrom: commissionAssignments.effectiveFrom,
     })
     .from(employees)
@@ -445,6 +510,7 @@ export async function listAssignmentBoard(scopedBranchId: number | null = null):
             id: Number(r.assignmentId),
             planId: Number(r.planId),
             planName: r.planName ?? "",
+            planIsActive: Boolean(r.planIsActive ?? true),
             effectiveFrom: r.effectiveFrom ?? "",
           }
         : null,
@@ -584,5 +650,341 @@ export async function endAssignment(
     }
     await assertCommissionPeriodMutableTx(tx, to, { checkOnOrAfter: true });
     await tx.update(commissionAssignments).set({ effectiveTo: to }).where(eq(commissionAssignments.id, input.assignmentId));
+  });
+}
+
+export interface ReplaceAssignmentInput {
+  assignmentId: number;
+  planId: number;
+  reason?: string | null;
+}
+
+/**
+ * تصحيح إسناد خاطئ في شهر بدايته نفسه (استبدال الخطة في مكانها) حين لا توجد تشغيلة عمولات
+ * معتمدة لشهر البداية أو ما بعده. يسمح بتصحيح الربط فوراً دون الاضطرار للانتظار شهراً تالياً.
+ */
+export async function replaceAssignment(
+  input: ReplaceAssignmentInput,
+  actor: Actor,
+  scopedBranchId: number | null = null,
+): Promise<{
+  assignmentId: number;
+  employeeId: number;
+  oldPlanId: number;
+  newPlanId: number;
+  effectiveFrom: string;
+  affectedDraftPeriods: string[];
+}> {
+  return withTx(async (tx) => {
+    const verifiedActor = await resolveSelfDealingActorTx(tx, actor);
+    const [previewAssign] = await tx
+      .select({ employeeId: commissionAssignments.employeeId })
+      .from(commissionAssignments)
+      .where(eq(commissionAssignments.id, input.assignmentId))
+      .limit(1);
+    if (!previewAssign) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر تصحيح إسناد خطة العمولة",
+          why: `لم يُعثر على سجل إسناد بالمعرّف #${input.assignmentId}`,
+          doThis: "حدّث لوحة الإسناد وتحقق من بقاء الإسناد قبل إعادة المحاولة",
+        }),
+      });
+    }
+
+    // Lock employees BEFORE commissionAssignments to match assignPlan's lock order.
+    const [emp] = await tx
+      .select({ id: employees.id, branchId: employees.branchId, userId: employees.userId })
+      .from(employees)
+      .where(eq(employees.id, previewAssign.employeeId))
+      .for("update")
+      .limit(1);
+    if (!emp) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر تصحيح إسناد خطة العمولة",
+          why: `الموظف المرتبط بالإسناد (#${previewAssign.employeeId}) غير موجود في سجل الموظفين`,
+          doThis: "حدّث الصفحة وراجع ملف الموظف في شاشة الموارد البشرية",
+        }),
+      });
+    }
+
+    const [a] = await tx
+      .select()
+      .from(commissionAssignments)
+      .where(eq(commissionAssignments.id, input.assignmentId))
+      .for("update");
+    if (!a) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر تصحيح إسناد خطة العمولة",
+          why: `لم يُعثر على سجل إسناد بالمعرّف #${input.assignmentId}`,
+          doThis: "حدّث لوحة الإسناد وتحقق من بقاء الإسناد قبل إعادة المحاولة",
+        }),
+      });
+    }
+    if (scopedBranchId != null && Number(emp.branchId) !== scopedBranchId) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "غير مصرّح بتصحيح إسناد هذا الموظف",
+          why: "الموظف يتبع فرعاً آخر خارج نطاق صلاحية فرعك",
+          doThis: "اطلب من مدير فرع الموظف أو الإدارة المركزية تنفيذ التصحيح",
+        }),
+      });
+    }
+    assertNotSelfBeneficiary(verifiedActor, emp.userId, {
+      what: "غير مصرّح بتعديل إسناد خطة عمولتك بنفسك",
+      why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر تعديل خطة عمولتك الشخصية بنفسك لغير المالك النشط",
+      doThis: "اطلب من مالك النظام أو مسؤول مخوّل آخر تصحيح الإسناد",
+    });
+
+    await assertCommissionPeriodMutableTx(tx, a.effectiveFrom, { checkOnOrAfter: true });
+
+    if (Number(a.planId) === Number(input.planId)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "لا يوجد تغيير في خطة العمولة المختارة",
+          why: "الخطة الجديدة مطابقة للخطة المُسنَدة حالياً للموظف",
+          doThis: "اختر خطة عمولة مختلفة أو أغلق نافذة التصحيح",
+        }),
+      });
+    }
+    const [newPlan] = await tx
+      .select()
+      .from(commissionPlans)
+      .where(eq(commissionPlans.id, input.planId))
+      .limit(1);
+    if (!newPlan) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر استبدال خطة العمولة",
+          why: `لم يُعثر على خطة عمولات بالمعرّف #${input.planId}`,
+          doThis: "حدّث قائمة الخطط واختر خطة قائمة ثم أعد الحفظ",
+        }),
+      });
+    }
+    if (!newPlan.isActive) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "لا يمكن إسناد خطة عمولة معطّلة",
+          why: `الخطة «${newPlan.name}» غير فعّالة حالياً`,
+          doThis: "فعّل الخطة أولاً من تبويب خطط العمولات أو اختر خطة فعّالة أخرى",
+        }),
+      });
+    }
+
+    const oldPlanId = Number(a.planId);
+    await tx
+      .update(commissionAssignments)
+      .set({ planId: input.planId })
+      .where(eq(commissionAssignments.id, input.assignmentId));
+
+    const openDrafts = await tx
+      .select({ id: commissionRuns.id, period: commissionRuns.period, notes: commissionRuns.notes })
+      .from(commissionRuns)
+      .where(
+        and(
+          eq(commissionRuns.status, "draft"),
+          sql`${commissionRuns.period} >= ${a.effectiveFrom}`,
+        ),
+      )
+      .for("update");
+    const affectedDraftPeriods: string[] = [];
+    for (const dr of openDrafts) {
+      if (a.effectiveTo != null && dr.period > a.effectiveTo) continue;
+      affectedDraftPeriods.push(dr.period);
+      const curNotes = String(dr.notes ?? "").trim();
+      if (!curNotes.includes(PLAN_UPDATED_NEEDS_RECOMPUTE_MARKER)) {
+        const nextNotes = curNotes
+          ? `${curNotes} | ${PLAN_UPDATED_NEEDS_RECOMPUTE_MARKER}`
+          : PLAN_UPDATED_NEEDS_RECOMPUTE_MARKER;
+        await tx
+          .update(commissionRuns)
+          .set({ notes: nextNotes })
+          .where(eq(commissionRuns.id, dr.id));
+      }
+    }
+
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: emp.branchId != null ? Number(emp.branchId) : actor.branchId },
+      {
+        action: "commissions.replaceAssignment",
+        entityType: "commissionAssignment",
+        entityId: input.assignmentId,
+        oldValue: { planId: oldPlanId, effectiveFrom: a.effectiveFrom, effectiveTo: a.effectiveTo },
+        newValue: {
+          planId: input.planId,
+          effectiveFrom: a.effectiveFrom,
+          reason: input.reason?.trim() || null,
+          affectedDraftPeriods,
+        },
+      },
+    );
+
+    return {
+      assignmentId: Number(a.id),
+      employeeId: Number(a.employeeId),
+      oldPlanId,
+      newPlanId: input.planId,
+      effectiveFrom: a.effectiveFrom,
+      affectedDraftPeriods,
+    };
+  });
+}
+
+export interface CancelAssignmentInput {
+  assignmentId: number;
+  reason?: string | null;
+}
+
+/**
+ * إلغاء إسناد خطة خاطئ بالكامل من شهر بدايته حين لا توجد تشغيلة عمولات معتمدة لشهر البداية أو ما بعده.
+ */
+export async function cancelAssignment(
+  input: CancelAssignmentInput,
+  actor: Actor,
+  scopedBranchId: number | null = null,
+): Promise<{
+  cancelled: true;
+  assignmentId: number;
+  employeeId: number;
+  effectiveFrom: string;
+  affectedDraftPeriods: string[];
+}> {
+  return withTx(async (tx) => {
+    const verifiedActor = await resolveSelfDealingActorTx(tx, actor);
+    const [previewAssign] = await tx
+      .select({ employeeId: commissionAssignments.employeeId })
+      .from(commissionAssignments)
+      .where(eq(commissionAssignments.id, input.assignmentId))
+      .limit(1);
+    if (!previewAssign) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر إلغاء إسناد خطة العمولة",
+          why: `لم يُعثر على سجل إسناد بالمعرّف #${input.assignmentId}`,
+          doThis: "حدّث لوحة الإسناد وتحقق مما إذا كان الإسناد قد أُلغي مسبقاً",
+        }),
+      });
+    }
+
+    // Lock employees BEFORE commissionAssignments to match assignPlan's lock order.
+    const [emp] = await tx
+      .select({ id: employees.id, branchId: employees.branchId, userId: employees.userId })
+      .from(employees)
+      .where(eq(employees.id, previewAssign.employeeId))
+      .for("update")
+      .limit(1);
+    if (!emp) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر إلغاء إسناد خطة العمولة",
+          why: `الموظف المرتبط بالإسناد (#${previewAssign.employeeId}) غير موجود في سجل الموظفين`,
+          doThis: "حدّث الصفحة وراجع ملف الموظف في شاشة الموارد البشرية",
+        }),
+      });
+    }
+
+    const [a] = await tx
+      .select()
+      .from(commissionAssignments)
+      .where(eq(commissionAssignments.id, input.assignmentId))
+      .for("update");
+    if (!a) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر إلغاء إسناد خطة العمولة",
+          why: `لم يُعثر على سجل إسناد بالمعرّف #${input.assignmentId}`,
+          doThis: "حدّث لوحة الإسناد وتحقق مما إذا كان الإسناد قد أُلغي مسبقاً",
+        }),
+      });
+    }
+    if (scopedBranchId != null && Number(emp.branchId) !== scopedBranchId) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "غير مصرّح بإلغاء إسناد هذا الموظف",
+          why: "الموظف يتبع فرعاً آخر خارج نطاق صلاحية فرعك",
+          doThis: "اطلب من مدير فرع الموظف أو الإدارة المركزية إلغاء الإسناد",
+        }),
+      });
+    }
+    assertNotSelfBeneficiary(verifiedActor, emp.userId, {
+      what: "غير مصرّح بإلغاء إسناد خطة عمولتك بنفسك",
+      why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر إلغاء خطة عمولتك الشخصية بنفسك لغير المالك النشط",
+      doThis: "اطلب من مالك النظام أو مسؤول مخوّل آخر إلغاء الإسناد",
+    });
+
+    await assertCommissionPeriodMutableTx(tx, a.effectiveFrom, { checkOnOrAfter: true });
+
+    await tx
+      .delete(commissionAssignments)
+      .where(eq(commissionAssignments.id, input.assignmentId));
+
+    const openDrafts = await tx
+      .select({ id: commissionRuns.id, period: commissionRuns.period, notes: commissionRuns.notes })
+      .from(commissionRuns)
+      .where(
+        and(
+          eq(commissionRuns.status, "draft"),
+          sql`${commissionRuns.period} >= ${a.effectiveFrom}`,
+        ),
+      )
+      .for("update");
+    const affectedDraftPeriods: string[] = [];
+    for (const dr of openDrafts) {
+      if (a.effectiveTo != null && dr.period > a.effectiveTo) continue;
+      affectedDraftPeriods.push(dr.period);
+      const curNotes = String(dr.notes ?? "").trim();
+      if (!curNotes.includes(PLAN_UPDATED_NEEDS_RECOMPUTE_MARKER)) {
+        const nextNotes = curNotes
+          ? `${curNotes} | ${PLAN_UPDATED_NEEDS_RECOMPUTE_MARKER}`
+          : PLAN_UPDATED_NEEDS_RECOMPUTE_MARKER;
+        await tx
+          .update(commissionRuns)
+          .set({ notes: nextNotes })
+          .where(eq(commissionRuns.id, dr.id));
+      }
+    }
+
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: emp.branchId != null ? Number(emp.branchId) : actor.branchId },
+      {
+        action: "commissions.cancelAssignment",
+        entityType: "commissionAssignment",
+        entityId: input.assignmentId,
+        oldValue: {
+          employeeId: Number(a.employeeId),
+          planId: Number(a.planId),
+          effectiveFrom: a.effectiveFrom,
+          effectiveTo: a.effectiveTo,
+        },
+        newValue: {
+          cancelled: true,
+          reason: input.reason?.trim() || null,
+          affectedDraftPeriods,
+        },
+      },
+    );
+
+    return {
+      cancelled: true as const,
+      assignmentId: Number(a.id),
+      employeeId: Number(a.employeeId),
+      effectiveFrom: a.effectiveFrom,
+      affectedDraftPeriods,
+    };
   });
 }

@@ -12,11 +12,13 @@ import { PeriodFilter, DEFAULT_PERIOD, ymd, type PeriodValue } from "@/component
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { fmtAr, D } from "@/lib/money";
+import { notify } from "@/lib/notify";
 import { exportSheets, type SheetSpec } from "@/lib/export";
 import { printTreasuryReportA4 } from "@/lib/printing/printTreasuryReportA4";
+import { printDayCloseThermal } from "@/lib/printing/thermalAdminReceipts";
 import { CopyButton, CopyInline } from "@/components/CopyButton";
 import { fmtDateTime } from "@/lib/date";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Receipt } from "lucide-react";
 
 type TS = RouterOutputs["reports"]["treasurySummary"];
 type TStmt = RouterOutputs["reports"]["treasuryStatement"];
@@ -187,11 +189,31 @@ export default function TreasuryReport() {
       totalOut: ts.totalOut,
       net: ts.net,
       cashNet: ts.cashNet,
+      openingBalance: stmt?.openingBalance ?? null,
+      closingBalance: stmt?.closingBalance ?? null,
       shiftsCount: ts.shifts.count,
       totalCounted: ts.shifts.totalCounted,
       totalVariance: ts.shifts.totalVariance,
     });
-    if (!opened) alert("حجب المتصفح نافذة الطباعة. اسمح بالنوافذ المنبثقة ثم أعد المحاولة.");
+    if (!opened) notify.err("حجب المتصفح نافذة الطباعة. اسمح بالنوافذ المنبثقة ثم أعد المحاولة.");
+  }
+
+  function onPrintThermal() {
+    if (!ts) return;
+    void printDayCloseThermal({
+      title: "ملخص تقرير الخزينة",
+      periodLabel: `${period.from} ← ${period.to}`,
+      branchLabel,
+      openingBalance: stmt?.openingBalance ?? null,
+      closingBalance: stmt?.closingBalance ?? null,
+      totalIn: ts.totalIn,
+      totalOut: ts.totalOut,
+      net: ts.net,
+      methods: ts.methods.map((m) => ({ label: m.label, in: m.in, out: m.out, net: m.net })),
+      shiftsCount: ts.shifts.count,
+      totalCounted: ts.shifts.totalCounted,
+      totalVariance: ts.shifts.totalVariance,
+    });
   }
 
   // تنقّل سريع بين الفترات المتجاورة (يوم سابق/تالي) — يزيح كامل نافذة [from,to] بنفس طولها،
@@ -436,7 +458,12 @@ export default function TreasuryReport() {
       kpis={kpis}
       actions={
         ts ? (
-          <CopyButton value={summaryText} title="نسخ المُلخَّص" size="sm" variant="outline" />
+          <div className="flex items-center gap-1.5">
+            <Button variant="outline" size="sm" onClick={onPrintThermal}>
+              <Receipt aria-hidden className="size-3.5" /> طباعة حرارية 80مم
+            </Button>
+            <CopyButton value={summaryText} title="نسخ المُلخَّص" size="sm" variant="outline" />
+          </div>
         ) : null
       }
       onExport={onExport}

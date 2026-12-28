@@ -21,8 +21,8 @@ export const DECISION_SOURCE_CONTINUATIONS: Readonly<Record<string, string>> = {
   "gifts.request": "/gifts",
   "cash.missedDailyCount": "/treasury?tab=daily-reconciliation",
   "payroll.run": "/hr?tab=payroll",
-  "stocktake.session": "/inventory?tab=stock",
-  "digitalCards.lossRefund": "/digital-cards?tab=pricing",
+  "stocktake.session": "/inventory?tab=stocktakes",
+  "digitalCards.lossRefund": "/invoices",
   "hrEnterprise.penalty": "/hr?tab=employees",
   "hrEnterprise.contract": "/hr?tab=employees",
 };

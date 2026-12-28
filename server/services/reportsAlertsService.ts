@@ -152,7 +152,7 @@ async function computeManagementAlerts(opts: {
         title: "تعذّر التحقق من مصدر مالي — النتائج أدناه غير مكتملة",
         count: 1,
         amount: null,
-        href: "/reports/tools",
+        href: "/closing?tab=reconcile",
         actionLabel: "فحص سلامة التقارير",
       });
       return fallback;

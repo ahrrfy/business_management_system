@@ -9,6 +9,7 @@ import {
   recomputeRunTotals,
 } from "./helpers";
 import { suggestDeductionsTx } from "../advances";
+import { recomputeDraftPayrollItemTx } from "./recomputeDraftItem";
 
 /**
  * REPEATABLE READ keeps the transaction's first plain snapshot even after a
@@ -19,12 +20,74 @@ async function recomputeRunTotalsCurrentTx(tx: Tx, runId: number): Promise<void>
   await recomputeRunTotals(tx, runId, { lockForUpdate: true });
 }
 
+function computeCandidateAdvanceDeduction(
+  item: {
+    snapshotVersion: number | null;
+    gross: string;
+    spotBonus: string | null;
+    leaveEncashment: string | null;
+    overtime: string;
+    commission: string;
+    deductions: string;
+    wageReduction: string;
+    advanceDeduction: string;
+    socialSecurityEmployee: string;
+    incomeTax: string;
+  },
+  suggestedAdvance: Decimal,
+) {
+  const statutoryDeduction = round2(
+    money(item.socialSecurityEmployee).plus(money(item.incomeTax)),
+  );
+  const wageReduction = money(item.wageReduction);
+  const oldAdvance = money(item.advanceDeduction);
+  const manualExtraDeduction = Decimal.max(
+    0,
+    round2(
+      money(item.deductions)
+        .minus(oldAdvance)
+        .minus(statutoryDeduction)
+        .minus(wageReduction),
+    ),
+  );
+  const effectiveGross = effectivePayrollItemGross(item);
+  const grossEarned = round2(
+    effectiveGross.plus(money(item.overtime)).plus(money(item.commission)),
+  );
+  const absorbableWage = Decimal.max(
+    0,
+    round2(
+      grossEarned
+        .minus(wageReduction)
+        .minus(statutoryDeduction)
+        .minus(manualExtraDeduction),
+    ),
+  );
+  const newAdvanceDeduction = round2(
+    Decimal.min(suggestedAdvance, absorbableWage),
+  );
+  return {
+    statutoryDeduction,
+    wageReduction,
+    oldAdvance,
+    manualExtraDeduction,
+    effectiveGross,
+    newAdvanceDeduction,
+  };
+}
+
 /**
  * مزامنة تلقائية لاستقطاعات السلف لجميع بنود مسيّر الرواتب (حالة draft فقط).
- * يُستدعى داخل معاملة الاعتماد `approveRun` لضمان التقاط أي سلفة مُنحت أو اعتُمدت أو أُلغيت
- * بين وقت توليد المسودة ووقت اعتمادها النهائي — حماية مالية حاسمة تمنع خروج نقد الراتب دون استقطاع السلف.
+ * يُستدعى داخل معاملة الاعتماد `approveRun` (التي تحمل قفل Step 4 `employees FOR UPDATE` مسبقاً)
+ * لضمان التقاط أي سلفة مُنحت أو اعتُمدت أو أُلغيت بين توليد المسودة واعتمادها دون كسر ترتيب الأقفال.
+ * عند تغيّر استقطاع السلفة لبند v2 حديث (`penaltySnapshotComplete === true`) يمر عبر
+ * `recomputeDraftPayrollItemTx` لصون شلال الأولوية (0–5) وتخصيصات العقوبات؛ وعند عدم تغيّر السلفة
+ * لا يُحدث أي تعديل فلا يمسّ لقطات v1 التاريخية ولا تخصيصات الأشهر المعاد فتحها.
  */
-export async function syncAllAdvancesForDraftRunTx(tx: Tx, runId: number): Promise<boolean> {
+export async function syncAllAdvancesForDraftRunTx(
+  tx: Tx,
+  runId: number,
+): Promise<boolean> {
   const [run] = await tx
     .select({
       id: payrollRuns.id,
@@ -54,65 +117,56 @@ export async function syncAllAdvancesForDraftRunTx(tx: Tx, runId: number): Promi
   if (items.length === 0) return false;
 
   const employeeIds = items.map((i) => Number(i.employeeId));
-  const advanceMap = await suggestDeductionsTx(
-    tx,
-    employeeIds,
-    run.period,
-    { lockCurrent: true },
-  );
+  const advanceMap = await suggestDeductionsTx(tx, employeeIds, run.period, {
+    lockCurrent: true,
+  });
 
   let hasChanges = false;
+  let needsLegacyTotalsRecompute = false;
 
   for (const item of items) {
     const empId = Number(item.employeeId);
-    const suggestedAdvance = advanceMap.get(empId)?.suggested ?? new Decimal(0);
+    const suggestedAdvance =
+      advanceMap.get(empId)?.suggested ?? new Decimal(0);
+    const calc = computeCandidateAdvanceDeduction(item, suggestedAdvance);
 
-    const statutoryDeduction = round2(
-      money(item.socialSecurityEmployee).plus(money(item.incomeTax)),
-    );
-    const wageReduction = money(item.wageReduction);
-    const oldAdvance = money(item.advanceDeduction);
-    const manualExtraDeduction = Decimal.max(
-      0,
-      round2(money(item.deductions).minus(oldAdvance).minus(statutoryDeduction).minus(wageReduction)),
-    );
-    const effectiveGross = effectivePayrollItemGross(item);
-    const grossEarned = round2(
-      effectiveGross.plus(money(item.overtime)).plus(money(item.commission)),
-    );
-    const absorbableWage = Decimal.max(
-      0,
-      round2(grossEarned.minus(wageReduction).minus(statutoryDeduction).minus(manualExtraDeduction)),
-    );
-
-    const newAdvanceDeduction = round2(Decimal.min(suggestedAdvance, absorbableWage));
-
-    // المسودة إسقاط قابل لإعادة الحساب؛ يجب أن تعكس المصدر بالزيادة والنقصان معاً.
-    if (!newAdvanceDeduction.eq(oldAdvance)) {
-      const newDeductions = round2(
-        newAdvanceDeduction.plus(statutoryDeduction).plus(wageReduction).plus(manualExtraDeduction),
-      );
-      const newNet = computeNet(
-        effectiveGross,
-        money(item.overtime),
-        money(item.commission),
-        newDeductions,
-      );
-
-      await tx
-        .update(payrollItems)
-        .set({
-          advanceDeduction: toDbMoney(newAdvanceDeduction),
-          deductions: toDbMoney(newDeductions),
-          net: toDbMoney(newNet),
-        })
-        .where(eq(payrollItems.id, Number(item.id)));
-
+    if (!calc.newAdvanceDeduction.eq(calc.oldAdvance)) {
+      if (Boolean(item.penaltySnapshotComplete)) {
+        await recomputeDraftPayrollItemTx(tx, {
+          employeeId: empId,
+          runId,
+          itemId: Number(item.id),
+          preserveStatutory: true,
+          employeeAlreadyLocked: true,
+        });
+      } else {
+        const newDeductions = round2(
+          calc.newAdvanceDeduction
+            .plus(calc.statutoryDeduction)
+            .plus(calc.wageReduction)
+            .plus(calc.manualExtraDeduction),
+        );
+        const newNet = computeNet(
+          calc.effectiveGross,
+          money(item.overtime),
+          money(item.commission),
+          newDeductions,
+        );
+        await tx
+          .update(payrollItems)
+          .set({
+            advanceDeduction: toDbMoney(calc.newAdvanceDeduction),
+            deductions: toDbMoney(newDeductions),
+            net: toDbMoney(newNet),
+          })
+          .where(eq(payrollItems.id, Number(item.id)));
+        needsLegacyTotalsRecompute = true;
+      }
       hasChanges = true;
     }
   }
 
-  if (hasChanges) {
+  if (needsLegacyTotalsRecompute) {
     await recomputeRunTotalsCurrentTx(tx, runId);
   }
 
@@ -121,15 +175,15 @@ export async function syncAllAdvancesForDraftRunTx(tx: Tx, runId: number): Promi
 
 /**
  * مزامنة تلقائية فورية لسلفة موظف في أي مسودة مسيّر رواتب مفتوحة.
- * تُستدعى فور تفعيل السلفة (`activateAdvanceForApprovedVoucherTx`) أو إلغائها (`cancelAdvance`).
+ * المُستدعي يملك قفل `employees(employeeId) FOR UPDATE` مسبقاً ⇒ نقفل `payrollRuns -> payrollItems -> advances`.
+ * للبنود الحديثة (`penaltySnapshotComplete === true`) نمرّ عبر `recomputeDraftPayrollItemTx`
+ * لصون شلال الأولوية (0–5) وتخصيصات العقوبات مع `employeeAlreadyLocked: true`.
  */
 export async function autoSyncEmployeeAdvanceToDraftPayrollTx(
   tx: Tx,
   employeeId: number,
   payrollPeriod?: string,
 ): Promise<void> {
-  // The activating caller owns the employee aggregate. Lock run heads first,
-  // then their items, then the advance rows: E → R → item → advances.
   const draftRuns = await tx
     .select({
       id: payrollRuns.id,
@@ -157,6 +211,7 @@ export async function autoSyncEmployeeAdvanceToDraftPayrollTx(
       revisionNo: payrollItems.revisionNo,
       employeeId: payrollItems.employeeId,
       snapshotVersion: payrollItems.snapshotVersion,
+      penaltySnapshotComplete: payrollItems.penaltySnapshotComplete,
       gross: payrollItems.gross,
       spotBonus: payrollItems.spotBonus,
       leaveEncashment: payrollItems.leaveEncashment,
@@ -177,7 +232,8 @@ export async function autoSyncEmployeeAdvanceToDraftPayrollTx(
     )
     .orderBy(payrollItems.runId, payrollItems.id)
     .for("update");
-  const affectedRuns = new Set<number>();
+
+  const legacyAffectedRuns = new Set<number>();
 
   for (const run of draftRuns) {
     const draftItems = lockedItems.filter(
@@ -187,78 +243,51 @@ export async function autoSyncEmployeeAdvanceToDraftPayrollTx(
         Number(item.employeeId) === employeeId,
     );
     if (draftItems.length === 0) continue;
-    const advanceMap = await suggestDeductionsTx(
-      tx,
-      [employeeId],
-      run.period,
-      { lockCurrent: true },
-    );
+    const advanceMap = await suggestDeductionsTx(tx, [employeeId], run.period, {
+      lockCurrent: true,
+    });
     const suggestedAdvance =
       advanceMap.get(employeeId)?.suggested ?? new Decimal(0);
+
     for (const item of draftItems) {
-      const statutoryDeduction = round2(
-        money(item.socialSecurityEmployee).plus(money(item.incomeTax)),
-      );
-      const wageReduction = money(item.wageReduction);
-      const oldAdvance = money(item.advanceDeduction);
-      const manualExtraDeduction = Decimal.max(
-        0,
-        round2(
-          money(item.deductions)
-            .minus(oldAdvance)
-            .minus(statutoryDeduction)
-            .minus(wageReduction),
-        ),
-      );
-      const effectiveGross = effectivePayrollItemGross(item);
-      const grossEarned = round2(
-        effectiveGross
-          .plus(money(item.overtime))
-          .plus(money(item.commission)),
-      );
-      const absorbableWage = Decimal.max(
-        0,
-        round2(
-          grossEarned
-            .minus(wageReduction)
-            .minus(statutoryDeduction)
-            .minus(manualExtraDeduction),
-        ),
-      );
-
-      const newAdvanceDeduction = round2(
-        Decimal.min(suggestedAdvance, absorbableWage),
-      );
-
-      if (!newAdvanceDeduction.eq(oldAdvance)) {
-        const newDeductions = round2(
-          newAdvanceDeduction
-            .plus(statutoryDeduction)
-            .plus(wageReduction)
-            .plus(manualExtraDeduction),
-        );
-        const newNet = computeNet(
-          effectiveGross,
-          money(item.overtime),
-          money(item.commission),
-          newDeductions,
-        );
-
-        await tx
-          .update(payrollItems)
-          .set({
-            advanceDeduction: toDbMoney(newAdvanceDeduction),
-            deductions: toDbMoney(newDeductions),
-            net: toDbMoney(newNet),
-          })
-          .where(eq(payrollItems.id, Number(item.itemId)));
-
-        affectedRuns.add(Number(item.runId));
+      const calc = computeCandidateAdvanceDeduction(item, suggestedAdvance);
+      if (!calc.newAdvanceDeduction.eq(calc.oldAdvance)) {
+        if (Boolean(item.penaltySnapshotComplete)) {
+          await recomputeDraftPayrollItemTx(tx, {
+            employeeId,
+            runId: Number(run.id),
+            itemId: Number(item.itemId),
+            preserveStatutory: true,
+            employeeAlreadyLocked: true,
+          });
+        } else {
+          const newDeductions = round2(
+            calc.newAdvanceDeduction
+              .plus(calc.statutoryDeduction)
+              .plus(calc.wageReduction)
+              .plus(calc.manualExtraDeduction),
+          );
+          const newNet = computeNet(
+            calc.effectiveGross,
+            money(item.overtime),
+            money(item.commission),
+            newDeductions,
+          );
+          await tx
+            .update(payrollItems)
+            .set({
+              advanceDeduction: toDbMoney(calc.newAdvanceDeduction),
+              deductions: toDbMoney(newDeductions),
+              net: toDbMoney(newNet),
+            })
+            .where(eq(payrollItems.id, Number(item.itemId)));
+          legacyAffectedRuns.add(Number(run.id));
+        }
       }
     }
   }
 
-  for (const rId of Array.from(affectedRuns).sort((left, right) => left - right)) {
-    await recomputeRunTotalsCurrentTx(tx, rId);
+  for (const runId of Array.from(legacyAffectedRuns)) {
+    await recomputeRunTotalsCurrentTx(tx, runId);
   }
 }

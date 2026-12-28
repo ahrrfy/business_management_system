@@ -1,12 +1,6 @@
 import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAccess";
 import { BarcodeDisplay } from "@/components/BarcodeDisplay";
 import { DeviceLinkCard } from "@/components/hr/DeviceLinkCard";
-import { EmployeeCompensationHubTab } from "@/components/hr/EmployeeCompensationHubTab";
-import { EmployeeStatementCard } from "@/components/hr/EmployeeStatementCard";
-import { EmployeeDocumentsTab } from "@/components/hr/EmployeeDocumentsTab";
-import { EmployeeContractsTab } from "@/components/hr/EmployeeContractsTab";
-import { EmployeeCustodyTab } from "@/components/hr/EmployeeCustodyTab";
-import { EmployeeTransfersPanel } from "@/components/hr/EmployeeTransfersPanel";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -20,10 +14,45 @@ import { notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
 import { type EmployeeEducation, payTypeLabel } from "@shared/hr";
 import { ACTION_LABELS } from "@shared/actionLabels";
-import { useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { AlertTriangle } from "lucide-react";
-import { Link, useLocation, useParams } from "wouter";
+import { Link, useLocation, useParams, useSearch } from "wouter";
 import { PageHeader } from "@/components/PageHeader";
+
+const EmployeeCompensationHubTab = lazy(() =>
+  import("@/components/hr/EmployeeCompensationHubTab").then((m) => ({
+    default: m.EmployeeCompensationHubTab,
+  })),
+);
+const EmployeeStatementCard = lazy(() =>
+  import("@/components/hr/EmployeeStatementCard").then((m) => ({
+    default: m.EmployeeStatementCard,
+  })),
+);
+const EmployeeDocumentsTab = lazy(() =>
+  import("@/components/hr/EmployeeDocumentsTab").then((m) => ({
+    default: m.EmployeeDocumentsTab,
+  })),
+);
+const EmployeeContractsTab = lazy(() =>
+  import("@/components/hr/EmployeeContractsTab").then((m) => ({
+    default: m.EmployeeContractsTab,
+  })),
+);
+const EmployeeCustodyTab = lazy(() =>
+  import("@/components/hr/EmployeeCustodyTab").then((m) => ({
+    default: m.EmployeeCustodyTab,
+  })),
+);
+const EmployeeTransfersPanel = lazy(() =>
+  import("@/components/hr/EmployeeTransfersPanel").then((m) => ({
+    default: m.EmployeeTransfersPanel,
+  })),
+);
+
+function TabSectionFallback() {
+  return <div className="p-4 text-xs text-muted-foreground">{ACTION_LABELS.loading}</div>;
+}
 
 /** أعمدة المؤهلات الدراسية — قائمةُ صفوفٍ متجانسة داخل تبويب البيانات الشخصية والوثائق. */
 const educationColumns: ColumnDef<EmployeeEducation, unknown>[] = [
@@ -38,28 +67,48 @@ function Field({ label, value, dir }: { label: string; value: React.ReactNode; d
   return (
     <div>
       <div className="text-muted-foreground text-xs">{label}</div>
-      <div dir={dir}>{value ?? "—"}</div>
+      <div dir={dir} className={dir === "ltr" ? "text-right tabular-nums" : undefined}>
+        {value ?? "—"}
+      </div>
     </div>
   );
 }
+
+const VALID_EMPLOYEE_TABS = ["compensation", "overview", "contracts", "custody", "profile"] as const;
 
 export default function EmployeeDetail() {
   const { can } = useCatalogPeopleOperationAccess();
   const params = useParams();
   const id = Number(params.id);
   const [, navigate] = useLocation();
+  const search = useSearch();
   const utils = trpc.useUtils();
   const q = trpc.employees.get.useQuery({ id }, { enabled: can("employees.get") && Number.isFinite(id) });
   const usage = trpc.employees.usage.useQuery({ id }, { enabled: can("employees.usage") && Number.isFinite(id) });
   const me = trpc.auth.me.useQuery();
   const isAdmin = me.data?.role === "admin";
   const isOwner = me.data?.isOwner === true;
-  const [tab, setTab] = useState(() => {
-    const requested = new URLSearchParams(window.location.search).get("tab");
-    return requested && ["compensation", "overview", "contracts", "custody", "profile"].includes(requested)
+  const parseTabFromSearch = (s: string) => {
+    const requested = new URLSearchParams(s).get("tab");
+    return requested && (VALID_EMPLOYEE_TABS as readonly string[]).includes(requested)
       ? requested
       : "compensation";
-  });
+  };
+  const [tab, setTabState] = useState(() => parseTabFromSearch(search));
+  useEffect(() => {
+    const next = parseTabFromSearch(search);
+    setTabState(next);
+  }, [search]);
+  const setTab = (next: string) => {
+    setTabState(next);
+    if (typeof window !== "undefined") {
+      const sp = new URLSearchParams(window.location.search);
+      if (next === "compensation") sp.delete("tab");
+      else sp.set("tab", next);
+      const qs = sp.toString();
+      window.history.replaceState(null, "", qs ? `${window.location.pathname}?${qs}` : window.location.pathname);
+    }
+  };
 
   const refresh = async () => {
     await Promise.all([utils.employees.get.invalidate({ id }), utils.employees.list.invalidate()]);
@@ -115,8 +164,16 @@ export default function EmployeeDetail() {
             </div>
           </div>
           <div className="flex items-center gap-1.5 flex-wrap">
-            {can("employees.update") && <Link href={`/hr/employees/${id}/edit`}><Button variant="outline" size="sm">تعديل</Button></Link>}
-            {can("employees.clearance") && <Link href={`/hr/offboarding?employee=${id}`}><Button variant="outline" size="sm">فحص إخلاء الطرف</Button></Link>}
+            {can("employees.update") && (
+              <Button asChild variant="outline" size="sm">
+                <Link href={`/hr/employees/${id}/edit`}>تعديل</Link>
+              </Button>
+            )}
+            {can("employees.clearance") && (
+              <Button asChild variant="outline" size="sm">
+                <Link href={`/hr/offboarding?employee=${id}`}>فحص إخلاء الطرف</Link>
+              </Button>
+            )}
             {e.employmentStatus === "active" ? (
               <Button
                 variant="outline"
@@ -151,9 +208,14 @@ export default function EmployeeDetail() {
               >إعادة للعمل</Button>
             )}
             {!isTerminated && can("promotions.createTermination") && (
-              <Link href={`/hr?tab=promotions&sub=terminations&employee=${id}`}>
-                <Button variant="outline" size="sm" className="text-destructive" title="يُنفَّذ من مسار إنهاء الخدمة الرسميّ — بتسوية مستحقات واعتماد ثانٍ">إنهاء الخدمة</Button>
-              </Link>
+              <Button asChild variant="outline" size="sm" className="text-destructive">
+                <Link
+                  href={`/hr?tab=promotions&sub=terminations&employee=${id}`}
+                  title="يُنفَّذ من مسار إنهاء الخدمة الرسميّ — بتسوية مستحقات واعتماد ثانٍ"
+                >
+                  إنهاء الخدمة
+                </Link>
+              </Button>
             )}
           </div>
         </CardContent>
@@ -196,19 +258,21 @@ export default function EmployeeDetail() {
         </TabsList>
 
         <TabsContent value="compensation" className="space-y-3">
-          <EmployeeCompensationHubTab
-            employeeId={id}
-            employeeName={e.fullName}
-            branchName={e.branchName ?? null}
-            jobTitle={e.position ?? null}
-            branchId={e.branchId ?? null}
-            payType={e.payType}
-            basicSalary={e.salary}
-            allowances={e.allowances}
-            dayRates={dayRates}
-            annualLeaveBalance={e.annualLeaveBalance}
-            currentUserId={me.data?.id}
-          />
+          <Suspense fallback={<TabSectionFallback />}>
+            <EmployeeCompensationHubTab
+              employeeId={id}
+              employeeName={e.fullName}
+              branchName={e.branchName ?? null}
+              jobTitle={e.position ?? null}
+              branchId={e.branchId ?? null}
+              payType={e.payType}
+              basicSalary={e.salary}
+              allowances={e.allowances}
+              dayRates={dayRates}
+              annualLeaveBalance={e.annualLeaveBalance}
+              currentUserId={me.data?.id}
+            />
+          </Suspense>
         </TabsContent>
 
         <TabsContent value="overview" className="space-y-3">
@@ -238,7 +302,9 @@ export default function EmployeeDetail() {
             </Card>
           </div>
 
-          <EmployeeStatementCard employeeId={id} phone={e.phone} />
+          <Suspense fallback={<TabSectionFallback />}>
+            <EmployeeStatementCard employeeId={id} phone={e.phone} />
+          </Suspense>
 
           <DeviceLinkCard employeeId={id} employeeName={e.fullName} hireDate={e.hireDate} links={e.deviceLinks ?? []} isTerminated={isTerminated} onChanged={refresh} />
 
@@ -279,30 +345,34 @@ export default function EmployeeDetail() {
         </TabsContent>
 
         <TabsContent value="contracts" className="space-y-3">
-          <EmployeeContractsTab
-            employeeId={id}
-            defaultSalary={e.salary}
-            defaultAllowances={e.allowances}
-            defaultJobTitle={e.position}
-          />
-          <Card>
-            <CardHeader className="py-3">
-              <CardTitle className="text-sm font-bold">التنقلات الإدارية بين الفروع والأقسام</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <EmployeeTransfersPanel
-                employeeId={id}
-                branchId={e.branchId ?? undefined}
-                effectiveUserId={me.data?.id}
-                isOwner={isOwner}
-                can={can}
-              />
-            </CardContent>
-          </Card>
+          <Suspense fallback={<TabSectionFallback />}>
+            <EmployeeContractsTab
+              employeeId={id}
+              defaultSalary={e.salary}
+              defaultAllowances={e.allowances}
+              defaultJobTitle={e.position}
+            />
+            <Card>
+              <CardHeader className="py-3">
+                <CardTitle className="text-sm font-bold">التنقلات الإدارية بين الفروع والأقسام</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <EmployeeTransfersPanel
+                  employeeId={id}
+                  branchId={e.branchId ?? undefined}
+                  effectiveUserId={me.data?.id}
+                  isOwner={isOwner}
+                  can={can}
+                />
+              </CardContent>
+            </Card>
+          </Suspense>
         </TabsContent>
 
         <TabsContent value="custody">
-          <EmployeeCustodyTab employeeId={id} branchId={e.branchId ?? undefined} />
+          <Suspense fallback={<TabSectionFallback />}>
+            <EmployeeCustodyTab employeeId={id} branchId={e.branchId ?? undefined} />
+          </Suspense>
         </TabsContent>
 
         <TabsContent value="profile" className="space-y-3">
@@ -338,7 +408,9 @@ export default function EmployeeDetail() {
             </CardContent>
           </Card>
 
-          <EmployeeDocumentsTab employeeId={id} />
+          <Suspense fallback={<TabSectionFallback />}>
+            <EmployeeDocumentsTab employeeId={id} />
+          </Suspense>
         </TabsContent>
       </Tabs>
     </div>

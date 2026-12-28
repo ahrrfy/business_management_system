@@ -9,6 +9,7 @@ import { appErrorMessage } from "@shared/errors";
 import { hasOperationPolicy } from "@shared/operationPermissions";
 import { SALES_CONTROL_TYPE_LABELS, type SalesControlType } from "@shared/salesControl";
 import { salesControlFacts, type SalesControlFactsType } from "@shared/salesControlFacts";
+import { paymentMethodCompact } from "@shared/terms";
 import {
   invoiceItems,
   invoices,
@@ -511,12 +512,13 @@ export const workOrderCancellationRefundSource: DecisionSource = {
       })
       .map((r) => {
         const branchId = branchByWo.get(Number(r.workOrderId)) ?? null;
+        const methodLabel = paymentMethodCompact(r.paymentMethod);
         return buildRow(
           {
             kind: "workOrder.cancellationRefund.approve",
             id: Number(r.receiptId),
-            title: `رد عربون الغاء امر شغل ${r.orderNumber} · ${r.paymentMethod}`,
-            subkind: r.paymentMethod,
+            title: `رد عربون الغاء امر شغل ${r.orderNumber} · ${methodLabel}`,
+            subkind: methodLabel,
             party: r.customerName,
             amount: r.amount,
             branchId,

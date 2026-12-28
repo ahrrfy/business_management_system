@@ -209,8 +209,8 @@ export default function MyWork() {
   });
   const inbox = trpc.decisions.inbox.useQuery(
     {
-      branchId: branchId ? Number(branchId) : undefined,
       kind: kind || undefined,
+      branchId: branchId ? Number(branchId) : undefined,
       minAgeHours: Number(minAge) > 0 ? Number(minAge) : undefined,
       limit: 200,
       pageCursor: pageCursor?.branchId === (branchId ? Number(branchId) : null) && pageCursor?.kind === (kind || null) &&
@@ -219,6 +219,15 @@ export default function MyWork() {
         sourceCursor?.minAgeHours === (Number(minAge) > 0 ? Number(minAge) : null) ? sourceCursor : undefined,
     },
     { enabled: decisionsActive, staleTime: 15_000 },
+  );
+  // عند تصفية النوع خادمياً (لحفظ دقة الترقيم فوق 200 صف)، نحافظ على شرائح جميع الأنواع من الاستعلام غير المصفّى بالنوع.
+  const inboxChips = trpc.decisions.inbox.useQuery(
+    {
+      branchId: branchId ? Number(branchId) : undefined,
+      minAgeHours: Number(minAge) > 0 ? Number(minAge) : undefined,
+      limit: 200,
+    },
+    { enabled: decisionsActive && Boolean(kind), staleTime: 15_000 },
   );
   const notifications = trpc.notifications.list.useQuery(
     { limit: 20, unreadOnly },
@@ -304,10 +313,17 @@ export default function MyWork() {
   const failed = inbox.data?.failedSources ?? [];
   // الخادمُ قصَّ الطابورَ (أكثر من الحدّ) — لا مجرّدُ تصفيةٍ محلّية.
   const loadedCapped = inbox.data?.hasMore || pageNumber > 1;
-  // عدّادُ كلّ نوعٍ له معلَّقٌ الآن — لا كلَّ السجلّ (نوعٌ بلا صفوفٍ لا شريحةَ له).
+  // عدّادُ كلّ نوعٍ له معلَّقٌ الآن من الاستعلام غير المصفّى بالنوع كي لا تختفي شرائح الأنواع عند الفلترة.
+  const chipPending = useMemo(
+    () =>
+      ((kind ? inboxChips.data?.rows : inbox.data?.rows) ?? inbox.data?.rows ?? []).filter(
+        (r) => !decidedKeys.has(rowKey(r)),
+      ),
+    [kind, inboxChips.data?.rows, inbox.data?.rows, decidedKeys],
+  );
   const kindCounts = useMemo(() => {
     const m = new Map<string, { title: string; count: number }>();
-    for (const r of allPending) {
+    for (const r of chipPending) {
       const prev = m.get(r.kind);
       if (prev) prev.count += 1;
       else
@@ -321,10 +337,10 @@ export default function MyWork() {
       .sort(
         (a, b) => b.count - a.count || a.title.localeCompare(b.title, "ar"),
       );
-  }, [allPending]);
+  }, [chipPending]);
   const breached = allPending.filter((r) => r.sla?.breached).length;
-  const gatedKinds = inbox.data?.kinds?.length ?? 0;
-  // العرضُ النهائيّ: تصفيةُ النوع والمتأخّر محلّياً (فوريّة، بلا إعادة تحميل).
+  const gatedKinds = (kind ? inboxChips.data?.kinds : inbox.data?.kinds)?.length ?? inbox.data?.kinds?.length ?? 0;
+  // الخادمُ صفّى النوع بالفعل؛ نُبقي التصفية الاحتياطية للمتأخّر وللتوافق الفوري أثناء التحديث.
   const rows = allPending.filter(
     (r) => (!kind || r.kind === kind) && (!breachedOnly || r.sla?.breached),
   );

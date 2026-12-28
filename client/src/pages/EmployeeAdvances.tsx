@@ -29,8 +29,10 @@ import {
   type PermissionMap,
   type RoleKey,
 } from "@shared/permissions";
-import { Check, CalendarClock, HandCoins, Printer, Wallet, X } from "lucide-react";
+import { Check, CalendarClock, HandCoins, Printer, Receipt, Wallet, X } from "lucide-react";
 import { useMemo, useState } from "react";
+import { formatArabicMoneyWords } from "@shared/tafqit";
+import { printReportDoc } from "@/lib/printing/reportDoc";
 import { useSafeHrVoucherPrinter } from "@/lib/printing/triggerHrVoucherPrint";
 import {
   AdvanceDisburseDialog,
@@ -611,14 +613,24 @@ export default function EmployeeAdvances() {
           return (
             <div className="flex flex-wrap items-center gap-2">
               {canPrintReceipt && (
-                <button
-                  type="button"
-                  className="text-xs text-foreground font-medium hover:underline inline-flex items-center gap-1"
-                  title="طباعة سند الصرف"
-                  onClick={() => void printVoucher(Number(r.receiptId))}
-                >
-                  <Printer className="size-3.5" aria-hidden /> طباعة السند
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="text-xs text-foreground font-medium hover:underline inline-flex items-center gap-1"
+                    title="طباعة سند الصرف حرارياً 80مم"
+                    onClick={() => void printVoucher(Number(r.receiptId), undefined, "thermal")}
+                  >
+                    <Receipt className="size-3.5" aria-hidden /> 80مم
+                  </button>
+                  <button
+                    type="button"
+                    className="text-xs text-foreground font-medium hover:underline inline-flex items-center gap-1"
+                    title="طباعة سند الصرف A4"
+                    onClick={() => void printVoucher(Number(r.receiptId), undefined, "a4")}
+                  >
+                    <Printer className="size-3.5" aria-hidden /> A4
+                  </button>
+                </>
               )}
               {canDeferLoan && (
                 <button
@@ -707,6 +719,55 @@ export default function EmployeeAdvances() {
                 ? { onClick: () => setGrantOpen(true), label: "منح سلفة" }
                 : undefined
             }
+            printLabel="طباعة كشف سلف الموظفين"
+            printDisabled={filtered.length === 0}
+            onPrint={() => {
+              const opened = printReportDoc({
+                title: "كشف سلف وقروض الموظفين",
+                orientation: "landscape",
+                headerExtra: [
+                  { label: "الشهر", value: ignorePeriodFilter ? "كل الأشهر" : period || "كل الأشهر" },
+                  { label: "الحالة", value: status ? (STATUS_LABEL[status] ?? status) : "كل الحالات" },
+                  { label: "الفرع", value: effectiveBranchId ? (branchMap.get(effectiveBranchId) ?? `فرع #${effectiveBranchId}`) : "كل الفروع" },
+                  { label: "العدد", value: String(filtered.length) },
+                ],
+                columns: [
+                  { key: "employee", label: "الموظف" },
+                  { key: "branch", label: "الفرع" },
+                  { key: "voucher", label: "رقم السند" },
+                  { key: "classification", label: "التصنيف / شهر الخصم" },
+                  { key: "amount", label: "المبلغ", align: "left" },
+                  { key: "remaining", label: "المتبقي", align: "left" },
+                  { key: "date", label: "التاريخ" },
+                  { key: "status", label: "الحالة" },
+                ],
+                rows: filtered.map((r) => ({
+                  employee: r.employeeName,
+                  branch: r.branchName ?? "—",
+                  voucher: r.voucherNumber ?? "—",
+                  classification: advanceClassificationLabel(r),
+                  amount: `${iqd(r.amount)} د.ع`,
+                  remaining: r.financiallyDisbursed ? `${iqd(r.remaining)} د.ع` : "لم يُصرف",
+                  date: fmtDate(r.grantedAt),
+                  status: STATUS_LABEL[r.status] ?? r.status,
+                })),
+                summary: [
+                  { label: "طلبات لم تُصرف", value: `${iqd(summary.requestedUndisbursed.amount)} د.ع (${summary.requestedUndisbursed.count})` },
+                  { label: "مصروف فعلياً", value: `${iqd(summary.disbursed.amount)} د.ع (${summary.disbursed.count})` },
+                  { label: "مُسوّى من المصروف", value: `${iqd(summary.settled.amount)} د.ع (${summary.settled.count})` },
+                  { label: "إجمالي الرصيد القائم", value: `${iqd(summary.outstanding.amount)} د.ع`, bold: true, large: true },
+                ],
+                tafqit: D(summary.outstanding.amount).gt(0)
+                  ? formatArabicMoneyWords(summary.outstanding.amount)
+                  : null,
+                signatures: [
+                  { label: "إدارة الموارد البشرية" },
+                  { label: "المحاسب / المراجع" },
+                  { label: "المدير المفوّض" },
+                ],
+              });
+              if (!opened) notify.err("تعذّر فتح نافذة الطباعة — تحقّق من مانع النوافذ المنبثقة");
+            }}
             count={filtered.length}
             loading={listQ.isLoading}
             // ٢٤/٨ (Codex P2 على PR #760): لا `autoFocus` — الصفحةُ تبويبٌ داخل HrHub.
@@ -719,7 +780,7 @@ export default function EmployeeAdvances() {
               (status ? 1 : 0) +
               (empFilter ? 1 : 0) +
               (branchFilter ? 1 : 0) +
-              (period ? 1 : 0)
+              (period && period !== currentBaghdadMonth() ? 1 : 0)
             }
             onResetFilters={() => {
               setQ("");
