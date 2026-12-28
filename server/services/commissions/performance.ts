@@ -985,12 +985,12 @@ export async function getEmployeeCommissionSummary(
       totalClawbacks = totalClawbacks.plus(clawDec);
       if (payoutState === "standalone_paid" && commDec.gt(0)) {
         totalPaidStandalone = totalPaidStandalone.plus(commDec);
+      } else if (payoutState === "payroll_paid" && commDec.gt(0)) {
+        totalPaidPayroll = totalPaidPayroll.plus(commDec);
       } else if (
-        (payoutState === "payroll_paid" || payoutState === "payroll_captured") &&
+        (payoutState === "approved_pending" || payoutState === "payroll_captured") &&
         commDec.gt(0)
       ) {
-        totalPaidPayroll = totalPaidPayroll.plus(commDec);
-      } else if (payoutState === "approved_pending" && commDec.gt(0)) {
         totalPending = totalPending.plus(commDec);
       }
     } else if (commDec.gt(0)) {

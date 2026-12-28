@@ -1187,8 +1187,12 @@ export async function reverseCommissionDisbursement(
     );
     if (existingOpRunId != null) {
       const remainingMap = await getStandaloneDisbursedLinesMap(tx, input.runId);
-      const revRows = await tx
-        .select({ id: receipts.id, amount: receipts.amount })
+      const allRevRows = await tx
+        .select({
+          id: receipts.id,
+          amount: receipts.amount,
+          internalNote: receipts.internalNote,
+        })
         .from(receipts)
         .where(
           and(
@@ -1197,6 +1201,15 @@ export async function reverseCommissionDisbursement(
             like(receipts.referenceNumber, `COMM-RUN-REV-${input.runId}-L%`),
           ),
         );
+      const revRows = allRevRows.filter((row) => {
+        if (!row.internalNote) return false;
+        try {
+          const parsed = JSON.parse(row.internalNote) as { clientRequestId?: unknown };
+          return parsed.clientRequestId === clientRequestId;
+        } catch {
+          return false;
+        }
+      });
       return {
         runId: input.runId,
         period: run.period,
@@ -1327,6 +1340,7 @@ export async function reverseCommissionDisbursement(
           ),
         internalNote: JSON.stringify({
           kind: "COMMISSION_STANDALONE_PAYOUT_RETURN",
+          clientRequestId,
           runId: input.runId,
           lineId: orig.lineId,
           originalReceiptId: orig.receiptId,

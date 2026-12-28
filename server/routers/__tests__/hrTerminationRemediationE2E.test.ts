@@ -347,27 +347,18 @@ describe("HR Termination & Post-Operation Remediation E2E (Layer 2)", () => {
   it("T1-F6-03: active attendanceExempt=true employee with 0 punches in 2026-11 triggers preflight & approveRun Owner confirmation gate", async () => {
     const ownerCaller = makeCaller(await userById(OWNER_ID));
 
+    // Decision A2: biometric-exempt fixed-salary staff are completely excluded from zero-attendance warnings/blockers
     const preflight = await ownerCaller.payroll.preflightReadiness({
       period: "2026-11",
     });
-    expect(preflight.zeroAttendanceExemptEmployees).toEqual([
-      expect.objectContaining({
-        employeeId: EMP_37_ID,
-        absentDays: 26,
-      }),
-    ]);
+    expect(preflight.zeroAttendanceExemptEmployees).toEqual([]);
 
     const draft = await ownerCaller.payroll.generate({ period: "2026-11" });
     expect(draft?.status).toBe("draft");
-    expect(draft?.readinessWarnings.zeroAttendanceExemptEmployees).toHaveLength(1);
-
-    await expect(
-      ownerCaller.payroll.approve({ id: Number(draft!.id) }),
-    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(draft?.readinessWarnings.zeroAttendanceExemptEmployees).toHaveLength(0);
 
     const approved = await ownerCaller.payroll.approve({
       id: Number(draft!.id),
-      confirmedZeroAttendanceEmployeeIds: [EMP_37_ID],
     });
     expect(approved?.status).toBe("approved");
   });
@@ -660,9 +651,10 @@ describe("HR Termination & Post-Operation Remediation E2E (Layer 2)", () => {
 
     expect(audit.summary.undisbursedLoanCount).toBe(1);
     expect(audit.summary.pendingTerminationCount).toBe(1);
-    expect(audit.summary.zeroAttendanceExemptCount).toBe(1);
+    // Decision A2: biometric-exempt staff are completely excluded from HR Remediation zero-attendance section
+    expect(audit.summary.zeroAttendanceExemptCount).toBe(0);
     expect(audit.summary.postTerminationPayrollCount).toBe(1);
-    expect(audit.zeroAttendanceExemptItems[0].employeeId).toBe(EMP_37_ID);
+    expect(audit.zeroAttendanceExemptItems).toEqual([]);
     expect(audit.postTerminationPayrollItems[0].employeeId).toBe(EMP_37_ID);
     // Clean EMP_HUSSEIN is NOT flagged anywhere
     expect(
@@ -698,7 +690,7 @@ describe("HR Termination & Post-Operation Remediation E2E (Layer 2)", () => {
     const audit = await ownerCaller.hrRemediation.dryRunAudit({
       period: "2026-11",
     });
-    expect(audit.summary.zeroAttendanceExemptCount).toBe(1);
+    expect(audit.summary.zeroAttendanceExemptCount).toBe(0);
 
     const afterCounts = {
       loans: (await db().select().from(s.employeeLoanRequests)).length,
@@ -799,7 +791,7 @@ describe("HR Termination & Post-Operation Remediation E2E (Layer 2)", () => {
     const p1 = await ownerCaller.payroll.preflightReadiness({ period: "2026-11" });
     expect(p1.zeroAttendanceExemptEmployees).toHaveLength(0);
 
-    // Add an exempt employee with 0 punches -> flagged
+    // Decision A2: exempt employee with 0 punches is NOT flagged; non-exempt 0 punches still triggers non-exempt guard
     await db().insert(s.employees).values({
       id: 53,
       branchId: 1,
@@ -813,7 +805,7 @@ describe("HR Termination & Post-Operation Remediation E2E (Layer 2)", () => {
       attendanceExempt: true,
     });
     const p2 = await ownerCaller.payroll.preflightReadiness({ period: "2026-11" });
-    expect(p2.zeroAttendanceExemptEmployees.map((e) => e.employeeId)).toEqual([53]);
+    expect(p2.zeroAttendanceExemptEmployees).toEqual([]);
 
     // Add non-exempt employee with 0 punches -> generatePayroll throws non-exempt guard
     await db().insert(s.employees).values({
@@ -1256,15 +1248,11 @@ describe("HR Termination & Post-Operation Remediation E2E (Layer 2)", () => {
     const ownerCaller = makeCaller(await userById(OWNER_ID));
     const draft = await ownerCaller.payroll.generate({ period: "2026-11" });
     expect(draft?.status).toBe("draft");
-    expect(draft?.readinessWarnings.zeroAttendanceExemptEmployees).toHaveLength(1);
-
-    await expect(
-      ownerCaller.payroll.approve({ id: Number(draft!.id) }),
-    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    // Decision A2: biometric-exempt staff are NOT flagged and approveRun succeeds directly
+    expect(draft?.readinessWarnings.zeroAttendanceExemptEmployees).toHaveLength(0);
 
     const approved = await ownerCaller.payroll.approve({
       id: Number(draft!.id),
-      confirmedZeroAttendanceEmployeeIds: [EMP_37_ID],
     });
     expect(approved?.status).toBe("approved");
   });
@@ -1425,16 +1413,10 @@ describe("HR Termination & Post-Operation Remediation E2E (Layer 2)", () => {
     const hrCaller = makeCaller(await userById(NON_OWNER_HR_ID));
     const ownerCaller = makeCaller(await userById(OWNER_ID));
 
-    // Subcase B: Active EMP-37 (540k, attendanceExempt=true, 0 punches = 26 absent days)
-    // stays draft & flags 0-hour exempt warning requiring explicit Owner review
+    // Subcase B (Decision A2): Active EMP-37 (attendanceExempt=true) is NOT flagged as zeroAttendanceExempt
     const draftB = await ownerCaller.payroll.generate({ period: "2026-11" });
     expect(draftB?.status).toBe("draft");
-    expect(draftB?.readinessWarnings.zeroAttendanceExemptEmployees).toEqual([
-      expect.objectContaining({ employeeId: EMP_37_ID, absentDays: 26 }),
-    ]);
-    await expect(
-      ownerCaller.payroll.approve({ id: Number(draftB!.id) }),
-    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(draftB?.readinessWarnings.zeroAttendanceExemptEmployees).toEqual([]);
     await ownerCaller.payroll.cancel({ id: Number(draftB!.id) });
 
     // Subcase A: createTermination(lastDay="2026-10-31") pending -> preflight & generatePayroll block before paying 540k
@@ -1489,8 +1471,8 @@ describe("HR Termination & Post-Operation Remediation E2E (Layer 2)", () => {
     const auditBefore = await ownerCaller.hrRemediation.dryRunAudit({
       period: "2026-11",
     });
-    expect(auditBefore.zeroAttendanceExemptItems).toHaveLength(1);
-    expect(auditBefore.zeroAttendanceExemptItems[0].employeeId).toBe(EMP_37_ID);
+    // Decision A2: biometric-exempt staff are completely excluded from zeroAttendanceExemptItems
+    expect(auditBefore.zeroAttendanceExemptItems).toHaveLength(0);
 
     // Direct completeTermination rejects with RETROACTIVE_PAYROLL_CONFLICT
     const pendingTerm = await hrCaller.promotions.createTermination({

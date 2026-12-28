@@ -86,7 +86,7 @@ describe("printCommissionV2 — A4 + 80mm Thermal Statement & Wave 2.1 UI Contra
 
     expect(doc.footer).toContain("PV-2026-0912");
     expect(doc.footer).toContain("توقيع الموظف");
-    expect(doc.footer).not.toContain("الصرف عبر مسيّر الرواتب الشهري — هذا الكشف بيان احتساب لا سند صرف.");
+    expect(doc.footer).not.toMatch(/الصرف عبر مسيّر الرواتب الشهري — هذا الكشف بيان احتساب لا سند صرف\./);
 
     const res = await printCommissionStatementThermal(SAMPLE_STATEMENT);
     expect(res).toEqual({ via: "browser", ok: true });
@@ -108,7 +108,7 @@ describe("printCommissionV2 — A4 + 80mm Thermal Statement & Wave 2.1 UI Contra
     expect(html).toContain("استرداد عكسي من أشهر سابقة");
     expect(html).toContain("خصم الديون المعدومة المشطوبة");
     expect(html).toContain("PV-2026-0912");
-    expect(html).not.toContain("الصرف عبر مسيّر الرواتب الشهري — هذا الكشف بيان احتساب لا سند صرف.");
+    expect(html).not.toMatch(/الصرف عبر مسيّر الرواتب الشهري — هذا الكشف بيان احتساب لا سند صرف\./);
   });
 
   it("wires Wave 2.1 UI controls across CommissionRuns, CommissionPlans, CommissionTargets, DisburseDialog, AttributionPolicy, UnifiedHub, MyPerformanceCard, and EmployeeCommissionsCard", () => {

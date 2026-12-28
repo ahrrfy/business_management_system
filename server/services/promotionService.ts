@@ -195,31 +195,6 @@ export async function createPromotion(
       doThis: "اطلب من مالك النظام أو مسؤول مخوّل آخر إنشاء طلب الترقية",
     });
 
-    const [existingPendingPromo] = await tx
-      .select({
-        id: employeePromotions.id,
-        effectiveDate: employeePromotions.effectiveDate,
-      })
-      .from(employeePromotions)
-      .where(
-        and(
-          eq(employeePromotions.employeeId, input.employeeId),
-          eq(employeePromotions.status, "pending"),
-        ),
-      )
-      .for("update")
-      .limit(1);
-    if (existingPendingPromo) {
-      throw new TRPCError({
-        code: "CONFLICT",
-        message: appErrorMessage({
-          what: "يوجد طلب ترقية أو تعديل أجر معلّق بالفعل لهذا الموظف",
-          why: `الطلب المعلّق #${existingPendingPromo.id} (تاريخ السريان ${existingPendingPromo.effectiveDate}) ما زال بانتظار البتّ`,
-          doThis: "اعتمد الطلب المعلّق الحالي أو ألغِه من شاشة الترقيات قبل إنشاء طلب جديد",
-        }),
-      });
-    }
-
     // لقطة الحالة الحالية افتراضياً إن لم يمررها المستخدم.
     const fromTitle = input.fromTitle?.trim() || emp.position || null;
     const fromSalary =
@@ -236,6 +211,95 @@ export async function createPromotion(
     const toWage = input.wage
       ? wageProfileOf({ ...emp, ...definedOnly(input.wage) })
       : null;
+
+    const toSalaryCandidate = toWage
+      ? toWage.salary
+      : input.toSalary != null && input.toSalary !== ""
+        ? toDbMoney(input.toSalary)
+        : null;
+
+    // حارس منع التكرار المتداخل (مع الإبقاء على ميزة ل٩: السماح بطلبين معلّقين متزامنين لحقول منفصلة كالراتب مقابل الجدول أو المسمّى)
+    const promotionChangedFields = (row: {
+      fromTitle?: string | null;
+      toTitle?: string | null;
+      fromSalary?: string | null;
+      toSalary?: string | null;
+      fromWage?: unknown;
+      toWage?: unknown;
+    }): Set<string> => {
+      const fields = new Set<string>();
+      const ft = (row.fromTitle ?? "").trim();
+      const tt = (row.toTitle ?? "").trim();
+      if (tt && tt !== ft) fields.add("position");
+      const fw = (row.fromWage ?? null) as Record<string, unknown> | null;
+      const tw = (row.toWage ?? null) as Record<string, unknown> | null;
+      if (fw && tw) {
+        for (const k of [
+          "payType",
+          "salary",
+          "allowances",
+          "workSchedule",
+          "dayRates",
+          "attendanceExempt",
+        ]) {
+          if (JSON.stringify(fw[k] ?? null) !== JSON.stringify(tw[k] ?? null)) {
+            fields.add(k);
+          }
+        }
+      } else if (
+        row.toSalary != null &&
+        String(row.toSalary) !== String(row.fromSalary ?? "")
+      ) {
+        fields.add("salary");
+      }
+      return fields;
+    };
+
+    const incomingChanged = promotionChangedFields({
+      fromTitle,
+      toTitle: input.toTitle?.trim() || emp.position?.trim() || "",
+      fromSalary,
+      toSalary: toSalaryCandidate,
+      fromWage: toWage || toSalaryCandidate != null ? fromWage : null,
+      toWage,
+    });
+    const pendingPromos = await tx
+      .select({
+        id: employeePromotions.id,
+        effectiveDate: employeePromotions.effectiveDate,
+        fromTitle: employeePromotions.fromTitle,
+        toTitle: employeePromotions.toTitle,
+        fromSalary: employeePromotions.fromSalary,
+        toSalary: employeePromotions.toSalary,
+        fromWage: employeePromotions.fromWage,
+        toWage: employeePromotions.toWage,
+      })
+      .from(employeePromotions)
+      .where(
+        and(
+          eq(employeePromotions.employeeId, input.employeeId),
+          eq(employeePromotions.status, "pending"),
+        ),
+      )
+      .for("update");
+    const existingPendingPromo = pendingPromos.find((p) => {
+      const prevChanged = promotionChangedFields(p);
+      if (prevChanged.size === 0 || incomingChanged.size === 0) return true;
+      for (const f of Array.from(incomingChanged)) {
+        if (prevChanged.has(f)) return true;
+      }
+      return false;
+    });
+    if (existingPendingPromo) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "يوجد طلب ترقية أو تعديل أجر معلّق بالفعل لهذا الموظف",
+          why: `الطلب المعلّق #${existingPendingPromo.id} (تاريخ السريان ${existingPendingPromo.effectiveDate}) يمسّ الحقول نفسها وما زال بانتظار البتّ`,
+          doThis: "اعتمد الطلب المعلّق الحالي أو ألغِه من شاشة الترقيات قبل إنشاء طلب جديد",
+        }),
+      });
+    }
 
     /*
      * حارس سعر الساعيّ المؤجَّل (مراجعة Codex P1 على PR #449): أجرُ الموظف الساعيّ

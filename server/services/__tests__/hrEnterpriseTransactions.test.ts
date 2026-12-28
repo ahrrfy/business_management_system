@@ -8,6 +8,7 @@ import { calculateLeaveEncashment } from "../leaveService";
 import {
   requestEmployeeTransfer,
   approveEmployeeTransfer,
+  cancelEmployeeTransfer,
   executeTransferInTx,
   executePendingTransfers,
   listEmployeeTransfers,
@@ -15,6 +16,7 @@ import {
 import {
   createEmployeeContract,
   approveEmployeeContract,
+  cancelDraftEmployeeContract,
   renewEmployeeContract,
   terminateEmployeeContract,
   listEmployeeContracts,
@@ -330,6 +332,7 @@ describe("HR Enterprise Transactions — Atomic Logic & Legal Compliance", () =>
       await expect(approveEmployeeContract(nonOwnerAdmin, nonOwnerDraft.id)).rejects.toMatchObject({ code: "FORBIDDEN" });
 
       const owner = { userId: 1, role: "admin", branchId: 101, isOwner: true } as any;
+      await cancelDraftEmployeeContract(owner, nonOwnerDraft.id, "إلغاء المسودة قبل إنشاء عقد المالك");
       const res = await createEmployeeContract(owner, {
         employeeId: 9101,
         contractType: "FIXED_TERM",
@@ -785,6 +788,10 @@ describe("HR Enterprise Transactions — Atomic Logic & Legal Compliance", () =>
       await expect(approveEmployeeTransfer(nonOwnerAdmin, blocked.id)).rejects.toMatchObject({ code: "FORBIDDEN" });
 
       const owner = { userId: 1, role: "admin", branchId: 101, isOwner: true } as any;
+      await cancelEmployeeTransfer(owner, {
+        id: blocked.id,
+        reason: "إلغاء النقل المعلق قبل إنشاء طلب المالك",
+      });
 
       const res = await requestEmployeeTransfer(owner, {
         employeeId: 9301,

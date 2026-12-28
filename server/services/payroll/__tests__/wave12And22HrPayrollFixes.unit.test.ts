@@ -401,11 +401,9 @@ describe("Wave 1.2 & Wave 2.2 — Pure Logic & Runtime Unit Tests", () => {
       // Duplicate pending installment loan guard
       expect(loanSvc).toContain("يوجد طلب قرض مقسّط معلّق بالفعل لهذا الموظف");
 
-      // Advance repayment pending-sum subtraction & closed DRAWER -> TREASURY fallback
+      // Advance repayment pending-sum subtraction (keeps closed DRAWER custody strict)
       expect(repaySvc).toContain("pendingReserved");
-      expect(repaySvc).toContain('let effectiveCashBucket = preview.cashBucket;');
-      expect(repaySvc).toContain('effectiveCashBucket = "TREASURY";');
-      expect(repaySvc).toContain("effectiveShiftId = null;");
+      expect(repaySvc).toContain('code: pendingReserved.gt(0) ? "CONFLICT" : "BAD_REQUEST"');
 
       // Leave encashment cancel (no assertPeriodOpen call + runId passed) & governed cash return
       expect(encashCancel).not.toContain("assertPeriodOpen(");

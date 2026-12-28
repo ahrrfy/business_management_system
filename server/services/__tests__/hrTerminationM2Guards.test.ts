@@ -170,7 +170,8 @@ describe("M2 HR Termination & Zero-Attendance Exempt Guards (F6)", () => {
 
     const preflight = await getPayrollPreflightReadiness("2026-11", ownerActor);
     expect(preflight.pendingTerminations).toHaveLength(1);
-    expect(preflight.zeroAttendanceExemptEmployees).toHaveLength(1);
+    // Decision A2: biometric-exempt staff are completely excluded from zero-attendance warnings
+    expect(preflight.zeroAttendanceExemptEmployees).toHaveLength(0);
     expect(preflight.hasBlockers).toBe(true);
 
     await expect(generatePayroll("2026-11", ownerActor)).rejects.toMatchObject({
@@ -211,27 +212,11 @@ describe("M2 HR Termination & Zero-Attendance Exempt Guards (F6)", () => {
 
     const draft = await generatePayroll("2026-11", ownerActor);
     expect(draft.status).toBe("draft");
-    expect(draft.readinessWarnings.zeroAttendanceExemptEmployees).toEqual([
-      expect.objectContaining({
-        employeeId: 37,
-        absentDays: 26,
-      }),
-    ]);
+    // Decision A2: biometric-exempt staff are NOT flagged and do NOT block approveRun
+    expect(draft.readinessWarnings.zeroAttendanceExemptEmployees).toEqual([]);
 
-    await expect(approveRun(Number(draft.id), ownerActor)).rejects.toMatchObject({
-      code: "PRECONDITION_FAILED",
-    });
-
-    const approved = await approveRun(Number(draft.id), ownerActor, {
-      confirmedZeroAttendanceEmployeeIds: [37],
-    });
+    const approved = await approveRun(Number(draft.id), ownerActor);
     expect(approved.status).toBe("approved");
-
-    const audits = await d
-      .select()
-      .from(s.auditLogs)
-      .where(eq(s.auditLogs.action, "payroll.zeroAttendanceExempt.confirmed"));
-    expect(audits).toHaveLength(1);
   });
 
   it("F6.4: completeTermination rejects retroactive later-month payroll with RETROACTIVE_PAYROLL_CONFLICT", async () => {

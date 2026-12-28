@@ -180,7 +180,7 @@ describe("decisions.decide — الافعال غير المدعومة ترفض �
     const giftId = await pendingGift(true);
     const manager = await caller(MANAGER);
     const res = await manager.decisions.decide({ kind: "gifts.request.approve", id: giftId, action: "REJECT", clientRequestId: randomUUID(), reason: "لا نهدي هذا الصنف" });
-    expect(res.outcome).toBe("DECIDED");
+    expect(res.outcome).toBe("REJECTED");
     const [gift] = await db().select({ status: s.giftVouchers.status }).from(s.giftVouchers).where(eq(s.giftVouchers.id, giftId));
     expect(gift!.status).toBe("CANCELLED");
     const [stock] = await db().select({ q: s.branchStock.quantity }).from(s.branchStock).where(and(eq(s.branchStock.variantId, 1), eq(s.branchStock.branchId, 1)));

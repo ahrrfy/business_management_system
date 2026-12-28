@@ -1429,30 +1429,44 @@ export async function recordAttendance(input: RecordAttendanceInput) {
         ) {
           throw new Error("سجلّ حضور هذا اليوم مُثبَت في فرعٍ آخر — لا صلاحية لتعديله");
         }
-        await tx
-          .update(attendance)
-          .set({
-            needsReview: true,
-            reviewReason:
-              "بصمة حضور في يوم إجازة معتمدة — يُرجى المراجعة أو تقليص الإجازة",
-          })
-          .where(eq(attendance.id, existing.id));
-        const [preserved] = await tx
-          .select()
-          .from(attendance)
-          .where(eq(attendance.id, existing.id))
-          .limit(1);
-        return {
-          ...preserved,
-          attendanceDate: toDateStr(preserved.attendanceDate),
-          dayName: arabicDayName(input.attendanceDate),
-          lateMinutes: null as number | null,
-          lateDeductionMinutes: null as number | null,
-          effectiveHours: money(preserved.hours ?? 0).toNumber(),
-          preservedManual: true,
-        };
-      }
-      if (
+        if (input.status === "PRESENT") {
+          // SP-02: إذا حضر الموظف فعلياً وبصم على جهاز الحضور في يوم إجازة معتمدة،
+          // نُثبت البصمة الحقيقية (PRESENT وساعاته الفعلية) مع تفعيل علم المراجعة لكي تقلّص الإدارة الإجازة.
+          await tx
+            .update(attendance)
+            .set({
+              ...values,
+              needsReview: true,
+              reviewReason:
+                "بصمة حضور في يوم إجازة معتمدة — يُرجى المراجعة أو تقليص الإجازة",
+            })
+            .where(eq(attendance.id, existing.id));
+          savedId = existing.id;
+        } else {
+          await tx
+            .update(attendance)
+            .set({
+              needsReview: true,
+              reviewReason:
+                "بصمة حضور في يوم إجازة معتمدة — يُرجى المراجعة أو تقليص الإجازة",
+            })
+            .where(eq(attendance.id, existing.id));
+          const [preserved] = await tx
+            .select()
+            .from(attendance)
+            .where(eq(attendance.id, existing.id))
+            .limit(1);
+          return {
+            ...preserved,
+            attendanceDate: toDateStr(preserved.attendanceDate),
+            dayName: arabicDayName(input.attendanceDate),
+            lateMinutes: null as number | null,
+            lateDeductionMinutes: null as number | null,
+            effectiveHours: money(preserved.hours ?? 0).toNumber(),
+            preservedManual: true,
+          };
+        }
+      } else if (
         (input.source ?? "manual") === "fingerprint" &&
         existing.source !== "fingerprint" &&
         existing.source !== "leave"
@@ -1467,16 +1481,17 @@ export async function recordAttendance(input: RecordAttendanceInput) {
           effectiveHours: money(preserved.hours ?? 0).toNumber(),
           preservedManual: true,
         };
+      } else {
+        if (
+          input.scopedBranchId != null &&
+          existing.branchId != null &&
+          Number(existing.branchId) !== Number(input.scopedBranchId)
+        ) {
+          throw new Error("سجلّ حضور هذا اليوم مُثبَت في فرعٍ آخر — لا صلاحية لتعديله");
+        }
+        await tx.update(attendance).set(values).where(eq(attendance.id, existing.id));
+        savedId = existing.id;
       }
-      if (
-        input.scopedBranchId != null &&
-        existing.branchId != null &&
-        Number(existing.branchId) !== Number(input.scopedBranchId)
-      ) {
-        throw new Error("سجلّ حضور هذا اليوم مُثبَت في فرعٍ آخر — لا صلاحية لتعديله");
-      }
-      await tx.update(attendance).set(values).where(eq(attendance.id, existing.id));
-      savedId = existing.id;
     } else {
       const [res] = await tx.insert(attendance).values(values);
       savedId = extractInsertId(res);

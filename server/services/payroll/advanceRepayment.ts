@@ -10,7 +10,6 @@ import {
   employeeAdvances,
   employees,
   receipts,
-  shifts,
   users,
 } from "../../../drizzle/schema";
 import type { Tx } from "../../db";
@@ -566,7 +565,7 @@ export async function createAdvanceRepaymentRequest(input: CreateAdvanceRepaymen
       const availableOutstanding = round2(outstanding.minus(pendingReserved));
       if (availableOutstanding.lt(amount)) {
         throw new TRPCError({
-          code: "BAD_REQUEST",
+          code: pendingReserved.gt(0) ? "CONFLICT" : "BAD_REQUEST",
           message: appErrorMessage({
             what: "تعذّر تسجيل سداد السلفة",
             why: pendingReserved.gt(0)
@@ -868,30 +867,6 @@ export async function approveAdvanceRepaymentRequest(id: number, actor: Actor) {
       }
       return { ...approved, replayed: true };
     }
-    let effectiveCashBucket = preview.cashBucket;
-    let effectiveShiftId = preview.shiftId == null ? null : Number(preview.shiftId);
-    if (preview.paymentMethod === "CASH" && preview.cashBucket === "DRAWER") {
-      const [shiftRow] =
-        effectiveShiftId != null
-          ? await tx
-              .select({
-                id: shifts.id,
-                status: shifts.status,
-                branchId: shifts.branchId,
-              })
-              .from(shifts)
-              .where(eq(shifts.id, effectiveShiftId))
-              .limit(1)
-          : [];
-      if (
-        !shiftRow ||
-        shiftRow.status !== "OPEN" ||
-        Number(shiftRow.branchId) !== Number(preview.branchId)
-      ) {
-        effectiveCashBucket = "TREASURY";
-        effectiveShiftId = null;
-      }
-    }
     const rail = await resolveEmployeeMoneyRailTx(
       tx,
       actor,
@@ -900,8 +875,8 @@ export async function approveAdvanceRepaymentRequest(id: number, actor: Actor) {
         branchId: Number(preview.branchId),
         amount: preview.amount,
         paymentMethod: preview.paymentMethod,
-        cashBucket: effectiveCashBucket,
-        shiftId: effectiveShiftId,
+        cashBucket: preview.cashBucket,
+        shiftId: preview.shiftId == null ? null : Number(preview.shiftId),
         referenceNumber: preview.referenceNumber,
         cardLastFour: preview.cardLastFour,
         allowAnyOpenBranchShiftForOwner: true,
