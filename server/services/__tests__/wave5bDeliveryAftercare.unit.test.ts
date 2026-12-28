@@ -420,8 +420,20 @@ describe("Wave 5B — Group 4: Custody Review, Write-Off Cancel, Payment Refund 
   });
 
   it("reverseDeliveryRemittance rejects closed shifts and already-reversed remittances", async () => {
+    const ownerAuthRow = {
+      id: 1,
+      role: "admin",
+      branchId: 1,
+      isActive: true,
+      isOwner: true,
+      customRoleId: null,
+      permissionsOverride: null,
+      operationPolicy: null,
+    };
     // 1) Closed shift -> PRECONDITION_FAILED
     hoisted.selectQueue.push(
+      [ownerAuthRow],
+      [ownerAuthRow],
       [
         {
           id: 50,
@@ -448,6 +460,8 @@ describe("Wave 5B — Group 4: Custody Review, Write-Off Cancel, Payment Refund 
 
     // 2) Already reversed -> CONFLICT
     hoisted.selectQueue.push(
+      [ownerAuthRow],
+      [ownerAuthRow],
       [
         {
           id: 51,

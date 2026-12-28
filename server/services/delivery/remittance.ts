@@ -72,7 +72,7 @@ import {
 } from "../cash/cashAvailability";
 import {
   assertOperationAuthorityTx,
-  loadOperationUserTx,
+  type StoredOperationSnapshot,
 } from "../authorization/operationAuthority";
 import { consignmentBackedBalance } from "./guards";
 import { effectiveDeliveryLedgerEntrySql } from "./legacyLedger";
@@ -2106,13 +2106,25 @@ export async function reverseDeliveryRemittance(
   });
 
   return withTx(async (tx) => {
+    const opUserRef: { current: StoredOperationSnapshot | null } = {
+      current: null,
+    };
     await assertOperationAuthorityTx(
       tx,
       actor,
       "delivery.reverseRemittance",
-      actor.isOwner === true || actor.role === "admin" || actor.role === "manager",
+      (current) =>
+        current.isOwner === true ||
+        current.role === "admin" ||
+        current.role === "manager",
+      undefined,
+      {
+        assertCurrent: (current) => {
+          opUserRef.current = current;
+        },
+      },
     );
-    const opUser = await loadOperationUserTx(tx, actor.userId);
+    const currentActor = opUserRef.current;
     const replay = await checkIdempotency(
       tx,
       "delivery.remit.reverse",
@@ -2143,10 +2155,12 @@ export async function reverseDeliveryRemittance(
         }),
       });
     }
-    const crossBranch = opUser
-      ? opUser.isOwner === true || opUser.role === "admin"
+    const crossBranch = currentActor
+      ? currentActor.isOwner === true || currentActor.role === "admin"
       : actor.isOwner === true || actor.role === "admin";
-    const actorBranchId = Number(opUser?.branchId ?? actor.branchId ?? 0);
+    const actorBranchId = Number(
+      currentActor?.branchId ?? actor.branchId ?? 0,
+    );
     if (!crossBranch && Number(preview.branchId) !== actorBranchId) {
       throw new TRPCError({
         code: "FORBIDDEN",

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import * as s from "../../../drizzle/schema";
 import { getDb } from "../../db";
 import { truncateAllTables } from "./__testUtils__";
-import { waiveSystemShortageAdvance } from "../advances/advancesService";
+import { waiveSystemShortageAdvance } from "../advances";
 import { approveRun as approvePayrollRun, cancelRun as cancelPayrollRun, generatePayroll } from "../payrollService";
 import {
   reconcileCustomerBalances,
@@ -1092,5 +1092,174 @@ describe("Adversarial post-merge verification across Waves 1–5", () => {
     expect(fulfilled).toHaveLength(1);
     expect(rejected).toHaveLength(1);
     expect(rejected[0]!.reason).toMatchObject({ code: "CONFLICT" });
+  });
+
+  it("8. multi-method EXTRA_CHARGE refunds preserve per-source-pool attribution across external approval and alternative cash settlement", async () => {
+    const d = db();
+    await d.insert(s.customers).values({ id: 1, name: "زبون متعدد الوسائل", phone: "07705554433" });
+    await d.insert(s.deliveryParties).values({
+      id: 1,
+      partyType: "INDIVIDUAL",
+      name: "مندوب متعدد الوسائل",
+      branchId: 1,
+      isActive: true,
+      currentBalance: "0.00",
+    });
+    await d.insert(s.products).values({ id: 1, name: "ملزمة" });
+    await d.insert(s.productVariants).values({ id: 1, productId: 1, sku: "SKU-MULTI-EC-1", costPrice: "4000.00" });
+    await d.insert(s.productUnits).values({ id: 1, variantId: 1, unitName: "نسخة", conversionFactor: "1", isBaseUnit: true });
+    await d.insert(s.productPrices).values({ productUnitId: 1, priceTier: "RETAIL", price: "10000.00" });
+    await d.insert(s.branchStock).values({ branchId: 1, variantId: 1, quantity: 10 });
+
+    const sale = await createConfirmedPosSale(
+      {
+        branchId: 1,
+        customerId: 1,
+        shiftId: activeShiftId,
+        sourceType: "POS",
+        payment: { method: "CASH", amount: "10000.00" },
+        lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
+        clientRequestId: "adv-multi-ec-sale-1",
+      },
+      CASHIER1,
+    );
+    const disp = await dispatchInvoiceToDelivery(
+      {
+        invoiceId: sale.invoiceId,
+        partyId: 1,
+        deliveryFee: "0",
+        feeCollection: "SHOP",
+        recipientName: "زبون متعدد الوسائل",
+        recipientPhone: "07705554433",
+        deliveryAddress: "بغداد زيونة",
+        externalTrackingRef: "TRK-MULTI-EC-1",
+        clientRequestId: "adv-multi-ec-disp-1",
+      },
+      MGR1,
+    );
+    await cancelDeliveryAssignment(
+      {
+        consignmentId: disp.consignmentId,
+        reason: "إلغاء قبل الخروج",
+        clientRequestId: "adv-multi-ec-cancel-1",
+        physicalHeldConfirmed: true,
+      },
+      MGR1,
+    );
+
+    let cardRefundId = 0;
+    let walletRefundId = 0;
+    let cardSourceId = 0;
+    await withTx(async (tx) => {
+      const [cn] = await tx
+        .select()
+        .from(s.deliveryConsignments)
+        .where(eq(s.deliveryConsignments.id, disp.consignmentId));
+      const [cIn] = await tx.insert(s.receipts).values({
+        branchId: 1,
+        invoiceId: sale.invoiceId,
+        direction: "IN",
+        amount: "3000.00",
+        paymentMethod: "CARD",
+        cashBucket: null,
+        status: "COMPLETED",
+        approvalStatus: "APPROVED",
+        referenceNumber: "EC-CARD-IN-1",
+        createdBy: 3,
+      });
+      cardSourceId = Number((cIn as unknown as { insertId: number }).insertId);
+      const [wIn] = await tx.insert(s.receipts).values({
+        branchId: 1,
+        invoiceId: sale.invoiceId,
+        direction: "IN",
+        amount: "3000.00",
+        paymentMethod: "WALLET",
+        cashBucket: null,
+        status: "COMPLETED",
+        approvalStatus: "APPROVED",
+        referenceNumber: "EC-WALLET-IN-1",
+        createdBy: 3,
+      });
+      const walletSourceId = Number((wIn as unknown as { insertId: number }).insertId);
+      cardRefundId = await createPendingDeliveryRefundTx(
+        tx,
+        {
+          cn: cn!,
+          kind: "EXTRA_CHARGE",
+          method: "CARD",
+          amount: "3000.00",
+          sourceReceiptIds: [cardSourceId],
+          customerId: 1,
+        },
+        CASHIER1,
+      );
+      walletRefundId = await createPendingDeliveryRefundTx(
+        tx,
+        {
+          cn: cn!,
+          kind: "EXTRA_CHARGE",
+          method: "WALLET",
+          amount: "3000.00",
+          sourceReceiptIds: [walletSourceId],
+          customerId: 1,
+        },
+        CASHIER1,
+      );
+    });
+
+    // Settling the CARD extra-charge refund via alternative CASH consumes ONLY the CARD source pool
+    const cardAlt = await settleDeliveryPaymentRefundAlternativeCash(
+      {
+        branchId: 1,
+        receiptId: cardRefundId,
+        reason: "تسوية نقدية بديلة للأجر الإضافي بالبطاقة",
+        alternativeBucket: "TREASURY",
+        clientRequestId: "adv-multi-ec-card-alt",
+      },
+      OWNER,
+    );
+    expect(cardAlt.replacementReceiptId).toBeGreaterThan(0);
+
+    // The sibling WALLET extra-charge refund MUST still succeed against its own 3,000 IQD WALLET source pool!
+    const walletExec = await approveDeliveryPaymentRefund(
+      {
+        receiptId: walletRefundId,
+        providerReference: "WALLET-REF-3000",
+        clientRequestId: "adv-multi-ec-wallet-approve",
+      },
+      OWNER,
+    );
+    expect(walletExec.receiptId).toBe(walletRefundId);
+
+    // A duplicate refund attempting to draw again from the already-settled CARD source pool MUST reject!
+    let dupCardRefundId = 0;
+    await withTx(async (tx) => {
+      const [cn] = await tx
+        .select()
+        .from(s.deliveryConsignments)
+        .where(eq(s.deliveryConsignments.id, disp.consignmentId));
+      dupCardRefundId = await createPendingDeliveryRefundTx(
+        tx,
+        {
+          cn: cn!,
+          kind: "EXTRA_CHARGE",
+          method: "CARD",
+          amount: "3000.00",
+          sourceReceiptIds: [cardSourceId],
+          customerId: 1,
+        },
+        CASHIER1,
+      );
+    });
+    await expect(
+      approveDeliveryPaymentRefund(
+        {
+          receiptId: dupCardRefundId,
+          providerReference: "CARD-DUP-REF-3000",
+          clientRequestId: "adv-multi-ec-card-dup-blocked",
+        },
+        OWNER,
+      ),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
   });
 });

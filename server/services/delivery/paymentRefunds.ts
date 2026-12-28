@@ -114,6 +114,48 @@ function isActionableDeliveryRefundRow(row: {
   return row.status === "FAILED" && row.approvalStatus === "REJECTED";
 }
 
+function parseRefundOutAttribution(
+  internalNote: string | null | undefined,
+): { sourceReceiptIds: number[]; originalMethod: string | null } | null {
+  if (!internalNote) return null;
+  try {
+    const v = JSON.parse(internalNote) as {
+      deliveryRefund?: { sourceReceiptIds?: unknown };
+      deliveryRefundAltCash?: {
+        sourceReceiptIds?: unknown;
+        originalMethod?: unknown;
+      };
+    };
+    const payload = v?.deliveryRefund ?? v?.deliveryRefundAltCash;
+    if (!payload || !Array.isArray(payload.sourceReceiptIds)) return null;
+    const sourceReceiptIds = payload.sourceReceiptIds
+      .map((id) => Number(id))
+      .filter((id) => Number.isInteger(id));
+    const originalMethod =
+      typeof v?.deliveryRefundAltCash?.originalMethod === "string"
+        ? v.deliveryRefundAltCash.originalMethod
+        : null;
+    return { sourceReceiptIds, originalMethod };
+  } catch {
+    return null;
+  }
+}
+
+function isOutAttributableToSourcePool(
+  out: { paymentMethod: string; internalNote: string | null },
+  currentSourceIds: Set<number>,
+  currentMethod: string,
+): boolean {
+  const attr = parseRefundOutAttribution(out.internalNote);
+  if (attr && attr.sourceReceiptIds.length > 0) {
+    return attr.sourceReceiptIds.some((id) => currentSourceIds.has(id));
+  }
+  if (attr?.originalMethod) {
+    return attr.originalMethod === currentMethod;
+  }
+  return out.paymentMethod === currentMethod;
+}
+
 async function validateAndLockDeliveryRefundSourceTx(
   tx: Tx,
   params: {
@@ -274,6 +316,7 @@ async function validateAndLockDeliveryRefundSourceTx(
         "الرد يتجاوز صافي أمانة الأجرة أو يخالف وسيلة القبض الأصلية",
       );
   } else if (note.kind === "EXTRA_CHARGE") {
+    const currentSourceIds = new Set(note.sourceReceiptIds.map(Number));
     const sources = await tx
       .select()
       .from(receipts)
@@ -287,7 +330,11 @@ async function validateAndLockDeliveryRefundSourceTx(
       )
       .for("update");
     const outs = await tx
-      .select({ amount: receipts.amount })
+      .select({
+        amount: receipts.amount,
+        paymentMethod: receipts.paymentMethod,
+        internalNote: receipts.internalNote,
+      })
       .from(receipts)
       .where(
         and(
@@ -302,8 +349,15 @@ async function validateAndLockDeliveryRefundSourceTx(
         ),
       )
       .for("update");
+    const attributableOuts = outs.filter((out) =>
+      isOutAttributableToSourcePool(
+        out,
+        currentSourceIds,
+        currentRefund.paymentMethod,
+      ),
+    );
     if (
-      sources.length !== new Set(note.sourceReceiptIds).size ||
+      sources.length !== currentSourceIds.size ||
       sources.some(
         (r) =>
           r.paymentMethod !== currentRefund.paymentMethod ||
@@ -312,20 +366,53 @@ async function validateAndLockDeliveryRefundSourceTx(
       amount.gt(
         sources
           .reduce((s, r) => s.plus(money(r.amount)), money(0))
-          .minus(outs.reduce((s, r) => s.plus(money(r.amount)), money(0))),
+          .minus(
+            attributableOuts.reduce(
+              (s, r) => s.plus(money(r.amount)),
+              money(0),
+            ),
+          ),
       )
     )
       throw deliveryRefundError(
         "الرد يتجاوز صافي مقبوضات الأجور الإضافية أو يخالف وسيلة القبض الأصلية",
       );
   } else {
+    const currentSourceIds = new Set(note.sourceReceiptIds.map(Number));
     const cap = await loadRefundCaps(tx, note.invoiceId, { lock: true });
+    const altGoodsOuts = await tx
+      .select({
+        amount: receipts.amount,
+        paymentMethod: receipts.paymentMethod,
+        internalNote: receipts.internalNote,
+      })
+      .from(receipts)
+      .where(
+        and(
+          eq(receipts.invoiceId, note.invoiceId),
+          like(receipts.referenceNumber, "DLV-ALT-REFUND-%"),
+          eq(receipts.direction, "OUT"),
+          eq(receipts.status, "COMPLETED"),
+          eq(receipts.approvalStatus, "APPROVED"),
+        ),
+      )
+      .for("update");
+    const altConsumedOnMethod = altGoodsOuts
+      .filter((out) =>
+        isOutAttributableToSourcePool(
+          out,
+          currentSourceIds,
+          currentRefund.paymentMethod,
+        ),
+      )
+      .reduce((s, r) => s.plus(money(r.amount)), money(0));
+    const effectiveMethodCap = (
+      cap.netByMethod.get(currentRefund.paymentMethod as NonCashRail) ??
+      money(0)
+    ).minus(altConsumedOnMethod);
     if (
       amount.gt(cap.pool) ||
-      amount.gt(
-        cap.netByMethod.get(currentRefund.paymentMethod as NonCashRail) ??
-          money(0),
-      ) ||
+      amount.gt(effectiveMethodCap) ||
       amount.gt(money(inv.paidAmount))
     )
       throw deliveryRefundError(
@@ -1033,6 +1120,7 @@ export async function settleDeliveryPaymentRefundAlternativeCash(
       internalNote: JSON.stringify({
         deliveryRefundAltCash: {
           ...note,
+          originalMethod: refund.paymentMethod,
           replacedReceiptId: input.receiptId,
           reason,
         },
