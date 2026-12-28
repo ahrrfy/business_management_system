@@ -213,6 +213,11 @@ export function DeliveryPaymentRefunds({
         cell: ({ row }) => {
           const st = row.original.status;
           const appr = row.original.approvalStatus;
+          const rawNote = row.original.note ?? "";
+          const isAltCashSettled =
+            (row.original.providerReference ?? "").startsWith("ALT-CASH-#") ||
+            rawNote.includes(":REPLACED_BY:");
+          const isDismissed = rawNote.includes(":DISMISSED");
           if (st === "COMPLETED") {
             return (
               <span className="rounded border border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] px-2 py-0.5 text-xs font-bold text-[var(--sem-pos)]">
@@ -220,7 +225,21 @@ export function DeliveryPaymentRefunds({
               </span>
             );
           }
+          if (isAltCashSettled) {
+            return (
+              <span className="rounded border border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] px-2 py-0.5 text-xs font-bold text-[var(--sem-pos)]">
+                سُوّي نقداً
+              </span>
+            );
+          }
           if (st === "FAILED" || appr === "REJECTED") {
+            if (!isDismissed) {
+              return (
+                <span className="rounded border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2 py-0.5 text-xs font-bold text-[var(--sem-warn)]">
+                  تعذر خارجياً — متاح للنقد البديل
+                </span>
+              );
+            }
             return (
               <span className="rounded border border-[var(--sem-danger)]/40 bg-[var(--sem-danger-bg)] px-2 py-0.5 text-xs font-bold text-[var(--sem-danger)]">
                 مرفوض / ملغى
@@ -240,18 +259,27 @@ export function DeliveryPaymentRefunds({
         cell: ({ row }) => {
           const st = row.original.status;
           const appr = row.original.approvalStatus;
+          const rawNote = row.original.note ?? "";
+          const isAltCashSettled =
+            (row.original.providerReference ?? "").startsWith("ALT-CASH-#") ||
+            rawNote.includes(":REPLACED_BY:");
+          const isDismissed = rawNote.includes(":DISMISSED");
+          const isRejectedUnsettled =
+            (st === "FAILED" || appr === "REJECTED") &&
+            !isAltCashSettled &&
+            !isDismissed;
           if (st === "COMPLETED") {
             return <span dir="ltr">{row.original.providerReference}</span>;
           }
-          if (st === "FAILED" || appr === "REJECTED") {
+          if (isAltCashSettled || isDismissed) {
             return (
-              <span className="text-xs text-muted-foreground">
+              <span className="text-xs text-muted-foreground" dir="ltr">
                 {row.original.providerReference || "أُغلق الطلب"}
               </span>
             );
           }
           if (!owner) {
-            return "يعتمده المالك بعد نجاح الاسترداد";
+            return "يعتمده المالك بعد نجاح الاسترداد أو التسوية النقدية";
           }
           const refVal = references[row.original.id] ?? "";
           const noteVal = actionNotes[row.original.id] ?? "";
@@ -315,15 +343,17 @@ export function DeliveryPaymentRefunds({
                 >
                   تسوية نقدية بديلة
                 </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="text-destructive"
-                  disabled={anyRowPending || noteVal.trim().length < 3}
-                  onClick={() => void handleReject(row.original)}
-                >
-                  رفض
-                </Button>
+                {!isRejectedUnsettled && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="text-destructive"
+                    disabled={anyRowPending || noteVal.trim().length < 3}
+                    onClick={() => void handleReject(row.original)}
+                  >
+                    رفض
+                  </Button>
+                )}
               </div>
             </div>
           );

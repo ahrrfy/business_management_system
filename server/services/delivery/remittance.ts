@@ -66,9 +66,16 @@ import { money, round2, toDbMoney } from "../money";
 import { shiftIdForCashTx } from "../shiftService";
 import {
   assertCashOutAvailable,
+  assertNonPhysicalOutReceipt,
   assertTreasuryOutException,
   lockCashSourceForUpdate,
 } from "../cash/cashAvailability";
+import {
+  assertOperationAuthorityTx,
+  loadOperationUserTx,
+} from "../authorization/operationAuthority";
+import { consignmentBackedBalance } from "./guards";
+import { effectiveDeliveryLedgerEntrySql } from "./legacyLedger";
 import { withTx } from "../tx";
 import {
   createFeeWithholdingPolicy,
@@ -96,6 +103,8 @@ import {
 import { loadShipmentMembersTx, operationalShipmentMembers } from "./shipments";
 import {
   deliveryCustomerCollectionIntent,
+  deliveryFeeHeldPayoutIntent,
+  deliveryFeeSettlementIntent,
   deliveryRemitIntent,
   paymentAccountRole,
 } from "./posting";
@@ -2089,21 +2098,6 @@ export async function reverseDeliveryRemittance(
       }),
     });
   }
-  if (
-    actor.isOwner !== true &&
-    actor.role !== "admin" &&
-    actor.role !== "manager"
-  ) {
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message: appErrorMessage({
-        what: "لا تملك صلاحية عكس سند توريد التوصيل",
-        why: "عكس التوريد المرحَّل صلاحية محصورة بالمدير أو المالك.",
-        doThis: "اطلب من مدير الفرع أو المالك تنفيذ عكس التوريد.",
-      }),
-    });
-  }
-
   const remittanceId = Number(input.remittanceId);
   const payloadHash = idempotencyHash({
     remittanceId,
@@ -2112,6 +2106,13 @@ export async function reverseDeliveryRemittance(
   });
 
   return withTx(async (tx) => {
+    await assertOperationAuthorityTx(
+      tx,
+      actor,
+      "delivery.reverseRemittance",
+      actor.isOwner === true || actor.role === "admin" || actor.role === "manager",
+    );
+    const opUser = await loadOperationUserTx(tx, actor.userId);
     const replay = await checkIdempotency(
       tx,
       "delivery.remit.reverse",
@@ -2142,8 +2143,11 @@ export async function reverseDeliveryRemittance(
         }),
       });
     }
-    const crossBranch = actor.isOwner === true || actor.role === "admin";
-    if (!crossBranch && Number(preview.branchId) !== Number(actor.branchId ?? 0)) {
+    const crossBranch = opUser
+      ? opUser.isOwner === true || opUser.role === "admin"
+      : actor.isOwner === true || actor.role === "admin";
+    const actorBranchId = Number(opUser?.branchId ?? actor.branchId ?? 0);
+    if (!crossBranch && Number(preview.branchId) !== actorBranchId) {
       throw new TRPCError({
         code: "FORBIDDEN",
         message: appErrorMessage({
@@ -2188,8 +2192,11 @@ export async function reverseDeliveryRemittance(
       });
     }
 
-    await tx
-      .select({ id: deliveryParties.id })
+    const [lockedParty] = await tx
+      .select({
+        id: deliveryParties.id,
+        currentBalance: deliveryParties.currentBalance,
+      })
       .from(deliveryParties)
       .where(eq(deliveryParties.id, Number(preview.partyId)))
       .for("update")
@@ -2318,46 +2325,108 @@ export async function reverseDeliveryRemittance(
       });
     }
 
-    // (1) عكس الإيصالات النقدية والبطاقية بإدراج إيصالات تعويضية إلحاقية ووسم الأصل REVERSED
+    const ledgerRows = await tx
+      .select()
+      .from(deliveryLedgerEntries)
+      .where(eq(deliveryLedgerEntries.remittanceId, remittanceId))
+      .for("update");
+    const totalShortfallToReverse = round2(
+      ledgerRows
+        .filter((lr) => lr.entryType === "SHORTFALL_ASSIGNED")
+        .reduce((acc, lr) => acc.plus(money(lr.amount)), money(0)),
+    );
+    if (totalShortfallToReverse.gt(0)) {
+      const backed = await consignmentBackedBalance(tx, Number(remit.partyId));
+      const loose = round2(
+        money(lockedParty?.currentBalance ?? "0").minus(backed),
+      );
+      const [openShortfallRow] = await tx
+        .select({
+          v: sql<string>`COALESCE(SUM(CASE
+            WHEN ${deliveryLedgerEntries.entryType} = 'SHORTFALL_ASSIGNED' THEN ${deliveryLedgerEntries.amount}
+            WHEN ${deliveryLedgerEntries.entryType} = 'SHORTFALL_SETTLED' THEN -${deliveryLedgerEntries.amount}
+            ELSE 0 END), 0)`,
+        })
+        .from(deliveryLedgerEntries)
+        .where(
+          and(
+            eq(deliveryLedgerEntries.partyId, Number(remit.partyId)),
+            effectiveDeliveryLedgerEntrySql(),
+            inArray(deliveryLedgerEntries.entryType, [
+              "SHORTFALL_ASSIGNED",
+              "SHORTFALL_SETTLED",
+            ]),
+          ),
+        );
+      const openShortfall = round2(money(openShortfallRow?.v ?? "0"));
+      if (
+        loose.lt(totalShortfallToReverse) ||
+        openShortfall.lt(totalShortfallToReverse)
+      ) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: `تعذّر عكس التوريد ${remit.remittanceNumber}`,
+            why: "عجز التوريد المُقيَّد على جهة التوصيل سُوِّي أو حُوِّل إلى ذمة/شطب لاحقاً؛ عكس التوريد الآن يخلّ برصيد عهدة الجهة.",
+            doThis: "اعكس تسوية عجز الجهة اللاحقة أولاً أو نفّذ قيد تسوية محاسبي مستقل.",
+          }),
+        });
+      }
+    }
+
+    // (1) عكس الإيصالات النقدية وغير النقدية بإدراج إيصالات تعويضية إلحاقية ووسم الأصل REVERSED
     for (const r of relatedReceipts) {
       if (r.status !== "COMPLETED") continue;
       const amt = round2(money(r.amount));
       if (amt.lte(0)) continue;
-      if (r.paymentMethod === "CASH") {
-        const bucket = (r.cashBucket ?? (r.shiftId != null ? "DRAWER" : "TREASURY")) as
-          | "DRAWER"
-          | "TREASURY";
-        const reverseDir = r.direction === "IN" ? "OUT" : "IN";
-        if (reverseDir === "OUT") {
+      const reverseDir = r.direction === "IN" ? "OUT" : "IN";
+      const isCash = r.paymentMethod === "CASH";
+      const bucket = isCash
+        ? ((r.cashBucket ?? (r.shiftId != null ? "DRAWER" : "TREASURY")) as
+            | "DRAWER"
+            | "TREASURY")
+        : null;
+      const targetShiftId =
+        isCash && r.shiftId != null ? Number(r.shiftId) : null;
+      if (reverseDir === "OUT") {
+        if (isCash && bucket != null) {
           if (bucket === "TREASURY") {
             assertTreasuryOutException("DELIVERY_REMITTANCE_CLEARING");
           }
           await assertCashOutAvailable(tx, {
             branchId: Number(remit.branchId),
             cashBucket: bucket,
-            shiftId: r.shiftId != null ? Number(r.shiftId) : null,
+            shiftId: targetShiftId,
             amount: amt,
             operation: `عكس سند توريد ${remit.remittanceNumber}`,
           });
+        } else {
+          assertNonPhysicalOutReceipt({
+            classification: "NON_CASH_METHOD",
+            paymentMethod: r.paymentMethod,
+            cashBucket: null,
+            approvalStatus: "APPROVED",
+            operation: `عكس سند توريد غير نقدي ${remit.remittanceNumber}`,
+          });
         }
-        await tx.insert(receipts).values({
-          branchId: Number(remit.branchId),
-          shiftId: r.shiftId != null ? Number(r.shiftId) : null,
-          direction: reverseDir,
-          amount: toDbMoney(amt),
-          paymentMethod: "CASH",
-          cashBucket: bucket,
-          status: "COMPLETED",
-          approvalStatus: "APPROVED",
-          approvedBy: actor.userId,
-          approvedAt: new Date(),
-          referenceNumber: `REV-${remit.remittanceNumber}`,
-          partyType: r.partyType ?? "OTHER",
-          partyId: r.partyId ?? null,
-          description: `عكس إيصال توريد ${remit.remittanceNumber} (#${r.id}) — ${reason}`.slice(0, 500),
-          createdBy: actor.userId,
-        });
       }
+      await tx.insert(receipts).values({
+        branchId: Number(remit.branchId),
+        shiftId: targetShiftId,
+        direction: reverseDir,
+        amount: toDbMoney(amt),
+        paymentMethod: r.paymentMethod,
+        cashBucket: bucket,
+        status: "COMPLETED",
+        approvalStatus: "APPROVED",
+        approvedBy: actor.userId,
+        approvedAt: new Date(),
+        referenceNumber: `REV-${remit.remittanceNumber}`,
+        partyType: r.partyType ?? "OTHER",
+        partyId: r.partyId ?? null,
+        description: `عكس إيصال توريد ${remit.remittanceNumber} (#${r.id}) — ${reason}`.slice(0, 500),
+        createdBy: actor.userId,
+      });
       await tx
         .update(receipts)
         .set({ status: "REVERSED" })
@@ -2402,15 +2471,20 @@ export async function reverseDeliveryRemittance(
               | "TREASURY")
           : null;
       const cashOrCardRole = paymentAccountRole(
-        entryMethod === "CARD" ? "CARD" : "CASH",
+        entryMethod,
         origBucket,
         entry.entryType === "PAYMENT_OUT" ? "OUT" : "IN",
       );
       if (entry.entryType === "DELIVERY_REMIT") {
-        const revRemitSrc = {
-          roleDebits: { [cashOrCardRole]: revAmt },
-          roleCredits: { DELIVERY_FLOAT: revAmt },
-        };
+        const revRemitSrc = revAmt.isNegative()
+          ? {
+              roleDebits: { DELIVERY_FLOAT: entryAmt.abs() },
+              roleCredits: { [cashOrCardRole]: entryAmt.abs() },
+            }
+          : {
+              roleDebits: { [cashOrCardRole]: entryAmt.abs() },
+              roleCredits: { DELIVERY_FLOAT: entryAmt.abs() },
+            };
         await postEntry(tx, {
           entryType: "DELIVERY_REMIT",
           dedupeKey: `REV:DELIVERY_REMIT:${entry.id}:${remittanceId}`,
@@ -2420,19 +2494,20 @@ export async function reverseDeliveryRemittance(
           amount: revAmt,
           paymentMethod: entryMethod,
           notes: `عكس قيد توريد ${remit.remittanceNumber} — ${reason}`,
-          postingIntent: createPostingIntent(
-            "DELIVERY_REMIT_COD",
-            "DELIVERY_REMIT",
-            signedPostingLines(cashOrCardRole, "DELIVERY_FLOAT", revAmt),
-            revRemitSrc,
-          ),
+          postingIntent: deliveryRemitIntent(revAmt, origBucket, entryMethod),
           postingSourceComponents: revRemitSrc,
         });
       } else if (entry.entryType === "PAYMENT_IN" && String(entry.dedupeKey ?? "").startsWith("PAYMENT_IN:REMIT:")) {
-        const revPayInSrc = {
-          roleDebits: { DELIVERY_FLOAT: revAmt },
-          roleCredits: { AR: revAmt },
-        };
+        const absAmt = entryAmt.abs();
+        const revPayInSrc = revAmt.isNegative()
+          ? {
+              roleDebits: { AR: absAmt },
+              roleCredits: { DELIVERY_FLOAT: absAmt },
+            }
+          : {
+              roleDebits: { DELIVERY_FLOAT: absAmt },
+              roleCredits: { AR: absAmt },
+            };
         await postEntry(tx, {
           entryType: "PAYMENT_IN",
           dedupeKey: `REV:PAYMENT_IN:${entry.id}:${remittanceId}`,
@@ -2475,14 +2550,19 @@ export async function reverseDeliveryRemittance(
             }
           }
         }
-      } else if (entry.entryType === "DELIVERY_FEE" || entry.entryType === "DELIVERY_FEE_HELD") {
-        const counter = "COURIER_PAYABLE";
-        const revFeeSrc = {
-          roleDebits: { [counter]: revAmt },
-          roleCredits: { [cashOrCardRole]: revAmt },
-        };
+      } else if (entry.entryType === "DELIVERY_FEE") {
+        const absAmt = entryAmt.abs();
+        const revFeeSrc = revAmt.isNegative()
+          ? {
+              roleDebits: { [cashOrCardRole]: absAmt },
+              roleCredits: { COURIER_PAYABLE: absAmt },
+            }
+          : {
+              roleDebits: { COURIER_PAYABLE: absAmt },
+              roleCredits: { [cashOrCardRole]: absAmt },
+            };
         await postEntry(tx, {
-          entryType: entry.entryType,
+          entryType: "DELIVERY_FEE",
           dedupeKey: `REV:FEE:${entry.id}:${remittanceId}`,
           branchId: Number(remit.branchId),
           invoiceId: entry.invoiceId != null ? Number(entry.invoiceId) : null,
@@ -2490,23 +2570,53 @@ export async function reverseDeliveryRemittance(
           amount: revAmt,
           paymentMethod: entryMethod,
           notes: `عكس مقاصة أجرة ضمن ${remit.remittanceNumber} — ${reason}`,
-          postingIntent: createPostingIntent(
-            entry.entryType === "DELIVERY_FEE_HELD"
-              ? "DELIVERY_FEE_HELD_PAYOUT"
-              : "DELIVERY_FEE_SETTLEMENT",
-            entry.entryType,
-            signedPostingLines(counter, cashOrCardRole, revAmt),
-            revFeeSrc,
+          postingIntent: deliveryFeeSettlementIntent(
+            revAmt,
+            origBucket,
+            entryMethod,
           ),
           postingSourceComponents: revFeeSrc,
+        });
+      } else if (entry.entryType === "DELIVERY_FEE_HELD") {
+        const absAmt = revAmt.abs();
+        const revHeldSrc = revAmt.isNegative()
+          ? {
+              roleDebits: { COURIER_PAYABLE: absAmt },
+              roleCredits: { [cashOrCardRole]: absAmt },
+            }
+          : {
+              roleDebits: { [cashOrCardRole]: absAmt },
+              roleCredits: { COURIER_PAYABLE: absAmt },
+            };
+        await postEntry(tx, {
+          entryType: "DELIVERY_FEE_HELD",
+          dedupeKey: `REV:FEE:${entry.id}:${remittanceId}`,
+          branchId: Number(remit.branchId),
+          invoiceId: entry.invoiceId != null ? Number(entry.invoiceId) : null,
+          deliveryPartyId: Number(remit.partyId),
+          amount: revAmt,
+          paymentMethod: entryMethod,
+          notes: `عكس مقاصة أجرة محتجزة ضمن ${remit.remittanceNumber} — ${reason}`,
+          postingIntent: deliveryFeeHeldPayoutIntent(
+            revAmt,
+            origBucket,
+            entryMethod,
+          ),
+          postingSourceComponents: revHeldSrc,
         });
       } else if (entry.entryType === "PAYMENT_OUT") {
         const isRounding = String(entry.dedupeKey ?? "").includes("ROUNDING");
         const expRole = isRounding ? "ROUNDING_DIFF" : "DELIVERY_EXPENSE";
-        const revPayOutSrc = {
-          roleDebits: { [expRole]: revAmt },
-          roleCredits: { [cashOrCardRole]: revAmt },
-        };
+        const absAmt = entryAmt.abs();
+        const revPayOutSrc = revAmt.isNegative()
+          ? {
+              roleDebits: { [cashOrCardRole]: absAmt },
+              roleCredits: { [expRole]: absAmt },
+            }
+          : {
+              roleDebits: { [expRole]: absAmt },
+              roleCredits: { [cashOrCardRole]: absAmt },
+            };
         await postEntry(tx, {
           entryType: "PAYMENT_OUT",
           dedupeKey: `REV:PAYMENT_OUT:${entry.id}:${remittanceId}`,
@@ -2528,10 +2638,6 @@ export async function reverseDeliveryRemittance(
     }
 
     // (3) عكس قيود دفتر التوصيل واستعادة عهدة الجهة والإرساليات
-    const ledgerRows = await tx
-      .select()
-      .from(deliveryLedgerEntries)
-      .where(eq(deliveryLedgerEntries.remittanceId, remittanceId));
     const feeResetCnIds = new Set<number>();
     for (const lr of ledgerRows) {
       const amt = round2(money(lr.amount));
@@ -2592,8 +2698,20 @@ export async function reverseDeliveryRemittance(
         )
         .orderBy(desc(deliveryRemittanceLines.remittanceId))
         .limit(1);
-      const nextStatus: ConsignmentStatus = nextCollected.gt(0) ? "PARTIAL" : "DISPATCHED";
-      const nextMoneyStatus = nextCollected.gt(0) ? ("PARTIAL" as const) : ("UNSETTLED" as const);
+      const isZeroCodDelivered =
+        nextCollected.isZero() &&
+        round2(money(cn.codAmount)).isZero() &&
+        cn.parcelStatus === "DELIVERED";
+      const nextStatus: ConsignmentStatus = nextCollected.gt(0)
+        ? "PARTIAL"
+        : isZeroCodDelivered
+          ? "DELIVERED"
+          : "DISPATCHED";
+      const nextMoneyStatus = nextCollected.gt(0)
+        ? ("PARTIAL" as const)
+        : isZeroCodDelivered
+          ? ("NOT_APPLICABLE" as const)
+          : ("UNSETTLED" as const);
       await tx
         .update(deliveryConsignments)
         .set({

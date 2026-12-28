@@ -261,6 +261,13 @@ export async function requestStockAdjustment(
     // حارس منع تكرار طلب تسوية معلّق لنفس الصنف والفرع: طلبان معلّقان يلتقطان نفس الرصيد،
     // فاعتماد الأول يحرّك المخزون ويترك الثاني عالقاً في تعارض CONFLICT داخل /my-work.
     if (input.rejectDuplicatePending) {
+      // نقفل صف المتغيّر الأم أولاً لتسلسل الطلبات المتوازية ومنع تعارض أقفال الفجوات (gap-lock deadlock) على المدى الفارغ.
+      await tx
+        .select({ id: productVariants.id })
+        .from(productVariants)
+        .where(eq(productVariants.id, input.variantId))
+        .for("update")
+        .limit(1);
       const existingPending = (
         await tx
           .select({ id: stockAdjustmentRequests.id })
