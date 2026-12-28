@@ -35,6 +35,7 @@ import {
   shouldBootStandalonePublicShell,
 } from "./BootstrapApp";
 import { applyStoredDisplayScale } from "@/lib/displayScale";
+import { applyStoredThemeClass } from "@/lib/theme/applyStoredTheme";
 import { installGlobalInteractionAudio } from "@/lib/audioFeedback";
 import { installDateTimeInputLocaleGuard } from "@/lib/dateTimeInputLocale";
 // خط Cairo مستضاف محلياً ومباشراً عبر public/fonts في index.css (بلا اعتماد على Google Fonts CDN أو مسارات خارجية) ⇒ يعمل النظام كاملاً بلا إنترنت.
@@ -64,6 +65,8 @@ const LazyCommandPalette = lazy(() =>
 
 // قبل أول رسم: يمنع قفزة التخطيط عند وجود مقياس محفوظ على الجهاز.
 applyStoredDisplayScale();
+// قبل أول رسم: يطبّق سمة الواجهة المحفوظة من وحدة خارجية دون وسم script مضمَّن (توافقاً مع CSP).
+applyStoredThemeClass();
 // يفتح قناة Web Audio مع أول تفاعل موثوق، ثم يضيف نقرةً خفيفة للأزرار والروابط.
 installGlobalInteractionAudio();
 // يضبط حقول التواريخ والأوقات فوراً وديناميكياً لتظهر بنسق لاتيني غربي 1234 وبلا انعكاس حروفي
@@ -423,7 +426,13 @@ if (shouldPrefetchBootAuthMe()) {
 createRoot(document.getElementById("root")!).render(
   <trpc.Provider client={trpcClient} queryClient={queryClient}>
     <QueryClientProvider client={queryClient}>
-      <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
+      <ThemeProvider
+        attribute="class"
+        defaultTheme="system"
+        enableSystem
+        disableTransitionOnChange
+        scriptProps={{ type: "application/json" }}
+      >
         <ErpRealtimeBoot />
         <BootstrapApp />
         <InteractionDraftSafety />

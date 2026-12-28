@@ -17,6 +17,7 @@
 import React, { useState } from "react";
 import { AlertTriangle, CheckCircle2, RotateCcw, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -25,6 +26,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import {
   RefundRailPicker,
   type RefundRailPickerState,
@@ -34,21 +37,40 @@ import { cn } from "@/lib/utils";
 export type WorkOrderReturnDisposition = "RETURN_TO_READY" | "CANCEL_FINAL";
 export type OnlineOrderReturnDisposition = "RETURN_TO_PROCESSING" | "CANCEL_FINAL";
 
+export interface CourierReturnTripFeeInput {
+  earnForCourier: boolean;
+  borneBy?: "SHOP" | "CUSTOMER_HELD";
+}
+
 export interface ReturnConsignmentTarget {
   consignmentId: number;
   label: string;
   isWorkOrder?: boolean;
   workOrderId?: number | null;
   isOnlineOrder?: boolean;
+  returnDeclaredReason?: string | null;
+  parcelStatus?: string | null;
+  deliveryFee?: string | null;
+  feeCollection?: string | null;
+  feeSettledAt?: unknown;
 }
 
 export interface ReturnConsignmentConfirmArgs {
   consignmentId: number;
   refundShiftId: number | undefined;
   cashBucket?: "DRAWER" | "TREASURY";
+  returnReason?: string;
   workOrderDisposition?: WorkOrderReturnDisposition;
   onlineOrderDisposition?: OnlineOrderReturnDisposition;
+  courierReturnTripFee?: CourierReturnTripFeeInput | null;
 }
+
+const RETURN_REASON_PRESETS = [
+  "رفض العميل",
+  "عنوان خاطئ",
+  "لم يعثر عليه",
+  "تعذر التواصل",
+] as const;
 
 type ReturnConsignmentCopy = {
   heading?: string;
@@ -168,7 +190,21 @@ function ReturnConsignmentDialogBody({
     useState<WorkOrderReturnDisposition>("RETURN_TO_READY");
   const [onlineDisposition, setOnlineDisposition] =
     useState<OnlineOrderReturnDisposition>("RETURN_TO_PROCESSING");
+  const [returnReason, setReturnReason] = useState(
+    () => (target.returnDeclaredReason ?? "").trim(),
+  );
+  const [earnTripFee, setEarnTripFee] = useState(false);
+  const [tripFeeBorneBy, setTripFeeBorneBy] = useState<"SHOP" | "CUSTOMER_HELD">(
+    () => (target.feeCollection === "COUNTER" ? "CUSTOMER_HELD" : "SHOP"),
+  );
   const [rail, setRail] = useState<RefundRailPickerState | null>(null);
+  const requiresReturnReason = ["ACCEPTED", "PICKED_UP", "OUT_FOR_DELIVERY"].includes(
+    target.parcelStatus ?? "",
+  );
+  const trimmedReturnReason = returnReason.trim();
+  const missingReturnReason = requiresReturnReason && trimmedReturnReason.length < 2;
+  const supportsTripFee =
+    Number(target.deliveryFee ?? 0) > 0 && target.feeSettledAt == null;
   const gate = resolveReturnConsignmentGate({
     isWorkOrder,
     disposition,
@@ -176,6 +212,9 @@ function ReturnConsignmentDialogBody({
     onlineDisposition,
     rail,
   });
+  const effectiveBlockReason =
+    gate.blockReason ??
+    (missingReturnReason ? "اذكر سبب رجوع الطرد (حرفان على الأقل) قبل الإرجاع." : null);
   const isOnlineReturnToProcessing = gate.isOnlineReturnToProcessing;
   const effectiveCashBucket: "DRAWER" | "TREASURY" =
     rail?.selection?.rail === "TREASURY" ? "TREASURY" : "DRAWER";
@@ -380,6 +419,82 @@ function ReturnConsignmentDialogBody({
             </p>
           )}
 
+          <div className="space-y-1.5">
+            <Label htmlFor="return-consignment-reason" className="text-xs font-bold">
+              سبب رجوع الطرد{requiresReturnReason ? " *" : " (اختياري)"}
+            </Label>
+            <div className="flex flex-wrap gap-1.5">
+              {RETURN_REASON_PRESETS.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  disabled={pending}
+                  onClick={() => setReturnReason(preset)}
+                  className={cn(
+                    "rounded-full px-2.5 py-1 text-xs font-medium transition",
+                    trimmedReturnReason === preset
+                      ? "bg-[var(--sem-warn)] text-background"
+                      : "bg-muted text-muted-foreground hover:bg-accent",
+                  )}
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+            <Input
+              id="return-consignment-reason"
+              aria-label="سبب رجوع الطرد"
+              value={returnReason}
+              onChange={(e) => setReturnReason(e.target.value)}
+              maxLength={255}
+              disabled={pending}
+              placeholder="رفض العميل / عنوان خاطئ / تعذر الوصول..."
+            />
+          </div>
+
+          {supportsTripFee && (
+            <div className="space-y-2 rounded-lg border bg-muted/30 p-3">
+              <label className="flex items-center gap-2 text-xs font-bold">
+                <Checkbox
+                  checked={earnTripFee}
+                  onCheckedChange={(checked) => setEarnTripFee(checked === true)}
+                  disabled={pending}
+                />
+                احتساب أجرة مشوار للمندوب على هذا الإرجاع
+              </label>
+              {earnTripFee && target.feeCollection === "COUNTER" && (
+                <div className="flex flex-wrap gap-2 ps-5 text-xs">
+                  <button
+                    type="button"
+                    disabled={pending}
+                    onClick={() => setTripFeeBorneBy("CUSTOMER_HELD")}
+                    className={cn(
+                      "rounded-md border px-2.5 py-1 font-bold transition",
+                      tripFeeBorneBy === "CUSTOMER_HELD"
+                        ? "border-primary bg-primary/10 text-primary"
+                        : "bg-card text-muted-foreground hover:bg-muted",
+                    )}
+                  >
+                    من أمانة أجرة العميل
+                  </button>
+                  <button
+                    type="button"
+                    disabled={pending}
+                    onClick={() => setTripFeeBorneBy("SHOP")}
+                    className={cn(
+                      "rounded-md border px-2.5 py-1 font-bold transition",
+                      tripFeeBorneBy === "SHOP"
+                        ? "border-primary bg-primary/10 text-primary"
+                        : "bg-card text-muted-foreground hover:bg-muted",
+                    )}
+                  >
+                    تتحملها المكتبة وترد أمانة العميل
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
           <RefundRailPicker
             context={{
               sourceDocType: "CONSIGNMENT_RETURN",
@@ -400,9 +515,9 @@ function ReturnConsignmentDialogBody({
 
         <DialogFooter>
           <div className="flex w-full flex-col gap-2 sm:flex-row sm:items-center sm:justify-end">
-            {gate.blockReason && (
+            {effectiveBlockReason && (
               <span className="text-2xs font-bold text-[var(--sem-warn)] sm:me-auto">
-                {gate.blockReason}
+                {effectiveBlockReason}
               </span>
             )}
             <div className="flex items-center justify-end gap-2">
@@ -415,7 +530,7 @@ function ReturnConsignmentDialogBody({
                     ? "default"
                     : "destructive"
                 }
-                disabled={pending || gate.notReady || gate.blockReason != null}
+                disabled={pending || gate.notReady || effectiveBlockReason != null}
                 onClick={() =>
                   onConfirm({
                     consignmentId: target.consignmentId,
@@ -424,11 +539,25 @@ function ReturnConsignmentDialogBody({
                         ? undefined
                         : gate.refundShiftId,
                     ...(rail?.needsCash ? { cashBucket: effectiveCashBucket } : {}),
+                    ...(trimmedReturnReason.length >= 2
+                      ? { returnReason: trimmedReturnReason }
+                      : {}),
                     ...(gate.workOrderDisposition
                       ? { workOrderDisposition: gate.workOrderDisposition }
                       : {}),
                     ...(isOnlineOrder
                       ? { onlineOrderDisposition: onlineDisposition }
+                      : {}),
+                    ...(supportsTripFee && earnTripFee
+                      ? {
+                          courierReturnTripFee: {
+                            earnForCourier: true,
+                            borneBy:
+                              target.feeCollection === "COUNTER"
+                                ? tripFeeBorneBy
+                                : "SHOP",
+                          },
+                        }
                       : {}),
                   })
                 }

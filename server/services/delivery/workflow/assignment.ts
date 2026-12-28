@@ -1,3 +1,4 @@
+import Decimal from "decimal.js";
 import { preservedCreditCollectionChoiceTx } from "../creditCollectionTerms";
 import { and, eq, inArray, or } from "drizzle-orm";
 import { reverseAutoOffsetShopDeliveryFeeTx } from "../shopFeeAutoOffset";
@@ -22,7 +23,10 @@ import {
   reassignFulfillmentRequestInTx,
 } from "../../fulfillment/requests";
 import { withTx, type Actor } from "../../tx";
-import { cancelDeliveryAssignmentInTx } from "../cancellation";
+import {
+  cancelDeliveryAssignmentInTx,
+  type HeldFeeDisposition,
+} from "../cancellation";
 import { declareConsignmentReturn } from "../declaredReturn";
 import { reassignDeliveryConsignment } from "../parties";
 import {
@@ -39,7 +43,7 @@ import {
 import { dispatchInvoiceInTx } from "../dispatchInvoice";
 import { attachUnattachedInvoiceChargesTx } from "../../fulfillment/chargeDelivery";
 import { deliveryConsignments, onlineOrders } from "../../../../drizzle/schema";
-import { appendDeliveryEvent } from "../lifecycle";
+import { appendDeliveryEvent, appendDeliveryLedgerEntry } from "../lifecycle";
 import { money, round2 } from "../../money";
 import {
   createRecordedShipmentDocumentTx,
@@ -58,6 +62,8 @@ export interface WorkflowAssignmentInput {
   assignedUserId?: number;
   externalTrackingRef?: string;
   physicalHeldConfirmed?: boolean;
+  heldFeeDisposition?: HeldFeeDisposition | null;
+  switchToWalkIn?: boolean;
 }
 /** Source routing happens under the same lock/replay transaction as custody changes. */
 export async function mutateWorkflowAssignment(
@@ -212,6 +218,10 @@ export async function mutateWorkflowAssignment(
               reason: input.reason,
               clientRequestId: `${input.clientRequestId}:${member.id}`,
               physicalHeldConfirmed: true,
+              ...(input.heldFeeDisposition != null
+                ? { heldFeeDisposition: input.heldFeeDisposition }
+                : {}),
+              ...(input.switchToWalkIn === true ? { switchToWalkIn: true } : {}),
             },
             auth.actor,
             { shipmentMember: true },
@@ -246,7 +256,16 @@ export async function mutateWorkflowAssignment(
                 releasedExposure: "0.00",
               },
             });
-          } else
+          } else {
+            if (
+              member.parcelStatus === "DELIVERED" ||
+              member.courierDeliveredAt != null ||
+              money(member.counterSettledAmount ?? "0").gt(0)
+            ) {
+              throw fulfillmentError(
+                "لا يمكن إعلان رجوع طرد ثبت تسليمه؛ استخدم التراجع عن التسليم أو مرتجع المبيعات",
+              );
+            }
             await declareConsignmentReturn(
               {
                 consignmentId: member.id,
@@ -257,6 +276,7 @@ export async function mutateWorkflowAssignment(
               tx,
               { shipmentMember: true },
             );
+          }
         }
       } else {
         const leader = members.find((c) => c.id === consignmentId);
@@ -347,6 +367,28 @@ export async function mutateWorkflowAssignment(
         }
         if (heldReturnReissue) {
           for (const member of members) {
+            if (member.returnDeclaredAt == null) {
+              const unreleasedCod = round2(
+                Decimal.max(
+                  0,
+                  money(member.codAmount ?? "0")
+                    .minus(money(member.collectedAmount ?? "0"))
+                    .minus(money(member.counterSettledAmount ?? "0")),
+                ),
+              );
+              if (unreleasedCod.gt(0)) {
+                await appendDeliveryLedgerEntry(tx, {
+                  eventKey: `CN:${member.id}:COD_RELEASED:HELD_REISSUE:${input.clientRequestId}`,
+                  partyId: Number(member.partyId),
+                  consignmentId: Number(member.id),
+                  branchId: Number(member.branchId),
+                  entryType: "COD_RELEASED",
+                  amount: unreleasedCod.toFixed(2),
+                  actorUserId: auth.actor.userId,
+                  notes: `تحرير تعرّض سابق قبل إعادة إسناد طرد مستلم #${member.consignmentNumber}`,
+                });
+              }
+            }
             await reverseAutoOffsetShopDeliveryFeeTx(tx, {
               consignmentId: Number(member.id),
               actor: auth.actor,

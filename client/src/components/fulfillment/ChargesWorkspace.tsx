@@ -40,6 +40,7 @@ type Action =
   | "create"
   | "approve"
   | "complete"
+  | "cancel"
   | "collect"
   | "refund"
   | "refundExcess"
@@ -59,6 +60,31 @@ export function chargeCompletionAvailable(charge: {
     charge.status === "APPROVED" &&
     ["SERVICE", "OUTSOURCED"].includes(charge.category)
   );
+}
+
+export function chargeCancelAvailable(charge: {
+  status: string;
+  paidAmount: string;
+  payeePaidAmount: string | null | undefined;
+}) {
+  if (charge.status === "DRAFT") return true;
+  if (charge.status === "APPROVED") {
+    return D(charge.paidAmount).eq(0) && D(charge.payeePaidAmount ?? 0).eq(0);
+  }
+  return false;
+}
+
+export function chargeStatusDisplayLabel(charge: {
+  status: Row["status"];
+  category: FulfillmentChargeCategory;
+}): string {
+  if (charge.status === "APPROVED") {
+    if (charge.category === "PASS_THROUGH")
+      return "معتمد — بانتظار التحصيل والسداد";
+    if (charge.category === "SHOP_EXPENSE")
+      return "معتمد — بانتظار سداد المستفيد";
+  }
+  return fulfillmentChargeStatusLabel[charge.status];
 }
 
 export function completionEvidenceValid(evidence: string) {
@@ -163,7 +189,7 @@ function ChargesWorkspaceContent({
   const me = trpc.auth.me.useQuery(),
     branches = trpc.branches.list.useQuery(undefined, { enabled: !embedded }),
     utils = trpc.useUtils();
-  const can = (op: Action) =>
+  const can = (op: Action, managerOnly = false) =>
     lifecycleActionAllowed(
       me.data,
       `delivery.fulfillment.charges.${op}`,
@@ -173,7 +199,7 @@ function ChargesWorkspaceContent({
           me.data.permissionsOverride as PermissionMap | null,
           "store",
           "FULL",
-          ["cashier", "manager"],
+          managerOnly ? ["manager"] : ["cashier", "manager"],
         ),
     );
   const [search, setSearch] = useState(""),
@@ -273,6 +299,7 @@ function ChargesWorkspaceContent({
     setAction(pending.action);
     if (pending.action === "complete")
       setCompletionEvidence(pending.input.evidence);
+    if (pending.action === "cancel") setReason(pending.input.reason);
     setShowCreate(false);
   }, [pending]);
   const list = trpc.delivery.fulfillment.charges.list.useQuery(
@@ -306,6 +333,7 @@ function ChargesWorkspaceContent({
     create: trpc.delivery.fulfillment.charges.create.useMutation(),
     approve: trpc.delivery.fulfillment.charges.approve.useMutation(),
     complete: trpc.delivery.fulfillment.charges.complete.useMutation(),
+    cancel: trpc.delivery.fulfillment.charges.cancel.useMutation(),
     collect: trpc.delivery.fulfillment.charges.collect.useMutation(),
     refund: trpc.delivery.fulfillment.charges.refund.useMutation(),
     refundExcess: trpc.delivery.fulfillment.charges.refundExcess.useMutation(),
@@ -422,6 +450,10 @@ function ChargesWorkspaceContent({
           await mutations.complete.mutateAsync(command.input);
           setAction("collect");
           setCompletionEvidence("");
+          break;
+        case "cancel":
+          await mutations.cancel.mutateAsync(command.input);
+          setReason("");
           break;
         case "collect":
           await mutations.collect.mutateAsync(command.input);
@@ -585,11 +617,24 @@ function ChargesWorkspaceContent({
       setError("أدخل دليلاً واضحاً على إنجاز الخدمة (5 أحرف على الأقل)");
       return;
     }
+    if (action === "cancel" && reason.trim().length < 5) {
+      setError("أدخل سبباً واضحاً لإلغاء مستند الأجر (5 أحرف على الأقل)");
+      return;
+    }
     if (
       !(await confirm({
-        title: "تثبيت إجراء الأجر",
-        description: `${row.description} — ${action === "approve" ? "اعتماد المطالبة والاستحقاق" : action === "complete" ? `إثبات إنجاز الخدمة: ${completionEvidence.trim()}` : fmt(paymentAmount || "0") + " د.ع"}`,
-        variant: action === "refund" ? "danger" : "warning",
+        title: action === "cancel" ? "إلغاء مستند الأجر" : "تثبيت إجراء الأجر",
+        description: `${row.description} — ${
+          action === "approve"
+            ? "اعتماد المطالبة والاستحقاق"
+            : action === "complete"
+              ? `إثبات إنجاز الخدمة: ${completionEvidence.trim()}`
+              : action === "cancel"
+                ? `إلغاء المستند: ${reason.trim()}`
+                : fmt(paymentAmount || "0") + " د.ع"
+        }`,
+        variant:
+          action === "refund" || action === "cancel" ? "danger" : "warning",
       }))
     )
       return;
@@ -614,6 +659,11 @@ function ChargesWorkspaceContent({
           evidence: completionEvidence,
         }),
       );
+    if (action === "cancel")
+      await execute({
+        action,
+        input: { ...identity, reason: reason.trim() },
+      });
     if (action === "collect" && splitTender.active) {
       const splitDue = round2(moneyInput(detail.data?.remainingAmount ?? paymentAmount)).toFixed(2);
       const splitRes = splitTender.appliedPayments(splitDue);
@@ -843,7 +893,7 @@ function ChargesWorkspaceContent({
       {
         id: "status",
         header: "الحالة",
-        cell: ({ row }) => fulfillmentChargeStatusLabel[row.original.status],
+        cell: ({ row }) => chargeStatusDisplayLabel(row.original),
       },
       {
         accessorKey: "amount",
@@ -1225,10 +1275,29 @@ function ChargesWorkspaceContent({
       />
       {row && (
         <div className="space-y-3 rounded border p-3">
-          <p className="font-medium">
-            أجر {row.id}: {row.description} —{" "}
-            {fulfillmentChargeStatusLabel[row.status]}
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="font-medium">
+              أجر {row.id}: {row.description} —{" "}
+              {chargeStatusDisplayLabel(row)}
+            </p>
+            {chargeCancelAvailable(row) &&
+              can("cancel", row.status === "APPROVED") && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={disabled}
+                  onClick={() => {
+                    setAction("cancel");
+                    setOriginalPayment("");
+                    setProof(null);
+                    setCompletionEvidence("");
+                  }}
+                >
+                  إلغاء المستند
+                </Button>
+              )}
+          </div>
           <div className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2 lg:grid-cols-4">
             <p>أجر العميل: {fmt(row.amount)}</p>
             <p>
@@ -1263,75 +1332,105 @@ function ChargesWorkspaceContent({
             bounded={false}
             viewKey="fulfillment-charge-payments"
           />
-          <form
-            className="space-y-3 border-t pt-3"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void submitAction();
-            }}
-          >
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              <Field label="الإجراء">
-                <AppSelect
-                  aria-label="الإجراء"
-                  value={action}
-                  onValueChange={(v) => {
-                    setAction(v as Exclude<Action, "create">);
-                    setOriginalPayment("");
-                    setProof(null);
-                    setCompletionEvidence("");
-                    if (["remitCourier", "refundCourierExcess"].includes(v))
-                      setMethod("CASH");
-                  }}
-                  disabled={disabled}
-                >
-                  {row.status === "DRAFT" && (
-                    <option value="approve">
-                      اعتماد المطالبة واستحقاق الجهة
-                    </option>
-                  )}
-                  {chargeCompletionAvailable(row) && (
-                    <option value="complete">إثبات إنجاز الخدمة</option>
-                  )}
-                  {row.status !== "DRAFT" && (
-                    <>
-                      <option value="collect">قبض من العميل</option>
-                      <option value="refund">
-                        رد إلى العميل من تخصيصه الأصلي
-                      </option>
-                      <option value="refundExcess">رد أمانة فائض القبض</option>
-                      <option value="refundCourierExcess">
-                        رد أمانة قبض زائد لدى الناقل
-                      </option>
-                      {detail.data?.costVisible &&
-                        (row.category !== "OUTSOURCED" ||
-                          row.status === "COMPLETED" ||
-                          !!row.legacyPostedAt) && (
-                        <option value="settlePayee">
-                          سداد الجهة المستفيدة
+          {row.status === "CANCELLED" ? (
+            <div className="rounded border p-3 text-sm text-muted-foreground">
+              هذا المستند ملغى ولا يقبل إجراءات تحصيل أو صرف.
+              {row.reason ? ` السبب: ${row.reason}` : ""}
+            </div>
+          ) : (
+            <form
+              className="space-y-3 border-t pt-3"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void submitAction();
+              }}
+            >
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <Field label="الإجراء">
+                  <AppSelect
+                    aria-label="الإجراء"
+                    value={action}
+                    onValueChange={(v) => {
+                      setAction(v as Exclude<Action, "create">);
+                      setOriginalPayment("");
+                      setProof(null);
+                      setCompletionEvidence("");
+                      if (["remitCourier", "refundCourierExcess"].includes(v))
+                        setMethod("CASH");
+                    }}
+                    disabled={disabled}
+                  >
+                    {row.status === "DRAFT" && (
+                      <>
+                        <option value="approve">
+                          اعتماد المطالبة واستحقاق الجهة
+                        </option>
+                        <option value="cancel">إلغاء المسودة</option>
+                      </>
+                    )}
+                    {chargeCompletionAvailable(row) && (
+                      <option value="complete">إثبات إنجاز الخدمة</option>
+                    )}
+                    {row.status === "APPROVED" &&
+                      chargeCancelAvailable(row) &&
+                      can("cancel", true) && (
+                        <option value="cancel">
+                          إلغاء الأجر غير المسدد وعكس قيده
                         </option>
                       )}
-                      <option value="recordCourierCollection">
-                        إثبات قبض بعهدة الناقل
-                      </option>
-                      <option value="remitCourier">توريد عهدة الناقل</option>
-                    </>
-                  )}
-                </AppSelect>
-              </Field>
-              {!["approve", "complete"].includes(action) && (
-                <Field label="المبلغ الفعلي">
-                  <MoneyInput
-                    value={action === "collect" && splitTender.active ? splitTender.tendered : paymentAmount}
-                    onChange={(v) => {
-                      setPaymentAmount(v);
-                      setProof(null);
-                    }}
-                    required
-                    disabled={disabled || (action === "collect" && splitTender.active)}
-                  />
+                    {row.status !== "DRAFT" && (
+                      <>
+                        <option value="collect">قبض من العميل</option>
+                        <option value="refund">
+                          رد إلى العميل من تخصيصه الأصلي
+                        </option>
+                        <option value="refundExcess">رد أمانة فائض القبض</option>
+                        <option value="refundCourierExcess">
+                          رد أمانة قبض زائد لدى الناقل
+                        </option>
+                        {detail.data?.costVisible &&
+                          (row.category !== "OUTSOURCED" ||
+                            row.status === "COMPLETED" ||
+                            !!row.legacyPostedAt) && (
+                            <option value="settlePayee">
+                              سداد الجهة المستفيدة
+                            </option>
+                          )}
+                        <option value="recordCourierCollection">
+                          إثبات قبض بعهدة الناقل
+                        </option>
+                        <option value="remitCourier">توريد عهدة الناقل</option>
+                      </>
+                    )}
+                  </AppSelect>
                 </Field>
-              )}
+                {!["approve", "complete", "cancel"].includes(action) && (
+                  <Field label="المبلغ الفعلي">
+                    <MoneyInput
+                      value={action === "collect" && splitTender.active ? splitTender.tendered : paymentAmount}
+                      onChange={(v) => {
+                        setPaymentAmount(v);
+                        setProof(null);
+                      }}
+                      required
+                      disabled={disabled || (action === "collect" && splitTender.active)}
+                    />
+                  </Field>
+                )}
+                {action === "cancel" && (
+                  <Field label="سبب إلغاء المستند">
+                    <Textarea
+                      value={reason}
+                      onChange={(e) => setReason(e.target.value)}
+                      required
+                      minLength={5}
+                      maxLength={2000}
+                      rows={3}
+                      placeholder="اذكر سبب الإلغاء بوضوح (5 أحرف على الأقل)"
+                      disabled={disabled}
+                    />
+                  </Field>
+                )}
               {action === "collect" && (
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   <SplitTenderButton
@@ -1627,22 +1726,29 @@ function ChargesWorkspaceContent({
               ثانياً.
             </p>
             {(action === "settlePayee" ||
-              (action === "approve" && row.category !== "SERVICE")) &&
+              (action === "approve" && row.category !== "SERVICE") ||
+              (action === "cancel" &&
+                row.status === "APPROVED" &&
+                row.category !== "SERVICE")) &&
               !detail.data?.costVisible && (
                 <p className="text-sm text-muted-foreground">
-                  اعتماد الكلفة وسداد المستفيد يحتاجان صلاحية عرض التكلفة
-                  والربح.
+                  اعتماد الكلفة وإلغاء التكلفة المعتمدة وسداد المستفيد تحتاج
+                  صلاحية عرض التكلفة والربح.
                 </p>
               )}
             <SubmitButton
               pending={busy}
               disabled={
                 disabled ||
-                !can(action) ||
+                !can(action, action === "cancel" && row.status === "APPROVED") ||
                 (action === "complete" &&
                   !completionEvidenceValid(completionEvidence)) ||
+                (action === "cancel" && reason.trim().length < 5) ||
                 ((action === "settlePayee" ||
-                  (action === "approve" && row.category !== "SERVICE")) &&
+                  (action === "approve" && row.category !== "SERVICE") ||
+                  (action === "cancel" &&
+                    row.status === "APPROVED" &&
+                    row.category !== "SERVICE")) &&
                   !detail.data?.costVisible) ||
                 (action === "collect" &&
                   (splitTender.active
@@ -1655,6 +1761,7 @@ function ChargesWorkspaceContent({
               تثبيت الإجراء
             </SubmitButton>
           </form>
+          )}
           {detail.error && (
             <p role="alert" className="text-destructive">
               {detail.error.message}

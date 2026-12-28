@@ -529,6 +529,11 @@ function InTransitTab() {
       workOrderId: r.workOrderId ?? null,
       isWorkOrder: r.workOrderId != null || r.sourceType === "WORK_ORDER",
       isOnlineOrder: r.sourceType === "ONLINE_ORDER",
+      returnDeclaredReason: (r as { returnDeclaredReason?: string | null }).returnDeclaredReason ?? null,
+      parcelStatus: r.parcelStatus ?? null,
+      deliveryFee: (r as { deliveryFee?: string | null }).deliveryFee ?? null,
+      feeCollection: (r as { feeCollection?: string | null }).feeCollection ?? null,
+      feeSettledAt: (r as { feeSettledAt?: unknown }).feeSettledAt ?? null,
     });
   }
 
@@ -776,7 +781,7 @@ function InTransitTab() {
                   <Undo2 aria-hidden className="size-3" /> الشركة تُرجعه
                 </Button>
               )}
-              {canDeclareReturn && r.viewKey === "RETURN_DECLARED" && (
+              {canDeclareReturn && r.viewKey === "RETURN_DECLARED" && r.parcelStatus !== "RETURNED" && (
                 <Button
                   size="sm"
                   variant="ghost"
@@ -1095,8 +1100,10 @@ function InTransitTab() {
           consignmentId,
           refundShiftId,
           cashBucket,
+          returnReason,
           workOrderDisposition,
           onlineOrderDisposition,
+          courierReturnTripFee,
         }) => {
           const row = rowsWithView.find((x) => Number(x.id) === Number(consignmentId));
           returnPrintRef.current = { win: preopenDocumentWindow(), row, consignmentId };
@@ -1105,8 +1112,10 @@ function InTransitTab() {
             clientRequestId: crypto.randomUUID(),
             refundShiftId,
             ...(cashBucket ? { cashBucket } : {}),
+            ...(returnReason ? { returnReason } : {}),
             ...(workOrderDisposition ? { workOrderDisposition } : {}),
             ...(onlineOrderDisposition ? { onlineOrderDisposition } : {}),
+            ...(courierReturnTripFee ? { courierReturnTripFee } : {}),
           });
         }}
       />
@@ -1141,13 +1150,14 @@ function InTransitTab() {
           row={manualProofTarget}
           pending={manualProof.isPending}
           onCancel={() => setManualProofTarget(null)}
-          onConfirm={(collectedAmount, evidence) => {
+          onConfirm={(collectedAmount, evidence, shortfallReason) => {
             confirmPrintRef.current = { win: preopenDocumentWindow(), row: manualProofTarget, collectedAmount, reference: evidence };
             manualProof.mutate({
               consignmentId: manualProofTarget.id,
               collectedAmount,
               evidence,
               clientRequestId: crypto.randomUUID(),
+              ...(shortfallReason ? { shortfallReason } : {}),
             });
           }}
         />

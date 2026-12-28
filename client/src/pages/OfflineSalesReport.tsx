@@ -13,9 +13,10 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { fmtDateTime as formatDateTime } from "@/lib/date";
 import { exportRows } from "@/lib/export";
 import { printReportDoc } from "@/lib/printing/reportDoc";
+import { confirm } from "@/lib/confirm";
 import { notify } from "@/lib/notify";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
-import { AlertTriangle, CloudUpload } from "lucide-react";
+import { AlertTriangle, CloudUpload, ShieldCheck } from "lucide-react";
 import { useMemo, useState } from "react";
 
 type Row = RouterOutputs["offline"]["salesReport"]["rows"][number];
@@ -44,6 +45,12 @@ export default function OfflineSalesReport() {
   // و-٤ (ورقة الإصلاحات ١٦/٨): مبيعاتٌ نقدية قُبض ثمنها وخرجت بضاعتها، رفضها الخادم لأنّ
   // ورديتها أُغلقت ⇒ خارج الدفتر تماماً. هذا الطابور هو مسار إعادتها إليه.
   const utils = trpc.useUtils();
+  const me = trpc.auth.me.useQuery();
+  const canApproveRecoveryOverride =
+    me.data?.isOwner === true ||
+    me.data?.role === "admin" ||
+    me.data?.role === "manager";
+  const [overrideApprovedIds, setOverrideApprovedIds] = useState<Record<number, boolean>>({});
   const recovery = trpc.offline.recoveryQueue.useQuery(undefined, { refetchInterval: false });
   const openShifts = trpc.treasury.getOpenShifts.useQuery(undefined, { refetchInterval: false });
   // الإهمال مسارٌ نادرٌ وخطِر (إسقاط بيعٍ مدفوع) ⇒ لا زرَّ فوريّاً: يُفتح حقلُ سببٍ إلزاميّ أولاً.
@@ -241,7 +248,28 @@ export default function OfflineSalesReport() {
             <AppSelect
               value=""
               onValueChange={(v: string) => {
-                if (v) postRecovery.mutate({ id: item.id, targetShiftId: Number(v) });
+                if (!v) return;
+                const shiftId = Number(v);
+                const useOverride = Boolean(overrideApprovedIds[item.id]);
+                if (useOverride) {
+                  void confirm({
+                    variant: "warning",
+                    title: `ترحيل ${item.offlineReceiptNumber} مع اعتماد تجاوز السعر`,
+                    description:
+                      "سيُرحَّل البيع المحتجَز إلى الوردية المختارة مع توثيق اعتمادك الإداري لتجاوز السعر في سجل التدقيق.",
+                    confirmText: "اعتماد وترحيل",
+                  }).then((ok) => {
+                    if (ok) {
+                      postRecovery.mutate({
+                        id: item.id,
+                        targetShiftId: shiftId,
+                        approvePriceOverride: true,
+                      });
+                    }
+                  });
+                } else {
+                  postRecovery.mutate({ id: item.id, targetShiftId: shiftId });
+                }
               }}
               disabled={postRecovery.isPending}
               placeholder="رحّل إلى وردية…"
@@ -278,6 +306,24 @@ export default function OfflineSalesReport() {
                   );
                 })}
             </AppSelect>
+            {canApproveRecoveryOverride && item.needsExplicitPriceOverride && (
+              <Button
+                type="button"
+                size="sm"
+                variant={overrideApprovedIds[item.id] ? "default" : "outline"}
+                onClick={() =>
+                  setOverrideApprovedIds((prev) => ({
+                    ...prev,
+                    [item.id]: !prev[item.id],
+                  }))
+                }
+              >
+                <ShieldCheck aria-hidden className="me-1 size-3.5" />
+                {overrideApprovedIds[item.id]
+                  ? "اعتماد تجاوز السعر مفعل"
+                  : "اعتماد تجاوز السعر (مدير/مالك)"}
+              </Button>
+            )}
             {discardFor === item.id ? (
               <div className="flex w-full items-center gap-2">
                 <input

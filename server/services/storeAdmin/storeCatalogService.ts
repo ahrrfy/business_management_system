@@ -592,6 +592,7 @@ export async function setStoreProductStock(
       branchId: input.branchId,
       targetQuantity: input.targetQuantity,
       notes: input.notes ? `لوحة المتجر — ${input.notes}` : "لوحة المتجر",
+      rejectDuplicatePending: true,
     },
     actor,
   );

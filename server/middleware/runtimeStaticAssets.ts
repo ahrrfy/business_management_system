@@ -206,6 +206,10 @@ export function createRuntimeStaticAssets(
         fallthrough: false,
         dotfiles: "deny",
         setHeaders: (res, filePath) => {
+          // إطارات معاينة الملصقات المعزولة (sandbox="" / about:srcdoc) لها أصل معتم null؛
+          // تحتاج ترويستَي CORS وCORP لتحميل خطوط Cairo المحلية دون حجب المتصفح.
+          res.setHeader("Access-Control-Allow-Origin", "*");
+          res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
           res.setHeader(
             "Cache-Control",
             filePath.toLowerCase().endsWith(".woff2")

@@ -73,6 +73,8 @@ import type {CheckoutChargesInput,CheckoutChargesResult} from "@shared/checkoutC
 import { PrintBottomToolbar } from "@/components/print-pos/PrintBottomToolbar";
 import { useBarcodeScanner } from "@/hooks/useBarcodeScanner";
 import { useInvoiceReceiptPrinter } from "@/hooks/useInvoiceReceiptPrinter";
+import { broadcastRealtimeEvent } from "@/lib/realtime";
+import { REALTIME_EVENT_TYPES } from "@shared/realtimeEvents";
 import { createPortal } from "react-dom";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
@@ -449,9 +451,17 @@ export default function PrintPOS() {
   const patchSplitLegExternalPayment = (tabId: number, legId: string, externalPayment: PosPaymentLegDraft["externalPayment"]) =>
     setTabs((prev) => prev.map((t) => (t.id === tabId ? { ...t, splitLegs: (t.splitLegs ?? []).map((l) => (l.id === legId ? { ...l, externalPayment } : l)) } : t)));
 
+  const releaseHeldOrderLock = useCallback((heldOrderId: number | null | undefined) => {
+    if (heldOrderId == null || !Number.isFinite(branchId)) return;
+    broadcastRealtimeEvent(REALTIME_EVENT_TYPES.HELD_ORDER_UPDATED, { heldOrderId, branchId, action: "RELEASED", lockedByUserId: null }, { branchId });
+  }, [branchId]);
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
+  useEffect(() => () => { tabsRef.current.forEach((t) => releaseHeldOrderLock(t.editingInvoice?.id)); }, [releaseHeldOrderLock]);
   function addTab() { const id = TAB_SEQ++; setTabs((p) => [...p, newTab(id)]); setActiveId(id); }
   function closeTab(id: number) {
     if (tabs.length <= 1) return;
+    releaseHeldOrderLock(tabs.find((t) => t.id === id)?.editingInvoice?.id);
     setTabs((p) => { const n = p.filter((t) => t.id !== id); if (activeId === id) setActiveId(n[n.length - 1].id); return n; });
   }
 
@@ -687,6 +697,15 @@ export default function PrintPOS() {
 
   const correctSaleMut = trpc.printPos.correctHeldSale.useMutation({
     onSuccess: async (r) => {
+      if ("approvalRequired" in r && r.approvalRequired) {
+        releaseReservedPrintWindow();
+        releaseHeldOrderLock(tab.editingInvoice?.id);
+        patch({ editingInvoice: null, cart: [], payInput: "", customerId: null, contactName: "", contactPhone: "", channel: "WALK_IN", selUid: null, paymentRef: "", externalPayment: null, splitMode: false, splitLegs: [], invoiceDiscountType: "percent", invoiceDiscountValue: "" });
+        setClientRequestId(crypto.randomUUID());
+        setMessage({ kind: "ok", text: `تم إرسال طلب تعديل الفاتورة لاعتماد المدير (طلب #${r.requestId})` });
+        await utils.printPos.listHeldSales.invalidate();
+        return;
+      }
       const priorExtra = tab.editingInvoice?.extraCharges ?? null;
       const reduced = D(r.total).lt(D(tab.editingInvoice?.preCollected ?? "0"));
       const correctedInv = (priorExtra || reduced) ? await utils.sales.get.fetch({ invoiceId: r.correctedInvoiceId }).catch(() => null) : null;
@@ -739,6 +758,7 @@ export default function PrintPOS() {
   }
 
   function cancelEditingHeldOrder() {
+    releaseHeldOrderLock(tab.editingInvoice?.id);
     patch({
       editingInvoice: null,
       cart: [],
@@ -866,7 +886,7 @@ export default function PrintPOS() {
     } finally { if (!readyToPrint) releaseReservedPrintWindow(); }
   }
 
-  function submit(forceFullPayment: boolean, approval?: ManagerApprovalInput, isReservation?: boolean, skipPrint = false) {
+  function submit(forceFullPayment: boolean, approval?: ManagerApprovalInput, isReservation?: boolean, skipPrint = false, creditApprovalId?: number) {
     if (!cart.length && extraChargeD.gt(0)) {
       void submitChargesOnly();
       return;
@@ -935,6 +955,7 @@ export default function PrintPOS() {
         ...(invoiceDiscountAmountD.gt(0) ? { invoiceDiscount: invoiceDiscountAmountD.toFixed(2) } : {}),
         payments: splitSub.paymentsPayload,
         ...(splitSub.cashFull ? { cashRoundIQD: true } : {}),
+        ...(creditApprovalId != null ? { creditApprovalId } : {}),
         ...(approval ? { managerApproval: approval } : {}),
       });
       return;
@@ -958,6 +979,7 @@ export default function PrintPOS() {
       channel: tab.channel, isReservation: isReservation ? true : undefined, priceTier: "RETAIL", lines: toPrintSaleLines(cart),
       ...(invoiceDiscountAmountD.gt(0) ? { invoiceDiscount: invoiceDiscountAmountD.toFixed(2) } : {}),
       ...(prep.hasUpfrontPayment ? { payment: { amount: prep.goodsPaymentAmount!, method: tab.method, ...(tab.method !== "CASH" && tab.externalPayment?.attemptId ? { externalPaymentAttemptId: tab.externalPayment.attemptId } : {}) } } : {}),
+      ...(creditApprovalId != null ? { creditApprovalId } : {}),
       ...(prep.cashFull ? { cashRoundIQD: true } : {}),
       ...(approval ? { managerApproval: approval } : {}),
     });
@@ -1289,7 +1311,7 @@ export default function PrintPOS() {
       )}
       {creditPrompt && (
         <CreditApprovalDialog C={C as any} message={creditPrompt} mgrEmail={mgrEmail} setMgrEmail={setMgrEmail} mgrPwd={mgrPwd} setMgrPwd={setMgrPwd}
-          isPending={sale.isPending} branchId={branchId} currentUserId={me.data?.id} onApprove={(appr) => submit(pendingSubmitIntentRef.current.forceFullPayment, appr ?? (mgrEmail && mgrPwd ? { email: mgrEmail, password: mgrPwd } : undefined), pendingSubmitIntentRef.current.isReservation, Boolean(pendingSubmitIntentRef.current.skipPrint))} onCancel={() => { setCreditPrompt(null); pendingSubmitIntentRef.current = { forceFullPayment: false, isReservation: false, skipPrint: false }; }} />
+          isPending={sale.isPending} branchId={branchId} customerId={tab.customerId} currentUserId={me.data?.id} onApprove={(appr, preApprovalId) => submit(pendingSubmitIntentRef.current.forceFullPayment, preApprovalId != null ? undefined : (appr ?? (mgrEmail && mgrPwd ? { email: mgrEmail, password: mgrPwd } : undefined)), pendingSubmitIntentRef.current.isReservation, Boolean(pendingSubmitIntentRef.current.skipPrint), preApprovalId)} onCancel={() => { setCreditPrompt(null); pendingSubmitIntentRef.current = { forceFullPayment: false, isReservation: false, skipPrint: false }; }} />
       )}
       <HeldOrdersDrawer
         open={heldDrawerOpen}

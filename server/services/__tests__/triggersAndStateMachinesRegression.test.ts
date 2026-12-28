@@ -366,7 +366,7 @@ describe("Triggers, State Machines & Operational Lifecycles Regression Suite", (
     ];
 
     const EXPECTED_ALLOWED: Record<ParcelStatus, ParcelStatus[]> = {
-      ASSIGNED: ["ACCEPTED", "OUT_FOR_DELIVERY", "FAILED", "CANCELLED", "RETURNED"],
+      ASSIGNED: ["ACCEPTED", "PICKED_UP", "OUT_FOR_DELIVERY", "FAILED", "CANCELLED", "RETURNED"],
       ACCEPTED: ["PICKED_UP", "FAILED"],
       PICKED_UP: ["OUT_FOR_DELIVERY", "FAILED"],
       OUT_FOR_DELIVERY: ["ACCEPTED", "PICKED_UP", "DELIVERED", "FAILED", "CANCELLED", "RETURNED"],
@@ -379,7 +379,7 @@ describe("Triggers, State Machines & Operational Lifecycles Regression Suite", (
     it("verifies production allowed map contract in delivery/lifecycle.ts", () => {
       const lifecyclePath = path.resolve(__dirname, "../delivery/lifecycle.ts");
       const content = fs.readFileSync(lifecyclePath, "utf-8");
-      expect(content).toContain('ASSIGNED: ["ACCEPTED", "OUT_FOR_DELIVERY", "FAILED", "CANCELLED", "RETURNED"]');
+      expect(content).toContain('ASSIGNED: ["ACCEPTED", "PICKED_UP", "OUT_FOR_DELIVERY", "FAILED", "CANCELLED", "RETURNED"]');
       expect(content).toContain('ACCEPTED: ["PICKED_UP", "FAILED"]');
       expect(content).toContain('PICKED_UP: ["OUT_FOR_DELIVERY", "FAILED"]');
       expect(content).toContain("DELIVERED: []");
@@ -408,8 +408,8 @@ describe("Triggers, State Machines & Operational Lifecycles Regression Suite", (
       }
 
       expect(testedPairs).toBe(64);
-      expect(allowedCount).toBe(19);
-      expect(disallowedCount).toBe(45);
+      expect(allowedCount).toBe(20);
+      expect(disallowedCount).toBe(44);
     });
 
     it("verifies F4 specific fixes: ASSIGNED -> CANCELLED and ASSIGNED -> RETURNED are allowed", () => {

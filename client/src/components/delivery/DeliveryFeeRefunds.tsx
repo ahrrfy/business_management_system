@@ -31,7 +31,9 @@ export function DeliveryPaymentRefunds({
     { enabled: branchId > 0 },
   );
   const request = trpc.delivery.paymentRefunds.request.useMutation(),
-    approve = trpc.delivery.paymentRefunds.approve.useMutation();
+    approve = trpc.delivery.paymentRefunds.approve.useMutation(),
+    rejectRefund = trpc.delivery.paymentRefunds.reject.useMutation(),
+    altCashRefund = trpc.delivery.paymentRefunds.settleAlternativeCash.useMutation();
   const approveWorkOrder =
     trpc.workOrders.approveCancellationRefund.useMutation();
   const [selected, setSelected] = useState(""),
@@ -39,6 +41,8 @@ export function DeliveryPaymentRefunds({
     [shiftId, setShiftId] = useState(""),
     [requestId, setRequestId] = useState(() => crypto.randomUUID());
   const [references, setReferences] = useState<Record<number, string>>({});
+  const [actionNotes, setActionNotes] = useState<Record<number, string>>({});
+  const [altBuckets, setAltBuckets] = useState<Record<number, "TREASURY" | "DRAWER">>({});
   const [error, setError] = useState<string | null>(null);
   const owner = me.data?.isOwner === true;
   const resolvedRefundShiftId = shiftId
@@ -103,6 +107,80 @@ export function DeliveryPaymentRefunds({
       setError(e instanceof Error ? e.message : "تعذّر اعتماد الاسترداد");
     }
   }
+  async function handleReject(row: Row) {
+    setError(null);
+    const note = (actionNotes[row.id] ?? "").trim();
+    if (note.length < 3) {
+      setError("اذكر سبب الرفض (3 أحرف فأكثر)");
+      return;
+    }
+    try {
+      if (row.workOrderId != null) {
+        await approveWorkOrder.mutateAsync({
+          receiptId: row.id,
+          mode: "REJECT",
+          reason: note,
+        });
+      } else {
+        await rejectRefund.mutateAsync({
+          branchId,
+          receiptId: row.id,
+          reason: note,
+          clientRequestId: `refund-reject-${row.id}`,
+        });
+      }
+      await q.refetch();
+      notify.ok("تم رفض طلب الرد وإغلاقه دون إخراج نقد");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "تعذر رفض طلب الرد");
+    }
+  }
+  async function handleAlternativeCash(row: Row) {
+    setError(null);
+    const note = (actionNotes[row.id] ?? "").trim();
+    if (note.length < 3) {
+      setError("اذكر سبب التسوية النقدية البديلة (3 أحرف فأكثر)");
+      return;
+    }
+    const bucket = altBuckets[row.id] ?? "TREASURY";
+    if (bucket === "DRAWER" && !resolvedRefundShiftId) {
+      setError("اختر وردية مفتوحة للتسوية النقدية من الدرج");
+      return;
+    }
+    try {
+      if (row.workOrderId != null) {
+        await approveWorkOrder.mutateAsync({
+          receiptId: row.id,
+          mode: "ALTERNATIVE_CASH",
+          alternativeBucket: bucket,
+          reason: note,
+          ...(bucket === "DRAWER" && resolvedRefundShiftId
+            ? { refundShiftId: resolvedRefundShiftId }
+            : {}),
+        });
+      } else {
+        await altCashRefund.mutateAsync({
+          branchId,
+          receiptId: row.id,
+          reason: note,
+          alternativeBucket: bucket,
+          ...(bucket === "DRAWER" && resolvedRefundShiftId
+            ? { refundShiftId: resolvedRefundShiftId }
+            : {}),
+          clientRequestId: `refund-alt-${row.id}`,
+        });
+      }
+      await q.refetch();
+      notify.ok("نُفذت التسوية النقدية البديلة وأُغلق الطلب غير النقدي");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "تعذر تنفيذ التسوية النقدية البديلة");
+    }
+  }
+  const anyRowPending =
+    approve.isPending ||
+    approveWorkOrder.isPending ||
+    rejectRefund.isPending ||
+    altCashRefund.isPending;
   const columns = useMemo<ColumnDef<Row>[]>(
     () => [
       { accessorKey: "id", header: "الإيصال" },
@@ -111,7 +189,11 @@ export function DeliveryPaymentRefunds({
         id: "kind",
         header: "الغرض",
         cell: ({ row }) =>
-          row.original.kind === "FEE" ? "أمانة الأجرة" : "البضاعة",
+          row.original.kind === "FEE"
+            ? "أمانة الأجرة"
+            : row.original.kind === "EXTRA_CHARGE"
+              ? "أجور إضافية"
+              : "البضاعة",
       },
       {
         accessorKey: "amount",
@@ -128,49 +210,127 @@ export function DeliveryPaymentRefunds({
       {
         id: "status",
         header: "حالة الصرف",
-        cell: ({ row }) =>
-          row.original.status === "COMPLETED"
-            ? "منفذ"
-            : "بانتظار التنفيذ الخارجي",
+        cell: ({ row }) => {
+          const st = row.original.status;
+          const appr = row.original.approvalStatus;
+          if (st === "COMPLETED") {
+            return (
+              <span className="rounded border border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] px-2 py-0.5 text-xs font-bold text-[var(--sem-pos)]">
+                منفذ
+              </span>
+            );
+          }
+          if (st === "FAILED" || appr === "REJECTED") {
+            return (
+              <span className="rounded border border-[var(--sem-danger)]/40 bg-[var(--sem-danger-bg)] px-2 py-0.5 text-xs font-bold text-[var(--sem-danger)]">
+                مرفوض / ملغى
+              </span>
+            );
+          }
+          return (
+            <span className="rounded border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2 py-0.5 text-xs font-bold text-[var(--sem-warn)]">
+              بانتظار التنفيذ الخارجي
+            </span>
+          );
+        },
       },
       {
         id: "execute",
-        header: "إثبات المزوّد",
-        cell: ({ row }) =>
-          row.original.status === "COMPLETED" ? (
-            <span dir="ltr">{row.original.providerReference}</span>
-          ) : owner ? (
-            <div className="flex flex-wrap gap-2">
-              <Input
-                aria-label={`مرجع استرداد الإيصال ${row.original.id}`}
-                value={references[row.original.id] ?? ""}
-                onChange={(e) =>
-                  setReferences((old) => ({
-                    ...old,
-                    [row.original.id]: e.target.value,
-                  }))
-                }
-                placeholder="مرجع نجاح الاسترداد الفعلي"
-                dir="ltr"
-              />
-              <Button
-                size="sm"
-                disabled={
-                  approve.isPending ||
-                  approveWorkOrder.isPending ||
-                  (references[row.original.id] ?? "").trim().length < 3
-                }
-                onClick={() => void execute(row.original)}
-              >
-                اعتماد التنفيذ
-              </Button>
+        header: "إثبات المزوّد / الحسم",
+        cell: ({ row }) => {
+          const st = row.original.status;
+          const appr = row.original.approvalStatus;
+          if (st === "COMPLETED") {
+            return <span dir="ltr">{row.original.providerReference}</span>;
+          }
+          if (st === "FAILED" || appr === "REJECTED") {
+            return (
+              <span className="text-xs text-muted-foreground">
+                {row.original.providerReference || "أُغلق الطلب"}
+              </span>
+            );
+          }
+          if (!owner) {
+            return "يعتمده المالك بعد نجاح الاسترداد";
+          }
+          const refVal = references[row.original.id] ?? "";
+          const noteVal = actionNotes[row.original.id] ?? "";
+          const bucketVal = altBuckets[row.original.id] ?? "TREASURY";
+          return (
+            <div className="space-y-2">
+              <div className="flex flex-wrap gap-1.5">
+                <Input
+                  className="h-8 w-44"
+                  aria-label={`مرجع استرداد الإيصال ${row.original.id}`}
+                  value={refVal}
+                  onChange={(e) =>
+                    setReferences((old) => ({
+                      ...old,
+                      [row.original.id]: e.target.value,
+                    }))
+                  }
+                  placeholder="مرجع نجاح الاسترداد"
+                  dir="ltr"
+                />
+                <Button
+                  size="sm"
+                  disabled={anyRowPending || refVal.trim().length < 3}
+                  onClick={() => void execute(row.original)}
+                >
+                  اعتماد التنفيذ
+                </Button>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Input
+                  className="h-8 w-44"
+                  aria-label={`سبب رفض أو تسوية الإيصال ${row.original.id}`}
+                  value={noteVal}
+                  onChange={(e) =>
+                    setActionNotes((old) => ({
+                      ...old,
+                      [row.original.id]: e.target.value,
+                    }))
+                  }
+                  placeholder="سبب الرفض أو النقد البديل"
+                />
+                <AppSelect
+                  aria-label={`مصدر التسوية البديلة للإيصال ${row.original.id}`}
+                  className="h-8 w-28 text-xs"
+                  value={bucketVal}
+                  onValueChange={(v) =>
+                    setAltBuckets((old) => ({
+                      ...old,
+                      [row.original.id]: v as "TREASURY" | "DRAWER",
+                    }))
+                  }
+                >
+                  <option value="TREASURY">خزينة</option>
+                  <option value="DRAWER">درج وردية</option>
+                </AppSelect>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={anyRowPending || noteVal.trim().length < 3}
+                  onClick={() => void handleAlternativeCash(row.original)}
+                >
+                  تسوية نقدية بديلة
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="text-destructive"
+                  disabled={anyRowPending || noteVal.trim().length < 3}
+                  onClick={() => void handleReject(row.original)}
+                >
+                  رفض
+                </Button>
+              </div>
             </div>
-          ) : (
-            "يعتمده المالك بعد نجاح الاسترداد"
-          ),
+          );
+        },
       },
     ],
-    [owner, references, approve.isPending, approveWorkOrder.isPending],
+    [owner, references, actionNotes, altBuckets, anyRowPending, resolvedRefundShiftId],
   );
   return (
     <section className="space-y-3" dir="rtl">

@@ -285,6 +285,8 @@ const EXTRA_MIGRATIONS = [
   "drizzle/migrations/0449_coupons_issued_by_invoice.sql",
   // PR #1796 (0450): توسعة shifts.shiftType بقيمة COLLECTION بعد 0105 وبذر الأدوار القياسية وتفعيل تخصيص الخدمات.
   "drizzle/migrations/0450_preset_roles_and_collection_shift.sql",
+  // PR-2 (0452): توسعة purchaseCharges.status بحالة VOIDED وتحديث قيد chk_purchase_charge_lifecycle بعد 0305.
+  "drizzle/migrations/0452_purchase_charges_voided.sql",
 ];
 
 // Production deploys may need one narrowly-scoped, idempotent repair without

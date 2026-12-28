@@ -6,7 +6,7 @@ import {
 import {
   loadSupplierBookInvoiceTotals,
 } from "./supplierBookProjection";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   canonicalOperationAllowed,
   loadOperationUserTx,
@@ -49,6 +49,7 @@ import {
 import type { DB, Tx } from "../../db";
 import { autoDecideForActiveOwner } from "../approval/ownerAutoDecision";
 import { extractAffectedRows, extractInsertId } from "../../lib/insertId";
+import { logAuditTx } from "../auditService";
 import {
   createPostingIntent,
   creditLine,
@@ -4356,4 +4357,226 @@ export async function settlePostedCashPurchaseInvoiceInTx(
     supplierPaymentId: decided.supplierPaymentId,
     idempotent: false as const,
   };
+}
+
+/** سحب ذاتي من المنشئ لطلب سداد مورد معلّق قبل الاعتماد، مع تحرير فواتير المورد المحجوزة وإلغاء السند المرتبط إن وجد. */
+export async function withdrawSupplierPaymentRequest(
+  input: { requestId: number; reason?: string | null },
+  actor: Actor,
+) {
+  const withdrawReason = (
+    input.reason?.trim() || "سحب طلب السداد من المنشئ قبل الاعتماد"
+  ).slice(0, 500);
+  return withTx(async (tx) => {
+    const request = (
+      await tx
+        .select()
+        .from(supplierPaymentRequests)
+        .where(eq(supplierPaymentRequests.id, input.requestId))
+        .for("update")
+        .limit(1)
+    )[0];
+    if (!request) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر سحب طلب سداد المورد",
+          why: `طلب السداد رقم ${input.requestId} غير موجود`,
+          doThis: "حدّث قائمة طلبات سداد الموردين المعلّقة",
+        }),
+      });
+    }
+    assertPurchaseBranch(request, actor);
+    if (request.status !== "PENDING") {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذّر سحب طلب سداد المورد",
+          why: "الطلب لم يعد معلّقاً وقد حُسم مسبقاً",
+          doThis: "حدّث قائمة طلبات سداد الموردين لعرض الحالة النهائية",
+        }),
+      });
+    }
+    if (Number(request.requestedBy) !== actor.userId) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذّر سحب طلب سداد المورد",
+          why: "سحب الطلب متاح لمنشئ الطلب نفسه فقط قبل الاعتماد",
+          doThis: "استخدم زر الرفض بصلاحية مراجع مستقل أو اطلب من منشئ الطلب سحبه",
+        }),
+      });
+    }
+    const linkedVoucher = await lockLinkedSupplierVoucherTx(tx, request);
+    if (
+      linkedVoucher &&
+      (linkedVoucher.status !== "PENDING" ||
+        linkedVoucher.approvalStatus !== "PENDING_APPROVAL")
+    ) {
+      throw supplierVoucherConflict(
+        "سند الصرف المرتبط لم يعد طلباً معلقاً صالحاً للسحب",
+      );
+    }
+    const now = new Date();
+    const withdrawKey = `WITHDRAW-SP:${input.requestId}:${randomUUID().slice(0, 16)}`;
+    const withdrawHash = createHash("sha256")
+      .update(
+        JSON.stringify({
+          requestId: input.requestId,
+          action: "WITHDRAW",
+          reason: withdrawReason,
+        }),
+      )
+      .digest("hex");
+
+    await tx
+      .update(supplierPaymentRequestAllocations)
+      .set({ activeInvoiceGuard: null })
+      .where(eq(supplierPaymentRequestAllocations.requestId, input.requestId));
+
+    await tx
+      .update(supplierPaymentRequests)
+      .set({
+        status: "REJECTED",
+        pendingGuard: null,
+        reviewedBy: actor.userId,
+        reviewedAt: now,
+        reviewReason: withdrawReason,
+        decisionKey: withdrawKey,
+        decisionHash: withdrawHash,
+        appliedAt: null,
+      })
+      .where(eq(supplierPaymentRequests.id, input.requestId));
+
+    if (linkedVoucher) {
+      await tx
+        .update(receipts)
+        .set({
+          status: "FAILED",
+          approvalStatus: "REJECTED",
+          approvedBy: actor.userId,
+          approvedAt: now,
+        })
+        .where(eq(receipts.id, linkedVoucher.id));
+    }
+
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: Number(request.branchId) },
+      {
+        action: "supplierPayment.request.withdraw",
+        entityType: "supplierPaymentRequest",
+        entityId: input.requestId,
+        branchId: Number(request.branchId),
+        oldValue: { status: "PENDING", supplierId: Number(request.supplierId) },
+        newValue: {
+          status: "REJECTED",
+          withdrawnByMaker: true,
+          reason: withdrawReason,
+          linkedVoucherId: linkedVoucher ? Number(linkedVoucher.id) : null,
+        },
+      },
+    );
+
+    return {
+      requestId: input.requestId,
+      status: "REJECTED" as const,
+      withdrawn: true as const,
+    };
+  });
+}
+
+/** سحب ذاتي من المنشئ لطلب استرداد دفعة مورد معلّق قبل الاعتماد. */
+export async function withdrawSupplierPaymentRefundRequest(
+  input: { requestId: number; reason?: string | null },
+  actor: Actor,
+) {
+  const withdrawReason = (
+    input.reason?.trim() || "سحب طلب الاسترداد من المنشئ قبل الاعتماد"
+  ).slice(0, 500);
+  return withTx(async (tx) => {
+    const request = (
+      await tx
+        .select()
+        .from(supplierPaymentRefundRequests)
+        .where(eq(supplierPaymentRefundRequests.id, input.requestId))
+        .for("update")
+        .limit(1)
+    )[0];
+    if (!request) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر سحب طلب استرداد دفعة المورد",
+          why: `طلب الاسترداد رقم ${input.requestId} غير موجود`,
+          doThis: "حدّث قائمة طلبات استرداد دفعات الموردين المعلّقة",
+        }),
+      });
+    }
+    assertPurchaseBranch(request, actor);
+    if (request.status !== "PENDING") {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذّر سحب طلب استرداد دفعة المورد",
+          why: "الطلب لم يعد معلّقاً وقد حُسم مسبقاً",
+          doThis: "حدّث القائمة لعرض الحالة النهائية للطلب",
+        }),
+      });
+    }
+    if (Number(request.requestedBy) !== actor.userId) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذّر سحب طلب استرداد دفعة المورد",
+          why: "سحب الطلب متاح لمنشئ الطلب نفسه فقط قبل الاعتماد",
+          doThis: "استخدم زر الرفض بصلاحية مراجع مستقل أو اطلب من منشئ الطلب سحبه",
+        }),
+      });
+    }
+    const now = new Date();
+    const withdrawKey = `WITHDRAW-SPR:${input.requestId}:${randomUUID().slice(0, 16)}`;
+    const withdrawHash = createHash("sha256")
+      .update(
+        JSON.stringify({
+          requestId: input.requestId,
+          action: "WITHDRAW",
+          reason: withdrawReason,
+        }),
+      )
+      .digest("hex");
+
+    await tx
+      .update(supplierPaymentRefundRequests)
+      .set({
+        status: "REJECTED",
+        pendingGuard: null,
+        reviewedBy: actor.userId,
+        reviewedAt: now,
+        reviewReason: withdrawReason,
+        decisionKey: withdrawKey,
+        decisionHash: withdrawHash,
+        appliedAt: null,
+      })
+      .where(eq(supplierPaymentRefundRequests.id, input.requestId));
+
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: Number(request.branchId) },
+      {
+        action: "supplierPayment.refundRequest.withdraw",
+        entityType: "supplierPaymentRefundRequest",
+        entityId: input.requestId,
+        branchId: Number(request.branchId),
+        oldValue: { status: "PENDING", supplierPaymentId: Number(request.supplierPaymentId) },
+        newValue: { status: "REJECTED", withdrawnByMaker: true, reason: withdrawReason },
+      },
+    );
+
+    return {
+      requestId: input.requestId,
+      status: "REJECTED" as const,
+      withdrawn: true as const,
+    };
+  });
 }

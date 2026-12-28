@@ -16,7 +16,7 @@ import { linkConversationToWorkOrderTx } from "../conversationService";
 import { TRPCError } from "@trpc/server";
 import Decimal from "decimal.js";
 import { z } from "zod";
-import { and, asc, eq, inArray, like, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, like, notLike, sql } from "drizzle-orm";
 import {
   customers,
   invoices,
@@ -723,6 +723,26 @@ export async function commitDraft(input: CommitDraftInput, actor: Actor & { role
         }),
       });
     }
+    // عند تثبيت المسوّدة فعلياً، تُغلق تلقائياً أي طلبات رد عربون غير نقدي مرفوضة سابقة على هذه المسوّدة
+    // حتى لا تبقى عالقة في قائمة طلبات رد العربون بعد استهلاك العربون في الفاتورة/أمر الشغل.
+    await tx
+      .update(receipts)
+      .set({
+        internalNote: sql`CONCAT(${receipts.internalNote}, ':DISMISSED')`,
+      })
+      .where(
+        and(
+          eq(receipts.direction, "OUT"),
+          eq(receipts.status, "FAILED"),
+          eq(receipts.approvalStatus, "REJECTED"),
+          like(
+            receipts.internalNote,
+            `WORK_ORDER_CUSTOMER_REFUND:DRAFT_DEPOSIT:${input.draftId}:%`,
+          ),
+          notLike(receipts.internalNote, "%:REPLACED_BY:%"),
+          notLike(receipts.internalNote, "%:DISMISSED%"),
+        ),
+      );
     const heldNet = await heldNetOfDraft(tx, input.draftId);
     if (heldNet.gt(recomputed)) {
       throw new TRPCError({

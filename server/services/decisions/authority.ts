@@ -92,6 +92,7 @@ export const DECISION_OPERATION_PATHS: Readonly<
   },
   "workOrder.cancellationRefund": {
     APPROVE: ["workOrders.approveCancellationRefund"],
+    REJECT: ["workOrders.approveCancellationRefund"],
   },
   "delivery.codWriteOff": {
     APPROVE: ["delivery.approveWriteOffRequest"],

@@ -961,6 +961,11 @@ export const UNIT_TEST_FILES: string[] = [
   "client/src/pages/__tests__/anomalyWatchSearchAndParity.unit.test.ts",
   "client/src/components/store-admin/__tests__/bannerStudio.test.tsx",
   "server/services/__tests__/deepForensicFixes.unit.test.ts",
+  "server/services/__tests__/wave4FinanceTreasuryLifecycle.unit.test.ts",
+  "server/services/__tests__/wave5aSalesWorkOrdersCredit.unit.test.ts",
+  "server/services/__tests__/wave5bDeliveryAftercare.unit.test.ts",
+  "server/services/__tests__/wave5bFulfillmentAftercare.unit.test.ts",
+  "server/services/__tests__/wave5cSupplyStore.unit.test.ts",
 ];
 
 export default defineConfig({

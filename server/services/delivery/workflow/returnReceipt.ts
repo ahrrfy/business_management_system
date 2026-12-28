@@ -190,7 +190,7 @@ export async function heldCustomerParcelReissueTx(tx: Tx, row: Consignment) {
   if (
     !receipt ||
     row.status !== "DISPATCHED" ||
-    row.returnDeclaredAt == null ||
+    (row.returnDeclaredAt == null && row.parcelStatus !== "RETURNED") ||
     row.remittanceId != null ||
     row.custodyRecognizedAt != null ||
     (row.feeSettledAt != null && money(row.deliveryFee).gt(0)) ||

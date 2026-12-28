@@ -48,6 +48,8 @@ export default function PartialDeliverySettlementDialog({
   const [shiftId, setShiftId] = useState(() =>
     targetShiftId == null ? "" : String(targetShiftId),
   );
+  const [paymentMethod, setPaymentMethod] = useState<"CASH" | "CARD">("CASH");
+  const [paymentReference, setPaymentReference] = useState("");
   const [evidence, setEvidence] = useState("");
   const [witnessed, setWitnessed] = useState(false);
   const request = useRef({ key: crypto.randomUUID(), fingerprint: "" });
@@ -71,11 +73,12 @@ export default function PartialDeliverySettlementDialog({
   });
   const received = amount;
   const receivedD = D(received || "0");
+  const needsCashShift = !data?.cashAlreadyRecorded && paymentMethod === "CASH";
   const invalid =
     !data?.allowed ||
     !witnessed ||
-    (!data.cashAlreadyRecorded && !shiftId) ||
-    (targetShiftId != null && shiftId !== String(targetShiftId)) ||
+    (needsCashShift && !shiftId) ||
+    (needsCashShift && targetShiftId != null && shiftId !== String(targetShiftId)) ||
     evidence.trim().length < 5 ||
     !received.trim() ||
     !receivedD.gt(0) ||
@@ -144,6 +147,20 @@ export default function PartialDeliverySettlementDialog({
               <div className="space-y-3">
                 {!data.cashAlreadyRecorded && (
                   <label className="block space-y-1">
+                    <span>وسيلة استلام التوريد</span>
+                    <AppSelect
+                      value={paymentMethod}
+                      onValueChange={(val) => setPaymentMethod(val as "CASH" | "CARD")}
+                      disabled={settle.isPending}
+                      aria-label="وسيلة استلام التوريد"
+                    >
+                      <option value="CASH">نقد (درج الوردية)</option>
+                      <option value="CARD">بطاقة / تحويل بنكي (بلا درج نقدي)</option>
+                    </AppSelect>
+                  </label>
+                )}
+                {needsCashShift && (
+                  <label className="block space-y-1">
                     <span>الدرج الذي استلم النقد فعلياً</span>
                     <AppSelect
                       value={shiftId}
@@ -159,6 +176,19 @@ export default function PartialDeliverySettlementDialog({
                         </option>
                       ))}
                     </AppSelect>
+                  </label>
+                )}
+                {!data.cashAlreadyRecorded && paymentMethod === "CARD" && (
+                  <label className="block space-y-1">
+                    <span>مرجع عملية البطاقة / التحويل (اختياري)</span>
+                    <Input
+                      value={paymentReference}
+                      onChange={(event) => setPaymentReference(event.target.value)}
+                      maxLength={100}
+                      dir="ltr"
+                      disabled={settle.isPending}
+                      placeholder="رقم المرجع أو التفويض البنكي"
+                    />
                   </label>
                 )}
                 <label className="block space-y-1">
@@ -199,9 +229,17 @@ export default function PartialDeliverySettlementDialog({
                     const payload = {
                       consignmentId,
                       expectedVersion: data.version,
-                      targetShiftId: data.cashAlreadyRecorded
-                        ? undefined
-                        : (targetShiftId ?? Number(shiftId)),
+                      targetShiftId: needsCashShift
+                        ? (targetShiftId ?? Number(shiftId))
+                        : undefined,
+                      ...(!data.cashAlreadyRecorded
+                        ? {
+                            paymentMethod,
+                            ...(paymentMethod === "CARD" && paymentReference.trim()
+                              ? { reference: paymentReference.trim() }
+                              : {}),
+                          }
+                        : {}),
                       cashReceivedAmount: D(received).toFixed(2),
                       evidence: evidence.trim(),
                     };

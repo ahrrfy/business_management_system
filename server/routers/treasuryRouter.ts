@@ -126,6 +126,7 @@ export const treasuryRouter = router({
       userId: ctx.user.id,
       branchId: ctx.user.branchId == null ? -1 : Number(ctx.user.branchId),
       role: ctx.user.role,
+      isOwner: Boolean(ctx.user.isOwner),
     });
   }),
 
@@ -138,6 +139,7 @@ export const treasuryRouter = router({
       userId: ctx.user.id,
       branchId: ctx.user.branchId == null ? -1 : Number(ctx.user.branchId),
       role: ctx.user.role,
+      isOwner: Boolean(ctx.user.isOwner),
     });
   }),
 
@@ -152,6 +154,7 @@ export const treasuryRouter = router({
           userId: ctx.user.id,
           branchId: ctx.user.branchId == null ? -1 : Number(ctx.user.branchId),
           role: ctx.user.role,
+          isOwner: Boolean(ctx.user.isOwner),
         },
         ctx,
       );
@@ -172,6 +175,7 @@ export const treasuryRouter = router({
           userId: ctx.user.id,
           branchId: ctx.user.branchId == null ? -1 : Number(ctx.user.branchId),
           role: ctx.user.role,
+          isOwner: Boolean(ctx.user.isOwner),
         },
         ctx,
         {

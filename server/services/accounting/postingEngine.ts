@@ -173,6 +173,7 @@ export type PostingProfile =
   | "ADJUST_INVENTORY_LOSS"
   | "ADJUST_CUSTODY_RECOVERY"
   | "ADJUST_CUSTODY_RECOVERY_REVERSAL"
+  | "ADJUST_SHORTAGE_ADVANCE_WAIVER"
   | "ADJUST_DAMAGED_RETURN_RECLASS"
   | "ADJUST_INVENTORY_REVALUATION_GAIN"
   | "ADJUST_INVENTORY_REVALUATION_LOSS"
@@ -396,6 +397,7 @@ export const ENTRY_TYPE_PROFILES = freezeProfileRegistry({
     "ADJUST_INVENTORY_LOSS",
     "ADJUST_CUSTODY_RECOVERY",
     "ADJUST_CUSTODY_RECOVERY_REVERSAL",
+    "ADJUST_SHORTAGE_ADVANCE_WAIVER",
     "ADJUST_DAMAGED_RETURN_RECLASS",
     "ADJUST_INVENTORY_REVALUATION_GAIN",
     "ADJUST_INVENTORY_REVALUATION_LOSS",
@@ -2026,6 +2028,20 @@ export const PROFILE_POLICIES = Object.freeze({
         sourceAssertion("amount", "CREDIT_MINUS_DEBIT", ["EMPLOYEE_ADVANCES"]),
       ],
       requireRoleComponents: ["OTHER_REVENUE", "EMPLOYEE_ADVANCES"],
+    },
+  ),
+  // إعفاء مالك محكوم لذمة عجز وردية (SV-*) أو عجز عهدة نقدية (CV-*) محمّلة على موظف:
+  // يُبقي إيصال عجز النقد المادي محفوظاً ويعيد تصنيف الذمة المتبقية من EMPLOYEE_ADVANCES إلى LOSSES.
+  ADJUST_SHORTAGE_ADVANCE_WAIVER: profilePolicy(
+    "ADJUST",
+    ["LOSSES"],
+    ["EMPLOYEE_ADVANCES"],
+    {
+      reversible: false,
+      sourceAssertions: [
+        sourceAssertion("amount", "CREDIT_MINUS_DEBIT", ["EMPLOYEE_ADVANCES"]),
+      ],
+      requireRoleComponents: ["LOSSES", "EMPLOYEE_ADVANCES"],
     },
   ),
   ADJUST_DAMAGED_RETURN_RECLASS: profilePolicy("ADJUST", ["LOSSES"], ["COGS"], {

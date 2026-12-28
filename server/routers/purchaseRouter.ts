@@ -79,6 +79,7 @@ import {
   MAX_PURCHASE_INTEGRITY_LIMIT,
 } from "../services/purchaseIntegrityService";
 import {
+  cancelDraftPurchaseRequisition,
   closeRemainingPurchaseRequisition,
   createPurchaseRequisition,
   createPurchaseOrder,
@@ -1063,6 +1064,31 @@ export const purchaseRouter = router({
         role: ctx.user.role,
       }),
     ),
+
+  cancelDraftRequisition: purchasesManagerProcedure
+    .input(
+      z.object({
+        requisitionId: z.number().int().positive(),
+        expectedVersion: z.number().int().positive(),
+        requestKey: z.string().trim().min(1).max(120),
+        reason: z.string().trim().min(3).max(500),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const res = await cancelDraftPurchaseRequisition(input, {
+        userId: ctx.user.id,
+        branchId: Number(ctx.user.branchId ?? 0),
+        role: ctx.user.role,
+        isOwner: Boolean((ctx.user as { isOwner?: boolean }).isOwner),
+      });
+      await logAudit(ctx, {
+        action: "purchase.cancelDraftRequisition",
+        entityType: "purchaseRequisition",
+        entityId: input.requisitionId,
+        newValue: { status: res.status, reason: input.reason },
+      });
+      return res;
+    }),
 
   closeRemainingRequisition: purchasesManagerProcedure
     .input(

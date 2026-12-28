@@ -21,7 +21,7 @@ export function PurchaseOrderShortCloseButton({
       notify.ok(
         res.status === "APPROVED"
           ? "تم الإغلاق الجزئي لأمر الشراء وتحرير الكميات غير المستلمة"
-          : "تم إرسال طلب الإغلاق الجزئي (SHORT_CLOSE) للاعتماد",
+          : "تم إرسال طلب الإغلاق الجزئي للاعتماد",
       );
       await onDone?.();
     },
@@ -52,7 +52,7 @@ export function PurchaseOrderShortCloseButton({
         });
       }}
     >
-      إغلاق جزئي (SHORT_CLOSE)
+      إغلاق جزئي
     </Button>
   );
 }

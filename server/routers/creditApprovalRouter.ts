@@ -7,14 +7,19 @@
  * cancel(id) ⇒ يُلغي موافقة قائمة لم تُستهلَك بعد.
  */
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { createHash } from "node:crypto";
 import { and, asc, desc, eq, gt, isNotNull, isNull, like, sql } from "drizzle-orm";
 import { z } from "zod";
-import { protectedProcedure, requireModule, router } from "../trpc";
+import { protectedProcedure, requireModule, router, sellingStationProcedure } from "../trpc";
 import { withTx } from "../services/tx";
 import { getDb } from "../db";
 import { branches, creditApprovals, customers, invoices, users } from "../../drizzle/schema";
-import { createApproval, getActiveApprovalsForCustomer } from "../services/creditApprovalService";
+import {
+  createApproval,
+  getActiveApprovalsForCustomer,
+  listActiveApprovalsForCustomerWithApprover,
+} from "../services/creditApprovalService";
 import { logAudit } from "../services/auditService";
 import { withIdempotency } from "../services/idempotency";
 import { retryOnDup } from "../lib/retryDup";
@@ -192,6 +197,41 @@ export const creditApprovalRouter = router({
       const branchId = resolveCreditApprovalBranch(ctx.user, input.branchId, true)!;
       const rows = await withTx(async (tx) => getActiveApprovalsForCustomer(tx, input.customerId, branchId));
       return { rows };
+    }),
+
+  /** قراءة موافقات الائتمان النشطة للعميل من نقاط البيع والفواتير (بصلاحية محطة البيع، مع عزل الفرع). */
+  activeForCustomer: sellingStationProcedure
+    .input(z.object({ customerId: z.number().int().positive(), branchId: z.number().int().positive().optional() }))
+    .query(async ({ input, ctx }) => {
+      const elevated = ctx.user.role === "admin";
+      let branchId: number | null;
+      if (elevated) {
+        branchId = input.branchId ?? (ctx.user.branchId != null ? Number(ctx.user.branchId) : null);
+      } else {
+        if (ctx.user.branchId == null) return { rows: [] };
+        if (input.branchId != null && Number(input.branchId) !== Number(ctx.user.branchId)) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: appErrorMessage({
+              what: "تعذّر قراءة موافقات الائتمان",
+              why: "الفرع المطلوب لا يطابق الفرع المسند لحسابك",
+              doThis: "اختر عميل فرعك المسند أو تواصل مع المدير لإصدار الموافقة",
+            }),
+          });
+        }
+        branchId = Number(ctx.user.branchId);
+      }
+      if (branchId == null) return { rows: [] };
+      const rows = await listActiveApprovalsForCustomerWithApprover(
+        input.customerId,
+        branchId,
+      );
+      return {
+        rows: rows.map((row) => ({
+          ...row,
+          isOwnApproval: Number(row.approvedBy) === Number(ctx.user.id),
+        })),
+      };
     }),
 
   /** سجلّ عامّ لكل الموافقات (كل العملاء/الحالات) — لشاشة السجل، لا طابور «النشِطة لعميل واحد» فقط. */

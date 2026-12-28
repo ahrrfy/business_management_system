@@ -28,6 +28,7 @@ const ACTIONS = [
   { value: "driver", label: "تغيير سائق الشحنة", path: "delivery.reassignConsignment" },
   { value: "cancel", label: "إلغاء الإسناد وتحرير الطلب", path: "delivery.cancelAssignment" },
   { value: "declare", label: "إعلان رجوع الشحنة قبل وصولها", path: "delivery.declareReturn" },
+  { value: "retract", label: "التراجع عن إعلان رجوع الشحنة", path: "delivery.retractDeclaredReturn" },
   { value: "return", label: "استلام وإرجاع الشحنة كاملة", path: "delivery.returnConsignment" },
 ] as const;
 
@@ -57,8 +58,14 @@ export function ShipmentDetailsPanel({ shipment }: { shipment: Shipment }) {
   const unpaidToParty = operational.every((row) => new Decimal(row.collectedAmount ?? "0").isZero());
   const redispatchAnchor = shipment.members.find(row => row.invoiceId != null && row.invoiceStatus != null && !isDeadInvoiceStatus(row.invoiceStatus));
   const cancelled = !!redispatchAnchor && shipment.members.every((row) => ["CANCELLED", "RETURNED"].includes(row.parcelStatus));
-  const actions = ACTIONS.filter((item) => lifecycleActionAllowed(me.data, item.path, legacy) && (live || (open && item.value === "return"))
-    && (item.value === "confirm" || item.value === "driver" || unpaidToParty));
+  const actions = ACTIONS.filter((item) => {
+    if (!lifecycleActionAllowed(me.data, item.path, legacy)) return false;
+    if (item.value === "retract") return returnDeclared && open && unpaidToParty;
+    return (
+      (live || (open && item.value === "return")) &&
+      (item.value === "confirm" || item.value === "driver" || unpaidToParty)
+    );
+  });
   const partiesQ = trpc.delivery.listParties.useQuery({ activeOnly: true }, { enabled: action === "driver", staleTime: 60_000 });
   const drivers = partiesQ.data?.find((party) => party.id === leader.partyId)?.drivers ?? [];
   const workflowPrinter = useWorkflowDocumentPrinter(Number(leader.branchId));
@@ -100,7 +107,8 @@ export function ShipmentDetailsPanel({ shipment }: { shipment: Shipment }) {
   const failMutation = trpc.delivery.staffMarkFailed.useMutation(options);
   const driverMutation = trpc.delivery.reassignConsignment.useMutation(options);
   const declareMutation = trpc.delivery.declareReturn.useMutation(options);
-  const pending = confirmMutation.isPending || cancelMutation.isPending || returnMutation.isPending || failMutation.isPending || driverMutation.isPending || declareMutation.isPending;
+  const retractMutation = trpc.delivery.retractDeclaredReturn.useMutation(options);
+  const pending = confirmMutation.isPending || cancelMutation.isPending || returnMutation.isPending || failMutation.isPending || driverMutation.isPending || declareMutation.isPending || retractMutation.isPending;
   const amountValid = /^(?:\d+|\d*\.\d{1,2})$/.test(amount);
   const invalid = !action || pending || (action !== "driver" && reason.trim().length < 3)
     || (action === "cancel" && !physicalHeld)
@@ -109,14 +117,14 @@ export function ShipmentDetailsPanel({ shipment }: { shipment: Shipment }) {
 
   async function submit() {
     if (invalid) return;
-    if ((action === "return" || action === "cancel" || action === "declare") && !await confirm({
-      title: action === "return" ? "إرجاع جميع فواتير الشحنة؟" : action === "declare" ? "إعلان رجوع الشحنة كاملة؟" : "إلغاء إسناد الشحنة وتحرير الطلب؟",
+    if ((action === "return" || action === "cancel" || action === "declare" || action === "retract") && !await confirm({
+      title: action === "return" ? "إرجاع جميع فواتير الشحنة؟" : action === "declare" ? "إعلان رجوع الشحنة كاملة؟" : action === "retract" ? "التراجع عن إعلان رجوع الشحنة؟" : "إلغاء إسناد الشحنة وتحرير الطلب؟",
       description: `يشمل الإجراء ${operational.length} فواتير متبقية في الشحنة ${shipment.consignmentNumber}. ${reason.trim()}`,
       variant: "warning", confirmText: "تأكيد على كامل الشحنة",
     })) return;
     const fingerprint = JSON.stringify({ action, reason, amount, driver, physicalHeld, rail: rail?.selection?.rail, shift: rail?.selection?.refundShiftId });
     if (request.current.fingerprint !== fingerprint) request.current = { fingerprint, key: crypto.randomUUID() };
-    actionWinsRef.current = action === "fail" ? null : {
+    actionWinsRef.current = action === "fail" || action === "retract" ? null : {
       kind: action,
       pack: preopenDocumentWindow(),
       label: action === "driver" ? preopenShippingLabelWindow() : null,
@@ -135,6 +143,7 @@ export function ShipmentDetailsPanel({ shipment }: { shipment: Shipment }) {
       cashBucket: rail?.selection?.rail === "TREASURY" ? "TREASURY" : "DRAWER",
     });
     if (action === "declare") declareMutation.mutate({ ...base, reason: reason.trim() });
+    if (action === "retract") retractMutation.mutate({ ...base, reason: reason.trim() });
   }
 
   return (

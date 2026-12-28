@@ -45,6 +45,7 @@ import {
   assertOperatorOwns,
   assertWorkOrderBranch,
   loadWorkOrder,
+  stalePendingWorkOrderControlsTx,
   workOrderOperationScopeTx,
 } from "./helpers";
 import { assertOperationAuthorityTx, loadOperationUserTx } from "../authorization/operationAuthority";
@@ -604,6 +605,12 @@ export async function startWorkOrder(
         assignedTo: sql`COALESCE(${workOrders.assignedTo}, ${actor.userId})`,
       })
       .where(eq(workOrders.id, workOrderId));
+    await stalePendingWorkOrderControlsTx(
+      tx,
+      workOrderId,
+      actor.userId,
+      "بدأ تنفيذ أمر الشغل؛ أصبحت طلبات التحكم السابقة متقادمة",
+    );
     // تدقيقُ SEED للـEvent Store الاحتياطيّ — انتقالُ RECEIVED→IN_PROGRESS كان يُخصَم المخزون
     // ويكتب قيدَ WIP لكن يبقى بلا أثرٍ زمنيّ في `workOrderRouter.timeline` (ثغرة #5 من تدقيق ٢٨/٨).
     // materialsCost في newValue لأنّه رقمُ الاستهلاك المصمَّت (يُعزّز الأثر الماليّ حين يبحث المشرف).
@@ -928,6 +935,12 @@ export async function markWorkOrderReady(
         workSeconds: sql`GREATEST(TIMESTAMPDIFF(SECOND, ${workOrders.workStartedAt}, NOW()), 0)`,
       })
       .where(eq(workOrders.id, workOrderId));
+    await stalePendingWorkOrderControlsTx(
+      tx,
+      workOrderId,
+      actor?.userId ?? null,
+      "أُعلن أمر الشغل جاهزاً؛ أصبحت طلبات التحكم السابقة متقادمة",
+    );
     // تدقيقُ SEED للـEvent Store الاحتياطيّ — IN_PROGRESS→READY كان الطلب «يتيه»: الفنّي أعلن
     // الجاهزيّة، العميل تلقّى واتساب، لكن `workOrderRouter.timeline` لا يعرض السطر (لأنّ الأثر
     // كان يُدهَس بعمود status عند التسليم). بلاغ المالك ٢٨/٨/٢٦.

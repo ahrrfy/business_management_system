@@ -757,6 +757,39 @@ async function buildDailyCashEvidencePairTx(
       ) targetVariance
         ON targetVariance.receiptId = target.id
         AND targetVariance.branchId = target.branchId
+      LEFT JOIN (
+        SELECT
+          cancelledTarget.branchId AS branchId,
+          cancelledTarget.refNorm AS refNorm,
+          cancelledTarget.amount AS amount,
+          MAX(cancelledTarget.id) AS cancelledTargetId
+        FROM receipts cancelledTarget
+        INNER JOIN receipts cancelComp
+          ON cancelComp.branchId = cancelledTarget.branchId
+          AND cancelComp.direction = 'IN'
+          AND cancelComp.paymentMethod = 'CASH'
+          AND cancelComp.cashBucket = 'DRAWER'
+          AND cancelComp.receiptStatus = 'COMPLETED'
+          AND cancelComp.receiptApprovalStatus = 'APPROVED'
+          AND cancelComp.amount = cancelledTarget.amount
+          AND cancelComp.referenceNumber = CONCAT('CD-CANCEL-', cancelledTarget.id)
+        INNER JOIN accountingEntries cancelEntry
+          ON cancelEntry.receiptId = cancelComp.id
+          AND cancelEntry.entryType = 'CASH_TRANSFER_IN'
+          AND cancelEntry.branchId = cancelledTarget.branchId
+          AND cancelEntry.amount = cancelledTarget.amount
+          AND cancelEntry.dedupeKey = CONCAT('CASH_DROP_CANCEL:', cancelledTarget.id)
+        WHERE cancelledTarget.branchId = ${branchId}
+          AND cancelledTarget.direction = 'IN'
+          AND cancelledTarget.paymentMethod = 'CASH'
+          AND cancelledTarget.cashBucket = 'TREASURY'
+          AND cancelledTarget.refNorm LIKE 'CD-%'
+          AND cancelledTarget.receiptStatus IN ('FAILED', 'REVERSED')
+        GROUP BY cancelledTarget.branchId, cancelledTarget.refNorm, cancelledTarget.amount
+      ) cancelledDropSource
+        ON cancelledDropSource.branchId = source.branchId
+        AND cancelledDropSource.refNorm = source.refNorm
+        AND cancelledDropSource.amount = source.amount
       WHERE source.branchId = ${branchId}
         AND source.direction = 'OUT'
         AND source.paymentMethod = 'CASH'
@@ -767,6 +800,10 @@ async function buildDailyCashEvidencePairTx(
         AND (
           source.refNorm LIKE 'CH-%'
           OR source.refNorm LIKE 'CD-%'
+        )
+        AND NOT (
+          source.refNorm LIKE 'CD-%'
+          AND cancelledDropSource.cancelledTargetId IS NOT NULL
         )
       GROUP BY source.id
       HAVING COUNT(DISTINCT CASE
@@ -851,6 +888,33 @@ async function buildDailyCashEvidencePairTx(
       ) targetVariance
         ON targetVariance.receiptId = target.id
         AND targetVariance.branchId = target.branchId
+      LEFT JOIN (
+        SELECT
+          cancelComp.branchId AS branchId,
+          cancelComp.amount AS amount,
+          cancelComp.referenceNumber AS cancelRef,
+          cancelEntry.dedupeKey AS cancelDedupeKey,
+          MAX(cancelComp.id) AS cancelCompId
+        FROM receipts cancelComp
+        INNER JOIN accountingEntries cancelEntry
+          ON cancelEntry.receiptId = cancelComp.id
+          AND cancelEntry.entryType = 'CASH_TRANSFER_IN'
+          AND cancelEntry.branchId = cancelComp.branchId
+          AND cancelEntry.amount = cancelComp.amount
+          AND cancelEntry.dedupeKey LIKE 'CASH_DROP_CANCEL:%'
+        WHERE cancelComp.branchId = ${branchId}
+          AND cancelComp.direction = 'IN'
+          AND cancelComp.paymentMethod = 'CASH'
+          AND cancelComp.cashBucket = 'DRAWER'
+          AND cancelComp.receiptStatus = 'COMPLETED'
+          AND cancelComp.receiptApprovalStatus = 'APPROVED'
+          AND cancelComp.referenceNumber LIKE 'CD-CANCEL-%'
+        GROUP BY cancelComp.branchId, cancelComp.amount, cancelComp.referenceNumber, cancelEntry.dedupeKey
+      ) cancelledDropTarget
+        ON cancelledDropTarget.branchId = target.branchId
+        AND cancelledDropTarget.amount = target.amount
+        AND cancelledDropTarget.cancelRef = CONCAT('CD-CANCEL-', target.id)
+        AND cancelledDropTarget.cancelDedupeKey = CONCAT('CASH_DROP_CANCEL:', target.id)
       WHERE target.branchId = ${branchId}
         AND target.direction = 'IN'
         AND target.paymentMethod = 'CASH'
@@ -870,6 +934,11 @@ async function buildDailyCashEvidencePairTx(
             target.receiptStatus ${MATERIALIZED_RECEIPT_STATUS_SQL}
             AND target.cashEventAt < ${endExclusive}
           )
+        )
+        AND NOT (
+          target.refNorm LIKE 'CD-%'
+          AND target.receiptStatus = 'REVERSED'
+          AND cancelledDropTarget.cancelCompId IS NOT NULL
         )
       GROUP BY target.id
       HAVING COUNT(DISTINCT CASE

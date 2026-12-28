@@ -40,6 +40,7 @@ export function CancelDeliveryAssignmentDialog({
   const utils = trpc.useUtils();
   const [reason, setReason] = useState("");
   const [physicalHeld, setPhysicalHeld] = useState(false);
+  const [switchToWalkIn, setSwitchToWalkIn] = useState(false);
   const preview = trpc.delivery.workflow.previewBySource.useQuery(
     {
       source: { kind: "consignment", id: consignment?.id ?? 0 },
@@ -63,6 +64,7 @@ export function CancelDeliveryAssignmentDialog({
     if (!open) return;
     setReason("");
     setPhysicalHeld(false);
+    setSwitchToWalkIn(false);
     setClientRequestId(crypto.randomUUID());
   }, [open, consignment?.id]);
 
@@ -148,6 +150,16 @@ export function CancelDeliveryAssignmentDialog({
             />{" "}
             تحققت فعلياً أن كامل الشحنة عادت إلى عهدة المكتبة
           </label>
+          {!isAftercare && (
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox
+                checked={switchToWalkIn}
+                onCheckedChange={(checked) => setSwitchToWalkIn(checked === true)}
+                disabled={cancel.isPending || !canCancel?.allowed}
+              />{" "}
+              تحويل الطلب لاستلام مباشر من المحل (تطبيق أمانة أجرة التوصيل على الفاتورة أو الرصيد)
+            </label>
+          )}
           {isAftercare && onNavigateToAftercare && (
               <Button
                 variant="outline"
@@ -216,6 +228,12 @@ export function CancelDeliveryAssignmentDialog({
                 reason: reason.trim(),
                 clientRequestId,
                 physicalHeldConfirmed: physicalHeld,
+                ...(switchToWalkIn
+                  ? {
+                      switchToWalkIn: true,
+                      heldFeeDisposition: "APPLY_TO_INVOICE_OR_CREDIT" as const,
+                    }
+                  : {}),
               });
             }}
           >

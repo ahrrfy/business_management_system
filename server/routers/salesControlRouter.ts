@@ -65,7 +65,17 @@ const correctionPayload = z.object({
   additionalPayment: z.object({
     amount: positiveMoneyString,
     method: paymentMethod,
+    reference: z.string().trim().max(100).nullish(),
+    externalPaymentAttemptId: z.number().int().positive().nullish(),
+    externalPaymentDeviceId: z.string().trim().min(1).max(64).nullish(),
   }).nullish(),
+  additionalPayments: z.array(z.object({
+    amount: positiveMoneyString,
+    method: paymentMethod,
+    reference: z.string().trim().max(100).nullish(),
+    externalPaymentAttemptId: z.number().int().positive().nullish(),
+    externalPaymentDeviceId: z.string().trim().min(1).max(64).nullish(),
+  })).min(1).max(10).nullish(),
   overpayHandling: z.enum(["CREDIT", "CASH_REFUND"]).optional(),
   priorPaymentReceivedAmount: nonNegMoneyString.nullish(),
 });
@@ -229,16 +239,22 @@ export const salesControlRouter = router({
     .input(z.object({ requestId: z.number().int().positive() }))
     .mutation(({ input, ctx }) => claimSalesCorrectionPayment(input.requestId, actor(ctx, "salesControl.claimCorrectionPayment"))),
 
-  /** تحرير الحجز مسموح قبل وجود دليل قبض مؤكد فقط. */
+  /** تحرير الحجز مسموح قبل وجود دليل قبض مؤكد فقط (ويدعم فك الحجز الإداري للمالك/الأدمن). */
   releaseCorrectionPaymentClaim: salesManagerProcedure
     .input(z.object({
       requestId: z.number().int().positive(),
       confirmation: z.literal("NO_EXTERNAL_PAYMENT_EXECUTED"),
+      forceRelease: z.boolean().optional(),
+      reason: z.string().trim().min(3).max(500).optional(),
     }))
     .mutation(({ input, ctx }) => releaseSalesCorrectionPaymentClaim(
       input.requestId,
       actor(ctx, "salesControl.releaseCorrectionPaymentClaim"),
       input.confirmation,
+      {
+        forceRelease: input.forceRelease,
+        reason: input.reason,
+      },
     )),
 
   approve: salesManagerProcedure

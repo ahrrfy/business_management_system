@@ -1,6 +1,6 @@
 import { confirm } from "@/lib/confirm";
 import { ErrorState } from "@/components/PageState";
-import { Building2, FileText, Phone, Send } from "lucide-react";
+import { Building2, FileText, Phone, RefreshCw, Send } from "lucide-react";
 import { useState } from "react";
 import { Link } from "wouter";
 
@@ -152,6 +152,15 @@ export default function StoreQuoteRequests() {
                     <Button asChild size="sm">
                       <Link href={`/quotations/new?storeQuoteRequestId=${request.id}`}>
                         <FileText className="size-4" />انشاء عرض رسمي
+                      </Link>
+                    </Button>
+                  )}
+                  {(request.status === "QUOTED" || request.status === "CONTACTED") &&
+                    request.officialQuotationId &&
+                    request.officialQuotationStatus !== "CONVERTED" && (
+                    <Button asChild size="sm">
+                      <Link href={`/quotations/new?storeQuoteRequestId=${request.id}`}>
+                        <RefreshCw className="size-4" />اعادة تسعير
                       </Link>
                     </Button>
                   )}

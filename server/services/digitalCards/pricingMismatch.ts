@@ -53,6 +53,30 @@ export async function reportMismatch(
     throw new TRPCError({ code: "BAD_REQUEST", message: "التكلفة المُبلَّغة لا تكون سالبة" });
   }
 
+  // حارس منع تكرار بلاغ تغيّر سعر مفتوح لنفس البطاقة والفرع
+  const [existingOpen] = await tx
+    .select({ id: digitalPriceChangeReports.id })
+    .from(digitalPriceChangeReports)
+    .where(
+      and(
+        eq(digitalPriceChangeReports.branchId, input.branchId),
+        eq(digitalPriceChangeReports.offeringId, input.offeringId),
+        eq(digitalPriceChangeReports.status, "OPEN"),
+      ),
+    )
+    .for("update")
+    .limit(1);
+  if (existingOpen) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: "تعذّر تسجيل بلاغ تغيّر سعر مكرر",
+        why: `يوجد بالفعل بلاغ تغيّر سعر مفتوح (#${existingOpen.id}) لهذه البطاقة في هذا الفرع`,
+        doThis: `راجع أو عالج البلاغ المفتوح #${existingOpen.id} من شاشة مراجعة الأسعار قبل إرسال بلاغ جديد`,
+      }),
+    });
+  }
+
   const res = await tx.insert(digitalPriceChangeReports).values({
     branchId: input.branchId,
     offeringId: input.offeringId,

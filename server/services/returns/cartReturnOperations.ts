@@ -503,7 +503,9 @@ async function replaySalesReturnCartResult(
   if (entry.receiptId != null && receiptId !== Number(entry.receiptId))
     throw identityError();
   const cashOrCard =
-    input.settlement.method === "CASH" || input.settlement.method === "CARD";
+    input.settlement.method === "CASH" ||
+    input.settlement.method === "CARD" ||
+    input.settlement.method === "SPLIT";
   const [originalReceipt] =
     cashOrCard && recordedResult?.payoutAmount == null && receiptId != null
       ? await tx
@@ -1368,7 +1370,8 @@ export async function executeSalesReturnCartOperation(
               }),
             });
           }
-          await assertPeriodOpen(tx, matchedInvoice.invoiceDate);
+          // مرتجع السلة يُقيد بتاريخ المرتجع الحالي (تم التحقق منه عبر assertPeriodOpen(tx, new Date()) أعلاه)
+          // لا بتاريخ الفاتورة التاريخية، مطابقةً لمسار returnService.ts حتى لا تُحجب مرتجعات فواتير الشهور المغلقة.
           await assertNoActiveInstallmentPlanAfterInvoiceLockTx(tx, {
             invoiceId: Number(matchedInvoice.id),
             operationLabel: "إرجاع الفاتورة كلياً أو جزئياً",
@@ -1417,11 +1420,12 @@ export async function executeSalesReturnCartOperation(
             lockedRefundCaps.pool,
             unremittedDeliveryCustody,
           );
-          let debtOffsetPortionDec = money(0);
-          if (
+          const isPayoutMethod =
             input.settlement.method === "CASH" ||
-            input.settlement.method === "CARD"
-          ) {
+            input.settlement.method === "CARD" ||
+            input.settlement.method === "SPLIT";
+          let debtOffsetPortionDec = money(0);
+          if (isPayoutMethod) {
             if (hasExtraChargeLines && lockedCartExtraCharges) {
               const goodsReturnPortion = Decimal.max(
                 0,
@@ -1476,22 +1480,17 @@ export async function executeSalesReturnCartOperation(
             input.settlement.method === "CREDIT_OFFSET"
               ? Decimal.min(returnTotalDec, maxCreditOffsetAmount)
               : debtOffsetPortionDec;
-          const actualRefundPayoutDec =
-            input.settlement.method === "CASH" ||
-            input.settlement.method === "CARD"
-              ? round2(returnTotalDec.minus(debtOffsetPortionDec))
-              : input.settlement.method === "CREDIT_OFFSET"
-                ? money(0)
-                : returnTotalDec;
-          matchedActualPayout =
-            input.settlement.method === "CASH" ||
-            input.settlement.method === "CARD"
-              ? actualRefundPayoutDec
-              : money(0);
+          const actualRefundPayoutDec = isPayoutMethod
+            ? round2(returnTotalDec.minus(debtOffsetPortionDec))
+            : input.settlement.method === "CREDIT_OFFSET"
+              ? money(0)
+              : returnTotalDec;
+          matchedActualPayout = isPayoutMethod
+            ? actualRefundPayoutDec
+            : money(0);
 
           if (
-            (input.settlement.method === "CASH" ||
-              input.settlement.method === "CARD") &&
+            isPayoutMethod &&
             (actualRefundPayoutDec.lte(0) ||
               actualRefundPayoutDec.gt(lockedRefundCaps.pool))
           ) {
@@ -3678,7 +3677,8 @@ export async function executeSalesReturnCartOperation(
 
         const cashOrCardResult =
           input.settlement.method === "CASH" ||
-          input.settlement.method === "CARD";
+          input.settlement.method === "CARD" ||
+          input.settlement.method === "SPLIT";
         const payoutAmount = cashOrCardResult
           ? (matchedInvoice ? matchedActualPayout : returnTotalDec).toFixed(2)
           : "0.00";

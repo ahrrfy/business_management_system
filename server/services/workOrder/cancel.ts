@@ -5,7 +5,7 @@ import { loadWorkOrderDepositReceiptBalances, loadWorkOrderDepositReceiptSet } f
 // إلغاء أمر شغل: يعيد المواد المُستهلَكة للمخزون ويسترد العربون المقبوض (إن وُجد).
 import { TRPCError } from "@trpc/server";
 import { and, asc, desc, eq, inArray, isNull, like, notLike, or, sql } from "drizzle-orm";
-import { accountingEntries, customers, invoices, orderPayments, receipts, receptionDrafts, shifts, users, workOrderEvents, workOrderMaterials, workOrders } from "../../../drizzle/schema";
+import { accountingEntries, customers, deliveryConsignments, invoices, orderPayments, receipts, receptionDrafts, shifts, users, workOrderEvents, workOrderMaterials, workOrders } from "../../../drizzle/schema";
 import { fulfillmentChargePayments, fulfillmentCharges } from "../../../drizzle/fulfillmentSchema";
 import { cancelUnpaidInvoiceChargeInTx, refundFulfillmentChargeInTx } from "../fulfillment/charges";
 import { extractInsertId } from "../../lib/insertId";
@@ -26,7 +26,7 @@ import {
 } from "../cash/cashAvailability";
 import { type Actor, withTx } from "../tx";
 import Decimal from "decimal.js";
-import { assertNoLiveConsignment, assertWorkOrderBranch, loadWorkOrder } from "./helpers";
+import { assertNoLiveConsignment, assertWorkOrderBranch, loadWorkOrder, stalePendingWorkOrderControlsTx } from "./helpers";
 import { paymentAssetRole } from "../sale/paymentPosting";
 import { checkIdempotency, idempotencyHash, recordIdempotencyKey } from "../idempotency";
 import { logAuditTx } from "../auditService";
@@ -1185,6 +1185,13 @@ export async function cancelWorkOrderInTx(
       cancelledAt: new Date(),
       cancelledBy: actor.userId,
     }).where(eq(workOrders.id, workOrderId));
+    await stalePendingWorkOrderControlsTx(
+      tx,
+      workOrderId,
+      actor.userId,
+      "أُلغي أمر الشغل؛ أصبحت طلبات التحكم السابقة متقادمة",
+      control.approvedControlRequestId ?? null,
+    );
     await recordWorkOrderEvent(tx, {
       workOrderId,
       eventType: "CANCELLED",
@@ -1258,7 +1265,7 @@ export async function cancelWorkOrder(
  * never AR; this is intentionally separate from generic customer vouchers.
  */
 export interface WorkOrderRefundSettlementOptions {
-  mode?: "EXTERNAL_CONFIRM" | "REJECT" | "ALTERNATIVE_CASH";
+  mode?: "EXTERNAL_CONFIRM" | "REJECT" | "ALTERNATIVE_CASH" | "DISMISS";
   alternativeBucket?: "TREASURY" | "DRAWER";
   refundShiftId?: number | null;
   reason?: string | null;
@@ -1285,13 +1292,13 @@ export async function approveWorkOrderCancellationRefund(
         }),
       });
     }
-    if (mode === "REJECT" && settlementReason.length < 3) {
+    if ((mode === "REJECT" || mode === "DISMISS") && settlementReason.length < 3) {
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: appErrorMessage({
-          what: "تعذر تسجيل رفض الاسترداد الخارجي",
-          why: "سبب رفض التحويل الخارجي مطلوب بثلاثة محارف على الاقل لتوثيق سبب تعذر الرد على الوسيلة الاصلية",
-          doThis: "ادخل سبب تعذر الرد الخارجي ثم اختر التسوية البديلة نقدا او من الخزينة",
+          what: mode === "DISMISS" ? "تعذر إغلاق طلب الرد غير النقدي" : "تعذر تسجيل رفض الاسترداد الخارجي",
+          why: "السبب مطلوب بثلاثة محارف على الأقل لتوثيق القرار في سجل التدقيق",
+          doThis: "أدخل سبباً واضحاً لا يقل عن 3 محارف ثم أعد المحاولة",
         }),
       });
     }
@@ -1382,16 +1389,21 @@ export async function approveWorkOrderCancellationRefund(
       return { receiptId, status: "COMPLETED" as const, approvalStatus: "APPROVED" as const, replayed: true as const };
     }
     const isReplaced = refund.internalNote.includes(":REPLACED_BY:");
+    const isDismissed = refund.internalNote.includes(":DISMISSED");
     const isPendingNonCash =
-      refund.status === "PENDING" && refund.approvalStatus === "PENDING_APPROVAL";
+      refund.status === "PENDING" && refund.approvalStatus === "PENDING_APPROVAL" && !isDismissed;
     const isRejectedUnsettled =
-      refund.status === "FAILED" && refund.approvalStatus === "REJECTED" && !isReplaced;
+      refund.status === "FAILED" && refund.approvalStatus === "REJECTED" && !isReplaced && !isDismissed;
+    if (mode === "DISMISS" && isDismissed) {
+      return { receiptId, status: "FAILED" as const, approvalStatus: "REJECTED" as const, dismissed: true as const, replayed: true as const };
+    }
     if (mode === "REJECT" && isRejectedUnsettled) {
       return { receiptId, status: "FAILED" as const, approvalStatus: "REJECTED" as const, replayed: true as const };
     }
     if (
       refund.direction !== "OUT" ||
       isReplaced ||
+      isDismissed ||
       (!isPendingNonCash && !isRejectedUnsettled) ||
       refund.cashBucket != null ||
       refund.paymentMethod === "CASH" ||
@@ -1406,10 +1418,21 @@ export async function approveWorkOrderCancellationRefund(
         }),
       });
     }
-    const cleanInternalNote = refund.internalNote.split(":REPLACED_BY:")[0]!;
+    const cleanInternalNote = refund.internalNote.split(":REPLACED_BY:")[0]!.split(":DISMISSED")[0]!;
     const noteParts = cleanInternalNote.split(":");
     const refundKind = noteParts[1];
     const isDeferredApply = cleanInternalNote.endsWith(":DEFERRED_APPLY");
+    const canDismissRequest = refundKind === "DRAFT_DEPOSIT" || isDeferredApply;
+    if (mode === "DISMISS" && !canDismissRequest) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذّر إغلاق طلب الرد بلا صرف",
+          why: "الإغلاق بلا صرف متاح فقط لطلبات عربون المسوّدة أو طلبات الرد الجزئي المؤجّلة التي لم يُخفَّض فيها العربون بعد",
+          doThis: "أكّد الرد الخارجي بمرجع صحيح أو نفّذ التسوية النقدية البديلة من الخزينة أو الدرج",
+        }),
+      });
+    }
 
     // مسار اعتماد رد عربون مسودة استقبال غير نقدي (DRAFT_DEPOSIT)
     if (refundKind === "DRAFT_DEPOSIT" && refund.workOrderId == null) {
@@ -1439,6 +1462,24 @@ export async function approveWorkOrderCancellationRefund(
         });
       }
       const amount = round2(money(refund.amount));
+      if (mode === "DISMISS") {
+        await tx.update(receipts).set({
+          status: "FAILED",
+          approvalStatus: "REJECTED",
+          approvedBy: actor.userId,
+          approvedAt: new Date(),
+          internalNote: `${cleanInternalNote}:DISMISSED`,
+          description: `${refund.description ?? "طلب رد عربون مسوّدة غير نقدي"} — أُغلق بلا صرف: ${settlementReason}`,
+        }).where(eq(receipts.id, receiptId));
+        await logAuditTx(tx, auditContext, {
+          action: "draftDeposit.refund.dismiss",
+          entityType: "receipt",
+          entityId: receiptId,
+          oldValue: { status: refund.status, approvalStatus: refund.approvalStatus },
+          newValue: { status: "FAILED", approvalStatus: "REJECTED", dismissed: true, draftId, collectionId, amount: toDbMoney(amount), reason: settlementReason },
+        });
+        return { receiptId, status: "FAILED" as const, approvalStatus: "REJECTED" as const, dismissed: true as const, replayed: false as const };
+      }
       if (mode === "REJECT") {
         await tx.update(receipts).set({
           status: "FAILED",
@@ -1672,13 +1713,78 @@ export async function approveWorkOrderCancellationRefund(
         }),
       });
     }
-    if (feeRefund && wo.status === "READY")
-      await loadExcessFeeSourceTx(
-        tx,
-        { sourceKind: "WORK_ORDER", sourceId: workOrderId },
-        { ...actor, branchId: Number(refund.branchId) },
-        { lock: true, allowedPendingReceiptId: receiptId },
-      );
+    const amount = round2(money(refund.amount));
+    if (mode === "DISMISS") {
+      await tx.update(receipts).set({
+        status: "FAILED",
+        approvalStatus: "REJECTED",
+        approvedBy: actor.userId,
+        approvedAt: new Date(),
+        internalNote: `${cleanInternalNote}:DISMISSED`,
+        description: `${refund.description ?? "طلب رد غير نقدي"} — أُغلق بلا صرف: ${settlementReason}`,
+      }).where(eq(receipts.id, receiptId));
+      await logAuditTx(tx, auditContext, {
+        action: "workOrder.refund.dismiss",
+        entityType: "receipt",
+        entityId: receiptId,
+        oldValue: { status: refund.status, approvalStatus: refund.approvalStatus },
+        newValue: {
+          status: "FAILED",
+          approvalStatus: "REJECTED",
+          dismissed: true,
+          workOrderId,
+          amount: toDbMoney(amount),
+          reason: settlementReason,
+        },
+      });
+      return { receiptId, status: "FAILED" as const, approvalStatus: "REJECTED" as const, dismissed: true as const, replayed: false as const };
+    }
+    if (mode === "REJECT") {
+      await tx.update(receipts).set({
+        status: "FAILED",
+        approvalStatus: "REJECTED",
+        approvedBy: actor.userId,
+        approvedAt: new Date(),
+        description: `${refund.description ?? "طلب رد غير نقدي"} — مرفوض خارجيا: ${settlementReason}`,
+      }).where(eq(receipts.id, receiptId));
+      await logAuditTx(tx, auditContext, {
+        action: "workOrder.refund.reject",
+        entityType: "receipt",
+        entityId: receiptId,
+        oldValue: { status: refund.status, approvalStatus: refund.approvalStatus },
+        newValue: {
+          status: "FAILED",
+          approvalStatus: "REJECTED",
+          workOrderId,
+          amount: toDbMoney(amount),
+          reason: settlementReason,
+        },
+      });
+      return { receiptId, status: "FAILED" as const, approvalStatus: "REJECTED" as const, replayed: false as const };
+    }
+    if (feeRefund && wo.status === "READY") {
+      await assertNoLiveConsignment(tx, workOrderId, "cancel", wo.invoiceId);
+      const returnedConsignments = await tx
+        .select({ id: deliveryConsignments.id })
+        .from(deliveryConsignments)
+        .where(
+          and(
+            eq(deliveryConsignments.workOrderId, workOrderId),
+            eq(deliveryConsignments.status, "RETURNED"),
+          ),
+        )
+        .limit(1);
+      // عند عودة الطرد بحالة RETURN_TO_READY مع رسوم رحلة عودة على المحل (FEE_EARNED) لا يجوز أن يحجب
+      // loadExcessFeeSourceTx ردّ أمانة الزبون؛ يظل فحص الرصيد والأصل أدناه (workOrderFeeHeldNet) نافذاً.
+      if (returnedConsignments.length === 0) {
+        await loadExcessFeeSourceTx(
+          tx,
+          { sourceKind: "WORK_ORDER", sourceId: workOrderId },
+          { ...actor, branchId: Number(refund.branchId) },
+          { lock: true, allowedPendingReceiptId: receiptId },
+        );
+      }
+    }
     /** المصدرُ مُشفَّرٌ بهويّته في NOTE — كما في DIRECT تماماً. */
     const resolvesLikeDirect = refundKind === "DIRECT" || refundKind === "FEE" || isReverseKind;
     if (
@@ -1827,31 +1933,6 @@ export async function approveWorkOrderCancellationRefund(
     if (feeRefund && (Number(source.workOrderId) !== workOrderId || source.referenceNumber !== `DLV-FEE-WO-${workOrderId}`
       || source.paymentMethod !== refund.paymentMethod || round2(money(refund.amount)).gt(await workOrderFeeHeldNet(tx,workOrderId)))) {
       throw new TRPCError({code:"CONFLICT",message:appErrorMessage({what:"تعذّر اعتماد رد أمانة التوصيل",why:"مصدر الأمانة أو وسيلتها أو رصيدها تغير",doThis:"راجع إيصال الأجرة الأصلي والردود السابقة قبل اعتماد الصرف"})});
-    }
-    const amount = round2(money(refund.amount));
-    if (mode === "REJECT") {
-      await tx.update(receipts).set({
-        status: "FAILED",
-        approvalStatus: "REJECTED",
-        approvedBy: actor.userId,
-        approvedAt: new Date(),
-        description: `${refund.description ?? "طلب رد غير نقدي"} — مرفوض خارجيا: ${settlementReason}`,
-      }).where(eq(receipts.id, receiptId));
-      await logAuditTx(tx, auditContext, {
-        action: "workOrder.refund.reject",
-        entityType: "receipt",
-        entityId: receiptId,
-        oldValue: { status: refund.status, approvalStatus: refund.approvalStatus },
-        newValue: {
-          status: "FAILED",
-          approvalStatus: "REJECTED",
-          workOrderId,
-          sourceReceiptId,
-          amount: toDbMoney(amount),
-          reason: settlementReason,
-        },
-      });
-      return { receiptId, status: "FAILED" as const, approvalStatus: "REJECTED" as const, replayed: false as const };
     }
 
     if (mode === "ALTERNATIVE_CASH") {
@@ -2191,9 +2272,10 @@ export async function listPendingWorkOrderCancellationRefunds(
         }),
       });
     }
-    return tx
+    const rows = await tx
       .select({
         receiptId: receipts.id,
+        branchId: receipts.branchId,
         workOrderId: receipts.workOrderId,
         orderNumber: sql<string>`COALESCE(${workOrders.orderNumber}, ${receptionDrafts.draftNumber})`,
         amount: receipts.amount,
@@ -2207,6 +2289,7 @@ export async function listPendingWorkOrderCancellationRefunds(
         approvalStatus: receipts.approvalStatus,
         confirmationReference: receipts.referenceNumber,
         description: receipts.description,
+        internalNote: receipts.internalNote,
       })
       .from(receipts)
       .leftJoin(workOrders, eq(workOrders.id, receipts.workOrderId))
@@ -2220,12 +2303,24 @@ export async function listPendingWorkOrderCancellationRefunds(
         eq(receipts.direction, "OUT"),
         like(receipts.internalNote, "WORK_ORDER_CUSTOMER_REFUND:%"),
         notLike(receipts.internalNote, "%:REPLACED_BY:%"),
+        notLike(receipts.internalNote, "%:DISMISSED%"),
         or(
           and(eq(receipts.status, "PENDING"), eq(receipts.approvalStatus, "PENDING_APPROVAL")),
           and(eq(receipts.status, "FAILED"), eq(receipts.approvalStatus, "REJECTED")),
         ),
       ))
       .orderBy(desc(receipts.createdAt), desc(receipts.id));
+    return rows.map(({ internalNote, ...rest }) => {
+      const cleanNote = String(internalNote ?? "").split(":REPLACED_BY:")[0]!;
+      const canDismiss =
+        cleanNote.startsWith("WORK_ORDER_CUSTOMER_REFUND:DRAFT_DEPOSIT:") ||
+        cleanNote.endsWith(":DEFERRED_APPLY");
+      return {
+        ...rest,
+        branchId: Number(rest.branchId),
+        canDismiss,
+      };
+    });
   });
 }
 
@@ -2268,7 +2363,9 @@ export async function getWorkOrderCancellationRefundStatus(
           like(receipts.internalNote, "WORK_ORDER_CUSTOMER_REFUND_ALT:%"),
         ),
       ));
-    const activeRows = rows.filter((row) => !row.internalNote?.includes(":REPLACED_BY:"));
+    const activeRows = rows.filter(
+      (row) => !row.internalNote?.includes(":REPLACED_BY:") && !row.internalNote?.includes(":DISMISSED"),
+    );
     const relevant = activeRows.filter((row) =>
       (row.status === "PENDING" && row.approvalStatus === "PENDING_APPROVAL") ||
       (row.status === "FAILED" && row.approvalStatus === "REJECTED") ||

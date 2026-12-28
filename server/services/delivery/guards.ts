@@ -16,6 +16,7 @@ import { appErrorMessage } from "@shared/errors";
 import type { Tx } from "../../db";
 import { money, round2 } from "../money";
 import { consignmentShortfallAssignedSql } from "./openParcelPredicates";
+import { effectiveDeliveryLedgerEntrySql } from "./legacyLedger";
 
 /**
  * الحجب يقيس **الواقع الفيزيائيّ** لا حالة الدفتر (٢٢/٨): يُرفض القبض الكاونتريّ فقط
@@ -281,10 +282,44 @@ export async function consignmentBackedBalance(
   tx: Tx,
   partyId: number,
 ): Promise<Decimal> {
+  // تُحتسب العهدة النقدية المُثبتة فعلياً فقط (COD_COLLECTED - REMITTED - RETURNED - WRITTEN_OFF)
+  // مع بديل الإرث للصفوف القديمة المختومة بـ custodyRecognizedAt؛ أما الطرود قيد الطريق أو ذمم العملاء
+  // غير المحصّلة فلا تدخل في currentBalance أصلاً وبالتالي لا يجوز أن تحجز العهدة السائبة.
   const row = (
     await tx
       .select({
-        v: sql<string>`COALESCE(SUM(GREATEST(CAST(${deliveryConsignments.codAmount} AS DECIMAL(15,2)) - CAST(${deliveryConsignments.collectedAmount} AS DECIMAL(15,2)) - CAST(${deliveryConsignments.counterSettledAmount} AS DECIMAL(15,2)) - ${consignmentShortfallAssignedSql}, 0)), 0)`,
+        v: sql<string>`COALESCE(SUM(
+          CASE
+            WHEN EXISTS (
+              SELECT 1 FROM deliveryLedgerEntries dle_chk
+              WHERE dle_chk.consignmentId = ${deliveryConsignments.id}
+                AND dle_chk.entryType = 'COD_COLLECTED'
+                AND ${effectiveDeliveryLedgerEntrySql("dle_chk")}
+            ) THEN GREATEST(
+              COALESCE((
+                SELECT SUM(
+                  CASE
+                    WHEN dle_bal.entryType = 'COD_COLLECTED' THEN dle_bal.amount
+                    WHEN dle_bal.entryType IN ('COD_REMITTED', 'COD_RETURNED', 'COD_WRITTEN_OFF') THEN -dle_bal.amount
+                    ELSE 0
+                  END
+                )
+                FROM deliveryLedgerEntries dle_bal
+                WHERE dle_bal.consignmentId = ${deliveryConsignments.id}
+                  AND ${effectiveDeliveryLedgerEntrySql("dle_bal")}
+              ), 0),
+              0
+            )
+            WHEN ${deliveryConsignments.custodyRecognizedAt} IS NOT NULL THEN GREATEST(
+              CAST(${deliveryConsignments.codAmount} AS DECIMAL(15,2))
+              - CAST(${deliveryConsignments.collectedAmount} AS DECIMAL(15,2))
+              - CAST(${deliveryConsignments.counterSettledAmount} AS DECIMAL(15,2))
+              - ${consignmentShortfallAssignedSql},
+              0
+            )
+            ELSE 0
+          END
+        ), 0)`,
       })
       .from(deliveryConsignments)
       .where(

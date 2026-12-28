@@ -16,6 +16,7 @@ import {
   requestSupplierInvoiceApproval,
   updateSupplierInvoiceDraft,
   voidSupplierInvoiceDraft,
+  withdrawSupplierInvoiceApproval,
 } from "../services/purchase/supplierInvoices";
 import { canSeeCostForUser, purchasesManagerProcedure, purchasesReadProcedure, requireAtomicPermission, router, supplierInvoiceApprovalProcedure } from "../trpc";
 
@@ -214,6 +215,15 @@ export const supplierInvoiceApprovalRouter = router({
       }),
     )
     .mutation(({ input, ctx }) => decideSupplierInvoiceApproval(input, actor(ctx))),
+  withdrawApproval: purchasesManagerProcedure
+    .use(requireAtomicPermission("purchasing.supplier_invoice_approval.audit"))
+    .input(
+      z.object({
+        requestId: z.number().int().positive(),
+        reason: z.string().trim().min(1).max(500).optional(),
+      }),
+    )
+    .mutation(({ input, ctx }) => withdrawSupplierInvoiceApproval(input, actor(ctx))),
   pendingApprovals: supplierInvoiceApprovalProcedure
     .use(requireAtomicPermission("purchasing.supplier_invoice_approval.view"))
     .input(z.object({ branchId: z.number().int().positive() }))

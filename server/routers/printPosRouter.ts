@@ -1,4 +1,7 @@
+import { randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
+import { OperationalApprovalRequiredError } from "@shared/operationalDecision";
+import { requestSalesControl } from "../services/sale/controlRequests";
 import {
   checkoutChargesFields,
   chargeOnlyCheckoutSchema,
@@ -206,6 +209,7 @@ export const printPosRouter = router({
         paymentMode: z.enum(["COD", "CREDIT", "PREPAID"]).optional(),
         clientRequestId: z.string().optional(),
         notes: z.string().optional(),
+        creditApprovalId: z.number().int().positive().optional(),
         managerApproval: managerApprovalSchema.optional(),
       }).superRefine((input, ctx) => {
         const payAmt = Number(input.payment?.amount || 0);
@@ -249,14 +253,14 @@ export const printPosRouter = router({
       const effectiveBranchId = elevated ? input.branchId : Number(ctx.user.branchId);
       const actor = { userId: ctx.user.id, branchId: effectiveBranchId, role: ctx.user.role };
       let approvedBy: number | null = null;
-      const { managerApproval, ...saleInput } = input;
+      const { managerApproval, creditApprovalId, ...saleInput } = input;
       // AUTHZ-1: مرّر effectiveBranchId لـverifyManagerApproval ⇒ مدير فرع آخر لا يَعتمد بيع هذا الفرع
       // (كان يُستدعى بلا branchId ⇒ IDOR اعتماد عبر الفروع على قناة الطباعة — كان مُصلَحاً في saleRouter فقط).
       if (managerApproval) approvedBy = await verifyManagerApproval(managerApproval, ctx, effectiveBranchId);
       // SALES-01/02: سلطة البيع تحت التكلفة (مدير/أدمن ذاتياً، الكاشير بموافقة مدير مُتحقَّقة).
       const managerial = elevated || ctx.user.role === "manager";
       const priceOverrideApprovedBy: number | null = approvedBy ?? (managerial ? ctx.user.id : null);
-      // B5: مرّر managerOverrideByUserId مع creditApproved ⇒ printSaleService ينشئ approval ذرّياً.
+      // B5 + A4: مرّر creditApprovalId أو managerOverrideByUserId مع creditApproved ليتم التحقق والاستهلاك ذرّياً داخل printSaleService.
       const effectiveInput = {
         ...saleInput,
         branchId: effectiveBranchId,
@@ -269,7 +273,8 @@ export const printPosRouter = router({
                 ? ("CREDIT" as const)
                 : undefined,
         enforceRouterCodContext: true,
-        creditApproved: approvedBy != null,
+        creditApproved: approvedBy != null || creditApprovalId != null,
+        creditApprovalId: creditApprovalId ?? undefined,
         managerOverrideByUserId: approvedBy ?? undefined,
         priceApprovedBy: approvedBy ?? null,
         priceOverrideApproved: priceOverrideApprovedBy != null,
@@ -278,8 +283,8 @@ export const printPosRouter = router({
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
           const res = await createPrintSale(effectiveInput, actor);
-          await logAudit(ctx, { action: "printPos.sale", entityType: "invoice", entityId: (res as { invoiceId?: number })?.invoiceId, newValue: { lines: input.lines.length, creditApprovedBy: approvedBy } });
-          if (approvedBy != null) await logAudit(ctx, { action: "printPos.creditOverride", entityType: "invoice", entityId: (res as { invoiceId?: number })?.invoiceId, newValue: { approvedByManagerId: approvedBy } });
+          await logAudit(ctx, { action: "printPos.sale", entityType: "invoice", entityId: (res as { invoiceId?: number })?.invoiceId, newValue: { lines: input.lines.length, creditApprovedBy: approvedBy, creditApprovalId: creditApprovalId ?? null } });
+          if (approvedBy != null || creditApprovalId != null) await logAudit(ctx, { action: "printPos.creditOverride", entityType: "invoice", entityId: (res as { invoiceId?: number })?.invoiceId, newValue: { approvedByManagerId: approvedBy, creditApprovalId: creditApprovalId ?? null } });
           // SALES-01/02: أثر تدقيقي صريح للبيع تحت التكلفة على قناة الطباعة.
           if (res.priceOverride) await logAudit(ctx, { action: "printPos.priceOverride", entityType: "invoice", entityId: res.invoiceId, newValue: { approvedByUserId: priceOverrideApprovedBy, byRole: ctx.user.role } });
           if (input.isReservation && (res as any)?.invoiceId) {
@@ -680,9 +685,32 @@ export const printPosRouter = router({
           }),
         });
       }
+      const [origShift] =
+        inv.shiftId != null
+          ? await db
+              .select({ shiftType: shifts.shiftType })
+              .from(shifts)
+              .where(eq(shifts.id, Number(inv.shiftId)))
+              .limit(1)
+          : [];
+      if (inv.sourceType !== "POS" || origShift?.shiftType !== "PRINT_SERVICES") {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر إلغاء الفاتورة من شاشة خدمات الطباعة",
+            why: "هذه الفاتورة لا تنتمي إلى قناة خدمات الطباعة (PRINT_SERVICES)",
+            doThis: "عالج الفاتورة من شاشة الفواتير أو القناة التي أصدرتها",
+          }),
+        });
+      }
 
       const effectiveBranchId = Number(inv.branchId);
-      const actor = { userId: ctx.user.id, branchId: effectiveBranchId, role: ctx.user.role };
+      const actor = {
+        userId: ctx.user.id,
+        branchId: effectiveBranchId,
+        role: ctx.user.role,
+        isOwner: ctx.user.isOwner === true,
+      };
 
       const requestedCancelMethod = input.refundPaymentMethod ?? input.cancelRefundMethod;
       const effectiveCancelMethod =
@@ -696,35 +724,77 @@ export const printPosRouter = router({
             ? "MIXED"
             : requestedCancelMethod;
 
-      const res = await cancelSale({
+      const cancelPayload = {
         invoiceId: input.invoiceId,
         refundPaymentMethod: effectiveCancelMethod,
         reference: input.reference ?? null,
         reason: input.reason,
         clientRequestId: input.clientRequestId,
-      }, actor);
+      };
+      try {
+        const res = await cancelSale(
+          { ...cancelPayload, enforceOperationalDecision: true },
+          actor,
+        );
 
-      await logAudit(ctx, {
-        action: "printPos.cancelHeldSale",
-        entityType: "invoice",
-        entityId: input.invoiceId,
-        newValue: { refundAmount: res.refundAmount, reason: input.reason },
-      });
+        await logAudit(ctx, {
+          action: "printPos.cancelHeldSale",
+          entityType: "invoice",
+          entityId: input.invoiceId,
+          newValue: { refundAmount: res.refundAmount, reason: input.reason },
+        });
 
-      publishRealtimeEvent(
-        REALTIME_EVENT_TYPES.HELD_ORDER_UPDATED,
-        {
-          heldOrderId: input.invoiceId,
-          branchId: effectiveBranchId,
-          action: "RELEASED",
-          lockedByUserId: null,
-        },
-        {
-          branchId: effectiveBranchId,
-        },
-      );
+        publishRealtimeEvent(
+          REALTIME_EVENT_TYPES.HELD_ORDER_UPDATED,
+          {
+            heldOrderId: input.invoiceId,
+            branchId: effectiveBranchId,
+            action: "RELEASED",
+            lockedByUserId: null,
+          },
+          {
+            branchId: effectiveBranchId,
+          },
+        );
 
-      return res;
+        return { ...res, approvalRequired: false as const, requestId: null as number | null };
+      } catch (error) {
+        if (!(error instanceof OperationalApprovalRequiredError)) throw error;
+        const controlReq = await requestSalesControl(
+          {
+            requestKey: input.clientRequestId ?? randomUUID(),
+            invoiceId: input.invoiceId,
+            requestType: "SALES_CANCEL",
+            reason: input.reason,
+            payload: {
+              refundPaymentMethod: effectiveCancelMethod,
+              reference: null,
+            },
+          },
+          actor,
+        );
+        await logAudit(ctx, {
+          action: "printPos.cancelHeldSale.request",
+          entityType: "invoice",
+          entityId: input.invoiceId,
+          newValue: {
+            requestId: controlReq.id,
+            reason: input.reason,
+            decision: error.decision,
+          },
+        });
+        return {
+          approvalRequired: true as const,
+          requestId: Number(controlReq.id),
+          invoiceId: input.invoiceId,
+          invoiceNumber: inv.invoiceNumber,
+          cancelledAt: new Date(),
+          refundAmount: "0.00",
+          refundVoucherNumber: null,
+          pendingRefundAmount: "0.00",
+          idempotentReplay: false,
+        };
+      }
     }),
 
   /** تعديل فاتورة محجوزة/معلقة: عكس الأصل، ترحيل العربون سلفاً، إصدار فاتورة جديدة معتمدة (SUPERSEDED). */
@@ -798,16 +868,37 @@ export const printPosRouter = router({
           }),
         });
       }
+      const [origShift] =
+        inv.shiftId != null
+          ? await db
+              .select({ shiftType: shifts.shiftType })
+              .from(shifts)
+              .where(eq(shifts.id, Number(inv.shiftId)))
+              .limit(1)
+          : [];
+      if (inv.sourceType !== "POS" || origShift?.shiftType !== "PRINT_SERVICES") {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر تعديل الفاتورة من شاشة خدمات الطباعة",
+            why: "هذه الفاتورة لا تنتمي إلى قناة خدمات الطباعة (PRINT_SERVICES)",
+            doThis: "عالج الفاتورة من شاشة الفواتير أو القناة التي أصدرتها",
+          }),
+        });
+      }
 
       const effectiveBranchId = Number(inv.branchId);
-      const actor = { userId: ctx.user.id, branchId: effectiveBranchId, role: ctx.user.role };
-
-      const res = await correctSale({
-        originalInvoiceId: input.originalInvoiceId,
+      const actor = {
+        userId: ctx.user.id,
+        branchId: effectiveBranchId,
+        role: ctx.user.role,
+        isOwner: ctx.user.isOwner === true,
+      };
+      const correctionPayload = {
         customerId: input.customerId ?? inv.customerId ?? undefined,
         contactName: input.contactName ?? inv.contactName ?? undefined,
         contactPhone: input.contactPhone ?? inv.contactPhone ?? undefined,
-        priceTier: input.priceTier ?? (inv.priceTier as any) ?? "RETAIL",
+        priceTier: input.priceTier ?? (inv.priceTier as "RETAIL" | "WHOLESALE" | "GOVERNMENT") ?? "RETAIL",
         lines: input.lines.map((l) => ({
           variantId: l.variantId,
           productUnitId: l.productUnitId,
@@ -824,29 +915,84 @@ export const printPosRouter = router({
         ...(input.priorPaymentReceivedAmount !== undefined
           ? { priorPaymentReceivedAmount: input.priorPaymentReceivedAmount }
           : {}),
-        clientRequestId: input.clientRequestId,
-      }, actor);
+      };
 
-      await logAudit(ctx, {
-        action: "printPos.correctHeldSale",
-        entityType: "invoice",
-        entityId: input.originalInvoiceId,
-        newValue: { correctedInvoiceId: res.correctedInvoiceId, correctedInvoiceNumber: res.correctedInvoiceNumber, reason: input.reason },
-      });
+      try {
+        const res = await correctSale(
+          {
+            originalInvoiceId: input.originalInvoiceId,
+            ...correctionPayload,
+            clientRequestId: input.clientRequestId,
+            enforceOperationalDecision: true,
+          },
+          actor,
+        );
 
-      publishRealtimeEvent(
-        REALTIME_EVENT_TYPES.HELD_ORDER_UPDATED,
-        {
-          heldOrderId: input.originalInvoiceId,
-          branchId: effectiveBranchId,
-          action: "RESUMED",
-          lockedByUserId: null,
-        },
-        {
-          branchId: effectiveBranchId,
-        },
-      );
+        await logAudit(ctx, {
+          action: "printPos.correctHeldSale",
+          entityType: "invoice",
+          entityId: input.originalInvoiceId,
+          newValue: { correctedInvoiceId: res.correctedInvoiceId, correctedInvoiceNumber: res.correctedInvoiceNumber, reason: input.reason },
+        });
 
-      return res;
+        publishRealtimeEvent(
+          REALTIME_EVENT_TYPES.HELD_ORDER_UPDATED,
+          {
+            heldOrderId: input.originalInvoiceId,
+            branchId: effectiveBranchId,
+            action: "RESUMED",
+            lockedByUserId: null,
+          },
+          {
+            branchId: effectiveBranchId,
+          },
+        );
+
+        return { ...res, approvalRequired: false as const, requestId: null as number | null };
+      } catch (error) {
+        if (!(error instanceof OperationalApprovalRequiredError)) throw error;
+        const controlReq = await requestSalesControl(
+          {
+            requestKey: input.clientRequestId ?? randomUUID(),
+            invoiceId: input.originalInvoiceId,
+            requestType: "SALES_REISSUE",
+            reason: input.reason,
+            payload: correctionPayload,
+          },
+          actor,
+        );
+        await logAudit(ctx, {
+          action: "printPos.correctHeldSale.request",
+          entityType: "invoice",
+          entityId: input.originalInvoiceId,
+          newValue: {
+            requestId: controlReq.id,
+            reason: input.reason,
+            decision: error.decision,
+          },
+        });
+        publishRealtimeEvent(
+          REALTIME_EVENT_TYPES.HELD_ORDER_UPDATED,
+          {
+            heldOrderId: input.originalInvoiceId,
+            branchId: effectiveBranchId,
+            action: "RELEASED",
+            lockedByUserId: null,
+          },
+          {
+            branchId: effectiveBranchId,
+          },
+        );
+        return {
+          approvalRequired: true as const,
+          requestId: Number(controlReq.id),
+          originalInvoiceId: input.originalInvoiceId,
+          correctedInvoiceId: 0,
+          correctedInvoiceNumber: inv.invoiceNumber,
+          total: String(inv.total),
+          overpay: "0.00",
+          idempotentReplay: false,
+        };
+      }
     }),
 });

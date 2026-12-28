@@ -16,11 +16,13 @@
  */
 import { TRPCError } from "@trpc/server";
 import type Decimal from "decimal.js";
-import { and, eq, gt, isNull } from "drizzle-orm";
-import { branches, creditApprovals, customers } from "../../drizzle/schema";
+import { and, desc, eq, gt, isNull } from "drizzle-orm";
+import { branches, creditApprovals, customers, users } from "../../drizzle/schema";
 import type { Tx } from "../db";
-import { extractInsertId } from "../lib/insertId";
+import { extractAffectedRows, extractInsertId } from "../lib/insertId";
+import { appErrorMessage } from "@shared/errors";
 import { money } from "./money";
+import { withTx } from "./tx";
 
 export interface CreateApprovalInput {
   customerId: number;
@@ -158,10 +160,20 @@ export async function validateApproval(
 
 /** بعد نجاح الفاتورة — يربط الموافقة بالفاتورة ويُعلَم أنها استُهلِكَت. */
 export async function consumeApproval(tx: Tx, approvalId: number, invoiceId: number): Promise<void> {
-  await tx
+  const updated = await tx
     .update(creditApprovals)
     .set({ consumedAt: new Date(), consumedByInvoiceId: invoiceId })
     .where(and(eq(creditApprovals.id, approvalId), isNull(creditApprovals.consumedAt)));
+  if (extractAffectedRows(updated) !== 1) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: "تعذّر استهلاك موافقة الائتمان المسبقة",
+        why: `الموافقة رقم #${approvalId} استُهلكت أو أُلغيت بالتزامن قبل تثبيت الفاتورة`,
+        doThis: "حدّث قائمة موافقات الائتمان واختر موافقة نشطة أو اطلب من المدير إصدار موافقة جديدة",
+      }),
+    });
+  }
 }
 
 /** قراءة الموافقات النشِطة لعميل (غير مستَهلَكة + غير منتهية). */
@@ -177,4 +189,47 @@ export async function getActiveApprovalsForCustomer(tx: Tx, customerId: number, 
         gt(creditApprovals.expiresAt, new Date()),
       ),
     );
+}
+
+/** قراءة الموافقات النشطة لعميل في فرع مع اسم مُصدرها لاختيارها من نقاط البيع والفواتير. */
+export async function getActiveApprovalsForCustomerWithApprover(
+  tx: Tx,
+  customerId: number,
+  branchId: number,
+) {
+  return tx
+    .select({
+      id: creditApprovals.id,
+      customerId: creditApprovals.customerId,
+      branchId: creditApprovals.branchId,
+      maxAmount: creditApprovals.maxAmount,
+      approvedBy: creditApprovals.approvedBy,
+      approvedByName: users.name,
+      approvedAt: creditApprovals.approvedAt,
+      expiresAt: creditApprovals.expiresAt,
+      notes: creditApprovals.notes,
+    })
+    .from(creditApprovals)
+    .leftJoin(users, eq(users.id, creditApprovals.approvedBy))
+    .where(
+      and(
+        eq(creditApprovals.customerId, customerId),
+        eq(creditApprovals.branchId, branchId),
+        isNull(creditApprovals.consumedAt),
+        gt(creditApprovals.expiresAt, new Date()),
+      ),
+    )
+    .orderBy(desc(creditApprovals.id))
+    .limit(20);
+}
+
+/** غلاف خدمة لاستعلام الموافقات النشطة للعميل دون استدعاء withTx داخل الراوتر. */
+export async function listActiveApprovalsForCustomerWithApprover(
+  customerId: number,
+  branchId: number,
+) {
+  return withTx(
+    async (tx) => getActiveApprovalsForCustomerWithApprover(tx, customerId, branchId),
+    { gate: "NONE" },
+  );
 }

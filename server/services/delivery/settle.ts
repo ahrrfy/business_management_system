@@ -548,6 +548,11 @@ async function assertWriteOffSegregation(
   actor: DeliveryTxActor,
   consignment: typeof deliveryConsignments.$inferSelect | null,
 ): Promise<void> {
+  // المالك النشط معفى من قيد فصل المهام التاريخي (متوافق مع استثناء المالك في writeoffRequests.ts)
+  // كي لا يُغلق باب الشطب في منشأة ذات مالك وحيد.
+  if (actor.isOwner === true) {
+    return;
+  }
   if (consignment) {
     if (
       consignment.dispatchedBy != null &&
@@ -637,6 +642,19 @@ async function assertWriteOffSegregation(
     return;
   }
 
+  // حصر فحص فصل المهام للعهدة السائبة بالدورة المفتوحة الحالية (بعد آخر تسوية/شطب سابق)
+  // بدلاً من الحظر الأبدي لكل مستخدم سبق له تسجيل سند تسوية تاريخي للجهة.
+  const [lastClearance] = await tx
+    .select({ lastAt: sql<Date | null>`MAX(${deliveryLedgerEntries.createdAt})` })
+    .from(deliveryLedgerEntries)
+    .where(
+      and(
+        eq(deliveryLedgerEntries.partyId, input.partyId),
+        isNull(deliveryLedgerEntries.consignmentId),
+        inArray(deliveryLedgerEntries.entryType, ["COD_WRITTEN_OFF", "SHORTFALL_SETTLED"]),
+      ),
+    );
+  const sinceAt = lastClearance?.lastAt ?? null;
   const [looseLedgerByActor] = await tx
     .select({ id: deliveryLedgerEntries.id })
     .from(deliveryLedgerEntries)
@@ -648,6 +666,7 @@ async function assertWriteOffSegregation(
         inArray(deliveryLedgerEntries.entryType, [
           ...WRITE_OFF_SOD_LEDGER_TYPES,
         ]),
+        ...(sinceAt ? [sql`${deliveryLedgerEntries.createdAt} > ${sinceAt}`] : []),
       ),
     )
     .limit(1);
@@ -658,6 +677,7 @@ async function assertWriteOffSegregation(
       and(
         eq(receipts.createdBy, actor.userId),
         eq(receipts.referenceNumber, `DLV-SETTLE-${input.partyId}`),
+        ...(sinceAt ? [sql`${receipts.createdAt} > ${sinceAt}`] : []),
       ),
     )
     .limit(1);

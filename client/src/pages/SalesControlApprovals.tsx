@@ -1,8 +1,7 @@
-import { priceTierLabel as tierLabel } from "@shared/terms";
 import { lifecycleActionAllowed } from "@/lib/lifecycleActionPermission";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "wouter";
-import { ArrowLeft, Check, FileWarning, Package, Printer, RefreshCcw, Undo2, X } from "lucide-react";
+import { Check, FileWarning, Package, Printer, RefreshCcw, ShieldAlert, Undo2, X } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
 import { ErrorState, LoadingState } from "@/components/PageState";
 import { Button } from "@/components/ui/button";
@@ -20,7 +19,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { confirm } from "@/lib/confirm";
-import { D, fmt, formatQuantity } from "@/lib/money";
+import { D, fmt } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { preopenDocumentWindow, releaseReservedPrintWindow, reservePrintWindow } from "@/lib/printing/brand";
 import { buildExecutedReturnReceiptPayload, printOrderCancellationReceipt } from "@/lib/printing/cashierLifecycleReceipts";
@@ -31,7 +30,6 @@ import { invoiceToShippingLabel } from "@/lib/printing/invoiceShippingLabel";
 import { preopenShippingLabelWindow, printShippingLabel } from "@/lib/printing/shippingLabel";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { ACTION_LABELS } from "@shared/actionLabels";
-import { variantDisplayName } from "@shared/variantDisplay";
 import {
   SALES_CONTROL_STATUS_LABELS,
   SALES_CONTROL_TYPE_LABELS,
@@ -41,14 +39,15 @@ import {
 import { moduleAccessAllowed, type PermissionMap, type RoleKey } from "@shared/permissions";
 import { getDeviceCode } from "@/lib/offline/outbox";
 import { salesControlFacts, type SalesControlFactsType } from "@shared/salesControlFacts";
-import { fmtDate, fmtDateTime } from "@/lib/date";
+import { fmtDateTime } from "@/lib/date";
 import { paymentMethodLabel } from "@/lib/paymentMethod";
 import { CardBrandLogos } from "@/components/ui/CardBrandLogos";
 import { isCardPaymentMethod } from "@/lib/printing/cardBrandLogos";
 import {
-  buildSalesCorrectionComparison,
+  resolveCorrectionAdditionalLegs,
   type CorrectionComparisonPayload,
 } from "@/lib/salesCorrectionComparison";
+import { CorrectionBeforeAfter } from "@/components/sales/CorrectionBeforeAfter";
 
 const STATUS_BADGE_VARIANTS: Record<
   SalesControlStatus,
@@ -61,11 +60,6 @@ const STATUS_BADGE_VARIANTS: Record<
   WITHDRAWN: "neutral",
 };
 
-/**
- * ⭐ الاشتقاقُ من `@shared/salesControlFacts` لا نسخةٌ محلّية (تصويب مراجعة Codex على PR #932).
- * كانت هذه الدالّة تُعيد تعريف «مصير البضاعة» محلّياً فتعرضه معكوساً للزبون العابر، ثمّ كاد
- * صندوقُ موافقات أندرويد يُعيد العطب من بابٍ ثانٍ. تعريفٌ واحد يعرضه الطرفان.
- */
 const payloadFacts = (type: SalesControlType, value: unknown) =>
   salesControlFacts(type as SalesControlFactsType, value, fmt);
 
@@ -79,160 +73,20 @@ function isReviewerConflict(
   );
 }
 
-type ControlRequest = RouterOutputs["salesControl"]["list"][number];
+function getUnconfirmedNonCashLegs(payload: CorrectionComparisonPayload | null | undefined) {
+  return resolveCorrectionAdditionalLegs(payload).filter(
+    (leg) =>
+      leg.method !== "CASH" &&
+      (leg.externalPaymentAttemptId == null || !leg.externalPaymentDeviceId?.trim()),
+  );
+}
 
-function CorrectionBeforeAfter({ request, approvalAction }: { request: ControlRequest; approvalAction?: ReactNode }) {
-  const payload = request.payload as CorrectionComparisonPayload;
-  const original = trpc.sales.get.useQuery({ invoiceId: Number(request.invoiceId) });
-  const catalog = trpc.salesControl.correctionCatalog.useQuery({ requestId: Number(request.id) });
-
-  if (original.isLoading || catalog.isLoading) {
-    return <div className="rounded-md border p-3 text-xs text-muted-foreground">جارٍ إعداد مقارنة الفاتورة…</div>;
-  }
-  if (original.isError || catalog.isError || !original.data || !catalog.data) {
-    return (
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-xs text-destructive">
-        <span>تعذّر تحميل المقارنة كاملة؛ الاعتماد محجوب حتى تنجح إعادة المحاولة.</span>
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => void Promise.all([original.refetch(), catalog.refetch()])}
-        >
-          إعادة تحميل المقارنة
-        </Button>
-      </div>
-    );
-  }
-
-  const comparison = buildSalesCorrectionComparison(original.data, payload, catalog.data.rows);
-  const delta = D(comparison.afterTotal).minus(D(comparison.beforeTotal));
-  const beforeCustomer = original.data.customerName
-    ? `${original.data.customerName}${original.data.customerId ? ` (#${original.data.customerId})` : ""}`
-    : "عميل نقدي";
-  const afterCustomer = payload.customerId == null
-    ? "عميل نقدي"
-    : `${catalog.data.targetCustomerName ?? "عميل"} (#${payload.customerId})`;
-  return (
-    <div className="space-y-2 rounded-lg border-2 border-primary/20 bg-primary/5 p-3">
-      <div className="flex items-center justify-between gap-2">
-        <div className="font-extrabold text-primary">مقارنة التعديل قبل الاعتماد</div>
-        <Badge variant={delta.eq(0) ? "neutral" : delta.gt(0) ? "warning" : "success"}>
-          {delta.eq(0) ? "الإجمالي بلا تغيير" : `${delta.gt(0) ? "+" : "−"}${fmt(delta.abs().toFixed(2))} د.ع`}
-        </Badge>
-      </div>
-      <div className="grid items-stretch gap-2 md:grid-cols-[1fr_auto_1fr]">
-        <div className="rounded-md border bg-card p-3">
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <span className="font-extrabold">كان هكذا</span>
-            <span className="font-mono text-xs text-muted-foreground">#{request.invoiceNumber}</span>
-          </div>
-          <div className="mb-2 text-xs text-muted-foreground">تاريخ الفاتورة: {fmtDateTime(original.data.invoiceDate)}</div>
-          <dl className="mb-3 grid gap-x-3 gap-y-1 rounded-md bg-muted/30 p-2 text-xs sm:grid-cols-2">
-            <div><dt className="text-muted-foreground">العميل</dt><dd className="font-medium">{beforeCustomer}</dd></div>
-            <div><dt className="text-muted-foreground">جهة الاتصال</dt><dd className="font-medium">{original.data.contactName || "—"} · {original.data.contactPhone || "—"}</dd></div>
-            <div><dt className="text-muted-foreground">فئة السعر</dt><dd className="font-medium">{tierLabel(original.data.priceTier)}</dd></div>
-            <div><dt className="text-muted-foreground">الاستحقاق</dt><dd className="font-medium">{original.data.dueDate ? fmtDate(original.data.dueDate) : "—"}</dd></div>
-            <div className="sm:col-span-2"><dt className="text-muted-foreground">الملاحظات</dt><dd className="whitespace-pre-wrap font-medium">{original.data.notes || "—"}</dd></div>
-          </dl>
-          <div className="space-y-1.5">
-            {original.data.items.map((line) => (
-              <div key={line.id} className="flex items-start justify-between gap-2 border-b pb-1.5 last:border-0">
-                <div>
-                  <div className="font-medium">
-                    {variantDisplayName({
-                      productName: line.productName ?? "—",
-                      variantName: line.variantName,
-                      color: (line as any).color,
-                      size: (line as any).size,
-                      variantKind: (line as any).variantKind,
-                      sku: (line as any).sku,
-                    })}
-                  </div>
-                  <div className="text-xs text-muted-foreground">{formatQuantity(line.quantity)} {line.unitName ?? "وحدة"} × {fmt(line.unitPrice)}</div>
-                </div>
-                <div dir="ltr" className="shrink-0 font-bold tabular-nums">{fmt(line.total)}</div>
-              </div>
-            ))}
-          </div>
-          <div className="mt-2 border-t pt-2 text-xs">
-            <div className="flex justify-between"><span>الإجمالي</span><strong>{fmt(comparison.beforeTotal)} د.ع</strong></div>
-            <div className="flex justify-between"><span>خصم الفاتورة</span><strong>{fmt(original.data.discountAmount ?? 0)} د.ع</strong></div>
-            <div className="flex justify-between"><span>الضريبة</span><strong>{fmt(original.data.taxAmount ?? 0)} د.ع</strong></div>
-            <div className="flex justify-between"><span>التوصيل</span><strong>{original.data.deliveryFree ? `مجاني${D(original.data.deliveryWaivedAmount ?? 0).gt(0) ? ` · متنازل ${fmt(original.data.deliveryWaivedAmount)} د.ع` : ""}` : `${fmt(original.data.deliveryFee ?? 0)} د.ع`}</strong></div>
-            <div className="flex justify-between"><span>المدفوع</span><strong>{fmt(comparison.beforePaid)} د.ع</strong></div>
-            <div className="flex justify-between">
-              <span>طريقة الدفع</span>
-              <strong className="inline-flex items-center gap-1.5">
-                {original.data.paymentMethod === "CARD" && <CardBrandLogos size="xs" />}
-                <span>{paymentMethodLabel(original.data.paymentMethod)}</span>
-              </strong>
-            </div>
-          </div>
-        </div>
-
-        <div className="hidden items-center md:flex"><ArrowLeft aria-hidden className="size-5 text-primary" /></div>
-
-        <div className="rounded-md border border-primary/30 bg-card p-3">
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <span className="font-extrabold text-primary">سيصبح هكذا</span>
-            <Badge variant="outline">فاتورة جديدة</Badge>
-          </div>
-          <div className="mb-2 text-xs text-muted-foreground">رقم وتاريخ جديدان يُنشآن لحظة الاعتماد</div>
-          <dl className="mb-3 grid gap-x-3 gap-y-1 rounded-md bg-primary/5 p-2 text-xs sm:grid-cols-2">
-            <div><dt className="text-muted-foreground">العميل</dt><dd className="font-medium">{afterCustomer}</dd></div>
-            <div><dt className="text-muted-foreground">جهة الاتصال</dt><dd className="font-medium">{payload.contactName || "—"} · {payload.contactPhone || "—"}</dd></div>
-            <div><dt className="text-muted-foreground">فئة السعر</dt><dd className="font-medium">{tierLabel(payload.priceTier)}</dd></div>
-            <div><dt className="text-muted-foreground">الاستحقاق</dt><dd className="font-medium">{payload.dueDate || "—"}</dd></div>
-            <div className="sm:col-span-2"><dt className="text-muted-foreground">الملاحظات</dt><dd className="whitespace-pre-wrap font-medium">{payload.notes || "—"}</dd></div>
-          </dl>
-          <div className="space-y-1.5">
-            {comparison.afterLines.map((line) => (
-              <div key={line.productUnitId} className="flex items-start justify-between gap-2 border-b pb-1.5 last:border-0">
-                <div>
-                  <div className="flex flex-wrap items-center gap-1.5 font-medium">
-                    <span>{line.name}</span>
-                    {line.change === "added" && <Badge variant="success">مضاف</Badge>}
-                    {line.change === "changed" && <Badge variant="warning">معدّل</Badge>}
-                    {line.isGift && <Badge variant="neutral">هدية</Badge>}
-                  </div>
-                  <div className="text-xs text-muted-foreground">{formatQuantity(line.quantity)} {line.unitName} × {fmt(line.unitPrice)}</div>
-                </div>
-                <div dir="ltr" className="shrink-0 font-bold tabular-nums">{fmt(line.total)}</div>
-              </div>
-            ))}
-            {comparison.removedLines.map((line) => (
-              <div key={`removed-${line.productUnitId}`} className="flex items-center justify-between gap-2 text-muted-foreground line-through">
-                <span>{line.name}</span>
-                <Badge variant="danger">محذوف</Badge>
-              </div>
-            ))}
-          </div>
-          <div className="mt-2 space-y-0.5 border-t pt-2 text-xs">
-            <div className="flex justify-between"><span>الإجمالي الجديد</span><strong>{fmt(comparison.afterTotal)} د.ع</strong></div>
-            <div className="flex justify-between"><span>خصم الفاتورة</span><strong>{fmt(comparison.afterDiscount)} د.ع</strong></div>
-            <div className="flex justify-between"><span>الضريبة</span><strong>{fmt(comparison.afterTax)} د.ع</strong></div>
-            <div className="flex justify-between"><span>التوصيل</span><strong>{comparison.afterDeliveryFree ? `مجاني${D(comparison.afterDeliveryWaived).gt(0) ? ` · متنازل ${fmt(comparison.afterDeliveryWaived)} د.ع` : ""}` : `${fmt(comparison.afterDelivery)} د.ع`}</strong></div>
-            <div className="flex justify-between"><span>المدفوع بعد النقل/التحصيل</span><strong>{fmt(comparison.afterPaid)} د.ع</strong></div>
-            <div className="flex justify-between"><span>المتبقي</span><strong>{fmt(comparison.afterDue)} د.ع</strong></div>
-            <div className="flex justify-between">
-              <span>طريقة الدفع</span>
-              <strong className="inline-flex items-center gap-1.5">
-                {comparison.paymentMethod === "CARD" && <CardBrandLogos size="xs" />}
-                <span>{paymentMethodLabel(comparison.paymentMethod)}</span>
-              </strong>
-            </div>
-            {D(comparison.overpay).gt(0) && (
-              <div className="flex justify-between text-[var(--sem-warn)]">
-                <span>فرق زائد</span>
-                <strong>{fmt(comparison.overpay)} د.ع · {comparison.overpayHandling === "CREDIT" ? "رصيد للعميل" : "رد نقدي"}</strong>
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-      <p className="text-xs text-muted-foreground">عند الاعتماد فقط: يُعكس الأصل، يعود مخزونه، تُنقل إيصالاته كما هي، ثم تُرحّل الفاتورة الجديدة والفرق في معاملة واحدة.</p>
-      {approvalAction ? <div className="flex flex-wrap gap-2 border-t pt-3">{approvalAction}</div> : null}
-    </div>
+function getPreconfirmedNonCashLegs(payload: CorrectionComparisonPayload | null | undefined) {
+  return resolveCorrectionAdditionalLegs(payload).filter(
+    (leg) =>
+      leg.method !== "CASH" &&
+      leg.externalPaymentAttemptId != null &&
+      Boolean(leg.externalPaymentDeviceId?.trim()),
   );
 }
 
@@ -293,6 +147,12 @@ export default function SalesControlApprovals() {
   const [routingDeviceId, setRoutingDeviceId] = useState<string>("");
   const [rejecting, setRejecting] = useState<number | null>(null);
   const [rejectReason, setRejectReason] = useState("");
+  const [forceReleasingFor, setForceReleasingFor] = useState<{
+    requestId: number;
+    claimedByName: string;
+  } | null>(null);
+  const [forceReleaseReason, setForceReleaseReason] = useState("");
+  const canForceReleaseClaim = canReleaseClaim && (me.data?.isOwner === true || me.data?.role === "admin");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [printingInvoiceId, setPrintingInvoiceId] = useState<number | null>(null);
@@ -573,11 +433,12 @@ export default function SalesControlApprovals() {
     const editingThis = routingFor === requestId;
     const shiftId = editingThis && routingShiftId ? Number(routingShiftId) : null;
     const request = pending.data?.find((row) => Number(row.id) === requestId);
-    const correctionPayment = type === "SALES_REISSUE" || type === "SALES_EXCHANGE"
-      ? (request?.payload as CorrectionComparisonPayload | undefined)?.additionalPayment
-      : null;
-    const needsExternalCorrectionPayment = correctionPayment != null
-      && correctionPayment.method !== "CASH";
+    const correctionPayloadForApprove = type === "SALES_REISSUE" || type === "SALES_EXCHANGE"
+      ? (request?.payload as CorrectionComparisonPayload | undefined)
+      : undefined;
+    const unconfirmedNonCash = getUnconfirmedNonCashLegs(correctionPayloadForApprove);
+    const correctionPayment = unconfirmedNonCash[0] ?? null;
+    const needsExternalCorrectionPayment = unconfirmedNonCash.length > 0;
     /**
      * ⭐ ثلاثُ حالاتٍ للمرجع لا حالتان (مراجعة Codex P1 على PR #997): `undefined` (لم يلمسه
      * المُعتمِد لهذا الطلب بعينه) ⇒ لا override، يبقى مرجع الطلب كما أُرسل. `null` (لمسه ثمّ
@@ -758,10 +619,42 @@ export default function SalesControlApprovals() {
         setRecoveredClaimFor(null);
         setRoutingDeviceId("");
         setRoutingReference("");
+        void utils.salesControl.list.invalidate();
         notify.ok("حُرّر حجز الدفع", "لم يُسجّل قبض ويمكن لمراجع آخر متابعة الطلب.");
       },
       onError: (cause) => setError(cause.message),
     });
+  }
+
+  async function submitForceReleaseClaim() {
+    if (!forceReleasingFor || !canForceReleaseClaim) return;
+    const trimmed = forceReleaseReason.trim();
+    if (trimmed.length < 3) return;
+    if (!(await confirm({
+      variant: "danger",
+      title: `فك حجز الدفع إدارياً للطلب #${forceReleasingFor.requestId}`,
+      description: `الحجز حالياً باسم ${forceReleasingFor.claimedByName}. فكّ الحجز إدارياً فقط بعد التأكد من عدم تنفيذ الدفع على الجهاز؛ سيتم توثيق السبب في سجل التدقيق.`,
+      confirmText: "تأكيد عدم الدفع وفك الحجز",
+      requireText: "لم يتم الدفع",
+      requireTextLabel: "اكتب «لم يتم الدفع» بعد التحقق من الجهاز",
+    }))) return;
+    releaseCorrectionPaymentClaim.mutate(
+      {
+        requestId: forceReleasingFor.requestId,
+        confirmation: "NO_EXTERNAL_PAYMENT_EXECUTED",
+        forceRelease: true,
+        reason: trimmed,
+      },
+      {
+        onSuccess: () => {
+          setForceReleasingFor(null);
+          setForceReleaseReason("");
+          void utils.salesControl.list.invalidate();
+          notify.ok("فُكّ حجز الدفع إدارياً", "يمكن الآن لأي مراجع مؤهل استكمال الطلب أو رفضه أو سحبه.");
+        },
+        onError: (cause) => setError(cause.message),
+      },
+    );
   }
 
   return (
@@ -826,13 +719,19 @@ export default function SalesControlApprovals() {
             && (request.requestType === "SALES_REISSUE" || request.requestType === "SALES_EXCHANGE");
           const reviewerConflict = !me.data?.isOwner && isReviewerConflict(me.data?.id, request);
           const correctionPayload = request.payload as CorrectionComparisonPayload;
+          const correctionLegs = resolveCorrectionAdditionalLegs(correctionPayload);
+          const unconfirmedExternalLegs = getUnconfirmedNonCashLegs(correctionPayload);
+          const preconfirmedExternalLegs = getPreconfirmedNonCashLegs(correctionPayload);
+          const primaryUnconfirmedExternalLeg = unconfirmedExternalLegs[0] ?? null;
           const correctionNeedsCashRouting = isPendingCorrection && (
-            correctionPayload.additionalPayment?.method === "CASH"
+            correctionLegs.some((leg) => leg.method === "CASH")
             || correctionPayload.overpayHandling === "CASH_REFUND"
           );
           const correctionNeedsExternalRouting = isPendingCorrection
-            && correctionPayload.additionalPayment != null
-            && correctionPayload.additionalPayment.method !== "CASH";
+            && unconfirmedExternalLegs.length > 0;
+          const claimedByOtherReviewer = request.status === "PENDING"
+            && request.paymentClaimedBy != null
+            && Number(request.paymentClaimedBy) !== Number(me.data?.id ?? -1);
           const returnPayload = request.payload as {
             refund?: { amount?: string; method?: string; reference?: string | null } | null;
             resolution?: { amount?: string; method?: string; reference?: string | null } | null;
@@ -938,14 +837,44 @@ export default function SalesControlApprovals() {
                             <p className="text-2xs text-muted-foreground">اتركه فارغاً فقط إذا كان في الفرع درج مفتوح واحد.</p>
                           </div>
                         ) : null}
+                        {preconfirmedExternalLegs.length > 0 && !reviewerConflict ? (
+                          <div className="w-full rounded-md border border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] px-3 py-2 text-xs text-[var(--sem-pos)]">
+                            اثبات الدفع غير النقدي ({preconfirmedExternalLegs.map((leg) => `${fmt(leg.amount)} د.ع ${paymentMethodLabel(leg.method)}`).join(" + ")}) مؤكد مسبقا من الكاشير — لا حاجة لتمرير البطاقة مرة ثانية.
+                          </div>
+                        ) : null}
+                        {claimedByOtherReviewer ? (
+                          <div className="flex w-full flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-3 py-2 text-xs text-[var(--sem-warn)]">
+                            <span>
+                              عملية دفع الفرق محجوزة حاليا للمراجع {request.paymentClaimedByName ?? `#${request.paymentClaimedBy}`}.
+                            </span>
+                            {canForceReleaseClaim ? (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={releaseCorrectionPaymentClaim.isPending}
+                                onClick={() => {
+                                  setForceReleaseReason("");
+                                  setForceReleasingFor({
+                                    requestId: Number(request.id),
+                                    claimedByName: request.paymentClaimedByName ?? `مراجع #${request.paymentClaimedBy}`,
+                                  });
+                                }}
+                              >
+                                <ShieldAlert aria-hidden className="me-1 size-3.5" />
+                                فك الحجز اداريا
+                              </Button>
+                            ) : null}
+                          </div>
+                        ) : null}
                         {correctionNeedsExternalRouting && !reviewerConflict ? (
                           <div className="min-w-64 flex-[2] space-y-1">
                             <Label htmlFor={`correction-ref-${request.id}`} className="text-xs">
                               {recoveredClaimFor === Number(request.id)
-                                ? "حجز مستعاد: لا تمرّر المبلغ ثانيةً؛ تحقق من الجهاز وأدخل مرجع القسيمة القائمة"
+                                ? "حجز مستعاد: لا تمرر المبلغ ثانية؛ تحقق من الجهاز وادخل مرجع القسيمة القائمة"
                                 : paymentClaimFor === Number(request.id)
-                                ? `نفّذ ${fmt(correctionPayload.additionalPayment!.amount)} د.ع على جهاز الدفع ثم أدخل مرجع القسيمة`
-                                : "اضغط حقل المرجع أولاً لحجز الطلب قبل تنفيذ أي دفع"}
+                                ? `نفذ ${fmt(primaryUnconfirmedExternalLeg?.amount ?? "0")} د.ع على جهاز الدفع ثم ادخل مرجع القسيمة`
+                                : "اضغط حقل المرجع اولا لحجز الطلب قبل تنفيذ اي دفع"}
                             </Label>
                             <Input
                               id={`correction-ref-${request.id}`}
@@ -1188,6 +1117,37 @@ export default function SalesControlApprovals() {
           );
         })}
       </div>
+
+      <Dialog open={forceReleasingFor != null} onOpenChange={(open) => { if (!open) setForceReleasingFor(null); }}>
+        <DialogContent dir="rtl">
+          <DialogHeader>
+            <DialogTitle>فك حجز الدفع إدارياً</DialogTitle>
+            <DialogDescription>
+              فك حجز الطلب #{forceReleasingFor?.requestId} المحجوز باسم {forceReleasingFor?.claimedByName} بعد التأكد من عدم تنفيذ أي عملية دفع على الجهاز.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1">
+            <Label htmlFor="sales-control-force-release-reason">سبب فك الحجز الإداري *</Label>
+            <Input
+              id="sales-control-force-release-reason"
+              value={forceReleaseReason}
+              onChange={(event) => setForceReleaseReason(event.target.value)}
+              maxLength={500}
+              placeholder="مثال: غياب المراجع أو تعطيل حسابه بعد التحقق من عدم الدفع"
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setForceReleasingFor(null)}>رجوع</Button>
+            <Button
+              variant="destructive"
+              disabled={!canForceReleaseClaim || forceReleaseReason.trim().length < 3 || releaseCorrectionPaymentClaim.isPending}
+              onClick={() => void submitForceReleaseClaim()}
+            >
+              {releaseCorrectionPaymentClaim.isPending ? ACTION_LABELS.sending : "فك الحجز إدارياً"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={rejecting != null} onOpenChange={(open) => { if (!open) setRejecting(null); }}>
         <DialogContent dir="rtl">

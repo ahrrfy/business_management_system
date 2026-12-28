@@ -1,6 +1,6 @@
 import { scanAfter } from "../decisions/scan";
 import { TRPCError } from "@trpc/server";
-import { and, asc, desc, eq, inArray, like, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, like, lt, ne, sql } from "drizzle-orm";
 import { appErrorMessage } from "@shared/errors";
 import {
   branches,
@@ -29,6 +29,7 @@ import {
 import { toDateStr } from "../money";
 import { nextCounterValue } from "../numbering";
 import { requireDb, withTx, type Actor } from "../tx";
+import { logAuditTx } from "../auditService";
 import type { PurchaseRevisionAllocationDraft } from "./revisions";
 
 export type PurchaseRequisitionItemDraft = {
@@ -1052,17 +1053,35 @@ export async function decidePurchaseRequisitionControl(
         .set({ status: "CANCELLED", version: Number(requisition.version) + 1 })
         .where(eq(purchaseRequisitions.id, requisition.id));
     }
+    const approvedAt = new Date();
     await tx
       .update(purchaseRequisitionControlRequests)
       .set({
         status: "APPROVED",
         pendingGuard: null,
         reviewedBy: actor.userId,
-        reviewedAt: new Date(),
+        reviewedAt: approvedAt,
         reviewReason: reason,
-        appliedAt: new Date(),
+        appliedAt: approvedAt,
       })
       .where(eq(purchaseRequisitionControlRequests.id, input.requestId));
+    // إنهاء أي طلبات قرار شقيقة معلّقة على طلب الشراء نفسه عند انتقاله حتى لا تبقى عالقة في /my-work
+    await tx
+      .update(purchaseRequisitionControlRequests)
+      .set({
+        status: "STALE",
+        pendingGuard: null,
+        reviewedBy: actor.userId,
+        reviewedAt: approvedAt,
+        reviewReason: "انتهت صلاحية الطلب تلقائياً بعد اعتماد قرار آخر على طلب الشراء",
+      })
+      .where(
+        and(
+          eq(purchaseRequisitionControlRequests.requisitionId, requisition.id),
+          eq(purchaseRequisitionControlRequests.status, "PENDING"),
+          ne(purchaseRequisitionControlRequests.id, input.requestId),
+        ),
+      );
     await recordIdempotencyKey(
       tx,
       "purchase.requisition.decide",
@@ -1940,6 +1959,190 @@ export function computeRequisitionCloseRemainingPlan(
     nextStatus,
     lines: lines.map(({ receivedBase: _r, ...rest }) => rest),
   };
+}
+
+/**
+ * إلغاء مباشر لمسودة طلب شراء غير مرسلة (`DRAFT → CANCELLED`) من المنشئ أو مدير الفرع أو المالك
+ * دون قفل فصل مهام ودون انتظار طلب قرار ثانٍ (مرآة `withdrawPurchaseOrder`).
+ */
+export async function cancelDraftPurchaseRequisition(
+  input: {
+    requisitionId: number;
+    expectedVersion: number;
+    requestKey: string;
+    reason: string;
+  },
+  actor: Actor,
+) {
+  const reason = input.reason.trim();
+  if (reason.length < 3 || reason.length > 500) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تعذّر إلغاء مسودة طلب الشراء",
+        why: "سبب الإلغاء إلزامي ويجب أن يكون بين 3 و500 محرف",
+        doThis: "اكتب سبب إلغاء المسودة بوضوح ثم أعد المحاولة",
+      }),
+    });
+  }
+  const requestKey = input.requestKey.trim();
+  if (!requestKey || requestKey.length > 120) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تعذّر إلغاء مسودة طلب الشراء",
+        why: "مفتاح الطلب مفقود أو يتجاوز 120 محرفاً",
+        doThis: "حدّث الشاشة ثم أعد محاولة إلغاء المسودة",
+      }),
+    });
+  }
+  const payloadHash = idempotencyHash({
+    requisitionId: input.requisitionId,
+    expectedVersion: input.expectedVersion,
+    reason,
+  });
+
+  return withTx(async (tx) => {
+    const [requisition] = await tx
+      .select()
+      .from(purchaseRequisitions)
+      .where(eq(purchaseRequisitions.id, input.requisitionId))
+      .for("update")
+      .limit(1);
+    if (!requisition) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر إلغاء مسودة طلب الشراء",
+          why: `طلب الشراء رقم ${input.requisitionId} غير موجود`,
+          doThis: "ارجع إلى قائمة طلبات الشراء واختر طلباً قائماً",
+        }),
+      });
+    }
+    assertBranch(Number(requisition.branchId), actor);
+
+    const existing = await checkIdempotency(
+      tx,
+      "purchase.requisition.cancelDraft",
+      requestKey,
+      payloadHash,
+      { requireStoredHash: true },
+    );
+    if (existing != null) {
+      return {
+        requisitionId: Number(requisition.id),
+        status: requisition.status,
+        idempotent: true as const,
+      };
+    }
+
+    const isMaker = Number(requisition.createdBy) === actor.userId;
+    const isManagerOrElevated =
+      actor.isOwner === true ||
+      actor.role === "admin" ||
+      actor.role === "manager";
+    if (!isMaker && !isManagerOrElevated) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذّر إلغاء مسودة طلب الشراء",
+          why: "الإلغاء المباشر للمسودة متاح لمنشئ الطلب أو مدير الفرع أو المالك فقط",
+          doThis: "اطلب من منشئ الطلب أو مدير الفرع إلغاء المسودة",
+        }),
+      });
+    }
+
+    if (requisition.status !== "DRAFT") {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذّر الإلغاء المباشر لطلب الشراء",
+          why: `الحالة الحالية (${requisition.status}) ليست مسودة؛ الإلغاء المباشر مخصّص للمسودات غير المرسلة فقط`,
+          doThis:
+            requisition.status === "PARTIALLY_ORDERED"
+              ? "استخدم إجراء «إغلاق المتبقي» لإنهاء الكميات غير المطلوبة"
+              : "استخدم مسار «طلب إلغاء» المحكوم لطلبات الشراء المرسلة أو المعتمدة",
+        }),
+      });
+    }
+
+    if (Number(requisition.version) !== input.expectedVersion) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذّر إلغاء مسودة طلب الشراء",
+          why: "تغيّرت نسخة طلب الشراء أثناء فتح الشاشة",
+          doThis: "حدّث الصفحة لقراءة أحدث نسخة ثم أعد المحاولة",
+        }),
+      });
+    }
+
+    const [ordered] = await tx
+      .select({
+        total: sql<number>`COALESCE(SUM(${purchaseRequisitionItems.orderedBaseQuantity}), 0)`,
+      })
+      .from(purchaseRequisitionItems)
+      .where(eq(purchaseRequisitionItems.requisitionId, input.requisitionId));
+    if (Number(ordered?.total ?? 0) > 0) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذّر إلغاء مسودة طلب الشراء",
+          why: "توجد كميات مربوطة بأمر شراء قائم على هذا الطلب",
+          doThis: "ألغِ أو عدّل أمر الشراء المرتبط أولاً أو استخدم «إغلاق المتبقي»",
+        }),
+      });
+    }
+
+    const now = new Date();
+    await tx
+      .update(purchaseRequisitionControlRequests)
+      .set({
+        status: "STALE",
+        pendingGuard: null,
+        reviewedBy: actor.userId,
+        reviewedAt: now,
+        reviewReason: `انتهت صلاحية الطلب تلقائياً بعد إلغاء مسودة طلب الشراء: ${reason}`.slice(0, 500),
+      })
+      .where(
+        and(
+          eq(purchaseRequisitionControlRequests.requisitionId, requisition.id),
+          eq(purchaseRequisitionControlRequests.status, "PENDING"),
+        ),
+      );
+
+    await tx
+      .update(purchaseRequisitions)
+      .set({ status: "CANCELLED", version: Number(requisition.version) + 1 })
+      .where(eq(purchaseRequisitions.id, requisition.id));
+
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: Number(requisition.branchId) },
+      {
+        action: "purchase.requisition.cancelDraft",
+        entityType: "purchaseRequisition",
+        entityId: Number(requisition.id),
+        branchId: Number(requisition.branchId),
+        oldValue: { status: requisition.status, version: Number(requisition.version) },
+        newValue: { status: "CANCELLED", version: Number(requisition.version) + 1, reason },
+      },
+    );
+
+    await recordIdempotencyKey(
+      tx,
+      "purchase.requisition.cancelDraft",
+      requestKey,
+      Number(requisition.id),
+      payloadHash,
+    );
+
+    return {
+      requisitionId: Number(requisition.id),
+      status: "CANCELLED" as const,
+      idempotent: false as const,
+    };
+  });
 }
 
 export async function closeRemainingPurchaseRequisition(

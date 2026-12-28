@@ -136,6 +136,13 @@ export default function GoodsReceiptReversalGovernance() {
     },
     onError: (error) => notify.err(error),
   });
+  const withdrawReversal = trpc.goodsReceiptReversal.withdrawReversal.useMutation({
+    onSuccess: async () => {
+      notify.ok("تم سحب طلب عكس الاستلام المعلّق");
+      await invalidateAll();
+    },
+    onError: (error) => notify.err(error),
+  });
 
   return (
     <div className="space-y-4">
@@ -188,6 +195,7 @@ export default function GoodsReceiptReversalGovernance() {
           onRetryPending={() => void pendingQuery.refetch()}
           requestPending={requestReversal.isPending}
           decisionPending={decideReversal.isPending}
+          withdrawPending={withdrawReversal.isPending}
           recreatePending={recreateAfterReversal.isPending}
           selectedReceiptId={selectedReceiptId}
           onSelectReceipt={setSelectedReceiptId}
@@ -209,6 +217,7 @@ export default function GoodsReceiptReversalGovernance() {
           onRequestReversal={(input) => requestReversal.mutateAsync(input)}
           onRecreateAfterReversal={(input) => recreateAfterReversal.mutateAsync(input)}
           onDecideReversal={(input) => decideReversal.mutateAsync(input)}
+          onWithdrawReversal={(input) => withdrawReversal.mutateAsync(input)}
         />
       )}
     </div>

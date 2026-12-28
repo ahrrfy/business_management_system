@@ -14,8 +14,8 @@
 //    يحرسه `__tests__/isolation.test.ts`.
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
-import { orderPayments, receipts, receptionDrafts, workOrders } from "../../../drizzle/schema";
+import { and, asc, eq, inArray, like, notLike, or, sql } from "drizzle-orm";
+import { orderPayments, receipts, receptionDrafts, shifts, users, workOrders } from "../../../drizzle/schema";
 import type { Tx } from "../../db";
 import { money, round2, toDbMoney } from "../money";
 import { withTx, type Actor } from "../tx";
@@ -48,6 +48,7 @@ export async function heldNetOfDraft(tx: Tx, draftId: number): Promise<Decimal> 
  *  فتُقرأ مبالغ ومراجع بطاقات أيّ فرعٍ بمعرّفٍ متسلسل. */
 export async function listDraftPayments(draftId: number, actor?: (Actor & { role?: string }) | null, tx?: Tx) {
   const run = async (t: Tx) => {
+    let draftBranchId: number | null = actor ? Number(actor.branchId) : null;
     if (actor) {
       const draft = (
         await t
@@ -65,6 +66,7 @@ export async function listDraftPayments(draftId: number, actor?: (Actor & { role
           doThis: "أعد تحميل قائمة الطلبات المحفوظة — الطلب قد يكون ثُبِّت أو أُلغي أو حُذف",
         }),
       });
+      draftBranchId = Number(draft.branchId);
       const elevated = actor.role === "admin"; // عزل مدير الفرع (قرار المالك ١٢/٨): المالك/الأدمن فقط يعبُران
       if (!elevated && Number(draft.branchId) !== Number(actor.branchId)) {
         throw new TRPCError({
@@ -87,7 +89,93 @@ export async function listDraftPayments(draftId: number, actor?: (Actor & { role
       if (r.kind === "COLLECTION") net = net.plus(money(r.amount));
       else if (r.kind === "REFUND") net = net.minus(money(r.amount));
     }
-    return { rows, heldNet: toDbMoney(round2(net)) };
+    const pendingRefundRows = await t
+      .select({
+        receiptId: receipts.id,
+        amount: receipts.amount,
+        paymentMethod: receipts.paymentMethod,
+        status: receipts.status,
+        approvalStatus: receipts.approvalStatus,
+        internalNote: receipts.internalNote,
+        createdAt: receipts.createdAt,
+      })
+      .from(receipts)
+      .where(
+        and(
+          eq(receipts.direction, "OUT"),
+          like(
+            receipts.internalNote,
+            `WORK_ORDER_CUSTOMER_REFUND:DRAFT_DEPOSIT:${draftId}:%`,
+          ),
+          notLike(receipts.internalNote, "%:REPLACED_BY:%"),
+          notLike(receipts.internalNote, "%:DISMISSED%"),
+          or(
+            and(
+              eq(receipts.status, "PENDING"),
+              eq(receipts.approvalStatus, "PENDING_APPROVAL"),
+            ),
+            and(
+              eq(receipts.status, "FAILED"),
+              eq(receipts.approvalStatus, "REJECTED"),
+            ),
+          ),
+        ),
+      )
+      .orderBy(asc(receipts.id));
+    const pendingRefunds = pendingRefundRows.map((row) => {
+      const cleanNote = String(row.internalNote ?? "").split(":REPLACED_BY:")[0]!;
+      const parts = cleanNote.split(":");
+      const collectionId = Number(parts[3] ?? 0);
+      return {
+        receiptId: Number(row.receiptId),
+        collectionId: Number.isInteger(collectionId) && collectionId > 0 ? collectionId : null,
+        amount: String(row.amount),
+        paymentMethod: row.paymentMethod,
+        status: row.status,
+        approvalStatus: row.approvalStatus,
+        createdAt: row.createdAt,
+      };
+    });
+    const pendingRefundTotal = toDbMoney(
+      round2(
+        pendingRefunds
+          .filter((r) => r.status === "PENDING" && r.approvalStatus === "PENDING_APPROVAL")
+          .reduce((sum, r) => sum.plus(money(r.amount)), money(0)),
+      ),
+    );
+    const openReceptionShifts =
+      draftBranchId != null
+        ? (
+            await t
+              .select({
+                shiftId: shifts.id,
+                userId: shifts.userId,
+                userName: users.name,
+              })
+              .from(shifts)
+              .innerJoin(users, eq(users.id, shifts.userId))
+              .where(
+                and(
+                  eq(shifts.branchId, draftBranchId),
+                  eq(shifts.status, "OPEN"),
+                  eq(shifts.shiftType, "RECEPTION"),
+                ),
+              )
+              .orderBy(asc(shifts.id))
+          ).map((sh) => ({
+            shiftId: Number(sh.shiftId),
+            userId: Number(sh.userId),
+            userName: sh.userName ?? `مستخدم #${sh.userId}`,
+            isMine: actor != null && Number(sh.userId) === Number(actor.userId),
+          }))
+        : [];
+    return {
+      rows,
+      heldNet: toDbMoney(round2(net)),
+      pendingRefunds,
+      pendingRefundTotal,
+      openReceptionShifts,
+    };
   };
   if (tx) return run(tx);
   return withTx(run);

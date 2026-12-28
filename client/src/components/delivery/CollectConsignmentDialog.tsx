@@ -645,10 +645,18 @@ export function CollectConsignmentDialog({
           })),
         ];
         const feeDec = settleScope === "SINGLE" ? singleFeeExpectedDec : allPartyFeeExpectedDec;
+        const resolvedCollectBranchId =
+          partyQ.data?.branchId ??
+          (activeShift.data as { branchId?: number | null } | null)?.branchId ??
+          me.data?.branchId ??
+          undefined;
         await submitRemittance({
           kind: "COMPANY_STATEMENT",
           payload: {
             partyId: effectivePartyId,
+            ...(resolvedCollectBranchId != null && Number(resolvedCollectBranchId) > 0
+              ? { branchId: Number(resolvedCollectBranchId) }
+              : {}),
             shiftType,
             ...(activeShift.data?.id && tender.hasCashLeg ? { targetShiftId: activeShift.data.id } : {}),
             statementNumber: statementNumber.trim(),
@@ -709,10 +717,18 @@ export function CollectConsignmentDialog({
       }
 
       // 3. تنفيذ التوريد المالي الذري
+      const resolvedRemitBranchId =
+        partyQ.data?.branchId ??
+        (activeShift.data as { branchId?: number | null } | null)?.branchId ??
+        me.data?.branchId ??
+        undefined;
       await submitRemittance({
         kind: "REMITTANCE",
         payload: {
           partyId: effectivePartyId,
+          ...(resolvedRemitBranchId != null && Number(resolvedRemitBranchId) > 0
+            ? { branchId: Number(resolvedRemitBranchId) }
+            : {}),
           shiftType,
           ...(activeShift.data?.id && tender.hasCashLeg ? { targetShiftId: activeShift.data.id } : {}),
           lines: activeLines,

@@ -1438,7 +1438,8 @@ export const saleRouter = router({
               teamPoolId: z.number().int().positive().nullish(),
             })
             .nullish(),
-          // موافقة مدير لتجاوز حدّ الائتمان (شارة باركود / PIN / بريد وكلمة مرور).
+          // موافقة ائتمان مسبقة (Decision A4) أو موافقة مدير لحظية (شارة باركود / PIN / كلمة مرور).
+          creditApprovalId: z.number().int().positive().optional(),
           managerApproval: managerApprovalSchema.optional(),
         })
         .superRefine((input, ctx) => {
@@ -1512,7 +1513,7 @@ export const saleRouter = router({
         }
       }
       let approvedBy: number | null = null;
-      const { managerApproval, ...saleInput } = input;
+      const { managerApproval, creditApprovalId, ...saleInput } = input;
       if (managerApproval)
         approvedBy = await verifyManagerApproval(
           managerApproval,
@@ -1527,8 +1528,7 @@ export const saleRouter = router({
         Number(ctx.user.branchId) === Number(effectiveBranchId);
       const priceOverrideApprovedBy: number | null =
         approvedBy ?? (elevated || isAuthorizedBranchManager ? ctx.user.id : null);
-      // B5 (١٩/٦/٢٦): الراوتر لا يمرّر creditApproved منفرداً — يمرّر معه managerOverrideByUserId
-      // لتُنشئ saleService approval ذرّياً مرتبطاً بـ(customer, unpaid, single-use, 5min).
+      // B5 + A4: يمرّر الراوتر إما creditApprovalId مسبقاً أو managerOverrideByUserId ليتم التحقق والاستهلاك ذرّياً داخل sale/create.
       const effectiveInput = {
         ...saleInput,
         branchId: effectiveBranchId,
@@ -1543,7 +1543,8 @@ export const saleRouter = router({
         enforceRouterCodContext: true,
         // دفاعٌ ثانٍ بعد الـspread: لا يصبح مصدر الفاتورة قابلاً للحقن إن اتّسع المخطط لاحقاً.
         sourceType: "POS" as const,
-        creditApproved: approvedBy != null,
+        creditApproved: approvedBy != null || creditApprovalId != null,
+        creditApprovalId: creditApprovalId ?? undefined,
         managerOverrideByUserId: approvedBy ?? undefined,
         priceApprovedBy: priceOverrideApprovedBy,
         priceOverrideApproved: priceOverrideApprovedBy != null,
@@ -1566,6 +1567,7 @@ export const saleRouter = router({
               newValue: {
                 lines: input.lines.length,
                 creditApprovedBy: approvedBy,
+                ...(creditApprovalId != null ? { creditApprovalId } : {}),
                 // م١ (PR-1): الإسناد وقع في معاملة البيع — أثرُه يُقرأ من سطر البيع نفسه.
                 ...(res.consignmentId != null
                   ? {
@@ -1575,12 +1577,15 @@ export const saleRouter = router({
                   : {}),
               },
             });
-            if (approvedBy != null)
+            if (approvedBy != null || creditApprovalId != null)
               await logAudit(ctx, {
                 action: "sale.creditOverride",
                 entityType: "invoice",
                 entityId: (res as { invoiceId?: number })?.invoiceId,
-                newValue: { approvedByManagerId: approvedBy },
+                newValue: {
+                  approvedByManagerId: approvedBy,
+                  ...(creditApprovalId != null ? { creditApprovalId } : {}),
+                },
               });
             // SALES-01/02: أثر تدقيقي صريح للبيع تحت التكلفة (لا يُكتفى بعدّ الأسطر).
             if (res.priceOverride)

@@ -840,9 +840,9 @@ export default function POS() {
     }
   }
 
-  async function submitSale(approval?: ManagerApprovalInput, skipPrint = approval ? creditSkipPrintRef.current : false) {
+  async function submitSale(approval?: ManagerApprovalInput, skipPrint = approval ? creditSkipPrintRef.current : false, creditApprovalId?: number) {
     const isSameKeyManagerRetry = Boolean(
-      approval &&
+      (approval || creditApprovalId != null) &&
         !preflight.isVerifyingRejection &&
         preflight.unconfirmedSaleIntent &&
         preflight.unconfirmedSaleIntents.length === 1 &&
@@ -878,7 +878,7 @@ export default function POS() {
       return;
     }
     // الحدّ قبل الوعد (١٩/٨): فحص سقف الائتمان وموافقة المدير قبل إرسال البيع بالآجل
-    if (!approval && !codMode) {
+    if (!approval && creditApprovalId == null && !codMode) {
       const creditMsg = evaluatePosCreditPrompt({ selectedCustomer, isCredit, creditAmount: isSplitPayment ? credit : posSplit.creditLimitExposureD.toNumber() });
       if (creditMsg) {
         creditSkipPrintRef.current = skipPrint;
@@ -918,6 +918,7 @@ export default function POS() {
       ...(isCredit && activeTab.dueDate ? { dueDate: activeTab.dueDate } : {}),
       ...(activeTab.couponCode ? { couponCode: activeTab.couponCode } : {}),
       ...(cashFull ? { cashRoundIQD: true } : {}),
+      ...(creditApprovalId != null ? { creditApprovalId } : {}),
       ...(approval ? { managerApproval: approval } : {}),
     };
     await preflight.recordAndDispatchPreflightSale({
@@ -1316,12 +1317,13 @@ export default function POS() {
         cashDropping={cashDropping}
         onCloseCashDropping={() => setCashDropping(false)}
         creditPrompt={creditPrompt}
+        customerId={activeTab.customerId}
         mgrEmail={mgrEmail}
         setMgrEmail={setMgrEmail}
         mgrPwd={mgrPwd}
         setMgrPwd={setMgrPwd}
         isSalePending={sale.isPending}
-        onApproveCredit={(appr) => submitSale(appr ?? (mgrEmail && mgrPwd ? { identifier: mgrEmail.trim(), password: mgrPwd } : undefined))}
+        onApproveCredit={(appr, preApprovalId) => submitSale(preApprovalId != null ? undefined : (appr ?? (mgrEmail && mgrPwd ? { identifier: mgrEmail.trim(), password: mgrPwd } : undefined)), creditSkipPrintRef.current, preApprovalId)}
         onCancelCredit={() => setCreditPrompt(null)}
       />
       {retailCustom.picker && (

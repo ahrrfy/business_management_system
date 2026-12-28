@@ -58,6 +58,7 @@ import { checkIdempotency, recordIdempotencyKey } from "../idempotency";
 import { loadOperationUserTx } from "../authorization/operationAuthority";
 import { paymentAssetRole } from "../sale/paymentPosting";
 import { reserveExternalRefundConfirmationTx } from "../externalRefundConfirmation";
+import { isMissingHeldProductEligible } from "./aftercareSources";
 import { validateAftercareSourceRightsTx } from "./componentRightsValuation";
 export { validateAftercareSourceRightsTx };
 
@@ -503,12 +504,7 @@ export async function postComponentRights(
             .innerJoin(products, eq(products.id, productVariants.productId))
             .where(eq(productVariants.id, right.componentVariantId))
             .limit(1);
-          if (
-            !product ||
-            product.isConsignment ||
-            product.isService ||
-            product.productType === "DIGITAL_CARD"
-          )
+          if (!isMissingHeldProductEligible(product))
             throw fulfillmentError(
               "تسوية المكوّن تخص المبيع المخزني المملوك؛ الصنف له التزام مورد أو خدمة يلزم مسار مرتجعه الأصلي",
               "CONFLICT",

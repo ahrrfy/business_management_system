@@ -619,6 +619,9 @@ export async function listDeliveryParties(opts: ListPartiesOpts) {
     const linked = linkedUsers.find(user=>user.id===p.userId);
     const linkedMember = driverRows.find(member=>member.partyId===p.id && member.userId===p.userId);
     const linkedActive = linked?.active === true && (linked.expiresAt == null || linked.expiresAt.getTime() > Date.now());
+    const partyDrivers = driversByParty.get(Number(p.id)) ?? [];
+    const linkedDriverUserId = p.userId ?? partyDrivers[0]?.userId ?? null;
+    const hasLinkedDriverUser = linkedDriverUserId != null;
     return {
       ...p,
       hasActiveDriverMembership: driverRows.some(member=>member.partyId===p.id && member.memberActive && member.memberRole==="DRIVER"),
@@ -626,8 +629,10 @@ export async function listDeliveryParties(opts: ListPartiesOpts) {
       linkedUserBranchId: linked?.branchId ?? null,
       linkedUserName: linked?.name ?? linked?.username ?? null,
       linkedUserDriverEligible: linkedActive && (!linkedMember || (linkedMember.memberActive && linkedMember.memberRole === "DRIVER")),
+      linkedDriverUserId,
+      hasLinkedDriverUser,
       currentBalance: custodyStored,
-      drivers: driversByParty.get(Number(p.id)) ?? [],
+      drivers: partyDrivers,
       hasPortalAccess: p.userId != null || portalPartyIds.has(Number(p.id)),
       openConsignments: openMap.get(Number(p.id))?.openCount ?? 0,
       oldestOutstanding: openMap.get(Number(p.id))?.oldest ?? null,

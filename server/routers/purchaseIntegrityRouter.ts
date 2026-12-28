@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { nonNegMoneyString } from "../lib/schemas";
-import { decidePurchaseIntegrityResolution, getPurchaseIntegrityCase, listPurchaseIntegrityCases, listResolutionCandidates, openPurchaseIntegrityCase, requestPurchaseIntegrityResolution } from "../services/purchase/integrityCases";
+import { decidePurchaseIntegrityResolution, getPurchaseIntegrityCase, listPurchaseIntegrityCases, listResolutionCandidates, openPurchaseIntegrityCase, requestPurchaseIntegrityResolution, syncClearedSystemPurchaseIntegrityCases } from "../services/purchase/integrityCases";
 import { getPurchaseMonthCloseBlockers } from "../services/purchase/monthCloseBlockers";
 import { purchasesManagerProcedure, purchasesReadProcedure, requireAtomicPermission, router } from "../trpc";
 
@@ -36,4 +36,8 @@ export const purchaseIntegrityRouter = router({
     .use(requireAtomicPermission("purchasing.integrity.view"))
     .input(z.object({ branchId: z.number().int().positive(), cutoffDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }))
     .query(({ input, ctx }) => getPurchaseMonthCloseBlockers(input, actor(ctx))),
+  syncClearedSystemCases: purchasesManagerProcedure
+    .use(requireAtomicPermission("purchasing.integrity.resolve_anomaly"))
+    .input(z.object({ branchId: z.number().int().positive() }))
+    .mutation(({ input, ctx }) => syncClearedSystemPurchaseIntegrityCases(input.branchId, actor(ctx))),
 });

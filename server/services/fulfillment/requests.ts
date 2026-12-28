@@ -623,10 +623,35 @@ export async function cancelFulfillmentRequest(
           inArray(fulfillmentRequestItems.status, ["WAITING", "READY"]),
         ),
       );
+    let nextStatus: "CANCELLED" | "PARTIALLY_RELEASED" | "RELEASED" =
+      "CANCELLED";
+    if (partial) {
+      const remainingItems = await tx
+        .select({
+          status: fulfillmentRequestItems.status,
+          isActive: fulfillmentRequestItems.isActive,
+        })
+        .from(fulfillmentRequestItems)
+        .where(eq(fulfillmentRequestItems.requestId, input.id))
+        .for("update");
+      const hasPending = remainingItems.some(
+        (item) =>
+          item.isActive &&
+          (item.status === "WAITING" || item.status === "READY"),
+      );
+      const hasReleased = remainingItems.some(
+        (item) => item.status === "RELEASED",
+      );
+      nextStatus = hasPending
+        ? "PARTIALLY_RELEASED"
+        : hasReleased
+          ? "RELEASED"
+          : "CANCELLED";
+    }
     await tx
       .update(fulfillmentRequests)
       .set({
-        status: partial ? "PARTIALLY_RELEASED" : "CANCELLED",
+        status: nextStatus,
         cancellationReason: input.reason.trim(),
         cancelledBy: actor.userId,
         cancelledAt: new Date(),

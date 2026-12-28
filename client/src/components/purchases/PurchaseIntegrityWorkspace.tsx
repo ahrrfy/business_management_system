@@ -120,6 +120,8 @@ type IntegrityCode =
 export type PurchaseIntegrityRow = {
   id: number;
   caseNumber: string;
+  caseKey?: string;
+  origin?: "USER" | "SYSTEM";
   code: string;
   severity: Severity;
   status: CaseStatus;
@@ -129,6 +131,15 @@ export type PurchaseIntegrityRow = {
   detectedAt: Date | string;
   resolutionRequestedBy: number | null;
 };
+
+function formatIntegrityCaseTitle(title: string): string {
+  for (const [code, label] of Object.entries(LIVE_CODE_LABEL)) {
+    if (title.startsWith(`${code} — `) || title.startsWith(`${code} - `)) {
+      return `${label}${title.slice(code.length)}`;
+    }
+  }
+  return title;
+}
 
 export type MonthCloseBlocker = {
   code: string;
@@ -185,6 +196,8 @@ export function PurchaseIntegrityWorkspace({
   onOpenCase,
   onRequestResolution,
   onDecideResolution,
+  syncingCleared = false,
+  onSyncClearedSystemCases,
 }: {
   operationUser?: OperationUser | null;
   branchId: number;
@@ -228,6 +241,8 @@ export function PurchaseIntegrityWorkspace({
     decision: "APPROVE_RESOLVED" | "APPROVE_DISMISSED" | "REJECT";
     reason: string;
   }) => Promise<unknown>;
+  syncingCleared?: boolean;
+  onSyncClearedSystemCases?: () => Promise<unknown>;
 }) {
   const can = (path: string) =>
     operationUser == null || canLifecycleOperation(operationUser, path, true);
@@ -399,6 +414,30 @@ export function PurchaseIntegrityWorkspace({
     }
   }
 
+  const activeLiveFindingIds = useMemo(
+    () => new Set(liveFindings.map((finding) => finding.id)),
+    [liveFindings],
+  );
+  const canCrossCheckCleared = !liveLoading && !liveError && !liveIsPartial;
+  const clearedSystemCaseIds = useMemo(() => {
+    const ids = new Set<number>();
+    if (!canCrossCheckCleared) return ids;
+    const prefix = `SYS:${branchId}:`;
+    for (const row of rows) {
+      if (
+        row.origin === "SYSTEM" &&
+        (row.status === "OPEN" || row.status === "IN_REVIEW") &&
+        row.caseKey?.startsWith(prefix)
+      ) {
+        const findingId = row.caseKey.slice(prefix.length);
+        if (!activeLiveFindingIds.has(findingId)) {
+          ids.add(row.id);
+        }
+      }
+    }
+    return ids;
+  }, [canCrossCheckCleared, branchId, rows, activeLiveFindingIds]);
+
   const columns = useMemo<ColumnDef<PurchaseIntegrityRow, unknown>[]>(
     () => [
       {
@@ -406,7 +445,20 @@ export function PurchaseIntegrityWorkspace({
         header: "رقم القضية",
         cell: ({ row }) => <bdi dir="ltr">{row.original.caseNumber}</bdi>,
       },
-      { accessorKey: "title", header: "القضية" },
+      {
+        accessorKey: "title",
+        header: "القضية",
+        cell: ({ row }) => (
+          <div className="space-y-1">
+            <div>{formatIntegrityCaseTitle(row.original.title)}</div>
+            {clearedSystemCaseIds.has(row.original.id) ? (
+              <span className="inline-block rounded-full badge-status-active px-2 py-0.5 text-2xs">
+                زال في الفحص الحي
+              </span>
+            ) : null}
+          </div>
+        ),
+      },
       {
         accessorKey: "severity",
         header: "الخطورة",
@@ -525,7 +577,7 @@ export function PurchaseIntegrityWorkspace({
         },
       },
     ],
-    [currentUserId],
+    [currentUserId, clearedSystemCaseIds],
   );
 
   const liveColumns = useMemo<ColumnDef<LiveIntegrityFinding, unknown>[]>(
@@ -764,6 +816,30 @@ export function PurchaseIntegrityWorkspace({
               )}
             </div>
           </div>
+          {clearedSystemCaseIds.size > 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--sem-info)]/40 bg-[var(--sem-info-bg)] px-3 py-2 text-xs text-[var(--sem-info)]">
+              <span>
+                توجد{" "}
+                <b className="tabular-nums">
+                  {clearedSystemCaseIds.size.toLocaleString("ar-IQ-u-nu-latn")}
+                </b>{" "}
+                قضية آلية تاريخية ما زالت مفتوحة في سجل المتابعة، بينما أكد الفحص الحي الكامل
+                للدفتر زوال انحرافاتها الحالية.
+              </span>
+              {onSyncClearedSystemCases && can("purchaseIntegrity.decideResolution") ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={pending || syncingCleared}
+                  onClick={() => void onSyncClearedSystemCases()}
+                >
+                  <CheckCircle2 aria-hidden className="size-3.5" />
+                  {syncingCleared ? "جار المزامنة..." : "مزامنة وإغلاق القضايا الآلية المحلولة"}
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
           {error ? (
             <ErrorState
               message="تعذّر تحميل قضايا النزاهة."

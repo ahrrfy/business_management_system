@@ -5,7 +5,7 @@
 //  3. البريد وكلمة المرور الكلاسيكي (Password)
 
 import { useState, useRef, useEffect } from "react";
-import { AlertTriangle, ScanLine, KeyRound, Lock, CheckCircle2 } from "lucide-react";
+import { AlertTriangle, ScanLine, KeyRound, Lock, CheckCircle2, FileCheck2 } from "lucide-react";
 import { PasswordInput } from "@/components/form/PasswordInput";
 import { useModalFocus } from "./useModalFocus";
 import type { PosColors as C } from "./posShared";
@@ -14,6 +14,8 @@ import { trpc } from "@/lib/trpc";
 import { useRealtimeEvent } from "@/lib/realtime";
 import { REALTIME_EVENT_TYPES } from "@shared/realtimeEvents";
 import { playAnnouncementChime } from "@/lib/notifyBeep";
+import { fmt } from "@/lib/money";
+import { fmtDateTime } from "@/lib/date";
 
 export interface CreditApprovalDialogProps {
   C: C;
@@ -23,14 +25,15 @@ export interface CreditApprovalDialogProps {
   mgrPwd?: string;
   setMgrPwd?: (s: string) => void;
   isPending: boolean;
-  onApprove: (approval?: ManagerApprovalInput) => void;
+  onApprove: (approval?: ManagerApprovalInput, creditApprovalId?: number) => void;
   onCancel: () => void;
   branchId?: number;
+  customerId?: number | null;
   currentUserId?: number;
   requestId?: number | string | null;
 }
 
-type TabType = "BARCODE" | "PIN" | "PASSWORD";
+type TabType = "BARCODE" | "PIN" | "PASSWORD" | "PRE_APPROVED";
 
 export function CreditApprovalDialog({
   C,
@@ -43,11 +46,19 @@ export function CreditApprovalDialog({
   onApprove,
   onCancel,
   branchId,
+  customerId,
   currentUserId,
   requestId,
 }: CreditApprovalDialogProps) {
   const modalRef = useModalFocus<HTMLDivElement>();
   const [activeTab, setActiveTab] = useState<TabType>("BARCODE");
+  const [preApprovalIdInput, setPreApprovalIdInput] = useState("");
+  const activePreApprovalsQ = trpc.creditApproval.activeForCustomer.useQuery(
+    { customerId: Number(customerId ?? 0), branchId },
+    { enabled: customerId != null && Number(customerId) > 0, staleTime: 10_000 },
+  );
+  const preApprovals = activePreApprovalsQ.data?.rows ?? [];
+  const usablePreApprovalsCount = preApprovals.filter((row) => !row.isOwnApproval).length;
 
   // State for Barcode
   const [barcode, setBarcode] = useState("");
@@ -215,6 +226,18 @@ export function CreditApprovalDialog({
     submitApproval({ identifier: ident, password: p });
   }
 
+  function handlePreApprovalSubmit(explicitId?: number) {
+    if (isSubmittingRef.current || isPending) return;
+    const parsedId = explicitId ?? Number(preApprovalIdInput.replace(/[^\d]/g, ""));
+    if (!Number.isInteger(parsedId) || parsedId <= 0) {
+      setVerifyError("أدخل رقم موافقة ائتمان مسبقة صالحاً");
+      return;
+    }
+    isSubmittingRef.current = true;
+    setVerifyError(null);
+    onApprove(undefined, parsedId);
+  }
+
   const busy = isPending || verifyMutation.isPending;
 
   return (
@@ -358,6 +381,35 @@ export function CreditApprovalDialog({
           >
             <Lock size={14} aria-hidden /> كلمة المرور
           </button>
+          {customerId != null && Number(customerId) > 0 && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "PRE_APPROVED"}
+              onClick={() => { setActiveTab("PRE_APPROVED"); setVerifyError(null); }}
+              style={{
+                flex: 1,
+                minHeight: 44,
+                whiteSpace: "nowrap",
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 5,
+                padding: "0 10px",
+                fontSize: 12,
+                fontWeight: activeTab === "PRE_APPROVED" ? 800 : 600,
+                borderRadius: 8,
+                border: "none",
+                cursor: "pointer",
+                background: activeTab === "PRE_APPROVED" ? C.card : "transparent",
+                color: activeTab === "PRE_APPROVED" ? C.fg : C.mutedFg,
+                boxShadow: activeTab === "PRE_APPROVED" ? "0 1px 3px rgba(0,0,0,0.12)" : "none",
+              }}
+            >
+              <FileCheck2 size={14} aria-hidden />
+              <span>موافقة مسبقة{usablePreApprovalsCount > 0 ? ` (${usablePreApprovalsCount})` : ""}</span>
+            </button>
+          )}
         </div>
 
         {/* عرض الخطأ إن وُجد */}
@@ -575,6 +627,98 @@ export function CreditApprovalDialog({
           </div>
         )}
 
+        {/* التبويب الرابع: موافقة ائتمان مسبقة (/credit-approvals) */}
+        {activeTab === "PRE_APPROVED" && (
+          <div style={{ marginBottom: 12 }}>
+            <div style={{ marginBottom: 10 }}>
+              <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6, color: C.fg }}>
+                الموافقات النشطة لهذا العميل
+              </div>
+              {activePreApprovalsQ.isLoading ? (
+                <div style={{ fontSize: 12, color: C.mutedFg }}>جاري جلب الموافقات النشطة...</div>
+              ) : preApprovals.length === 0 ? (
+                <div style={{ fontSize: 12, color: C.mutedFg, background: C.muted, padding: "8px 10px", borderRadius: 8 }}>
+                  لا توجد موافقات مسبقة نشطة لهذا العميل في الفرع حاليا.
+                </div>
+              ) : (
+                <div style={{ display: "grid", gap: 6, maxHeight: 170, overflowY: "auto" }}>
+                  {preApprovals.map((row) => {
+                    const selected = preApprovalIdInput === String(row.id);
+                    return (
+                      <button
+                        key={row.id}
+                        type="button"
+                        disabled={row.isOwnApproval || busy}
+                        onClick={() => {
+                          setPreApprovalIdInput(String(row.id));
+                          setVerifyError(null);
+                        }}
+                        style={{
+                          textAlign: "right",
+                          padding: "8px 10px",
+                          borderRadius: 8,
+                          border: `1.5px solid ${selected ? C.primary : C.border}`,
+                          background: selected ? C.muted : C.card,
+                          color: C.fg,
+                          opacity: row.isOwnApproval ? 0.55 : 1,
+                          cursor: row.isOwnApproval ? "not-allowed" : "pointer",
+                          fontFamily: "inherit",
+                        }}
+                      >
+                        <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, fontWeight: 800 }}>
+                          <span dir="ltr">#{row.id}</span>
+                          <span dir="ltr">{fmt(row.maxAmount)} د.ع</span>
+                        </div>
+                        <div style={{ fontSize: 11, color: C.mutedFg, marginTop: 2 }}>
+                          أصدرها: {row.approvedByName ?? `#${row.approvedBy}`} · تنتهي: {fmtDateTime(row.expiresAt)}
+                          {row.isOwnApproval ? " · أصدرتها أنت (يستهلكها كاشير آخر)" : ""}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+            <div>
+              <label htmlFor="pos-credit-pre-approval-id" style={{ fontSize: 13, fontWeight: 700, display: "block", marginBottom: 5, color: C.fg }}>
+                رقم الموافقة المسبقة
+              </label>
+              <input
+                id="pos-credit-pre-approval-id"
+                type="text"
+                inputMode="numeric"
+                dir="ltr"
+                value={preApprovalIdInput}
+                placeholder="مثال: 42"
+                onChange={(e) => {
+                  isSubmittingRef.current = false;
+                  setVerifyError(null);
+                  setPreApprovalIdInput(e.target.value.replace(/[^\d]/g, ""));
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && preApprovalIdInput.trim()) {
+                    e.preventDefault();
+                    handlePreApprovalSubmit();
+                  }
+                }}
+                style={{
+                  width: "100%",
+                  height: 44,
+                  border: `1.5px solid ${C.border}`,
+                  borderRadius: 8,
+                  background: C.muted,
+                  color: C.fg,
+                  fontFamily: "inherit",
+                  fontSize: 14,
+                  padding: "0 12px",
+                  outline: "none",
+                  boxSizing: "border-box",
+                }}
+              />
+            </div>
+          </div>
+        )}
+
         {/* الأزرار */}
         <div style={{ display: "flex", gap: 10, marginTop: 8 }}>
           <button
@@ -582,11 +726,13 @@ export function CreditApprovalDialog({
               busy ||
               (activeTab === "BARCODE" && !barcode.trim()) ||
               (activeTab === "PIN" && (!pinIdentifier.trim() || !pinCode.trim())) ||
-              (activeTab === "PASSWORD" && (!localEmail.trim() || !localPwd))
+              (activeTab === "PASSWORD" && (!localEmail.trim() || !localPwd)) ||
+              (activeTab === "PRE_APPROVED" && !preApprovalIdInput.trim())
             }
             onClick={() => {
               if (activeTab === "BARCODE") handleBarcodeSubmit();
               else if (activeTab === "PIN") handlePinSubmit();
+              else if (activeTab === "PRE_APPROVED") handlePreApprovalSubmit();
               else handlePasswordSubmit();
             }}
             style={{
@@ -596,14 +742,16 @@ export function CreditApprovalDialog({
                 busy ||
                 (activeTab === "BARCODE" && !barcode.trim()) ||
                 (activeTab === "PIN" && (!pinIdentifier.trim() || !pinCode.trim())) ||
-                (activeTab === "PASSWORD" && (!localEmail.trim() || !localPwd))
+                (activeTab === "PASSWORD" && (!localEmail.trim() || !localPwd)) ||
+                (activeTab === "PRE_APPROVED" && !preApprovalIdInput.trim())
                   ? C.muted
                   : C.primary,
               color:
                 busy ||
                 (activeTab === "BARCODE" && !barcode.trim()) ||
                 (activeTab === "PIN" && (!pinIdentifier.trim() || !pinCode.trim())) ||
-                (activeTab === "PASSWORD" && (!localEmail.trim() || !localPwd))
+                (activeTab === "PASSWORD" && (!localEmail.trim() || !localPwd)) ||
+                (activeTab === "PRE_APPROVED" && !preApprovalIdInput.trim())
                   ? C.mutedFg
                   : C.primaryFg,
               border: "none",
@@ -615,7 +763,8 @@ export function CreditApprovalDialog({
                 busy ||
                 (activeTab === "BARCODE" && !barcode.trim()) ||
                 (activeTab === "PIN" && (!pinIdentifier.trim() || !pinCode.trim())) ||
-                (activeTab === "PASSWORD" && (!localEmail.trim() || !localPwd))
+                (activeTab === "PASSWORD" && (!localEmail.trim() || !localPwd)) ||
+                (activeTab === "PRE_APPROVED" && !preApprovalIdInput.trim())
                   ? "not-allowed"
                   : "pointer",
             }}

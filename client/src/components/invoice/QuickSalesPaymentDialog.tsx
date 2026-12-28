@@ -118,11 +118,12 @@ export function resolveInvoiceListPayState(row: {
   const goodsRem = isDead
     ? D(0)
     : D(row.total).minus(D(row.paidAmount)).minus(D(row.returnedTotal ?? "0")).clamp(0, Infinity);
-  const extraUnpaid = isDead
-    ? D(0)
-    : D(row.extraCharges?.unpaidAmount ?? row.extraUnpaidAmount ?? "0").clamp(0, Infinity);
+  const extraUnpaid =
+    row.status === "CANCELLED" || row.status === "SUPERSEDED"
+      ? D(0)
+      : D(row.extraCharges?.unpaidAmount ?? row.extraUnpaidAmount ?? "0").clamp(0, Infinity);
   const directRem = goodsRem.plus(extraUnpaid);
-  const settled = (row.status === "PAID" && !codRem.gt(0) && !extraUnpaid.gt(0)) || isDead;
+  const settled = (row.status === "PAID" && !codRem.gt(0) && !extraUnpaid.gt(0)) || (isDead && !extraUnpaid.gt(0));
   const remainingAmount = round2(directRem.gte(codRem) ? directRem : codRem).toFixed(2);
   return { settled, remainingAmount };
 }
@@ -136,11 +137,19 @@ function resolveDialogInvoiceBalances(doc: {
   collectCreditOnDelivery?: boolean | null;
   extraCharges?: InvoiceExtraChargesSummary | null;
 }) {
-  const dead = isDeadInvoiceStatus(doc.status);
-  const goodsCurrentD = dead
+  const goodsDead = isDeadInvoiceStatus(doc.status);
+  const extraUnpaidD =
+    doc.status === "CANCELLED" || doc.status === "SUPERSEDED"
+      ? D(0)
+      : D(doc.extraCharges?.unpaidAmount ?? "0").clamp(0, Infinity);
+  const dead =
+    doc.status === "CANCELLED" ||
+    doc.status === "SUPERSEDED" ||
+    (goodsDead && !extraUnpaidD.gt(0));
+  const goodsCurrentD = goodsDead
     ? D(0)
     : round2(D(doc.total).minus(D(doc.returnedTotal ?? "0")).clamp(0, Infinity));
-  const goodsRemainingD = dead ? D(0) : round2(invoiceRemaining(doc));
+  const goodsRemainingD = goodsDead ? D(0) : round2(invoiceRemaining(doc));
   const resolved = resolvePrintedExtraChargesTotals({
     goodsTotal: doc.total,
     goodsCurrentTotal: goodsCurrentD.toFixed(2),

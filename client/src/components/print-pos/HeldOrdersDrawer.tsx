@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef } from "react";
+import { useEffect, useState, useMemo, useRef } from "react";
 import {
   Clock,
   Phone,
@@ -110,11 +110,35 @@ export function HeldOrdersDrawer({
   const utils = trpc.useUtils();
   const me = trpc.auth.me.useQuery();
   const { printAuthorizedReceipt } = useInvoiceReceiptPrinter(me.data, me.data?.id);
-  const [lockedOrders, setLockedOrders] = useState<Record<number, number>>({});
+  const HELD_ORDER_LOCK_TTL_MS = 15 * 60 * 1000;
+  const [lockedOrders, setLockedOrders] = useState<Record<number, { userId: number; lockedAt: number }>>({});
+  const [lockClockNow, setLockClockNow] = useState(() => Date.now());
   const heldQ = trpc.printPos.listHeldSales.useQuery(
     { branchId },
     { enabled: open },
   );
+
+  useEffect(() => {
+    if (!open) return;
+    setLockClockNow(Date.now());
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      setLockClockNow(now);
+      setLockedOrders((prev) => {
+        const next: Record<number, { userId: number; lockedAt: number }> = {};
+        let changed = false;
+        for (const [key, entry] of Object.entries(prev)) {
+          if (now - entry.lockedAt < HELD_ORDER_LOCK_TTL_MS) {
+            next[Number(key)] = entry;
+          } else {
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [open, HELD_ORDER_LOCK_TTL_MS]);
 
   useRealtimeEvent(
     REALTIME_EVENT_TYPES.HELD_ORDER_UPDATED,
@@ -124,7 +148,10 @@ export function HeldOrdersDrawer({
         if (payload.action === "LOCKED") {
           setLockedOrders((prev) => ({
             ...prev,
-            [payload.heldOrderId]: payload.lockedByUserId ?? 1,
+            [payload.heldOrderId]: {
+              userId: payload.lockedByUserId ?? 1,
+              lockedAt: Date.now(),
+            },
           }));
         } else if (
           payload.action === "RELEASED" ||
@@ -149,6 +176,16 @@ export function HeldOrdersDrawer({
     onSuccess: (res, vars) => {
       const order = cancelCtxRef.current ?? selectedForCancel;
       cancelCtxRef.current = null;
+      if ("approvalRequired" in res && res.approvalRequired) {
+        releaseReservedPrintWindow();
+        notify.ok(
+          "تم رفع طلب الإلغاء لاعتماد المدير",
+          `طلب رقم #${res.requestId} — بانتظار المراجع المستقل في شاشة اعتمادات البيع`,
+        );
+        setSelectedForCancel(null);
+        void utils.printPos.listHeldSales.invalidate();
+        return;
+      }
       notify.ok(
         "تم إلغاء الطلب بنجاح",
         Number(res.refundAmount) > 0 ? `تم استرداد عربون بقيمة ${fmt(res.refundAmount)} د.ع` : undefined,
@@ -499,7 +536,10 @@ export function HeldOrdersDrawer({
                         تحصيل
                       </Button>
                       {(() => {
-                        const isLocked = lockedOrders[o.id] != null;
+                        const lockEntry = lockedOrders[o.id];
+                        const isLocked =
+                          lockEntry != null &&
+                          lockClockNow - lockEntry.lockedAt < HELD_ORDER_LOCK_TTL_MS;
                         return (
                           <Button
                             size="sm"

@@ -69,4 +69,21 @@ export const reversalRouter = router({
     .mutation(async ({ input, ctx }) =>
       withTx((tx) => reversalService.rejectLossRefund(tx, input, { ...actorOf(ctx), operationAuthority: routeOperationAuthority(ctx.user, "digitalCards.reversal.rejectLossRefund") })),
     ),
+
+  withdrawLossRefund: digitalCardsManagerProcedure
+    .input(
+      z.object({
+        invoiceId: z.number().int().positive(),
+        detailIds: z.array(z.number().int().positive()).min(1).max(50),
+        reason: z.string().max(300).nullish(),
+      }),
+    )
+    .mutation(async ({ input, ctx }) =>
+      reversalService.withdrawLossRefundWithTx(input, {
+        ...actorOf(ctx),
+        operationAuthority:
+          routeOperationAuthority(ctx.user, "digitalCards.reversal.withdrawLossRefund") ??
+          routeOperationAuthority(ctx.user, "digitalCards.reversal.requestLossRefund"),
+      }),
+    ),
 });

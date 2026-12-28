@@ -139,6 +139,13 @@ export default function SupplierInvoiceApprovalGovernance() {
     },
     onError: (error) => notify.err(error),
   });
+  const withdrawApproval = trpc.supplierInvoiceApproval.withdrawApproval.useMutation({
+    onSuccess: async () => {
+      notify.ok("تم سحب طلب اعتماد فاتورة المورد المعلّق");
+      await invalidateAll();
+    },
+    onError: (error) => notify.err(error),
+  });
 
   return (
     <div className="space-y-4">
@@ -209,6 +216,7 @@ export default function SupplierInvoiceApprovalGovernance() {
           onRetryPending={() => void pendingQuery.refetch()}
           requestPending={requestApproval.isPending}
           decisionPending={decideApproval.isPending}
+          withdrawPending={withdrawApproval.isPending}
           draftActionPending={updateDraft.isPending || voidDraft.isPending || runMatch.isPending}
           onRequestReversal={(input) =>
             requestApproval.mutateAsync({ ...input, kind: "REVERSE_INVOICE" })
@@ -220,6 +228,7 @@ export default function SupplierInvoiceApprovalGovernance() {
           onVoidDraft={(input) => voidDraft.mutateAsync(input)}
           onRunThreeWayMatch={(input) => runMatch.mutateAsync(input)}
           onDecideApproval={(input) => decideApproval.mutateAsync(input)}
+          onWithdrawApproval={(input) => withdrawApproval.mutateAsync(input)}
         />
       )}
     </div>

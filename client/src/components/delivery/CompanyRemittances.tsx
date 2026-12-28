@@ -8,9 +8,20 @@ import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { fmtDateTime } from "@/lib/date";
 import { deliveryTotals, fetchAllDeliveryPages } from "@/lib/deliveryWorkspace";
 import { Button } from "@/components/ui/button";
-import { Printer, Truck } from "lucide-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
+import { Printer, RotateCcw, Truck } from "lucide-react";
 import Decimal from "decimal.js";
 import { D, fmt } from "@/lib/money";
+import { notify } from "@/lib/notify";
+import { lifecycleActionAllowed } from "@/lib/lifecycleActionPermission";
 import {
   printRemittanceReceipt,
   printShopFeeSettlementVoucher,
@@ -71,7 +82,33 @@ export function RemittancesTab({
     undefined,
   ]);
   const [shopFeePage, setShopFeePage] = useState(0);
+  const [reverseTarget, setReverseTarget] = useState<RemittanceRow | null>(null);
+  const [reverseReason, setReverseReason] = useState("");
+  const me = trpc.auth.me.useQuery();
   const utils = trpc.useUtils();
+  const canReverseRemittance = lifecycleActionAllowed(
+    me.data,
+    "delivery.reverseRemittance",
+    Boolean(
+      me.data &&
+        (me.data.isOwner === true ||
+          me.data.role === "admin" ||
+          me.data.role === "manager"),
+    ),
+  );
+  const reverseMut = trpc.delivery.reverseRemittance.useMutation({
+    onSuccess: async () => {
+      notify.ok("تم عكس سند التوريد وإعادة الإرساليات إلى حالتها السابقة");
+      setReverseTarget(null);
+      setReverseReason("");
+      await Promise.all([
+        utils.delivery.invalidate(),
+        utils.sales.invalidate(),
+        utils.shifts.invalidate(),
+      ]);
+    },
+    onError: (e) => notify.err(e),
+  });
   useEffect(() => {
     setPage(0);
     setCursors([undefined]);
@@ -285,46 +322,79 @@ export function RemittancesTab({
       id: "status",
       header: "المطابقة",
       accessorFn: (row) =>
-        row.status === "BALANCED"
-          ? "مطابق"
-          : row.status === "SHORT"
-            ? "بعجز"
-            : "بزيادة",
+        row.isReversed
+          ? "معكوس"
+          : row.status === "BALANCED"
+            ? "مطابق"
+            : row.status === "SHORT"
+              ? "بعجز"
+              : "بزيادة",
       meta: { kind: "status" },
+      cell: ({ row }) =>
+        row.original.isReversed ? (
+          <span className="rounded border border-[var(--sem-danger)]/40 bg-[var(--sem-danger-bg)] px-2 py-0.5 text-xs font-bold text-[var(--sem-danger)]">
+            معكوس
+          </span>
+        ) : (
+          <span>
+            {row.original.status === "BALANCED"
+              ? "مطابق"
+              : row.original.status === "SHORT"
+                ? "بعجز"
+                : "بزيادة"}
+          </span>
+        ),
     },
     {
       id: "print",
       header: "المستند",
       enableSorting: false,
       cell: ({ row }) => (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="h-8 gap-1.5 px-2 text-xs"
-          disabled={!row.original.remittanceNumber}
-          onClick={() =>
-            printRemittanceReceipt(party.name, {
-              remittanceNumber: row.original.remittanceNumber,
-              collectedTotal: row.original.collectedTotal,
-              feesTotal: row.original.feesTotal,
-              netRemitted: row.original.netRemitted,
-              shortfallTotal: row.original.shortfallTotal,
-              cashReceived: row.original.cashReceived,
-              receivedAt: row.original.receivedAt,
-              branchId: row.original.branchId,
-              shiftId: row.original.shiftId,
-              receivedByName: row.original.receivedByName,
-              copy: {
-                kind: "REPRINT",
-                reason: "طلب إعادة طباعة من سجل توريدات الشركة",
-              },
-            })
-          }
-        >
-          <Printer aria-hidden className="size-3.5" />
-          إعادة طباعة
-        </Button>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-8 gap-1.5 px-2 text-xs"
+            disabled={!row.original.remittanceNumber}
+            onClick={() =>
+              printRemittanceReceipt(party.name, {
+                remittanceNumber: row.original.remittanceNumber,
+                collectedTotal: row.original.collectedTotal,
+                feesTotal: row.original.feesTotal,
+                netRemitted: row.original.netRemitted,
+                shortfallTotal: row.original.shortfallTotal,
+                cashReceived: row.original.cashReceived,
+                receivedAt: row.original.receivedAt,
+                branchId: row.original.branchId,
+                shiftId: row.original.shiftId,
+                receivedByName: row.original.receivedByName,
+                copy: {
+                  kind: "REPRINT",
+                  reason: "طلب إعادة طباعة من سجل توريدات الشركة",
+                },
+              })
+            }
+          >
+            <Printer aria-hidden className="size-3.5" />
+            إعادة طباعة
+          </Button>
+          {canReverseRemittance && !row.original.isReversed && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-8 gap-1 px-2 text-xs text-destructive hover:text-destructive"
+              onClick={() => {
+                setReverseReason("");
+                setReverseTarget(row.original);
+              }}
+            >
+              <RotateCcw aria-hidden className="size-3.5" />
+              عكس التوريد
+            </Button>
+          )}
+        </div>
       ),
     },
   ];
@@ -511,6 +581,62 @@ export function RemittancesTab({
           }}
         />
       </section>
+
+      <Dialog
+        open={reverseTarget != null}
+        onOpenChange={(open) => {
+          if (!open && !reverseMut.isPending) setReverseTarget(null);
+        }}
+      >
+        <DialogContent dir="rtl" className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-destructive">
+              عكس سند التوريد {reverseTarget?.remittanceNumber ?? ""}
+            </DialogTitle>
+            <DialogDescription>
+              سيتم إصدار قيود وإيصالات تعويضية إلحاقية تعيد الإرساليات لحالتها قبل التوريد وتحرّر رقم الكشف لإعادة الإدخال الصحيح (يتطلب بقاء الوردية والفترة مفتوحتين).
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1.5">
+            <Label htmlFor="reverse-remit-reason">سبب العكس *</Label>
+            <Input
+              id="reverse-remit-reason"
+              value={reverseReason}
+              onChange={(e) => setReverseReason(e.target.value)}
+              maxLength={500}
+              disabled={reverseMut.isPending}
+              placeholder="مثال: خطأ في رقم الكشف أو اختيار شحنة غير صحيحة"
+            />
+          </div>
+          <DialogFooter className="gap-2 sm:justify-start">
+            <Button
+              variant="outline"
+              disabled={reverseMut.isPending}
+              onClick={() => setReverseTarget(null)}
+            >
+              تراجع
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={
+                !reverseTarget ||
+                reverseReason.trim().length < 3 ||
+                reverseMut.isPending
+              }
+              onClick={() => {
+                if (!reverseTarget) return;
+                reverseMut.mutate({
+                  remittanceId: Number(reverseTarget.id),
+                  reason: reverseReason.trim(),
+                  clientRequestId: crypto.randomUUID(),
+                });
+              }}
+            >
+              {reverseMut.isPending ? "جارٍ العكس…" : "تأكيد عكس التوريد"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

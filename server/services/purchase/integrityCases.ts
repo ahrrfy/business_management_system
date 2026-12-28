@@ -2,7 +2,7 @@ import { scanAfter } from "../decisions/scan";
 import { TRPCError } from "@trpc/server";
 import { PAYMENT_EVIDENCE_CASE_CODES } from "@shared/purchaseSettlement";
 import { appErrorMessage } from "@shared/errors";
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, like } from "drizzle-orm";
 import {
   branches,
   goodsReceipts,
@@ -27,6 +27,7 @@ import { purchaseIntegrityResolutionTrigger } from "@shared/approvalTriggers";
 import { assertApprover, resolveApprovalActor } from "../approval/ownerGate";
 import { autoDecideForActiveOwner } from "../approval/ownerAutoDecision";
 import { payloadHashMatches } from "../idempotency";
+import { getPurchaseIntegrityReport } from "../purchaseIntegrityService";
 
 export type IntegrityCode = typeof purchaseIntegrityCases.$inferInsert["code"];
 export type IntegritySeverity = typeof purchaseIntegrityCases.$inferInsert["severity"];
@@ -283,5 +284,193 @@ export async function openSystemPurchaseIntegrityCase(input: {
       counterpartyActorId: null,
     });
     return { caseId, created: true as const };
+  });
+}
+
+const LIVE_SYNC_PAGE_SIZE = 500;
+const LIVE_SYNC_MAX_ORDERS = 50_000;
+
+/**
+ * يسجّل حدث دليل آلي (EVIDENCE_ADDED) للقضايا الآلية المفتوحة التي لم تعد تظهر في الفحص
+ * الحيّ الكامل للفرع، دون تجاوز حوكمة إغلاق القضايا (actorType='SYSTEM' مسموح بـEVIDENCE_ADDED).
+ */
+export async function recordClearedSystemIntegrityEvidenceForBranch(
+  branchId: number,
+  activeFindingIds: ReadonlySet<string>,
+): Promise<{ annotatedCount: number }> {
+  const prefix = `SYS:${branchId}:`;
+  return withTx(async (tx) => {
+    const candidates = await tx
+      .select()
+      .from(purchaseIntegrityCases)
+      .where(
+        and(
+          eq(purchaseIntegrityCases.branchId, branchId),
+          eq(purchaseIntegrityCases.origin, "SYSTEM"),
+          inArray(purchaseIntegrityCases.status, ["OPEN", "IN_REVIEW"]),
+          like(purchaseIntegrityCases.caseKey, `${prefix}%`),
+        ),
+      )
+      .for("update");
+
+    let annotatedCount = 0;
+    for (const row of candidates) {
+      const findingId = row.caseKey.slice(prefix.length);
+      if (activeFindingIds.has(findingId)) continue;
+      const eventKey = `LIVE-CLEARED:${row.id}:${row.evidenceHash.slice(0, 16)}`;
+      const existingEvent = (
+        await tx
+          .select({ id: purchaseIntegrityCaseEvents.id })
+          .from(purchaseIntegrityCaseEvents)
+          .where(eq(purchaseIntegrityCaseEvents.eventKey, eventKey))
+          .limit(1)
+      )[0];
+      if (existingEvent) continue;
+
+      const payload = {
+        kind: "LIVE_SCAN_CLEARED",
+        caseId: Number(row.id),
+        branchId,
+        findingId,
+        evidenceHash: row.evidenceHash,
+      };
+      const canonical = stableCanonical(payload);
+      await tx.insert(purchaseIntegrityCaseEvents).values({
+        eventKey,
+        caseId: Number(row.id),
+        branchId,
+        eventType: "EVIDENCE_ADDED",
+        actorType: "SYSTEM",
+        previousStatus: row.status,
+        newStatus: row.status,
+        payloadCanonical: canonical,
+        payloadHash: sha256(canonical),
+        evidenceReference: "LIVE-GL-SCAN:CLEAN",
+        reason:
+          "أكد الفحص الحي الكامل للدفتر زوال الانحراف بالكامل؛ القضية جاهزة للمزامنة والإغلاق",
+        actorId: null,
+        counterpartyActorId: null,
+      });
+      annotatedCount += 1;
+    }
+    return { annotatedCount };
+  });
+}
+
+/**
+ * مزامنة وإغلاق قضايا النظام المفتوحة (SYS:{branchId}:*) التي أثبت الفحص الحي الكامل للدفتر
+ * زوال انحرافاتها بالكامل. يُنفَّذ عبر مسار القرار الرسمي (request + approve) التزاماً بقيود
+ * الجدول وبسجل التدقيق غير القابل للتعديل:
+ * - للمالك النشط: تُغلق القضايا المحلولة مباشرةً إلى RESOLVED.
+ * - لغير المالك المخوّل: تُرفع القضايا إلى PENDING_RESOLUTION لاعتماد المالك.
+ */
+export async function syncClearedSystemPurchaseIntegrityCases(
+  branchId: number,
+  actor: Actor,
+) {
+  assertPurchaseBranch({ branchId }, actor);
+
+  const activeFindingIds = new Set<string>();
+  let scannedOrderCount = 0;
+  let offset = 0;
+  let truncated = false;
+  while (offset < LIVE_SYNC_MAX_ORDERS) {
+    const report = await getPurchaseIntegrityReport({
+      branchId,
+      limit: LIVE_SYNC_PAGE_SIZE,
+      offset,
+    });
+    scannedOrderCount += report.page.scannedOrderCount;
+    for (const finding of report.findings) {
+      activeFindingIds.add(finding.id);
+    }
+    if (!report.page.hasMore || report.page.nextOffset == null) break;
+    offset = report.page.nextOffset;
+    if (offset >= LIVE_SYNC_MAX_ORDERS) truncated = true;
+  }
+
+  if (truncated) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: appErrorMessage({
+        what: "تعذّرت مزامنة قضايا النزاهة الآلية",
+        why: "تجاوز عدد أوامر الشراء في الفرع سقف الفحص الحي الكامل، ولا يجوز إغلاق قضايا بناءً على مسح جزئي",
+        doThis: "راجع القضايا يدوياً أو أعد الفحص بعد تضييق النطاق",
+      }),
+    });
+  }
+
+  const prefix = `SYS:${branchId}:`;
+  const reason =
+    "أكد الفحص الحي الكامل لدفتر المشتريات زوال الانحراف بالكامل وعدم وجود أي أثر مفتوح";
+  const evidenceReference = `LIVE-GL-SCAN:${branchId}:${new Date().toISOString().slice(0, 10)}`;
+
+  return withTx(async (tx) => {
+    const resolvedActor = await resolveApprovalActor(tx, actor);
+    const candidates = await tx
+      .select()
+      .from(purchaseIntegrityCases)
+      .where(
+        and(
+          eq(purchaseIntegrityCases.branchId, branchId),
+          eq(purchaseIntegrityCases.origin, "SYSTEM"),
+          inArray(purchaseIntegrityCases.status, ["OPEN", "IN_REVIEW"]),
+          like(purchaseIntegrityCases.caseKey, `${prefix}%`),
+        ),
+      )
+      .orderBy(asc(purchaseIntegrityCases.id))
+      .for("update");
+
+    let resolvedCount = 0;
+    let pendingResolutionCount = 0;
+    let skippedCount = 0;
+    const clearedCaseIds: number[] = [];
+
+    for (const row of candidates) {
+      const findingId = row.caseKey.slice(prefix.length);
+      if (activeFindingIds.has(findingId)) {
+        skippedCount += 1;
+        continue;
+      }
+      const caseId = Number(row.id);
+      const syncToken = sha256(`${row.caseKey}:${row.evidenceHash}:${actor.userId}`).slice(0, 24);
+      const requestKey = `LIVE-SYNC-REQ:${caseId}:${syncToken}`;
+      await requestPurchaseIntegrityResolutionInTx(
+        tx,
+        {
+          caseId,
+          requestKey,
+          reason,
+          evidenceReference,
+        },
+        actor,
+      );
+      if (resolvedActor.isOwner) {
+        await decidePurchaseIntegrityResolutionInTx(
+          tx,
+          {
+            caseId,
+            decisionKey: `LIVE-SYNC-DEC:${caseId}:${syncToken}`,
+            decision: "APPROVE_RESOLVED",
+            reason,
+          },
+          actor,
+        );
+        resolvedCount += 1;
+      } else {
+        pendingResolutionCount += 1;
+      }
+      clearedCaseIds.push(caseId);
+    }
+
+    return {
+      branchId,
+      scannedOrderCount,
+      activeLiveFindingCount: activeFindingIds.size,
+      resolvedCount,
+      pendingResolutionCount,
+      skippedCount,
+      clearedCaseIds,
+    };
   });
 }

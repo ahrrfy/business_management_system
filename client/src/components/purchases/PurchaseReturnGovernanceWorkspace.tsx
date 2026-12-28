@@ -113,10 +113,13 @@ export function PurchaseReturnGovernanceWorkspace({
   onRetrySources,
   requestPending,
   decisionPending,
+  withdrawPending = false,
   onRequestReturn,
   onRequestReversal,
   onDecideReturn,
   onDecideReversal,
+  onWithdrawReturn,
+  onWithdrawReversal,
   pendingReturnLoading,
   pendingReversalLoading,
   pendingReturnError,
@@ -139,6 +142,7 @@ export function PurchaseReturnGovernanceWorkspace({
   onRetrySources: () => void;
   requestPending: boolean;
   decisionPending: boolean;
+  withdrawPending?: boolean;
   onRequestReturn: (input: {
     supplierInvoiceId: number;
     matchRunId: number;
@@ -168,6 +172,8 @@ export function PurchaseReturnGovernanceWorkspace({
   }) => Promise<unknown>;
   onDecideReturn: Parameters<typeof GovernanceApprovalQueue>[0]["onDecide"];
   onDecideReversal: Parameters<typeof GovernanceApprovalQueue>[0]["onDecide"];
+  onWithdrawReturn?: Parameters<typeof GovernanceApprovalQueue>[0]["onWithdraw"];
+  onWithdrawReversal?: Parameters<typeof GovernanceApprovalQueue>[0]["onWithdraw"];
   pendingReturnLoading: boolean;
   pendingReversalLoading: boolean;
   pendingReturnError?: unknown;
@@ -343,8 +349,10 @@ export function PurchaseReturnGovernanceWorkspace({
         loading={pendingReturnLoading}
         error={pendingReturnError}
         pending={decisionPending}
+        withdrawPending={withdrawPending}
         onRetry={onRetryPendingReturns}
         onDecide={onDecideReturn}
+        onWithdraw={onWithdrawReturn}
       />
       <GovernanceApprovalQueue
         reviewAllowed={canDecideReversal}
@@ -356,8 +364,10 @@ export function PurchaseReturnGovernanceWorkspace({
         loading={pendingReversalLoading}
         error={pendingReversalError}
         pending={decisionPending}
+        withdrawPending={withdrawPending}
         onRetry={onRetryPendingReversals}
         onDecide={onDecideReversal}
+        onWithdraw={onWithdrawReversal}
       />
 
       <Dialog

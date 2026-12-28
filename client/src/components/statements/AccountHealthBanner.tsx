@@ -6,7 +6,31 @@ import { notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
 import { useOperationPermission } from "@/hooks/useOperationPermission";
 import { AlertTriangle, CheckCircle2, ExternalLink, RefreshCw, ShieldAlert } from "lucide-react";
-import { Link } from "wouter";
+import { Link, useLocation, useSearch } from "wouter";
+
+function normalizePathname(pathname: string): string {
+  const trimmed = pathname.trim() || "/";
+  return trimmed.length > 1 ? trimmed.replace(/\/+$/, "") || "/" : trimmed;
+}
+
+/** يمنع الروابط الدائرية حين يشير رابط «مراجعة» إلى الصفحة والمعرّف المفتوحَين حالياً بالفعل. */
+export function isCurrentLocationTarget(
+  targetHref: string | null | undefined,
+  currentPath: string,
+  currentSearch: string,
+): boolean {
+  if (!targetHref || !targetHref.startsWith("/")) return false;
+  const [rawTargetPath, rawTargetQuery = ""] = targetHref.split("?", 2);
+  if (normalizePathname(rawTargetPath) !== normalizePathname(currentPath)) {
+    return false;
+  }
+  const targetParams = new URLSearchParams(rawTargetQuery);
+  const currentParams = new URLSearchParams(currentSearch.replace(/^\?/, ""));
+  for (const [key, value] of Array.from(targetParams.entries())) {
+    if (currentParams.get(key) !== value) return false;
+  }
+  return true;
+}
 
 export interface AccountAnomalyItem {
   id: string;
@@ -207,6 +231,8 @@ export function AccountHealthBanner({
     },
   );
 
+  const [location] = useLocation();
+  const search = useSearch();
   const meQ = trpc.auth.me.useQuery();
   const canAlignUsd = useOperationPermission("suppliers.alignUsdBalance").allowed;
   const canReclassifyReceipt = useOperationPermission("suppliers.reclassifyReceipt").allowed;
@@ -378,7 +404,7 @@ export function AccountHealthBanner({
                   تنفيذ مقاصة الفروع
                 </Button>
               )}
-              {a.targetHref && (
+              {a.targetHref && !isCurrentLocationTarget(a.targetHref, location, search) && (
                 <Button asChild type="button" size="sm" variant="outline" className="h-7 text-xs gap-1">
                   <Link href={a.targetHref}>
                     <span>مراجعة</span>

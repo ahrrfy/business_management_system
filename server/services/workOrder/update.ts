@@ -307,6 +307,16 @@ export async function updateWorkOrderInTx(
         },
         actor,
       );
+      if (round2(money(excessRefundResult.deposit)).gt(newPrice)) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "لا يمكن تخفيض سعر الأمر دون تسوية فرق العربون فوراً",
+            why: `يبقى العربون (${round2(money(excessRefundResult.deposit)).toFixed(2)} د.ع) أكبر من السعر الجديد (${newPrice.toFixed(2)} د.ع) لأن الرد غير النقدي يتطلب اعتماد المالك المباشر قبل التنفيذ`,
+            doThis: "اطلب من المالك اعتماد التعديل مع مرجع رد البطاقة فوراً، أو أتمم رد فرق العربون أولاً ثم عدّل سعر الأمر",
+          }),
+        });
+      }
       extraNotes.excessDepositRefunded = {
         amount: toDbMoney(excessAmount),
         refundRail: input.refundExcessDeposit.refundRail,

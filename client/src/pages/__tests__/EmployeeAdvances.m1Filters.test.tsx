@@ -85,6 +85,7 @@ vi.mock("@/lib/trpc", () => ({
       advanceBalance: { useQuery: () => ({ data: undefined }) },
       advanceGrant: { useMutation: () => ({ mutate: vi.fn(), isPending: false }) },
       advanceCancel: { useMutation: () => ({ mutate: vi.fn(), isPending: false }) },
+      advanceWaiveShortage: { useMutation: () => ({ mutate: vi.fn(), isPending: false }) },
     },
     hrEnterprise: {
       loans: {
@@ -145,6 +146,7 @@ vi.mock("@/components/ui/dialog", () => {
   return {
     Dialog: () => null,
     DialogContent: Pass,
+    DialogDescription: Pass,
     DialogFooter: Pass,
     DialogHeader: Pass,
     DialogTitle: Pass,

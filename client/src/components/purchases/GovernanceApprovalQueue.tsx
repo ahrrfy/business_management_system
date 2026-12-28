@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   FileCheck2,
   RotateCcw,
+  Undo2,
   XCircle,
 } from "lucide-react";
 import { ACTION_LABELS } from "@shared/actionLabels";
@@ -43,7 +44,7 @@ export type GovernanceQueueRow = {
 
 type Decision = {
   row: GovernanceQueueRow;
-  action: "APPROVE" | "REJECT";
+  action: "APPROVE" | "REJECT" | "WITHDRAW";
 } | null;
 
 export function GovernanceApprovalQueue({
@@ -56,10 +57,12 @@ export function GovernanceApprovalQueue({
   fetching,
   error,
   pending,
+  withdrawPending = false,
   reviewAllowed = true,
   reviewBlockedReason,
   onRetry,
   onDecide,
+  onWithdraw,
 }: {
   title: string;
   scope: string;
@@ -71,6 +74,7 @@ export function GovernanceApprovalQueue({
   fetching?: boolean;
   error?: unknown;
   pending: boolean;
+  withdrawPending?: boolean;
   reviewAllowed?: boolean;
   reviewBlockedReason?: string;
   onRetry: () => void;
@@ -80,18 +84,38 @@ export function GovernanceApprovalQueue({
     reviewReason: string;
     decisionKey: string;
   }) => Promise<unknown>;
+  onWithdraw?: (input: {
+    requestId: number;
+    reason?: string;
+  }) => Promise<unknown>;
 }) {
   const [decision, setDecision] = useState<Decision>(null);
   const [reviewReason, setReviewReason] = useState("");
+  const busy = pending || withdrawPending;
 
   function close() {
-    if (pending) return;
+    if (busy) return;
     setDecision(null);
     setReviewReason("");
   }
 
   async function submit() {
-    if (!decision || reviewReason.trim().length < 3) return;
+    if (!decision) return;
+    if (decision.action === "WITHDRAW") {
+      if (!onWithdraw) return;
+      try {
+        await onWithdraw({
+          requestId: decision.row.id,
+          reason: reviewReason.trim() || undefined,
+        });
+        setDecision(null);
+        setReviewReason("");
+      } catch {
+        // مالك الاستدعاء يعرض خطأ الخادم؛ نبقي الحوار مفتوحاً للتصحيح وإعادة المحاولة.
+      }
+      return;
+    }
+    if (reviewReason.trim().length < 3) return;
     try {
       await onDecide({
         requestId: decision.row.id,
@@ -152,6 +176,10 @@ export function GovernanceApprovalQueue({
                   reviewAllowed &&
                   (isOwner === true ||
                     canReviewGovernanceRequest(currentUserId, row.requestedBy));
+                const isOwnRequest =
+                  currentUserId != null &&
+                  Number(row.requestedBy) === Number(currentUserId);
+                const canWithdraw = Boolean(onWithdraw) && isOwnRequest;
                 return (
                   <section
                     key={row.id}
@@ -220,11 +248,26 @@ export function GovernanceApprovalQueue({
                           ))}
                         </dl>
                       </div>
-                      <div className="flex gap-1.5">
+                      <div className="flex flex-wrap gap-1.5">
+                        {canWithdraw ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={busy}
+                            onClick={() => {
+                              setReviewReason("");
+                              setDecision({ row, action: "WITHDRAW" });
+                            }}
+                          >
+                            <Undo2 aria-hidden className="size-4" />
+                            سحب طلبي
+                          </Button>
+                        ) : null}
                         <Button
                           type="button"
                           size="sm"
-                          disabled={!canReview}
+                          disabled={!canReview || busy}
                           onClick={() => {
                             setReviewReason("");
                             setDecision({ row, action: "APPROVE" });
@@ -237,7 +280,7 @@ export function GovernanceApprovalQueue({
                           type="button"
                           size="sm"
                           variant="destructive"
-                          disabled={!canReview}
+                          disabled={!canReview || busy}
                           onClick={() => {
                             setReviewReason("");
                             setDecision({ row, action: "REJECT" });
@@ -260,8 +303,10 @@ export function GovernanceApprovalQueue({
                         {!reviewAllowed && reviewBlockedReason
                           ? reviewBlockedReason
                           : currentUserId == null
-                          ? "أُوقف القرار حتى يكتمل تحميل هوية المستخدم."
-                          : "لا يستطيع طالب الإجراء اعتماد طلبه. يلزم مستخدم مستقل، والخادم هو الحكم النهائي."}
+                          ? "اوقف القرار حتى يكتمل تحميل هوية المستخدم."
+                          : canWithdraw
+                          ? "لا يستطيع طالب الاجراء اعتماد طلبه. يمكنك سحب طلبك بزر «سحب طلبي» او انتظار مستخدم مستقل."
+                          : "لا يستطيع طالب الاجراء اعتماد طلبه. يلزم مستخدم مستقل، والخادم هو الحكم النهائي."}
                       </div>
                     ) : null}
                   </section>
@@ -277,45 +322,66 @@ export function GovernanceApprovalQueue({
             <DialogTitle>
               {decision?.action === "APPROVE"
                 ? "اعتماد الطلب وتطبيقه"
-                : "رفض الطلب"}
+                : decision?.action === "WITHDRAW"
+                  ? "سحب الطلب المعلّق"
+                  : "رفض الطلب"}
             </DialogTitle>
             <DialogDescription>
-              القرار يُثبت باسم حسابك. يعيد الخادم فحص النسخة والأرصدة والكميات
-              قبل أي أثر.
+              {decision?.action === "WITHDRAW"
+                ? "سحب طلبك يلغيه فوراً دون أثر مالي ويحرر المستندات المحجوزة."
+                : "القرار يُثبت باسم حسابك. يعيد الخادم فحص النسخة والأرصدة والكميات قبل أي أثر."}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-2">
-            <Label htmlFor={`${scope}-review-reason`}>سبب القرار</Label>
+            <Label htmlFor={`${scope}-review-reason`}>
+              {decision?.action === "WITHDRAW" ? "سبب السحب (اختياري)" : "سبب القرار"}
+            </Label>
             <Textarea
               id={`${scope}-review-reason`}
               value={reviewReason}
               rows={4}
               maxLength={500}
               onChange={(event) => setReviewReason(event.target.value)}
-              placeholder="اكتب نتيجة مراجعة المستند والدليل والمبالغ"
+              placeholder={
+                decision?.action === "WITHDRAW"
+                  ? "اكتب سبب سحب الطلب ان رغبت"
+                  : "اكتب نتيجة مراجعة المستند والدليل والمبالغ"
+              }
             />
-            <p className="text-xs text-muted-foreground">مطلوب: 3–500 محرف.</p>
+            {decision?.action !== "WITHDRAW" ? (
+              <p className="text-xs text-muted-foreground">مطلوب: 3–500 محرف.</p>
+            ) : null}
           </div>
           <DialogFooter>
             <Button
               type="button"
               variant="outline"
-              disabled={pending}
+              disabled={busy}
               onClick={close}
             >
               تراجع
             </Button>
             <SubmitButton
               type="button"
-              pending={pending}
+              pending={busy}
               pendingText={ACTION_LABELS.processing}
               variant={
-                decision?.action === "APPROVE" ? "default" : "destructive"
+                decision?.action === "APPROVE"
+                  ? "default"
+                  : decision?.action === "WITHDRAW"
+                    ? "secondary"
+                    : "destructive"
               }
-              disabled={reviewReason.trim().length < 3}
+              disabled={
+                decision?.action !== "WITHDRAW" && reviewReason.trim().length < 3
+              }
               onClick={() => void submit()}
             >
-              {decision?.action === "APPROVE" ? "اعتماد وتطبيق" : "تأكيد الرفض"}
+              {decision?.action === "APPROVE"
+                ? "اعتماد وتطبيق"
+                : decision?.action === "WITHDRAW"
+                  ? "تأكيد السحب"
+                  : "تأكيد الرفض"}
             </SubmitButton>
           </DialogFooter>
         </DialogContent>

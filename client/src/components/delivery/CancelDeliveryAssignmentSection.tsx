@@ -112,6 +112,7 @@ export function CancelDeliveryAssignmentSection({
   const [assignedUserId, setAssignedUserId] = useState("");
   const [externalTrackingRef, setExternalTrackingRef] = useState("");
   const [physicalHeld, setPhysicalHeld] = useState(false);
+  const [switchToWalkIn, setSwitchToWalkIn] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
   const [unresolvedMutation, setUnresolvedMutation] = useState(false);
   const sequence = useRef(0);
@@ -193,6 +194,7 @@ export function CancelDeliveryAssignmentSection({
         setAssignedUserId("");
         setExternalTrackingRef("");
         setPhysicalHeld(false);
+        setSwitchToWalkIn(false);
         retryIdentity.current = null;
         setMode(
           next.actions.some((a) => a.action === "cancelAssignment" && a.allowed)
@@ -324,6 +326,12 @@ export function CancelDeliveryAssignmentSection({
           ? externalTrackingRef.trim() || undefined
           : undefined,
       physicalHeldConfirmed: physicalHeld,
+      ...(mode === "cancelAssignment" && switchToWalkIn
+        ? {
+            switchToWalkIn: true,
+            heldFeeDisposition: "APPLY_TO_INVOICE_OR_CREDIT" as const,
+          }
+        : {}),
     };
     const signature = JSON.stringify(payload);
     if (unresolvedMutation && retryIdentity.current?.signature !== signature) {
@@ -609,16 +617,30 @@ export function CancelDeliveryAssignmentSection({
                 disabled={mutation.isPending}
               />
               {mode === "cancelAssignment" && (
-                <label className="flex items-center gap-2 text-sm">
-                  <Checkbox
-                    checked={physicalHeld}
-                    onCheckedChange={(checked) =>
-                      setPhysicalHeld(checked === true)
-                    }
-                    disabled={mutation.isPending}
-                  />{" "}
-                  تحققت فعلياً أن كامل الشحنة عادت إلى عهدة المكتبة
-                </label>
+                <div className="space-y-2">
+                  <label className="flex items-center gap-2 text-sm">
+                    <Checkbox
+                      checked={physicalHeld}
+                      onCheckedChange={(checked) =>
+                        setPhysicalHeld(checked === true)
+                      }
+                      disabled={mutation.isPending}
+                    />{" "}
+                    تحققت فعلياً أن كامل الشحنة عادت إلى عهدة المكتبة
+                  </label>
+                  {!isAftercare && (
+                    <label className="flex items-center gap-2 text-sm">
+                      <Checkbox
+                        checked={switchToWalkIn}
+                        onCheckedChange={(checked) =>
+                          setSwitchToWalkIn(checked === true)
+                        }
+                        disabled={mutation.isPending}
+                      />{" "}
+                      تحويل لاستلام مباشر من المحل (تطبيق أمانة أجرة التوصيل على الفاتورة أو الرصيد)
+                    </label>
+                  )}
+                </div>
               )}
               {mode === "reassign" && !isAftercare && (
                 <div className="space-y-2">

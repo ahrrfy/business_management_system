@@ -49,6 +49,19 @@ export default function DeliveryPartyDetail({
   onChanged: () => void;
 }) {
   const me = trpc.auth.me.useQuery(); const [, navigate] = useLocation();
+  const financialsQ = trpc.delivery.partyFinancials.useQuery(
+    { partyId: party.id },
+    { staleTime: 15_000 },
+  );
+  const liveCashInCustody =
+    financialsQ.data?.summary.cashInCustody ??
+    party.cashInHandLedger ??
+    party.currentBalance;
+  const liveShortfall =
+    financialsQ.data?.summary.shortfallAssigned ?? party.shortfallOwedAmount;
+  const storedCashDrift =
+    party.cashInHandStored != null &&
+    D(party.cashInHandStored).minus(D(liveCashInCustody ?? 0)).abs().gte("0.01");
   // مرآة بوّابة الخادم deliveryManagerProcedure (store=FULL على manager) — لا قائمة أدوار خام:
   // مدير سُحبت منه store لا يرى لوحةً سيرفضها الخادم، ودورٌ مُنح store:FULL صراحةً يراها.
   const canManageParty =
@@ -119,18 +132,25 @@ export default function DeliveryPartyDetail({
               data={{
                 courierName: party.name,
                 courierPhone: party.phone,
-                totalSettlementCod: party.currentBalance,
+                totalSettlementCod: liveCashInCustody,
                 openConsignmentsCount: party.openConsignments,
               }}
               target="courier"
               size="sm"
               label="رسائل واتساب للمندوب"
             />
-            <div className="rounded-lg border px-3 py-1.5 text-sm">
-              {D(party.cashInHandStored ?? party.currentBalance ?? 0).lte(0) &&
-              D(party.shortfallOwedAmount ?? 0).gt(0) ? (
+            <div
+              className="rounded-lg border px-3 py-1.5 text-sm"
+              title={
+                storedCashDrift
+                  ? `الرصيد الدفتري الحي للعهدة (${fmt(liveCashInCustody)} د.ع) يختلف عن الحقل التراكمي القديم (${fmt(party.cashInHandStored)} د.ع)`
+                  : undefined
+              }
+            >
+              {D(liveCashInCustody ?? 0).lte(0) &&
+              D(liveShortfall ?? 0).gt(0) ? (
                 <span className="font-bold text-destructive tabular-nums">
-                  عهدة طرود: 0 · عجز مستحق على الجهة: {fmt(party.shortfallOwedAmount)} د.ع
+                  عهدة طرود: 0 · عجز مستحق على الجهة: {fmt(liveShortfall)} د.ع
                 </span>
               ) : (
                 <>
@@ -138,17 +158,17 @@ export default function DeliveryPartyDetail({
                   <b
                     className={cn(
                       "tabular-nums",
-                      balanceDirection(party, "deliveryParty") === "receivable"
+                      balanceDirection({ currentBalance: liveCashInCustody }, "deliveryParty") === "receivable"
                         ? "text-destructive"
                         : "",
                     )}
                     dir="ltr"
                   >
-                    {fmt(party.cashInHandStored ?? party.currentBalance)} د.ع
+                    {fmt(liveCashInCustody)} د.ع
                   </b>
-                  {D(party.shortfallOwedAmount ?? 0).gt(0) && (
+                  {D(liveShortfall ?? 0).gt(0) && (
                     <span className="ms-1.5 text-xs font-bold text-[var(--sem-neg)]" dir="ltr">
-                      (+ عجز {fmt(party.shortfallOwedAmount)})
+                      (+ عجز {fmt(liveShortfall)})
                     </span>
                   )}
                 </>
@@ -195,7 +215,7 @@ export default function DeliveryPartyDetail({
         </div>
 
         <PartyFinancialSummary party={party} onOrders={openOrders} onStatement={() => setTab("statement")} />
-        {canSettle && D(party.shortfallOwedAmount ?? 0).gt(0) && (party.branchId ?? me.data?.branchId) != null && (
+        {canSettle && D(liveShortfall ?? 0).gt(0) && (party.branchId ?? me.data?.branchId) != null && (
           <ShortfallSettlementCard
             party={party}
             branchId={Number(party.branchId ?? me.data?.branchId)}

@@ -18,7 +18,7 @@ vi.mock("@/lib/trpc", () => {
     auth: { me: { useQuery: () => ({ data: { id: 1, branchId: 1, role: "manager", isOwner: true }, isLoading: false }) } },
     branches: { list: query }, suppliers: { list: query },
     supplierPayments: { paymentSources: infinite, refundSources: infinite, pendingPayments: query, pendingRefunds: infinite,
-      requestPayment: mutation("payment"), requestRefund: mutation("refund"), decidePayment: mutation("decidePayment"), decideRefund: mutation("decideRefund") },
+      requestPayment: mutation("payment"), requestRefund: mutation("refund"), decidePayment: mutation("decidePayment"), decideRefund: mutation("decideRefund"), withdrawPayment: mutation("withdrawPayment"), withdrawRefund: mutation("withdrawRefund") },
     useUtils: () => ({ supplierPayments: Object.fromEntries(["paymentSources", "refundSources", "pendingPayments", "pendingRefunds"].map(key => [key, { invalidate: state.invalidate }])), purchaseIntegrity: { monthCloseBlockers: { invalidate: state.invalidate } } }),
   } };
 });

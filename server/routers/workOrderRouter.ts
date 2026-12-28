@@ -102,6 +102,7 @@ import {
   getWorkOrderControlPreflight,
   getWorkOrderControlRequest,
   listPendingWorkOrderControls,
+  listWorkOrderControlsForOrder,
   rejectWorkOrderControlRequest,
   requestWorkOrderControl,
   withdrawWorkOrderControlRequest,
@@ -740,6 +741,16 @@ export const workOrderRouter = router({
       role: ctx.user.role,
     })),
 
+  orderPendingControls: workordersExecProcedure
+    .input(z.object({ workOrderId: z.number().int().positive() }))
+    .query(({ input, ctx }) =>
+      listWorkOrderControlsForOrder(input.workOrderId, {
+        userId: ctx.user.id,
+        branchId: ctx.user.branchId ?? 0,
+        role: ctx.user.role,
+        isOwner: Boolean(ctx.user.isOwner),
+      })),
+
   controlRequest: workordersManagerProcedure
     .input(z.object({ id: z.number().int().positive() }))
     .query(({ input, ctx }) => getWorkOrderControlRequest(input.id, {
@@ -779,6 +790,7 @@ export const workOrderRouter = router({
       userId: ctx.user.id,
       branchId: ctx.user.branchId ?? 0,
       role: ctx.user.role,
+      isOwner: Boolean(ctx.user.isOwner),
     }, input.reason)),
 
   withdrawControl: workordersExecProcedure
@@ -3420,7 +3432,7 @@ export const workOrderRouter = router({
     .input(z.object({
       receiptId: z.number().int().positive(),
       confirmationReference: z.string().trim().max(100).optional().default(""),
-      mode: z.enum(["EXTERNAL_CONFIRM", "REJECT", "ALTERNATIVE_CASH"]).optional().default("EXTERNAL_CONFIRM"),
+      mode: z.enum(["EXTERNAL_CONFIRM", "REJECT", "ALTERNATIVE_CASH", "DISMISS"]).optional().default("EXTERNAL_CONFIRM"),
       alternativeBucket: z.enum(["TREASURY", "DRAWER"]).optional(),
       refundShiftId: z.number().int().positive().nullish(),
       reason: z.string().trim().max(500).nullish(),

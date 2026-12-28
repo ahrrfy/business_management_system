@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui/button";
-import { Download, Printer, Receipt } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { CalendarClock, Download, Printer, Receipt } from "lucide-react";
 import { downloadOfficialPdf } from "@/lib/exportPdf";
 import { AutoPrintOnce } from "@/components/AutoPrintOnce";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -207,6 +208,9 @@ export default function QuotationDetail() {
   const [payAmount, setPayAmount] = useState("");
   const [payMethod, setPayMethod] = useState<QuotationPayMethod>("CASH");
   const [payReference, setPayReference] = useState("");
+  const [extendOpen, setExtendOpen] = useState(false);
+  const [extendValidUntil, setExtendValidUntil] = useState("");
+  const [extendReason, setExtendReason] = useState("");
 
   const [externalAttempt, setExternalAttempt] = useState<{
     attemptId: number | null;
@@ -233,6 +237,16 @@ export default function QuotationDetail() {
 
   const setStatus = trpc.quotations.setStatus.useMutation({
     onSuccess: async () => { setDone("تم تحديث الحالة."); setError(""); await refresh(); },
+    onError: (e) => { setError(e.message); setDone(""); },
+  });
+  const extendValidity = trpc.quotations.extendValidity.useMutation({
+    onSuccess: async (r) => {
+      setDone(`تم تمديد صلاحية عرض السعر حتى ${r.validUntil}.`);
+      setError("");
+      setExtendOpen(false);
+      setExtendReason("");
+      await refresh();
+    },
     onError: (e) => { setError(e.message); setDone(""); },
   });
   // «مُرسَل» يصف تسليم العرض للعميل فعلاً، لا فتح نافذة واتساب أو إنشاء PDF فقط.
@@ -263,6 +277,13 @@ export default function QuotationDetail() {
     );
   const data = q.data;
   const isOpen = data.status === "DRAFT" || data.status === "SENT" || data.status === "ACCEPTED";
+  const todayYmd = new Date().toISOString().slice(0, 10);
+  const validUntilYmd = data.validUntil ? new Date(data.validUntil as string | Date).toISOString().slice(0, 10) : null;
+  const isExpiredByDate = validUntilYmd != null && validUntilYmd < todayYmd;
+  const canExtendValidity =
+    canManage &&
+    data.convertedInvoiceId == null &&
+    (data.status === "SENT" || data.status === "ACCEPTED" || data.status === "EXPIRED");
   const hasTax = D(data.taxAmount ?? "0").gt(0);
   const normalizedPayAmount = round2(moneyInput(payAmount)).toFixed(2);
   const externalNeeded = moneyInput(payAmount).gt(0) && payMethod !== "CASH";
@@ -436,7 +457,16 @@ export default function QuotationDetail() {
               )}
               <Field label="فئة السعر">{TIER[data.priceTier] ?? data.priceTier}</Field>
               <Field label="التاريخ">{fmtDate(data.quoteDate)}</Field>
-              <Field label="صالح حتى">{data.validUntil ? fmtDate(data.validUntil) : "—"}</Field>
+              <Field label="صالح حتى">
+                <span className="inline-flex flex-wrap items-center gap-2">
+                  <span>{data.validUntil ? fmtDate(data.validUntil) : "—"}</span>
+                  {isExpiredByDate && data.status !== "CONVERTED" && data.status !== "REJECTED" && (
+                    <span className="rounded-full bg-[var(--sem-warn-bg)] px-2 py-0.5 text-xs font-semibold text-[var(--sem-warn)]">
+                      منتهي الصلاحية
+                    </span>
+                  )}
+                </span>
+              </Field>
               {data.convertedInvoiceId && (
                 <Field label="الفاتورة">
                   <Link href={`/invoices/${data.convertedInvoiceId}`} className="underline">#{data.convertedInvoiceId}</Link>
@@ -470,6 +500,74 @@ export default function QuotationDetail() {
               </div>
             </div>
           </div>
+          {canExtendValidity && (
+            <div className="border-t pt-3">
+              {extendOpen ? (
+                <div className="flex flex-wrap items-end gap-2 rounded-lg border bg-muted/20 p-3">
+                  <div className="space-y-1">
+                    <Label htmlFor="quote-extend-valid-until" className="text-xs">تاريخ الصلاحية الجديد</Label>
+                    <Input
+                      id="quote-extend-valid-until"
+                      type="date"
+                      dir="ltr"
+                      min={todayYmd}
+                      value={extendValidUntil}
+                      onChange={(e) => setExtendValidUntil(e.target.value)}
+                      className="h-9 w-44"
+                    />
+                  </div>
+                  <div className="min-w-56 flex-1 space-y-1">
+                    <Label htmlFor="quote-extend-reason" className="text-xs">سبب التمديد (اختياري)</Label>
+                    <Input
+                      id="quote-extend-reason"
+                      value={extendReason}
+                      maxLength={300}
+                      placeholder="مثال: موافقة العميل على التمديد بنفس الاسعار"
+                      onChange={(e) => setExtendReason(e.target.value)}
+                      className="h-9"
+                    />
+                  </div>
+                  <Button
+                    size="sm"
+                    disabled={!extendValidUntil || extendValidUntil < todayYmd || extendValidity.isPending}
+                    onClick={() =>
+                      extendValidity.mutate({
+                        quotationId,
+                        validUntil: extendValidUntil,
+                        reason: extendReason.trim().length >= 3 ? extendReason.trim() : undefined,
+                      })
+                    }
+                  >
+                    {extendValidity.isPending ? ACTION_LABELS.saving : "حفظ التمديد"}
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setExtendOpen(false)}>
+                    إلغاء
+                  </Button>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  {isExpiredByDate && (
+                    <span className="text-xs font-medium text-[var(--sem-warn)]">
+                      انتهت صلاحية هذا العرض؛ يمكنك تمديد تاريخ الصلاحية لتفعيله للتحويل إلى فاتورة.
+                    </span>
+                  )}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={isExpiredByDate ? "default" : "outline"}
+                    onClick={() => {
+                      const nextWeek = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
+                      setExtendValidUntil(validUntilYmd && validUntilYmd >= todayYmd ? validUntilYmd : nextWeek);
+                      setExtendOpen(true);
+                    }}
+                  >
+                    <CalendarClock aria-hidden className="me-1 size-4" />
+                    تمديد الصلاحية
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
         </CardContent>
       </Card>
 

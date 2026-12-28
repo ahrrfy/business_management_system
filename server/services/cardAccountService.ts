@@ -17,7 +17,7 @@
 //     **بلا قيد دفتر ولا أثر ماليّ** حتى يعتمده مديرٌ آخر (SOD)؛ عدّه كان سيَخصم من البطاقة مالاً لم يخرج.
 //     (في مسار الدرج يُستبعَد ضمناً لأنّ السند المعلَّق يأخذ shiftId=NULL؛ البطاقة ليست مربوطة بوردية
 //      فنُصرّح بالشرط.) الأصل REVERSED يبقى approvalStatus='APPROVED' فيَتصافى مع تعويضيّه — سليم.
-import { and, sql, type SQL } from "drizzle-orm";
+import { and, inArray, sql, type SQL } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
 import { getDb } from "../db";
@@ -28,7 +28,9 @@ import { money, toDateStr, toDbMoney } from "./money";
 import { withTx } from "./tx";
 import { utcTodayStart } from "./businessDay";
 import {
+  assertCashOutAvailable,
   assertNonPhysicalOutReceipt,
+  assertTreasuryOutException,
   lockCashSourceForUpdate,
   MATERIALIZED_RECEIPT_STATUS_SQL,
 } from "./cash/cashAvailability";
@@ -320,23 +322,22 @@ export async function getCardMovements(
   const totalOut = money(t.totalOut ?? 0);
   const count = Number(t.cnt ?? 0);
 
-  // الرصيد الافتتاحيّ قبل النطاق (للفرع المحدَّد فقط) — يجعل الرصيد الجاري صحيحاً حتى مع فلتر التاريخ.
+  // الرصيد الافتتاحيّ قبل النطاق (للفرع المحدَّد أو للشركة مجتمعة عند «كل الفروع») —
+  // يجعل الرصيد الجاري صحيحاً وموحداً مع الرصيد المعروض أعلى الشاشة حتى مع فلتر التاريخ.
   let opening = money(0);
-  if (branchId != null && input.from) {
+  if (input.from) {
     const opRows = rowsOf(
       await db.execute(sql`
         SELECT CAST(COALESCE(SUM(${SIGNED}), 0) AS CHAR) AS bal
         FROM receipts r
-        WHERE ${accountWhere(kind)} AND r.branchId = ${branchId} AND r.createdAt < ${input.from}
+        WHERE ${accountWhere(kind)} ${branchClause(branchId)} AND r.createdAt < ${input.from}
       `),
     );
     opening = money(opRows[0]?.bal ?? 0);
   }
 
-  // الرصيد الجاري عبر دالّة نافذة — للفرع المحدَّد فقط (عبر الفروع لا معنى لرصيدٍ جارٍ مختلط).
-  const runningExpr = branchId != null
-    ? sql`CAST(SUM(${SIGNED}) OVER (ORDER BY r.createdAt, r.id ROWS UNBOUNDED PRECEDING) AS CHAR)`
-    : sql`NULL`;
+  // الرصيد الجاري عبر دالّة نافذة — يعمل للفرع المحدَّد وللمجموع الموحّد على مستوى الشركة (كل الفروع).
+  const runningExpr = sql`CAST(SUM(${SIGNED}) OVER (ORDER BY r.createdAt, r.id ROWS UNBOUNDED PRECEDING) AS CHAR)`;
 
   // نفس فلاتر العرض (اتجاه/بحث/نوع) لكن بأسماء أعمدة الاستعلام الخارجي x (بعد الفرز على النافذة) —
   // تُطبَّق هنا لا على streamFilter الداخلي كي يبقى الرصيد الجاري صحيحاً (يُحسَب على النطاق كاملاً).
@@ -969,6 +970,448 @@ export async function settleCardBatchToTreasury(
       feeReceiptId,
       cardBalanceAfter,
       treasuryBalanceAfter,
+    };
+  });
+}
+
+// ───────────────────── عكس تصفية دفعة البطاقة المصرفية (CBS-*) ─────────────────────
+
+export interface ReverseCardBatchInput {
+  settlementReference: string;
+  reason: string;
+  clientRequestId: string;
+}
+
+export interface ReverseCardBatchResult {
+  settlementReference: string;
+  reversalReference: string;
+  branchId: number;
+  grossAmount: string;
+  feeAmount: string;
+  netTreasuryAmount: string;
+  treasuryOutReceiptId: number;
+  cardInReceiptId: number;
+  feeReversalReceiptId: number | null;
+  cardBalanceAfter: string;
+  treasuryBalanceAfter: string;
+}
+
+export async function reverseCardBatchSettlement(
+  input: ReverseCardBatchInput,
+  actor: CardScope & { userId: number },
+): Promise<ReverseCardBatchResult> {
+  const settlementReference = input.settlementReference.trim();
+  const reason = input.reason.trim();
+  const clientRequestId = input.clientRequestId.trim();
+
+  if (
+    !/^CBS-\d+-\d{8}-\d+$/.test(settlementReference) ||
+    settlementReference.startsWith("CBS-REV-")
+  ) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "مرجع تصفية البطاقة غير صالح للعكس",
+        why: `المرجع المُرسل (${settlementReference || "فارغ"}) لا يطابق صيغة تصفية دفعة بطاقة مصرفية (CBS-*)`,
+        doThis: "اختر حركة تصفية أصلية صالحة من جدول حركات حساب البطاقة ثم أعد المحاولة",
+      }),
+    });
+  }
+  if (reason.length < 5) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "سبب عكس تصفية البطاقة قصير جداً",
+        why: "عكس تصفية دفعة بطاقة مصرفية يتطلب سبباً تدقيقياً واضحاً (5 أحرف على الأقل)",
+        doThis: "اكتب سبب الخطأ أو مبرّر العكس ثم أعد التنفيذ",
+      }),
+    });
+  }
+  if (!clientRequestId) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "معرّف عدم التكرار مفقود",
+        why: "عكس التصفية يتطلب مفتاحاً فريداً لمنع سحب المبلغ من الخزينة مرتين",
+        doThis: "أغلق نافذة العكس وأعد فتحها لتوليد مفتاح جديد",
+      }),
+    });
+  }
+
+  const reversalReference = `CBS-REV-${settlementReference}`;
+  const payloadHash = idempotencyHash({
+    settlementReference,
+    reason,
+  });
+
+  return withTx(async (tx) => {
+    const loadReplay = async (): Promise<ReverseCardBatchResult | null> => {
+      const existingTreasuryOutId = await checkIdempotency(
+        tx,
+        "cardAccount.reverseBatchSettlement",
+        clientRequestId,
+        payloadHash,
+        { requireStoredHash: true, forUpdate: true },
+      );
+      if (existingTreasuryOutId == null) return null;
+      const revRows = rowsOf(
+        await tx.execute(sql`
+          SELECT id, branchId, paymentMethod, direction, referenceNumber, CAST(amount AS CHAR) AS amount
+          FROM receipts
+          WHERE referenceNumber IN (${reversalReference}, ${`${reversalReference}-FEE`})
+        `),
+      );
+      const treasuryOutRow = revRows.find(
+        (r) => Number(r.id) === existingTreasuryOutId,
+      );
+      const cardInRow = revRows.find(
+        (r) =>
+          String(r.paymentMethod) === "CARD" &&
+          String(r.direction) === "IN" &&
+          String(r.referenceNumber) === reversalReference,
+      );
+      const feeRevRow = revRows.find(
+        (r) =>
+          String(r.paymentMethod) === "CARD" &&
+          String(r.direction) === "IN" &&
+          String(r.referenceNumber) === `${reversalReference}-FEE`,
+      );
+      if (!treasuryOutRow || !cardInRow) {
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: appErrorMessage({
+            what: "تعذّر استرجاع نتيجة عكس التصفية السابقة",
+            why: "إيصالات عكس التصفية المرتبطة بمفتاح عدم التكرار غير مكتملة",
+            doThis: "راجع حركات البطاقة والخزينة مع المحاسب قبل إعادة المحاولة",
+          }),
+        });
+      }
+      const storedBranchId = Number(treasuryOutRow.branchId);
+      const storedNet = money(treasuryOutRow.amount ?? 0);
+      const storedFee = feeRevRow ? money(feeRevRow.amount ?? 0) : money(0);
+      const storedGross = storedNet.plus(storedFee);
+      const balRows = rowsOf(
+        await tx.execute(sql`
+          SELECT CAST(COALESCE(SUM(${SIGNED}), 0) AS CHAR) AS bal
+          FROM receipts r
+          WHERE ${accountWhere("CARD")} AND r.branchId = ${storedBranchId}
+        `),
+      );
+      return {
+        settlementReference,
+        reversalReference,
+        branchId: storedBranchId,
+        grossAmount: toDbMoney(storedGross),
+        feeAmount: toDbMoney(storedFee),
+        netTreasuryAmount: toDbMoney(storedNet),
+        treasuryOutReceiptId: existingTreasuryOutId,
+        cardInReceiptId: Number(cardInRow.id),
+        feeReversalReceiptId: feeRevRow ? Number(feeRevRow.id) : null,
+        cardBalanceAfter: toDbMoney(money(balRows[0]?.bal ?? 0)),
+        treasuryBalanceAfter: toDbMoney(
+          await getTreasuryBalance(tx, storedBranchId),
+        ),
+      };
+    };
+
+    const earlyReplay = await loadReplay();
+    if (earlyReplay) return earlyReplay;
+
+    // قراءة أولية لتحديد الفرع قبل قفل الخزينة (source -> receipts منعاً لأي تعاكس أقفال).
+    const origPreviewRows = rowsOf(
+      await tx.execute(sql`
+        SELECT id, branchId
+        FROM receipts
+        WHERE referenceNumber = ${settlementReference}
+          AND paymentMethod = 'CASH'
+          AND cashBucket = 'TREASURY'
+          AND direction = 'IN'
+        LIMIT 1
+      `),
+    );
+    if (!origPreviewRows[0]) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: `تصفية البطاقة ${settlementReference} غير موجودة`,
+          why: "لم يُعثر على إيصال إيداع الخزينة المرتبط بمرجع التصفية المطلوب",
+          doThis: "حدّث جدول حركات البطاقة وتحقق من المرجع الصحيح",
+        }),
+      });
+    }
+    const branchId = Number(origPreviewRows[0].branchId);
+    resolveBranch(actor, branchId);
+
+    await assertPeriodOpen(tx, new Date());
+    await lockCashSourceForUpdate(tx, { branchId, cashBucket: "TREASURY" });
+
+    const lockedReplay = await loadReplay();
+    if (lockedReplay) return lockedReplay;
+
+    const origRows = rowsOf(
+      await tx.execute(sql`
+        SELECT id, branchId, paymentMethod, cashBucket, direction, receiptStatus, receiptApprovalStatus, referenceNumber, CAST(amount AS CHAR) AS amount
+        FROM receipts
+        WHERE branchId = ${branchId}
+          AND referenceNumber IN (${settlementReference}, ${`${settlementReference}-FEE`})
+        FOR UPDATE
+      `),
+    );
+    const cardOutOrig = origRows.find(
+      (r) =>
+        String(r.paymentMethod) === "CARD" &&
+        String(r.direction) === "OUT" &&
+        String(r.referenceNumber) === settlementReference,
+    );
+    const treasuryInOrig = origRows.find(
+      (r) =>
+        String(r.paymentMethod) === "CASH" &&
+        String(r.cashBucket) === "TREASURY" &&
+        String(r.direction) === "IN" &&
+        String(r.referenceNumber) === settlementReference,
+    );
+    const feeOrig = origRows.find(
+      (r) =>
+        String(r.paymentMethod) === "CARD" &&
+        String(r.direction) === "OUT" &&
+        String(r.referenceNumber) === `${settlementReference}-FEE`,
+    );
+
+    if (!cardOutOrig || !treasuryInOrig) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: `بيانات تصفية البطاقة ${settlementReference} غير مكتملة`,
+          why: "تعذّر مطابقة طرفي التصفية (خروج البطاقة وإيداع الخزينة) بشكل سليم",
+          doThis: "راجع حركات التصفية مع المحاسب ولا تنفّذ عكساً آلياً على مرجع ناقص",
+        }),
+      });
+    }
+    if (
+      String(cardOutOrig.receiptStatus) === "REVERSED" ||
+      String(treasuryInOrig.receiptStatus) === "REVERSED"
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: `تصفية البطاقة ${settlementReference} معكوسة مسبقاً`,
+          why: "أُشِّر على إيصالات هذه التصفية كمعكوسة ولا يجوز عكسها مرة ثانية",
+          doThis: "حدّث الشاشة لمراجعة سجل العكس والأرصدة الحالية",
+        }),
+      });
+    }
+    const existingRevRows = rowsOf(
+      await tx.execute(sql`
+        SELECT id
+        FROM receipts
+        WHERE referenceNumber = ${reversalReference}
+        LIMIT 1
+      `),
+    );
+    if (existingRevRows.length > 0) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: `تم عكس تصفية البطاقة ${settlementReference} مسبقاً`,
+          why: `يوجد بالفعل سند عكس مسجّل بالمرجع ${reversalReference}`,
+          doThis: "حدّث جدول حركات البطاقة ولا تكرّر العكس",
+        }),
+      });
+    }
+
+    const net = money(treasuryInOrig.amount ?? 0);
+    const cardNet = money(cardOutOrig.amount ?? 0);
+    if (net.lte(0) || !net.eq(cardNet)) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "عدم تطابق مبلغي التصفية الأصلية",
+          why: `مبلغ خروج البطاقة (${toDbMoney(cardNet)}) لا يطابق مبلغ إيداع الخزينة (${toDbMoney(net)})`,
+          doThis: "راجع القيود الأصلية مع المحاسب قبل أي تسوية",
+        }),
+      });
+    }
+    const fee = feeOrig ? money(feeOrig.amount ?? 0) : money(0);
+    const gross = net.plus(fee);
+
+    assertTreasuryOutException("CARD_BATCH_SETTLEMENT_REVERSAL");
+    await assertCashOutAvailable(tx, {
+      branchId,
+      cashBucket: "TREASURY",
+      amount: net,
+      operation: "عكس تصفية حساب البطاقة المصرفية (الماستر)",
+    });
+
+    // ١) سحب الصافي من خزينة الفرع (عكس الإيداع النقدي للتصفية).
+    const treasuryOutRes = await tx.insert(receipts).values({
+      branchId,
+      shiftId: null,
+      direction: "OUT",
+      amount: toDbMoney(net),
+      paymentMethod: "CASH",
+      cashBucket: "TREASURY",
+      referenceNumber: reversalReference,
+      status: "COMPLETED",
+      approvalStatus: "APPROVED",
+      partyType: "OTHER",
+      description: `عكس تصفية حساب البطاقة المصرفية (${settlementReference}) — ${reason}`.slice(
+        0,
+        255,
+      ),
+      createdBy: actor.userId,
+    });
+    const treasuryOutReceiptId = extractInsertId(treasuryOutRes);
+
+    const treasuryOutComponents: PostingSourceComponents = {
+      roleDebits: { OTHER_LIABILITY: toDbMoney(net) },
+      roleCredits: { TREASURY_CASH: toDbMoney(net) },
+    };
+    await postEntry(tx, {
+      entryType: "PAYMENT_OUT",
+      branchId,
+      receiptId: treasuryOutReceiptId,
+      amount: net,
+      paymentMethod: "CASH",
+      postingIntent: createPostingIntent(
+        "PAYMENT_OUT_OTHER",
+        "PAYMENT_OUT",
+        [debitLine("OTHER_LIABILITY", net), creditLine("TREASURY_CASH", net)],
+        treasuryOutComponents,
+      ),
+      postingSourceComponents: treasuryOutComponents,
+      dedupeKey: `CARD_BATCH_REV_TREASURY_OUT:${settlementReference}`,
+      createdBy: actor.userId,
+      notes: `عكس إيداع صافي تصفية البطاقة ${settlementReference}: ${reason}`,
+    });
+
+    // ٢) إعادة الصافي إلى حساب البطاقة المصرفية (CARD_BANK) وإقفال وسيط التسوية صفرياً.
+    const cardInRes = await tx.insert(receipts).values({
+      branchId,
+      shiftId: null,
+      direction: "IN",
+      amount: toDbMoney(net),
+      paymentMethod: "CARD",
+      cashBucket: null,
+      referenceNumber: reversalReference,
+      status: "COMPLETED",
+      approvalStatus: "APPROVED",
+      partyType: "OTHER",
+      description: `استرداد صافي عكس تصفية البطاقة المصرفية (${settlementReference}) — ${reason}`.slice(
+        0,
+        255,
+      ),
+      createdBy: actor.userId,
+    });
+    const cardInReceiptId = extractInsertId(cardInRes);
+
+    const cardInComponents: PostingSourceComponents = {
+      roleDebits: { CARD_BANK: toDbMoney(net) },
+      roleCredits: { OTHER_LIABILITY: toDbMoney(net) },
+    };
+    await postEntry(tx, {
+      entryType: "PAYMENT_IN",
+      branchId,
+      receiptId: cardInReceiptId,
+      amount: net,
+      paymentMethod: "CARD",
+      postingIntent: createPostingIntent(
+        "PAYMENT_IN_OTHER",
+        "PAYMENT_IN",
+        [debitLine("CARD_BANK", net), creditLine("OTHER_LIABILITY", net)],
+        cardInComponents,
+      ),
+      postingSourceComponents: cardInComponents,
+      dedupeKey: `CARD_BATCH_REV_CARD_IN:${settlementReference}`,
+      createdBy: actor.userId,
+      notes: `عكس سحب البطاقة المصرفية للتصفية ${settlementReference}: ${reason}`,
+    });
+
+    // ٣) عكس عمولة المصرف (MDR) عند وجودها.
+    let feeReversalReceiptId: number | null = null;
+    if (fee.gt(0)) {
+      const feeRevRes = await tx.insert(receipts).values({
+        branchId,
+        shiftId: null,
+        direction: "IN",
+        amount: toDbMoney(fee),
+        paymentMethod: "CARD",
+        cashBucket: null,
+        referenceNumber: `${reversalReference}-FEE`,
+        status: "COMPLETED",
+        approvalStatus: "APPROVED",
+        partyType: "OTHER",
+        description: `عكس عمولة مصرفية (MDR) — تصفية البطاقة (${settlementReference}) — ${reason}`.slice(
+          0,
+          255,
+        ),
+        createdBy: actor.userId,
+      });
+      feeReversalReceiptId = extractInsertId(feeRevRes);
+
+      const feeRevComponents: PostingSourceComponents = {
+        roleDebits: { CARD_BANK: toDbMoney(fee) },
+        roleCredits: { OPERATING_EXPENSE: toDbMoney(fee) },
+      };
+      await postEntry(tx, {
+        entryType: "PAYMENT_IN",
+        branchId,
+        receiptId: feeReversalReceiptId,
+        amount: fee,
+        cost: fee.negated(),
+        profit: fee,
+        paymentMethod: "CARD",
+        postingIntent: createPostingIntent(
+          "PAYMENT_IN_OTHER",
+          "PAYMENT_IN",
+          [debitLine("CARD_BANK", fee), creditLine("OPERATING_EXPENSE", fee)],
+          feeRevComponents,
+        ),
+        postingSourceComponents: feeRevComponents,
+        dedupeKey: `CARD_BATCH_REV_FEE_IN:${settlementReference}`,
+        createdBy: actor.userId,
+        notes: `عكس عمولة المصرف (MDR) للتصفية ${settlementReference}: ${reason}`,
+      });
+    }
+
+    // وسم إيصالات التصفية الأصلية كـ REVERSED (مع بقائها في الحساب لتتصافى مع الإيصالات التعويضية).
+    const origReceiptIds = [
+      Number(cardOutOrig.id),
+      Number(treasuryInOrig.id),
+      ...(feeOrig ? [Number(feeOrig.id)] : []),
+    ];
+    await tx
+      .update(receipts)
+      .set({ status: "REVERSED" })
+      .where(inArray(receipts.id, origReceiptIds));
+
+    await recordIdempotencyKey(
+      tx,
+      "cardAccount.reverseBatchSettlement",
+      clientRequestId,
+      treasuryOutReceiptId,
+      payloadHash,
+    );
+
+    const afterRows = rowsOf(
+      await tx.execute(sql`
+        SELECT CAST(COALESCE(SUM(${SIGNED}), 0) AS CHAR) AS bal
+        FROM receipts r
+        WHERE ${accountWhere("CARD")} AND r.branchId = ${branchId}
+      `),
+    );
+
+    return {
+      settlementReference,
+      reversalReference,
+      branchId,
+      grossAmount: toDbMoney(gross),
+      feeAmount: toDbMoney(fee),
+      netTreasuryAmount: toDbMoney(net),
+      treasuryOutReceiptId,
+      cardInReceiptId,
+      feeReversalReceiptId,
+      cardBalanceAfter: toDbMoney(money(afterRows[0]?.bal ?? 0)),
+      treasuryBalanceAfter: toDbMoney(await getTreasuryBalance(tx, branchId)),
     };
   });
 }

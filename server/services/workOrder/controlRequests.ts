@@ -65,7 +65,7 @@ function emitWorkOrderControlRealtime(
   }
 }
 import { workOrderFeeHeldNet } from "./deliveryFeeRefund";
-import { assertWorkOrderBranch, loadWorkOrder } from "./helpers";
+import { assertWorkOrderBranch, loadWorkOrder, stalePendingWorkOrderControlsTx } from "./helpers";
 import { cancelWorkOrderInTx, type WorkOrderCancelMaterialDecision } from "./cancel";
 import { setWorkOrderMaterialsInTx } from "./materials";
 import { reopenWorkOrderStatusInTx, type ReopenStatusMaterialDecision } from "./reopenStatus";
@@ -224,6 +224,44 @@ export async function requestWorkOrderControl(
     assertWorkOrderBranch(wo, actor);
     if (Number(wo.version) !== input.baseVersion) {
       throw new TRPCError({ code: "CONFLICT", message: "تغيّر أمر الشغل منذ فتحه — حدّث الصفحة قبل إرسال الطلب" });
+    }
+    // وسم أي طلبات تحكم معلّقة على نسخ أقدم بـ STALE تلقائياً، ومنع تكرار طلب معلّق على نفس النسخة.
+    const existingPendingForWo = await tx
+      .select({ id: workOrderControlRequests.id, baseVersion: workOrderControlRequests.baseVersion })
+      .from(workOrderControlRequests)
+      .where(
+        and(
+          eq(workOrderControlRequests.workOrderId, input.workOrderId),
+          eq(workOrderControlRequests.status, "PENDING"),
+        ),
+      )
+      .for("update");
+    const outdatedIds = existingPendingForWo
+      .filter((r) => Number(r.baseVersion) !== Number(wo.version))
+      .map((r) => Number(r.id));
+    if (outdatedIds.length > 0) {
+      await tx
+        .update(workOrderControlRequests)
+        .set({
+          status: "STALE",
+          reviewedBy: actor.userId,
+          reviewedAt: new Date(),
+          reviewNote: "تغيّرت نسخة أمر الشغل قبل المراجعة؛ أُغلق الطلب القديم تلقائياً",
+        })
+        .where(inArray(workOrderControlRequests.id, outdatedIds));
+    }
+    const activeSameVersion = existingPendingForWo.find(
+      (r) => Number(r.baseVersion) === Number(wo.version),
+    );
+    if (activeSameVersion) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "يوجد طلب تحكم معلّق على أمر الشغل بالفعل",
+          why: `الطلب رقم #${activeSameVersion.id} ما زال بانتظار المراجعة على نفس نسخة الأمر`,
+          doThis: "انتظر حسم الطلب القائم من المدير أو اسحب طلبك من صفحة أمر الشغل قبل إرسال طلب جديد",
+        }),
+      });
     }
     if (input.requestType === "CANCEL") {
       if (wo.invoiceId != null) {
@@ -410,11 +448,24 @@ export async function requestWorkOrderControl(
     const row = await loadExistingByKey(tx, requestKey);
     return { ...row!, workOrderStatus: wo.status, replayed: false as const };
   }, { gate: "NONE" }));
-  const approved = await autoDecideForActiveOwner(actor, {
-    kind: "workOrder.control.approve",
-    id: Number(result.id),
-    reason,
-  });
+  let approved = false;
+  try {
+    approved = await autoDecideForActiveOwner(actor, {
+      kind: "workOrder.control.approve",
+      id: Number(result.id),
+      reason,
+    });
+  } catch (error) {
+    // منع بقاء طلب معلّق يتيم عند فشل التنفيذ التلقائي الفوري للمالك (مثل نقص رصيد الدرج).
+    if (!result.replayed) {
+      await withdrawWorkOrderControlRequest(
+        Number(result.id),
+        actor,
+        "سحب تلقائي: تعذّر تنفيذ طلب المالك المباشر ولم يتغيّر شيء",
+      ).catch(() => undefined);
+    }
+    throw error;
+  }
   if (!approved && !result.replayed) {
     emitWorkOrderControlRealtime(
       input.workOrderId,
@@ -451,6 +502,48 @@ export async function listPendingWorkOrderControls(actor: Actor & { role?: strin
     .leftJoin(controlRequestAssignee, eq(controlRequestAssignee.id, workOrders.assignedTo))
     .where(where)
     .orderBy(desc(workOrderControlRequests.id));
+}
+
+export async function listWorkOrderControlsForOrder(
+  workOrderId: number,
+  actor: Actor & { role?: string; isOwner?: boolean },
+) {
+  const db = requireDb();
+  const [wo] = await db
+    .select({ id: workOrders.id, branchId: workOrders.branchId, version: workOrders.version })
+    .from(workOrders)
+    .where(eq(workOrders.id, workOrderId))
+    .limit(1);
+  if (!wo) return [];
+  assertWorkOrderBranch(wo, actor);
+  const canSeeAll = actor.isOwner === true || actor.role === "admin" || actor.role === "manager";
+  const rows = await db
+    .select({
+      id: workOrderControlRequests.id,
+      workOrderId: workOrderControlRequests.workOrderId,
+      requestType: workOrderControlRequests.requestType,
+      status: workOrderControlRequests.status,
+      baseVersion: workOrderControlRequests.baseVersion,
+      reason: workOrderControlRequests.reason,
+      requestedBy: workOrderControlRequests.requestedBy,
+      requestedByName: users.name,
+      createdAt: workOrderControlRequests.createdAt,
+    })
+    .from(workOrderControlRequests)
+    .innerJoin(users, eq(users.id, workOrderControlRequests.requestedBy))
+    .where(
+      and(
+        eq(workOrderControlRequests.workOrderId, workOrderId),
+        eq(workOrderControlRequests.status, "PENDING"),
+        canSeeAll ? undefined : eq(workOrderControlRequests.requestedBy, actor.userId),
+      ),
+    )
+    .orderBy(desc(workOrderControlRequests.id));
+  return rows.map((row) => ({
+    ...row,
+    isOutdated: Number(row.baseVersion) !== Number(wo.version),
+    canWithdraw: Number(row.requestedBy) === Number(actor.userId),
+  }));
 }
 
 export async function getWorkOrderControlRequest(id: number, actor: Actor & { role?: string }) {
@@ -556,6 +649,32 @@ export async function approveWorkOrderControlRequest(
     assertRequestBranch(requestSnapshot, actor);
 
     const earlyOverride = normalizedRefundOverride(refundOverride, requestSnapshot.requestType as WorkOrderControlType);
+    // فحص تقادم النسخة قبل قفل الورديات/الإيصالات (خصوصاً لـ REVERSE_DELIVERY حين تكون الوردية قد أُغلقت)
+    // حتى يُوسَم الطلب STALE نظيفاً بدلاً من رمي PRECONDITION_FAILED وبقائه عالقاً.
+    if (requestSnapshot.status === "PENDING") {
+      const [liveVersionRow] = await tx
+        .select({ version: workOrders.version })
+        .from(workOrders)
+        .where(eq(workOrders.id, Number(requestSnapshot.workOrderId)))
+        .limit(1);
+      if (liveVersionRow && Number(liveVersionRow.version) !== Number(requestSnapshot.baseVersion)) {
+        const [lockedStaleReq] = await tx
+          .select({ id: workOrderControlRequests.id, status: workOrderControlRequests.status })
+          .from(workOrderControlRequests)
+          .where(eq(workOrderControlRequests.id, id))
+          .for("update")
+          .limit(1);
+        if (lockedStaleReq?.status === "PENDING") {
+          await tx.update(workOrderControlRequests).set({
+            status: "STALE",
+            reviewedBy: actor.userId,
+            reviewedAt: new Date(),
+            reviewNote: note ?? "تغيّرت نسخة أمر الشغل قبل الاعتماد",
+          }).where(eq(workOrderControlRequests.id, id));
+          return { stale: true as const };
+        }
+      }
+    }
     let reverseLocks: Awaited<ReturnType<typeof lockReverseDeliveryApprovalResourcesInTx>> | undefined;
     // REVERSE_DELIVERY: لا نقفل مستند الطلب قبل مصدر النقد. الطلب النهائي لا يحتاج مورداً
     // مالياً؛ أما PENDING فيقفل cash/receipts → workOrder ثم يعيد قفل الطلب والتحقق منه.
@@ -698,6 +817,13 @@ export async function approveWorkOrderControlRequest(
       reviewNote: note,
       appliedAt: reviewedAt,
     }).where(eq(workOrderControlRequests.id, id));
+    await stalePendingWorkOrderControlsTx(
+      tx,
+      Number(request.workOrderId),
+      actor.userId,
+      `اعتُمد طلب تحكم آخر (#${id}) على أمر الشغل؛ أصبح هذا الطلب متقادماً`,
+      id,
+    );
     await recordWorkOrderEvent(tx, {
       workOrderId: Number(request.workOrderId),
       eventType: "CONTROL_APPROVED",

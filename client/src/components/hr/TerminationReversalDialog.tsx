@@ -43,7 +43,15 @@ export interface TerminationReversalDialogProps {
     reversalDate: string;
   }) => void;
   onSubmitRecognitionReversal: (input: { id: number; reason: string }) => void;
-  onSubmitReissue: (input: { id: number; reason: string }) => void;
+  onSubmitReissue: (input: {
+    id: number;
+    reason: string;
+    paymentMethod?: "CASH" | "CARD" | "TRANSFER" | "WALLET";
+    cashBucket?: "TREASURY" | "DRAWER" | null;
+    shiftId?: number | null;
+    cardLastFour?: string;
+    referenceNumber?: string;
+  }) => void;
 }
 
 export function TerminationReversalDialog({
@@ -102,7 +110,30 @@ export function TerminationReversalDialog({
     } else if (target.mode === "recognition") {
       onSubmitRecognitionReversal({ id: target.id, reason: reason.trim() });
     } else {
-      onSubmitReissue({ id: target.id, reason: reason.trim() });
+      if (!isEmployeePaymentRailValid(rail)) {
+        return notify.warn(
+          rail.paymentMethod === "CASH"
+            ? "حدّد مصدر الصرف البديل (خزينة الفرع أو وردية مفتوحة صالحة)."
+            : rail.paymentMethod === "CARD"
+              ? "أدخل آخر 4 أرقام للبطاقة أو مرجع العملية."
+              : "مرجع الصرف إلزامي للطريقة غير النقدية.",
+        );
+      }
+      onSubmitReissue({
+        id: target.id,
+        reason: reason.trim(),
+        paymentMethod: rail.paymentMethod,
+        cashBucket: rail.paymentMethod === "CASH" ? rail.cashBucket : null,
+        shiftId:
+          rail.paymentMethod === "CASH" && rail.cashBucket === "DRAWER"
+            ? rail.shiftId
+            : null,
+        cardLastFour:
+          rail.paymentMethod === "CARD" && rail.cardLastFour.trim()
+            ? rail.cardLastFour.trim()
+            : undefined,
+        referenceNumber: rail.referenceNumber.trim() || undefined,
+      });
     }
   };
 
@@ -149,6 +180,18 @@ export function TerminationReversalDialog({
                 />
               </div>
             </div>
+          )}
+          {target?.mode === "reissue" && (
+            <EmployeePaymentRailFields
+              idPrefix="termination-reissue"
+              direction="OUT"
+              branchId={target.branchId}
+              amount={target.settlementAmount}
+              isOwner={isOwner}
+              value={rail}
+              onChange={setRail}
+              disabled={isPending}
+            />
           )}
           <div className="space-y-1">
             <Label htmlFor="termination-reversal-reason">سبب العكس الموثق</Label>

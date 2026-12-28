@@ -857,6 +857,7 @@ export const offlineRouter = router({
       z.object({
         id: z.number().int().positive(),
         targetShiftId: z.number().int().positive(),
+        approvePriceOverride: z.boolean().optional(),
       }),
     )
     .mutation(async ({ input, ctx }) => {
@@ -870,6 +871,7 @@ export const offlineRouter = router({
           isOwner: Boolean(ctx.user.isOwner),
         },
         ctx,
+        { approvePriceOverride: input.approvePriceOverride === true },
       );
     }),
 

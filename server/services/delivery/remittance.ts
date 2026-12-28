@@ -12,7 +12,7 @@ import {
   recordAssignedChargeRemittanceTx,
   settleLegacyRemittedChargesTx,
 } from "../fulfillment/chargeDelivery";
-import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { appErrorMessage } from "@shared/errors";
 import {
   isShortfallReason,
@@ -22,20 +22,28 @@ import {
 } from "@shared/shortfallReason";
 import {
   accountingEntries,
+  deliveryCompanyStatementBatches,
+  deliveryCompanyStatements,
   deliveryConsignments,
+  deliveryLedgerEntries,
   deliveryParties,
   deliveryRemittanceLines,
   deliveryRemittances,
   deliveryShipmentMembers,
   invoices,
   receipts,
+  shifts,
 } from "../../../drizzle/schema";
+import { fulfillmentChargePayments } from "../../../drizzle/fulfillmentSchema";
 import type { Tx } from "../../db";
 import { extractInsertId } from "../../lib/insertId";
+import { logAuditTx } from "../auditService";
+import { assertPeriodOpen } from "../periodLockService";
 import {
   createPostingIntent,
   creditLine,
   debitLine,
+  signedPostingLines,
 } from "../accounting/postingEngine";
 import {
   appendDeliveryEvent,
@@ -974,6 +982,7 @@ export async function recordDeliveryRemittanceInTx(
       input.shortfall == null);
   let feeBudget = declaredDeduction.gt(0) ? declaredDeduction : collectedTotal;
   let fullFeesTotal = new Decimal(0);
+  let uncoveredSimpleFeeShortfall = new Decimal(0);
   const offsets = new Map<
     number,
     { amount: Decimal; cash: Decimal; totalCash: Decimal; due: Decimal }
@@ -1019,6 +1028,12 @@ export async function recordDeliveryRemittanceInTx(
     // A commission replaces the whole fee. Defer a split quote instead of inventing a rate.
     assertFeeWithholdingCapacity(due, quotedCash, cap);
     const totalCash = Decimal.min(quotedCash, cap);
+    if (quotedCash.eq(due) && batchAvailable.lt(quotedCash) && cap.eq(batchAvailable)) {
+      // عند 0 < COD < deliveryFee بلا قاعدة عمولة: يُستقطع المتاح من النقد ويُترك فرق الأجرة مستحقاً للصرف النقدي.
+      uncoveredSimpleFeeShortfall = round2(
+        uncoveredSimpleFeeShortfall.plus(quotedCash.minus(totalCash)),
+      );
+    }
     const amount = quotedCash.lt(due) ? due : totalCash;
     if (amount.lte(0)) continue;
     const ownAvail = remainingWorkCash.get(w.id) ?? money(0);
@@ -1161,6 +1176,12 @@ export async function recordDeliveryRemittanceInTx(
     assertFeeWithholdingCapacity(due, quotedCash, cap);
     fullFeesTotal = round2(fullFeesTotal.plus(quotedCash));
     const totalCash = Decimal.min(quotedCash, cap);
+    if (quotedCash.eq(due) && batchAvailable.lt(quotedCash) && cap.eq(batchAvailable)) {
+      // عند 0 < COD < deliveryFee بلا قاعدة عمولة: يُستقطع المتاح من النقد ويُترك فرق الأجرة مستحقاً للصرف النقدي.
+      uncoveredSimpleFeeShortfall = round2(
+        uncoveredSimpleFeeShortfall.plus(quotedCash.minus(totalCash)),
+      );
+    }
     const amount = quotedCash.lt(due) ? due : totalCash;
     if (amount.lte(0)) continue;
     let left = totalCash;
@@ -1195,9 +1216,12 @@ export async function recordDeliveryRemittanceInTx(
   }
   feesTotal = round2(feesTotal.plus(detachedTotal).plus(zeroCodFeeTotal));
   fullFeesTotal = round2(fullFeesTotal.plus(detachedTotal));
-  if (input.requireFullShipment && !feesTotal.eq(fullFeesTotal)) {
+  const expectedWithheldFees = round2(
+    Decimal.max(0, fullFeesTotal.minus(uncoveredSimpleFeeShortfall)),
+  );
+  if (input.requireFullShipment && !feesTotal.eq(expectedWithheldFees)) {
     throw new TRPCError({ code: "PRECONDITION_FAILED", message: appErrorMessage({
-      what: "تعذر تسوية أجور الشحنات المحددة", why: `الأجور المستحقة لهذه الدفعة ${fullFeesTotal.toFixed(2)} د.ع ولا يمكن حسمها جزئياً`,
+      what: "تعذر تسوية أجور الشحنات المحددة", why: `الأجور المستحقة لهذه الدفعة ${expectedWithheldFees.toFixed(2)} د.ع ولا يمكن حسمها جزئياً`,
       doThis: "طابق أجور هذه الدفعة كاملة أو سوّ الأجرة من مسارها المستقل قبل التوريد",
     }) });
   }
@@ -2037,4 +2061,662 @@ export async function recordDeliveryRemittanceInTx(
     receiptInId,
     idempotentReplay: false as const,
   };
+}
+
+export interface ReverseDeliveryRemittanceInput {
+  remittanceId: number;
+  reason: string;
+  clientRequestId: string;
+}
+
+/**
+ * عكس سند توريد توصيل موثّق (إلحاقيّ بالكامل — بلا حذف سجلات تاريخية):
+ * يعكس الإيصالات والقيود المحاسبية وذمم الفواتير وعهدة جهة التوصيل ويعيد الإرساليات لحالتها السابقة
+ * ويحرّر رقم كشف الشركة لإعادة الإدخال الصحيح.
+ */
+export async function reverseDeliveryRemittance(
+  input: ReverseDeliveryRemittanceInput,
+  actor: DeliveryTxActor,
+) {
+  const reason = input.reason.trim();
+  if (reason.length < 3 || reason.length > 500) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "سبب عكس سند التوريد غير صالح",
+        why: "يجب توثيق سبب العكس بوضوح (بين 3 و500 حرف).",
+        doThis: "أدخل سبب العكس ثم أعد المحاولة.",
+      }),
+    });
+  }
+  if (
+    actor.isOwner !== true &&
+    actor.role !== "admin" &&
+    actor.role !== "manager"
+  ) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "لا تملك صلاحية عكس سند توريد التوصيل",
+        why: "عكس التوريد المرحَّل صلاحية محصورة بالمدير أو المالك.",
+        doThis: "اطلب من مدير الفرع أو المالك تنفيذ عكس التوريد.",
+      }),
+    });
+  }
+
+  const remittanceId = Number(input.remittanceId);
+  const payloadHash = idempotencyHash({
+    remittanceId,
+    reason,
+    op: "reverseRemittance",
+  });
+
+  return withTx(async (tx) => {
+    const replay = await checkIdempotency(
+      tx,
+      "delivery.remit.reverse",
+      input.clientRequestId,
+      payloadHash,
+      { forUpdate: true },
+    );
+    if (replay != null) {
+      return {
+        remittanceId,
+        reversed: true as const,
+        idempotentReplay: true as const,
+      };
+    }
+
+    const [preview] = await tx
+      .select()
+      .from(deliveryRemittances)
+      .where(eq(deliveryRemittances.id, remittanceId))
+      .limit(1);
+    if (!preview) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "سند التوريد غير موجود",
+          why: `لم يُعثر على سند توريد بالمعرّف #${remittanceId}.`,
+          doThis: "حدّث سجل التوريدات واختر سنداً قائماً.",
+        }),
+      });
+    }
+    const crossBranch = actor.isOwner === true || actor.role === "admin";
+    if (!crossBranch && Number(preview.branchId) !== Number(actor.branchId ?? 0)) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "سند التوريد يتبع فرعاً آخر",
+          why: `سند التوريد ${preview.remittanceNumber} مسجّل على الفرع #${preview.branchId}.`,
+          doThis: "نفّذ العكس من الفرع المختص أو عبر حساب المالك.",
+        }),
+      });
+    }
+
+    await assertPeriodOpen(tx, preview.receivedAt);
+    await assertPeriodOpen(tx, new Date());
+
+    // قفل الوردية/الخزينة إذا كان التوريد نقدياً قبل قفل الجهة (نفس ترتيب الأقفال لمنع deadlock).
+    if (preview.shiftId != null) {
+      const [origShift] = await tx
+        .select({ id: shifts.id, status: shifts.status, branchId: shifts.branchId })
+        .from(shifts)
+        .where(eq(shifts.id, Number(preview.shiftId)))
+        .for("update")
+        .limit(1);
+      if (!origShift || origShift.status !== "OPEN") {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: `تعذّر عكس التوريد ${preview.remittanceNumber} بعد إغلاق الوردية`,
+            why: `الوردية المستلِمة للنقد (#${preview.shiftId}) لم تعد مفتوحة؛ لا يجوز تعديل نقد وردية مغلقة.`,
+            doThis: "سجّل تسوية محاسبية/مستند تصحيح مستقل في الوردية الحالية أو راجع المحاسب.",
+          }),
+        });
+      }
+      await lockCashSourceForUpdate(tx, {
+        branchId: Number(preview.branchId),
+        cashBucket: "DRAWER",
+        shiftId: Number(preview.shiftId),
+      });
+    } else if (preview.receiptInId != null || preview.receiptOutId != null) {
+      await lockCashSourceForUpdate(tx, {
+        branchId: Number(preview.branchId),
+        cashBucket: "TREASURY",
+        shiftId: null,
+      });
+    }
+
+    await tx
+      .select({ id: deliveryParties.id })
+      .from(deliveryParties)
+      .where(eq(deliveryParties.id, Number(preview.partyId)))
+      .for("update")
+      .limit(1);
+
+    const [remit] = await tx
+      .select()
+      .from(deliveryRemittances)
+      .where(eq(deliveryRemittances.id, remittanceId))
+      .for("update")
+      .limit(1);
+    if (!remit) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "سند التوريد غير موجود",
+          why: `تعذّر قفل سند التوريد #${remittanceId}.`,
+          doThis: "حدّث السجل وأعد المحاولة.",
+        }),
+      });
+    }
+    if ((remit.notes ?? "").includes(`[REVERSED:${remittanceId}]`)) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: `سند التوريد ${remit.remittanceNumber} معكوس سلفاً`,
+          why: "لا يمكن عكس نفس سند التوريد أكثر من مرة.",
+          doThis: "حدّث السجل؛ الإرساليات أُعيدت بالفعل.",
+        }),
+      });
+    }
+
+    const lines = await tx
+      .select()
+      .from(deliveryRemittanceLines)
+      .where(eq(deliveryRemittanceLines.remittanceId, remittanceId))
+      .orderBy(asc(deliveryRemittanceLines.consignmentId))
+      .for("update");
+    const cnIds = Array.from(new Set(lines.map((l) => Number(l.consignmentId))));
+    const cnRows = cnIds.length
+      ? await tx
+          .select()
+          .from(deliveryConsignments)
+          .where(inArray(deliveryConsignments.id, cnIds))
+          .orderBy(asc(deliveryConsignments.id))
+          .for("update")
+      : [];
+    const cnMap = new Map(cnRows.map((c) => [Number(c.id), c]));
+
+    for (const c of cnRows) {
+      if (c.remittanceId != null && Number(c.remittanceId) !== remittanceId) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: `تعذّر عكس التوريد ${remit.remittanceNumber}`,
+            why: `الإرسالية ${c.consignmentNumber} ارتبطت بتوريد لاحق (#${c.remittanceId})؛ عكس التوريد الأقدم يكسر تسلسل التسوية.`,
+            doThis: "اعكس التوريد الأحدث أولاً أو سوِّ الفرق عبر تسوية مستقلة.",
+          }),
+        });
+      }
+      if (["CANCELLED", "RETURNED", "WRITTEN_OFF"].includes(c.status)) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: `تعذّر عكس التوريد ${remit.remittanceNumber}`,
+            why: `الإرسالية ${c.consignmentNumber} انتقلت إلى حالة نهائية (${c.status}) بعد التوريد.`,
+            doThis: "لا يمكن عكس توريد إرسالية أُلغيت أو أُرجعت أو شُطبت.",
+          }),
+        });
+      }
+    }
+
+    const relatedReceipts = await tx
+      .select()
+      .from(receipts)
+      .where(
+        and(
+          eq(receipts.branchId, Number(remit.branchId)),
+          or(
+            ...(remit.receiptInId != null ? [eq(receipts.id, Number(remit.receiptInId))] : []),
+            ...(remit.receiptOutId != null ? [eq(receipts.id, Number(remit.receiptOutId))] : []),
+            eq(receipts.referenceNumber, remit.remittanceNumber),
+            eq(receipts.referenceNumber, `${remit.remittanceNumber}-RND`),
+            eq(receipts.referenceNumber, `CUST-OVERPAY-${remit.remittanceNumber}`),
+          ),
+        ),
+      )
+      .for("update");
+    const relatedReceiptIds = relatedReceipts.map((r) => Number(r.id));
+
+    if (relatedReceiptIds.length > 0) {
+      const [chargeRemit] = await tx
+        .select({ id: fulfillmentChargePayments.id })
+        .from(fulfillmentChargePayments)
+        .where(
+          and(
+            inArray(fulfillmentChargePayments.receiptId, relatedReceiptIds),
+            eq(fulfillmentChargePayments.kind, "COURIER_REMITTANCE"),
+          ),
+        )
+        .limit(1);
+      if (chargeRemit) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: `تعذّر عكس التوريد ${remit.remittanceNumber}`,
+            why: "التوريد مرتبط بدفعة أجور تجهيز مسجّلة على الإيصال ولا يمكن عكسها آلياً.",
+            doThis: "راجع تسوية أجور التجهيز المرتبطة أولاً مع المحاسب.",
+          }),
+        });
+      }
+    }
+
+    if (
+      relatedReceipts.some(
+        (r) => r.referenceNumber === `CUST-OVERPAY-${remit.remittanceNumber}`,
+      )
+    ) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: `تعذّر عكس التوريد ${remit.remittanceNumber}`,
+          why: "التوريد يتضمن رصيد فائض مضاف لحساب العميل؛ عكسه الآلي قد يضرب استخداماً لاحقاً للرصيد.",
+          doThis: "راجع رصيد العميل وسوِّ التصحيح عبر سند تسوية محاسبي مستقل.",
+        }),
+      });
+    }
+
+    // (1) عكس الإيصالات النقدية والبطاقية بإدراج إيصالات تعويضية إلحاقية ووسم الأصل REVERSED
+    for (const r of relatedReceipts) {
+      if (r.status !== "COMPLETED") continue;
+      const amt = round2(money(r.amount));
+      if (amt.lte(0)) continue;
+      if (r.paymentMethod === "CASH") {
+        const bucket = (r.cashBucket ?? (r.shiftId != null ? "DRAWER" : "TREASURY")) as
+          | "DRAWER"
+          | "TREASURY";
+        const reverseDir = r.direction === "IN" ? "OUT" : "IN";
+        if (reverseDir === "OUT") {
+          if (bucket === "TREASURY") {
+            assertTreasuryOutException("DELIVERY_REMITTANCE_CLEARING");
+          }
+          await assertCashOutAvailable(tx, {
+            branchId: Number(remit.branchId),
+            cashBucket: bucket,
+            shiftId: r.shiftId != null ? Number(r.shiftId) : null,
+            amount: amt,
+            operation: `عكس سند توريد ${remit.remittanceNumber}`,
+          });
+        }
+        await tx.insert(receipts).values({
+          branchId: Number(remit.branchId),
+          shiftId: r.shiftId != null ? Number(r.shiftId) : null,
+          direction: reverseDir,
+          amount: toDbMoney(amt),
+          paymentMethod: "CASH",
+          cashBucket: bucket,
+          status: "COMPLETED",
+          approvalStatus: "APPROVED",
+          approvedBy: actor.userId,
+          approvedAt: new Date(),
+          referenceNumber: `REV-${remit.remittanceNumber}`,
+          partyType: r.partyType ?? "OTHER",
+          partyId: r.partyId ?? null,
+          description: `عكس إيصال توريد ${remit.remittanceNumber} (#${r.id}) — ${reason}`.slice(0, 500),
+          createdBy: actor.userId,
+        });
+      }
+      await tx
+        .update(receipts)
+        .set({ status: "REVERSED" })
+        .where(eq(receipts.id, Number(r.id)));
+    }
+
+    // (2) عكس القيود المحاسبية المرتبطة بسند التوريد وإعادة أرصدة الفواتير/العملاء
+    const remitEntries = await tx
+      .select()
+      .from(accountingEntries)
+      .where(
+        and(
+          eq(accountingEntries.branchId, Number(remit.branchId)),
+          or(
+            ...(relatedReceiptIds.length > 0
+              ? [inArray(accountingEntries.receiptId, relatedReceiptIds)]
+              : []),
+            sql`${accountingEntries.dedupeKey} LIKE ${`DELIVERY_REMIT:%:${remittanceId}`}`,
+            sql`${accountingEntries.dedupeKey} LIKE ${`PAYMENT_IN:REMIT:%:${remittanceId}`}`,
+            eq(accountingEntries.dedupeKey, `DLV-STMT-DEDUCTION:${remittanceId}`),
+            sql`${accountingEntries.dedupeKey} LIKE ${`DLV-REMIT-ROUNDING-%:${remittanceId}`}`,
+            sql`${accountingEntries.dedupeKey} LIKE ${`%:REMIT:${remittanceId}`}`,
+          ),
+        ),
+      );
+    const receiptById = new Map(relatedReceipts.map((r) => [Number(r.id), r]));
+    for (const entry of remitEntries) {
+      const entryAmt = round2(money(entry.amount));
+      if (entryAmt.isZero()) continue;
+      const revAmt = entryAmt.neg();
+      const linkedReceipt =
+        entry.receiptId != null ? receiptById.get(Number(entry.receiptId)) : undefined;
+      const entryMethod =
+        linkedReceipt?.paymentMethod ??
+        relatedReceipts[0]?.paymentMethod ??
+        "CASH";
+      const origBucket =
+        entryMethod === "CASH"
+          ? ((linkedReceipt?.cashBucket ??
+              (remit.shiftId != null ? "DRAWER" : "TREASURY")) as
+              | "DRAWER"
+              | "TREASURY")
+          : null;
+      const cashOrCardRole = paymentAccountRole(
+        entryMethod === "CARD" ? "CARD" : "CASH",
+        origBucket,
+        entry.entryType === "PAYMENT_OUT" ? "OUT" : "IN",
+      );
+      if (entry.entryType === "DELIVERY_REMIT") {
+        const revRemitSrc = {
+          roleDebits: { [cashOrCardRole]: revAmt },
+          roleCredits: { DELIVERY_FLOAT: revAmt },
+        };
+        await postEntry(tx, {
+          entryType: "DELIVERY_REMIT",
+          dedupeKey: `REV:DELIVERY_REMIT:${entry.id}:${remittanceId}`,
+          branchId: Number(remit.branchId),
+          invoiceId: entry.invoiceId != null ? Number(entry.invoiceId) : null,
+          deliveryPartyId: Number(remit.partyId),
+          amount: revAmt,
+          paymentMethod: entryMethod,
+          notes: `عكس قيد توريد ${remit.remittanceNumber} — ${reason}`,
+          postingIntent: createPostingIntent(
+            "DELIVERY_REMIT_COD",
+            "DELIVERY_REMIT",
+            signedPostingLines(cashOrCardRole, "DELIVERY_FLOAT", revAmt),
+            revRemitSrc,
+          ),
+          postingSourceComponents: revRemitSrc,
+        });
+      } else if (entry.entryType === "PAYMENT_IN" && String(entry.dedupeKey ?? "").startsWith("PAYMENT_IN:REMIT:")) {
+        const revPayInSrc = {
+          roleDebits: { DELIVERY_FLOAT: revAmt },
+          roleCredits: { AR: revAmt },
+        };
+        await postEntry(tx, {
+          entryType: "PAYMENT_IN",
+          dedupeKey: `REV:PAYMENT_IN:${entry.id}:${remittanceId}`,
+          branchId: Number(remit.branchId),
+          invoiceId: entry.invoiceId != null ? Number(entry.invoiceId) : null,
+          customerId: entry.customerId != null ? Number(entry.customerId) : null,
+          deliveryPartyId: Number(remit.partyId),
+          amount: revAmt,
+          notes: `عكس تسوية فاتورة لتوريد ${remit.remittanceNumber} — ${reason}`,
+          postingIntent: createPostingIntent(
+            "PAYMENT_IN_CUSTOMER",
+            "PAYMENT_IN",
+            signedPostingLines("DELIVERY_FLOAT", "AR", revAmt),
+            revPayInSrc,
+          ),
+          postingSourceComponents: revPayInSrc,
+        });
+        if (entry.invoiceId != null) {
+          const [inv] = await tx
+            .select()
+            .from(invoices)
+            .where(eq(invoices.id, Number(entry.invoiceId)))
+            .for("update")
+            .limit(1);
+          if (inv) {
+            const nextPaid = round2(Decimal.max(0, money(inv.paidAmount).minus(entryAmt)));
+            await tx
+              .update(invoices)
+              .set({
+                paidAmount: toDbMoney(nextPaid),
+                status: computeInvoiceStatus(
+                  String(inv.total),
+                  toDbMoney(nextPaid),
+                  String(inv.returnedTotal ?? "0"),
+                ),
+              })
+              .where(eq(invoices.id, Number(inv.id)));
+            if (inv.customerId != null) {
+              await adjustCustomerBalance(tx, Number(inv.customerId), entryAmt);
+            }
+          }
+        }
+      } else if (entry.entryType === "DELIVERY_FEE" || entry.entryType === "DELIVERY_FEE_HELD") {
+        const counter = "COURIER_PAYABLE";
+        const revFeeSrc = {
+          roleDebits: { [counter]: revAmt },
+          roleCredits: { [cashOrCardRole]: revAmt },
+        };
+        await postEntry(tx, {
+          entryType: entry.entryType,
+          dedupeKey: `REV:FEE:${entry.id}:${remittanceId}`,
+          branchId: Number(remit.branchId),
+          invoiceId: entry.invoiceId != null ? Number(entry.invoiceId) : null,
+          deliveryPartyId: Number(remit.partyId),
+          amount: revAmt,
+          paymentMethod: entryMethod,
+          notes: `عكس مقاصة أجرة ضمن ${remit.remittanceNumber} — ${reason}`,
+          postingIntent: createPostingIntent(
+            entry.entryType === "DELIVERY_FEE_HELD"
+              ? "DELIVERY_FEE_HELD_PAYOUT"
+              : "DELIVERY_FEE_SETTLEMENT",
+            entry.entryType,
+            signedPostingLines(counter, cashOrCardRole, revAmt),
+            revFeeSrc,
+          ),
+          postingSourceComponents: revFeeSrc,
+        });
+      } else if (entry.entryType === "PAYMENT_OUT") {
+        const isRounding = String(entry.dedupeKey ?? "").includes("ROUNDING");
+        const expRole = isRounding ? "ROUNDING_DIFF" : "DELIVERY_EXPENSE";
+        const revPayOutSrc = {
+          roleDebits: { [expRole]: revAmt },
+          roleCredits: { [cashOrCardRole]: revAmt },
+        };
+        await postEntry(tx, {
+          entryType: "PAYMENT_OUT",
+          dedupeKey: `REV:PAYMENT_OUT:${entry.id}:${remittanceId}`,
+          branchId: Number(remit.branchId),
+          deliveryPartyId: Number(remit.partyId),
+          amount: revAmt,
+          cost: revAmt,
+          paymentMethod: entryMethod,
+          notes: `عكس استقطاع/تقريب توريد ${remit.remittanceNumber} — ${reason}`,
+          postingIntent: createPostingIntent(
+            "PAYMENT_OUT_EXPENSE",
+            "PAYMENT_OUT",
+            signedPostingLines(expRole, cashOrCardRole, revAmt),
+            revPayOutSrc,
+          ),
+          postingSourceComponents: revPayOutSrc,
+        });
+      }
+    }
+
+    // (3) عكس قيود دفتر التوصيل واستعادة عهدة الجهة والإرساليات
+    const ledgerRows = await tx
+      .select()
+      .from(deliveryLedgerEntries)
+      .where(eq(deliveryLedgerEntries.remittanceId, remittanceId));
+    const feeResetCnIds = new Set<number>();
+    for (const lr of ledgerRows) {
+      const amt = round2(money(lr.amount));
+      if (amt.lte(0)) continue;
+      if (lr.entryType === "COD_REMITTED" && lr.consignmentId != null) {
+        await adjustDeliveryBalance(tx, Number(remit.partyId), amt);
+        await appendDeliveryLedgerEntry(tx, {
+          eventKey: `CN:${lr.consignmentId}:COD_COLLECTED:REMIT_REV:${remittanceId}:${lr.id}`,
+          partyId: Number(remit.partyId),
+          consignmentId: Number(lr.consignmentId),
+          branchId: Number(remit.branchId),
+          entryType: "COD_COLLECTED",
+          amount: toDbMoney(amt),
+          actorUserId: actor.userId,
+          notes: `استعادة عهدة COD بعد عكس التوريد ${remit.remittanceNumber} — ${reason}`,
+        });
+      } else if (lr.entryType === "SHORTFALL_ASSIGNED") {
+        await adjustDeliveryBalance(tx, Number(remit.partyId), amt.neg());
+        await appendDeliveryLedgerEntry(tx, {
+          eventKey: `RM:${remittanceId}:SHORTFALL_SETTLED:REMIT_REV:${lr.id}`,
+          partyId: Number(remit.partyId),
+          consignmentId: lr.consignmentId != null ? Number(lr.consignmentId) : null,
+          branchId: Number(remit.branchId),
+          entryType: "SHORTFALL_SETTLED",
+          amount: toDbMoney(amt),
+          actorUserId: actor.userId,
+          notes: `عكس عجز توريد ${remit.remittanceNumber} — ${reason}`,
+        });
+      } else if (lr.entryType === "FEE_OFFSET" && lr.consignmentId != null) {
+        feeResetCnIds.add(Number(lr.consignmentId));
+        await appendDeliveryLedgerEntry(tx, {
+          eventKey: `CN:${lr.consignmentId}:FEE_EARNED:REMIT_REV:${remittanceId}:${lr.id}`,
+          partyId: Number(remit.partyId),
+          consignmentId: Number(lr.consignmentId),
+          branchId: Number(remit.branchId),
+          entryType: "FEE_EARNED",
+          amount: toDbMoney(amt),
+          actorUserId: actor.userId,
+          notes: `استعادة استحقاق الأجرة بعد عكس التوريد ${remit.remittanceNumber} — ${reason}`,
+        });
+      }
+    }
+
+    for (const line of lines) {
+      const cnId = Number(line.consignmentId);
+      const cn = cnMap.get(cnId);
+      if (!cn) continue;
+      const gross = round2(money(line.grossApplied));
+      const nextCollected = round2(Decimal.max(0, money(cn.collectedAmount).minus(gross)));
+      const [prevLine] = await tx
+        .select({ remittanceId: deliveryRemittanceLines.remittanceId })
+        .from(deliveryRemittanceLines)
+        .where(
+          and(
+            eq(deliveryRemittanceLines.consignmentId, cnId),
+            ne(deliveryRemittanceLines.remittanceId, remittanceId),
+          ),
+        )
+        .orderBy(desc(deliveryRemittanceLines.remittanceId))
+        .limit(1);
+      const nextStatus: ConsignmentStatus = nextCollected.gt(0) ? "PARTIAL" : "DISPATCHED";
+      const nextMoneyStatus = nextCollected.gt(0) ? ("PARTIAL" as const) : ("UNSETTLED" as const);
+      await tx
+        .update(deliveryConsignments)
+        .set({
+          collectedAmount: toDbMoney(nextCollected),
+          status: nextStatus,
+          moneyStatus: nextMoneyStatus,
+          remittanceId: prevLine ? Number(prevLine.remittanceId) : null,
+          settledAt: null,
+          ...(feeResetCnIds.has(cnId) ? { feeSettledAt: null } : {}),
+        })
+        .where(eq(deliveryConsignments.id, cnId));
+      await appendDeliveryEvent(tx, {
+        eventKey: `CN:${cnId}:REMITTANCE_REVERSED:${remittanceId}`,
+        consignmentId: cnId,
+        eventType: "REMITTANCE_REVERSED",
+        fromMoneyStatus: cn.moneyStatus,
+        toMoneyStatus: nextMoneyStatus,
+        actorUserId: actor.userId,
+        payload: {
+          remittanceId,
+          remittanceNumber: remit.remittanceNumber,
+          reversedGross: toDbMoney(gross),
+          reason,
+        },
+      });
+      if (cn.invoiceId != null) {
+        await syncInvoiceSadaqahInTx(tx, Number(cn.invoiceId), actor.userId);
+      }
+    }
+
+    // إعادة تعيين feeSettledAt لأي شحنة detached/zero-cod استُقطعت أجرتها ضمن هذا التوريد
+    for (const feeCnId of Array.from(feeResetCnIds)) {
+      if (cnMap.has(feeCnId)) continue;
+      await tx
+        .update(deliveryConsignments)
+        .set({ feeSettledAt: null })
+        .where(eq(deliveryConsignments.id, feeCnId));
+    }
+
+    // (4) تحرير رقم كشف الشركة ووسم سند التوريد بأنه معكوس
+    const [stmtBatch] = await tx
+      .select()
+      .from(deliveryCompanyStatementBatches)
+      .where(eq(deliveryCompanyStatementBatches.remittanceId, remittanceId))
+      .limit(1);
+    if (stmtBatch) {
+      const siblingBatches = await tx
+        .select({ id: deliveryCompanyStatementBatches.id })
+        .from(deliveryCompanyStatementBatches)
+        .where(
+          and(
+            eq(deliveryCompanyStatementBatches.statementId, Number(stmtBatch.statementId)),
+            ne(deliveryCompanyStatementBatches.remittanceId, remittanceId),
+          ),
+        );
+      await tx
+        .delete(deliveryCompanyStatementBatches)
+        .where(eq(deliveryCompanyStatementBatches.id, Number(stmtBatch.id)));
+      if (siblingBatches.length === 0) {
+        const [stmt] = await tx
+          .select()
+          .from(deliveryCompanyStatements)
+          .where(eq(deliveryCompanyStatements.id, Number(stmtBatch.statementId)))
+          .for("update")
+          .limit(1);
+        if (stmt) {
+          const voidSuffix = `#VOID-${remittanceId}`;
+          const voidedNumber = `${stmt.statementNumber.slice(0, Math.max(1, 64 - voidSuffix.length))}${voidSuffix}`;
+          await tx
+            .update(deliveryCompanyStatements)
+            .set({ statementNumber: voidedNumber })
+            .where(eq(deliveryCompanyStatements.id, Number(stmt.id)));
+        }
+      }
+    }
+
+    const revMarker = `[REVERSED:${remittanceId}] ${reason}`;
+    const nextNotes = remit.notes ? `${remit.notes}\n${revMarker}` : revMarker;
+    await tx
+      .update(deliveryRemittances)
+      .set({
+        companyStatementNumber: null,
+        notes: nextNotes,
+      })
+      .where(eq(deliveryRemittances.id, remittanceId));
+
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: Number(remit.branchId) },
+      {
+        action: "delivery.remit.reverse",
+        entityType: "deliveryRemittance",
+        entityId: remittanceId,
+        branchId: Number(remit.branchId),
+        oldValue: {
+          remittanceNumber: remit.remittanceNumber,
+          companyStatementNumber: remit.companyStatementNumber,
+          collectedTotal: remit.collectedTotal,
+          feesTotal: remit.feesTotal,
+          netRemitted: remit.netRemitted,
+        },
+        newValue: {
+          reversed: true,
+          reason,
+          restoredConsignmentCount: lines.length,
+        },
+      },
+    );
+
+    await recordIdempotencyKey(
+      tx,
+      "delivery.remit.reverse",
+      input.clientRequestId,
+      remittanceId,
+      payloadHash,
+    );
+
+    return {
+      remittanceId,
+      remittanceNumber: remit.remittanceNumber,
+      reversed: true as const,
+      restoredConsignmentCount: lines.length,
+      idempotentReplay: false as const,
+    };
+  });
 }

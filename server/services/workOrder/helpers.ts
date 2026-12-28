@@ -1,6 +1,6 @@
 import { TRPCError } from "@trpc/server";
-import { and, eq, like, notInArray, or } from "drizzle-orm";
-import { deliveryConsignments, invoices, workOrders } from "../../../drizzle/schema";
+import { and, eq, like, ne, notInArray, or } from "drizzle-orm";
+import { deliveryConsignments, invoices, workOrderControlRequests, workOrders } from "../../../drizzle/schema";
 import { nextTransactionTrackingNumber } from "../numbering";
 import { resolveInvoiceNumberTx } from "../sale/invoiceNumbering";
 import { formatDocumentNumber, stripDocPrefix } from "@shared/documentNumber";
@@ -279,6 +279,34 @@ async function resolveConsignmentNumber(
   return await nextConsignmentNumber(tx, branchId);
 }
 
+/**
+ * وسم طلبات التحكم المعلّقة المتقادمة على أمر شغل بحالة STALE تلقائياً عند تبدّل حالته أو نسخته.
+ */
+async function stalePendingWorkOrderControlsTx(
+  tx: Tx,
+  workOrderId: number,
+  actorUserId: number | null,
+  note: string,
+  excludeRequestId?: number | null,
+) {
+  const conds = [
+    eq(workOrderControlRequests.workOrderId, workOrderId),
+    eq(workOrderControlRequests.status, "PENDING"),
+  ];
+  if (excludeRequestId != null && Number(excludeRequestId) > 0) {
+    conds.push(ne(workOrderControlRequests.id, Number(excludeRequestId)));
+  }
+  await tx
+    .update(workOrderControlRequests)
+    .set({
+      status: "STALE",
+      reviewedBy: actorUserId,
+      reviewedAt: new Date(),
+      reviewNote: note.slice(0, 500),
+    })
+    .where(and(...conds));
+}
+
 export {
   nextWorkOrderNumber,
   loadWorkOrder,
@@ -289,4 +317,5 @@ export {
   assertNoLiveConsignment,
   resolveDeliveryInvoiceNumber,
   resolveConsignmentNumber,
+  stalePendingWorkOrderControlsTx,
 };

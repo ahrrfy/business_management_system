@@ -30,7 +30,7 @@ import { extractInsertId } from "../../lib/insertId";
 import { postEntry } from "../ledgerService";
 import { lockCashSourceForUpdate } from "../cash/cashAvailability";
 import { money, sumMoney, toDbMoney } from "../money";
-import type { Actor } from "../tx";
+import { withTx, type Actor } from "../tx";
 import { logAuditTx } from "../auditService";
 import { rethrowIfTransactionFatal } from "../../lib/txFatalError";
 import {
@@ -495,6 +495,49 @@ export async function requestAdjustment(
   const reason = input.reason.trim();
   if (!reason) throw new TRPCError({ code: "BAD_REQUEST", message: "سبب التعديل مطلوب" });
 
+  // إعادة إرسال بنفس مفتاح الطلب (idempotent replay)
+  const [replay] = await tx
+    .select({ id: digitalWalletTransactions.id, status: digitalWalletTransactions.status })
+    .from(digitalWalletTransactions)
+    .where(
+      and(
+        eq(digitalWalletTransactions.walletId, input.walletId),
+        eq(digitalWalletTransactions.type, "ADJUSTMENT"),
+        eq(digitalWalletTransactions.clientRequestId, input.clientRequestId),
+      ),
+    )
+    .limit(1);
+  if (replay) {
+    return {
+      transactionId: Number(replay.id),
+      autoApproved: replay.status === "ACTIVE",
+    };
+  }
+
+  // حارس منع تكرار طلب تعديل رصيد معلّق على نفس المحفظة
+  const [existingPending] = await tx
+    .select({ id: digitalWalletTransactions.id })
+    .from(digitalWalletTransactions)
+    .where(
+      and(
+        eq(digitalWalletTransactions.walletId, input.walletId),
+        eq(digitalWalletTransactions.type, "ADJUSTMENT"),
+        eq(digitalWalletTransactions.status, "PENDING_APPROVAL"),
+      ),
+    )
+    .for("update")
+    .limit(1);
+  if (existingPending) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: "تعذّر إنشاء طلب تعديل رصيد مكرر",
+        why: `يوجد بالفعل طلب تعديل رصيد معلّق (#${existingPending.id}) على هذه المحفظة`,
+        doThis: `احسم الطلب المعلّق #${existingPending.id} (اعتماداً أو رفضاً) قبل فتح طلب تعديل جديد`,
+      }),
+    });
+  }
+
   const res = await tx.insert(digitalWalletTransactions).values({
     walletId: input.walletId,
     branchId: Number(w.branchId),
@@ -926,6 +969,158 @@ export async function approveAndResolveVariance(
   // إذا لم يطابق الطلبُ الفرقَ أو المحفظةَ تتراجع المعاملة كلها، بما فيها الاعتماد وحركة الرصيد.
   await resolveVariance(tx, input, actor);
   return approved;
+}
+
+/**
+ * إغلاق أو إلغاء مطابقة محفظة رقمية مفتوحة الفرق (`VARIANCE_OPEN`) ناتجة عن خطأ إدخال في الرصيد الفعلي
+ * دون إجبار المستخدم على ترحيل قيود تعديل وهمية في الدفاتر.
+ * - محكومة بمالك النظام أو مدير مستقل عن مُدخِل المطابقة (`countedBy`).
+ * - عند `allowRecount = true` يُحذف الصف المفتوح بعد حفظ لقطة تدقيق كاملة لإتاحة إعادة المطابقة لليوم نفسه.
+ * - عند `allowRecount = false` (الافتراضي) يُغلق الصف بحالة `RESOLVED` مع وسم `[DISMISSED: ...]`.
+ */
+export async function dismissVarianceWithTx(
+  input: { reconciliationId: number; reason: string; allowRecount?: boolean },
+  actor: Actor,
+): Promise<{ reconciliationId: number; mode: "DISMISSED" | "VOIDED" }> {
+  return withTx((tx) => dismissVariance(tx, input, actor));
+}
+
+export async function dismissVariance(
+  tx: Tx,
+  input: { reconciliationId: number; reason: string; allowRecount?: boolean },
+  actor: Actor,
+): Promise<{ reconciliationId: number; mode: "DISMISSED" | "VOIDED" }> {
+  const reason = input.reason.trim();
+  if (reason.length < 5 || reason.length > 300) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تعذّر إغلاق أو إلغاء فرق مطابقة المحفظة",
+        why: "سبب الإجراء إلزامي ويجب أن يكون بين 5 و300 محرف",
+        doThis: "اكتب سبباً واضحاً يوثّق خطأ الإدخال في المطابقة ثم أعد المحاولة",
+      }),
+    });
+  }
+
+  const [rec] = await tx
+    .select()
+    .from(digitalWalletReconciliations)
+    .where(eq(digitalWalletReconciliations.id, input.reconciliationId))
+    .for("update");
+  if (!rec) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: appErrorMessage({
+        what: "تعذّر إغلاق أو إلغاء فرق مطابقة المحفظة",
+        why: `سجل المطابقة رقم ${input.reconciliationId} غير موجود`,
+        doThis: "حدّث قائمة مطابقات المحفظة واختر مطابقة قائمة",
+      }),
+    });
+  }
+  assertWalletBranch(Number(rec.branchId), actor);
+  if (rec.status !== "VARIANCE_OPEN") {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: "تعذّر إغلاق أو إلغاء فرق مطابقة المحفظة",
+        why: "المطابقة ليست في حالة فرق مفتوح ولا يمكن إلغاؤها بعد الإغلاق",
+        doThis: "حدّث شاشة المراجعة للتحقق من حالة المطابقة الحالية",
+      }),
+    });
+  }
+  if (/\[ADJUSTMENT:\d+\]/.test(rec.notes ?? "")) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: "تعذّر إغلاق أو إلغاء فرق مطابقة المحفظة",
+        why: "هذه المطابقة مرتبطة بالفعل بحركة تعديل رصيد معتمدة",
+        doThis: "راجع كشف المحفظة للتأكد من التعديل المرتبط بهذه المطابقة",
+      }),
+    });
+  }
+
+  const resolvedActor = await resolveApprovalActor(tx, actor);
+  if (!resolvedActor.isOwner && Number(rec.countedBy) === actor.userId) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذّر إغلاق أو إلغاء فرق مطابقة المحفظة",
+        why: "أنت من سجّلت المطابقة بنفسك؛ يلزم اعتماد مالك النظام أو مدير مستقل لإغلاقها دون تعديل مالي",
+        doThis: "اطلب من مالك النظام أو مدير آخر مستقل مراجعة وإغلاق هذه المطابقة",
+      }),
+    });
+  }
+
+  const [pendingAdj] = await tx
+    .select({ id: digitalWalletTransactions.id })
+    .from(digitalWalletTransactions)
+    .where(
+      and(
+        eq(digitalWalletTransactions.walletId, Number(rec.walletId)),
+        eq(digitalWalletTransactions.type, "ADJUSTMENT"),
+        eq(digitalWalletTransactions.status, "PENDING_APPROVAL"),
+        gte(digitalWalletTransactions.createdAt, rec.createdAt),
+      ),
+    )
+    .limit(1);
+  if (pendingAdj) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: "تعذّر إغلاق أو إلغاء فرق مطابقة المحفظة",
+        why: `يوجد طلب تعديل رصيد معلّق (#${pendingAdj.id}) مرتبط بهذه المحفظة منذ فتح المطابقة`,
+        doThis: `ارفض طلب التعديل المعلّق #${pendingAdj.id} أولاً ثم أعد محاولة إغلاق أو إلغاء المطابقة`,
+      }),
+    });
+  }
+
+  if (input.allowRecount) {
+    await auditLog(tx, actor, "digitalCards.wallet.reconciliationVoided", Number(rec.walletId), {
+      reconciliationId: input.reconciliationId,
+      businessDate: rec.businessDate,
+      expectedBalance: rec.expectedBalance,
+      actualBalance: rec.actualBalance,
+      variance: rec.variance,
+      countedBy: rec.countedBy,
+      notes: rec.notes,
+      reason,
+    });
+    await tx
+      .delete(digitalWalletReconciliations)
+      .where(eq(digitalWalletReconciliations.id, input.reconciliationId));
+    return { reconciliationId: input.reconciliationId, mode: "VOIDED" };
+  }
+
+  const marker = `[DISMISSED:${reason}]`;
+  await tx
+    .update(digitalWalletReconciliations)
+    .set({
+      status: "RESOLVED",
+      reviewedBy: actor.userId,
+      reviewedAt: new Date(),
+      notes: [rec.notes?.trim(), marker].filter(Boolean).join(" "),
+    })
+    .where(eq(digitalWalletReconciliations.id, input.reconciliationId));
+
+  await auditLog(tx, actor, "digitalCards.wallet.varianceDismissed", Number(rec.walletId), {
+    reconciliationId: input.reconciliationId,
+    businessDate: rec.businessDate,
+    expectedBalance: rec.expectedBalance,
+    actualBalance: rec.actualBalance,
+    variance: rec.variance,
+    reason,
+  });
+  return { reconciliationId: input.reconciliationId, mode: "DISMISSED" };
+}
+
+/** إلغاء مطابقة خاطئة مفتوحة الفرق وحذف صف اليوم بعد التوثيق التدقيقي لإتاحة إعادة العدّ. */
+export async function voidReconciliation(
+  tx: Tx,
+  input: { reconciliationId: number; reason: string },
+  actor: Actor,
+): Promise<{ reconciliationId: number; mode: "VOIDED" }> {
+  const res = await dismissVariance(tx, { ...input, allowRecount: true }, actor);
+  return { reconciliationId: res.reconciliationId, mode: "VOIDED" };
 }
 
 /* ────────── تنبيه الرصيد المنخفض ────────── */

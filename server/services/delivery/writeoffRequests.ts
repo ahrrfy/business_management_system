@@ -1,3 +1,4 @@
+import Decimal from "decimal.js";
 import { scanAfter } from "../decisions/scan";
 import { TRPCError } from "@trpc/server";
 import { and, asc, desc, eq } from "drizzle-orm";
@@ -14,6 +15,8 @@ import { idempotencyHash, payloadHashMatches } from "../idempotency";
 import { money, round2, toDbMoney } from "../money";
 import { requireDb, type Actor, withTx } from "../tx";
 import { autoDecideForActiveOwner } from "../approval/ownerAutoDecision";
+import { consignmentBackedBalance } from "./guards";
+import { shortfallAssignedForConsignmentTx } from "./openParcelPredicates";
 import {
   writeOffDeliveryShortfallInTx,
   type WriteOffInput,
@@ -89,7 +92,7 @@ function assertBranch(branchId: number, actor: Actor): void {
       }),
     });
   }
-  if (actor.role !== "admin" && Number(actor.branchId) !== branchId) {
+  if (actor.isOwner !== true && actor.role !== "admin" && Number(actor.branchId) !== branchId) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: appErrorMessage({
@@ -274,6 +277,57 @@ export async function requestDeliveryCodWriteOff(input: DeliveryWriteOffRequestI
           }),
         });
       }
+      if (
+        consignment.parcelStatus !== "DELIVERED" ||
+        ["WRITTEN_OFF", "CANCELLED", "RETURNED"].includes(consignment.status) ||
+        consignment.moneyStatus === "SETTLED"
+      ) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "تعذّر فتح طلب شطب لإرسالية غير مؤهلة",
+            why: `الإرسالية ${consignment.consignmentNumber} حالتها (${consignment.status} / ${consignment.parcelStatus} / ${consignment.moneyStatus}) ولا تقبل الشطب قبل ثبوت التسليم أو بعد الإغلاق`,
+            doThis: "اختر إرسالية مُسلَّمة لم يُورَّد نقدها بعد، أو استخدم الشطب المجمّع للعهدة السائبة",
+          }),
+        });
+      }
+      const shortfallAssigned = await shortfallAssignedForConsignmentTx(
+        tx,
+        Number(consignment.id),
+        { partyId: payload.partyId, branchId: payload.branchId },
+      );
+      const remaining = round2(
+        Decimal.max(
+          0,
+          money(consignment.codAmount)
+            .minus(money(consignment.collectedAmount ?? "0"))
+            .minus(money(consignment.counterSettledAmount ?? "0"))
+            .minus(shortfallAssigned),
+        ),
+      );
+      if (!remaining.gt(0) || !money(payload.amount).eq(remaining)) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "مبلغ شطب الإرسالية لا يطابق متبقّيها",
+            why: `شطب الإرسالية ${consignment.consignmentNumber} يكون بكامل متبقّيها (${remaining.toFixed(2)} د.ع) لا بمبلغ ${payload.amount} د.ع`,
+            doThis: "اضبط مبلغ الشطب ليطابق المتبقّي الفعلي للإرسالية ثم أعد الإرسال",
+          }),
+        });
+      }
+    } else {
+      const backed = await consignmentBackedBalance(tx, payload.partyId);
+      const loose = round2(money(party.currentBalance).minus(backed));
+      if (money(payload.amount).gt(loose)) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "تعذّر فتح طلب شطب مجمَّع للعهدة السائبة",
+            why: `المبلغ (${payload.amount}) يتجاوز العهدة السائبة المتاحة (${loose.toFixed(2)})؛ الباقي مدعوم بإرساليات مُسلَّمة لم تُورَّد`,
+            doThis: "اختر الإرسالية المحدَّدة للشطب الموجَّه، أو خفّض المبلغ لحدود العهدة السائبة",
+          }),
+        });
+      }
     }
 
     const pendingGuard = `PARTY:${payload.partyId}:${payload.consignmentId ?? "LOOSE"}`;
@@ -324,12 +378,46 @@ export async function requestDeliveryCodWriteOff(input: DeliveryWriteOffRequestI
       });
     }
   }, { gate: "NONE" });
-  const approved = await autoDecideForActiveOwner(actor, {
-    kind: "delivery.codWriteOff.approve",
-    id: Number(result.id),
-    reason: payload.reason,
-    expectedVersion: Number(result.basePartyVersion),
-  });
+  let approved = false;
+  try {
+    approved = await autoDecideForActiveOwner(actor, {
+      kind: "delivery.codWriteOff.approve",
+      id: Number(result.id),
+      reason: payload.reason,
+      expectedVersion: Number(result.basePartyVersion),
+    });
+  } catch (error) {
+    // منع ترك صف PENDING يتيم يحجز pendingGuard عند فشل الاعتماد الفوري للمالك.
+    if (!result.replayed) {
+      const rollbackKey = `auto-rb-${result.id}-${requestKey}`.slice(0, 120);
+      const rollbackNote = "تراجع آلي بعد تعذّر الاعتماد الفوري";
+      const rollbackHash = decisionHash(
+        { id: Number(result.id), expectedVersion: Number(result.basePartyVersion), decisionKey: rollbackKey },
+        "REJECT",
+        rollbackNote,
+      );
+      await withTx(async (tx) => {
+        await tx
+          .update(deliveryCodWriteOffRequests)
+          .set({
+            status: "REJECTED",
+            pendingGuard: null,
+            reviewedBy: actor.userId,
+            reviewedAt: new Date(),
+            reviewNote: rollbackNote,
+            decisionKey: rollbackKey,
+            decisionHash: rollbackHash,
+          })
+          .where(
+            and(
+              eq(deliveryCodWriteOffRequests.id, Number(result.id)),
+              eq(deliveryCodWriteOffRequests.status, "PENDING"),
+            ),
+          );
+      }, { gate: "NONE" }).catch(() => {});
+    }
+    throw error;
+  }
   return approved ? { ...result, status: "APPROVED" as const } : result;
 }
 
@@ -594,6 +682,99 @@ export async function rejectDeliveryCodWriteOff(
       eq(deliveryCodWriteOffRequests.status, "PENDING"),
     ));
     return { request: { ...request, status: "REJECTED" as const, reviewNote: note }, replayed: false as const };
+  }, { gate: "NONE" });
+}
+
+/**
+ * سحب/إلغاء طلب شطب عهدة COD معلَّق بواسطة مقدّم الطلب نفسه أو المالك — يفكّ `pendingGuard`
+ * بلا أثر مالي ويتيح فتح طلب مصحَّح دون انتظار مراجع ثانٍ.
+ */
+export async function cancelDeliveryCodWriteOffRequest(
+  input: DeliveryWriteOffDecisionInput & { reason: string },
+  actor: DeliveryWriteOffRequestActor,
+) {
+  assertRequestWriteOffAuthority(actor);
+  const decisionKey = normalizedKey(input.decisionKey, "مفتاح السحب");
+  const note = normalizedText(input.reason, "سبب سحب الطلب");
+  const fullNote = `سحب الطلب: ${note}`.slice(0, 500);
+  const normalizedInput = { ...input, decisionKey };
+  const hash = decisionHash(normalizedInput, "REJECT", fullNote);
+  return withTx(async (tx) => {
+    const request = (
+      await tx
+        .select()
+        .from(deliveryCodWriteOffRequests)
+        .where(eq(deliveryCodWriteOffRequests.id, input.id))
+        .for("update")
+        .limit(1)
+    )[0];
+    if (!request) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر سحب طلب شطب عهدة COD",
+          why: `طلب الشطب رقم ${input.id} غير موجود أو أُزيل`,
+          doThis: "حدّث قائمة طلبات الشطب واختر طلباً قائماً",
+        }),
+      });
+    }
+    assertBranch(Number(request.branchId), actor);
+    if (exactDecisionReplay(request, normalizedInput, hash, actor, "REJECTED")) {
+      return { request, replayed: true as const };
+    }
+    if (request.status !== "PENDING") {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذّر سحب طلب شطب عهدة COD",
+          why: `الطلب محسومٌ سلفاً بالحالة ${request.status} ولا يمكن سحبه`,
+          doThis: "حدّث قائمة الطلبات لمراجعة القرار النهائي",
+        }),
+      });
+    }
+    const isRequester = Number(request.requestedBy) === actor.userId;
+    if (!isRequester && actor.isOwner !== true) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذّر سحب طلب شطب عهدة COD",
+          why: "سحب الطلب المعلَّق متاح لمقدّم الطلب نفسه أو للمالك فقط",
+          doThis: "استخدم زر الرفض إذا كنت مراجعاً مستقلاً، أو اطلب من مقدّم الطلب سحبه",
+        }),
+      });
+    }
+    if (Number(request.basePartyVersion) !== input.expectedVersion) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذّر سحب طلب شطب عهدة COD",
+          why: `نسخة الطلب المتوقعة (${input.expectedVersion}) لا تطابق المحفوظة (${request.basePartyVersion})`,
+          doThis: "حدّث قائمة الطلبات ثم أعد سحب الطلب",
+        }),
+      });
+    }
+    const reviewedAt = new Date();
+    await tx
+      .update(deliveryCodWriteOffRequests)
+      .set({
+        status: "REJECTED",
+        pendingGuard: null,
+        reviewedBy: actor.userId,
+        reviewedAt,
+        reviewNote: fullNote,
+        decisionKey,
+        decisionHash: hash,
+      })
+      .where(
+        and(
+          eq(deliveryCodWriteOffRequests.id, input.id),
+          eq(deliveryCodWriteOffRequests.status, "PENDING"),
+        ),
+      );
+    return {
+      request: { ...request, status: "REJECTED" as const, reviewNote: fullNote },
+      replayed: false as const,
+    };
   }, { gate: "NONE" });
 }
 

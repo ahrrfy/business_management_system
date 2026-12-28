@@ -82,7 +82,7 @@ export function assignedGoodsCodDue(
     : money(0);
 }
 
-async function activeConsignmentAssignedChargeIdsTx(
+export async function activeConsignmentAssignedChargeIdsTx(
   tx: Tx,
   chargeIdsToCheck: number[],
   excludeConsignmentId?: number,

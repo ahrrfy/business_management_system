@@ -629,23 +629,6 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
             }),
           });
         }
-        if (
-          inv.status === "CANCELLED" ||
-          inv.status === "RETURNED" ||
-          inv.status === "SUPERSEDED"
-        ) {
-          throw new TRPCError({
-            code: "PRECONDITION_FAILED",
-            message: appErrorMessage({
-              what: `تعذّر التحصيل على الفاتورة ${inv.invoiceNumber}`,
-              why: `حالتها «${invoiceStatusLabel(inv.status)}» — والمستند المنتهي لا يقبل قبضاً جديداً عليه`,
-              doThis:
-                inv.status === "SUPERSEDED"
-                  ? "حصّل على الفاتورة البديلة التي حلّت محلّها (تجدها من كشف الفاتورة)"
-                  : "أنشئ فاتورةً جديدة بما يُباع فعلاً وحصّل عليها؛ ولردّ مالٍ قُبض سابقاً استعمل المرتجع أو سند الصرف",
-            }),
-          });
-        }
         const lockedCharges = (
           await tx
             .select()
@@ -663,6 +646,25 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
           (sum, c) => sum.plus(money(chargeRemaining(c))),
           money(0),
         );
+        const allowReturnedExtraOnly =
+          inv.status === "RETURNED" && extraUnpaid.gt(0);
+        if (
+          inv.status === "CANCELLED" ||
+          inv.status === "SUPERSEDED" ||
+          (inv.status === "RETURNED" && !allowReturnedExtraOnly)
+        ) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: appErrorMessage({
+              what: `تعذّر التحصيل على الفاتورة ${inv.invoiceNumber}`,
+              why: `حالتها «${invoiceStatusLabel(inv.status)}» — والمستند المنتهي لا يقبل قبضاً جديداً عليه`,
+              doThis:
+                inv.status === "SUPERSEDED"
+                  ? "حصّل على الفاتورة البديلة التي حلّت محلّها (تجدها من كشف الفاتورة)"
+                  : "أنشئ فاتورةً جديدة بما يُباع فعلاً وحصّل عليها؛ ولردّ مالٍ قُبض سابقاً استعمل المرتجع أو سند الصرف",
+            }),
+          });
+        }
 
         const isFeeOnlyCollection = amount.isZero() && deliveryFeeIncluded.gt(0);
         let hasActiveOrDeliveredConsignment = false;
@@ -732,15 +734,18 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
           });
         }
         const badDebtWrittenOff = await getInvoiceBadDebtWriteOffTotalTx(tx, input.invoiceId);
-        const goodsRemainingRaw = money(inv.total)
-          .minus(money(inv.returnedTotal ?? "0"))
-          .minus(money(inv.paidAmount))
-          .minus(badDebtWrittenOff);
+        const goodsRemainingRaw = allowReturnedExtraOnly
+          ? money(0)
+          : money(inv.total)
+              .minus(money(inv.returnedTotal ?? "0"))
+              .minus(money(inv.paidAmount))
+              .minus(badDebtWrittenOff);
         const goodsRemaining = goodsRemainingRaw.gt(0)
           ? goodsRemainingRaw
           : money(0);
-        const totalRemaining =
-          goodsRemainingRaw.lt(0) && extraUnpaid.isZero()
+        const totalRemaining = allowReturnedExtraOnly
+          ? extraUnpaid
+          : goodsRemainingRaw.lt(0) && extraUnpaid.isZero()
             ? goodsRemainingRaw
             : goodsRemaining.plus(extraUnpaid);
         if (totalRemaining.lte(0) && !isFeeOnlyCollection) {

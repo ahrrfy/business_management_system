@@ -39,6 +39,7 @@ import {
   employeeSpotBonuses,
   employeeTerminations,
   employees,
+  expenses,
   journalEntries,
   payrollAccountingEvents,
   payrollItems,
@@ -52,6 +53,7 @@ import {
   stocktakeSessions,
 } from "../../../drizzle/schema";
 import { getDb, type Tx } from "../../db";
+import { todayUtcDate } from "../businessDay";
 import { receiptCashEventAtSql } from "../cash/cashEventAt";
 import { digitalCommissionPayoutHoldMessage } from "../commissions/digitalReconciliation";
 import { getCommissionPayrollReadiness } from "../commissions/payrollReadiness";
@@ -169,19 +171,21 @@ async function countMissingDailyCashReconciliations(
     LEFT JOIN cashDailyReconciliations c
       ON c.branchId = requiredCashDays.branchId
      AND c.businessDate = requiredCashDays.businessDate
-    LEFT JOIN cashMissedDailyCountExceptions missed
-      ON missed.branchId = requiredCashDays.branchId
-     AND missed.businessDate = requiredCashDays.businessDate
-     AND missed.missedDailyCountExceptionStatus = 'APPROVED'
-    LEFT JOIN cashDailyReconciliations carry
-      ON carry.id = missed.carryForwardReconciliationId
-     AND carry.branchId = missed.branchId
-     AND carry.businessDate = missed.carryForwardBusinessDate
-     AND carry.cashDailyReconciliationStatus = 'CLOSED'
-     AND carry.version = missed.carryForwardVersion
-     AND carry.evidenceHash = missed.carryForwardEvidenceHash
     WHERE c.id IS NULL
-      AND (missed.id IS NULL OR carry.id IS NULL)
+      AND NOT EXISTS (
+        SELECT 1
+        FROM cashMissedDailyCountExceptions missed
+        INNER JOIN cashDailyReconciliations carry
+          ON carry.id = missed.carryForwardReconciliationId
+         AND carry.branchId = missed.branchId
+         AND carry.businessDate = missed.carryForwardBusinessDate
+         AND carry.cashDailyReconciliationStatus = 'CLOSED'
+         AND carry.version = missed.carryForwardVersion
+         AND carry.evidenceHash = missed.carryForwardEvidenceHash
+        WHERE missed.branchId = requiredCashDays.branchId
+          AND missed.businessDate = requiredCashDays.businessDate
+          AND missed.missedDailyCountExceptionStatus = 'APPROVED'
+      )
       AND (
         EXISTS (
           SELECT 1
@@ -234,6 +238,7 @@ async function countRecognizedAccruedSettlements(
         SUBSTRING(r.internalNote, CHAR_LENGTH('@SYSTEM_PAYMENT_REQUEST:') + 1) AS payload
       FROM receipts r
       WHERE r.receiptApprovalStatus = 'PENDING_APPROVAL'
+        AND r.receiptStatus IN ('PENDING', 'COMPLETED')
         AND r.voucherNumber IS NOT NULL
         AND COALESCE(r.voucherDate, DATE(r.createdAt)) <= ${to}
         AND r.internalNote LIKE '@SYSTEM_PAYMENT_REQUEST:%'
@@ -411,10 +416,18 @@ export async function getMonthCloseReadiness(
   const pendingVoucherWhere = withBranch(
     and(
       eq(receipts.approvalStatus, "PENDING_APPROVAL"),
+      inArray(receipts.status, ["PENDING", "COMPLETED"]),
       isNotNull(receipts.voucherNumber),
       sql`COALESCE(${receipts.voucherDate}, DATE(${receipts.createdAt})) <= ${to}`,
     ) as SQL,
     receipts.branchId,
+  );
+  const pendingExpenseWhere = withBranch(
+    and(
+      eq(expenses.status, "PENDING_APPROVAL"),
+      sql`${expenses.expenseDate} <= ${to}`,
+    ) as SQL,
+    expenses.branchId,
   );
   const pendingCustodyWhere = withBranch(
     and(
@@ -428,11 +441,29 @@ export async function getMonthCloseReadiness(
     ) as SQL,
     receipts.branchId,
   );
+  const todayUtc = todayUtcDate();
   const unclosedDailyCashWhere = withBranch(
     and(
       gte(cashDailyReconciliations.businessDate, from),
       lte(cashDailyReconciliations.businessDate, to),
       ne(cashDailyReconciliations.status, "CLOSED"),
+      sql`NOT (
+        ${cashDailyReconciliations.businessDate} < ${todayUtc}
+        AND EXISTS (
+          SELECT 1
+          FROM cashMissedDailyCountExceptions missed
+          INNER JOIN cashDailyReconciliations carry
+            ON carry.id = missed.carryForwardReconciliationId
+           AND carry.branchId = missed.branchId
+           AND carry.businessDate = missed.carryForwardBusinessDate
+           AND carry.cashDailyReconciliationStatus = 'CLOSED'
+           AND carry.version = missed.carryForwardVersion
+           AND carry.evidenceHash = missed.carryForwardEvidenceHash
+          WHERE missed.branchId = ${cashDailyReconciliations.branchId}
+            AND missed.businessDate = ${cashDailyReconciliations.businessDate}
+            AND missed.missedDailyCountExceptionStatus = 'APPROVED'
+        )
+      )`,
     ) as SQL,
     cashDailyReconciliations.branchId,
   );
@@ -456,6 +487,10 @@ export async function getMonthCloseReadiness(
     0,
     allPendingVouchers - accruedSettlementPending,
   );
+  const pendingExpenses =
+    options?.tx && options.lockBlockers
+      ? await lockedCountOf(options.tx, expenses, pendingExpenseWhere)
+      : await countOf(db, expenses, pendingExpenseWhere);
   const pendingCustody =
     options?.tx && options.lockBlockers
       ? await lockedCountOf(options.tx, receipts, pendingCustodyWhere)
@@ -1057,11 +1092,24 @@ export async function getMonthCloseReadiness(
     ...purchaseBlockers.map((blocker) => ({
       key: blocker.code,
       label: blocker.message,
-      status: "BLOCK" as const,
+      status:
+        blocker.severity === "MEDIUM"
+          ? ("WARN" as const)
+          : ("BLOCK" as const),
       count: blocker.count,
       detail: `${blocker.message} (${blocker.count}).`,
     })),
   );
+
+  if (pendingExpenses > 0) {
+    items.push({
+      key: "pendingExpenses",
+      label: "مصاريف معلّقة بانتظار الاعتماد أو التنفيذ",
+      status: "BLOCK",
+      count: pendingExpenses,
+      detail: `${pendingExpenses} مصروفاً معلّقاً بتاريخ داخل الشهر أو قبله — اعتمده ونفّذه أو ارفضه قبل الإقفال كي لا يُقفل تاريخ مصروفه بعد إقفال الفترة.`,
+    });
+  }
 
   if (unappliedSpotBonuses > 0) {
     items.push({

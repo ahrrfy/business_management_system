@@ -458,6 +458,7 @@ export default function CustomerStatement() {
                   partyType="CUSTOMER"
                   partyName={stmt.data.customer.name}
                   phone={stmt.data.customer.phone}
+                  hidePhoneButton
                   whatsappMessage={canCopyStatement ? buildPlainCopy : undefined}
                   canWriteVoucher={canWriteVoucher}
                   onOpenQuickVoucher={(t) => setQuickVoucherType(t)}
@@ -495,11 +496,65 @@ export default function CustomerStatement() {
                     : undefined}
                 />
                 <Stat label="فواتير غير مدفوعة" value={stmt.data.summary.unpaid} emphasis />
-                <Stat
-                  label="رصيد غير مفوتر (يشمل الافتتاحي)"
-                  value={D(stmt.data.summary.currentBalance).minus(D(stmt.data.summary.unpaid)).toFixed(2)}
-                />
+                {(() => {
+                  const nonInvoicedDiff = D(stmt.data.summary.currentBalance).minus(
+                    D(stmt.data.summary.unpaid),
+                  );
+                  if (nonInvoicedDiff.lt(0)) {
+                    return (
+                      <Stat
+                        label="رصيد دائن غير مخصص للفواتير"
+                        value={nonInvoicedDiff.abs().toFixed(2)}
+                        sub="يخفض صافي الرصيد عن الفواتير المفتوحة"
+                      />
+                    );
+                  }
+                  if (nonInvoicedDiff.gt(0)) {
+                    return (
+                      <Stat
+                        label="ذمة غير مفوترة (افتتاحي/سندات)"
+                        value={nonInvoicedDiff.toFixed(2)}
+                        sub="تضاف فوق الفواتير المفتوحة"
+                      />
+                    );
+                  }
+                  return <Stat label="فرق غير مفوتر" value="0.00" />;
+                })()}
               </div>
+
+              {(() => {
+                const nonInvoicedDiff = D(stmt.data.summary.currentBalance).minus(
+                  D(stmt.data.summary.unpaid),
+                );
+                if (nonInvoicedDiff.isZero()) return null;
+                return (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--sem-info)]/35 bg-[var(--sem-info-bg)] px-3 py-1.5 text-xs">
+                    <span className="text-[var(--sem-info)]">
+                      {nonInvoicedDiff.lt(0) ? (
+                        <>
+                          مطابقة الفواتير: صافي الرصيد (<bdi dir="ltr">{fmt(stmt.data.summary.currentBalance)}</bdi>) = فواتير غير مدفوعة (<bdi dir="ltr">{fmt(stmt.data.summary.unpaid)}</bdi>) − رصيد دائن غير مخصص (<bdi dir="ltr">{fmt(nonInvoicedDiff.abs().toFixed(2))}</bdi>)
+                        </>
+                      ) : (
+                        <>
+                          مطابقة الفواتير: صافي الرصيد (<bdi dir="ltr">{fmt(stmt.data.summary.currentBalance)}</bdi>) = فواتير غير مدفوعة (<bdi dir="ltr">{fmt(stmt.data.summary.unpaid)}</bdi>) + ذمة غير مفوترة (<bdi dir="ltr">{fmt(nonInvoicedDiff.toFixed(2))}</bdi>)
+                        </>
+                      )}
+                    </span>
+                    {hasUnsettledMismatch && can("customers.autoSettle") && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-7 text-xs"
+                        disabled={autoSettleM.isPending}
+                        onClick={() => autoSettleM.mutate({ customerId })}
+                      >
+                        {autoSettleM.isPending ? "جار التسوية..." : "تخصيص الرصيد على الفواتير"}
+                      </Button>
+                    )}
+                  </div>
+                );
+              })()}
 
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/30 px-3 py-1.5 text-xs">
                 <span className="text-muted-foreground">

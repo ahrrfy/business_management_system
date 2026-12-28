@@ -197,6 +197,19 @@ export const walletsRouter = router({
       withTx((tx) => walletOpsService.approveAndResolveVariance(tx, input, actorOf(ctx))),
     ),
 
+  /** إغلاق أو إلغاء مطابقة خاطئة مفتوحة الفرق (خطأ إدخال في الرصيد الفعلي) دون قيد تسوية وهمي. */
+  dismissVariance: digitalCardsManagerProcedure
+    .input(
+      z.object({
+        reconciliationId: z.number().int().positive(),
+        reason: z.string().trim().min(5).max(300),
+        allowRecount: z.boolean().optional(),
+      }),
+    )
+    .mutation(async ({ input, ctx }) =>
+      walletOpsService.dismissVarianceWithTx(input, actorOf(ctx)),
+    ),
+
   lowBalance: digitalCardsAdminReadProcedure.query(async ({ ctx }) =>
     walletOpsService.lowBalanceWallets(requireDb(), scopedBranchOf(ctx)),
   ),

@@ -179,6 +179,12 @@ export async function createQuotation(input: CreateQuotationInput, actor: Actor,
       status: string;
       officialQuotationId: number | null;
     } | null = null;
+    let supersededQuotation: {
+      id: number;
+      quoteNumber: string;
+      status: string;
+      notes: string | null;
+    } | null = null;
     if (input.storefrontQuoteRequestId != null) {
       const source = (
         await tx
@@ -221,17 +227,61 @@ export async function createQuotation(input: CreateQuotationInput, actor: Actor,
           }),
         });
       }
-      if (sourceRequest.status !== "CONTACTED" || sourceRequest.officialQuotationId != null) {
+      if (sourceRequest.status !== "CONTACTED" && sourceRequest.status !== "QUOTED") {
         throw new TRPCError({
           code: "BAD_REQUEST",
           message: appErrorMessage({
             what: "تعذّر إنشاء العرض الرسمي",
-            why: sourceRequest.officialQuotationId != null
-              ? "صدر للطلب عرض رسمي بالفعل"
-              : "الطلب لم يصل إلى مرحلة المراجعة والتواصل بعد",
-            doThis: "حدّث طابور الطلبات ثم افتح العرض الرسمي المرتبط إن كان موجوداً",
+            why: "الطلب ليس في مرحلة المراجعة أو التسعير المسموح بها (مطلوب «تم التواصل» أو «مسعّر» لإعادة التسعير)",
+            doThis: "حدّث حالة الطلب في طابور المتجر إلى «تم التواصل» ثم أعد المحاولة",
           }),
         });
+      }
+      if (sourceRequest.officialQuotationId != null) {
+        const [prevQuote] = await tx
+          .select({
+            id: quotations.id,
+            quoteNumber: quotations.quoteNumber,
+            status: quotations.status,
+            notes: quotations.notes,
+          })
+          .from(quotations)
+          .where(eq(quotations.id, sourceRequest.officialQuotationId))
+          .for("update")
+          .limit(1);
+        if (prevQuote?.status === "CONVERTED") {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: appErrorMessage({
+              what: "تعذّر إعادة تسعير طلب المتجر",
+              why: `العرض الرسمي السابق (${prevQuote.quoteNumber}) حُوِّل بالفعل إلى فاتورة مبيعات`,
+              doThis: "افتح الفاتورة المرتبطة أو أنشئ عرض سعر مستقل جديد عند الحاجة",
+            }),
+          });
+        }
+        if (
+          sourceRequest.status === "QUOTED" &&
+          prevQuote != null &&
+          prevQuote.status !== "EXPIRED" &&
+          prevQuote.status !== "REJECTED"
+        ) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: "تعذّر إنشاء العرض الرسمي",
+              why: `صدر للطلب عرض رسمي قائم بالفعل (${prevQuote.quoteNumber})`,
+              doThis: "افتح العرض الرسمي المرتبط، أو أعد حالة الطلب إلى «تم التواصل» لإصدار عرض تسعير بديل",
+            }),
+          });
+        }
+        if (prevQuote) {
+          supersededQuotation = {
+            id: Number(prevQuote.id),
+            quoteNumber: prevQuote.quoteNumber,
+            status: prevQuote.status,
+            notes: prevQuote.notes ?? null,
+          };
+        }
       }
       if (sourceRequest.customerId != null && input.customerId !== sourceRequest.customerId) {
         throw new TRPCError({
@@ -334,6 +384,20 @@ export async function createQuotation(input: CreateQuotationInput, actor: Actor,
       });
     }
     if (sourceRequest) {
+      if (
+        supersededQuotation &&
+        supersededQuotation.status !== "EXPIRED" &&
+        supersededQuotation.status !== "REJECTED"
+      ) {
+        const supersedeNote = `[استُبدل بإعادة التسعير ${quoteNumber}]`;
+        const mergedNotes = [supersededQuotation.notes?.trim(), supersedeNote]
+          .filter(Boolean)
+          .join("\n");
+        await tx
+          .update(quotations)
+          .set({ status: "EXPIRED", notes: mergedNotes })
+          .where(eq(quotations.id, supersededQuotation.id));
+      }
       await tx
         .update(storefrontQuoteRequests)
         .set({ status: "QUOTED", officialQuotationId: quotationId })
@@ -824,7 +888,7 @@ export async function convertQuotation(input: ConvertQuotationInput, actor: Acto
       message: appErrorMessage({
         what: "لا يمكن تحويل هذا العرض إلى فاتورة",
         why: `العرض منتهي الصلاحية (validUntil = ${toDateStr(new Date(q.validUntil as any))})، فلا يُلزم بالسعر بعد اليوم`,
-        doThis: "أنشئ عرضاً جديداً بأسعار اليوم (نسخ لعرض جديد)، أو مدّد صلاحية العرض بتعديل تاريخه",
+        doThis: "استخدم زر «تمديد الصلاحية» لتحديد تاريخ صلاحية جديد، أو أنشئ عرضاً جديداً بأسعار اليوم",
       }),
     });
   }
@@ -1315,4 +1379,112 @@ export async function getQuotation(quotationId: number) {
     // NULL يعني سطر legacy ملتبس، فيتعامل معه العميل fail-safe كتجاوز صريح.
     items,
   };
+}
+
+/**
+ * تمديد تاريخ صلاحية عرض سعر غير محوّل (`SENT` / `ACCEPTED` / `EXPIRED`) دون المساس ببنوده وأسعاره.
+ * يزيل الباب المغلق عن العروض المقبولة التي تجاوزت `validUntil` قبل تحويلها إلى فاتورة.
+ */
+export async function extendQuotationValidity(
+  quotationId: number,
+  validUntil: string,
+  actor: Actor & { role?: string },
+  reason?: string | null,
+) {
+  const normalizedDate = validUntil.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(normalizedDate)) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تاريخ الصلاحية الجديد غير صالح",
+        why: "يجب أن يكون التاريخ بصيغة YYYY-MM-DD",
+        doThis: "اختر تاريخ صلاحية صالحاً من التقويم ثم أعد المحاولة",
+      }),
+    });
+  }
+  const parsed = new Date(`${normalizedDate}T00:00:00.000Z`);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== normalizedDate) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تاريخ الصلاحية غير موجود في التقويم",
+        why: `القيمة «${normalizedDate}» لا تمثل يوماً صالحاً`,
+        doThis: "اختر تاريخاً صحيحاً ثم أعد المحاولة",
+      }),
+    });
+  }
+  if (normalizedDate < toDateStr()) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "لا يمكن التمديد إلى تاريخ منتهٍ",
+        why: `التاريخ المطلوب (${normalizedDate}) يسبق تاريخ اليوم (${toDateStr()})`,
+        doThis: "اختر تاريخ اليوم أو تاريخاً مستقبلياً لتمديد صلاحية العرض",
+      }),
+    });
+  }
+  return withTx(async (tx) => {
+    const q = (
+      await tx
+        .select()
+        .from(quotations)
+        .where(eq(quotations.id, quotationId))
+        .for("update")
+        .limit(1)
+    )[0];
+    if (!q) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر تمديد صلاحية عرض السعر",
+          why: "عرض السعر غير موجود أو محذوف",
+          doThis: "أعد تحميل قائمة عروض الأسعار واختر عرضاً قائماً",
+        }),
+      });
+    }
+    assertQuotationBranchStrict(q, actor);
+    if (q.status === "CONVERTED" || q.convertedInvoiceId != null) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذّر تمديد صلاحية عرض سعر محوّل",
+          why: "العرض تحوّل بالفعل إلى فاتورة بيع ولا يجوز تعديل صلاحيته",
+          doThis: "افتح الفاتورة المرتبطة أو أنشئ عرض سعر جديداً",
+        }),
+      });
+    }
+    if (q.status === "REJECTED") {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذّر تمديد صلاحية عرض سعر مرفوض",
+          why: "العرض مرفوض ولا يمكن تمديد صلاحيته مباشرة",
+          doThis: "أنشئ عرض سعر جديداً بأسعار اليوم",
+        }),
+      });
+    }
+    const previousValidUntil = q.validUntil ? toDateStr(new Date(q.validUntil as string | Date)) : null;
+    const previousStatus = q.status;
+    // العرض الذي أُشير إليه كـ EXPIRED يعود إلى SENT عند تمديده ليتمكن العميل من قبوله ثم تحويله؛
+    // أما العرض ACCEPTED أو SENT أو DRAFT فيحتفظ بحالته كما هي مع تحديث تاريخ الصلاحية.
+    const nextStatus = q.status === "EXPIRED" ? "SENT" : q.status;
+    const trimmedReason = reason?.trim();
+    const noteLine = `[تمديد الصلاحية حتى ${normalizedDate}${trimmedReason ? `: ${trimmedReason}` : ""}]`;
+    const mergedNotes = [q.notes?.trim(), noteLine].filter(Boolean).join("\n").slice(0, 5000);
+    await tx
+      .update(quotations)
+      .set({
+        validUntil: parsed,
+        status: nextStatus,
+        notes: mergedNotes,
+      })
+      .where(eq(quotations.id, quotationId));
+    return {
+      quotationId,
+      previousValidUntil,
+      validUntil: normalizedDate,
+      previousStatus,
+      status: nextStatus,
+    };
+  }, { gate: "NONE" });
 }

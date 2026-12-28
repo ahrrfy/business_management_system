@@ -313,7 +313,9 @@ export function RequestDetails({
       ? "قائمة الموظفين المندوبين لم تكتمل؛ أعد تحميلها"
       : null,
     detail.items.length === 0 &&
-    !detail.charges.some((charge) => charge.status === "APPROVED")
+    !detail.charges.some((charge) =>
+      ["APPROVED", "COMPLETED"].includes(charge.status),
+    )
       ? "اعتمد أجوراً حقيقية للطلب الخالي من مستندات البيع قبل إرساله"
       : null,
   ].filter((reason): reason is string => reason != null);

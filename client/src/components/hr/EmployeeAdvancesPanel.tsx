@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { CalendarClock, Check, HandCoins, Printer, Receipt, Wallet, X } from "lucide-react";
+import { CalendarClock, Check, HandCoins, Printer, Receipt, ShieldAlert, Wallet, X } from "lucide-react";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { formatArabicMoneyWords } from "@shared/tafqit";
 import { AppSelect } from "@/components/ui/AppSelect";
@@ -11,6 +11,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { AdvanceDisburseDialog, type AdvanceDisburseTarget } from "@/components/hr/AdvanceDisburseDialog";
 import { AdvanceWorkflowStepper } from "@/components/hr/AdvanceWorkflowStepper";
 import { DeferLoanInstallmentDialog, type DeferLoanInstallmentTarget } from "@/components/hr/DeferLoanInstallmentDialog";
+import { ShortageAdvanceWaiverDialog, isSystemShortageAdvance, type ShortageAdvanceWaiverTarget } from "@/components/hr/ShortageAdvanceWaiverDialog";
 import { summarizeEmployeeAdvances } from "@/pages/EmployeeAdvances";
 import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAccess";
 import { confirm } from "@/lib/confirm";
@@ -93,6 +94,7 @@ export function EmployeeAdvancesPanel({
   const [periodFilter, setPeriodFilter] = useState<string>("");
   const [disburseTarget, setDisburseTarget] = useState<AdvanceDisburseTarget | null>(null);
   const [deferTarget, setDeferTarget] = useState<DeferLoanInstallmentTarget | null>(null);
+  const [waiverTarget, setWaiverTarget] = useState<ShortageAdvanceWaiverTarget | null>(null);
 
   const ignorePeriod = statusFilter === "LEGACY_UNCLASSIFIED" || statusFilter === "EXPIRED";
   const listQ = trpc.payroll.advancesList.useQuery(
@@ -338,7 +340,15 @@ export function EmployeeAdvancesPanel({
                     r.status === "ACTIVE" &&
                     r.sourceType === "INSTALLMENT_LOAN" &&
                     D(r.remaining).gt(0);
+                  const isSystemShortage = isSystemShortageAdvance(r);
+                  const canWaiveShortage =
+                    isOwner &&
+                    can("payroll.advanceCancel") &&
+                    r.status === "ACTIVE" &&
+                    D(r.remaining).gt(0) &&
+                    isSystemShortage;
                   const canCancelActive =
+                    !isSystemShortage &&
                     can("payroll.advanceCancel") &&
                     r.status === "ACTIVE" &&
                     D(r.remaining).eq(D(r.amount));
@@ -516,6 +526,25 @@ export function EmployeeAdvancesPanel({
                               <X aria-hidden className="size-3" /> إلغاء
                             </Button>
                           )}
+                          {canWaiveShortage && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              className="h-7 px-2 text-xs text-destructive gap-1"
+                              disabled={busy}
+                              onClick={() =>
+                                setWaiverTarget({
+                                  advanceId: Number(r.id),
+                                  employeeName: r.employeeName,
+                                  remaining: String(r.remaining),
+                                  receiptReferenceNumber: r.receiptReferenceNumber,
+                                })
+                              }
+                            >
+                              <ShieldAlert aria-hidden className="size-3" /> إعفاء العجز
+                            </Button>
+                          )}
                           {canCancelActive && (
                             <Button
                               type="button"
@@ -565,6 +594,12 @@ export function EmployeeAdvancesPanel({
         defaultPeriod={periodFilter || undefined}
         onClose={() => setDeferTarget(null)}
         onDeferred={refresh}
+      />
+
+      <ShortageAdvanceWaiverDialog
+        target={waiverTarget}
+        onClose={() => setWaiverTarget(null)}
+        onWaived={refresh}
       />
     </Card>
   );

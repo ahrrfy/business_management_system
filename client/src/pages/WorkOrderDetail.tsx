@@ -35,6 +35,7 @@ import { WorkOrderMaterialsEditor } from "@/components/workOrders/WorkOrderMater
 import { workOrderMaterialValue } from "@shared/workOrderMaterialCost";
 import { WorkOrderTimelineCard } from "@/components/workOrders/WorkOrderTimelineCard";
 import { WorkOrderDetailDialogs } from "@/components/workOrders/WorkOrderDetailDialogs";
+import { WorkOrderPendingControlsBanner } from "@/components/workOrders/WorkOrderPendingControlsBanner";
 import { WorkOrderHeaderOpsButtons, WorkOrderQuickStickyBar, WorkOrderSpoilageDialog } from "@/components/workOrders/WorkOrderSpoilageDialog";
 import type { ManagerApprovalInput } from "@/components/reception/ManagerApprovalDialog";
 import { WorkOrderDeliverySection } from "@/components/delivery/WorkOrderDeliverySection";
@@ -569,6 +570,7 @@ export default function WorkOrderDetail() {
         terminalReason={data.nextActionReason ?? null}
         userName={data.assigneeName}
       />
+      <WorkOrderPendingControlsBanner workOrderId={workOrderId} enabled={canReadControlPreflight || canRequestCancel || canRequestCommercialControl || canSetMaterials} onWithdrawn={refresh} />
       {data.kanbanState === "BLOCKED" && data.status !== "DELIVERED" && data.status !== "CANCELLED" && (
         <WorkOrderBlockedBanner
           blockedReason={data.blockedReason}

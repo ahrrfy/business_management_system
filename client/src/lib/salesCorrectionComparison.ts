@@ -1,5 +1,14 @@
 import { D, round2 } from "@/lib/money";
 
+export interface CorrectionAdditionalPaymentLeg {
+  amount: string;
+  method: string;
+  shiftId?: number | null;
+  reference?: string | null;
+  externalPaymentAttemptId?: number | null;
+  externalPaymentDeviceId?: string | null;
+}
+
 export interface CorrectionComparisonPayload {
   customerId?: number | null;
   contactName?: string | null;
@@ -20,8 +29,20 @@ export interface CorrectionComparisonPayload {
   taxRatePercent?: string | null;
   dueDate?: string | null;
   notes?: string | null;
-  additionalPayment?: { amount: string; method: string; shiftId?: number | null } | null;
+  additionalPayment?: CorrectionAdditionalPaymentLeg | null;
+  additionalPayments?: CorrectionAdditionalPaymentLeg[] | null;
   overpayHandling?: "CREDIT" | "CASH_REFUND" | null;
+}
+
+export function resolveCorrectionAdditionalLegs(
+  payload: CorrectionComparisonPayload | null | undefined,
+): CorrectionAdditionalPaymentLeg[] {
+  const raw = payload?.additionalPayments?.length
+    ? payload.additionalPayments
+    : payload?.additionalPayment
+      ? [payload.additionalPayment]
+      : [];
+  return raw.filter((leg) => round2(D(leg.amount ?? "0")).gt(0));
 }
 
 export interface CorrectionComparisonSource {
@@ -71,10 +92,17 @@ export interface CorrectionComparisonLine {
   change: "same" | "added" | "changed" | "removed";
 }
 
-function methodAfterCorrection(current: string | null | undefined, incoming?: string): string | null {
-  if (!incoming) return current ?? null;
-  if (!current) return incoming;
-  return current === incoming ? current : "MIXED";
+function methodAfterCorrection(
+  current: string | null | undefined,
+  incomingMethods: string[],
+): string | null {
+  let acc = current ?? null;
+  for (const incoming of incomingMethods) {
+    if (!incoming) continue;
+    if (!acc) acc = incoming;
+    else if (acc !== incoming) acc = "MIXED";
+  }
+  return acc;
 }
 
 function displayName(row: { productName?: string | null; variantName?: string | null }): string {
@@ -145,7 +173,10 @@ export function buildSalesCorrectionComparison(
   const tax = round2(afterDiscount.mul(D(payload?.taxRatePercent ?? "0")).div(100));
   const total = round2(afterDiscount.plus(tax).plus(D(payload?.deliveryFee ?? "0")));
   const originalPaid = round2(D(source.paidAmount));
-  const additional = round2(D(payload?.additionalPayment?.amount ?? "0"));
+  const additionalLegs = resolveCorrectionAdditionalLegs(payload);
+  const additional = round2(
+    additionalLegs.reduce((sum, leg) => sum.plus(D(leg.amount ?? "0")), D(0)),
+  );
   const availablePaid = originalPaid.plus(additional);
   const paid = round2(availablePaid.gt(total) ? total : availablePaid);
   const dueRaw = total.minus(paid);
@@ -167,7 +198,10 @@ export function buildSalesCorrectionComparison(
     afterDue: due.toFixed(2),
     overpay: overpay.toFixed(2),
     overpayHandling: payload?.overpayHandling ?? null,
-    paymentMethod: methodAfterCorrection(source.paymentMethod, payload?.additionalPayment?.method),
+    paymentMethod: methodAfterCorrection(
+      source.paymentMethod,
+      additionalLegs.map((leg) => leg.method),
+    ),
     afterLines,
     removedLines,
   };

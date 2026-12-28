@@ -13,6 +13,7 @@ import {
   createFulfillmentCharge,
   approveFulfillmentCharge,
   completeFulfillmentCharge,
+  cancelFulfillmentCharge,
   collectFulfillmentCharges,
   refundFulfillmentCharge,
   refundFulfillmentChargeExcess,
@@ -133,6 +134,13 @@ export const fulfillmentChargesRouter = router({
       }),
     )
     .mutation(({ ctx, input }) => completeFulfillmentCharge(input, actor(ctx))),
+  cancel: deliveryCashierProcedure
+    .input(
+      transition.extend({
+        reason: z.string().trim().min(5).max(2000),
+      }),
+    )
+    .mutation(({ ctx, input }) => cancelFulfillmentCharge(input, actor(ctx))),
   collect: deliveryCashierProcedure
     .input(
       z.object({
