@@ -542,7 +542,11 @@ export async function dispatchByBarcode(
             invoiceId: Number(workOrder.invoiceId),
             partyId: input.partyId,
             collectCreditOnDelivery: input.collectCreditOnDelivery,
-            deliveryFee: input.deliveryFee ?? workOrder.deliveryCost,
+            deliveryFee:
+              input.deliveryFee ??
+              (Number(workOrder.deliveryCost ?? 0) > 0
+                ? workOrder.deliveryCost
+                : undefined),
             ...(input.feeCollection ? { feeCollection: input.feeCollection } : {}),
             deliveryFeeTender: input.deliveryFeeTender ?? null,
             recipientName: input.recipientName ?? workOrder.customerName ?? undefined,

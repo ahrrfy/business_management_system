@@ -26,7 +26,16 @@ import { isDeadInvoiceStatus } from "@shared/invoiceStatus";
 import { logAuditTx } from "../auditService";
 import { recordWorkOrderEvent } from "../workOrderEvents";
 import { closeWorkOrderDirectHandoverCustodyTx } from "../delivery/custody";
-import { refundWorkOrderDeliveryFeeHeld, workOrderFeeHeldCashNet, workOrderFeeHeldNet } from "./deliveryFeeRefund";
+import { createPendingDeliveryRefundTx } from "../delivery/paymentRefunds";
+import { refundHeldInvoiceFeeTx } from "../delivery/returns";
+import {
+  invoiceFeeHeldStatsTx,
+  refundInvoiceCashFeeDirectTx,
+  refundWorkOrderDeliveryFeeHeld,
+  workOrderFeeHeldCashNet,
+  workOrderFeeHeldNet,
+  workOrderPendingFeeOutTotalTx,
+} from "./deliveryFeeRefund";
 import { resolveBranchCashShiftTx } from "../shiftService";
 import { detachWorkOrderFromOpenFulfillmentRequestsTx } from "../fulfillment/itemLifecycle";
 import {
@@ -40,6 +49,7 @@ import { userNameSnapshot } from "../userSnapshot";
 import { paymentAssetRole } from "../sale/paymentPosting";
 import { mixedAwarePaymentMethod } from "../sale/payment";
 import { lockMaterializedCashReceiptSourceForWrite } from "../cash/cashAvailability";
+import Decimal from "decimal.js";
 import { appErrorMessage } from "@shared/errors";
 import { assertBaseProductUnitBinding,
   requireWorkOrderBaseSnapshot,
@@ -304,6 +314,112 @@ function validateDeliverPaymentLegs(legs: readonly DeliverWorkOrderPaymentLegInp
   }
 }
 
+async function refundDeliverInvoiceFeeTx(
+  tx: Tx,
+  params: {
+    workOrderId: number;
+    invoiceId: number;
+    branchId: number;
+    amount: Decimal;
+    actor: Actor & { role?: string };
+    refundShiftId?: number | null;
+    approvedByManagerId?: number | null;
+    reason: string;
+  },
+) {
+  const { workOrderId, invoiceId, branchId, amount, actor, refundShiftId, approvedByManagerId, reason } = params;
+  const invStats = await invoiceFeeHeldStatsTx(tx, invoiceId, { lock: true });
+  const toRefund = round2(Decimal.min(amount, invStats.remainingNet));
+  if (!toRefund.gt(0)) return;
+  const pendingWoOut = await workOrderPendingFeeOutTotalTx(tx, workOrderId);
+  const cashNeed = round2(Decimal.min(toRefund, invStats.cashNet));
+  const cashShift = cashNeed.gt(0)
+    ? await resolveBranchCashShiftTx(tx, branchId, refundShiftId ?? null)
+    : null;
+  if (pendingWoOut.isZero()) {
+    const [invRow] = await tx
+      .select({ invoiceNumber: invoices.invoiceNumber })
+      .from(invoices)
+      .where(eq(invoices.id, invoiceId))
+      .limit(1);
+    await refundHeldInvoiceFeeTx(
+      tx,
+      {
+        invoiceId,
+        workOrderId,
+        branchId,
+        sourceNumber: invRow?.invoiceNumber ?? String(invoiceId),
+        reason,
+        approvedByManagerId: approvedByManagerId ?? null,
+        refundAmount: toRefund,
+      },
+      { userId: actor.userId, branchId, role: actor.role },
+      cashShift ? { shiftId: cashShift.shiftId, cashBucket: "DRAWER" } : null,
+    );
+    return;
+  }
+  let refundedCash = money(0);
+  if (cashNeed.gt(0) && cashShift) {
+    await refundInvoiceCashFeeDirectTx(tx, {
+      invoiceId,
+      branchId,
+      shiftId: cashShift.shiftId,
+      amount: cashNeed,
+      actorUserId: actor.userId,
+      approvedByManagerId: approvedByManagerId ?? null,
+      reason,
+    });
+    refundedCash = cashNeed;
+  }
+  const nonCashTarget = round2(Decimal.max(0, toRefund.minus(refundedCash)));
+  if (nonCashTarget.gt(0)) {
+    const [invRow] = await tx
+      .select({ invoiceNumber: invoices.invoiceNumber, customerId: invoices.customerId })
+      .from(invoices)
+      .where(eq(invoices.id, invoiceId))
+      .limit(1);
+    const invRows = await tx
+      .select({ id: receipts.id, amount: receipts.amount, paymentMethod: receipts.paymentMethod })
+      .from(receipts)
+      .where(
+        and(
+          eq(receipts.invoiceId, invoiceId),
+          eq(receipts.referenceNumber, `DLV-FEE-INV-${invoiceId}`),
+          eq(receipts.direction, "IN"),
+          eq(receipts.status, "COMPLETED"),
+          eq(receipts.approvalStatus, "APPROVED"),
+        ),
+      )
+      .orderBy(asc(receipts.id))
+      .for("update");
+    let rem = nonCashTarget;
+    for (const src of invRows) {
+      if (rem.lte(0)) break;
+      if (src.paymentMethod === "CASH") continue;
+      if (!["CARD", "TRANSFER", "WALLET", "CHECK"].includes(src.paymentMethod)) continue;
+      const take = round2(Decimal.min(rem, money(src.amount)));
+      if (take.lte(0)) continue;
+      rem = round2(rem.minus(take));
+      await createPendingDeliveryRefundTx(
+        tx,
+        {
+          invoiceSource: {
+            invoiceId,
+            branchId,
+            sourceNumber: invRow?.invoiceNumber ?? String(invoiceId),
+          },
+          kind: "FEE",
+          method: src.paymentMethod as "CARD" | "TRANSFER" | "WALLET" | "CHECK",
+          amount: toDbMoney(take),
+          sourceReceiptIds: [Number(src.id)],
+          customerId: invRow?.customerId != null ? Number(invRow.customerId) : null,
+        },
+        { userId: actor.userId, branchId, role: actor.role },
+      );
+    }
+  }
+}
+
 /** READY → DELIVERED داخل معاملة خارجية قائمة (يُستخدَم في التسليم الفردي وجرد الرفّ الذري). */
 export async function deliverWorkOrderInTx(
   tx: Tx,
@@ -336,15 +452,22 @@ export async function deliverWorkOrderInTx(
         };
       }
     }
-    if (input.convertToDirectPickup === true && input.confirmFeeRefund === true) {
+    if (input.confirmFeeRefund === true) {
       const [previewWo] = await tx
-        .select({ branchId: workOrders.branchId })
+        .select({ branchId: workOrders.branchId, invoiceId: workOrders.invoiceId })
         .from(workOrders)
         .where(eq(workOrders.id, input.workOrderId))
         .limit(1);
       if (previewWo) {
-        const cashFeeNet = await workOrderFeeHeldCashNet(tx, input.workOrderId);
-        if (cashFeeNet.gt(0)) {
+        const cashFeeNet =
+          input.convertToDirectPickup === true
+            ? await workOrderFeeHeldCashNet(tx, input.workOrderId)
+            : money(0);
+        const invCashFeeNet =
+          previewWo.invoiceId != null
+            ? (await invoiceFeeHeldStatsTx(tx, Number(previewWo.invoiceId))).cashNet
+            : money(0);
+        if (cashFeeNet.gt(0) || invCashFeeNet.gt(0)) {
           const cashShift = await resolveBranchCashShiftTx(
             tx,
             Number(previewWo.branchId),
@@ -396,25 +519,44 @@ export async function deliverWorkOrderInTx(
     if (wo.hasDelivery && input.convertToDirectPickup === true) {
       await assertNoLiveConsignment(tx, Number(wo.id), "deliver", wo.invoiceId);
       const feeHeld = await workOrderFeeHeldNet(tx, Number(wo.id));
-      if (feeHeld.gt(0)) {
+      const invFeeStats =
+        wo.invoiceId != null ? await invoiceFeeHeldStatsTx(tx, Number(wo.invoiceId), { lock: true }) : null;
+      const invHeld = invFeeStats?.remainingNet ?? money(0);
+      const totalFeeHeld = round2(feeHeld.plus(invHeld));
+      if (totalFeeHeld.gt(0)) {
         if (input.confirmFeeRefund !== true) {
           throw new TRPCError({
             code: "PRECONDITION_FAILED",
             message: appErrorMessage({
               what: "تعذّر تحويل الطلب للاستلام المباشر قبل ردّ أمانة أجرة التوصيل",
-              why: `يوجد مبلغ أجرة توصيل مقبوض مقدّماً (${feeHeld.toFixed(2)} د.ع) لم يُردّ للزبون بعد`,
+              why: `يوجد مبلغ أجرة توصيل مقبوض مقدّماً (${totalFeeHeld.toFixed(2)} د.ع) لم يُردّ للزبون بعد`,
               doThis: "أكّد ردّ أمانة أجرة التوصيل للزبون أو استردّها من نافذة تحويل طريقة الاستلام أولاً ثم سلّم الطلب",
             }),
           });
         }
-        await refundWorkOrderDeliveryFeeHeld(tx, {
-          workOrderId: Number(wo.id),
-          branchId: Number(wo.branchId),
-          actor,
-          refundShiftId: input.refundShiftId ?? null,
-          approvedByManagerId: input.approvedByManagerId ?? input.managerOverrideByUserId ?? null,
-          reason: "ردّ أمانة أجرة توصيل عند التحويل للاستلام المباشر وقت التسليم",
-        });
+        if (feeHeld.gt(0)) {
+          await refundWorkOrderDeliveryFeeHeld(tx, {
+            workOrderId: Number(wo.id),
+            invoiceId: wo.invoiceId == null ? null : Number(wo.invoiceId),
+            branchId: Number(wo.branchId),
+            actor,
+            refundShiftId: input.refundShiftId ?? null,
+            approvedByManagerId: input.approvedByManagerId ?? input.managerOverrideByUserId ?? null,
+            reason: "ردّ أمانة أجرة توصيل عند التحويل للاستلام المباشر وقت التسليم",
+          });
+        }
+        if (invHeld.gt(0) && wo.invoiceId != null) {
+          await refundDeliverInvoiceFeeTx(tx, {
+            workOrderId: Number(wo.id),
+            invoiceId: Number(wo.invoiceId),
+            branchId: Number(wo.branchId),
+            amount: invHeld,
+            actor,
+            refundShiftId: input.refundShiftId ?? null,
+            approvedByManagerId: input.approvedByManagerId ?? input.managerOverrideByUserId ?? null,
+            reason: "ردّ أمانة أجرة توصيل الفاتورة عند التحويل للاستلام المباشر وقت التسليم",
+          });
+        }
       }
       await tx
         .update(workOrders)
@@ -446,7 +588,7 @@ export async function deliverWorkOrderInTx(
         actorUserId: actor.userId,
         branchId: Number(wo.branchId),
         seq: `pickup-${Date.now()}`,
-        payload: { hasDelivery: false, convertedAtHandover: true, refundedFee: feeHeld.toFixed(2) },
+        payload: { hasDelivery: false, convertedAtHandover: true, refundedFee: totalFeeHeld.toFixed(2) },
       });
     }
     if (wo.hasDelivery) {
@@ -1028,6 +1170,29 @@ export async function deliverWorkOrderInTx(
           ),
         );
       if (existingInv.hasDelivery) {
+        const invFeeStatsOnDeliver = await invoiceFeeHeldStatsTx(tx, Number(existingInv.id), { lock: true });
+        if (invFeeStatsOnDeliver.remainingNet.gt(0)) {
+          if (input.confirmFeeRefund !== true) {
+            throw new TRPCError({
+              code: "PRECONDITION_FAILED",
+              message: appErrorMessage({
+                what: "تعذّر تسليم الطلب مباشرةً قبل ردّ أمانة أجرة توصيل الفاتورة",
+                why: `على الفاتورة أمانة أجرة توصيل مقبوضة بقيمة ${invFeeStatsOnDeliver.remainingNet.toFixed(2)} د.ع`,
+                doThis: "أكّد ردّ أمانة أجرة التوصيل للزبون أو حوّل الفاتورة لاستلام مباشر أولاً",
+              }),
+            });
+          }
+          await refundDeliverInvoiceFeeTx(tx, {
+            workOrderId: Number(wo.id),
+            invoiceId: Number(existingInv.id),
+            branchId: Number(wo.branchId),
+            amount: invFeeStatsOnDeliver.remainingNet,
+            actor,
+            refundShiftId: input.refundShiftId ?? null,
+            approvedByManagerId: input.approvedByManagerId ?? input.managerOverrideByUserId ?? null,
+            reason: "ردّ أمانة أجرة توصيل الفاتورة عند التسليم المباشر",
+          });
+        }
         await tx
           .update(invoices)
           .set({

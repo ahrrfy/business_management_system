@@ -50,6 +50,7 @@ import {
   deliveryConsignments,
   deliveryLedgerEntries,
   deliveryParties,
+  deliveryShipmentMembers,
   digitalSaleDetails,
   invoiceItemBundleComponents,
   invoiceItemServiceMaterials,
@@ -5225,6 +5226,38 @@ async function refundPreDispatchHeldFeeOnFullReturnTx(
   );
   if (hasActiveConsignment) return;
   if (cns.some((c) => c.feeSettledAt != null)) return;
+  const cnIds = cns.map((c) => Number(c.id));
+  if (cnIds.length > 0) {
+    const memberships = await tx
+      .select({ leaderConsignmentId: deliveryShipmentMembers.leaderConsignmentId })
+      .from(deliveryShipmentMembers)
+      .where(inArray(deliveryShipmentMembers.consignmentId, cnIds))
+      .for("share");
+    const leaderIds = Array.from(
+      new Set(memberships.map((m) => Number(m.leaderConsignmentId))),
+    );
+    if (leaderIds.length > 0) {
+      const siblingConsignments = await tx
+        .select({
+          id: deliveryConsignments.id,
+          status: deliveryConsignments.status,
+        })
+        .from(deliveryShipmentMembers)
+        .innerJoin(
+          deliveryConsignments,
+          eq(deliveryConsignments.id, deliveryShipmentMembers.consignmentId),
+        )
+        .where(inArray(deliveryShipmentMembers.leaderConsignmentId, leaderIds))
+        .for("share");
+      if (
+        siblingConsignments.some(
+          (s) => !["CANCELLED", "RETURNED"].includes(s.status),
+        )
+      ) {
+        return;
+      }
+    }
+  }
 
   const [wo] = await tx
     .select({ id: workOrders.id })

@@ -525,6 +525,13 @@ const PROCEDURES = {
     roles: ["cashier", "manager"],
     branch: "required",
   },
+  deliveryExternalPaymentProcedure: {
+    authority: "module-map",
+    module: "store",
+    level: "FULL",
+    roles: ["cashier", "manager", "sales_rep"],
+    branch: "scoped",
+  },
   deliverySettlementProcedure: {
     authority: "module-gate",
     module: "store",

@@ -294,6 +294,7 @@ async function validateAndLockDeliveryRefundSourceTx(
             sql`EXISTS (SELECT 1 FROM accountingEntries ae WHERE ae.receiptId = ${receipts.id} AND ae.entryType = 'DELIVERY_FEE_HELD')`,
           ),
           eq(receipts.direction, "OUT"),
+          eq(receipts.paymentMethod, currentRefund.paymentMethod),
           eq(receipts.status, "COMPLETED"),
           eq(receipts.approvalStatus, "APPROVED"),
         ),

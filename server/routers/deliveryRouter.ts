@@ -9,7 +9,7 @@ import { isSafeAttachmentUrl } from "@shared/attachmentUrl";
 import { type ShortfallReason, SHORTFALL_REASONS } from "@shared/shortfallReason";
 import { deliveryConsignments, deliveryOutbox, deliveryParties, deliveryShipmentMembers } from "../../drizzle/schema";
 import { getDb } from "../db";
-import { deliveryAdminProcedure, deliveryCashierProcedure, deliveryManagerProcedure, deliveryReadProcedure, deliverySettlementProcedure, ownerProcedure, reportViewerProcedure, router, storeFulfillProcedure, storeManagerProcedure } from "../trpc";
+import { deliveryAdminProcedure, deliveryCashierProcedure, deliveryExternalPaymentProcedure, deliveryManagerProcedure, deliveryReadProcedure, deliverySettlementProcedure, ownerProcedure, reportViewerProcedure, router, storeFulfillProcedure, storeManagerProcedure } from "../trpc";
 import { retryOnDup } from "../lib/retryDup";
 import { retryOnDeadlock } from "../lib/retryDeadlock";
 import { positiveMoneyString } from "../lib/schemas";
@@ -677,7 +677,7 @@ export const deliveryRouter = router({
   })),
 
   // ─── التحوّلات ───
-  initiateExternalPayment: deliveryCashierProcedure
+  initiateExternalPayment: deliveryExternalPaymentProcedure
     .input(
       z.object({
         branchId: z.number().int().positive(),
@@ -711,7 +711,7 @@ export const deliveryRouter = router({
       );
     }),
 
-  confirmExternalPayment: deliveryCashierProcedure
+  confirmExternalPayment: deliveryExternalPaymentProcedure
     .input(
       z.object({
         branchId: z.number().int().positive(),
@@ -784,7 +784,7 @@ export const deliveryRouter = router({
     .input(z.object({ invoiceId: z.number().int().positive() }))
     .query(({ input, ctx }) => listShipmentInvoiceCandidates(input.invoiceId, actorOf(ctx))),
 
-  invoiceFeeHeldPreflight: deliveryCashierProcedure
+  invoiceFeeHeldPreflight: deliveryExternalPaymentProcedure
     .input(z.object({ invoiceId: z.number().int().positive() }))
     .query(({ input, ctx }) =>
       getInvoiceFeeHeldPreflight(input.invoiceId, scopedBranchOf(ctx)),

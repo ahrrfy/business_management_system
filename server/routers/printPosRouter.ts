@@ -461,9 +461,9 @@ export const printPosRouter = router({
             SELECT SUM(CASE WHEN r.direction = 'IN' THEN r.amount ELSE -r.amount END)
             FROM receipts r
             WHERE r.invoiceId = ${invoices.id}
-              AND r.referenceNumber = CONCAT('DLV-FEE-INV-', ${invoices.id})
+              AND (r.referenceNumber LIKE 'DLV-FEE-INV-%' OR r.referenceNumber LIKE 'DLV-FEE-WO-%')
               AND r.receiptStatus = 'COMPLETED'
-              AND r.approvalStatus = 'APPROVED'
+              AND r.receiptApprovalStatus = 'APPROVED'
           ), 0.00)`,
         })
         .from(invoices)
@@ -482,9 +482,9 @@ export const printPosRouter = router({
                   SELECT SUM(CASE WHEN r.direction = 'IN' THEN r.amount ELSE -r.amount END)
                   FROM receipts r
                   WHERE r.invoiceId = ${invoices.id}
-                    AND r.referenceNumber = CONCAT('DLV-FEE-INV-', ${invoices.id})
+                    AND (r.referenceNumber LIKE 'DLV-FEE-INV-%' OR r.referenceNumber LIKE 'DLV-FEE-WO-%')
                     AND r.receiptStatus = 'COMPLETED'
-                    AND r.approvalStatus = 'APPROVED'
+                    AND r.receiptApprovalStatus = 'APPROVED'
                 ), 0)`,
                 sql`NOT EXISTS (
                   SELECT 1 FROM deliveryConsignments dc

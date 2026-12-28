@@ -28,6 +28,7 @@ import {
   type DeliveryPricingRuleInput,
 } from "@shared/deliveryPricing";
 import { extractInsertId } from "../../lib/insertId";
+import { retryOnDeadlock } from "../../lib/retryDeadlock";
 import {
   checkIdempotency,
   idempotencyHash,
@@ -85,6 +86,8 @@ export interface ShipmentDispatchContext {
   deferDocumentSnapshots?: boolean;
   /** True when at least one member invoice in the grouped shipment carries a free-shipping promotion. */
   groupDeliveryFree?: boolean;
+  /** Preserve existing invoice delivery plan metadata during legacy fulfillmentRequest workflow dispatches. */
+  preserveInvoiceDeliveryPlan?: boolean;
 }
 
 async function resolveGovernorateTariffFeeTx(
@@ -245,7 +248,9 @@ export async function dispatchInvoiceToDelivery(
   input: DispatchInvoiceInput,
   actor: DeliveryTxActor,
 ) {
-  const result = await withTx((tx) => dispatchInvoiceInTx(tx, input, actor));
+  const result = await retryOnDeadlock(() =>
+    withTx((tx) => dispatchInvoiceInTx(tx, input, actor)),
+  );
   publishRealtimeEvent(
     REALTIME_EVENT_TYPES.DELIVERY_DISPATCHED,
     {
@@ -571,6 +576,15 @@ export async function dispatchInvoiceInTx(
       .where(eq(workOrders.invoiceId, input.invoiceId))
       .orderBy(asc(workOrders.id))
       .for("update");
+    // ترتيب الأقفال الموحّد: الجهة ← أمر الشغل ← الإرسالية ← الفاتورة.
+    const already = (
+      await tx
+        .select()
+        .from(deliveryConsignments)
+        .where(eq(deliveryConsignments.invoiceId, input.invoiceId))
+        .for("update")
+        .limit(1)
+    )[0];
     const inv = (
       await tx
         .select()
@@ -646,15 +660,6 @@ export async function dispatchInvoiceInTx(
           "فاتورة طلب متجر إلكتروني — إسناد المندوب من شاشة طلبات المتجر لا من هنا (عهدتها تُدار هناك)",
       });
     }
-    // حارس بنيويّ مساند لقيد uq_consignment_invoice: رسالةٌ مفهومة بدل خطأ قاعدة بيانات.
-    const already = (
-      await tx
-        .select()
-        .from(deliveryConsignments)
-        .where(eq(deliveryConsignments.invoiceId, input.invoiceId))
-        .for("update")
-        .limit(1)
-    )[0];
     if (already) {
       const member = (
         await tx
@@ -1454,17 +1459,22 @@ export async function dispatchInvoiceInTx(
       null;
     const effectiveGovernorate =
       input.governorate?.trim() || inv.deliveryGovernorate || null;
-    await tx
-      .update(invoices)
-      .set({
-        hasDelivery: true,
-        deliveryAddress: effectiveAddress,
-        deliveryPhone: effectivePhone,
-        deliveryGovernorate: effectiveGovernorate,
-        plannedDeliveryFee: toDbMoney(fee),
-        deliveryFeeCollection: effectiveFeeCollection,
-      })
-      .where(eq(invoices.id, Number(inv.id)));
+    const shouldPersistInvoiceDeliveryPlan =
+      shipment?.preserveInvoiceDeliveryPlan !== true &&
+      (inv.hasDelivery === true || linkedOrder?.status === "DELIVERED");
+    if (shouldPersistInvoiceDeliveryPlan) {
+      await tx
+        .update(invoices)
+        .set({
+          hasDelivery: true,
+          deliveryAddress: effectiveAddress,
+          deliveryPhone: effectivePhone,
+          deliveryGovernorate: effectiveGovernorate,
+          plannedDeliveryFee: toDbMoney(fee),
+          deliveryFeeCollection: effectiveFeeCollection,
+        })
+        .where(eq(invoices.id, Number(inv.id)));
+    }
 
     if (linkedOrder != null) {
       const reopenDelivered = linkedOrder.status === "DELIVERED";

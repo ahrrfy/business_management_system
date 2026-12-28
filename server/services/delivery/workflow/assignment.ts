@@ -529,7 +529,7 @@ export async function mutateWorkflowAssignment(
                 tx,
                 dispatchInput,
                 auth.actor,
-                { heldReturnReissue },
+                { heldReturnReissue, preserveInvoiceDeliveryPlan: true },
               );
               effectiveConsignmentId = dispatchedSingle.consignmentId;
             } else {

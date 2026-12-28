@@ -139,6 +139,7 @@ import {
   type InvoiceScope,
 } from "../trpc";
 import { switchInvoiceDeliveryMethod } from "../services/sale/deliverySwitch";
+import { getInvoiceFeeHeldPreflight } from "../services/delivery/queries";
 import { writeOffInvoiceBadDebt } from "../services/commissions/badDebtWriteOff";
 import { invoiceBarcodeSet } from "../services/barcodeService";
 import {
@@ -1291,6 +1292,14 @@ export const saleRouter = router({
         { userId: ctx.user.id, branchId, role: ctx.user.role },
       );
     }),
+
+  invoiceFeeHeldPreflight: salesCorrectionProcedure
+    .input(z.object({ invoiceId: z.number().int().positive() }))
+    .query(({ input, ctx }) =>
+      getInvoiceFeeHeldPreflight(input.invoiceId, ctx.scopedBranchId, {
+        scope: ctx.invoiceCorrectionScope,
+      }),
+    ),
 
   switchDeliveryMethod: salesCorrectionProcedure
     .input(
@@ -2575,7 +2584,7 @@ export const saleRouter = router({
                 SELECT SUM(CASE WHEN r.direction = 'IN' THEN r.amount ELSE -r.amount END)
                 FROM receipts r
                 WHERE (
-                  (r.invoiceId = ${invoices.id} AND r.referenceNumber = CONCAT('DLV-FEE-INV-', ${invoices.id}))
+                  (r.invoiceId = ${invoices.id} AND (r.referenceNumber LIKE 'DLV-FEE-INV-%' OR r.referenceNumber LIKE 'DLV-FEE-WO-%'))
                   OR (
                     r.workOrderId IS NOT NULL
                     AND r.referenceNumber = CONCAT('DLV-FEE-WO-', r.workOrderId)
@@ -2583,7 +2592,7 @@ export const saleRouter = router({
                   )
                 )
                   AND r.receiptStatus = 'COMPLETED'
-                  AND r.approvalStatus = 'APPROVED'
+                  AND r.receiptApprovalStatus = 'APPROVED'
               ), 0.00)`,
             })
             .from(invoices)
@@ -2726,7 +2735,7 @@ export const saleRouter = router({
                 SELECT SUM(CASE WHEN r.direction = 'IN' THEN r.amount ELSE -r.amount END)
                 FROM receipts r
                 WHERE (
-                  (r.invoiceId = ${invoices.id} AND r.referenceNumber = CONCAT('DLV-FEE-INV-', ${invoices.id}))
+                  (r.invoiceId = ${invoices.id} AND (r.referenceNumber LIKE 'DLV-FEE-INV-%' OR r.referenceNumber LIKE 'DLV-FEE-WO-%'))
                   OR (
                     r.workOrderId IS NOT NULL
                     AND r.referenceNumber = CONCAT('DLV-FEE-WO-', r.workOrderId)
@@ -2734,7 +2743,7 @@ export const saleRouter = router({
                   )
                 )
                   AND r.receiptStatus = 'COMPLETED'
-                  AND r.approvalStatus = 'APPROVED'
+                  AND r.receiptApprovalStatus = 'APPROVED'
               ), 0.00)`,
             })
             .from(invoices)

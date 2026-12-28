@@ -27,39 +27,24 @@ import {
   type WorkflowMode,
 } from "@/components/delivery/workflow/workflowModes";
 import type { WorkflowScanPreview } from "@shared/deliveryWorkflow";
-const WorkflowDispatchStation = lazyWithRetry(() =>
-  import("@/components/delivery/workflow/WorkflowDispatchStation").then((module) => ({
-    default: module.WorkflowDispatchStation,
-  })),
-);
-const WorkflowCollectStation = lazyWithRetry(() =>
-  import("@/components/delivery/workflow/WorkflowCollectStation").then((module) => ({
-    default: module.WorkflowCollectStation,
-  })),
-);
+import { WorkflowDispatchStation } from "@/components/delivery/workflow/WorkflowDispatchStation";
+import { WorkflowCollectStation } from "@/components/delivery/workflow/WorkflowCollectStation";
+import { WorkflowEditLookupPanel } from "@/components/delivery/workflow/WorkflowEditLookupPanel";
+import { WorkflowReturnSourceCard } from "@/components/delivery/workflow/WorkflowReturnSourceCard";
+import { WorkflowLegacyReturnStation } from "@/components/delivery/workflow/WorkflowLegacyReturnStation";
 const CancelDeliveryAssignmentSection = lazyWithRetry(() =>
   import("@/components/delivery/CancelDeliveryAssignmentSection").then((module) => ({
     default: module.CancelDeliveryAssignmentSection,
   })),
 );
-const WorkflowEditLookupPanel = lazyWithRetry(() =>
-  import("@/components/delivery/workflow/WorkflowEditLookupPanel").then((module) => ({
-    default: module.WorkflowEditLookupPanel,
-  })),
-);
-const WorkflowReturnSourceCard = lazyWithRetry(() =>
-  import("@/components/delivery/workflow/WorkflowReturnSourceCard").then((module) => ({
-    default: module.WorkflowReturnSourceCard,
-  })),
-);
-const WorkflowLegacyReturnStation = lazyWithRetry(() =>
-  import("@/components/delivery/workflow/WorkflowLegacyReturnStation").then((module) => ({
-    default: module.WorkflowLegacyReturnStation,
-  })),
-);
 const AftercareStation = lazyWithRetry(() =>
   import("@/components/fulfillment/AftercareStation").then((module) => ({
     default: module.AftercareStation,
+  })),
+);
+const DeliveryOperationalIntelligenceBar = lazyWithRetry(() =>
+  import("@/components/delivery/DeliveryOperationalIntelligenceBar").then((module) => ({
+    default: module.DeliveryOperationalIntelligenceBar,
   })),
 );
 import { Link, useLocation, useSearch } from "wouter";
@@ -107,7 +92,6 @@ import {
 import { printReadyOrderLabel } from "@/lib/printing/deliveryDocs";
 import { storefrontUrl } from "@/lib/siteHosts";
 import { CancelDeliveryAssignmentDialog } from "@/components/delivery/CancelDeliveryAssignmentDialog";
-import { DeliveryOperationalIntelligenceBar } from "@/components/delivery/DeliveryOperationalIntelligenceBar";
 import { computePartySummaryExposure } from "@/components/delivery/DeliveryPartyExposureBadge";
 import {
   invoiceStatusBadgeVariant,
@@ -777,33 +761,27 @@ export default function DeliveryWorkflowPage() {
       >
         {showKpis && allParties.length > 0 && (
           <div className="mx-auto max-w-7xl mb-3">
-            <DeliveryOperationalIntelligenceBar parties={allParties} />
+            <React.Suspense fallback={null}>
+              <DeliveryOperationalIntelligenceBar parties={allParties} />
+            </React.Suspense>
           </div>
         )}
         {activeSection === "dispatch" && branchId && me.data && (
-          <React.Suspense
-            fallback={
-              <div role="status" aria-label="تحميل محطة الإسناد">
-                <Skeleton className="mx-auto h-28 max-w-4xl" />
-              </div>
-            }
-          >
-            <WorkflowDispatchStation
-              key={me.data.id + ":" + branchId}
-              branchId={branchId}
-              userId={me.data.id}
-              parties={allParties}
-              scannedBarcode={dispatchScannedCode}
-              onBarcodeConsumed={() => setDispatchScannedCode(null)}
-              onLookupReset={clearLookup}
-              onAftercare={(raw) => openAftercare({ raw })}
-              onNavigateToStation={navigateToStationWithBarcode}
-              onRefunds={(codes) => {
-                setRefundCodes(codes);
-                chooseSection("collect", { action: "refunds" });
-              }}
-            />
-          </React.Suspense>
+          <WorkflowDispatchStation
+            key={me.data.id + ":" + branchId}
+            branchId={branchId}
+            userId={me.data.id}
+            parties={allParties}
+            scannedBarcode={dispatchScannedCode}
+            onBarcodeConsumed={() => setDispatchScannedCode(null)}
+            onLookupReset={clearLookup}
+            onAftercare={(raw) => openAftercare({ raw })}
+            onNavigateToStation={navigateToStationWithBarcode}
+            onRefunds={(codes) => {
+              setRefundCodes(codes);
+              chooseSection("collect", { action: "refunds" });
+            }}
+          />
         )}
 
         {activeSection === "cancelAssignment" && branchId && (
@@ -839,37 +817,29 @@ export default function DeliveryWorkflowPage() {
           </React.Suspense>
         )}
         {activeSection === "collect" && branchId && (
-          <React.Suspense
-            fallback={
-              <div role="status" aria-label="تحميل محطة التحصيل">
-                <Skeleton className="mx-auto h-28 max-w-4xl" />
-              </div>
+          <WorkflowCollectStation
+            key={(me.data?.id ?? 0) + ":" + branchId}
+            branchId={branchId}
+            shift={shift}
+            scannedBarcode={collectScannedCode}
+            onBarcodeConsumed={() => setCollectScannedCode(null)}
+            onLookupReset={clearLookup}
+            action={pageParams.get("action")}
+            hideActionSwitch
+            chargeId={positiveWorkflowParam(pageParams, "chargeId")}
+            refundCodes={refundCodes}
+            onNavigateToAftercare={openAftercare}
+            onNavigateToDispatchBarcode={(raw) =>
+              navigateToStationWithBarcode("dispatch", raw)
             }
-          >
-            <WorkflowCollectStation
-              key={(me.data?.id ?? 0) + ":" + branchId}
-              branchId={branchId}
-              shift={shift}
-              scannedBarcode={collectScannedCode}
-              onBarcodeConsumed={() => setCollectScannedCode(null)}
-              onLookupReset={clearLookup}
-              action={pageParams.get("action")}
-              hideActionSwitch
-              chargeId={positiveWorkflowParam(pageParams, "chargeId")}
-              refundCodes={refundCodes}
-              onNavigateToAftercare={openAftercare}
-              onNavigateToDispatchBarcode={(raw) =>
-                navigateToStationWithBarcode("dispatch", raw)
-              }
-              onNavigateToReturnBarcode={(raw) =>
-                navigateToStationWithBarcode("return", raw)
-              }
-              onNavigateToCancelAssignmentBarcode={(raw) =>
-                navigateToStationWithBarcode("cancelAssignment", raw)
-              }
-              onAction={setCollectAction}
-            />
-          </React.Suspense>
+            onNavigateToReturnBarcode={(raw) =>
+              navigateToStationWithBarcode("return", raw)
+            }
+            onNavigateToCancelAssignmentBarcode={(raw) =>
+              navigateToStationWithBarcode("cancelAssignment", raw)
+            }
+            onAction={setCollectAction}
+          />
         )}
         {activeSection === "aftercare" && branchId && (
           <React.Suspense
@@ -892,95 +862,71 @@ export default function DeliveryWorkflowPage() {
         )}
 
         {activeSection === "edit" && (
-          <React.Suspense
-            fallback={
-              <div role="status" aria-label="تحميل محطة التصحيح">
-                <Skeleton className="mx-auto h-28 max-w-4xl" />
-              </div>
-            }
-          >
-            <WorkflowEditLookupPanel
-              branchId={branchId}
-              editRef={editRef}
-              editBarcodeInput={editBarcodeInput}
-              setEditBarcodeInput={setEditBarcodeInput}
-              editInvoiceNumber={editInvoiceNumber}
-              editScanned={editScanned ?? null}
-              editPreviewError={editPreview.error}
-              editPreviewFetching={editPreview.isFetching}
-              editWorkflowFetching={editWorkflow.isFetching}
-              editWorkflowError={editWorkflow.error}
-              editScanContext={editScanContext ?? null}
-              currentEditContext={currentEditContext ?? null}
-              editBlockReason={editBlockReason}
-              resetBlocked={resetBlocked}
-              clearLookup={clearLookup}
-              lookupInvoiceForEdit={lookupInvoiceForEdit}
-              onReviewCancelAssignment={(raw) => {
-                setCancelScannedCode(raw);
-                chooseSection("cancelAssignment");
-              }}
-              onOpenAftercare={openAftercare}
-              onStartEdit={(invoiceId) => {
-                const returnParams = new URLSearchParams();
-                if (isDeliveryModule) returnParams.set("tab", "workflow");
-                returnParams.set("section", "edit");
-                if (branchId) returnParams.set("branchId", String(branchId));
-                const returnTo = encodeURIComponent(
-                  `${location}?${returnParams.toString()}`,
-                );
-                navigate(
-                  `/invoices/${invoiceId}/correct?from=reception-edit&returnTo=${returnTo}`,
-                );
-              }}
-            />
-          </React.Suspense>
+          <WorkflowEditLookupPanel
+            branchId={branchId}
+            editRef={editRef}
+            editBarcodeInput={editBarcodeInput}
+            setEditBarcodeInput={setEditBarcodeInput}
+            editInvoiceNumber={editInvoiceNumber}
+            editScanned={editScanned ?? null}
+            editPreviewError={editPreview.error}
+            editPreviewFetching={editPreview.isFetching}
+            editWorkflowFetching={editWorkflow.isFetching}
+            editWorkflowError={editWorkflow.error}
+            editScanContext={editScanContext ?? null}
+            currentEditContext={currentEditContext ?? null}
+            editBlockReason={editBlockReason}
+            resetBlocked={resetBlocked}
+            clearLookup={clearLookup}
+            lookupInvoiceForEdit={lookupInvoiceForEdit}
+            onReviewCancelAssignment={(raw) => {
+              setCancelScannedCode(raw);
+              chooseSection("cancelAssignment");
+            }}
+            onOpenAftercare={openAftercare}
+            onStartEdit={(invoiceId) => {
+              const returnParams = new URLSearchParams();
+              if (isDeliveryModule) returnParams.set("tab", "workflow");
+              returnParams.set("section", "edit");
+              if (branchId) returnParams.set("branchId", String(branchId));
+              const returnTo = encodeURIComponent(
+                `${location}?${returnParams.toString()}`,
+              );
+              navigate(
+                `/invoices/${invoiceId}/correct?from=reception-edit&returnTo=${returnTo}`,
+              );
+            }}
+          />
         )}
 
         {activeSection === "return" && returnWorkflow && branchId && (
-          <React.Suspense
-            fallback={
-              <div role="status" aria-label="تحميل بطاقة المرتجع">
-                <Skeleton className="mx-auto h-28 max-w-4xl" />
-              </div>
-            }
-          >
-            <WorkflowReturnSourceCard
-              key={`${branchId}:${returnWorkflow.source.canonicalKey}`}
-              branchId={branchId}
-              shiftId={shift?.id}
-              preview={returnWorkflow}
-              onClear={clearLookup}
-              onAftercare={openAftercare}
-              onChanged={(value) => setReturnWorkflow(value)}
-              onCollect={(raw) => {
-                setCollectScannedCode(raw);
-                chooseSection("collect");
-              }}
-            />
-          </React.Suspense>
+          <WorkflowReturnSourceCard
+            key={`${branchId}:${returnWorkflow.source.canonicalKey}`}
+            branchId={branchId}
+            shiftId={shift?.id}
+            preview={returnWorkflow}
+            onClear={clearLookup}
+            onAftercare={openAftercare}
+            onChanged={(value) => setReturnWorkflow(value)}
+            onCollect={(raw) => {
+              setCollectScannedCode(raw);
+              chooseSection("collect");
+            }}
+          />
         )}
         {activeSection === "return" && !returnWorkflow && (
-          <React.Suspense
-            fallback={
-              <div role="status" aria-label="تحميل محطة المرتجع">
-                <Skeleton className="mx-auto h-28 max-w-4xl" />
-              </div>
-            }
-          >
-            <WorkflowLegacyReturnStation
-              source={returnScanned}
-              branchId={branchId}
-              actorId={me.data?.id}
-              barcode={returnBarcodeInput}
-              inputRef={returnRef}
-              mode={returnType}
-              onModeChange={setReturnType}
-              onBarcodeChange={setReturnBarcodeInput}
-              onLookup={lookupWorkOrder}
-              onClear={clearLookup}
-            />
-          </React.Suspense>
+          <WorkflowLegacyReturnStation
+            source={returnScanned}
+            branchId={branchId}
+            actorId={me.data?.id}
+            barcode={returnBarcodeInput}
+            inputRef={returnRef}
+            mode={returnType}
+            onModeChange={setReturnType}
+            onBarcodeChange={setReturnBarcodeInput}
+            onLookup={lookupWorkOrder}
+            onClear={clearLookup}
+          />
         )}
       </div>
 

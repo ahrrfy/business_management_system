@@ -1057,7 +1057,12 @@ export const salesCorrectionProcedure = branchScopedProcedure.use(
       ctx: {
         ...ctx,
         user: ctx.user,
-        invoiceCorrectionScope: delegated || salesFull || ctx.user.role === "admin" ? "sales" as const : "reception" as const,
+        invoiceCorrectionScope:
+          salesFull ||
+          ctx.user.role === "admin" ||
+          canonicalOperationAllowed(ctx.user, "sales.create")
+            ? ("sales" as const)
+            : ("reception" as const),
       },
     });
   }),
@@ -1109,7 +1114,9 @@ export const salesExternalPaymentProcedure = branchScopedProcedure.use(
         ...ctx,
         user: ctx.user,
         externalPaymentScope:
-          delegated || salesFull || ctx.user.role === "admin"
+          ctx.user.role === "admin" ||
+          salesFull ||
+          canonicalOperationAllowed(ctx.user, "sales.create")
             ? ("sales" as const)
             : ("collection_only" as const),
       },
@@ -1144,7 +1151,12 @@ export const salesCorrectionComparisonProcedure = branchScopedProcedure.use(
       ctx: {
         ...ctx,
         user: ctx.user,
-        invoiceCorrectionScope: delegated || salesFull || ctx.user.role === "admin" ? "sales" as const : "reception" as const,
+        invoiceCorrectionScope:
+          salesFull ||
+          ctx.user.role === "admin" ||
+          canonicalOperationAllowed(ctx.user, "sales.create")
+            ? ("sales" as const)
+            : ("reception" as const),
       },
     });
   }),
@@ -1602,6 +1614,7 @@ export const deliveryManagerProcedure = moduleProcedure(["manager"], "store", "F
 /** عمليات توصيل شديدة الحساسية: بوابة store:FULL ثم admin و2FA مركزياً. */
 export const deliveryAdminProcedure = deliveryManagerProcedure.use(requireAdmin);
 export const deliveryCashierProcedure = moduleProcedure(["cashier", "manager"], "store", "FULL");
+export const deliveryExternalPaymentProcedure = moduleProcedure(["cashier", "manager", "sales_rep"], "store", "FULL");
 
 export function deliverySettlementAllowed(user: {
   role: string;

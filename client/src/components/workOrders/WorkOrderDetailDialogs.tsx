@@ -1,7 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { DispatchDialog } from "@/components/delivery/DispatchDialog";
 import { Truck } from "lucide-react";
-import { InvoiceDeliverySwitchDialog } from "@/components/delivery/InvoiceDeliverySwitchDialog";
+import { canSwitchInvoiceDelivery, InvoiceDeliverySwitchDialog } from "@/components/delivery/InvoiceDeliverySwitchDialog";
 import { InvoiceDispatchDialog } from "@/components/delivery/InvoiceDispatchDialog";
 import { ManagerApprovalDialog, type ManagerApprovalInput } from "@/components/reception/ManagerApprovalDialog";
 import CancelWorkOrderDialog from "@/components/workOrders/CancelWorkOrderDialog";
@@ -19,7 +19,7 @@ import { preopenDocumentWindow } from "@/lib/printing/brand";
 import { printDeliveryFeeHeldReceipt, printDeliveryFeeRefundReceipt } from "@/lib/printing/cashierLifecycleReceipts";
 import { printDeliverySlip, printReadyOrderLabel } from "@/lib/printing/deliveryDocs";
 import { preopenShippingLabelWindow } from "@/lib/printing/shippingLabel";
-import type { RouterInputs, RouterOutputs } from "@/lib/trpc";
+import { trpc, type RouterInputs, type RouterOutputs } from "@/lib/trpc";
 import { variantDisplayName } from "@shared/variantDisplay";
 import type { MutableRefObject } from "react";
 
@@ -94,6 +94,15 @@ export function DeliveredWorkOrderDeliveryActions({
   onOpenSwitch: () => void;
   onOpenDispatch: () => void;
 }) {
+  const meQ = trpc.auth?.me?.useQuery ? trpc.auth.me.useQuery(undefined, { staleTime: 60_000 }) : null;
+  const effectiveCanSwitch = meQ?.data
+    ? canSwitchInvoiceDelivery(meQ.data, {
+        status: data.invoiceStatus ?? "PAID",
+        sourceType: "WORKORDER",
+        shiftType: "RECEPTION",
+        consignmentStatus: data.consignmentStatus,
+      })
+    : canSwitch;
   const hasActiveConsignment = Boolean(
     data.consignmentId && data.consignmentStatus !== "CANCELLED" && data.consignmentStatus !== "RETURNED",
   );
@@ -102,16 +111,18 @@ export function DeliveredWorkOrderDeliveryActions({
     data.invoiceId == null ||
     hasActiveConsignment ||
     isDeadInvoiceStatus(data.invoiceStatus) ||
-    (!canSwitch && !canDispatch)
+    (!effectiveCanSwitch && !canDispatch)
   ) {
     return null;
   }
   return (
     <>
-      <Button variant="outline" onClick={onOpenSwitch}>
-        <Truck aria-hidden className="me-1 size-4" />
-        تحويل / إسناد للتوصيل
-      </Button>
+      {effectiveCanSwitch && (
+        <Button variant="outline" onClick={onOpenSwitch}>
+          <Truck aria-hidden className="me-1 size-4" />
+          تحويل / إسناد للتوصيل
+        </Button>
+      )}
       {canDispatch && data.invoiceHasDelivery && (
         <Button onClick={onOpenDispatch}>
           <Truck aria-hidden className="me-1 size-4" />
@@ -417,18 +428,22 @@ export function WorkOrderDetailDialogs({
           }
         }}
       />
-      <InvoiceDeliverySwitchDialog
-        invoice={liveInvoiceForSwitch}
-        open={invoiceSwitchOpen}
-        onOpenChange={setInvoiceSwitchOpen}
-        onCompleted={onRefresh}
-      />
-      <InvoiceDispatchDialog
-        invoice={liveInvoiceForDispatch}
-        open={invoiceDispatchOpen}
-        onOpenChange={setInvoiceDispatchOpen}
-        onCompleted={onRefresh}
-      />
+      {invoiceSwitchOpen && liveInvoiceForSwitch && (
+        <InvoiceDeliverySwitchDialog
+          invoice={liveInvoiceForSwitch}
+          open={invoiceSwitchOpen}
+          onOpenChange={setInvoiceSwitchOpen}
+          onCompleted={onRefresh}
+        />
+      )}
+      {invoiceDispatchOpen && liveInvoiceForDispatch && (
+        <InvoiceDispatchDialog
+          invoice={liveInvoiceForDispatch}
+          open={invoiceDispatchOpen}
+          onOpenChange={setInvoiceDispatchOpen}
+          onCompleted={onRefresh}
+        />
+      )}
       <CancelWorkOrderDialog
         open={cancelOpen}
         onOpenChange={setCancelOpen}

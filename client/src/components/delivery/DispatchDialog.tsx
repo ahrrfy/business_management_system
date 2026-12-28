@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 import { AlertTriangle, Banknote, CheckCircle2, CreditCard, Truck, UserPlus } from "lucide-react";
 import { Link } from "wouter";
 import { Button } from "@/components/ui/button";
@@ -78,15 +79,7 @@ const CARD_COLORS = {
   success: "var(--sem-pos)",
 };
 
-export function DispatchDialog({
-  order,
-  parties,
-  pending,
-  externalPaymentChannel,
-  onClose,
-  onConfirm,
-  onDirectHandover,
-}: {
+export interface DispatchDialogProps {
   order: DispatchableOrder | null;
   parties: DispatchParty[];
   pending: boolean;
@@ -94,7 +87,151 @@ export function DispatchDialog({
   onClose: () => void;
   onConfirm: (args: DispatchConfirmArgs) => void;
   onDirectHandover?: () => void;
-}) {
+}
+
+type OpenShiftOption = {
+  shiftId: number;
+  userId: number;
+  userName: string;
+  shiftType?: string;
+};
+
+type SiblingFeeHolder = {
+  kind: "WORK_ORDER" | "INVOICE";
+  id: number;
+  documentNumber: string;
+  heldNet: string;
+};
+
+interface DispatchDialogContentProps extends DispatchDialogProps {
+  currentUserId: number | null;
+  canWaiveShipping: boolean;
+  canUseReceptionExternal: boolean;
+  cashTenderEnabled?: boolean;
+  openShifts: OpenShiftOption[];
+  siblingFeeHolder: SiblingFeeHolder | null;
+  serverHeldNet: string | number | null;
+  serverBranchId: number | null;
+  extConfirmPending: boolean;
+  onInitiateExternalPayment: (vars: {
+    branchId: number;
+    method: "CARD" | "TRANSFER" | "WALLET";
+    channel: "PRINT_POS" | "SALES_COLLECTION";
+    amount: string;
+    reference: string;
+    requestId: string;
+    deviceId: string;
+  }) => Promise<{ attemptId: number }>;
+  onConfirmExternalPayment: (vars: {
+    branchId: number;
+    attemptId: number;
+    deviceId: string;
+    channel: "PRINT_POS" | "SALES_COLLECTION";
+  }) => Promise<unknown>;
+}
+
+const unavailableExtPayment = async (): Promise<never> => {
+  throw new Error("External payment endpoint unavailable");
+};
+
+export function DispatchDialog(props: DispatchDialogProps) {
+  const hasQueryClient = Boolean(useContext(QueryClientContext));
+  if (!hasQueryClient) {
+    return (
+      <DispatchDialogContent
+        {...props}
+        currentUserId={null}
+        canWaiveShipping
+        canUseReceptionExternal={false}
+        cashTenderEnabled={false}
+        openShifts={[]}
+        siblingFeeHolder={null}
+        serverHeldNet={null}
+        serverBranchId={props.order?.branchId ?? null}
+        extConfirmPending={false}
+        onInitiateExternalPayment={unavailableExtPayment}
+        onConfirmExternalPayment={unavailableExtPayment}
+      />
+    );
+  }
+  return <DispatchDialogConnected {...props} />;
+}
+
+function DispatchDialogConnected(props: DispatchDialogProps) {
+  const meQ = trpc.auth.me.useQuery();
+  const canWaiveShipping = meQ.data ? canUserWaiveDeliveryFee(meQ.data) : true;
+  const canUseReceptionExternal = Boolean(
+    meQ.data?.role === "admin" ||
+      (meQ.data?.role &&
+        hasModuleAccess(
+          meQ.data.role,
+          (meQ.data.permissionsOverride ?? null) as PermissionMap | null,
+          "workorders",
+          "FULL",
+        )),
+  );
+  const receptionInitExtM = trpc.reception.initiateExternalPayment.useMutation();
+  const receptionConfirmExtM = trpc.reception.confirmExternalPayment.useMutation();
+  const deliveryInitExtM = trpc.delivery.initiateExternalPayment.useMutation();
+  const deliveryConfirmExtM = trpc.delivery.confirmExternalPayment.useMutation();
+  const extConfirmPending =
+    receptionInitExtM.isPending ||
+    receptionConfirmExtM.isPending ||
+    deliveryInitExtM.isPending ||
+    deliveryConfirmExtM.isPending;
+
+  const isOnlineOrder = props.order?.sourceType === "ONLINE_ORDER";
+  const feeHeldQ = trpc.workOrders.deliveryFeeHeld.useQuery(
+    { workOrderId: props.order?.id ?? 0 },
+    { enabled: Boolean(props.order && !isOnlineOrder), staleTime: 0 },
+  );
+
+  return (
+    <DispatchDialogContent
+      {...props}
+      currentUserId={meQ.data?.id ?? null}
+      canWaiveShipping={canWaiveShipping}
+      canUseReceptionExternal={canUseReceptionExternal}
+      cashTenderEnabled
+      openShifts={feeHeldQ.data?.openShifts ?? []}
+      siblingFeeHolder={feeHeldQ.data?.siblingFeeHolder ?? null}
+      serverHeldNet={feeHeldQ.data?.net ?? null}
+      serverBranchId={feeHeldQ.data?.branchId ?? props.order?.branchId ?? null}
+      extConfirmPending={extConfirmPending}
+      onInitiateExternalPayment={(vars) =>
+        canUseReceptionExternal
+          ? receptionInitExtM.mutateAsync(vars)
+          : deliveryInitExtM.mutateAsync(vars)
+      }
+      onConfirmExternalPayment={(vars) =>
+        canUseReceptionExternal
+          ? receptionConfirmExtM.mutateAsync(vars)
+          : deliveryConfirmExtM.mutateAsync(vars)
+      }
+    />
+  );
+}
+
+function DispatchDialogContent({
+  order,
+  parties,
+  pending,
+  externalPaymentChannel,
+  onClose,
+  onConfirm,
+  onDirectHandover,
+  currentUserId,
+  canWaiveShipping,
+  canUseReceptionExternal,
+  cashTenderEnabled = true,
+  openShifts,
+  siblingFeeHolder,
+  serverHeldNet,
+  serverBranchId,
+  extConfirmPending,
+  onInitiateExternalPayment,
+  onConfirmExternalPayment,
+}: DispatchDialogContentProps) {
   const [partyId, setPartyId] = useState<string>("");
   const [fee, setFee] = useState<string>("0");
   const [feeCollection, setFeeCollection] = useState<"COURIER" | "COUNTER" | "SHOP">("COURIER");
@@ -118,38 +255,9 @@ export function DispatchDialog({
   const [extError, setExtError] = useState<string | null>(null);
   const sessionReqRef = useRef<string>(newClientRequestId());
 
-  const meQ = trpc.auth.me.useQuery();
-  const canWaiveShipping = meQ.data ? canUserWaiveDeliveryFee(meQ.data) : true;
-  const canUseReceptionExternal = Boolean(
-    meQ.data?.role === "admin" ||
-      (meQ.data?.role &&
-        hasModuleAccess(
-          meQ.data.role,
-          (meQ.data.permissionsOverride ?? null) as PermissionMap | null,
-          "workorders",
-          "FULL",
-        )),
-  );
   const effectiveChannel: "PRINT_POS" | "SALES_COLLECTION" =
-    externalPaymentChannel ?? (canUseReceptionExternal ? "PRINT_POS" : "SALES_COLLECTION");
-
-  const receptionInitExtM = trpc.reception.initiateExternalPayment.useMutation();
-  const receptionConfirmExtM = trpc.reception.confirmExternalPayment.useMutation();
-  const deliveryInitExtM = trpc.delivery.initiateExternalPayment.useMutation();
-  const deliveryConfirmExtM = trpc.delivery.confirmExternalPayment.useMutation();
-  const extConfirmPending =
-    receptionInitExtM.isPending ||
-    receptionConfirmExtM.isPending ||
-    deliveryInitExtM.isPending ||
-    deliveryConfirmExtM.isPending;
-
+    canUseReceptionExternal ? (externalPaymentChannel ?? "PRINT_POS") : "SALES_COLLECTION";
   const isOnlineOrder = order?.sourceType === "ONLINE_ORDER";
-  const feeHeldQ = trpc.workOrders.deliveryFeeHeld.useQuery(
-    { workOrderId: order?.id ?? 0 },
-    { enabled: Boolean(order && !isOnlineOrder), staleTime: 0 },
-  );
-  const openShifts = feeHeldQ.data?.openShifts ?? [];
-  const siblingFeeHolder = feeHeldQ.data?.siblingFeeHolder ?? null;
 
   const selectedParty = parties.find((p) => String(p.id) === partyId);
   const driverChoices = order?.branchId != null ? deliveryDriverOptions(selectedParty, order.branchId) : [];
@@ -185,11 +293,11 @@ export function DispatchDialog({
       setFeeShiftId(openShifts[0]!.shiftId);
     } else if (openShifts.length > 1 && feeShiftId == null) {
       const ownShift = openShifts.find(
-        (s) => s.userId === meQ.data?.id && s.shiftType === "RECEPTION",
+        (s) => s.userId === currentUserId && s.shiftType === "RECEPTION",
       );
       if (ownShift) setFeeShiftId(ownShift.shiftId);
     }
-  }, [openShifts.length, meQ.data?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [openShifts.length, currentUserId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!order) return null;
 
@@ -199,7 +307,7 @@ export function DispatchDialog({
   const cod = creditChoiceRequired && collectCreditOnDelivery !== true ? D(0) : remaining;
   const feeNum = moneyInput(fee).isPositive() ? moneyInput(fee) : D(0);
 
-  const serverHeldNetD = round2(D(feeHeldQ.data?.net ?? 0));
+  const serverHeldNetD = round2(D(serverHeldNet ?? 0));
   const savedCounterFeeD = serverHeldNetD.gt(0)
     ? serverHeldNetD
     : order.deliveryFeeCollection === "COUNTER"
@@ -223,7 +331,7 @@ export function DispatchDialog({
       : D(0);
   const needFeePayment = counterDeltaD.gt(0);
   const needShiftPick = needFeePayment && tenderMethod === "CASH" && openShifts.length > 1;
-  const branchIdForExt = feeHeldQ.data?.branchId ?? order.branchId;
+  const branchIdForExt = serverBranchId ?? order.branchId;
   const cardFingerprint =
     branchIdForExt != null && counterDeltaD.gt(0)
       ? `${branchIdForExt}|CARD|${counterDeltaD.toFixed(2)}|${cardRef.trim().toUpperCase()}`
@@ -263,9 +371,7 @@ export function DispatchDialog({
       const deviceId = await getDeviceCode();
       const amt = counterDeltaD.toFixed(2);
       const reqId = `${sessionReqRef.current}:CARD:${amt}`;
-      const initFn = canUseReceptionExternal ? receptionInitExtM.mutateAsync : deliveryInitExtM.mutateAsync;
-      const confirmFn = canUseReceptionExternal ? receptionConfirmExtM.mutateAsync : deliveryConfirmExtM.mutateAsync;
-      const init = await initFn({
+      const init = await onInitiateExternalPayment({
         branchId: Number(branchIdForExt),
         method: "CARD",
         channel: effectiveChannel,
@@ -274,7 +380,7 @@ export function DispatchDialog({
         requestId: reqId,
         deviceId,
       });
-      await confirmFn({
+      await onConfirmExternalPayment({
         branchId: Number(branchIdForExt),
         attemptId: init.attemptId,
         deviceId,
@@ -322,6 +428,10 @@ export function DispatchDialog({
     }
     if (needShiftPick && feeShiftId == null) {
       notify.err("اختر الوردية المستلمة لأجرة التوصيل");
+      return;
+    }
+    if (needFeePayment && tenderMethod === "CASH" && !cashTenderEnabled) {
+      notify.err("يتعذّر تحصيل فرق الأجرة نقداً خارج جلسة الخادم");
       return;
     }
     if (needFeePayment && tenderMethod === "CARD" && !cardConfirmed) {
@@ -727,6 +837,7 @@ export function DispatchDialog({
               !partyId ||
               ((effectiveFeeCollection === "SHOP" || effectiveFeeCollection === "COUNTER") && feeNum.lte(0)) ||
               (effectiveFeeCollection === "COUNTER" && counterBlockedBySibling) ||
+              (needFeePayment && tenderMethod === "CASH" && !cashTenderEnabled) ||
               (needFeePayment && tenderMethod === "CARD" && !cardConfirmed) ||
               (needShiftPick && feeShiftId == null) ||
               (creditChoiceRequired && collectCreditOnDelivery == null) ||

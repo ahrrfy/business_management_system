@@ -23,7 +23,7 @@ import { createPrintSale } from "../printSaleService";
 import { correctSale } from "../sale/correct";
 import { returnSale } from "../returnService";
 import { returnConsignment, refundHeldInvoiceFeeTx } from "../delivery/returns";
-import { assertNoPendingHeldFeeRefundTx, recordDeliveryFeeHeldInTx } from "../delivery/feeHeld";
+import { assertNoPendingHeldFeeRefundTx, prelockDeliveryFeeTenderTx, recordDeliveryFeeHeldInTx } from "../delivery/feeHeld";
 import {
   loadExcessFeeSourceTx,
   previewExcessFeeRefund,
@@ -827,6 +827,321 @@ describe("1. Work Order Delivery Switching, Fee Payment, Sibling Guard & Cleanup
     expect(refundLedgerKeys.length).toBeGreaterThanOrEqual(2);
     expect(refundLedgerKeys.some((k) => k.dedupeKey?.includes(":R:"))).toBe(true);
   });
+
+  it("handles non-cash reverseDelivery single PENDING OUT refund, mixed CASH+CARD WO fee cancel split, and invoiced WO DLV-FEE-INV cleanup on pickup switch/deliver", async () => {
+    const receptionCaller = callerForUser({
+      id: 2,
+      role: "cashier",
+      branchId: 1,
+      name: "موظف الاستقبال",
+      permissionsOverride: receptionSpec.permissions,
+    });
+    const ownerCaller = callerForUser({
+      id: 1,
+      role: "admin",
+      branchId: 1,
+      name: "المالك",
+      isOwner: true,
+    });
+
+    // 1. reverseDelivery(reopen: false) with non-cash CARD DLV-FEE-WO-* creates only ONE PENDING OUT refund
+    const woCardRev = await createWorkOrder(
+      {
+        branchId: 1,
+        customerId: 1,
+        title: "ألبوم بطاقة",
+        salePrice: "40000.00",
+        deposit: "40000.00",
+        paymentMethod: "CASH",
+        hasDelivery: false,
+        shiftId: 1,
+        clientRequestId: nextKey("WO-CARD-REV"),
+      },
+      receptionActor,
+    );
+    await startWorkOrder(woCardRev.workOrderId, receptionActor);
+    await markWorkOrderReady(woCardRev.workOrderId, receptionActor);
+    await deliverWorkOrder(
+      { workOrderId: woCardRev.workOrderId, clientRequestId: nextKey("DELIV-CARD-REV") },
+      receptionActor,
+    );
+    const cardOnlyAttempt = await confirmCardProof("5000.00", "SALES_COLLECTION", receptionActor);
+    await withTx(async (tx) => {
+      const prelocked = await prelockDeliveryFeeTenderTx(tx, {
+        branchId: 1,
+        amount: money("5000.00"),
+        tender: {
+          method: "CARD",
+          externalPaymentAttemptId: cardOnlyAttempt,
+          externalPaymentDeviceId: DEVICE_ID,
+          channel: "SALES_COLLECTION",
+        },
+        actor: receptionActor,
+      });
+      await recordDeliveryFeeHeldInTx(tx, {
+        branchId: 1,
+        shiftId: null,
+        workOrderId: woCardRev.workOrderId,
+        amount: money("5000.00"),
+        actorUserId: 2,
+        actorRole: "cashier",
+        prelockedTender: prelocked,
+        description: "أمانة بطاقة لأمر الشغل",
+      });
+    });
+
+    const [woCardRevRow] = await db()
+      .select()
+      .from(s.workOrders)
+      .where(eq(s.workOrders.id, woCardRev.workOrderId));
+    const { getWorkOrderReverseDeliveryPreflight } = await import("../workOrder/reverseDelivery");
+    const cardPreflight = await getWorkOrderReverseDeliveryPreflight(
+      woCardRev.workOrderId,
+      ownerActor,
+    );
+    const revCardReq = await receptionCaller.workOrders.requestControl({
+      requestType: "REVERSE_DELIVERY",
+      requestKey: nextKey("REV-CARD-REQ"),
+      workOrderId: woCardRev.workOrderId,
+      baseVersion: woCardRevRow!.version,
+      reason: "عكس أمر شغل بأمانة بطاقة غير نقدية",
+      payload: {
+        expectedVersion: woCardRevRow!.version,
+        reopen: false,
+        refundRail: "DRAWER",
+        refundShiftId: 1,
+        refundSources: cardPreflight.refundSources.map((p) => ({
+          sourceReceiptId: p.sourceReceiptId,
+          amount: p.amount,
+          collectedMethod: p.collectedMethod as "CASH" | "CARD" | "CHECK" | "TRANSFER" | "WALLET" | "TELECOM",
+          refundMethod: p.refundMethod as "CASH" | "CARD" | "CHECK" | "TRANSFER" | "WALLET",
+          counterRole: p.counterRole,
+        })),
+      },
+    });
+    await ownerCaller.workOrders.approveControl({
+      id: revCardReq.id,
+      note: "اعتماد عكس بأمانة بطاقة",
+    });
+
+    const cardOutReceipts = await db()
+      .select()
+      .from(s.receipts)
+      .where(
+        and(
+          eq(s.receipts.referenceNumber, `DLV-FEE-WO-${woCardRev.workOrderId}`),
+          eq(s.receipts.direction, "OUT"),
+        ),
+      );
+    expect(cardOutReceipts).toHaveLength(1);
+    expect(cardOutReceipts[0]).toMatchObject({
+      status: "PENDING",
+      paymentMethod: "CARD",
+      amount: "5000.00",
+    });
+
+    // 2. Multi-receipt mixed-method (CASH + CARD) DLV-FEE-WO-* split and refund cleanly across rails on cancel
+    const woMixed = await createWorkOrder(
+      {
+        branchId: 1,
+        customerId: 1,
+        title: "طلب أمانة مختلطة",
+        salePrice: "30000.00",
+        hasDelivery: true,
+        deliveryAddress: "الجادرية",
+        deliveryPhone: "07701234567",
+        deliveryCost: "3000.00",
+        deliveryFeeCollection: "COUNTER",
+        shiftId: 1,
+        clientRequestId: nextKey("WO-MIXED"),
+      },
+      receptionActor,
+    );
+    const cardTopupMixed = await confirmCardProof("2000.00", "SALES_COLLECTION", receptionActor);
+    await receptionCaller.workOrders.setDeliveryMethod({
+      workOrderId: woMixed.workOrderId,
+      hasDelivery: true,
+      deliveryAddress: "الجادرية",
+      deliveryPhone: "07701234567",
+      deliveryCost: "5000.00",
+      deliveryFeeCollection: "COUNTER",
+      deliveryFeeTender: {
+        method: "CARD",
+        externalPaymentAttemptId: cardTopupMixed,
+        externalPaymentDeviceId: DEVICE_ID,
+        channel: "SALES_COLLECTION",
+      },
+      clientRequestId: nextKey("MIXED-TOPUP"),
+    });
+    const [woMixedRow] = await db()
+      .select()
+      .from(s.workOrders)
+      .where(eq(s.workOrders.id, woMixed.workOrderId));
+    const cancelMixedReq = await receptionCaller.workOrders.requestControl({
+      requestType: "CANCEL",
+      requestKey: nextKey("CANCEL-MIXED"),
+      workOrderId: woMixed.workOrderId,
+      baseVersion: woMixedRow!.version,
+      reason: "إلغاء أمر شغل بأمانة مختلطة نقد وبطاقة",
+      payload: {
+        refundShiftId: 1,
+        refundRail: "DRAWER",
+      },
+    });
+    await ownerCaller.workOrders.approveControl({
+      id: cancelMixedReq.id,
+      note: "اعتماد إلغاء المختلط",
+    });
+
+    const mixedOutReceipts = await db()
+      .select()
+      .from(s.receipts)
+      .where(
+        and(
+          eq(s.receipts.referenceNumber, `DLV-FEE-WO-${woMixed.workOrderId}`),
+          eq(s.receipts.direction, "OUT"),
+        ),
+      );
+    expect(mixedOutReceipts).toHaveLength(2);
+    expect(
+      mixedOutReceipts.find((r) => r.paymentMethod === "CASH" && r.status === "COMPLETED")?.amount,
+    ).toBe("3000.00");
+    expect(
+      mixedOutReceipts.find((r) => r.paymentMethod === "CARD" && r.status === "PENDING")?.amount,
+    ).toBe("2000.00");
+
+    // 3. Invoiced WO switching to pickup (fulfillment.ts) and delivering (deliver.ts convertToDirectPickup) with DLV-FEE-INV-* held fee refunds DLV-FEE-INV-* without orphaning
+    const woInvPickup = await createWorkOrder(
+      {
+        branchId: 1,
+        customerId: 1,
+        title: "بروشور فاتورة مرتجعة",
+        salePrice: "45000.00",
+        deposit: "45000.00",
+        paymentMethod: "CASH",
+        hasDelivery: true,
+        deliveryAddress: "الكرادة",
+        deliveryPhone: "07701234567",
+        deliveryCost: "5000.00",
+        deliveryFeeCollection: "COURIER",
+        shiftId: 1,
+        clientRequestId: nextKey("WO-INV-SW"),
+      },
+      receptionActor,
+    );
+    await startWorkOrder(woInvPickup.workOrderId, receptionActor);
+    await markWorkOrderReady(woInvPickup.workOrderId, receptionActor);
+    // Dispatch via courier -> creates invoice; collect COUNTER fee on invoice -> cancel assignment -> WO is back to READY with invoiceId & DLV-FEE-INV-*
+    const dispInvWo = await receptionCaller.delivery.dispatch({
+      workOrderId: woInvPickup.workOrderId,
+      partyId,
+      assignedUserId: 6,
+      deliveryFee: "5000.00",
+      feeCollection: "COUNTER",
+      deliveryFeeTender: { method: "CASH", shiftId: 1 },
+      recipientName: "زينب عبد الكريم",
+      recipientPhone: "07701234567",
+      deliveryAddress: "الكرادة",
+      clientRequestId: nextKey("DISP-WO-INV"),
+    });
+    await receptionCaller.delivery.cancelAssignment({
+      consignmentId: dispInvWo.consignmentId,
+      reason: "إلغاء الإسناد لتحويل الزبون لاستلام مباشر",
+      physicalHeldConfirmed: true,
+      heldFeeDisposition: "KEEP_FOR_REDISPATCH",
+      clientRequestId: nextKey("CANCEL-ASN-WO"),
+    });
+
+    const [woAfterCancelAsn] = await db()
+      .select()
+      .from(s.workOrders)
+      .where(eq(s.workOrders.id, woInvPickup.workOrderId));
+    expect(woAfterCancelAsn!.invoiceId).not.toBeNull();
+    // Switch invoiced WO back to direct pickup -> must refund DLV-FEE-INV-* cleanly
+    const swPickupRes = await receptionCaller.workOrders.setDeliveryMethod({
+      workOrderId: woInvPickup.workOrderId,
+      hasDelivery: false,
+      confirmFeeRefund: true,
+      refundShiftId: 1,
+      clientRequestId: nextKey("SW-WO-INV-PICKUP"),
+    });
+    expect(swPickupRes.refundedFee).toBe("5000.00");
+
+    const invFeeAfterSwitch = await db()
+      .select()
+      .from(s.receipts)
+      .where(eq(s.receipts.referenceNumber, `DLV-FEE-INV-${woAfterCancelAsn!.invoiceId}`));
+    const invFeeNetAfterSwitch = invFeeAfterSwitch.reduce(
+      (sum, r) => (r.direction === "IN" ? sum + Number(r.amount) : sum - Number(r.amount)),
+      0,
+    );
+    expect(invFeeNetAfterSwitch).toBe(0);
+
+    // Also test deliverWorkOrder(convertToDirectPickup: true) when invoiced READY WO has DLV-FEE-INV-* held fee
+    const woInvDeliver = await createWorkOrder(
+      {
+        branchId: 1,
+        customerId: 1,
+        title: "بوستر استلام نهائي",
+        salePrice: "40000.00",
+        deposit: "40000.00",
+        paymentMethod: "CASH",
+        hasDelivery: true,
+        deliveryAddress: "المنصور",
+        deliveryPhone: "07701234567",
+        deliveryCost: "5000.00",
+        deliveryFeeCollection: "COURIER",
+        shiftId: 1,
+        clientRequestId: nextKey("WO-INV-DELIV"),
+      },
+      receptionActor,
+    );
+    await startWorkOrder(woInvDeliver.workOrderId, receptionActor);
+    await markWorkOrderReady(woInvDeliver.workOrderId, receptionActor);
+    const dispInvWo2 = await receptionCaller.delivery.dispatch({
+      workOrderId: woInvDeliver.workOrderId,
+      partyId,
+      assignedUserId: 6,
+      deliveryFee: "5000.00",
+      feeCollection: "COUNTER",
+      deliveryFeeTender: { method: "CASH", shiftId: 1 },
+      recipientName: "زينب عبد الكريم",
+      recipientPhone: "07701234567",
+      deliveryAddress: "المنصور",
+      clientRequestId: nextKey("DISP-WO-INV2"),
+    });
+    await receptionCaller.delivery.cancelAssignment({
+      consignmentId: dispInvWo2.consignmentId,
+      reason: "العميل سيستلم مباشرة من المحل",
+      physicalHeldConfirmed: true,
+      heldFeeDisposition: "KEEP_FOR_REDISPATCH",
+      clientRequestId: nextKey("CANCEL-ASN-WO2"),
+    });
+    const [woDeliverRow] = await db()
+      .select()
+      .from(s.workOrders)
+      .where(eq(s.workOrders.id, woInvDeliver.workOrderId));
+
+    await deliverWorkOrder(
+      {
+        workOrderId: woInvDeliver.workOrderId,
+        convertToDirectPickup: true,
+        confirmFeeRefund: true,
+        refundShiftId: 1,
+        clientRequestId: nextKey("DELIV-CONVERT-INV"),
+      },
+      receptionActor,
+    );
+    const invFeeAfterDeliver = await db()
+      .select()
+      .from(s.receipts)
+      .where(eq(s.receipts.referenceNumber, `DLV-FEE-INV-${woDeliverRow!.invoiceId}`));
+    const invFeeNetAfterDeliver = invFeeAfterDeliver.reduce(
+      (sum, r) => (r.direction === "IN" ? sum + Number(r.amount) : sum - Number(r.amount)),
+      0,
+    );
+    expect(invFeeNetAfterDeliver).toBe(0);
+  });
 });
 
 describe("2. Invoice Delivery Switching, Reissue, Return, Inline Dispatch & Workflow", () => {
@@ -881,12 +1196,14 @@ describe("2. Invoice Delivery Switching, Reissue, Return, Inline Dispatch & Work
       deliveryFeeCollection: "COUNTER",
     });
 
-    // Appears in readyForDispatch, countReadyForDispatch, and sales.listPage
+    // Appears in readyForDispatch, countReadyForDispatch, sales.list, and sales.listPage
+    const salesList = await retailCaller.sales.list({ limit: 10 });
+    expect(salesList.some((r) => r.id === sale.invoiceId)).toBe(true);
     const salesPage = await retailCaller.sales.listPage({ limit: 10 });
     expect(salesPage.rows.some((r) => r.id === sale.invoiceId)).toBe(true);
     const readyList = await retailCaller.delivery.readyForDispatch();
     const readyCount = await retailCaller.delivery.readyForDispatchCount();
-    expect(readyList.some((row) => "invoiceId" in row && row.invoiceId === sale.invoiceId)).toBe(true);
+    expect(readyList.some((row) => row.sourceType === "INVOICE" && row.id === sale.invoiceId)).toBe(true);
     expect(readyCount).toBeGreaterThanOrEqual(1);
 
     // Top-up fee via CARD (5000 -> 8000 = +3000 delta) exercises :R:${receiptId} dedupe safety
@@ -950,7 +1267,7 @@ describe("2. Invoice Delivery Switching, Reissue, Return, Inline Dispatch & Work
       );
     }
     const readyAfterRevert = await retailCaller.delivery.readyForDispatch();
-    expect(readyAfterRevert.some((row) => "invoiceId" in row && row.invoiceId === sale.invoiceId)).toBe(false);
+    expect(readyAfterRevert.some((row) => row.sourceType === "INVOICE" && row.id === sale.invoiceId)).toBe(false);
   });
 
   it("carries delivery plan through correctSale, blocks pending-refund bypass via assertNoPendingHeldFeeRefundTx, and refunds held fee on full returnSale", async () => {
@@ -1707,5 +2024,80 @@ describe("3. 2-Phase External Card Payment RBAC Parity Across 4 Roles & PrintPOS
       deviceId: DEVICE_ID,
     });
     expect(printDelConf.state).toBe("CONFIRMED");
+
+    // Verify print_cashier is strictly forbidden from sales.initiateExternalPayment with channel: "POS"
+    await expect(
+      printCaller.sales.initiateExternalPayment({
+        branchId: 1,
+        method: "CARD",
+        amount: "5000.00",
+        reference: "PRINT-POS-FORBID",
+        requestId: nextKey("PRINT-POS-F"),
+        deviceId: DEVICE_ID,
+        channel: "POS",
+      }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    // 5. sales.invoiceFeeHeldPreflight: succeeds for sales:FULL + store:NONE on POS invoice, succeeds for reception_clerk on WORKORDER invoice, and rejects 403 for reception_clerk on non-reception retail POS invoice
+    const salesFullNoStoreCaller = callerForUser({
+      id: 8,
+      role: "cashier",
+      branchId: 1,
+      name: "كاشير مبيعات بلا توصيل",
+      permissionsOverride: { ...retailSpec.permissions, store: "NONE" },
+    });
+    const retailInvForPreflight = await createConfirmedPosSale(
+      {
+        branchId: 1,
+        shiftId: 2,
+        deviceId: DEVICE_ID,
+        sourceType: "POS",
+        customerId: 1,
+        clientRequestId: nextKey("PRE-INV"),
+        lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
+        payment: { method: "CASH", amount: "30000.00" },
+      },
+      retailActor,
+    );
+    const salesOnlyPreflight = await salesFullNoStoreCaller.sales.invoiceFeeHeldPreflight({
+      invoiceId: retailInvForPreflight.invoiceId,
+    });
+    expect(salesOnlyPreflight.branchId).toBe(1);
+
+    const woForPreflight = await createWorkOrder(
+      {
+        branchId: 1,
+        customerId: 1,
+        title: "معاينة أمانة أمر شغل",
+        salePrice: "20000.00",
+        deposit: "20000.00",
+        paymentMethod: "CASH",
+        hasDelivery: false,
+        shiftId: 1,
+        clientRequestId: nextKey("WO-PRE-AUTH"),
+      },
+      receptionActor,
+    );
+    await startWorkOrder(woForPreflight.workOrderId, receptionActor);
+    await markWorkOrderReady(woForPreflight.workOrderId, receptionActor);
+    const delForPreflight = await deliverWorkOrder(
+      { workOrderId: woForPreflight.workOrderId, clientRequestId: nextKey("DELIV-PRE-AUTH") },
+      receptionActor,
+    );
+    const recWoPreflight = await receptionCaller.sales.invoiceFeeHeldPreflight({
+      invoiceId: delForPreflight.invoiceId,
+    });
+    expect(recWoPreflight.branchId).toBe(1);
+
+    const salesOnlyWoPreflight = await salesFullNoStoreCaller.sales.invoiceFeeHeldPreflight({
+      invoiceId: delForPreflight.invoiceId,
+    });
+    expect(salesOnlyWoPreflight.branchId).toBe(1);
+
+    await expect(
+      receptionCaller.sales.invoiceFeeHeldPreflight({
+        invoiceId: retailInvForPreflight.invoiceId,
+      }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 });

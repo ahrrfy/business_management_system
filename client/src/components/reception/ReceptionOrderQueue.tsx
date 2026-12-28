@@ -23,7 +23,7 @@ import { ErrorState, LoadingState } from "@/components/PageState";
 import { RowActions, type RowAction } from "@/components/list";
 import { canSeeGate, type RoleGate } from "@/lib/navVisibility";
 import { DispatchDialog, type DispatchParty } from "@/components/delivery/DispatchDialog";
-import { InvoiceDeliverySwitchDialog } from "@/components/delivery/InvoiceDeliverySwitchDialog";
+import { canSwitchInvoiceDelivery, InvoiceDeliverySwitchDialog } from "@/components/delivery/InvoiceDeliverySwitchDialog";
 import { InvoiceDispatchDialog } from "@/components/delivery/InvoiceDispatchDialog";
 import { DeliveryDepartureOverlay, type DeliveryDepartureData } from "@/components/delivery/DeliveryDepartureOverlay";
 import { MarkPickedUpDialog } from "@/components/delivery/MarkPickedUpDialog";
@@ -757,6 +757,14 @@ export default function ReceptionOrderQueue({
             onRetry={() => { void deliveredToday.refetch(); }}
             canReverseWo={canReverseWo}
             onReverse={setReverseTarget}
+            canSwitchRowDelivery={(row) =>
+              canSwitchInvoiceDelivery(me.data, {
+                status: (row as { invoiceStatus?: string | null }).invoiceStatus ?? "PAID",
+                sourceType: "WORKORDER",
+                shiftType: "RECEPTION",
+                consignmentStatus: row.consignmentStatus,
+              })
+            }
             onSwitchInvoiceDelivery={setInvoiceSwitchTarget}
             onDispatchInvoice={setInvoiceDispatchTarget}
           />
@@ -1002,67 +1010,63 @@ export default function ReceptionOrderQueue({
           setDeliveryMethod.mutate({ workOrderId: ord.id, ...payload });
         }}
       />
-      <InvoiceDeliverySwitchDialog
-        invoice={
-          invoiceSwitchTarget && invoiceSwitchTarget.invoiceId != null
-            ? {
-                id: Number(invoiceSwitchTarget.invoiceId),
-                invoiceNumber: invoiceSwitchTarget.invoiceNumber ?? `#${invoiceSwitchTarget.invoiceId}`,
-                branchId: Number(invoiceSwitchTarget.branchId),
-                status: (invoiceSwitchTarget as { invoiceStatus?: string | null }).invoiceStatus ?? "PAID",
-                total: (invoiceSwitchTarget as { invoiceTotal?: string | null }).invoiceTotal ?? invoiceSwitchTarget.salePrice,
-                paidAmount: (invoiceSwitchTarget as { invoicePaidAmount?: string | null }).invoicePaidAmount ?? "0",
-                returnedTotal: (invoiceSwitchTarget as { invoiceReturnedTotal?: string | null }).invoiceReturnedTotal ?? "0",
-                paymentMode: invoiceSwitchTarget.invoicePaymentMode ?? invoiceSwitchTarget.paymentMode ?? null,
-                customerName: invoiceSwitchTarget.customerName ?? null,
-                customerPhone: invoiceSwitchTarget.customerPhone ?? null,
-                hasDelivery: Boolean(invoiceSwitchTarget.invoiceHasDelivery ?? invoiceSwitchTarget.hasDelivery),
-                deliveryAddress: invoiceSwitchTarget.invoiceDeliveryAddress ?? invoiceSwitchTarget.deliveryAddress ?? null,
-                deliveryPhone: invoiceSwitchTarget.invoiceDeliveryPhone ?? invoiceSwitchTarget.deliveryPhone ?? null,
-                deliveryGovernorate: invoiceSwitchTarget.invoiceDeliveryGovernorate ?? null,
-                plannedDeliveryFee: invoiceSwitchTarget.invoicePlannedDeliveryFee ?? invoiceSwitchTarget.deliveryCost ?? "0.00",
-                deliveryFeeCollection: (invoiceSwitchTarget.invoiceDeliveryFeeCollection ?? invoiceSwitchTarget.deliveryFeeCollection ?? "COURIER") as "COURIER" | "COUNTER" | "SHOP",
-              }
-            : null
-        }
-        open={invoiceSwitchTarget != null}
-        onOpenChange={(open) => {
-          if (!open) setInvoiceSwitchTarget(null);
-        }}
-        onCompleted={() => {
-          void active.refetch();
-          void deliveredToday.refetch();
-          invalidateAll();
-        }}
-      />
-      <InvoiceDispatchDialog
-        invoice={
-          invoiceDispatchTarget && invoiceDispatchTarget.invoiceId != null
-            ? {
-                id: Number(invoiceDispatchTarget.invoiceId),
-                invoiceNumber: invoiceDispatchTarget.invoiceNumber ?? `#${invoiceDispatchTarget.invoiceId}`,
-                branchId: Number(invoiceDispatchTarget.branchId),
-                total: (invoiceDispatchTarget as { invoiceTotal?: string | null }).invoiceTotal ?? invoiceDispatchTarget.salePrice,
-                paidAmount: (invoiceDispatchTarget as { invoicePaidAmount?: string | null }).invoicePaidAmount ?? "0",
-                returnedTotal: (invoiceDispatchTarget as { invoiceReturnedTotal?: string | null }).invoiceReturnedTotal ?? "0",
-                paymentMode: invoiceDispatchTarget.invoicePaymentMode ?? invoiceDispatchTarget.paymentMode ?? null,
-                customerName: invoiceDispatchTarget.customerName ?? null,
-                customerPhone: invoiceDispatchTarget.customerPhone ?? null,
-                deliveryAddress: invoiceDispatchTarget.invoiceDeliveryAddress ?? invoiceDispatchTarget.deliveryAddress ?? null,
-                governorate: invoiceDispatchTarget.invoiceDeliveryGovernorate ?? null,
-              }
-            : null
-        }
-        open={invoiceDispatchTarget != null}
-        onOpenChange={(open) => {
-          if (!open) setInvoiceDispatchTarget(null);
-        }}
-        onCompleted={() => {
-          void active.refetch();
-          void deliveredToday.refetch();
-          invalidateAll();
-        }}
-      />
+      {invoiceSwitchTarget && invoiceSwitchTarget.invoiceId != null && (
+        <InvoiceDeliverySwitchDialog
+          invoice={{
+            id: Number(invoiceSwitchTarget.invoiceId),
+            invoiceNumber: invoiceSwitchTarget.invoiceNumber ?? `#${invoiceSwitchTarget.invoiceId}`,
+            branchId: Number(invoiceSwitchTarget.branchId),
+            status: (invoiceSwitchTarget as { invoiceStatus?: string | null }).invoiceStatus ?? "PAID",
+            total: (invoiceSwitchTarget as { invoiceTotal?: string | null }).invoiceTotal ?? invoiceSwitchTarget.salePrice,
+            paidAmount: (invoiceSwitchTarget as { invoicePaidAmount?: string | null }).invoicePaidAmount ?? "0",
+            returnedTotal: (invoiceSwitchTarget as { invoiceReturnedTotal?: string | null }).invoiceReturnedTotal ?? "0",
+            paymentMode: invoiceSwitchTarget.invoicePaymentMode ?? invoiceSwitchTarget.paymentMode ?? null,
+            customerName: invoiceSwitchTarget.customerName ?? null,
+            customerPhone: invoiceSwitchTarget.customerPhone ?? null,
+            hasDelivery: Boolean(invoiceSwitchTarget.invoiceHasDelivery ?? invoiceSwitchTarget.hasDelivery),
+            deliveryAddress: invoiceSwitchTarget.invoiceDeliveryAddress ?? invoiceSwitchTarget.deliveryAddress ?? null,
+            deliveryPhone: invoiceSwitchTarget.invoiceDeliveryPhone ?? invoiceSwitchTarget.deliveryPhone ?? null,
+            deliveryGovernorate: invoiceSwitchTarget.invoiceDeliveryGovernorate ?? null,
+            plannedDeliveryFee: invoiceSwitchTarget.invoicePlannedDeliveryFee ?? invoiceSwitchTarget.deliveryCost ?? "0.00",
+            deliveryFeeCollection: (invoiceSwitchTarget.invoiceDeliveryFeeCollection ?? invoiceSwitchTarget.deliveryFeeCollection ?? "COURIER") as "COURIER" | "COUNTER" | "SHOP",
+          }}
+          open
+          onOpenChange={(open) => {
+            if (!open) setInvoiceSwitchTarget(null);
+          }}
+          onCompleted={() => {
+            void active.refetch();
+            void deliveredToday.refetch();
+            invalidateAll();
+          }}
+        />
+      )}
+      {invoiceDispatchTarget && invoiceDispatchTarget.invoiceId != null && (
+        <InvoiceDispatchDialog
+          invoice={{
+            id: Number(invoiceDispatchTarget.invoiceId),
+            invoiceNumber: invoiceDispatchTarget.invoiceNumber ?? `#${invoiceDispatchTarget.invoiceId}`,
+            branchId: Number(invoiceDispatchTarget.branchId),
+            total: (invoiceDispatchTarget as { invoiceTotal?: string | null }).invoiceTotal ?? invoiceDispatchTarget.salePrice,
+            paidAmount: (invoiceDispatchTarget as { invoicePaidAmount?: string | null }).invoicePaidAmount ?? "0",
+            returnedTotal: (invoiceDispatchTarget as { invoiceReturnedTotal?: string | null }).invoiceReturnedTotal ?? "0",
+            paymentMode: invoiceDispatchTarget.invoicePaymentMode ?? invoiceDispatchTarget.paymentMode ?? null,
+            customerName: invoiceDispatchTarget.customerName ?? null,
+            customerPhone: invoiceDispatchTarget.customerPhone ?? null,
+            deliveryAddress: invoiceDispatchTarget.invoiceDeliveryAddress ?? invoiceDispatchTarget.deliveryAddress ?? null,
+            governorate: invoiceDispatchTarget.invoiceDeliveryGovernorate ?? null,
+          }}
+          open
+          onOpenChange={(open) => {
+            if (!open) setInvoiceDispatchTarget(null);
+          }}
+          onCompleted={() => {
+            void active.refetch();
+            void deliveredToday.refetch();
+            invalidateAll();
+          }}
+        />
+      )}
 
       {cancelWorkOrderId != null && <WorkOrderQuickCancelDialog workOrderId={cancelWorkOrderId} onOpenChange={(v) => { if (!v) setCancelWorkOrderId(null); }} onSuccess={() => { setCancelWorkOrderId(null); void active.refetch(); invalidateAll(); }} />}
       {reverseTarget && <ReverseDeliveryRequestDialog workOrderId={reverseTarget.id} orderNumber={reverseTarget.orderNumber} title={reverseTarget.title} defaultOpen hideTrigger onOpenChange={(v) => { if (!v) setReverseTarget(null); }} onRequested={() => { setReverseTarget(null); void active.refetch(); void deliveredToday.refetch(); invalidateAll(); }} />}
@@ -1140,7 +1144,7 @@ function buildQueueFamilyStats(allActiveRows: QueueRow[]): Map<string, QueueFami
   return map;
 }
 
-function QueueSection({ title, hideHeader = false, icon: Icon, rows, familyStatsByKey, emptyLabel, canFulfill, canReclassify = false, canDispatch = false, canCancelWo = false, canReverseWo = false, partiesReady = true, loading = false, error = false, onRetry, onDispatch, onPickup, onReclassify, onCancel, onReverse, onSwitchInvoiceDelivery, onDispatchInvoice, shelfAudit }: {
+function QueueSection({ title, hideHeader = false, icon: Icon, rows, familyStatsByKey, emptyLabel, canFulfill, canReclassify = false, canDispatch = false, canCancelWo = false, canReverseWo = false, canSwitchRowDelivery, partiesReady = true, loading = false, error = false, onRetry, onDispatch, onPickup, onReclassify, onCancel, onReverse, onSwitchInvoiceDelivery, onDispatchInvoice, shelfAudit }: {
   title: string;
   hideHeader?: boolean;
   icon: LucideIcon;
@@ -1159,6 +1163,7 @@ function QueueSection({ title, hideHeader = false, icon: Icon, rows, familyStats
   onReclassify?: (r: QueueRow) => void;
   canCancelWo?: boolean;
   canReverseWo?: boolean;
+  canSwitchRowDelivery?: (r: QueueRow) => boolean;
   onCancel?: (r: QueueRow) => void;
   onReverse?: (r: QueueRow) => void;
   onSwitchInvoiceDelivery?: (r: QueueRow) => void;
@@ -1184,7 +1189,7 @@ function QueueSection({ title, hideHeader = false, icon: Icon, rows, familyStats
       ) : (
         <ul className="divide-y">
           {groups.map((group) => !group.isMultiFamily ? (
-            <QueueRowItem key={group.rows[0]!.id} row={group.rows[0]!} canFulfill={canFulfill} canReclassify={canReclassify} canDispatch={canDispatch} canCancelWo={canCancelWo} canReverseWo={canReverseWo} partiesReady={partiesReady} onDispatch={onDispatch} onPickup={onPickup} onReclassify={onReclassify} onCancel={onCancel} onReverse={onReverse} onSwitchInvoiceDelivery={onSwitchInvoiceDelivery} onDispatchInvoice={onDispatchInvoice} shelfAudit={shelfAudit} />
+            <QueueRowItem key={group.rows[0]!.id} row={group.rows[0]!} canFulfill={canFulfill} canReclassify={canReclassify} canDispatch={canDispatch} canCancelWo={canCancelWo} canReverseWo={canReverseWo} canSwitchRowDelivery={canSwitchRowDelivery} partiesReady={partiesReady} onDispatch={onDispatch} onPickup={onPickup} onReclassify={onReclassify} onCancel={onCancel} onReverse={onReverse} onSwitchInvoiceDelivery={onSwitchInvoiceDelivery} onDispatchInvoice={onDispatchInvoice} shelfAudit={shelfAudit} />
           ) : (
             <li key={group.key}>
               <div className="flex flex-wrap items-center gap-2 bg-muted/30 px-3 py-1.5 text-xs">
@@ -1195,7 +1200,7 @@ function QueueSection({ title, hideHeader = false, icon: Icon, rows, familyStats
                 {group.readyCount < group.totalCount && <span className="text-muted-foreground">لا يُسلَّم الجزء الجاهز إلا بإقرار صريح</span>}
               </div>
               <ul className="divide-y">
-                {group.rows.map((r: QueueRow) => <QueueRowItem key={r.id} row={r} canFulfill={canFulfill} canReclassify={canReclassify} canDispatch={canDispatch} canCancelWo={canCancelWo} canReverseWo={canReverseWo} partiesReady={partiesReady} onDispatch={onDispatch} onPickup={onPickup} onReclassify={onReclassify} onCancel={onCancel} onReverse={onReverse} onSwitchInvoiceDelivery={onSwitchInvoiceDelivery} onDispatchInvoice={onDispatchInvoice} shelfAudit={shelfAudit} />)}
+                {group.rows.map((r: QueueRow) => <QueueRowItem key={r.id} row={r} canFulfill={canFulfill} canReclassify={canReclassify} canDispatch={canDispatch} canCancelWo={canCancelWo} canReverseWo={canReverseWo} canSwitchRowDelivery={canSwitchRowDelivery} partiesReady={partiesReady} onDispatch={onDispatch} onPickup={onPickup} onReclassify={onReclassify} onCancel={onCancel} onReverse={onReverse} onSwitchInvoiceDelivery={onSwitchInvoiceDelivery} onDispatchInvoice={onDispatchInvoice} shelfAudit={shelfAudit} />)}
               </ul>
             </li>
           ))}
@@ -1253,7 +1258,7 @@ function groupQueueRows(rows: QueueRow[], familyStatsByKey?: ReadonlyMap<string,
   return Array.from(groups.values());
 }
 
-function QueueRowItem({ row: r, canFulfill, canReclassify, canDispatch, canCancelWo = false, canReverseWo = false, partiesReady, onDispatch, onPickup, onReclassify, onCancel, onReverse, onSwitchInvoiceDelivery, onDispatchInvoice, shelfAudit }: {
+function QueueRowItem({ row: r, canFulfill, canReclassify, canDispatch, canCancelWo = false, canReverseWo = false, canSwitchRowDelivery, partiesReady, onDispatch, onPickup, onReclassify, onCancel, onReverse, onSwitchInvoiceDelivery, onDispatchInvoice, shelfAudit }: {
   row: QueueRow;
   canFulfill: boolean;
   canReclassify: boolean;
@@ -1264,6 +1269,7 @@ function QueueRowItem({ row: r, canFulfill, canReclassify, canDispatch, canCance
   onReclassify?: (r: QueueRow) => void;
   canCancelWo?: boolean;
   canReverseWo?: boolean;
+  canSwitchRowDelivery?: (r: QueueRow) => boolean;
   onCancel?: (r: QueueRow) => void;
   onReverse?: (r: QueueRow) => void;
   onSwitchInvoiceDelivery?: (r: QueueRow) => void;
@@ -1304,14 +1310,14 @@ function QueueRowItem({ row: r, canFulfill, canReclassify, canDispatch, canCance
     !isDeadInvoiceStatus((r as { invoiceStatus?: string | null }).invoiceStatus ?? null)
   ) {
     if (onSwitchInvoiceDelivery) {
+      const canSwitchDelivered = canSwitchRowDelivery ? canSwitchRowDelivery(r) : false;
       actions.push({
         key: "switch-invoice-delivery",
         kind: "edit",
         label: "تحويل / إسناد للتوصيل",
         icon: Truck,
-        hidden: !(canReclassify || canDispatch),
+        hidden: !canSwitchDelivered,
         onSelect: () => onSwitchInvoiceDelivery(r),
-        gate: RECLASSIFY_GATE,
       });
     }
     if (r.invoiceHasDelivery && onDispatchInvoice) {

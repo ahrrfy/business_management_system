@@ -383,7 +383,7 @@ export async function listReadyForDispatch(branchId: number | null) {
         SELECT SUM(CASE WHEN r.direction = 'IN' THEN r.amount ELSE -r.amount END)
         FROM receipts r
         WHERE (
-          (r.invoiceId = ${invoices.id} AND r.referenceNumber = CONCAT('DLV-FEE-INV-', ${invoices.id}))
+          (r.invoiceId = ${invoices.id} AND (r.referenceNumber LIKE 'DLV-FEE-INV-%' OR r.referenceNumber LIKE 'DLV-FEE-WO-%'))
           OR (
             r.workOrderId IS NOT NULL
             AND r.referenceNumber = CONCAT('DLV-FEE-WO-', r.workOrderId)
@@ -391,7 +391,7 @@ export async function listReadyForDispatch(branchId: number | null) {
           )
         )
           AND r.receiptStatus = 'COMPLETED'
-          AND r.approvalStatus = 'APPROVED'
+          AND r.receiptApprovalStatus = 'APPROVED'
       ), 0.00)`,
       sourceType: sql<"WORK_ORDER" | "ONLINE_ORDER" | "INVOICE">`'INVOICE'`,
     })
@@ -2336,10 +2336,16 @@ export async function predictiveSearchConsignments(
 export async function getInvoiceFeeHeldPreflight(
   invoiceId: number,
   scopedBranch: number | null,
+  opts?: { scope?: "sales" | "reception" },
 ) {
   return withTx(async (tx) => {
     const [inv] = await tx
-      .select({ id: invoices.id, branchId: invoices.branchId })
+      .select({
+        id: invoices.id,
+        branchId: invoices.branchId,
+        sourceType: invoices.sourceType,
+        shiftId: invoices.shiftId,
+      })
       .from(invoices)
       .where(eq(invoices.id, invoiceId))
       .limit(1);
@@ -2362,6 +2368,31 @@ export async function getInvoiceFeeHeldPreflight(
           doThis: "افتح الفاتورة من فرعها الصحيح أو اطلب متابعة مسؤول النظام",
         }),
       });
+    }
+    if (opts?.scope === "reception") {
+      let shiftType: string | null = null;
+      if (inv.shiftId != null) {
+        const [sh] = await tx
+          .select({ shiftType: shifts.shiftType })
+          .from(shifts)
+          .where(eq(shifts.id, Number(inv.shiftId)))
+          .limit(1);
+        shiftType = sh?.shiftType ?? null;
+      }
+      if (
+        inv.sourceType !== "WORKORDER" &&
+        shiftType !== "RECEPTION" &&
+        shiftType !== "PRINT_SERVICES"
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر عرض بيانات توصيل الفاتورة",
+            why: "صلاحية الاستقبال تقتصر على فواتير أوامر الشغل والاستقبال والمطبعة فقط",
+            doThis: "اطلب من كاشير المبيعات أو مدير الفرع تنفيذ العملية لهذه الفاتورة",
+          }),
+        });
+      }
     }
     const heldMap = await loadInvoiceDeliveryFeeHeldTx(tx, [Number(inv.id)], {
       lock: false,

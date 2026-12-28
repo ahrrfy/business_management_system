@@ -108,13 +108,29 @@ export function InvoiceDispatchDialog({
   const [collectCreditOnDelivery, setCollectCreditOnDelivery] = useState<boolean>();
   const request = useRef({ fingerprint: "", key: crypto.randomUUID() });
   const autoPrefilledPartyKey = useRef<string>("");
-  const preflightQ = trpc.delivery.invoiceFeeHeldPreflight.useQuery(
-    { invoiceId: invoice?.id ?? 0 },
-    { enabled: open && invoice != null, staleTime: 0, retry: false },
-  );
+  const trpcDelivery = trpc.delivery as typeof trpc.delivery & {
+    invoiceFeeHeldPreflight?: typeof trpc.delivery.invoiceFeeHeldPreflight;
+    initiateExternalPayment?: typeof trpc.delivery.initiateExternalPayment;
+    confirmExternalPayment?: typeof trpc.delivery.confirmExternalPayment;
+  };
+  const preflightQ = trpcDelivery?.invoiceFeeHeldPreflight?.useQuery
+    ? trpcDelivery.invoiceFeeHeldPreflight.useQuery(
+        { invoiceId: invoice?.id ?? 0 },
+        { enabled: open && invoice != null, staleTime: 0, retry: false },
+      )
+    : { data: undefined };
   const openShifts = preflightQ.data?.openShifts ?? [];
-  const initExtM = trpc.delivery.initiateExternalPayment.useMutation();
-  const confirmExtM = trpc.delivery.confirmExternalPayment.useMutation();
+  const initExtM = trpcDelivery?.initiateExternalPayment?.useMutation
+    ? trpcDelivery.initiateExternalPayment.useMutation()
+    : {
+        mutateAsync: async () => {
+          throw new Error("تأكيد الدفع بالبطاقة غير متاح حالياً");
+        },
+        isPending: false,
+      };
+  const confirmExtM = trpcDelivery?.confirmExternalPayment?.useMutation
+    ? trpcDelivery.confirmExternalPayment.useMutation()
+    : { mutateAsync: async () => ({}), isPending: false };
   const extConfirmPending = initExtM.isPending || confirmExtM.isPending;
   const candidatesQ = trpc.delivery.invoiceCandidates.useQuery(
     { invoiceId: invoice?.id ?? 0 },
@@ -399,7 +415,6 @@ export function InvoiceDispatchDialog({
 
   const feeNum = moneyInput(fee).isPositive() ? moneyInput(fee) : new Decimal(0);
   const counterDeltaD =
-    invoiceIds.length <= 1 &&
     effectiveFeeCollection === "COUNTER" &&
     !absorbHeldDiff &&
     feeNum.gt(heldDeliveryFeeD)

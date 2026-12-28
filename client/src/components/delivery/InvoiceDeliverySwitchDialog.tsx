@@ -70,10 +70,15 @@ export function InvoiceDeliverySwitchDialog({
 }) {
   const utils = trpc.useUtils();
   const meQ = trpc.auth.me.useQuery();
-  const preflightQ = trpc.delivery.invoiceFeeHeldPreflight.useQuery(
-    { invoiceId: invoice?.id ?? 0 },
-    { enabled: Boolean(open && invoice), staleTime: 0 },
-  );
+  const trpcSales = trpc.sales as typeof trpc.sales & {
+    invoiceFeeHeldPreflight?: typeof trpc.sales.invoiceFeeHeldPreflight;
+  };
+  const preflightQ = trpcSales?.invoiceFeeHeldPreflight?.useQuery
+    ? trpcSales.invoiceFeeHeldPreflight.useQuery(
+        { invoiceId: invoice?.id ?? 0 },
+        { enabled: Boolean(open && invoice), staleTime: 0, retry: false },
+      )
+    : { data: undefined };
 
   const [hasDelivery, setHasDelivery] = useState(true);
   const [deliveryAddress, setDeliveryAddress] = useState("");
@@ -133,8 +138,8 @@ export function InvoiceDeliverySwitchDialog({
     }
   }, [openShifts.length, meQ.data?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const initExtM = trpc.delivery.initiateExternalPayment.useMutation();
-  const confirmExtM = trpc.delivery.confirmExternalPayment.useMutation();
+  const initExtM = trpc.sales.initiateExternalPayment.useMutation();
+  const confirmExtM = trpc.sales.confirmExternalPayment.useMutation();
   const switchMut = trpc.sales.switchDeliveryMethod.useMutation({
     onSuccess: async (res) => {
       if (D(res.collectedFee).gt(0) && res.receiptId != null && invoice) {
@@ -218,6 +223,7 @@ export function InvoiceDeliverySwitchDialog({
       const amt = collectDeltaD.toFixed(2);
       const init = await initExtM.mutateAsync({
         branchId: Number(branchId),
+        channel: "SALES_COLLECTION",
         method: "CARD",
         amount: amt,
         reference: cardRef.trim(),
@@ -226,6 +232,7 @@ export function InvoiceDeliverySwitchDialog({
       });
       await confirmExtM.mutateAsync({
         branchId: Number(branchId),
+        channel: "SALES_COLLECTION",
         attemptId: init.attemptId,
         deviceId,
       });
