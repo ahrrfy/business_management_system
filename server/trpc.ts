@@ -1058,9 +1058,7 @@ export const salesCorrectionProcedure = branchScopedProcedure.use(
         ...ctx,
         user: ctx.user,
         invoiceCorrectionScope:
-          salesFull ||
-          ctx.user.role === "admin" ||
-          canonicalOperationAllowed(ctx.user, "sales.create")
+          delegated || salesFull || ctx.user.role === "admin"
             ? ("sales" as const)
             : ("reception" as const),
       },
@@ -1152,9 +1150,7 @@ export const salesCorrectionComparisonProcedure = branchScopedProcedure.use(
         ...ctx,
         user: ctx.user,
         invoiceCorrectionScope:
-          salesFull ||
-          ctx.user.role === "admin" ||
-          canonicalOperationAllowed(ctx.user, "sales.create")
+          delegated || salesFull || ctx.user.role === "admin"
             ? ("sales" as const)
             : ("reception" as const),
       },
