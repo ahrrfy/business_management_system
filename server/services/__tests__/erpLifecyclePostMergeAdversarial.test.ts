@@ -37,7 +37,10 @@ import {
 } from "../storeAdmin/storefrontQuoteRequestAdminService";
 import { createQuotation } from "../quotationService";
 import { postRecoveryItem } from "../offline/recovery";
-import { requestStockAdjustment } from "../inventory/adjustmentApproval";
+import {
+  approveStockAdjustment,
+  requestStockAdjustment,
+} from "../inventory/adjustmentApproval";
 import { assignPlan, createPlan, updatePlan } from "../commissions/plans";
 import { computeCommissionRun } from "../commissions/engine";
 import { getRun as getCommissionRun } from "../commissions/runs";
@@ -1161,13 +1164,39 @@ describe("Adversarial post-merge verification across Waves 1–5", () => {
       ),
     ]);
 
-    const fulfilled = results.filter((r) => r.status === "fulfilled");
+    const fulfilled = results.filter(
+      (r): r is PromiseFulfilledResult<{ requestId: number; status: "PENDING_APPROVAL" | "APPROVED" }> =>
+        r.status === "fulfilled",
+    );
     const rejected = results.filter(
       (r): r is PromiseRejectedResult => r.status === "rejected",
     );
     expect(fulfilled).toHaveLength(1);
     expect(rejected).toHaveLength(1);
     expect(rejected[0]!.reason).toMatchObject({ code: "CONFLICT" });
+
+    // Concurrent approval of the pending request vs a new creation request must serialize without deadlock
+    const pendingReqId = fulfilled[0]!.value.requestId;
+    const overlapResults = await Promise.allSettled([
+      approveStockAdjustment(pendingReqId, OWNER),
+      requestStockAdjustment(
+        {
+          branchId: 1,
+          variantId: 1,
+          targetQuantity: 16,
+          reason: "STOCK_TAKE",
+          notes: "جرد متداخل مع الاعتماد",
+          clientRequestId: "adv-adj-race-overlap-approve",
+          rejectDuplicatePending: true,
+        },
+        CASHIER1,
+      ),
+    ]);
+    // Approval must succeed (no ER_LOCK_DEADLOCK), and the overlapping creation either saw PENDING_APPROVAL (CONFLICT) or serialized after approval (fulfilled)
+    expect(overlapResults[0]!.status).toBe("fulfilled");
+    if (overlapResults[1]!.status === "rejected") {
+      expect(overlapResults[1]!.reason).toMatchObject({ code: "CONFLICT" });
+    }
   });
 
   it("8. multi-method EXTRA_CHARGE refunds preserve per-source-pool attribution across external approval and alternative cash settlement", async () => {

@@ -130,6 +130,7 @@ export function DeliveryPaymentRefunds({
           branchId,
           receiptId: row.id,
           reason: note,
+          ...(dismiss ? { dismiss: true } : {}),
           clientRequestId: dismiss
             ? `refund-dismiss-${row.id}`
             : `refund-reject-${row.id}`,
@@ -278,6 +279,10 @@ export function DeliveryPaymentRefunds({
             (st === "FAILED" || appr === "REJECTED") &&
             !isAltCashSettled &&
             !isDismissed;
+          const canDismissRejected =
+            row.original.workOrderId == null ||
+            rawNote.includes("WORK_ORDER_CUSTOMER_REFUND:DRAFT_DEPOSIT:") ||
+            rawNote.includes(":DEFERRED_APPLY");
           if (st === "COMPLETED") {
             return <span dir="ltr">{row.original.providerReference}</span>;
           }
@@ -358,17 +363,19 @@ export function DeliveryPaymentRefunds({
                 >
                   تسوية نقدية بديلة
                 </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="text-destructive"
-                  disabled={anyRowPending || noteVal.trim().length < 3}
-                  onClick={() =>
-                    void handleReject(row.original, isRejectedUnsettled)
-                  }
-                >
-                  {isRejectedUnsettled ? "إغلاق بلا صرف" : "رفض"}
-                </Button>
+                {(!isRejectedUnsettled || canDismissRejected) && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="text-destructive"
+                    disabled={anyRowPending || noteVal.trim().length < 3}
+                    onClick={() =>
+                      void handleReject(row.original, isRejectedUnsettled)
+                    }
+                  >
+                    {isRejectedUnsettled ? "إغلاق بلا صرف" : "رفض"}
+                  </Button>
+                )}
               </div>
             </div>
           );
