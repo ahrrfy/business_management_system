@@ -90,6 +90,7 @@ import { money, round2 } from "../services/money";
 import { retryOnDeadlock } from "../lib/retryDeadlock";
 import { pauseIfRetryableDbError } from "../lib/retryDup";
 import { withTx } from "../services/tx";
+import { findSiblingFeeContextTx } from "../services/workOrder/fulfillment";
 import { workOrderFeeHeldCashNet, workOrderFeeHeldNet, workOrderFeeHeldRequiresManagerApprovalTx } from "../services/workOrder/deliveryFeeRefund";
 import { getWorkOrderPinnedDesignRevision } from "../services/workOrder/designApproval";
 import { checkoutReception } from "../services/receptionCheckoutService";
@@ -908,6 +909,14 @@ export const workOrderRouter = router({
           receptionChannel: workOrders.receptionChannel,
           salePrice: workOrders.salePrice,
           deposit: workOrders.deposit, invoiceId: workOrders.invoiceId,
+          invoiceNumber: invoices.invoiceNumber,
+          invoiceHasDelivery: invoices.hasDelivery,
+          invoiceDeliveryAddress: invoices.deliveryAddress,
+          invoiceDeliveryPhone: invoices.deliveryPhone,
+          invoiceDeliveryGovernorate: invoices.deliveryGovernorate,
+          invoicePlannedDeliveryFee: invoices.plannedDeliveryFee,
+          invoiceDeliveryFeeCollection: invoices.deliveryFeeCollection,
+          invoicePaymentMode: invoices.paymentMode,
           paymentMode: workOrders.paymentMode,
           dueDate: workOrders.dueDate,
           createdAt: workOrders.createdAt,
@@ -954,6 +963,7 @@ export const workOrderRouter = router({
         .leftJoin(deliveryParties, eq(deliveryConsignments.partyId, deliveryParties.id))
         .leftJoin(consignmentByInv, activeInvoiceConsignmentJoinCondition)
         .leftJoin(partyByInv, eq(consignmentByInv.partyId, partyByInv.id))
+        .leftJoin(invoices, eq(workOrders.invoiceId, invoices.id))
         .where(whereCond)
         .orderBy(desc(workOrders.id))
         .limit(input?.limit ?? 100);
@@ -1277,10 +1287,18 @@ export const workOrderRouter = router({
           // «المقبوض فعلاً» — وهو صفرٌ حين يُدفع المبلغ **عند التسليم** لا عربوناً، فيَعِد
           // الحوارُ بردّ صفرٍ بينما يخرج من الدرج ٤٠ ألفاً. المقبوضُ الحقيقيّ على الفاتورة.
           invoiceCustomerId: invoices.customerId,
+          invoiceNumber: invoices.invoiceNumber,
           invoiceStatus: invoices.status,
           invoicePaidAmount: invoices.paidAmount,
           invoiceTotal: invoices.total,
           invoiceReturnedTotal: invoices.returnedTotal,
+          invoiceHasDelivery: invoices.hasDelivery,
+          invoiceDeliveryAddress: invoices.deliveryAddress,
+          invoiceDeliveryPhone: invoices.deliveryPhone,
+          invoiceDeliveryGovernorate: invoices.deliveryGovernorate,
+          invoicePlannedDeliveryFee: invoices.plannedDeliveryFee,
+          invoiceDeliveryFeeCollection: invoices.deliveryFeeCollection,
+          invoicePaymentMode: invoices.paymentMode,
           hasDelivery: workOrders.hasDelivery,
           // م٢ ق١١ (٣/٩/٢٦): مصدرا اشتقاق «الخطوة التالية» — إشارةُ الفنّيّ داخل المرحلة
           // ("جاهز/محجوز/عادي") وسببُ التعطّل حين تكون الإشارة `BLOCKED`. كانا يظهران في
@@ -2751,7 +2769,18 @@ export const workOrderRouter = router({
     .input(z.object({ workOrderId: z.number().int().positive() }))
     .query(async ({ input, ctx }) => {
       return withTx(async (tx) => {
-        const wo = (await tx.select({ branchId: workOrders.branchId }).from(workOrders).where(eq(workOrders.id, input.workOrderId)).limit(1))[0];
+        const wo = (
+          await tx
+            .select({
+              branchId: workOrders.branchId,
+              draftId: workOrders.draftId,
+              invoiceId: workOrders.invoiceId,
+              orderNumber: workOrders.orderNumber,
+            })
+            .from(workOrders)
+            .where(eq(workOrders.id, input.workOrderId))
+            .limit(1)
+        )[0];
         if (!wo) throw new TRPCError({ code: "NOT_FOUND", message: "طلب الخدمة غير موجود" });
         const elevated = ctx.user.role === "admin"; // عزل مدير الفرع (قرار المالك ١٢/٨): المالك/الأدمن فقط
         if (!elevated && Number(wo.branchId) !== ctx.user.branchId) {
@@ -2759,27 +2788,47 @@ export const workOrderRouter = router({
         }
         const net = await workOrderFeeHeldNet(tx, input.workOrderId);
         const cashNet = net.gt(0) ? await workOrderFeeHeldCashNet(tx, input.workOrderId) : money(0);
-        const openShifts = cashNet.gt(0)
-          ? (
-              await tx
-                .select({ shiftId: shifts.id, userName: users.name })
-                .from(shifts)
-                .innerJoin(users, eq(users.id, shifts.userId))
-                .where(
-                  and(
-                    eq(shifts.branchId, Number(wo.branchId)),
-                    eq(shifts.status, "OPEN"),
-                  ),
-                )
-            ).map((s) => ({
-              shiftId: Number(s.shiftId),
-              userName: s.userName ?? `وردية #${s.shiftId}`,
-            }))
-          : [];
+        const openShifts = (
+          await tx
+            .select({
+              shiftId: shifts.id,
+              userId: shifts.userId,
+              shiftType: shifts.shiftType,
+              userName: users.name,
+            })
+            .from(shifts)
+            .innerJoin(users, eq(users.id, shifts.userId))
+            .where(
+              and(
+                eq(shifts.branchId, Number(wo.branchId)),
+                eq(shifts.status, "OPEN"),
+              ),
+            )
+        ).map((s) => ({
+          shiftId: Number(s.shiftId),
+          userId: Number(s.userId),
+          shiftType: s.shiftType,
+          userName: s.userName ?? `وردية #${s.shiftId}`,
+        }));
         const requiresManagerApproval = cashNet.gt(0)
           ? await workOrderFeeHeldRequiresManagerApprovalTx(tx, input.workOrderId, ctx.user)
           : false;
-        return { net: net.toFixed(2), cashNet: cashNet.toFixed(2), branchId: Number(wo.branchId), openShifts, requiresManagerApproval };
+        const siblingContext = await findSiblingFeeContextTx(tx, {
+          id: input.workOrderId,
+          branchId: Number(wo.branchId),
+          draftId: wo.draftId == null ? null : Number(wo.draftId),
+          invoiceId: wo.invoiceId == null ? null : Number(wo.invoiceId),
+          orderNumber: wo.orderNumber,
+        });
+        return {
+          net: net.toFixed(2),
+          cashNet: cashNet.toFixed(2),
+          branchId: Number(wo.branchId),
+          openShifts,
+          requiresManagerApproval,
+          siblingsTotal: siblingContext.siblingsTotal,
+          siblingFeeHolder: siblingContext.siblingFeeHolder,
+        };
       });
     }),
 
@@ -2792,10 +2841,21 @@ export const workOrderRouter = router({
         hasDelivery: z.boolean(),
         deliveryAddress: z.string().nullish(),
         deliveryPhone: z.string().max(20).nullish(),
+        governorate: z.string().trim().max(40).nullish(),
         deliveryRegionId: z.number().int().positive().nullish(),
         deliveryCost: nonNegMoneyString.nullish(),
         deliveryFeeCollection: z.enum(["COURIER", "COUNTER", "SHOP"]).nullish(),
         paymentMode: z.enum(["PREPAID", "COD", "CREDIT"]).nullish(),
+        deliveryFeeTender: z
+          .object({
+            method: z.enum(["CASH", "CARD"]),
+            shiftId: z.number().int().positive().nullish(),
+            reference: z.string().trim().max(100).nullish(),
+            externalPaymentAttemptId: z.number().int().positive().nullish(),
+            externalPaymentDeviceId: z.string().trim().min(1).max(64).nullish(),
+            channel: z.enum(["PRINT_POS", "SALES_COLLECTION"]).nullish(),
+          })
+          .nullish(),
         refundShiftId: z.number().int().positive().nullish(),
         confirmFeeRefund: z.boolean().optional(),
         managerApproval: managerApprovalSchema.optional(),
@@ -2825,6 +2885,7 @@ export const workOrderRouter = router({
           ...rest,
           deliveryFeeCollection: rest.deliveryFeeCollection ?? undefined,
           paymentMode: rest.paymentMode ?? undefined,
+          deliveryFeeTender: rest.deliveryFeeTender ?? undefined,
           approvedByManagerId,
         },
         { userId: ctx.user.id, branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : 0, role: ctx.user.role, isOwner: ctx.user.isOwner },
@@ -2833,7 +2894,13 @@ export const workOrderRouter = router({
         action: "workOrder.setDeliveryMethod",
         entityType: "workOrder",
         entityId: input.workOrderId,
-        newValue: { hasDelivery: input.hasDelivery, refundedFee: res.refundedFee, approvedByManagerId },
+        newValue: {
+          hasDelivery: input.hasDelivery,
+          collectedFee: res.collectedFee,
+          refundedFee: res.refundedFee,
+          feeReceiptId: res.feeReceiptId,
+          approvedByManagerId,
+        },
       });
       return res;
     }),
@@ -3155,6 +3222,10 @@ export const workOrderRouter = router({
         partialDispatchConfirmed: z.boolean().optional(),
         /** تحويل ذرّي من توصيل غير مُسنَد إلى استلام مباشر بالفرع داخل نفس معاملة التسليم */
         convertToDirectPickup: z.boolean().optional(),
+        /** تأكيد ردّ أمانة أجرة التوصيل عند التحويل للاستلام المباشر وقت التسليم */
+        confirmFeeRefund: z.boolean().optional(),
+        /** درج ردّ أمانة الأجرة النقدية عند التحويل للاستلام المباشر */
+        refundShiftId: z.number().int().positive().nullish(),
         /** إضافة المتبقي غير المستحصل إلى ذمة العميل (باعتماد مدير) */
         addToCustomerDebt: z.boolean().optional(),
         /** بيانات اعتماد المدير للموافقة على إضافة المتبقي إلى ذمة العميل (شارة باركود / PIN / بريد وكلمة مرور) */
@@ -3196,6 +3267,7 @@ export const workOrderRouter = router({
         ...input,
         addToCustomerDebt: effectiveAddToDebt,
         managerOverrideByUserId: approvedByManagerId,
+        approvedByManagerId,
         enforceDebtApproval: true,
         enforceExternalPaymentProof: true,
       };

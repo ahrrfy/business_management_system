@@ -966,6 +966,7 @@ export const UNIT_TEST_FILES: string[] = [
   "server/services/__tests__/wave5bDeliveryAftercare.unit.test.ts",
   "server/services/__tests__/wave5bFulfillmentAftercare.unit.test.ts",
   "server/services/__tests__/wave5cSupplyStore.unit.test.ts",
+  "client/src/components/delivery/__tests__/deliveryFeeSwitchAndReceipt.unit.test.ts",
 ];
 
 export default defineConfig({

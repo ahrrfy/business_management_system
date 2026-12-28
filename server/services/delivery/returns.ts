@@ -99,6 +99,7 @@ export async function refundHeldInvoiceFeeTx(
     purpose?: "CONSOLIDATION";
     approvedByManagerId?: number | null;
     consignment?: typeof deliveryConsignments.$inferSelect;
+    refundAmount?: Decimal;
   },
   actor: DeliveryTxActor,
   prelockedReturnShift: { shiftId: number | null; cashBucket?: "DRAWER" | "TREASURY" } | null,
@@ -192,128 +193,210 @@ export async function refundHeldInvoiceFeeTx(
         (heldSourceRefs.includes(String(r.referenceNumber ?? "")) ||
           String(r.referenceNumber ?? "").startsWith("DLV-FEE-")),
     );
-    if (sources.length !== 1)
+    if (sources.length < 1)
       throw deliveryRefundError("إيصال أمانة الأجرة الأصلي غير محدد؛ راجع مصادر القبض قبل الرد");
-    const original = sources[0];
-    const isWorkOrderHeldSource =
-      woHeldRef != null && original.referenceNumber === woHeldRef;
-    if (original.paymentMethod !== "CASH") {
-      if (
-        !["CARD", "TRANSFER", "WALLET", "CHECK"].includes(
-          original.paymentMethod,
-        )
-      )
-        throw deliveryRefundError("وسيلة قبض الأجرة القديمة تحتاج مسار تسوية متخصص");
-      if (isWorkOrderHeldSource) {
-        const pendingRes = await requestNoncashWorkOrderFeeRefundTx(tx, {
-          workOrderId: Number(source.workOrderId),
+
+    const targetRefund =
+      source.refundAmount != null
+        ? round2(Decimal.min(feeHeldNet, Decimal.max(0, money(source.refundAmount))))
+        : feeHeldNet;
+    if (targetRefund.gt(0)) {
+      const outByMethod = new Map<string, Decimal>();
+      for (const row of feeHeldRows) {
+        if (row.direction !== "OUT") continue;
+        const m = String(row.paymentMethod ?? "CASH");
+        outByMethod.set(m, round2((outByMethod.get(m) ?? money(0)).plus(money(row.amount))));
+      }
+      const remainingSources: Array<typeof sources[number] & { remaining: Decimal }> = [];
+      for (const src of sources) {
+        const m = String(src.paymentMethod ?? "CASH");
+        const priorOut = outByMethod.get(m) ?? money(0);
+        const amt = money(src.amount);
+        const offset = Decimal.min(amt, priorOut);
+        outByMethod.set(m, round2(priorOut.minus(offset)));
+        const rem = round2(amt.minus(offset));
+        if (rem.gt(0)) remainingSources.push({ ...src, remaining: rem });
+      }
+      let unallocatedOut = round2(
+        Array.from(outByMethod.values()).reduce((s, v) => s.plus(v), money(0)),
+      );
+      for (const src of remainingSources) {
+        if (unallocatedOut.lte(0)) break;
+        const offset = Decimal.min(src.remaining, unallocatedOut);
+        src.remaining = round2(src.remaining.minus(offset));
+        unallocatedOut = round2(unallocatedOut.minus(offset));
+      }
+      const activeSources = remainingSources.filter((s) => s.remaining.gt(0));
+      if (!activeSources.length) {
+        throw deliveryRefundError("إيصال أمانة الأجرة الأصلي غير محدد؛ راجع مصادر القبض قبل الرد");
+      }
+
+      const cashRemaining = round2(
+        activeSources
+          .filter((s) => s.paymentMethod === "CASH")
+          .reduce((s, r) => s.plus(r.remaining), money(0)),
+      );
+      const cashRefundTarget = round2(Decimal.min(targetRefund, cashRemaining));
+      let nonCashRefundRemaining = round2(targetRefund.minus(cashRefundTarget));
+
+      if (nonCashRefundRemaining.gt(0)) {
+        const nonCashSources = activeSources.filter((s) => s.paymentMethod !== "CASH");
+        const unsupported = nonCashSources.find(
+          (s) => !["CARD", "TRANSFER", "WALLET", "CHECK"].includes(s.paymentMethod),
+        );
+        if (unsupported || !nonCashSources.length) {
+          throw deliveryRefundError("وسيلة قبض الأجرة القديمة تحتاج مسار تسوية متخصص");
+        }
+        const singleWoSource =
+          nonCashSources.length === 1 &&
+          sources.length === 1 &&
+          woHeldRef != null &&
+          nonCashSources[0].referenceNumber === woHeldRef &&
+          nonCashRefundRemaining.eq(feeHeldNet);
+        if (singleWoSource) {
+          const pendingRes = await requestNoncashWorkOrderFeeRefundTx(tx, {
+            workOrderId: Number(source.workOrderId),
+            branchId: Number(source.branchId),
+            actor: {
+              userId: actor.userId,
+              branchId: Number(actor.branchId ?? source.branchId),
+              role: actor.role,
+            },
+            reason:
+              source.reason ??
+              `ردّ أمانة أجرة توصيل — إرجاع ${source.consignmentNumber}`,
+          });
+          await tx
+            .update(receipts)
+            .set({ invoiceId: Number(source.invoiceId) })
+            .where(eq(receipts.id, pendingRes.receiptId));
+          pendingFeeRefundReceiptId = pendingRes.receiptId;
+        } else {
+          const invoice = (
+            await tx
+              .select({ customerId: invoices.customerId })
+              .from(invoices)
+              .where(eq(invoices.id, Number(source.invoiceId)))
+              .limit(1)
+          )[0];
+          const byMethod = new Map<
+            "CARD" | "TRANSFER" | "WALLET" | "CHECK",
+            { amount: Decimal; ids: number[] }
+          >();
+          for (const src of nonCashSources) {
+            if (nonCashRefundRemaining.lte(0)) break;
+            const take = round2(Decimal.min(src.remaining, nonCashRefundRemaining));
+            if (take.lte(0)) continue;
+            nonCashRefundRemaining = round2(nonCashRefundRemaining.minus(take));
+            const method = src.paymentMethod as "CARD" | "TRANSFER" | "WALLET" | "CHECK";
+            const bucket = byMethod.get(method) ?? { amount: money(0), ids: [] };
+            bucket.amount = round2(bucket.amount.plus(take));
+            bucket.ids.push(Number(src.id));
+            byMethod.set(method, bucket);
+          }
+          for (const [method, bucket] of Array.from(byMethod.entries())) {
+            const createdPendingId = await createPendingDeliveryRefundTx(
+              tx,
+              {
+                ...(source.consignmentId == null
+                  ? {
+                      invoiceSource: {
+                        invoiceId: source.invoiceId,
+                        branchId: source.branchId,
+                        sourceNumber: source.sourceNumber ?? String(source.invoiceId),
+                      },
+                    }
+                  : { cn: source.consignment! }),
+                kind: "FEE",
+                method,
+                amount: toDbMoney(bucket.amount),
+                sourceReceiptIds: bucket.ids,
+                customerId: invoice?.customerId ?? null,
+              },
+              actor,
+            );
+            if (pendingFeeRefundReceiptId == null) {
+              pendingFeeRefundReceiptId = createdPendingId;
+            }
+          }
+        }
+      }
+
+      if (cashRefundTarget.gt(0)) {
+        const feeShift = prelockedReturnShift;
+        if (!feeShift) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "تغيّرت أمانة أجرة التوصيل أثناء الإرجاع؛ أعد المحاولة",
+          });
+        }
+        const cashSources = activeSources.filter((s) => s.paymentMethod === "CASH");
+        const isWorkOrderHeldSource =
+          woHeldRef != null &&
+          cashSources.length > 0 &&
+          cashSources.every((s) => s.referenceNumber === woHeldRef);
+        const feeBucket: "DRAWER" | "TREASURY" = feeShift.cashBucket ?? "DRAWER";
+        const feeCreditRole = feeBucket === "TREASURY" ? "TREASURY_CASH" : "CASH";
+        await assertCashOutAvailable(tx, {
           branchId: Number(source.branchId),
-          actor: {
-            userId: actor.userId,
-            branchId: Number(actor.branchId ?? source.branchId),
-            role: actor.role,
+          cashBucket: feeBucket,
+          shiftId: feeBucket === "DRAWER" ? feeShift.shiftId : null,
+          amount: cashRefundTarget,
+          operation: "رد أمانة أجرة التوصيل",
+        });
+        const feeOut = await tx.insert(receipts).values({
+          branchId: Number(source.branchId),
+          shiftId: feeBucket === "DRAWER" ? feeShift.shiftId : null,
+          invoiceId: Number(source.invoiceId),
+          ...(isWorkOrderHeldSource
+            ? { workOrderId: Number(source.workOrderId) }
+            : {}),
+          direction: "OUT",
+          amount: toDbMoney(cashRefundTarget),
+          paymentMethod: "CASH",
+          cashBucket: feeBucket,
+          status: "COMPLETED",
+          partyType: "OTHER",
+          referenceNumber: isWorkOrderHeldSource ? woHeldRef! : invHeldRef,
+          description:
+            source.reason ??
+            `ردّ أمانة أجرة توصيل — إرجاع ${source.consignmentNumber}`,
+          createdBy: actor.userId,
+          ...(source.approvedByManagerId == null
+            ? {}
+            : { approvedBy: source.approvedByManagerId, approvedAt: new Date() }),
+        });
+        const feeOutId = extractInsertId(feeOut);
+        const baseRefundDedupeKey =
+          source.consignmentId == null
+            ? `DELIVERY_FEE_HELD_REFUND:INV:${source.invoiceId}`
+            : `DELIVERY_FEE_HELD_REFUND:${source.consignmentId}`;
+        const [existingRefundEntry] = await tx
+          .select({ id: accountingEntries.id })
+          .from(accountingEntries)
+          .where(eq(accountingEntries.dedupeKey, baseRefundDedupeKey))
+          .limit(1);
+        const resolvedRefundDedupeKey = existingRefundEntry
+          ? `${baseRefundDedupeKey}:R:${feeOutId}`
+          : baseRefundDedupeKey;
+        await postEntry(tx, {
+          entryType: "DELIVERY_FEE_HELD",
+          postingIntent: deliveryFeeHeldPayoutIntent(cashRefundTarget.neg(), feeBucket),
+          postingSourceComponents: {
+            roleDebits: { COURIER_PAYABLE: cashRefundTarget },
+            roleCredits: { [feeCreditRole]: cashRefundTarget },
           },
-          reason:
+          dedupeKey: resolvedRefundDedupeKey,
+          branchId: Number(source.branchId),
+          invoiceId: Number(source.invoiceId),
+          receiptId: feeOutId,
+          amount: cashRefundTarget.neg(),
+          notes:
             source.reason ??
             `ردّ أمانة أجرة توصيل — إرجاع ${source.consignmentNumber}`,
         });
-        await tx
-          .update(receipts)
-          .set({ invoiceId: Number(source.invoiceId) })
-          .where(eq(receipts.id, pendingRes.receiptId));
-        pendingFeeRefundReceiptId = pendingRes.receiptId;
-      } else {
-        const invoice = (
-          await tx
-            .select({ customerId: invoices.customerId })
-            .from(invoices)
-            .where(eq(invoices.id, Number(source.invoiceId)))
-            .limit(1)
-        )[0];
-        pendingFeeRefundReceiptId = await createPendingDeliveryRefundTx(
-          tx,
-          {
-            ...(source.consignmentId == null
-              ? {
-                  invoiceSource: {
-                    invoiceId: source.invoiceId,
-                    branchId: source.branchId,
-                    sourceNumber: source.sourceNumber ?? String(source.invoiceId),
-                  },
-                }
-              : { cn: source.consignment! }),
-            kind: "FEE",
-            method: original.paymentMethod as
-              | "CARD"
-              | "TRANSFER"
-              | "WALLET"
-              | "CHECK",
-            amount: toDbMoney(feeHeldNet),
-            sourceReceiptIds: [Number(original.id)],
-            customerId: invoice?.customerId ?? null,
-          },
-          actor,
-        );
+        feeRefunded = true;
       }
-    } else {
-      const feeShift = prelockedReturnShift;
-      if (!feeShift) {
-        throw new TRPCError({
-          code: "CONFLICT",
-          message: "تغيّرت أمانة أجرة التوصيل أثناء الإرجاع؛ أعد المحاولة",
-        });
-      }
-      const feeBucket: "DRAWER" | "TREASURY" = feeShift.cashBucket ?? "DRAWER";
-      const feeCreditRole = feeBucket === "TREASURY" ? "TREASURY_CASH" : "CASH";
-      await assertCashOutAvailable(tx, {
-        branchId: Number(source.branchId),
-        cashBucket: feeBucket,
-        shiftId: feeBucket === "DRAWER" ? feeShift.shiftId : null,
-        amount: feeHeldNet,
-        operation: "رد أمانة أجرة التوصيل",
-      });
-      const feeOut = await tx.insert(receipts).values({
-        branchId: Number(source.branchId),
-        shiftId: feeBucket === "DRAWER" ? feeShift.shiftId : null,
-        invoiceId: Number(source.invoiceId),
-        ...(isWorkOrderHeldSource
-          ? { workOrderId: Number(source.workOrderId) }
-          : {}),
-        direction: "OUT",
-        amount: toDbMoney(feeHeldNet),
-        paymentMethod: "CASH",
-        cashBucket: feeBucket,
-        status: "COMPLETED",
-        partyType: "OTHER",
-        referenceNumber: isWorkOrderHeldSource ? woHeldRef! : invHeldRef,
-        description:
-          source.reason ??
-          `ردّ أمانة أجرة توصيل — إرجاع ${source.consignmentNumber}`,
-        createdBy: actor.userId,
-        ...(source.approvedByManagerId == null
-          ? {}
-          : { approvedBy: source.approvedByManagerId, approvedAt: new Date() }),
-      });
-      await postEntry(tx, {
-        entryType: "DELIVERY_FEE_HELD",
-        postingIntent: deliveryFeeHeldPayoutIntent(feeHeldNet.neg(), feeBucket),
-        postingSourceComponents: {
-          roleDebits: { COURIER_PAYABLE: feeHeldNet },
-          roleCredits: { [feeCreditRole]: feeHeldNet },
-        },
-        dedupeKey:
-          source.consignmentId == null
-            ? `DELIVERY_FEE_HELD_REFUND:INV:${source.invoiceId}`
-            : `DELIVERY_FEE_HELD_REFUND:${source.consignmentId}`,
-        branchId: Number(source.branchId),
-        invoiceId: Number(source.invoiceId),
-        receiptId: extractInsertId(feeOut),
-        amount: feeHeldNet.neg(),
-        notes:
-          source.reason ??
-          `ردّ أمانة أجرة توصيل — إرجاع ${source.consignmentNumber}`,
-      });
-      feeRefunded = true;
     }
   }
   return { feeAlreadyPaidToCourier, pendingFeeRefundReceiptId, feeRefunded };

@@ -58,7 +58,14 @@ import { REALTIME_EVENT_TYPES } from "@shared/realtimeEvents";
 import { appErrorMessage } from "@shared/errors";
 import { isDeadInvoiceStatus } from "@shared/invoiceStatus";
 import { fulfillmentCharges, fulfillmentRequests } from "../../../drizzle/fulfillmentSchema";
-import { assertNoPendingHeldFeeRefundTx } from "./feeHeld";
+import {
+  assertNoPendingHeldFeeRefundTx,
+  prelockDeliveryFeeTenderTx,
+  recordDeliveryFeeHeldInTx,
+  type DeliveryFeeTender,
+  type PrelockedDeliveryFeeTender,
+} from "./feeHeld";
+import { recordWorkOrderEvent } from "../workOrderEvents";
 import { validateDeliveryDriverTx } from "./driverValidation";
 import { heldCustomerParcelReissueTx } from "./workflow/returnReceipt";
 import {
@@ -127,32 +134,56 @@ export async function loadInvoiceDeliveryFeeHeldTx(
 ) {
   const held = new Map<number, ReturnType<typeof money>>();
   if (!invoiceIds.length) return held;
+  const linkedWos = await tx
+    .select({ id: workOrders.id, invoiceId: workOrders.invoiceId })
+    .from(workOrders)
+    .where(inArray(workOrders.invoiceId, invoiceIds));
+  const woToInvoice = new Map<number, number>();
+  const woIds: number[] = [];
+  for (const w of linkedWos) {
+    if (w.invoiceId == null) continue;
+    const woId = Number(w.id);
+    woToInvoice.set(woId, Number(w.invoiceId));
+    woIds.push(woId);
+  }
   const baseQuery = tx
     .select({
+      id: receipts.id,
       invoiceId: receipts.invoiceId,
+      workOrderId: receipts.workOrderId,
       direction: receipts.direction,
       amount: receipts.amount,
     })
     .from(receipts)
     .where(
       and(
-        inArray(receipts.invoiceId, invoiceIds),
+        woIds.length
+          ? or(
+              inArray(receipts.invoiceId, invoiceIds),
+              inArray(receipts.workOrderId, woIds),
+            )
+          : inArray(receipts.invoiceId, invoiceIds),
         or(
-          sql`${receipts.referenceNumber} = CONCAT('DLV-FEE-INV-', ${receipts.invoiceId})`,
-          and(
-            sql`${receipts.workOrderId} IS NOT NULL`,
-            sql`${receipts.referenceNumber} = CONCAT('DLV-FEE-WO-', ${receipts.workOrderId})`,
-            sql`EXISTS (SELECT 1 FROM ${workOrders} wo WHERE wo.id = ${receipts.workOrderId} AND wo.invoiceId = ${receipts.invoiceId})`,
-          ),
+          sql`${receipts.referenceNumber} LIKE 'DLV-FEE-INV-%'`,
+          sql`${receipts.referenceNumber} LIKE 'DLV-FEE-WO-%'`,
         ),
         eq(receipts.status, "COMPLETED"),
       ),
     )
     .orderBy(asc(receipts.id));
   const rows = opts?.lock === false ? await baseQuery : await baseQuery.for("share");
+  const seenIds = new Set<number>();
   for (const row of rows) {
-    if (row.invoiceId == null) continue;
-    const id = Number(row.invoiceId);
+    const rid = Number(row.id);
+    if (seenIds.has(rid)) continue;
+    seenIds.add(rid);
+    const id =
+      row.invoiceId != null
+        ? Number(row.invoiceId)
+        : row.workOrderId != null
+          ? woToInvoice.get(Number(row.workOrderId))
+          : undefined;
+    if (id == null) continue;
     const amount = money(row.amount);
     held.set(
       id,
@@ -206,6 +237,8 @@ export interface DispatchInvoiceInput {
   extraChargePaid?: string | null;
   /** Zero Dead-Ends: when held COUNTER fee < actual courier fee, allow shop to absorb the positive difference. */
   absorbHeldFeeDifferenceByShop?: boolean;
+  /** التحصيل الذرّي لأمانة أجرة التوصيل (COUNTER) أثناء الإسناد مباشرةً. */
+  deliveryFeeTender?: DeliveryFeeTender | null;
 }
 
 export async function dispatchInvoiceToDelivery(
@@ -251,7 +284,14 @@ export async function dispatchInvoiceInTx(
     // Scope and membership are checked before replay, including cancelled shipments.
     const preview = (
       await tx
-        .select({ branchId: invoices.branchId })
+        .select({
+          branchId: invoices.branchId,
+          sourceType: invoices.sourceType,
+          deliveryFree: invoices.deliveryFree,
+          deliveryFee: invoices.deliveryFee,
+          deliveryWaivedAmount: invoices.deliveryWaivedAmount,
+          deliveryGovernorate: invoices.deliveryGovernorate,
+        })
         .from(invoices)
         .where(eq(invoices.id, input.invoiceId))
         .limit(1)
@@ -334,6 +374,16 @@ export async function dispatchInvoiceInTx(
       ...(input.extraChargePaid != null && money(input.extraChargePaid).gt(0)
         ? { extraChargePaid: toDbMoney(round2(money(input.extraChargePaid))) }
         : {}),
+      ...(input.deliveryFeeTender
+        ? {
+            deliveryFeeTender: {
+              method: input.deliveryFeeTender.method,
+              shiftId: input.deliveryFeeTender.shiftId ?? null,
+              externalPaymentAttemptId:
+                input.deliveryFeeTender.externalPaymentAttemptId ?? null,
+            },
+          }
+        : {}),
     });
     if (input.clientRequestId) {
       const existingId = await checkIdempotency(
@@ -360,6 +410,75 @@ export async function dispatchInvoiceInTx(
           branchId: Number(preview.branchId),
           idempotentReplay: true as const,
         };
+      }
+    }
+
+    let prelockedFeeTender: PrelockedDeliveryFeeTender | null = null;
+    let prelockedFeeDelta = money(0);
+    if (
+      input.deliveryFeeTender != null &&
+      feeCollection === "COUNTER" &&
+      shipment?.sharedTrackingLeaderId == null
+    ) {
+      const previewHeld =
+        (
+          await loadInvoiceDeliveryFeeHeldTx(tx, [input.invoiceId], {
+            lock: false,
+          })
+        ).get(input.invoiceId) ?? money(0);
+      const previewParty = (
+        await tx
+          .select({ defaultFee: deliveryParties.defaultFee })
+          .from(deliveryParties)
+          .where(eq(deliveryParties.id, input.partyId))
+          .limit(1)
+      )[0];
+      const previewFree =
+        preview.deliveryFree === true || shipment?.groupDeliveryFree === true;
+      const previewHeaderFee =
+        !previewFree && previewHeld.isZero()
+          ? round2(money(preview.deliveryFee ?? "0"))
+          : money(0);
+      const previewGovTariff = await resolveGovernorateTariffFeeTx(
+        tx,
+        input.governorate ?? preview.deliveryGovernorate,
+        Number(preview.branchId),
+      );
+      const previewExplicitFee =
+        input.deliveryFee != null ? round2(money(input.deliveryFee)) : null;
+      const previewPartyDefault = round2(money(previewParty?.defaultFee ?? "0"));
+      const previewWaived = round2(money(preview.deliveryWaivedAmount ?? "0"));
+      const previewFee =
+        previewFree &&
+        (previewExplicitFee == null || previewExplicitFee.isZero())
+          ? previewWaived.gt(0)
+            ? previewWaived
+            : previewGovTariff.gt(0)
+              ? previewGovTariff
+              : previewPartyDefault
+          : previewHeaderFee.gt(0) &&
+              (previewExplicitFee == null || previewExplicitFee.isZero())
+            ? previewHeaderFee
+            : previewExplicitFee != null
+              ? previewExplicitFee
+              : previewGovTariff.gt(0)
+                ? previewGovTariff
+                : previewPartyDefault;
+      const deltaPreview = round2(previewFee.minus(previewHeld));
+      if (deltaPreview.gt(0)) {
+        prelockedFeeDelta = deltaPreview;
+        prelockedFeeTender = await prelockDeliveryFeeTenderTx(tx, {
+          branchId: Number(preview.branchId),
+          amount: deltaPreview,
+          tender: input.deliveryFeeTender,
+          actor: {
+            ...actor,
+            branchId: Number(actor.branchId ?? preview.branchId),
+          },
+          defaultChannel: input.deliveryFeeTender.channel ?? "SALES_COLLECTION",
+          preferredShiftType:
+            preview.sourceType === "WORKORDER" ? "RECEPTION" : "RETAIL",
+        });
       }
     }
 
@@ -601,7 +720,7 @@ export async function dispatchInvoiceInTx(
       });
     }
     // Check the current receipts after invoice locks, including when an earlier preview established a snapshot.
-    const held =
+    let held =
       (await loadInvoiceDeliveryFeeHeldTx(tx, [input.invoiceId])).get(
         input.invoiceId,
       ) ?? money(0);
@@ -729,6 +848,40 @@ export async function dispatchInvoiceInTx(
             "أدخل أجرة جهة التوصيل الفعلية (أكبر من صفر) أو اختر محافظة ذات تسعيرة فعالة لحفظ حق المندوب عند التسليم",
         }),
       });
+    }
+
+    let collectedFeeD = money(0);
+    let collectedFeeReceiptId: number | null = null;
+    if (
+      !isFollower &&
+      effectiveFeeCollection === "COUNTER" &&
+      input.deliveryFeeTender != null &&
+      fee.gt(held)
+    ) {
+      const delta = round2(fee.minus(held));
+      if (!prelockedFeeTender || !delta.eq(prelockedFeeDelta)) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "تغيّر مبلغ أمانة التوصيل المطلوب تحصيله؛ أعد المحاولة",
+        });
+      }
+      const recordedFee = await recordDeliveryFeeHeldInTx(tx, {
+        branchId: Number(inv.branchId),
+        shiftId: prelockedFeeTender.shiftId,
+        invoiceId: Number(inv.id),
+        tender: input.deliveryFeeTender,
+        prelockedTender: prelockedFeeTender,
+        amount: delta,
+        actorUserId: actor.userId,
+        actorRole: (actor as { role?: string }).role ?? "cashier",
+        preferredShiftType:
+          inv.sourceType === "WORKORDER" ? "RECEPTION" : "RETAIL",
+        bindExternalAttempt: true,
+        description: `أمانة أجرة توصيل — إسناد الفاتورة ${inv.invoiceNumber}`,
+      });
+      collectedFeeD = delta;
+      collectedFeeReceiptId = recordedFee.receiptId;
+      held = round2(held.plus(delta));
     }
 
     let absorbedHeldFeeDifference = money(0);
@@ -1292,6 +1445,62 @@ export async function dispatchInvoiceInTx(
     });
     await syncInvoiceSadaqahInTx(tx, Number(inv.id), actor.userId);
 
+    const effectiveAddress =
+      input.deliveryAddress?.trim() || inv.deliveryAddress || null;
+    const effectivePhone =
+      input.recipientPhone?.trim() ||
+      inv.deliveryPhone ||
+      inv.contactPhone ||
+      null;
+    const effectiveGovernorate =
+      input.governorate?.trim() || inv.deliveryGovernorate || null;
+    await tx
+      .update(invoices)
+      .set({
+        hasDelivery: true,
+        deliveryAddress: effectiveAddress,
+        deliveryPhone: effectivePhone,
+        deliveryGovernorate: effectiveGovernorate,
+        plannedDeliveryFee: toDbMoney(fee),
+        deliveryFeeCollection: effectiveFeeCollection,
+      })
+      .where(eq(invoices.id, Number(inv.id)));
+
+    if (linkedOrder != null) {
+      const reopenDelivered = linkedOrder.status === "DELIVERED";
+      await tx
+        .update(workOrders)
+        .set({
+          hasDelivery: true,
+          deliveryAddress:
+            effectiveAddress ?? linkedOrder.deliveryAddress ?? null,
+          deliveryPhone:
+            effectivePhone ?? linkedOrder.deliveryPhone ?? null,
+          deliveryCost: toDbMoney(fee),
+          deliveryFeeCollection: effectiveFeeCollection,
+          ...(reopenDelivered ? { status: "READY", deliveredAt: null } : {}),
+        })
+        .where(eq(workOrders.id, Number(linkedOrder.id)));
+      await recordWorkOrderEvent(tx, {
+        workOrderId: Number(linkedOrder.id),
+        eventType: "DELIVERY_RECLASSIFIED",
+        fromStatus: linkedOrder.status,
+        toStatus: reopenDelivered ? "READY" : linkedOrder.status,
+        payload: {
+          via: "delivery.dispatchInvoice",
+          invoiceId: Number(inv.id),
+          consignmentId,
+          consignmentNumber,
+          deliveryCost: toDbMoney(fee),
+          deliveryFeeCollection: effectiveFeeCollection,
+          reopenedFromDelivered: reopenDelivered,
+        },
+        actorUserId: actor.userId,
+        branchId: Number(inv.branchId),
+        seq: `dispatch-inv-${consignmentId}-${input.clientRequestId ?? dispatchedAt.getTime()}`,
+      });
+    }
+
     if (input.clientRequestId) {
       await recordIdempotencyKey(
         tx,
@@ -1308,6 +1517,8 @@ export async function dispatchInvoiceInTx(
       invoiceNumber: inv.invoiceNumber,
       codAmount: codAmount.toFixed(2),
       deliveryFee: fee.toFixed(2),
+      collectedFee: toDbMoney(collectedFeeD),
+      feeReceiptId: collectedFeeReceiptId,
       reactivated: already != null,
       branchId: Number(inv.branchId),
     };

@@ -12,7 +12,13 @@ import {
 import { TRPCError } from "@trpc/server";
 import Decimal from "decimal.js";
 import { validateDeliveryDriverTx } from "./driverValidation";
-import { assertNoPendingHeldFeeRefundTx } from "./feeHeld";
+import {
+  assertNoPendingHeldFeeRefundTx,
+  prelockDeliveryFeeTenderTx,
+  recordDeliveryFeeHeldInTx,
+  type DeliveryFeeTender,
+  type PrelockedDeliveryFeeTender,
+} from "./feeHeld";
 import { autoOffsetShopDeliveryFeeOnDispatchTx } from "./shopFeeAutoOffset";
 import { appErrorMessage } from "@shared/errors";
 import { and, asc, desc, eq, inArray, isNull, notLike, or, sql } from "drizzle-orm";
@@ -111,6 +117,10 @@ export interface DispatchInput {
   notes?: string | null;
   /** موافقة صريحة على تحمّل المكتبة فرق أجرة التوصيل حين تزيد أجرة الجهة عن أمانة الاستقبال. */
   absorbHeldFeeDifferenceByShop?: boolean;
+  /** مَن يقبض الأجرة عند الإسناد (COURIER افتراضاً أو COUNTER/SHOP). */
+  feeCollection?: "COURIER" | "COUNTER" | "SHOP" | null;
+  /** وسيلة تحصيل الأمانة ذرّياً عند اختيار COUNTER. */
+  deliveryFeeTender?: DeliveryFeeTender | null;
 }
 
 function reopenedConsignmentSourceId(wo: {
@@ -174,6 +184,8 @@ export interface WorkOrderDispatchResult extends PreparedWorkOrderDeliveryInvoic
   consignmentNumber: string;
   codAmount: string;
   deliveryFee: string;
+  collectedFee?: string;
+  feeReceiptId?: number | null;
   branchId: number;
   idempotentReplay?: boolean;
 }
@@ -260,6 +272,17 @@ async function runWorkOrderDispatchTx(
     assignedUserId: input.assignedUserId ?? null,
     deliveryAddress: input.deliveryAddress ?? null,
     ...(input.governorate ? { governorate: input.governorate } : {}),
+    ...(input.feeCollection ? { feeCollection: input.feeCollection } : {}),
+    ...(input.deliveryFeeTender
+      ? {
+          deliveryFeeTender: {
+            method: input.deliveryFeeTender.method,
+            shiftId: input.deliveryFeeTender.shiftId ?? null,
+            externalPaymentAttemptId:
+              input.deliveryFeeTender.externalPaymentAttemptId ?? null,
+          },
+        }
+      : {}),
     externalTrackingRef: normalizedTrackingRef,
   });
   if (input.clientRequestId) {
@@ -287,6 +310,83 @@ async function runWorkOrderDispatchTx(
         deliveryFee: String(cn?.deliveryFee ?? "0"),
         idempotentReplay: true as const,
       };
+    }
+  }
+
+  let prelockedFeeTender: PrelockedDeliveryFeeTender | null = null;
+  let prelockedFeeDelta = money(0);
+  if (!prepareOnly && input.deliveryFeeTender != null) {
+    const [woPreview] = await tx
+      .select({
+        id: workOrders.id,
+        branchId: workOrders.branchId,
+        invoiceId: workOrders.invoiceId,
+        deliveryFeeCollection: workOrders.deliveryFeeCollection,
+      })
+      .from(workOrders)
+      .where(eq(workOrders.id, input.workOrderId))
+      .limit(1);
+    const previewCollection = (input.feeCollection ??
+      woPreview?.deliveryFeeCollection ??
+      "COURIER") as "COURIER" | "COUNTER" | "SHOP";
+    if (woPreview && previewCollection === "COUNTER") {
+      const [partyPreview] = await tx
+        .select({ defaultFee: deliveryParties.defaultFee })
+        .from(deliveryParties)
+        .where(eq(deliveryParties.id, input.partyId))
+        .limit(1);
+      const previewFee = round2(
+        money(input.deliveryFee ?? partyPreview?.defaultFee ?? "0"),
+      );
+      const previewHeldRow = (
+        await tx
+          .select({
+            v: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'IN' THEN ${receipts.amount} ELSE -${receipts.amount} END), 0)`,
+          })
+          .from(receipts)
+          .where(
+            and(
+              woPreview.invoiceId != null
+                ? or(
+                    and(
+                      eq(receipts.workOrderId, Number(woPreview.id)),
+                      eq(
+                        receipts.referenceNumber,
+                        `DLV-FEE-WO-${woPreview.id}`,
+                      ),
+                    ),
+                    and(
+                      eq(receipts.invoiceId, Number(woPreview.invoiceId)),
+                      eq(
+                        receipts.referenceNumber,
+                        `DLV-FEE-INV-${woPreview.invoiceId}`,
+                      ),
+                    ),
+                  )
+                : and(
+                    eq(receipts.workOrderId, Number(woPreview.id)),
+                    eq(receipts.referenceNumber, `DLV-FEE-WO-${woPreview.id}`),
+                  ),
+              eq(receipts.status, "COMPLETED"),
+            ),
+          )
+      )[0];
+      const previewHeld = round2(money(previewHeldRow?.v ?? "0"));
+      const deltaPreview = round2(previewFee.minus(previewHeld));
+      if (deltaPreview.gt(0)) {
+        prelockedFeeDelta = deltaPreview;
+        prelockedFeeTender = await prelockDeliveryFeeTenderTx(tx, {
+          branchId: Number(woPreview.branchId),
+          amount: deltaPreview,
+          tender: input.deliveryFeeTender,
+          actor: {
+            ...actor,
+            branchId: Number(actor.branchId ?? woPreview.branchId),
+          },
+          defaultChannel: input.deliveryFeeTender.channel ?? "SALES_COLLECTION",
+          preferredShiftType: "RECEPTION",
+        });
+      }
     }
   }
 
@@ -508,21 +608,15 @@ async function runWorkOrderDispatchTx(
       message: "أجرة التوصيل لا تصحّ أن تكون سالبة",
     });
   }
-  // مَن قبض الأجرة: يتبع ما ثُبِّت على أمر الشغل في الاستقبال (COURIER افتراضياً).
-  const feeCollection = (wo.deliveryFeeCollection ?? "COURIER") as
-    | "COURIER"
-    | "COUNTER"
-    | "SHOP";
+  // مَن قبض الأجرة: يتبع المُمرَّر صراحةً أو ما ثُبِّت على أمر الشغل في الاستقبال (COURIER افتراضياً).
+  const feeCollection = (input.feeCollection ??
+    wo.deliveryFeeCollection ??
+    "COURIER") as "COURIER" | "COUNTER" | "SHOP";
   let heldDeliveryFeeD = money(0);
   let absorbedHeldFeeDifference = money(0);
+  let collectedFeeD = money(0);
+  let collectedFeeReceiptId: number | null = null;
   if (!prepareOnly && feeCollection === "COUNTER") {
-    // مراجعة عدائية ٩/٨ — حارسان بدل فحص wo.deliveryCost الاسمي:
-    // (١) الأمانة تُقاس بصافي **إيصالات القبض الفعلية** (DLV-FEE-WO) لا بحقل الطلب — أمرٌ
-    //     قديم/قناة لا تلتقط الأمانة كان يصرف OUT نقداً بلا IN يقابله ⇒ المكتبة تدفع من
-    //     مالها أجرةً لم يدفعها الزبون قط وΣ(FEE_HELD) سالبة صامتة (مرآة حارس dispatchInvoice).
-    // (٢) **مساواة** لا سقف: COUNTER معناها «الزبون دفع أجرة المندوب سلفاً» — أجرةٌ أقل من
-    //     الأمانة كانت تُبرّئ جزءاً وتترك الفرق دنانير زبونٍ عالقة في الدرج بلا مسار ولا
-    //     تبويب للأبد (التوريد لا يخصمها بعد ختم feeSettledAt والإرجاع لا يردّها).
     const heldRow = (
       await tx
         .select({
@@ -531,13 +625,51 @@ async function runWorkOrderDispatchTx(
         .from(receipts)
         .where(
           and(
-            eq(receipts.workOrderId, Number(wo.id)),
-            eq(receipts.referenceNumber, `DLV-FEE-WO-${wo.id}`),
+            wo.invoiceId != null
+              ? or(
+                  and(
+                    eq(receipts.workOrderId, Number(wo.id)),
+                    eq(receipts.referenceNumber, `DLV-FEE-WO-${wo.id}`),
+                  ),
+                  and(
+                    eq(receipts.invoiceId, Number(wo.invoiceId)),
+                    eq(receipts.referenceNumber, `DLV-FEE-INV-${wo.invoiceId}`),
+                  ),
+                )
+              : and(
+                  eq(receipts.workOrderId, Number(wo.id)),
+                  eq(receipts.referenceNumber, `DLV-FEE-WO-${wo.id}`),
+                ),
             eq(receipts.status, "COMPLETED"),
           ),
         )
     )[0];
     heldDeliveryFeeD = round2(money(heldRow?.v ?? "0"));
+    if (input.deliveryFeeTender != null && fee.gt(heldDeliveryFeeD)) {
+      const delta = round2(fee.minus(heldDeliveryFeeD));
+      if (!prelockedFeeTender || !delta.eq(prelockedFeeDelta)) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "تغيّر مبلغ أمانة التوصيل المطلوب تحصيله؛ أعد المحاولة",
+        });
+      }
+      const recordedFee = await recordDeliveryFeeHeldInTx(tx, {
+        branchId: Number(wo.branchId),
+        shiftId: prelockedFeeTender.shiftId,
+        workOrderId: Number(wo.id),
+        tender: input.deliveryFeeTender,
+        prelockedTender: prelockedFeeTender,
+        amount: delta,
+        actorUserId: actor.userId,
+        actorRole: (actor as { role?: string }).role ?? "cashier",
+        preferredShiftType: "RECEPTION",
+        bindExternalAttempt: true,
+        description: `أمانة أجرة توصيل — إرسال أمر الشغل ${wo.orderNumber}`,
+      });
+      collectedFeeD = delta;
+      collectedFeeReceiptId = recordedFee.receiptId;
+      heldDeliveryFeeD = round2(heldDeliveryFeeD.plus(delta));
+    }
     if (heldDeliveryFeeD.lte(0)) {
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
@@ -564,6 +696,47 @@ async function runWorkOrderDispatchTx(
           }),
         });
       }
+    }
+  } else if (!prepareOnly) {
+    const heldOtherRow = (
+      await tx
+        .select({
+          v: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'IN' THEN ${receipts.amount} ELSE -${receipts.amount} END), 0)`,
+        })
+        .from(receipts)
+        .where(
+          and(
+            wo.invoiceId != null
+              ? or(
+                  and(
+                    eq(receipts.workOrderId, Number(wo.id)),
+                    eq(receipts.referenceNumber, `DLV-FEE-WO-${wo.id}`),
+                  ),
+                  and(
+                    eq(receipts.invoiceId, Number(wo.invoiceId)),
+                    eq(receipts.referenceNumber, `DLV-FEE-INV-${wo.invoiceId}`),
+                  ),
+                )
+              : and(
+                  eq(receipts.workOrderId, Number(wo.id)),
+                  eq(receipts.referenceNumber, `DLV-FEE-WO-${wo.id}`),
+                ),
+            eq(receipts.status, "COMPLETED"),
+          ),
+        )
+    )[0];
+    const otherHeldD = round2(money(heldOtherRow?.v ?? "0"));
+    if (!otherHeldD.isZero()) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: otherHeldD.gt(0)
+          ? appErrorMessage({
+              what: "تعذر إسناد أمر الشغل مع أمانة أجرة سابقة",
+              why: `توجد أمانة أجرة ${otherHeldD.toFixed(2)} مقبوضة في الاستقبال ولا يمكن تحويلها إلى ${feeCollection}`,
+              doThis: `اختر «مقبوضة في الاستقبال» بأجرة ${otherHeldD.toFixed(2)}، أو ردّ أمانة الأجرة أولاً`,
+            })
+          : "صافي أمانة أجرة الأمر سالب ويحتاج مراجعة سندات الأجرة",
+      });
     }
   }
 
@@ -1211,8 +1384,24 @@ async function runWorkOrderDispatchTx(
   // the assignment queue by its consignment, and closes only at delivery.
   await tx
     .update(workOrders)
-    .set({ invoiceId })
+    .set({
+      invoiceId,
+      ...(input.feeCollection != null
+        ? { deliveryFeeCollection: feeCollection, deliveryCost: toDbMoney(fee) }
+        : {}),
+    })
     .where(eq(workOrders.id, Number(wo.id)));
+  await tx
+    .update(invoices)
+    .set({
+      hasDelivery: true,
+      deliveryAddress: input.deliveryAddress ?? wo.deliveryAddress ?? null,
+      deliveryPhone: input.recipientPhone ?? wo.deliveryPhone ?? wo.contactPhone ?? null,
+      deliveryGovernorate: input.governorate ?? null,
+      plannedDeliveryFee: toDbMoney(fee),
+      deliveryFeeCollection: feeCollection,
+    })
+    .where(eq(invoices.id, invoiceId));
   await autoOffsetShopDeliveryFeeOnDispatchTx(tx, {
     consignmentId,
     actor,
@@ -1236,6 +1425,8 @@ async function runWorkOrderDispatchTx(
     invoiceNumber,
     codAmount: codAmount.toFixed(2),
     deliveryFee: fee.toFixed(2),
+    collectedFee: toDbMoney(collectedFeeD),
+    feeReceiptId: collectedFeeReceiptId,
     branchId: Number(wo.branchId),
   };
 }

@@ -57,6 +57,8 @@ import {
   workOrderFeeHeldCashNet,
   workOrderFeeHeldNet,
 } from "./deliveryFeeRefund";
+import { refundHeldInvoiceFeeTx } from "../delivery/returns";
+import { loadInvoiceDeliveryFeeHeldTx } from "../delivery/dispatchInvoice";
 import {
   cancelUnpaidInvoiceChargeInTx,
   refundFulfillmentChargeInTx,
@@ -144,6 +146,49 @@ function actorMayDrawFromTreasury(actor: Actor & { role?: string }): boolean {
 
 const auditCtx = (actor: Actor, branchId: number) =>
   ({ user: { id: actor.userId, branchId }, req: undefined }) as unknown as Parameters<typeof logAuditTx>[1];
+
+async function invoiceHeldFeeStatsTx(
+  tx: Tx,
+  invoiceId: number,
+): Promise<{ net: Decimal; cashNet: Decimal }> {
+  const rows = await tx
+    .select({
+      direction: receipts.direction,
+      amount: receipts.amount,
+      paymentMethod: receipts.paymentMethod,
+    })
+    .from(receipts)
+    .where(
+      and(
+        eq(receipts.invoiceId, invoiceId),
+        eq(receipts.referenceNumber, `DLV-FEE-INV-${invoiceId}`),
+        eq(receipts.status, "COMPLETED"),
+        eq(receipts.approvalStatus, "APPROVED"),
+      ),
+    );
+  const net = round2(
+    rows.reduce(
+      (sum, r) => (r.direction === "IN" ? sum.plus(money(r.amount)) : sum.minus(money(r.amount))),
+      money(0),
+    ),
+  );
+  if (!net.gt(0)) return { net: money(0), cashNet: money(0) };
+  const cashNet = round2(
+    rows.reduce(
+      (sum, r) =>
+        r.paymentMethod === "CASH"
+          ? r.direction === "IN"
+            ? sum.plus(money(r.amount))
+            : sum.minus(money(r.amount))
+          : sum,
+      money(0),
+    ),
+  );
+  return {
+    net,
+    cashNet: cashNet.gt(0) ? cashNet : money(0),
+  };
+}
 
 function normalizedPlan(plan: WorkOrderRefundSourcePlan): WorkOrderRefundSourcePlan {
   const amount = round2(money(plan.amount));
@@ -667,8 +712,12 @@ export async function getWorkOrderReverseDeliveryPreflightInTx(
     };
   }
   const evidence = await reverseEvidence(tx, { workOrderId, invoiceId, deposit: wo.deposit, lock: false });
-  const heldDeliveryFee = (await workOrderFeeHeldNet(tx, workOrderId)).toFixed(2);
-  const heldCashDeliveryFee = (await workOrderFeeHeldCashNet(tx, workOrderId)).toFixed(2);
+  const invHeldMap = await loadInvoiceDeliveryFeeHeldTx(tx, [invoiceId], { lock: false });
+  const invHeldTotal = invHeldMap.get(invoiceId) ?? money(0);
+  const woHeldFee = await workOrderFeeHeldNet(tx, workOrderId);
+  const invFeeStats = await invoiceHeldFeeStatsTx(tx, invoiceId);
+  const heldDeliveryFee = round2(Decimal.max(woHeldFee.plus(invFeeStats.net), invHeldTotal)).toFixed(2);
+  const heldCashDeliveryFee = round2((await workOrderFeeHeldCashNet(tx, workOrderId)).plus(invFeeStats.cashNet)).toFixed(2);
   const openReceptionShifts = await tx
     .select({ id: shifts.id, userId: shifts.userId, userName: users.name, openingBalance: shifts.openingBalance })
     .from(shifts)
@@ -845,9 +894,21 @@ export async function lockReverseDeliveryApprovalResourcesInTx(
   const hint = (await tx.select({ branchId: workOrders.branchId, invoiceId: workOrders.invoiceId })
     .from(workOrders).where(eq(workOrders.id, Number(input.workOrderId))).limit(1))[0];
   if (!hint) throw new TRPCError({ code: "NOT_FOUND", message: "طلب الخدمة غير موجود" });
+  let invCashFeeNet = money(0);
+  if (input.reopen !== true && hint.invoiceId != null) {
+    const [latestCn] = await tx
+      .select({ feeSettledAt: deliveryConsignments.feeSettledAt })
+      .from(deliveryConsignments)
+      .where(eq(deliveryConsignments.invoiceId, Number(hint.invoiceId)))
+      .orderBy(desc(deliveryConsignments.id))
+      .limit(1);
+    if (!latestCn || latestCn.feeSettledAt == null) {
+      invCashFeeNet = (await invoiceHeldFeeStatsTx(tx, Number(hint.invoiceId))).cashNet;
+    }
+  }
   const hasCashFeeRefund =
     input.reopen !== true &&
-    (await workOrderFeeHeldCashNet(tx, Number(input.workOrderId))).gt(0);
+    ((await workOrderFeeHeldCashNet(tx, Number(input.workOrderId))).gt(0) || invCashFeeNet.gt(0));
   const hasCashExtraChargeRefund =
     hint.invoiceId != null &&
     (
@@ -1504,6 +1565,37 @@ export async function reverseWorkOrderDeliveryInTx(
         approvedByManagerId: actor.userId,
         reason: `رد أمانة أجرة توصيل بعد عكس وإلغاء أمر الشغل #${wo.orderNumber}`,
       });
+    }
+    const invFeeStats = await invoiceHeldFeeStatsTx(tx, invoiceId);
+    const invHeldRemaining = (await loadInvoiceDeliveryFeeHeldTx(tx, [invoiceId])).get(invoiceId) ?? money(0);
+    if (invFeeStats.net.gt(0) || invHeldRemaining.gt(0)) {
+      const feeRefundRes = await refundHeldInvoiceFeeTx(
+        tx,
+        {
+          invoiceId,
+          branchId: Number(wo.branchId),
+          ...(consignment
+            ? {
+                consignmentId: Number(consignment.id),
+                consignmentNumber: consignment.consignmentNumber,
+                feeSettledAt: consignment.feeSettledAt,
+                consignment,
+              }
+            : {}),
+          sourceNumber: inv.invoiceNumber,
+          reason: `رد أمانة أجرة توصيل الفاتورة بعد عكس وإلغاء أمر الشغل #${wo.orderNumber}`,
+          approvedByManagerId: actor.userId,
+        },
+        {
+          userId: actor.userId,
+          branchId: Number(wo.branchId),
+          role: actor.role,
+        },
+        cashBucket != null ? { shiftId: cashShiftId, cashBucket } : null,
+      );
+      if (feeRefundRes.pendingFeeRefundReceiptId != null) {
+        pendingRefundReceiptIds.push(feeRefundRes.pendingFeeRefundReceiptId);
+      }
     }
   }
   const preservedCreatorId =

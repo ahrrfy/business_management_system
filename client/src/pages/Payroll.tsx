@@ -772,7 +772,7 @@ export default function Payroll() {
       id: "actions",
       header: "",
       enableSorting: false,
-      meta: { kind: "actions" },
+      meta: { kind: "actions", stickyActions: true },
       cell: ({ row }) => (
         <span className="whitespace-nowrap flex items-center gap-2">
           <button

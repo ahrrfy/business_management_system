@@ -41,11 +41,15 @@ import { newClientRequestId } from "@/lib/countQueue";
 import { getDeviceCode } from "@/lib/offline/outbox";
 import { useInvoiceReceiptPrinter } from "@/hooks/useInvoiceReceiptPrinter";
 import { reservePrintWindow, releaseReservedPrintWindow } from "@/lib/printing/brand";
-import { printOrderCancellationReceipt } from "@/lib/printing/cashierLifecycleReceipts";
+import {
+  printDeliveryFeeHeldReceipt,
+  printOrderCancellationReceipt,
+} from "@/lib/printing/cashierLifecycleReceipts";
 import { type Receipt } from "@/components/pos/posShared";
 
 export interface HeldSaleOrder {
   id: number;
+  branchId?: number;
   invoiceNumber: string;
   status: string;
   total: string;
@@ -59,6 +63,16 @@ export interface HeldSaleOrder {
   customerId: number | null;
   customerDisplayName: string;
   customerDisplayPhone: string;
+  hasDelivery?: boolean | null;
+  deliveryAddress?: string | null;
+  deliveryPhone?: string | null;
+  deliveryGovernorate?: string | null;
+  plannedDeliveryFee?: string | null;
+  deliveryFeeCollection?: "COURIER" | "COUNTER" | "SHOP" | null;
+  deliveryFee?: string | null;
+  deliveryFree?: boolean | null;
+  deliveryWaivedAmount?: string | null;
+  heldDeliveryFee?: string | null;
   lines: Array<{
     id: number;
     variantId: number;
@@ -95,6 +109,8 @@ export function HeldOrdersDrawer({
   // حالة نموذج التحصيل السريع
   const [collectMethod, setCollectMethod] = useState<"CASH" | "CARD">("CASH");
   const [paymentRef, setPaymentRef] = useState("");
+  const [includeDeliveryFee, setIncludeDeliveryFee] = useState(true);
+  const [confirmDeliveryNow, setConfirmDeliveryNow] = useState(false);
   const [externalAttempt, setExternalAttempt] = useState<{
     attemptId: number | null;
     deviceId: string;
@@ -173,8 +189,10 @@ export function HeldOrdersDrawer({
   const collectCtxRef = useRef<HeldSaleOrder | null>(null);
 
   const cancelMut = trpc.printPos.cancelHeldSale.useMutation({
-    onSuccess: (res, vars) => {
+    onSuccess: async (res, vars) => {
       const order = cancelCtxRef.current ?? selectedForCancel;
+      void res;
+      void vars;
       cancelCtxRef.current = null;
       if ("approvalRequired" in res && res.approvalRequired) {
         releaseReservedPrintWindow();
@@ -229,13 +247,39 @@ export function HeldOrdersDrawer({
           const now = new Date();
           const totalDec = round2(D(order.total || 0));
           const priorPaidDec = round2(D(order.paidAmount || 0));
-          const currentPaidDec = round2(D(vars.amount || 0));
+          const currentPaidDec = round2(
+            vars.payments
+              ? vars.payments.reduce((s, l) => s.plus(D(l.amount || 0)), D(0))
+              : D(vars.amount || 0),
+          );
+          const activeMethod = vars.payments?.[0]?.method ?? vars.method ?? "CASH";
+          const activeRef = vars.payments?.[0]?.reference ?? vars.reference ?? null;
+          const feeCollectedDec = round2(D(vars.includeDeliveryFeeAmount || 0));
+          if (currentPaidDec.lte(0) && feeCollectedDec.gt(0)) {
+            releaseReservedPrintWindow();
+            await printDeliveryFeeHeldReceipt({
+              receiptNumber: `DLV-FEE-${order.id}`,
+              documentNumber: order.invoiceNumber,
+              documentKind: "INVOICE",
+              customerName: order.customerDisplayName,
+              recipientPhone: order.deliveryPhone || order.customerDisplayPhone || null,
+              deliveryAddress: order.deliveryAddress ?? null,
+              deliveryGovernorate: order.deliveryGovernorate ?? null,
+              amount: feeCollectedDec.toFixed(2),
+              paymentMethod: activeMethod,
+              paymentReference: activeRef,
+              cashBucket: activeMethod === "CASH" ? "DRAWER" : null,
+              shiftId: shiftId ?? null,
+              cashierName: cashierName ?? me.data?.name ?? null,
+              collectedAt: now,
+            });
+          } else {
           const cumulativePaidDec = round2(priorPaidDec.plus(currentPaidDec));
           const remainingAfterDec = totalDec.gt(cumulativePaidDec)
             ? round2(totalDec.minus(cumulativePaidDec))
             : D(0);
           const currentMethodLabel =
-            vars.method === "CASH" ? "نقدي" : vars.method === "CARD" ? "بطاقة" : "تحويل";
+            activeMethod === "CASH" ? "نقدي" : activeMethod === "CARD" ? "بطاقة" : "تحويل";
           const rec: Receipt = {
             invoiceId: order.id,
             invoiceNumber: order.invoiceNumber,
@@ -259,20 +303,21 @@ export function HeldOrdersDrawer({
             change: 0,
             credit: remainingAfterDec.toNumber(),
             method: priorPaidDec.gt(0) ? `عربون + ${currentMethodLabel}` : currentMethodLabel,
-            methodCode: priorPaidDec.gt(0) ? "MIXED" : vars.method,
+            methodCode: priorPaidDec.gt(0) ? "MIXED" : activeMethod,
             paymentLegs: priorPaidDec.gt(0)
               ? [
                   { method: "عربون سابق مقبوض", amount: priorPaidDec.toFixed(2), reference: null },
                   {
                     method: `الدفعة الحالية (${currentMethodLabel})`,
                     amount: currentPaidDec.toFixed(2),
-                    reference: vars.reference ?? null,
+                    reference: activeRef,
                   },
                 ]
               : undefined,
             isCredit: remainingAfterDec.gt(0),
           };
           await printAuthorizedReceipt(rec, true);
+          }
         } catch {
           releaseReservedPrintWindow();
         }
@@ -330,10 +375,19 @@ export function HeldOrdersDrawer({
     });
   }
 
+  function pendingDeliveryFeeFor(order: HeldSaleOrder | null) {
+    if (!order?.hasDelivery || order.deliveryFeeCollection !== "COUNTER") return D(0);
+    const planned = round2(D(order.plannedDeliveryFee ?? 0));
+    const held = round2(D(order.heldDeliveryFee ?? 0));
+    return planned.gt(held) ? round2(planned.minus(held)) : D(0);
+  }
+
   function openCollectDialog(order: HeldSaleOrder) {
     setSelectedForCollect(order);
     setCollectMethod("CASH");
     setPaymentRef("");
+    setIncludeDeliveryFee(pendingDeliveryFeeFor(order).gt(0));
+    setConfirmDeliveryNow(false);
     setExternalAttempt(null);
   }
 
@@ -341,14 +395,25 @@ export function HeldOrdersDrawer({
     setSelectedForCollect(null);
     setCollectMethod("CASH");
     setPaymentRef("");
+    setIncludeDeliveryFee(true);
+    setConfirmDeliveryNow(false);
     setExternalAttempt(null);
   }
+
+  const collectProductRemD = round2(D(selectedForCollect?.remainingAmount ?? 0));
+  const collectFeeDueD = pendingDeliveryFeeFor(selectedForCollect);
+  const effectiveIncludeFeeD = includeDeliveryFee || collectProductRemD.lte(0) ? collectFeeDueD : D(0);
+  const collectTotalDueD = round2(collectProductRemD.plus(effectiveIncludeFeeD));
 
   async function handleConfirmExternalPayment() {
     if (!selectedForCollect) return;
     const trimmed = paymentRef.trim();
     if (!trimmed) {
       notify.err("أدخل رقم المرجع أولاً");
+      return;
+    }
+    if (!collectTotalDueD.gt(0)) {
+      notify.err("المبلغ المطلوب تأكيده يساوي صفراً");
       return;
     }
     try {
@@ -358,7 +423,7 @@ export function HeldOrdersDrawer({
         branchId,
         channel: "SALES_COLLECTION",
         method: collectMethod as any,
-        amount: selectedForCollect.remainingAmount,
+        amount: collectTotalDueD.toFixed(2),
         reference: trimmed,
         requestId,
         deviceId,
@@ -382,8 +447,11 @@ export function HeldOrdersDrawer({
 
   function handleExecuteCollect() {
     if (!selectedForCollect) return;
-    const remaining = D(selectedForCollect.remainingAmount || 0);
-    if (collectMethod !== "CASH" && remaining.gt(0) && !externalAttempt?.confirmed) {
+    if (!collectTotalDueD.gt(0)) {
+      notify.err("لا يوجد مبلغ مستحق للتحصيل");
+      return;
+    }
+    if (collectMethod !== "CASH" && collectTotalDueD.gt(0) && !externalAttempt?.confirmed) {
       notify.err("يجب تأكيد العملية الإلكترونية قبل التحصيل");
       return;
     }
@@ -392,11 +460,19 @@ export function HeldOrdersDrawer({
     reservePrintWindow();
     collectMut.mutate({
       invoiceId: selectedForCollect.id,
-      amount: selectedForCollect.remainingAmount,
-      method: collectMethod,
-      reference: collectMethod !== "CASH" ? paymentRef.trim() : undefined,
-      externalPaymentAttemptId: externalAttempt?.attemptId ?? undefined,
-      externalPaymentDeviceId: externalAttempt?.deviceId ?? undefined,
+      payments: [
+        {
+          amount: collectProductRemD.toFixed(2),
+          method: collectMethod,
+          reference: collectMethod !== "CASH" ? paymentRef.trim() : undefined,
+          externalPaymentAttemptId: externalAttempt?.attemptId ?? undefined,
+          externalPaymentDeviceId: externalAttempt?.deviceId ?? undefined,
+        },
+      ],
+      ...(effectiveIncludeFeeD.gt(0)
+        ? { includeDeliveryFeeAmount: effectiveIncludeFeeD.toFixed(2) }
+        : {}),
+      ...(confirmDeliveryNow ? { confirmDeliveryNow: true } : {}),
       clientRequestId: newClientRequestId(),
     });
   }
@@ -533,7 +609,9 @@ export function HeldOrdersDrawer({
                         className="bg-[var(--sem-pos)] hover:bg-[var(--sem-pos-hover)] text-background text-xs font-bold h-8 col-span-1"
                       >
                         <CheckCircle2 className="size-3.5 ml-1" />
-                        تحصيل
+                        {D(o.remainingAmount || 0).lte(0) && pendingDeliveryFeeFor(o).gt(0)
+                          ? "تحصيل الأجرة"
+                          : "تحصيل"}
                       </Button>
                       {(() => {
                         const lockEntry = lockedOrders[o.id];
@@ -573,11 +651,20 @@ export function HeldOrdersDrawer({
                         onClick={() => {
                           setSelectedForDispatch({
                             id: o.id,
+                            branchId: o.branchId ?? branchId,
                             invoiceNumber: o.invoiceNumber,
                             total: o.total,
                             paidAmount: o.paidAmount,
                             customerName: o.customerDisplayName,
-                            customerPhone: o.customerDisplayPhone,
+                            customerPhone: o.deliveryPhone ?? o.customerDisplayPhone,
+                            deliveryAddress: o.deliveryAddress ?? null,
+                            governorate: o.deliveryGovernorate ?? null,
+                            deliveryFee: o.deliveryFee ?? null,
+                            plannedDeliveryFee: o.plannedDeliveryFee ?? null,
+                            deliveryFeeCollection: o.deliveryFeeCollection ?? null,
+                            deliveryFree: o.deliveryFree ?? false,
+                            deliveryWaivedAmount: o.deliveryWaivedAmount ?? null,
+                            heldDeliveryFee: o.heldDeliveryFee ?? null,
                           });
                           setDispatchOpen(true);
                         }}
@@ -626,9 +713,9 @@ export function HeldOrdersDrawer({
                   <div className="text-sm font-bold">{selectedForCollect?.customerDisplayName}</div>
                 </div>
                 <div className="text-left">
-                  <span className="text-xs text-muted-foreground">المتبقي للتحصيل</span>
+                  <span className="text-xs text-muted-foreground">المطلوب تحصيله الآن</span>
                   <div className="text-lg font-black text-primary">
-                    {fmt(selectedForCollect?.remainingAmount ?? "0")} د.ع
+                    {fmt(collectTotalDueD.toFixed(2))} د.ع
                   </div>
                 </div>
               </div>
@@ -637,6 +724,25 @@ export function HeldOrdersDrawer({
                   <span>الاجمالي: {fmt(selectedForCollect.total)} د.ع</span>
                   <span>عربون سابق: {fmt(selectedForCollect.paidAmount)} د.ع</span>
                 </div>
+              )}
+              {collectFeeDueD.gt(0) && (
+                <label className="flex items-center justify-between border-t border-border/60 pt-2 text-xs font-semibold cursor-pointer">
+                  <span className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={includeDeliveryFee || collectProductRemD.lte(0)}
+                      disabled={collectProductRemD.lte(0)}
+                      onChange={(e) => {
+                        setIncludeDeliveryFee(e.target.checked);
+                        setExternalAttempt(null);
+                      }}
+                    />
+                    <span>تحصيل أمانة أجرة التوصيل بالاستقبال</span>
+                  </span>
+                  <span className="font-mono font-bold text-primary">
+                    {fmt(collectFeeDueD.toFixed(2))} د.ع
+                  </span>
+                </label>
               )}
             </div>
 
@@ -708,10 +814,10 @@ export function HeldOrdersDrawer({
             </Button>
             <Button
               onClick={handleExecuteCollect}
-              disabled={collectMut.isPending || (collectMethod !== "CASH" && !externalAttempt?.confirmed)}
+              disabled={collectMut.isPending || !collectTotalDueD.gt(0) || (collectMethod !== "CASH" && !externalAttempt?.confirmed)}
               className="bg-[var(--sem-pos)] hover:bg-[var(--sem-pos-hover)] text-background font-bold"
             >
-              {collectMut.isPending ? "جارٍ التحصيل…" : `قبض ${fmt(selectedForCollect?.remainingAmount ?? "0")} د.ع وتسليم`}
+              {collectMut.isPending ? "جارٍ التحصيل…" : `قبض ${fmt(collectTotalDueD.toFixed(2))} د.ع`}
             </Button>
           </DialogFooter>
         </DialogContent>

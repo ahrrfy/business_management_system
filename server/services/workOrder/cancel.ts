@@ -55,6 +55,19 @@ import {
   type ReceptionQueueUpdatedPayload,
 } from "@shared/realtimeEvents";
 
+async function resolveUniqueFeeRefundDedupeKey(
+  tx: Tx,
+  baseKey: string,
+  refundReceiptId: number,
+): Promise<string> {
+  const [existing] = await tx
+    .select({ id: accountingEntries.id })
+    .from(accountingEntries)
+    .where(eq(accountingEntries.dedupeKey, baseKey))
+    .limit(1);
+  return existing ? `${baseKey}:R:${refundReceiptId}` : baseKey;
+}
+
 async function resolveLockedReceptionCashShift(
   tx: Tx,
   branchId: number,
@@ -970,15 +983,21 @@ export async function cancelWorkOrderInTx(
         description: `ردّ أمانة أجرة توصيل — إلغاء طلب #${workOrderId}`,
         createdBy: actor.userId,
       });
+      const feeOutReceiptId = extractInsertId(feeOut);
       refundedAmountD = refundedAmountD.plus(feeHeldNet);
       resolvedRefundMethod = cashSinkBucket === "TREASURY" ? "TREASURY" : "CASH";
       // الحساب يتبع الدلو: خروج من الخزينة يقيد على TREASURY_CASH لا على CASH.
       const feeAssetRole = paymentAssetRole("CASH", cashSinkBucket, "OUT");
+      const feeRefundDedupeKey = await resolveUniqueFeeRefundDedupeKey(
+        tx,
+        `DELIVERY_FEE_HELD_REFUND:WO:${workOrderId}`,
+        feeOutReceiptId,
+      );
       await postEntry(tx, {
         entryType: "DELIVERY_FEE_HELD",
-        dedupeKey: `DELIVERY_FEE_HELD_REFUND:WO:${workOrderId}`,
+        dedupeKey: feeRefundDedupeKey,
         branchId: Number(wo.branchId),
-        receiptId: extractInsertId(feeOut),
+        receiptId: feeOutReceiptId,
         amount: feeHeldNet.neg(),
         notes: `ردّ أمانة أجرة توصيل — إلغاء طلب #${workOrderId}`
           + (cashSinkBucket === "TREASURY" ? " (من الخزينة الإدارية)" : ""),
@@ -2055,9 +2074,16 @@ export async function approveWorkOrderCancellationRefund(
         const nextDeposit = round2(Decimal.max(0, money(wo.deposit ?? "0").minus(amount)));
         await tx.update(workOrders).set({ deposit: toDbMoney(nextDeposit) }).where(eq(workOrders.id, workOrderId));
       }
+      const altFeeDedupeKey = feeRefund
+        ? await resolveUniqueFeeRefundDedupeKey(
+            tx,
+            `DELIVERY_FEE_HELD_REFUND:WO:${workOrderId}`,
+            altReceiptId,
+          )
+        : null;
       await postEntry(tx, {
         entryType: feeRefund ? "DELIVERY_FEE_HELD" : "PAYMENT_OUT",
-        ...(feeRefund ? { dedupeKey: `DELIVERY_FEE_HELD_REFUND:WO:${workOrderId}` } : {}),
+        ...(altFeeDedupeKey ? { dedupeKey: altFeeDedupeKey } : {}),
         branchId: Number(refund.branchId),
         invoiceId: refund.invoiceId != null ? Number(refund.invoiceId) : null,
         receiptId: altReceiptId,
@@ -2167,9 +2193,16 @@ export async function approveWorkOrderCancellationRefund(
       referenceNumber: feeRefund ? `DLV-FEE-WO-${workOrderId}` : confirmedReference,
       ...(feeRefund ? {partyType: "OTHER" as const, internalNote:`WORK_ORDER_CUSTOMER_REFUND:FEE:${workOrderId}:${sourceReceiptId}:${encodeURIComponent(confirmedReference)}`} : {}),
     }).where(eq(receipts.id, receiptId));
+    const approvedFeeDedupeKey = feeRefund
+      ? await resolveUniqueFeeRefundDedupeKey(
+          tx,
+          `DELIVERY_FEE_HELD_REFUND:WO:${workOrderId}`,
+          receiptId,
+        )
+      : null;
     await postEntry(tx, {
       entryType: feeRefund ? "DELIVERY_FEE_HELD" : "PAYMENT_OUT",
-      ...(feeRefund ? {dedupeKey:`DELIVERY_FEE_HELD_REFUND:WO:${workOrderId}`} : {}),
+      ...(approvedFeeDedupeKey ? { dedupeKey: approvedFeeDedupeKey } : {}),
       branchId: Number(refund.branchId),
       invoiceId: refund.invoiceId != null ? Number(refund.invoiceId) : null,
       receiptId,

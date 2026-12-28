@@ -208,6 +208,15 @@ const PROCEDURES = {
     roles: [],
     branch: "scoped",
   },
+  // محاولة وتأكيد الدفع الإلكتروني الخارجي: sales=FULL، أو workorders/reservations/crm=FULL مع products>=READ.
+  // scope="collection_only" يقصر الاستقبال والمندوبين على تحصيل SALES_COLLECTION.
+  salesExternalPaymentProcedure: {
+    authority: "module-map",
+    module: "sales|workorders|reservations|crm|products",
+    level: "FULL|FULL|FULL|FULL|READ",
+    roles: [],
+    branch: "scoped",
+  },
   // شاشة المقارنة: sales=FULL، أو workorders=FULL مع products>=READ.
   salesCorrectionComparisonProcedure: {
     authority: "module-map",

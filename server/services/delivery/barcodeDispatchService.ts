@@ -29,6 +29,7 @@ import {
 import { money, round2 } from "../money";
 import { dispatchToDelivery } from "./dispatch";
 import { dispatchInvoiceToDelivery } from "./dispatchInvoice";
+import type { DeliveryFeeTender } from "./feeHeld";
 import { invoiceBarcodeSet, onlineOrderLabelToken, workOrderBarcodeSet } from "../barcodeService";
 import type { DeliveryTxActor } from "./types";
 import type { Actor } from "../tx";
@@ -48,6 +49,7 @@ export interface BarcodeDispatchInput {
   notes?: string | null;
   recipientName?: string | null;
   recipientPhone?: string | null;
+  deliveryFeeTender?: DeliveryFeeTender | null;
 }
 
 export interface BarcodeDispatchResult {
@@ -428,7 +430,9 @@ export async function dispatchByBarcode(
     .limit(1);
 
   if (workOrder) {
-    if (workOrder.status !== "READY") {
+    const canDispatchDeliveredViaInvoice =
+      workOrder.status === "DELIVERED" && workOrder.invoiceId != null;
+    if (workOrder.status !== "READY" && !canDispatchDeliveredViaInvoice) {
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: appErrorMessage({
@@ -479,6 +483,7 @@ export async function dispatchByBarcode(
     let woCreditRemaining = round2(
       money(workOrder.salePrice).minus(money(workOrder.deposit ?? "0")),
     );
+    let linkedInvDead = false;
     if (workOrder.invoiceId != null) {
       const [linkedInv] = await db
         .select({
@@ -493,16 +498,28 @@ export async function dispatchByBarcode(
         .limit(1);
       if (
         linkedInv &&
-        linkedInv.status !== "CANCELLED" &&
-        linkedInv.status !== "RETURNED" &&
-        linkedInv.status !== "SUPERSEDED"
+        (linkedInv.status === "CANCELLED" ||
+          linkedInv.status === "RETURNED" ||
+          linkedInv.status === "SUPERSEDED")
       ) {
+        linkedInvDead = true;
+      } else if (linkedInv) {
         woCreditRemaining = round2(
           money(linkedInv.total)
             .minus(money(linkedInv.returnedTotal ?? "0"))
             .minus(money(linkedInv.paidAmount ?? "0")),
         );
       }
+    }
+    if (canDispatchDeliveredViaInvoice && linkedInvDead) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذّر إرسال أمر الشغل عبر فاتورته",
+          why: `الفاتورة المرتبطة بأمر الشغل ${workOrder.orderNumber} ملغاة أو مرتجعة أو مستبدلة`,
+          doThis: "راجع الفاتورة البديلة أو أنشئ طلباً جديداً قبل الإرسال للتوصيل",
+        }),
+      });
     }
     if (
       workOrder.paymentMode === "CREDIT" &&
@@ -519,24 +536,47 @@ export async function dispatchByBarcode(
       });
     }
 
-    const res = await dispatchToDelivery(
-      {
-        workOrderId: Number(workOrder.id),
-        partyId: input.partyId,
-        collectCreditOnDelivery: input.collectCreditOnDelivery,
-        deliveryFee: input.deliveryFee ?? workOrder.deliveryCost,
-        recipientName: input.recipientName ?? workOrder.customerName ?? undefined,
-        recipientPhone: input.recipientPhone ?? workOrder.deliveryPhone ?? workOrder.customerPhone ?? undefined,
-        deliveryAddress: input.deliveryAddress ?? workOrder.deliveryAddress ?? undefined,
-        governorate: input.governorate ?? undefined,
-        notes: input.notes ?? undefined,
-        assignedUserId: input.assignedUserId,
-        clientRequestId: input.clientRequestId,
-        externalTrackingRef: input.externalTrackingRef ?? null,
-        partialDispatchConfirmed: input.partialDispatchConfirmed,
-      },
-      actor,
-    );
+    const res = canDispatchDeliveredViaInvoice
+      ? await dispatchInvoiceToDelivery(
+          {
+            invoiceId: Number(workOrder.invoiceId),
+            partyId: input.partyId,
+            collectCreditOnDelivery: input.collectCreditOnDelivery,
+            deliveryFee: input.deliveryFee ?? workOrder.deliveryCost,
+            ...(input.feeCollection ? { feeCollection: input.feeCollection } : {}),
+            deliveryFeeTender: input.deliveryFeeTender ?? null,
+            recipientName: input.recipientName ?? workOrder.customerName ?? undefined,
+            recipientPhone: input.recipientPhone ?? workOrder.deliveryPhone ?? workOrder.customerPhone ?? undefined,
+            deliveryAddress: input.deliveryAddress ?? workOrder.deliveryAddress ?? undefined,
+            governorate: input.governorate ?? undefined,
+            notes: input.notes ?? undefined,
+            assignedUserId: input.assignedUserId,
+            clientRequestId: input.clientRequestId,
+            externalTrackingRef: input.externalTrackingRef ?? null,
+            partialDispatchConfirmed: input.partialDispatchConfirmed,
+          },
+          actor,
+        )
+      : await dispatchToDelivery(
+          {
+            workOrderId: Number(workOrder.id),
+            partyId: input.partyId,
+            collectCreditOnDelivery: input.collectCreditOnDelivery,
+            deliveryFee: input.deliveryFee ?? workOrder.deliveryCost,
+            ...(input.feeCollection ? { feeCollection: input.feeCollection } : {}),
+            deliveryFeeTender: input.deliveryFeeTender ?? null,
+            recipientName: input.recipientName ?? workOrder.customerName ?? undefined,
+            recipientPhone: input.recipientPhone ?? workOrder.deliveryPhone ?? workOrder.customerPhone ?? undefined,
+            deliveryAddress: input.deliveryAddress ?? workOrder.deliveryAddress ?? undefined,
+            governorate: input.governorate ?? undefined,
+            notes: input.notes ?? undefined,
+            assignedUserId: input.assignedUserId,
+            clientRequestId: input.clientRequestId,
+            externalTrackingRef: input.externalTrackingRef ?? null,
+            partialDispatchConfirmed: input.partialDispatchConfirmed,
+          },
+          actor,
+        );
 
     const [createdCn] = await db.select().from(deliveryConsignments).where(eq(deliveryConsignments.id, res.consignmentId)).limit(1);
     return {
@@ -705,6 +745,7 @@ export async function dispatchByBarcode(
         clientRequestId: input.clientRequestId,
         externalTrackingRef: input.externalTrackingRef ?? null,
         partialDispatchConfirmed: input.partialDispatchConfirmed,
+        deliveryFeeTender: input.deliveryFeeTender ?? null,
       },
       actor,
     );

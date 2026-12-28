@@ -42,7 +42,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import { invalidateFinancialQueries } from "@/lib/realtime/financialQueries";
 import { variantDisplayName } from "@shared/variantDisplay";
 import { InvoiceDigitalCards } from "@/components/digitalCards/InvoiceDigitalCards";
-import { InvoiceDispatchDialog } from "@/components/delivery/InvoiceDispatchDialog";
+import {
+  canSwitchInvoiceDelivery,
+  InvoiceDeliveryDialogs,
+  InvoiceDeliveryPlanCard,
+} from "@/components/delivery/InvoiceDeliverySwitchDialog";
 import { FulfillmentSourceActions } from "@/components/fulfillment/FulfillmentSourceActions";
 import { CancelDeliveryAssignmentDialog } from "@/components/delivery/CancelDeliveryAssignmentDialog";
 import ReverseDeliveryRequestDialog from "@/components/workOrders/ReverseDeliveryRequestDialog";
@@ -53,7 +57,7 @@ import { InvoiceCostProfitCard } from "@/components/invoice/InvoiceCostProfitCar
 import { InvoicePaymentRailMeta } from "@/components/invoice/InvoicePaymentRailMeta";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useParams, useSearch } from "wouter";
-import { ChevronDown, Download, FileText, FileWarning, Package, Pencil, Printer, RotateCcw, Truck } from "lucide-react";
+import { ArrowLeftRight, ChevronDown, Download, FileText, FileWarning, Package, Pencil, Printer, RotateCcw, Truck } from "lucide-react";
 import { SalesReturnDrawer } from "@/components/invoice/SalesReturnDrawer";
 import { downloadOfficialPdf } from "@/lib/exportPdf";
 import { notify, notifyPrintFailure } from "@/lib/notify";
@@ -285,6 +289,7 @@ export default function InvoiceDetail() {
   const [correctionReason, setCorrectionReason] = useState("");
   const [correctionRequestKey, setCorrectionRequestKey] = useState(() => crypto.randomUUID());
   const [dispatchOpen, setDispatchOpen] = useState(false);
+  const [switchOpen, setSwitchOpen] = useState(false);
   const [cancelDeliveryOpen, setCancelDeliveryOpen] = useState(false);
   const correctInvoice = trpc.sales.correct.useMutation();
   const requestDueDateChange = trpc.salesControl.requestDueDateChange.useMutation();
@@ -331,12 +336,14 @@ export default function InvoiceDetail() {
   // الإلغاء صار طلباً صفري الأثر؛ موظف sales=FULL يطلب، ومديرٌ مستقل يعتمد وينفّذ.
   const canDispatchInvoice =
     canDispatch &&
-    (!data.consignmentNumber || data.consignmentStatus === "CANCELLED") &&
+    (!data.consignmentNumber ||
+      data.consignmentStatus === "CANCELLED" ||
+      data.consignmentStatus === "RETURNED") &&
     data.status !== "CANCELLED" &&
     data.status !== "RETURNED" &&
     data.status !== "SUPERSEDED" &&
-    data.sourceType !== "ONLINE" &&
-    data.sourceType !== "WORKORDER";
+    data.sourceType !== "ONLINE";
+  const canSwitchDelivery = canSwitchInvoiceDelivery(me.data, data);
   const canCancelDelivery =
     canCancelAssignment &&
     data.consignmentId != null &&
@@ -715,85 +722,34 @@ export default function InvoiceDetail() {
     });
   }
 
+  const displayProductName = (it: (typeof data.items)[number]) =>
+    variantDisplayName({ productName: it.productName ?? "", variantName: it.variantName, color: it.color, size: it.size, variantKind: it.variantKind, sku: it.sku });
+
   return (
     <div className="space-y-4 max-w-6xl">
-      {new URLSearchParams(search).get("print") === "1" && (
-        <AutoPrintOnce onPrint={() => void printApprovedA4(true)} />
-      )}
-      {/* ٢٤/٨ (تدقيق): رقم الفاتورة في العنوان — عند فتح تبويباتٍ متعدّدة لفواتير مختلفة كلٌّ منها
-          كان يعرض «تفاصيل الفاتورة» ذاتها. الرقم يميّز التبويبات بصرياً وفي `document.title` عبر
-          نمطٍ لاحق. */}
+      {new URLSearchParams(search).get("print") === "1" && <AutoPrintOnce onPrint={() => void printApprovedA4(true)} />}
       <PageHeader
-        title={
-          <span>
-            تفاصيل الفاتورة{" "}
-            <span dir="ltr" className="font-mono text-primary">#{data.invoiceNumber}</span>
-          </span>
-        }
+        title={<span>تفاصيل الفاتورة <span dir="ltr" className="font-mono text-primary">#{data.invoiceNumber}</span></span>}
         backHref="/invoices"
         backLabel="رجوع للمبيعات"
         actionsClassName="sm:w-full sm:shrink flex flex-wrap items-center gap-1.5"
         actions={<>
           <FulfillmentSourceActions invoiceId={invoiceId} branchId={data.branchId} prepare={!["CANCELLED", "RETURNED", "SUPERSEDED"].includes(data.status)} aftercare={!["CANCELLED", "RETURNED", "SUPERSEDED"].includes(data.status)} />
           <DocumentWhatsAppDialog
-            kind="INVOICE"
-            documentId={invoiceId}
-            documentNumber={data.invoiceNumber}
-            customerName={data.customerName}
-            defaultPhone={data.customerPhone}
+            kind="INVOICE" documentId={invoiceId} documentNumber={data.invoiceNumber} customerName={data.customerName} defaultPhone={data.customerPhone}
             autoOpen={new URLSearchParams(search).get("share") === "1"}
             fallbackMessage={buildInvoiceMessage({
-              invoiceNumber: data.invoiceNumber,
-              invoiceDate: String(data.invoiceDate),
-              customerName: data.customerName,
-              items: data.items.map((it) => ({
-                productName: variantDisplayName({
-                  productName: it.productName ?? "",
-                  variantName: it.variantName,
-                  color: it.color,
-                  size: it.size,
-                  variantKind: it.variantKind,
-                  sku: it.sku,
-                }),
-                quantity: it.quantity,
-                unitName: it.unitName,
-                total: it.total,
-              })),
-              total: hasExtraCharges ? combinedTotal : data.total,
-              paidAmount: hasExtraCharges ? combinedPaid : data.paidAmount,
-              returnedTotal: data.returnedTotal,
-              remaining: remaining.toFixed(2),
-              // بلا الحالة كانت الفاتورة الملغاة/المرتجعة/المستبدلة تُرسِل «المتبقّي» كمطالبة.
-              status: data.status,
+              invoiceNumber: data.invoiceNumber, invoiceDate: String(data.invoiceDate), customerName: data.customerName,
+              items: data.items.map((it) => ({ productName: displayProductName(it), quantity: it.quantity, unitName: it.unitName, total: it.total })),
+              total: hasExtraCharges ? combinedTotal : data.total, paidAmount: hasExtraCharges ? combinedPaid : data.paidAmount, returnedTotal: data.returnedTotal, remaining: remaining.toFixed(2), status: data.status,
             })}
           />
           <CopyAsMenu
-            label="نسخ الفاتورة"
-            plain={data.invoiceNumber}
+            label="نسخ الفاتورة" plain={data.invoiceNumber}
             whatsapp={formatInvoiceAsWhatsApp({
-              number: data.invoiceNumber,
-              date: data.invoiceDate,
-              customer: data.customerName,
-              items: data.items.map((it) => ({
-                name: variantDisplayName({
-                  productName: it.productName ?? "",
-                  variantName: it.variantName,
-                  color: it.color,
-                  size: it.size,
-                  variantKind: it.variantKind,
-                  sku: it.sku,
-                }),
-                qty: it.quantity,
-                unit: it.unitName,
-                price: it.unitPrice,
-                total: it.total,
-              })),
-              subtotal: data.subtotal,
-              discount: data.discountAmount,
-              tax: data.taxAmount,
-              total: hasExtraCharges ? combinedTotal : data.total,
-              paid: hasExtraCharges ? combinedPaid : data.paidAmount,
-              remaining: remaining.toFixed(2),
+              number: data.invoiceNumber, date: data.invoiceDate, customer: data.customerName,
+              items: data.items.map((it) => ({ name: displayProductName(it), qty: it.quantity, unit: it.unitName, price: it.unitPrice, total: it.total })),
+              subtotal: data.subtotal, discount: data.discountAmount, tax: data.taxAmount, total: hasExtraCharges ? combinedTotal : data.total, paid: hasExtraCharges ? combinedPaid : data.paidAmount, remaining: remaining.toFixed(2),
             })}
           />
           {canFullCorrect && (
@@ -804,6 +760,12 @@ export default function InvoiceDetail() {
             >
               <FileWarning aria-hidden className="size-4" />
               تصحيح كامل
+            </Button>
+          )}
+          {canSwitchDelivery && (
+            <Button variant="outline" size="sm" onClick={() => setSwitchOpen(true)}>
+              <ArrowLeftRight aria-hidden className="size-4" />
+              تحويل / تعديل التوصيل
             </Button>
           )}
           {canDispatchInvoice && (
@@ -944,6 +906,7 @@ export default function InvoiceDetail() {
       />
 
       <InvoiceCrossLinksBar inv={data} user={me.data} />
+      <InvoiceDeliveryPlanCard inv={data} />
       <div className="grid gap-4 lg:grid-cols-12 items-start">
       <div className="lg:col-span-8 space-y-4">
       <InvoiceWorkOrderSection inv={data} user={me.data} />
@@ -1240,18 +1203,12 @@ export default function InvoiceDetail() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      <InvoiceDispatchDialog
-        open={dispatchOpen}
-        onOpenChange={setDispatchOpen}
-        invoice={{
-          id: data.id,
-          invoiceNumber: data.invoiceNumber,
-          total: data.total,
-          paidAmount: data.paidAmount,
-          returnedTotal: data.returnedTotal,
-          customerName: data.customerName,
-          customerPhone: data.customerPhone,
-        }}
+      <InvoiceDeliveryDialogs
+        dispatchInvoice={dispatchOpen ? data : null}
+        onDispatchOpenChange={setDispatchOpen}
+        switchInvoice={switchOpen ? data : null}
+        onSwitchOpenChange={setSwitchOpen}
+        onCompleted={() => void inv.refetch()}
       />
       <CancelDeliveryAssignmentDialog
         open={cancelDeliveryOpen}

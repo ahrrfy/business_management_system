@@ -302,6 +302,104 @@ export function printDeliveryFeeRefundReceipt(
   return printDoc(buildDeliveryFeeRefundDoc(data), options);
 }
 
+export interface DeliveryFeeHeldReceiptData {
+  receiptNumber?: string | null;
+  documentNumber: string;
+  documentKind?: "WORK_ORDER" | "INVOICE";
+  customerName?: string | null;
+  recipientPhone?: string | null;
+  deliveryAddress?: string | null;
+  deliveryGovernorate?: string | null;
+  amount: string | number;
+  paymentMethod?: string | null;
+  paymentReference?: string | null;
+  cashBucket?: "DRAWER" | "TREASURY" | string | null;
+  shiftId?: number | string | null;
+  branchName?: string | null;
+  cashierName?: string | null;
+  collectedAt?: Date | string | null;
+}
+
+export function buildDeliveryFeeHeldReceiptDoc(
+  data: DeliveryFeeHeldReceiptData,
+): PrintDoc {
+  const amtD = Decimal.max(0, D(data.amount ?? 0));
+  const amt = amtD.toFixed(2);
+  const docRef = data.documentNumber.trim();
+  const receiptRef = data.receiptNumber?.trim() || docRef;
+  const isWorkOrder =
+    data.documentKind === "WORK_ORDER" ||
+    docRef.toUpperCase().startsWith("WO-");
+  const kindLabel = isWorkOrder ? "أمر شغل" : "فاتورة مبيعات";
+  const rawMethod = (data.paymentMethod ?? "CASH").trim().toUpperCase();
+  const methodLabel =
+    rawMethod === "CASH"
+      ? "نقداً"
+      : rawMethod === "CARD"
+        ? "بطاقة"
+        : formatPaymentMethodLabelAr(rawMethod);
+  const cashDest =
+    rawMethod === "CASH"
+      ? formatCashContainerLabelAr({
+          cashBucket: data.cashBucket ?? "DRAWER",
+          shiftId: data.shiftId,
+          shiftUserName: data.cashierName,
+        })
+      : null;
+
+  return {
+    kind: "receipt",
+    includeBrandHeader: true,
+    title: "إيصال قبض أجرة توصيل",
+    subtitle: `${kindLabel} — ${docRef}`,
+    meta: [
+      data.receiptNumber?.trim()
+        ? `رقم الإيصال: ${data.receiptNumber.trim()}`
+        : "",
+      `المرجع: ${docRef}`,
+      data.customerName?.trim() ? `العميل: ${data.customerName.trim()}` : "",
+      data.recipientPhone?.trim()
+        ? `هاتف المستلم: ${data.recipientPhone.trim()}`
+        : "",
+      data.deliveryGovernorate?.trim()
+        ? `المحافظة: ${data.deliveryGovernorate.trim()}`
+        : "",
+      data.deliveryAddress?.trim()
+        ? `عنوان التوصيل: ${data.deliveryAddress.trim()}`
+        : "",
+      `طريقة الدفع: ${methodLabel}`,
+      data.paymentReference?.trim()
+        ? `مرجع العملية: ${data.paymentReference.trim()}`
+        : "",
+      cashDest ? `وجهة النقد: ${cashDest}` : "",
+      data.shiftId != null ? `الوردية: #${data.shiftId}` : "",
+      data.branchName?.trim() ? `الفرع: ${data.branchName.trim()}` : "",
+      data.cashierName?.trim() ? `الكاشير: ${data.cashierName.trim()}` : "",
+      `وقت القبض: ${stamp(data.collectedAt)}`,
+    ].filter(Boolean),
+    totals: [
+      ...(amtD.gt(0)
+        ? [{ label: "تفقيط المبلغ", value: formatArabicMoneyWords(amt) }]
+        : []),
+      {
+        label: "أجرة التوصيل المقبوضة",
+        value: moneyText(amt),
+        emphasize: true,
+      },
+    ],
+    footer:
+      "أجرة توصيل مقبوضة أمانةً للمندوب — شكراً لتعاملكم مع المكتبة العربية.",
+    barcodeSet: safeCode128(receiptRef, `أجرة توصيل ${docRef}`),
+  };
+}
+
+export function printDeliveryFeeHeldReceipt(
+  data: DeliveryFeeHeldReceiptData,
+  options?: PrintWindowOptions,
+): Promise<PrintResult> {
+  return printDoc(buildDeliveryFeeHeldReceiptDoc(data), options);
+}
+
 export interface OverageRefundReceiptData {
   refundNumber?: string | null;
   sourceRef: string;

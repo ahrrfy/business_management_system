@@ -2930,6 +2930,17 @@ async function createSaleInTxInner(
   // يُعيد إصدار بيع البائع الأصليّ بيد مديرٍ، فلا تُنقَل عمولته إلى المصحِّح؛ و dispatchOnlineOrder
   // يُسند الفاتورة لموظّف التجهيز لا المشرف الذي ضغط زرّ الإرسال).
   const sellerUserId = input.attributeToUserId ?? actor.userId;
+  const hasDeliveryPlan = Boolean(
+    input.delivery ||
+      input.externalDeliveryContext ||
+      deliveryFeeD.gt(0) ||
+      isFreeDelivery,
+  );
+  const plannedDeliveryFeeD = hasDeliveryPlan
+    ? shippingRef != null
+      ? round2(money(resolvedDeliveryFee ?? "0"))
+      : deliveryFeeD
+    : money(0);
   const insRes = await tx.insert(invoices).values({
     invoiceNumber,
     sourceType: input.sourceType,
@@ -2962,6 +2973,21 @@ async function createSaleInTxInner(
         input.freeShippingPromotionId ??
         null)
       : null,
+    // خطة التوصيل المسبقة للفاتورة (0453): منفصلة عن إيراد deliveryFee.
+    hasDelivery: hasDeliveryPlan,
+    deliveryAddress: hasDeliveryPlan
+      ? input.delivery?.address?.trim() || null
+      : null,
+    deliveryPhone: hasDeliveryPlan
+      ? input.delivery?.recipientPhone?.trim() || input.contactPhone?.trim() || null
+      : null,
+    deliveryGovernorate: hasDeliveryPlan
+      ? input.delivery?.governorate?.trim() || null
+      : null,
+    plannedDeliveryFee: toDbMoney(plannedDeliveryFeeD),
+    deliveryFeeCollection: hasDeliveryPlan
+      ? effectiveCourierFeeCollection
+      : "COURIER",
     status,
     paidAmount: toDbMoney(paidNow),
     paymentMethod: effectiveInvoicePaymentMethod,

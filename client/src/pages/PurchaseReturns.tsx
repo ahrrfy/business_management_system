@@ -304,7 +304,7 @@ export default function PurchaseReturns({
             />
           );
         },
-        meta: { kind: "actions", stickyActions: false },
+        meta: { kind: "actions", stickyActions: true },
       },
     ],
     [supplierName, branchName, supplierContacts],

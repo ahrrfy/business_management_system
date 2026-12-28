@@ -42,9 +42,12 @@ import { INVOICE_STATUSES, invoiceStatusLabel, invoiceStatusBadgeVariant } from 
 import { moduleAccessAllowed, type PermissionMap, type RoleKey } from "@shared/permissions";
 import { salesOperationAllowed, salesDigitalAllowed } from "@/lib/salesOperationAccess";
 import { MobileDataCard } from "@/components/ui/MobileDataCard";
-import { Calendar, CreditCard, Download, FileWarning, MapPin, Phone, Printer, Truck, User, X } from "lucide-react";
+import { ArrowLeftRight, Calendar, CreditCard, Download, FileWarning, MapPin, Phone, Printer, Truck, User, X } from "lucide-react";
 import { downloadOfficialPdf } from "@/lib/exportPdf";
-import { InvoiceDispatchDialog } from "@/components/delivery/InvoiceDispatchDialog";
+import {
+  canSwitchInvoiceDelivery,
+  InvoiceDeliveryDialogs,
+} from "@/components/delivery/InvoiceDeliverySwitchDialog";
 import { CancelDeliveryAssignmentDialog } from "@/components/delivery/CancelDeliveryAssignmentDialog";
 import { buildInvoiceMessage } from "@/lib/whatsapp";
 import { normalizeKnownSystemBarcode } from "@/lib/barcodeScannerInput";
@@ -176,6 +179,7 @@ export default function Invoices() {
 
   const [printingReceiptId, setPrintingReceiptId] = useState<number | null>(null);
   const [dispatchTarget, setDispatchTarget] = useState<Row | null>(null);
+  const [switchTarget, setSwitchTarget] = useState<Row | null>(null);
   const [cancelDeliveryTarget, setCancelDeliveryTarget] = useState<Row | null>(null);
   const [drawerInvoiceId, setDrawerInvoiceId] = useState<number | null>(null);
   const [payTarget, setPayTarget] = useState<Row | null>(null);
@@ -723,17 +727,26 @@ export default function Invoices() {
                   icon: Truck,
                   label: "إسناد للتوصيل",
                   onSelect: () => setDispatchTarget(r),
-                  hidden:
-                    (!!r.consignmentStatus && r.consignmentStatus !== "CANCELLED") ||
-                    r.status === "CANCELLED" ||
-                    r.status === "RETURNED" ||
-                    r.status === "SUPERSEDED" ||
-                    r.sourceType === "ONLINE" ||
-                    r.sourceType === "WORKORDER",
+                  hidden: (!!r.consignmentStatus && r.consignmentStatus !== "CANCELLED" && r.consignmentStatus !== "RETURNED") || ["CANCELLED", "RETURNED", "SUPERSEDED"].includes(r.status) || r.sourceType === "ONLINE",
                   gate: {operations: ["delivery.dispatchInvoice"],
                     roles: ["manager", "cashier"],
                     module: "store",
                     level: "FULL",
+                  },
+                },
+                {
+                  key: "switch-delivery",
+                  kind: "edit",
+                  icon: ArrowLeftRight,
+                  label: "تحويل / تعديل التوصيل",
+                  onSelect: () => setSwitchTarget(r),
+                  hidden: !canSwitchInvoiceDelivery(me.data, r),
+                  gate: {
+                    operations: ["sales.switchDeliveryMethod"],
+                    anyOf: [
+                      { roles: ["cashier", "manager"], module: "sales", level: "FULL" },
+                      { roles: ["cashier", "manager"], module: "workorders", level: "FULL" },
+                    ],
                   },
                 },
                 {
@@ -1199,24 +1212,17 @@ export default function Invoices() {
         </div>
       )}
 
-      <InvoiceDispatchDialog
-        open={dispatchTarget != null}
-        onOpenChange={(open) => {
-          if (!open) setDispatchTarget(null);
+      <InvoiceDeliveryDialogs
+        dispatchInvoice={dispatchTarget}
+        onDispatchOpenChange={(open) => { if (!open) setDispatchTarget(null); }}
+        switchInvoice={switchTarget}
+        onSwitchOpenChange={(open) => { if (!open) setSwitchTarget(null); }}
+        onCompleted={() => {
+          setDispatchTarget(null);
+          setSwitchTarget(null);
+          void utils.sales.list.invalidate();
+          void utils.sales.listPage.invalidate();
         }}
-        invoice={
-          dispatchTarget
-            ? {
-                id: dispatchTarget.id,
-                invoiceNumber: dispatchTarget.invoiceNumber,
-                total: dispatchTarget.total,
-                paidAmount: dispatchTarget.paidAmount,
-                returnedTotal: dispatchTarget.returnedTotal,
-                customerName: dispatchTarget.customerName,
-                customerPhone: dispatchTarget.customerPhone,
-              }
-            : null
-        }
       />
       <CancelDeliveryAssignmentDialog
         open={cancelDeliveryTarget != null}

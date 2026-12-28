@@ -350,6 +350,7 @@ const EXACT_LABELS = {
   "workOrders.attestHistoricalMaterials": "توثيق واعتماد خامات وتكلفة أمر الشغل بأثر رجعي",
   "workOrders.autoClearReady": "تصفية الطلبات المدفوعة مسبقاً عبر جرد الرف",
   "workOrders.setDeliveryMethod": "تغيير طريقة استلام أو توصيل أمر الشغل",
+  "sales.switchDeliveryMethod": "تبديل طريقة استلام أو توصيل فاتورة المبيعات",
   "workOrders.addDeposit": "إضافة عربون لاحق لأمر الشغل",
   "workOrders.refundDepositPartial": "ردّ جزء من عربون أمر الشغل",
   "workOrders.setDesign": "رفع وتحديث ملفات وبروفة التصميم لأمر الشغل",
@@ -1935,6 +1936,7 @@ Object.assign(WORDS, {
   cleared: "المصفّاة",
   shortage: "العجز",
   validity: "الصلاحية",
+  switch: "تبديل",
 });
 
 function labelFor(path, kind) {

@@ -479,7 +479,7 @@ export default function EmployeeAdvances() {
       id: "actions",
       header: "",
       enableSorting: false,
-      meta: { kind: "actions" },
+      meta: { kind: "actions", stickyActions: true },
       cell: ({ row }) => {
         const r = row.original;
         const cancellableRequest =

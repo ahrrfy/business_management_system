@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Decimal from "decimal.js";
-import { AlertTriangle, CheckCircle2, Truck } from "lucide-react";
+import { AlertTriangle, Banknote, CheckCircle2, CreditCard, Truck } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { GOVERNORATES, deliveryFeeFor } from "@shared/governorates";
 import { isPartialDispatchRejection } from "@shared/partialDispatch";
@@ -21,7 +21,11 @@ import { Label } from "@/components/ui/label";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { IntlPhoneInput } from "@/components/form/IntlPhoneInput";
 import { MoneyInput } from "@/components/form/MoneyInput";
+import { PaymentReferenceField } from "@/components/pos/PaymentReferenceField";
 import { fmt, moneyInput } from "@/lib/money";
+import { getDeviceCode } from "@/lib/offline/outbox";
+import { printDeliveryFeeHeldReceipt } from "@/lib/printing/cashierLifecycleReceipts";
+import { cn } from "@/lib/utils";
 import { Checkbox } from "@/components/ui/checkbox";
 import { FulfillmentSourceActions } from "@/components/fulfillment/FulfillmentSourceActions";
 import { deliveryDriverOptions, requiresDeliveryDriver } from "./driverOptions";
@@ -47,10 +51,21 @@ export interface DispatchableInvoice {
   deliveryAddress?: string | null;
   governorate?: string | null;
   deliveryFee?: string | number | null;
+  plannedDeliveryFee?: string | number | null;
+  deliveryFeeCollection?: "COURIER" | "COUNTER" | "SHOP" | null;
   deliveryFree?: boolean | null;
   deliveryWaivedAmount?: string | number | null;
   heldDeliveryFee?: string | number | null;
 }
+
+const CARD_COLORS = {
+  border: "var(--border)",
+  muted: "var(--muted)",
+  mutedFg: "var(--muted-foreground)",
+  fg: "var(--foreground)",
+  amber: "var(--sem-warn)",
+  success: "var(--sem-pos)",
+};
 
 export function InvoiceDispatchDialog({
   invoice,
@@ -83,11 +98,24 @@ export function InvoiceDispatchDialog({
   const [externalTrackingRef, setExternalTrackingRef] = useState("");
   const [absorbHeldDiff, setAbsorbHeldDiff] = useState(false);
   const [heldDiffNotice, setHeldDiffNotice] = useState<string | null>(null);
+  const [tenderMethod, setTenderMethod] = useState<"CASH" | "CARD">("CASH");
+  const [feeShiftId, setFeeShiftId] = useState<number | null>(null);
+  const [cardRef, setCardRef] = useState("");
+  const [extProof, setExtProof] = useState<{ attemptId: number; deviceId: string; fingerprint: string } | null>(null);
+  const [extError, setExtError] = useState<string | null>(null);
   const feeValid = /^(?:\d+|\d*\.\d{1,2})$/.test(fee);
   const [invoiceIds, setInvoiceIds] = useState<number[]>([]);
   const [collectCreditOnDelivery, setCollectCreditOnDelivery] = useState<boolean>();
   const request = useRef({ fingerprint: "", key: crypto.randomUUID() });
   const autoPrefilledPartyKey = useRef<string>("");
+  const preflightQ = trpc.delivery.invoiceFeeHeldPreflight.useQuery(
+    { invoiceId: invoice?.id ?? 0 },
+    { enabled: open && invoice != null, staleTime: 0, retry: false },
+  );
+  const openShifts = preflightQ.data?.openShifts ?? [];
+  const initExtM = trpc.delivery.initiateExternalPayment.useMutation();
+  const confirmExtM = trpc.delivery.confirmExternalPayment.useMutation();
+  const extConfirmPending = initExtM.isPending || confirmExtM.isPending;
   const candidatesQ = trpc.delivery.invoiceCandidates.useQuery(
     { invoiceId: invoice?.id ?? 0 },
     { enabled: open && invoice != null, staleTime: 0, retry: false },
@@ -111,7 +139,7 @@ export function InvoiceDispatchDialog({
   const heldDeliveryFeeD = useMemo(() => {
     const selectedRows = availableInvoices.filter((row) => invoiceIds.includes(row.id));
     if (selectedRows.length > 0) {
-      return selectedRows.reduce(
+      const summed = selectedRows.reduce(
         (sum, row) =>
           sum.plus(
             Decimal.max(
@@ -123,16 +151,21 @@ export function InvoiceDispatchDialog({
           ),
         new Decimal(0),
       );
+      if (selectedRows.length === 1 && preflightQ.data?.net != null) {
+        return Decimal.max(summed, new Decimal(preflightQ.data.net));
+      }
+      return summed;
     }
     return Decimal.max(
       0,
       new Decimal(
-        (candidatesQ.data?.anchor as { heldDeliveryFee?: string | null } | undefined)?.heldDeliveryFee ??
+        preflightQ.data?.net ??
+          (candidatesQ.data?.anchor as { heldDeliveryFee?: string | null } | undefined)?.heldDeliveryFee ??
           invoice?.heldDeliveryFee ??
           0,
       ),
     );
-  }, [availableInvoices, candidatesQ.data?.anchor, invoice?.heldDeliveryFee, invoiceIds]);
+  }, [availableInvoices, candidatesQ.data?.anchor, invoice?.heldDeliveryFee, invoiceIds, preflightQ.data?.net]);
   const headerBilledFeeD = useMemo(() => {
     if (isFreeShipping || heldDeliveryFeeD.gt(0)) return new Decimal(0);
     const anchorHeader = new Decimal(candidatesQ.data?.anchor.deliveryFee ?? invoice?.deliveryFee ?? 0);
@@ -261,6 +294,24 @@ export function InvoiceDispatchDialog({
   const workflowPrinter = useWorkflowDocumentPrinter(driverBranchId ?? 0);
   const dispatchWinsRef = useRef<{ pack: Window | null; label: Window | null; branchId: number } | null>(null);
 
+  useEffect(() => {
+    if (openShifts.length === 1) {
+      setFeeShiftId(openShifts[0]!.shiftId);
+    } else if (openShifts.length > 1 && feeShiftId == null) {
+      const ownShift = openShifts.find((s) => s.userId === meQ?.data?.id);
+      if (ownShift) setFeeShiftId(ownShift.shiftId);
+    }
+  }, [openShifts.length, meQ?.data?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!open || !invoice) return;
+    setTenderMethod("CASH");
+    setFeeShiftId(null);
+    setCardRef("");
+    setExtProof(null);
+    setExtError(null);
+  }, [open, invoice?.id]);
+
   const dispatch = trpc.delivery.dispatchInvoice.useMutation({
     onSuccess: async (result) => {
       const wins = dispatchWinsRef.current; dispatchWinsRef.current = null;
@@ -268,6 +319,31 @@ export function InvoiceDispatchDialog({
       setPartialConfirmed(false);
       setAbsorbHeldDiff(false);
       setHeldDiffNotice(null);
+      const collectedFeeAmt =
+        "collectedFee" in result && result.collectedFee != null
+          ? String(result.collectedFee)
+          : "0.00";
+      const collectedFeeRcpt =
+        "feeReceiptId" in result ? (result.feeReceiptId as number | null | undefined) : null;
+      if (new Decimal(collectedFeeAmt).gt(0) && collectedFeeRcpt != null && invoice) {
+        const usedShift = openShifts.find((s) => s.shiftId === feeShiftId);
+        await printDeliveryFeeHeldReceipt({
+          receiptNumber: `DLV-FEE-${collectedFeeRcpt}`,
+          documentNumber: invoice.invoiceNumber,
+          documentKind: "INVOICE",
+          customerName: name || invoice.customerName || null,
+          recipientPhone: phone || invoice.customerPhone || null,
+          deliveryAddress: address || invoice.deliveryAddress || null,
+          deliveryGovernorate: governorate || invoice.governorate || null,
+          amount: collectedFeeAmt,
+          paymentMethod: tenderMethod,
+          paymentReference: tenderMethod === "CARD" ? cardRef.trim() || null : null,
+          cashBucket: tenderMethod === "CASH" ? "DRAWER" : null,
+          shiftId: tenderMethod === "CASH" ? feeShiftId : null,
+          cashierName: usedShift?.userName ?? meQ?.data?.name ?? null,
+          collectedAt: new Date(),
+        }).catch(() => {});
+      }
       notify.ok(
         invoiceIds.length > 1 ? "تم إسناد الفواتير في شحنة واحدة" : "تم إسناد الفاتورة للتوصيل",
         `الإرسالية ${result.consignmentNumber}`,
@@ -286,7 +362,11 @@ export function InvoiceDispatchDialog({
       await Promise.all([
         utils.sales.list.invalidate(),
         utils.sales.listPage.invalidate(),
+        utils.sales.get.invalidate(),
         utils.delivery.invalidate(),
+        utils.reception.invalidate(),
+        utils.workOrders.invalidate(),
+        utils.printPos.invalidate(),
       ]);
       onOpenChange(false);
       onCompleted?.();
@@ -317,6 +397,57 @@ export function InvoiceDispatchDialog({
       ? "SHOP"
       : feeCollection;
 
+  const feeNum = moneyInput(fee).isPositive() ? moneyInput(fee) : new Decimal(0);
+  const counterDeltaD =
+    invoiceIds.length <= 1 &&
+    effectiveFeeCollection === "COUNTER" &&
+    !absorbHeldDiff &&
+    feeNum.gt(heldDeliveryFeeD)
+      ? feeNum.minus(heldDeliveryFeeD).toDecimalPlaces(2)
+      : new Decimal(0);
+  const needFeePayment = counterDeltaD.gt(0);
+  const needShiftPick = needFeePayment && tenderMethod === "CASH" && openShifts.length > 1;
+  const branchIdForExt = preflightQ.data?.branchId ?? driverBranchId ?? invoice?.branchId ?? null;
+  const cardFingerprint =
+    branchIdForExt != null && counterDeltaD.gt(0)
+      ? `${branchIdForExt}|CARD|${counterDeltaD.toFixed(2)}|${cardRef.trim().toUpperCase()}`
+      : "";
+  const cardConfirmed =
+    tenderMethod === "CARD" &&
+    counterDeltaD.gt(0) &&
+    extProof != null &&
+    extProof.fingerprint === cardFingerprint;
+
+  const handleConfirmExternal = async () => {
+    setExtError(null);
+    if (branchIdForExt == null || !counterDeltaD.gt(0) || !cardRef.trim()) return;
+    try {
+      const deviceId = await getDeviceCode();
+      const amt = counterDeltaD.toFixed(2);
+      const reqId = `${request.current.key}:CARD:${amt}`;
+      const init = await initExtM.mutateAsync({
+        branchId: Number(branchIdForExt),
+        method: "CARD",
+        amount: amt,
+        reference: cardRef.trim(),
+        requestId: reqId,
+        deviceId,
+      });
+      await confirmExtM.mutateAsync({
+        branchId: Number(branchIdForExt),
+        attemptId: init.attemptId,
+        deviceId,
+      });
+      setExtProof({
+        attemptId: init.attemptId,
+        deviceId,
+        fingerprint: `${branchIdForExt}|CARD|${amt}|${cardRef.trim().toUpperCase()}`,
+      });
+    } catch (err) {
+      setExtError(err instanceof Error ? err.message : "تعذّر تأكيد الدفع بالبطاقة");
+    }
+  };
+
   const submit = (partialDispatchConfirmed?: boolean, forceAbsorbHeldDiff?: boolean) => {
     if (!invoice || !candidatesQ.data || !feeValid || (requiresDriver && !assignedUserId) || invalidDriver) return;
     if (creditChoiceRequired && collectCreditOnDelivery == null) { notify.err("اختر طريقة تحصيل الرصيد الآجل"); return; }
@@ -334,13 +465,40 @@ export function InvoiceDispatchDialog({
       return;
     }
     const useAbsorb = forceAbsorbHeldDiff ?? absorbHeldDiff;
+    if (!useAbsorb && needShiftPick && feeShiftId == null) {
+      notify.err("اختر الوردية المستلمة لأجرة التوصيل");
+      return;
+    }
+    if (!useAbsorb && needFeePayment && tenderMethod === "CARD" && !cardConfirmed) {
+      notify.err("أكّد نجاح الدفع بالبطاقة أولاً");
+      return;
+    }
     const usePartial = partialDispatchConfirmed ?? partialConfirmed;
+    const resolvedCashShiftId =
+      feeShiftId ?? (openShifts.length === 1 ? openShifts[0]!.shiftId : null);
+    const tenderPayload =
+      !useAbsorb && needFeePayment
+        ? tenderMethod === "CASH"
+          ? {
+              method: "CASH" as const,
+              shiftId: resolvedCashShiftId,
+              channel: "SALES_COLLECTION" as const,
+            }
+          : {
+              method: "CARD" as const,
+              reference: cardRef.trim(),
+              externalPaymentAttemptId: extProof?.attemptId ?? null,
+              externalPaymentDeviceId: extProof?.deviceId ?? null,
+              channel: "SALES_COLLECTION" as const,
+            }
+        : undefined;
     const payload = {
       invoiceId: invoice.id,
       ...(invoiceIds.length > 1 || candidatesQ.data?.requiredInvoiceIds.length ? { invoiceIds } : {}),
       partyId: Number(partyId),
       deliveryFee: new Decimal(fee || 0).toDecimalPlaces(2).toFixed(2),
       feeCollection: effectiveFeeCollection,
+      ...(tenderPayload ? { deliveryFeeTender: tenderPayload } : {}),
       ...(creditChoiceRequired ? { collectCreditOnDelivery } : {}),
       recipientName: name.trim(),
       recipientPhone: phone.trim(),
@@ -387,6 +545,7 @@ export function InvoiceDispatchDialog({
     const initGovQuote = initGov ? deliveryFeeFor(initGov) : 0;
     autoPrefilledPartyKey.current = "";
     setPartyId(source ? String(source.partyId) : "");
+    const plannedFee = Decimal.max(0, new Decimal(invoice.plannedDeliveryFee ?? 0));
     setFee(
       initHeld.gt(0)
         ? initHeld.toFixed(2)
@@ -395,16 +554,18 @@ export function InvoiceDispatchDialog({
             ? waivedFee.toFixed(2)
             : initHeaderFee.gt(0)
               ? initHeaderFee.toFixed(2)
-              : initGovQuote > 0
-                ? new Decimal(initGovQuote).toFixed(2)
-                : "0"),
+              : plannedFee.gt(0)
+                ? plannedFee.toFixed(2)
+                : initGovQuote > 0
+                  ? new Decimal(initGovQuote).toFixed(2)
+                  : "0"),
     );
     setFeeCollection(
       initHeld.gt(0)
         ? "COUNTER"
         : isFreeOnShop || initHeaderFee.gt(0)
           ? "SHOP"
-          : (source?.feeCollection ?? "COURIER"),
+          : (source?.feeCollection ?? invoice.deliveryFeeCollection ?? "COURIER"),
     );
     setName(invoice.customerName ?? "");
     setPhone(invoice.customerPhone ?? "");
@@ -639,9 +800,95 @@ export function InvoiceDispatchDialog({
                   <option value="SHOP">{DELIVERY_FEE_COLLECTION_DISPATCH_LABEL_AR.SHOP}</option>
                 )}
               </AppSelect>
-              {effectiveFeeCollection === "COUNTER" && <p className="text-xs text-muted-foreground">الأجرة مقبوضة سابقاً مع الفاتورة؛ تطابق مع إيصالها ولا تقبض من الزبون مرة ثانية.</p>}
+              {effectiveFeeCollection === "COUNTER" && !needFeePayment && <p className="text-xs text-muted-foreground">الأجرة مقبوضة سابقاً مع الفاتورة؛ تطابق مع إيصالها ولا تقبض من الزبون مرة ثانية.</p>}
             </div>
           </div>
+          {needFeePayment && (
+            <div className="space-y-2.5 rounded-lg border border-primary/30 bg-card p-3">
+              <div className="flex items-center justify-between text-xs font-bold">
+                <span>
+                  {heldDeliveryFeeD.gt(0)
+                    ? "تحصيل فرق أمانة أجرة التوصيل الآن:"
+                    : "تحصيل أمانة أجرة التوصيل بالاستقبال الآن:"}
+                </span>
+                <span className="font-mono text-primary" dir="ltr">
+                  {fmt(counterDeltaD.toFixed(2))} د.ع
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTenderMethod("CASH");
+                    setExtError(null);
+                  }}
+                  className={cn(
+                    "flex items-center justify-center gap-1.5 rounded-lg border py-2 text-xs font-bold transition-colors",
+                    tenderMethod === "CASH"
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border bg-card text-foreground hover:bg-muted",
+                  )}
+                >
+                  <Banknote aria-hidden className="size-3.5" /> نقداً (CASH)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTenderMethod("CARD");
+                    setExtError(null);
+                  }}
+                  className={cn(
+                    "flex items-center justify-center gap-1.5 rounded-lg border py-2 text-xs font-bold transition-colors",
+                    tenderMethod === "CARD"
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border bg-card text-foreground hover:bg-muted",
+                  )}
+                >
+                  <CreditCard aria-hidden className="size-3.5" /> بطاقة (CARD)
+                </button>
+              </div>
+              {tenderMethod === "CASH" && openShifts.length > 1 && (
+                <div className="space-y-1">
+                  <Label htmlFor="inv-dispatch-fee-shift" className="text-xs font-bold">
+                    الوردية المستلمة لأجرة التوصيل
+                  </Label>
+                  <AppSelect
+                    id="inv-dispatch-fee-shift"
+                    aria-label="الوردية المستلمة لأجرة التوصيل"
+                    value={feeShiftId != null ? String(feeShiftId) : ""}
+                    onValueChange={(v) => setFeeShiftId(v ? Number(v) : null)}
+                  >
+                    <option value="">اختر الوردية...</option>
+                    {openShifts.map((sh) => (
+                      <option key={sh.shiftId} value={String(sh.shiftId)}>
+                        {sh.userName} — وردية #{sh.shiftId}
+                      </option>
+                    ))}
+                  </AppSelect>
+                </div>
+              )}
+              {tenderMethod === "CASH" && openShifts.length === 1 && (
+                <p className="text-2xs text-muted-foreground">
+                  الدرج المستلم: {openShifts[0]!.userName} — وردية #{openShifts[0]!.shiftId}
+                </p>
+              )}
+              {tenderMethod === "CARD" && (
+                <div className="space-y-1.5">
+                  <PaymentReferenceField
+                    inputId="inv-dispatch-fee-card-ref"
+                    value={cardRef}
+                    onChange={setCardRef}
+                    method="CARD"
+                    confirmed={cardConfirmed}
+                    confirming={extConfirmPending}
+                    onConfirm={() => void handleConfirmExternal()}
+                    colors={CARD_COLORS}
+                  />
+                  {extError && <p className="text-xs font-semibold text-destructive">{extError}</p>}
+                </div>
+              )}
+            </div>
+          )}
           {creditChoiceRequired && <CreditCollectionChoice creditAmount={creditRemaining.toFixed(2)} otherGoodsAmount={otherGoods.toFixed(2)} fee={fee} feeCollection={effectiveFeeCollection} value={collectCreditOnDelivery} onChange={setCollectCreditOnDelivery} disabled={dispatch.isPending} />}
           {!creditChoiceRequired && <div className="rounded-md border bg-muted/35 p-2 text-xs leading-6 text-muted-foreground">
             {remaining.isZero() ? (
@@ -752,6 +999,9 @@ export function InvoiceDispatchDialog({
               !address.trim() ||
               (party?.partyType === "COMPANY" && !externalTrackingRef.trim()) ||
               (requiresDriver && !assignedUserId) || invalidDriver ||
+              (needFeePayment && tenderMethod === "CASH" && openShifts.length > 1 && feeShiftId == null) ||
+              (needFeePayment && tenderMethod === "CARD" && !cardConfirmed) ||
+              extConfirmPending ||
               dispatch.isPending
             }
             isDispatching={dispatch.isPending}

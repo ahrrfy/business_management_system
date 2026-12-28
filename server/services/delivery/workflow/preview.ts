@@ -939,22 +939,36 @@ export async function loadWorkflowPreviewTx(
     ...feeInvoiceIds.map((id) => `DLV-FEE-INV-${id}`),
     ...feeOrderIds.map((id) => `DLV-FEE-WO-${id}`),
   ];
-  const heldRows = feeRefs.length
-    ? await tx
-        .select({
-          id: receipts.id,
-          amount: receipts.amount,
-          direction: receipts.direction,
-          status: receipts.status,
-        })
-        .from(receipts)
-        .where(
-          and(
-            eq(receipts.branchId, branchId),
-            inArray(receipts.referenceNumber, feeRefs),
-          ),
-        )
-    : [];
+  const heldRows =
+    feeRefs.length || feeInvoiceIds.length
+      ? await tx
+          .select({
+            id: receipts.id,
+            amount: receipts.amount,
+            direction: receipts.direction,
+            status: receipts.status,
+          })
+          .from(receipts)
+          .where(
+            and(
+              eq(receipts.branchId, branchId),
+              or(
+                feeRefs.length
+                  ? inArray(receipts.referenceNumber, feeRefs)
+                  : undefined,
+                feeInvoiceIds.length
+                  ? and(
+                      inArray(receipts.invoiceId, feeInvoiceIds),
+                      or(
+                        like(receipts.referenceNumber, "DLV-FEE-INV-%"),
+                        like(receipts.referenceNumber, "DLV-FEE-WO-%"),
+                      ),
+                    )
+                  : undefined,
+              ),
+            ),
+          )
+      : [];
   const held = heldRows
     .filter((r) => r.status === "COMPLETED")
     .reduce(
@@ -1195,7 +1209,11 @@ export async function loadWorkflowPreviewTx(
         : undefined) ??
       (invoice?.deliveryFree && money(invoice.deliveryWaivedAmount ?? "0").gt(0)
         ? invoice.deliveryWaivedAmount
-        : invoice?.deliveryFee) ??
+        : money(invoice?.deliveryFee ?? "0").gt(0)
+          ? invoice?.deliveryFee
+          : invoice?.hasDelivery && money(invoice.plannedDeliveryFee ?? "0").gt(0)
+            ? invoice.plannedDeliveryFee
+            : undefined) ??
       order?.deliveryCost ??
       "0.00",
     feeCollection:
@@ -1205,8 +1223,10 @@ export async function loadWorkflowPreviewTx(
       request?.feeCollection ??
       (online ? (online.deliveryFree ? "SHOP" : "COURIER") : undefined) ??
       (invoice?.deliveryFree && held.isZero() ? "SHOP" : undefined) ??
+      (held.gt(0) ? "COUNTER" : undefined) ??
+      (invoice?.hasDelivery ? invoice.deliveryFeeCollection : undefined) ??
       order?.deliveryFeeCollection ??
-      (held.gt(0) ? "COUNTER" : "COURIER"),
+      "COURIER",
     paymentMode,
     creditRemainingAmount: workflowMoney(creditRemaining),
     heldReceipts: heldRows,
@@ -1217,10 +1237,16 @@ export async function loadWorkflowPreviewTx(
   const dead = invoice
     ? isDeadInvoiceStatus(invoice.status)
     : status === "CANCELLED";
+  const completedPickupWorkOrderReady =
+    order != null &&
+    order.status === "DELIVERED" &&
+    invoice != null &&
+    !isDeadInvoiceStatus(invoice.status) &&
+    !activeCn;
   const ready = execution
     ? execution.status === "PREPARED"
     : ref.kind === "workOrder" && order
-      ? order.status === "READY"
+      ? order.status === "READY" || completedPickupWorkOrderReady
       : order && !invoice
         ? order.status === "READY"
         : request && ref.kind === "fulfillmentRequest"
@@ -2168,6 +2194,12 @@ export async function loadWorkflowPreviewTx(
               customerId: invoice.customerId,
               contactName: invoice.contactName,
               contactPhone: invoice.contactPhone,
+              hasDelivery: invoice.hasDelivery,
+              deliveryAddress: invoice.deliveryAddress,
+              deliveryPhone: invoice.deliveryPhone,
+              deliveryGovernorate: invoice.deliveryGovernorate,
+              plannedDeliveryFee: invoice.plannedDeliveryFee,
+              deliveryFeeCollection: invoice.deliveryFeeCollection,
             }
           : undefined,
         relations,
@@ -2202,6 +2234,7 @@ export async function loadWorkflowPreviewTx(
             request?.recipientPhone ??
             cn?.recipientPhone ??
             order?.deliveryPhone ??
+            invoice?.deliveryPhone ??
             customer?.phone ??
             invoice?.contactPhone ??
             order?.contactPhone,
@@ -2212,6 +2245,7 @@ export async function loadWorkflowPreviewTx(
         cn?.deliveryAddress ??
         online?.shippingAddress ??
         order?.deliveryAddress ??
+        invoice?.deliveryAddress ??
         customer?.address ??
         null,
     },

@@ -73,10 +73,15 @@ import { canUserWaiveDeliveryFee } from "@shared/deliveryFeeCollection";
 import { listPartyBoardTx, suggestPartyForZoneTx } from "../services/delivery/board";
 import { previewDailySettlementTx, settleDailyTx } from "../services/delivery/dailySettlement";
 import { withTx } from "../services/tx";
-import { listPartyRemittancesPage } from "../services/delivery/queries";
+import { getInvoiceFeeHeldPreflight, listPartyRemittancesPage } from "../services/delivery/queries";
 import { rolloutMode } from "../config/rolloutFlags";
 import { dispatchByBarcode } from "../services/delivery/barcodeDispatchService";
 import { returnByBarcode } from "../services/delivery/barcodeReturnService";
+import {
+  confirmExternalPaymentAttempt,
+  initiateExternalPaymentAttempt,
+  type PosExternalPaymentMethod,
+} from "../services/posExternalPayment";
 import {
   assertExternalTrackingRefAvailable,
   requireExternalTrackingRef,
@@ -85,6 +90,15 @@ import {
 
 const partyKind = z.enum(["INDIVIDUAL", "COMPANY"]);
 const moneyStr = z.string().regex(/^\d+(\.\d{1,2})?$/, "مبلغ غير صالح");
+
+const deliveryFeeTenderSchema = z.object({
+  method: z.enum(["CASH", "CARD"]),
+  shiftId: z.number().int().positive().nullish(),
+  reference: z.string().trim().max(100).nullish(),
+  externalPaymentAttemptId: z.number().int().positive().nullish(),
+  externalPaymentDeviceId: z.string().trim().max(64).nullish(),
+  channel: z.enum(["PRINT_POS", "SALES_COLLECTION"]).nullish(),
+});
 
 const inboundDeliveryTenderLegSchema = z.object({
   amount: moneyStr,
@@ -663,6 +677,71 @@ export const deliveryRouter = router({
   })),
 
   // ─── التحوّلات ───
+  initiateExternalPayment: deliveryCashierProcedure
+    .input(
+      z.object({
+        branchId: z.number().int().positive(),
+        method: z.enum(["CARD", "TRANSFER", "WALLET"]),
+        amount: positiveMoneyString,
+        reference: z.string().trim().min(1).max(100),
+        requestId: z.string().trim().min(1).max(80),
+        deviceId: z.string().trim().min(1).max(64),
+      }),
+    )
+    .mutation(({ input, ctx }) => {
+      const branchId = effectiveBranch(ctx, input.branchId);
+      if (!(branchId > 0)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر بدء الدفع الإلكتروني للتوصيل",
+            why: "حسابك غير مرتبط بفرع مُسنَد",
+            doThis: "اطلب من الإدارة إسناد فرع لحسابك أو اختر الفرع قبل التحصيل",
+          }),
+        });
+      }
+      return initiateExternalPaymentAttempt(
+        {
+          ...input,
+          method: input.method as PosExternalPaymentMethod,
+          branchId,
+          channel: "SALES_COLLECTION",
+        },
+        { userId: ctx.user.id, branchId, role: ctx.user.role },
+      );
+    }),
+
+  confirmExternalPayment: deliveryCashierProcedure
+    .input(
+      z.object({
+        branchId: z.number().int().positive(),
+        attemptId: z.number().int().positive(),
+        deviceId: z.string().trim().min(1).max(64),
+      }),
+    )
+    .mutation(({ input, ctx }) => {
+      const branchId = effectiveBranch(ctx, input.branchId);
+      if (!(branchId > 0)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر تأكيد الدفع الإلكتروني للتوصيل",
+            why: "حسابك غير مرتبط بفرع مُسنَد",
+            doThis: "اطلب من الإدارة إسناد فرع لحسابك أو اختر الفرع قبل التأكيد",
+          }),
+        });
+      }
+      return confirmExternalPaymentAttempt(
+        {
+          attemptId: input.attemptId,
+          branchId,
+          channel: "SALES_COLLECTION",
+          deviceId: input.deviceId,
+        },
+        { userId: ctx.user.id, branchId, role: ctx.user.role },
+      );
+    }),
+
   // إرسال طلب جاهز عبر مندوب (يُصدر فاتورة COD + عهدة) — store=FULL بكاشير/مدير أو منح صريح.
   dispatch: deliveryCashierProcedure
     .input(
@@ -670,6 +749,8 @@ export const deliveryRouter = router({
         workOrderId: z.number().int().positive(),
         partyId: z.number().int().positive(),
         deliveryFee: moneyStr.nullish(),
+        feeCollection: z.enum(["COURIER", "COUNTER", "SHOP"]).nullish(),
+        deliveryFeeTender: deliveryFeeTenderSchema.nullish(),
         recipientName: z.string().max(255).nullish(),
         recipientPhone: z.string().max(20).nullish(),
         deliveryAddress: z.string().max(1000).nullish(),
@@ -703,6 +784,12 @@ export const deliveryRouter = router({
     .input(z.object({ invoiceId: z.number().int().positive() }))
     .query(({ input, ctx }) => listShipmentInvoiceCandidates(input.invoiceId, actorOf(ctx))),
 
+  invoiceFeeHeldPreflight: deliveryCashierProcedure
+    .input(z.object({ invoiceId: z.number().int().positive() }))
+    .query(({ input, ctx }) =>
+      getInvoiceFeeHeldPreflight(input.invoiceId, scopedBranchOf(ctx)),
+    ),
+
   dispatchInvoice: deliveryCashierProcedure
     .input(
       z.object({
@@ -711,6 +798,7 @@ export const deliveryRouter = router({
         partyId: z.number().int().positive(),
         deliveryFee: moneyStr.nullish(),
         feeCollection: z.enum(["COURIER", "COUNTER", "SHOP"]).nullish(),
+        deliveryFeeTender: deliveryFeeTenderSchema.nullish(),
         recipientName: z.string().max(255).nullish(),
         recipientPhone: z.string().max(20).nullish(),
         deliveryAddress: z.string().max(1000).nullish(),
@@ -751,6 +839,7 @@ export const deliveryRouter = router({
         partyId: z.number().int().positive(),
         deliveryFee: moneyStr.nullish(),
         feeCollection: z.enum(["COURIER", "COUNTER", "SHOP"]).nullish(),
+        deliveryFeeTender: deliveryFeeTenderSchema.nullish(),
         assignedUserId: z.number().int().positive().nullish(), collectCreditOnDelivery: z.boolean().optional(),
         externalTrackingRef: z.string().trim().max(100).nullish(),
         clientRequestId: z.string().trim().min(8).max(64),
@@ -771,6 +860,7 @@ export const deliveryRouter = router({
             partyId: input.partyId,
             deliveryFee: input.deliveryFee,
             feeCollection: input.feeCollection,
+            deliveryFeeTender: input.deliveryFeeTender,
             assignedUserId: input.assignedUserId,
             collectCreditOnDelivery: input.collectCreditOnDelivery,
             externalTrackingRef: input.externalTrackingRef,

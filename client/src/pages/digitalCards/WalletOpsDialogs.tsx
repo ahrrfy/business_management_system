@@ -377,7 +377,7 @@ export function WalletStatementDialog({ wallet, onClose }: { wallet: WalletRow |
       id: "actions",
       header: "إجراء",
       enableSorting: false,
-      meta: { kind: "actions", stickyActions: false },
+      meta: { kind: "actions", stickyActions: true },
       cell: ({ row }) => {
         const r = row.original;
         if (r.status !== "PENDING_APPROVAL") return "—";

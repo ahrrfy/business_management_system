@@ -1,9 +1,9 @@
-# Al-Arabiya Business Management System — macOS Sequoia UI Constitution
+# Al-Arabiya Business Management System — SDD & UI Engineering Constitution
 
 ## Core Principles
 
-### I. 100% Zero-Omission Coverage (NON-NEGOTIABLE)
-Every frontend UI file in `client/src/` — all `265` operational and public pages (`client/src/pages/**/*.tsx`), all `797` UI and domain components across `79` directories (`client/src/components/**/*.tsx`), all `12` stylesheet files (`client/src/**/*.css`), all `6` entry/bootstrap files, all `7` shared `.tsx` modules under `hooks/` and `lib/`, and all `2` shared `*Style*.ts` modules (`1,089` files total), and every tab surface (`PageTabs`, Radix `TabsList`, and custom `role="tablist"` bars) — MUST be assigned to exactly one primary micro-package (`PKG-01`..`PKG-NN`) and verified automatically via `.specify/scripts/verify-ui-package-coverage.py` (`0` missing, `0` duplicated).
+### I. 100% Zero-Omission UI Coverage & Cross-Feature Registry (NON-NEGOTIABLE)
+Every frontend UI file in `client/src/` — currently `265` operational and public pages (`client/src/pages/**/*.tsx`), `811` UI and domain components across `80` directories (`client/src/components/**/*.tsx`), `12` stylesheet files (`client/src/**/*.css`), `6` entry/bootstrap files, `7` shared `.tsx` modules under `hooks/` and `lib/`, and `2` shared `*Style*.ts` modules (`1,103` files baseline), and every tab surface (`PageTabs`, Radix `TabsList`, and custom `role="tablist"` bars) — MUST remain assigned to exactly one bounded micro-package (`PKG-01`..`PKG-NN`) in `specs/001-macos-sequoia-ui/package-manifest.json` and pass `.specify/scripts/verify-ui-package-coverage.py` (`0` missing, `0` duplicated, `0` phantoms). Any subsequent feature (including `002-wo-invoice-delivery-lifecycle`) that adds new `client/src/` UI files MUST register them in `specs/001-macos-sequoia-ui/package-manifest.json` (respecting the ≤25 files/package bound) and update `componentInventory`/`screenInventory` counts before completion.
 
 ### II. Bounded Micro-Packages & Zero Hallucination
 Work MUST execute in small, cohesive micro-packages (typically 5 to 22 files per package) rather than monolithic sweeps. Before editing any file in a package, the implementer MUST inspect its live code and check callers/importers via `Graphify` (`graphify importers` / `graphify callers`). No unverified symbol, route, prop, or claim may ever be written or reported.
@@ -28,15 +28,15 @@ Every screen MUST conform to one of four canonical macOS archetypes (plus dedica
 - **Layout Invariants**: Home Launchpad grid fits `1440×900` and `1366×768` without outer scroll or section dividers; inner tab strips remain single-row horizontally scrollable without orphan wrapping; `DataTable` action column pinning remains strictly opt-in (`stickyActions === true`); receipt/print outputs preserve 1:1 HTML and ESC/POS raster parity with «مكتبة العربية» brand-first headers.
 
 ### VI. Strict Local Sandbox Isolation
-All development, verification, and browser previews MUST run exclusively inside the isolated worktree (`session/macos-ui-system` on `127.0.0.1:3020` backed by isolated user-space MySQL on `127.0.0.1:3320`). Touching `/opt/alroya-erp`, production ports (`3001`, `3306`, `3009`), co-tenant `Siraj`, `.lock` files, or `/home/ahrrfy/Documents/Codex/...` is strictly forbidden.
+All development, verification, and browser previews MUST run exclusively inside the active isolated feature worktree (e.g., `session/macos-ui-system` or `session/wo-delivery-lifecycle` on `http://127.0.0.1:3020`, backed by isolated user-space MySQL on `127.0.0.1:3320`). Touching `/opt/alroya-erp`, production ports (`3001`, `3306`, `3307`, `3009`), co-tenant `Siraj`, `.lock` files, or `/home/ahrrfy/Documents/Codex/...` is strictly forbidden.
 
-### VII. Continuous Multi-Gate Verification per Micro-Package
-No micro-package may be marked complete until ALL five gates pass cleanly:
+### VII. Continuous Multi-Gate Verification per Micro-Package / Milestone
+No micro-package or feature milestone may be marked complete until ALL five gates pass cleanly:
 1. Static Type Gate: `pnpm check` (and `pnpm check:test-types` when tests are touched).
-2. 49 Architectural Guards Gate: `pnpm check:guards` (zero regressions, monotonic ratchet reduction).
-3. Unit & Component Test Gate: `TZ=UTC` targeted Vitest suite for touched components/pages.
+2. 49 Architectural Guards Gate: `pnpm check:guards` (zero regressions, monotonic ratchet reduction, `check:page-size` ≤ 1200 lines).
+3. Unit & Integration Test Gate: `TZ=UTC` targeted Vitest unit/DB integration suite for touched modules.
 4. Structural Graph & Coverage Gate: `.specify/scripts/verify-ui-package-coverage.py` + `Graphify` caller integrity.
-5. Live Browser Visual Gate: Rendered inspection on `http://127.0.0.1:3020/` across Light & Dark themes, verifying RTL alignment, `tabular-nums`, keyboard focus, and zero clipping at `1440×900` and `1366×768`.
+5. Live Browser Visual Gate: Rendered inspection on the active isolated dev server (`http://127.0.0.1:3020/`) across Light & Dark themes, verifying RTL alignment, `tabular-nums`, keyboard focus, network/console cleanliness, and zero clipping at `1440×900` and `1366×768`.
 
 ## Visual & Technical Constraints
 
@@ -46,14 +46,14 @@ No micro-package may be marked complete until ALL five gates pass cleanly:
 
 ## Development Workflow & Quality Gates
 
-1. Claim only the active micro-package's files via `pnpm coord:claim`.
+1. Claim only the active micro-package's / milestone's files via `pnpm coord:claim`.
 2. Inspect every target file and its `Graphify` importers before editing.
-3. Apply surgical, minimal, token-compliant edits implementing the macOS Sequoia contract.
-4. Run the 5-part verification gate (`pnpm check`, `pnpm check:guards`, unit tests, visual check on `127.0.0.1:3020`) and auto-remediate any failure before advancing to the next micro-package.
-5. Update package status in `specs/001-macos-sequoia-ui/tasks.md` after verified completion.
+3. Apply surgical, minimal, token-compliant edits implementing the active Spec Kit feature contract.
+4. Run the 5-part verification gate (`pnpm check`, `pnpm check:guards`, unit/integration tests, `.specify/scripts/verify-ui-package-coverage.py`, visual check on the isolated sandbox port) and auto-remediate any failure before advancing to the next milestone.
+5. Update task status in the active feature's `specs/<NNN>-<slug>/tasks.md` after verified completion.
 
 ## Governance
 
-This Constitution governs every UI, layout, component, and page modification in `session/macos-ui-system` alongside the repository's root `CLAUDE.md`. Amendments require explicit owner approval, version increment, and re-verification of `.specify/scripts/verify-ui-package-coverage.py`.
+This Constitution governs all frontend UI, backend service/router, and Spec Kit feature workflows alongside the repository's root `CLAUDE.md`. Amendments require explicit owner/teamwork review approval, version increment, and re-verification of `.specify/scripts/verify-ui-package-coverage.py`.
 
-**Version**: 1.1.0 | **Ratified**: 2026-12-26 | **Last Amended**: 2026-12-26
+**Version**: 1.2.0 | **Ratified**: 2026-12-26 | **Last Amended**: 2026-12-28

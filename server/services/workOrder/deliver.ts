@@ -26,7 +26,8 @@ import { isDeadInvoiceStatus } from "@shared/invoiceStatus";
 import { logAuditTx } from "../auditService";
 import { recordWorkOrderEvent } from "../workOrderEvents";
 import { closeWorkOrderDirectHandoverCustodyTx } from "../delivery/custody";
-import { workOrderFeeHeldNet } from "./deliveryFeeRefund";
+import { refundWorkOrderDeliveryFeeHeld, workOrderFeeHeldCashNet, workOrderFeeHeldNet } from "./deliveryFeeRefund";
+import { resolveBranchCashShiftTx } from "../shiftService";
 import { detachWorkOrderFromOpenFulfillmentRequestsTx } from "../fulfillment/itemLifecycle";
 import {
   consumeConfirmedExternalPaymentAttemptTx,
@@ -84,6 +85,12 @@ export interface DeliverWorkOrderInput {
   skipShiftAttribution?: boolean;
   /** تحويل ذرّي من توصيل غير مُسنَد إلى استلام مباشر بالفرع داخل نفس معاملة التسليم */
   convertToDirectPickup?: boolean;
+  /** تأكيد ردّ أمانة أجرة التوصيل عند التحويل للاستلام المباشر وقت التسليم */
+  confirmFeeRefund?: boolean;
+  /** درج ردّ أمانة الأجرة النقدية عند التحويل للاستلام المباشر */
+  refundShiftId?: number | null;
+  /** هوية المدير الثاني المعتمد لردّ الأمانة */
+  approvedByManagerId?: number | null;
 }
 
 export type DeliverWorkOrderTxResult = {
@@ -329,6 +336,31 @@ export async function deliverWorkOrderInTx(
         };
       }
     }
+    if (input.convertToDirectPickup === true && input.confirmFeeRefund === true) {
+      const [previewWo] = await tx
+        .select({ branchId: workOrders.branchId })
+        .from(workOrders)
+        .where(eq(workOrders.id, input.workOrderId))
+        .limit(1);
+      if (previewWo) {
+        const cashFeeNet = await workOrderFeeHeldCashNet(tx, input.workOrderId);
+        if (cashFeeNet.gt(0)) {
+          const cashShift = await resolveBranchCashShiftTx(
+            tx,
+            Number(previewWo.branchId),
+            input.refundShiftId ?? null,
+          );
+          await lockMaterializedCashReceiptSourceForWrite(tx, {
+            branchId: Number(previewWo.branchId),
+            shiftId: cashShift.shiftId,
+            cashBucket: "DRAWER",
+            paymentMethod: "CASH",
+            status: "COMPLETED",
+            approvalStatus: "APPROVED",
+          });
+        }
+      }
+    }
     const wo = await loadWorkOrder(tx, input.workOrderId);
     assertWorkOrderBranch(wo, actor);
     if (input.clientRequestId) {
@@ -365,32 +397,56 @@ export async function deliverWorkOrderInTx(
       await assertNoLiveConsignment(tx, Number(wo.id), "deliver", wo.invoiceId);
       const feeHeld = await workOrderFeeHeldNet(tx, Number(wo.id));
       if (feeHeld.gt(0)) {
-        throw new TRPCError({
-          code: "PRECONDITION_FAILED",
-          message: appErrorMessage({
-            what: "تعذّر تحويل الطلب للاستلام المباشر قبل ردّ أمانة أجرة التوصيل",
-            why: `يوجد مبلغ أجرة توصيل مقبوض مقدّماً (${feeHeld.toFixed(2)} د.ع) لم يُردّ للزبون بعد`,
-            doThis: "استردّ أمانة أجرة التوصيل من نافذة تحويل طريقة الاستلام أولاً ثم سلّم الطلب",
-          }),
+        if (input.confirmFeeRefund !== true) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: appErrorMessage({
+              what: "تعذّر تحويل الطلب للاستلام المباشر قبل ردّ أمانة أجرة التوصيل",
+              why: `يوجد مبلغ أجرة توصيل مقبوض مقدّماً (${feeHeld.toFixed(2)} د.ع) لم يُردّ للزبون بعد`,
+              doThis: "أكّد ردّ أمانة أجرة التوصيل للزبون أو استردّها من نافذة تحويل طريقة الاستلام أولاً ثم سلّم الطلب",
+            }),
+          });
+        }
+        await refundWorkOrderDeliveryFeeHeld(tx, {
+          workOrderId: Number(wo.id),
+          branchId: Number(wo.branchId),
+          actor,
+          refundShiftId: input.refundShiftId ?? null,
+          approvedByManagerId: input.approvedByManagerId ?? input.managerOverrideByUserId ?? null,
+          reason: "ردّ أمانة أجرة توصيل عند التحويل للاستلام المباشر وقت التسليم",
         });
       }
       await tx
         .update(workOrders)
         .set({
           hasDelivery: false,
-          deliveryCost: "0",
+          deliveryCost: "0.00",
           deliveryFeeCollection: "COURIER",
         })
         .where(eq(workOrders.id, Number(wo.id)));
+      if (wo.invoiceId != null) {
+        await tx
+          .update(invoices)
+          .set({
+            hasDelivery: false,
+            deliveryAddress: null,
+            deliveryPhone: null,
+            deliveryGovernorate: null,
+            plannedDeliveryFee: "0.00",
+            deliveryFeeCollection: "COURIER",
+          })
+          .where(eq(invoices.id, Number(wo.invoiceId)));
+      }
       wo.hasDelivery = false;
-      wo.deliveryCost = "0";
+      wo.deliveryCost = "0.00";
+      wo.deliveryFeeCollection = "COURIER";
       await recordWorkOrderEvent(tx, {
         workOrderId: Number(wo.id),
         eventType: "DELIVERY_RECLASSIFIED",
         actorUserId: actor.userId,
         branchId: Number(wo.branchId),
         seq: `pickup-${Date.now()}`,
-        payload: { hasDelivery: false, convertedAtHandover: true },
+        payload: { hasDelivery: false, convertedAtHandover: true, refundedFee: feeHeld.toFixed(2) },
       });
     }
     if (wo.hasDelivery) {
@@ -962,6 +1018,29 @@ export async function deliverWorkOrderInTx(
 
       const deliveredAt = new Date();
       await tx
+        .update(receipts)
+        .set({ invoiceId: Number(existingInv.id) })
+        .where(
+          and(
+            eq(receipts.workOrderId, Number(wo.id)),
+            eq(receipts.referenceNumber, `DLV-FEE-WO-${wo.id}`),
+            isNull(receipts.invoiceId),
+          ),
+        );
+      if (existingInv.hasDelivery) {
+        await tx
+          .update(invoices)
+          .set({
+            hasDelivery: false,
+            deliveryAddress: null,
+            deliveryPhone: null,
+            deliveryGovernorate: null,
+            plannedDeliveryFee: "0.00",
+            deliveryFeeCollection: "COURIER",
+          })
+          .where(eq(invoices.id, Number(existingInv.id)));
+      }
+      await tx
         .update(workOrders)
         .set({
           status: "DELIVERED",
@@ -1493,6 +1572,16 @@ export async function deliverWorkOrderInTx(
       // بين أهدافٍ يبقى بلا ختم وحقيقتُه في orderPayments (I4). depositReceiptId يحمل N وحده.
       await linkSoleTargetCollectionsToInvoice(tx, Number(wo.id), invoiceId);
     }
+    await tx
+      .update(receipts)
+      .set({ invoiceId })
+      .where(
+        and(
+          eq(receipts.workOrderId, Number(wo.id)),
+          eq(receipts.referenceNumber, `DLV-FEE-WO-${wo.id}`),
+          isNull(receipts.invoiceId),
+        ),
+      );
 
     // Optional payment receipt(s) + PAYMENT_IN entry.
     if (paidNow.gt(0) && newSplitPlan) {

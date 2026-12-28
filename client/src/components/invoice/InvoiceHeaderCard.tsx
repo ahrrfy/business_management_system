@@ -172,9 +172,7 @@ export function InvoiceHeaderCard({
             </Field>
             <Field label="التاريخ">{fmtDate(data.invoiceDate)}</Field>
             <Field label="آخر تحديث">{fmtDateTime(data.updatedAt)}</Field>
-            <Field label="الاستحقاق">
-              {data.dueDate ? String(data.dueDate).slice(0, 10) : "—"}
-            </Field>
+            <Field label="الاستحقاق">{fmtDate(data.dueDate)}</Field>
             {data.customerId && data.customerBalance != null && (
               <div className="col-span-2 space-y-0.5">
                 <div className="text-xs text-muted-foreground">

@@ -1062,6 +1062,60 @@ export const salesCorrectionProcedure = branchScopedProcedure.use(
     });
   }),
 );
+
+/**
+ * محاولة وتأكيد الدفع الإلكتروني الخارجي لـ sales.initiateExternalPayment / confirmExternalPayment:
+ * - مبيعات FULL أو admin/delegated ⇒ scope = "sales" (POS و SALES_COLLECTION)
+ * - محطة استقبال workorders:FULL مع products:READ/FULL ⇒ scope = "collection_only" (SALES_COLLECTION فقط)
+ * - مندوبي المبيعات reservations:FULL || crm:FULL مع products:READ/FULL ⇒ scope = "collection_only" (SALES_COLLECTION فقط)
+ */
+export const salesExternalPaymentProcedure = branchScopedProcedure.use(
+  t.middleware(async ({ ctx, next, path }) => {
+    if (!ctx.user) {
+      throw new TRPCError({
+        code: "UNAUTHORIZED",
+        message: appErrorMessage({
+          what: "تعذّر بدء الدفع الإلكتروني",
+          why: UNAUTHED_ERR_MSG,
+          doThis: "سجّل الدخول ثم أعد المحاولة",
+        }),
+      });
+    }
+    const override = (ctx.user.permissionsOverride ?? null) as Record<string, AccessLevel> | null;
+    const map = resolvePermissions(ctx.user.role as RoleKey, override);
+    const salesFull = map.sales === "FULL";
+    const receptionFull = map.workorders === "FULL";
+    const repCollection = map.reservations === "FULL" || map.crm === "FULL";
+    const productsReadable = map.products === "READ" || map.products === "FULL";
+    const delegated = canonicalOperationAllowed(ctx.user, path);
+    const allowed =
+      delegated ||
+      ctx.user.role === "admin" ||
+      salesFull ||
+      (productsReadable && (receptionFull || repCollection));
+    if (!allowed) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذّر تنفيذ الدفع الإلكتروني",
+          why: FORBIDDEN_MSG,
+          doThis: "يتطلب الإجراء صلاحية المبيعات الكاملة أو الاستقبال أو الحجوزات والعملاء مع قراءة المنتجات",
+        }),
+      });
+    }
+    assertTwoFactorEnrolled(ctx.user, path);
+    return next({
+      ctx: {
+        ...ctx,
+        user: ctx.user,
+        externalPaymentScope:
+          delegated || salesFull || ctx.user.role === "admin"
+            ? ("sales" as const)
+            : ("collection_only" as const),
+      },
+    });
+  }),
+);
 /**
  * مقارنة طلب التصحيح في شاشة الاعتماد: مراجع المبيعات لا يحتاج صلاحية كتالوج مستقلة،
  * بينما موظف الاستقبال الذي يراجع طلبه يبقى محتاجاً قراءة المنتجات كما في شاشة التحرير.

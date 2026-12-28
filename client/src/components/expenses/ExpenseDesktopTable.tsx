@@ -345,7 +345,7 @@ export function ExpenseDesktopTable({
                             </span>
                           )}
                         </td>
-                        <td className="p-2 text-center sticky end-0 z-10 bg-card/95 backdrop-blur-xs border-s border-border/70">
+                        <td className="p-2 text-center sticky end-0 z-10 bg-card border-s border-border/70">
                           <div className="flex items-center justify-center gap-1">
                             <Button
                               type="button"

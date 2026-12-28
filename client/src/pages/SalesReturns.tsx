@@ -192,7 +192,7 @@ export default function SalesReturns({ embedded = false }: { embedded?: boolean 
           />
         );
       },
-      meta: { kind: "actions", stickyActions: false },
+      meta: { kind: "actions", stickyActions: true },
     },
   ], [branchName]);
 

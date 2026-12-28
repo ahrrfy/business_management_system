@@ -3,9 +3,9 @@
   "branch": "session/macos-ui-system",
   "generatedAt": "2026-12-26",
   "totals": {
-    "totalFiles": 1089,
+    "totalFiles": 1103,
     "pages": 265,
-    "components": 797,
+    "components": 811,
     "sharedTsx": 7,
     "styleTs": 2,
     "css": 12,
@@ -664,9 +664,9 @@
       "archetype": "FinderWorkspace",
       "titleAr": "منظومة المبيعات والفواتير وعروض الأسعار والمرتجعات وموجات التسعير (الجزء 2/6)",
       "focusAr": "توحيد محاور المبيعات ومعاين الفاتورة وعرض السعر ونماذج البيع وبوابة المرتجعات وموجات الأسعار والتكلفة والعروض بتبويبات ماك الموحدة وإزالة الصناديق الخام والخطوط المجهرية.",
-      "fileCount": 15,
+      "fileCount": 17,
       "pageCount": 0,
-      "componentCount": 15,
+      "componentCount": 17,
       "otherCount": 0,
       "detectedGaps": [
         "micro_font_px",
@@ -688,7 +688,9 @@
         "client/src/components/invoice/SupplierInvoiceMatch.tsx",
         "client/src/components/invoice/TermsAndNotes.tsx",
         "client/src/components/invoice/TotalsPanel.tsx",
-        "client/src/components/offers/OfferBulkAddToolbar.tsx"
+        "client/src/components/offers/OfferBulkAddToolbar.tsx",
+        "client/src/components/sales/CorrectionBeforeAfter.tsx",
+        "client/src/components/sales/SalesCreditApprovalDialog.tsx"
       ],
       "VerificationGate": {
         "typecheck": true,
@@ -1287,9 +1289,9 @@
       "archetype": "InspectorView",
       "titleAr": "المشتريات وحوكمتها والموردون وسندات الأمانة (الجزء 2/4)",
       "focusAr": "ترقية شاشات أوامر الشراء ومعاينها ونماذج الموردين (إلغاء أشرطة الحفظ اليدوية لصالح SaveBar) وشاشات حوكمة المشتريات وسندات وتسويات الأمانة.",
-      "fileCount": 14,
+      "fileCount": 15,
       "pageCount": 0,
-      "componentCount": 14,
+      "componentCount": 15,
       "otherCount": 0,
       "detectedGaps": [
         "legacy_shadcn_tabs",
@@ -1297,6 +1299,7 @@
       ],
       "files": [
         "client/src/components/purchases/PurchaseOrderGovernance.tsx",
+        "client/src/components/purchases/PurchaseOrderShippingSummaryCard.tsx",
         "client/src/components/purchases/PurchaseOrderShortCloseButton.tsx",
         "client/src/components/purchases/PurchaseOrderWithdrawButton.tsx",
         "client/src/components/purchases/PurchasePaymentEvidence.tsx",
@@ -1410,9 +1413,9 @@
       "archetype": "FinderWorkspace",
       "titleAr": "الخزينة والسندات والمصروفات والصيرفة والمحاسبة النظامية والإقفال والزكاة (الجزء 1/8)",
       "focusAr": "توحيد لوحة الخزينة وحساب البطاقة (CardAccount) وتبويبات المحاسبة النظامية والزكاة والصدقات والسندات والمصروفات والورديات والإقفال المالي بأسلوب macOS Numbers.",
-      "fileCount": 15,
+      "fileCount": 16,
       "pageCount": 0,
-      "componentCount": 15,
+      "componentCount": 16,
       "otherCount": 0,
       "detectedGaps": [
         "micro_font_px",
@@ -1426,6 +1429,7 @@
         "client/src/components/expenses/ExpenseFilters.tsx",
         "client/src/components/expenses/ExpenseMobileCard.tsx",
         "client/src/components/expenses/ExpenseRejectDialog.tsx",
+        "client/src/components/expenses/ExpenseSummaryAndAuditBar.tsx",
         "client/src/components/expenses/ExpenseTracePanel.tsx",
         "client/src/components/expenses/WithdrawApprovedExpenseDialog.tsx",
         "client/src/components/financial/AccountLedgerDrilldownDialog.tsx",
@@ -1529,9 +1533,9 @@
       "archetype": "FinderWorkspace",
       "titleAr": "الخزينة والسندات والمصروفات والصيرفة والمحاسبة النظامية والإقفال والزكاة (الجزء 4/8)",
       "focusAr": "توحيد لوحة الخزينة وحساب البطاقة (CardAccount) وتبويبات المحاسبة النظامية والزكاة والصدقات والسندات والمصروفات والورديات والإقفال المالي بأسلوب macOS Numbers.",
-      "fileCount": 15,
+      "fileCount": 16,
       "pageCount": 0,
-      "componentCount": 15,
+      "componentCount": 16,
       "otherCount": 0,
       "detectedGaps": [
         "micro_font_px",
@@ -1551,6 +1555,7 @@
         "client/src/components/treasury/PendingHandoverRow.tsx",
         "client/src/components/treasury/PendingHandoversSection.tsx",
         "client/src/components/treasury/RejectPendingExchangeDepositButton.tsx",
+        "client/src/components/treasury/ReverseCardBatchDialog.tsx",
         "client/src/components/treasury/TreasuryKpiCard.tsx",
         "client/src/components/treasury/TreasuryRecentMovementsCard.tsx",
         "client/src/components/vouchers/DeliveryPartyPicker.tsx"
@@ -1570,9 +1575,9 @@
       "archetype": "FinderWorkspace",
       "titleAr": "الخزينة والسندات والمصروفات والصيرفة والمحاسبة النظامية والإقفال والزكاة (الجزء 5/8)",
       "focusAr": "توحيد لوحة الخزينة وحساب البطاقة (CardAccount) وتبويبات المحاسبة النظامية والزكاة والصدقات والسندات والمصروفات والورديات والإقفال المالي بأسلوب macOS Numbers.",
-      "fileCount": 15,
+      "fileCount": 16,
       "pageCount": 0,
-      "componentCount": 15,
+      "componentCount": 16,
       "otherCount": 0,
       "detectedGaps": [
         "micro_font_px",
@@ -1587,6 +1592,7 @@
         "client/src/components/vouchers/SupplierVoucherSettlementSummary.tsx",
         "client/src/components/vouchers/VoucherBalanceImpactCard.tsx",
         "client/src/components/vouchers/VoucherCategoryQuickCreate.tsx",
+        "client/src/components/vouchers/VoucherClosedDrawerFallbackDialog.tsx",
         "client/src/components/vouchers/VoucherDeepLinkDialog.tsx",
         "client/src/components/vouchers/VoucherDetailDrawer.tsx",
         "client/src/components/vouchers/VoucherErrorRecoveryBanner.tsx",
@@ -1863,9 +1869,9 @@
       "archetype": "FinderWorkspace",
       "titleAr": "الموارد البشرية والرواتب والعمولات والأصول الثابتة (الجزء 1/6)",
       "focusAr": "توحيد ملفات الموظفين والأصول (EmployeeDetail / AssetDetail) ونماذج الموظفين (SaveBar) والحضور والرواتب والإجازات والتوظيف وخطط العمولات والأصول.",
-      "fileCount": 16,
+      "fileCount": 20,
       "pageCount": 0,
-      "componentCount": 16,
+      "componentCount": 20,
       "otherCount": 0,
       "detectedGaps": [
         "hardcoded_neutral_bg",
@@ -1879,6 +1885,8 @@
         "client/src/components/commissions/AttributionPolicyPanel.tsx",
         "client/src/components/commissions/CommissionDisburseDialog.tsx",
         "client/src/components/commissions/CommissionGuide.tsx",
+        "client/src/components/commissions/CommissionRunLifecycleDialogs.tsx",
+        "client/src/components/commissions/EmployeeCommissionsCard.tsx",
         "client/src/components/commissions/LeaderboardPodium.tsx",
         "client/src/components/commissions/LiveCelebrationOverlay.tsx",
         "client/src/components/commissions/TierPlayground.tsx",
@@ -1889,7 +1897,9 @@
         "client/src/components/hr/CreateRemittanceDialog.tsx",
         "client/src/components/hr/DeferLoanInstallmentDialog.tsx",
         "client/src/components/hr/DeviceLinkCard.tsx",
-        "client/src/components/hr/EmployeeAdvanceRepaymentPanel.tsx"
+        "client/src/components/hr/EmployeeAdvanceRepaymentPanel.tsx",
+        "client/src/components/hr/EmployeeAdvancesPanel.tsx",
+        "client/src/components/hr/ShortageAdvanceWaiverDialog.tsx"
       ],
       "VerificationGate": {
         "typecheck": true,
@@ -1906,9 +1916,9 @@
       "archetype": "FinderWorkspace",
       "titleAr": "الموارد البشرية والرواتب والعمولات والأصول الثابتة (الجزء 2/6)",
       "focusAr": "توحيد ملفات الموظفين والأصول (EmployeeDetail / AssetDetail) ونماذج الموظفين (SaveBar) والحضور والرواتب والإجازات والتوظيف وخطط العمولات والأصول.",
-      "fileCount": 16,
+      "fileCount": 17,
       "pageCount": 0,
-      "componentCount": 16,
+      "componentCount": 17,
       "otherCount": 0,
       "detectedGaps": [
         "legacy_shadcn_tabs",
@@ -1929,6 +1939,7 @@
         "client/src/components/hr/EmployeeTransfersPanel.tsx",
         "client/src/components/hr/ExpiredAdvanceRemediationDialog.tsx",
         "client/src/components/hr/LeaveEncashmentExecuteDialog.tsx",
+        "client/src/components/hr/LeaveEncashmentReturnDialog.tsx",
         "client/src/components/hr/MyAdvanceSelfServiceCard.tsx",
         "client/src/components/hr/PayrollAccrualActionDialog.tsx"
       ],
@@ -2200,15 +2211,16 @@
       "archetype": "FinderWorkspace",
       "titleAr": "منظومة التوصيل والمناديب والتجهيز والبطاقات الرقمية (الجزء 3/6)",
       "focusAr": "توحيد مركز التوصيل ومعاين شركات/مناديب التوصيل وشاشة توصيلاتي للمندوب وتبويبات التجهيز ومركز البطاقات الرقمية وإزالة الصناديق والجداول الخام.",
-      "fileCount": 16,
+      "fileCount": 17,
       "pageCount": 0,
-      "componentCount": 16,
+      "componentCount": 17,
       "otherCount": 0,
       "detectedGaps": [
         "micro_font_px",
         "raw_html_table"
       ],
       "files": [
+        "client/src/components/delivery/InvoiceDeliverySwitchDialog.tsx",
         "client/src/components/delivery/InvoiceDispatchDialog.tsx",
         "client/src/components/delivery/MarkPickedUpDialog.tsx",
         "client/src/components/delivery/PartialDeliverySettlementButton.tsx",
@@ -2241,9 +2253,9 @@
       "archetype": "FinderWorkspace",
       "titleAr": "منظومة التوصيل والمناديب والتجهيز والبطاقات الرقمية (الجزء 4/6)",
       "focusAr": "توحيد مركز التوصيل ومعاين شركات/مناديب التوصيل وشاشة توصيلاتي للمندوب وتبويبات التجهيز ومركز البطاقات الرقمية وإزالة الصناديق والجداول الخام.",
-      "fileCount": 16,
+      "fileCount": 17,
       "pageCount": 0,
-      "componentCount": 16,
+      "componentCount": 17,
       "otherCount": 0,
       "detectedGaps": [
         "raw_html_input",
@@ -2262,6 +2274,7 @@
         "client/src/components/delivery/workflow/workflowScanReset.tsx",
         "client/src/components/digitalCards/DigitalCardImage.tsx",
         "client/src/components/digitalCards/DigitalRefundTenderFields.tsx",
+        "client/src/components/digitalCards/DismissWalletVarianceSection.tsx",
         "client/src/components/digitalCards/InvoiceDigitalCards.tsx",
         "client/src/components/digitalCards/useDurableDigitalSale.tsx",
         "client/src/components/fulfillment/AftercareFallbackRefundButton.tsx",
@@ -2778,9 +2791,9 @@
       "archetype": "StudioSurface",
       "titleAr": "أوامر الشغل والإنتاج واستوديو الطباعة واستوديو صور المنتجات (الجزء 4/5)",
       "focusAr": "ترقية لوحات أوامر الشغل والإنتاج واستوديو قوالب الطباعة الثمانية واستوديو الصور بتبويبات ماك الموحدة مع الحفاظ الصارم على تطابق الطباعة 1:1.",
-      "fileCount": 15,
+      "fileCount": 16,
       "pageCount": 0,
-      "componentCount": 15,
+      "componentCount": 16,
       "otherCount": 0,
       "detectedGaps": [
         "micro_font_px",
@@ -2795,6 +2808,7 @@
         "client/src/components/workOrders/WorkOrderFlowStepper.tsx",
         "client/src/components/workOrders/WorkOrderKanbanCard.tsx",
         "client/src/components/workOrders/WorkOrderMaterialsEditor.tsx",
+        "client/src/components/workOrders/WorkOrderPendingControlsBanner.tsx",
         "client/src/components/workOrders/WorkOrderPreviewDrawer.tsx",
         "client/src/components/workOrders/WorkOrderQuickCancelDialog.tsx",
         "client/src/components/workOrders/WorkOrderRefundApprovals.tsx",
@@ -4716,7 +4730,7 @@
     },
     {
       "group": "commissions",
-      "fileCount": 6,
+      "fileCount": 8,
       "packageIds": [
         "PKG-46"
       ]
@@ -4788,7 +4802,7 @@
     },
     {
       "group": "delivery",
-      "fileCount": 58,
+      "fileCount": 59,
       "packageIds": [
         "PKG-52",
         "PKG-53",
@@ -4798,7 +4812,7 @@
     },
     {
       "group": "digitalCards",
-      "fileCount": 4,
+      "fileCount": 5,
       "packageIds": [
         "PKG-55"
       ]
@@ -4812,7 +4826,7 @@
     },
     {
       "group": "expenses",
-      "fileCount": 7,
+      "fileCount": 8,
       "packageIds": [
         "PKG-35"
       ]
@@ -4850,7 +4864,7 @@
     },
     {
       "group": "hr",
-      "fileCount": 47,
+      "fileCount": 50,
       "packageIds": [
         "PKG-46",
         "PKG-47",
@@ -5054,7 +5068,7 @@
     },
     {
       "group": "purchases",
-      "fileCount": 29,
+      "fileCount": 30,
       "packageIds": [
         "PKG-31",
         "PKG-32",
@@ -5107,6 +5121,13 @@
       "packageIds": [
         "PKG-19",
         "PKG-20"
+      ]
+    },
+    {
+      "group": "sales",
+      "fileCount": 2,
+      "packageIds": [
+        "PKG-17"
       ]
     },
     {
@@ -5200,7 +5221,7 @@
     },
     {
       "group": "treasury",
-      "fileCount": 18,
+      "fileCount": 19,
       "packageIds": [
         "PKG-37",
         "PKG-38"
@@ -5225,7 +5246,7 @@
     },
     {
       "group": "vouchers",
-      "fileCount": 18,
+      "fileCount": 19,
       "packageIds": [
         "PKG-38",
         "PKG-39",
@@ -5241,7 +5262,7 @@
     },
     {
       "group": "workOrders",
-      "fileCount": 22,
+      "fileCount": 23,
       "packageIds": [
         "PKG-67",
         "PKG-68"
