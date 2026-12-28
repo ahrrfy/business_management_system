@@ -8,10 +8,11 @@
  * عن الكشف الفرديّ ولا عن المسيّر. قراءة صرفة لا تكتب شيئاً.
  * معالجة GAP-23: استعلامات جماعية (Bulk Queries) تلغي مشكلة N+1 بالكامل.
  * ========================================================================== */
-import { and, eq, gte, inArray, lte, ne, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 import {
   attendance,
   branches,
+  employeeAdvances,
   employees,
   hrAttendanceSettings,
   leaveRequests,
@@ -21,8 +22,12 @@ import {
 } from "../../../drizzle/schema";
 import { baghdadTodayYmd, fullEmployeeName } from "@shared/hr";
 import { hasUnclosedAttendancePunch } from "@shared/attendanceHours";
+import {
+  computeDueAdvanceAmountForPeriod,
+  filterDisbursedActiveAdvancesTx,
+} from "../advances";
 import { projectAttendanceWage } from "../attendanceService";
-import { money, round2 } from "../money";
+import { money, round2, toDbMoney } from "../money";
 import { requireDb } from "../tx";
 import {
   computeAttendancePay,
@@ -58,6 +63,12 @@ export interface ReportRow {
   reviewDays: number;
   basePay: string;
   totalDue: string;
+  /** مستحق استقطاع السلف للفترة (أو المستقطع فعلياً عند تجميد لقطة المسيّر). */
+  advancesDue: string;
+  /** المستقطع فعلياً في لقطة المسيّر المعتمدة/المدفوعة ("0.00" في الأشهر الحيّة). */
+  advancesDeducted: string;
+  /** الصافي بعد السلف (أو صافي بند المسيّر عند التجميد). */
+  netPayable: string;
   attendanceExempt: boolean;
   dueBasis: StatementDueBasis;
   /** الشهر مصروف ⇒ `totalDue` مجمَّدٌ من لقطة المسيّر لا مشتقٌّ من بيانات اليوم (ق٣). */
@@ -137,6 +148,8 @@ export async function getMonthlyAttendanceReport(input: MonthlyAttendanceReportI
         absentDays: 0,
         reviewDays: 0,
         totalDue: "0.00",
+        advancesDue: "0.00",
+        netPayable: "0.00",
         withoutSchedule: 0,
         exempt: 0,
       },
@@ -210,6 +223,8 @@ export async function getMonthlyAttendanceReport(input: MonthlyAttendanceReportI
           revisionNo: payrollItems.revisionNo,
           gross: payrollItems.gross,
           overtime: payrollItems.overtime,
+          advanceDeduction: payrollItems.advanceDeduction,
+          net: payrollItems.net,
         })
         .from(payrollItems)
         .where(
@@ -248,6 +263,78 @@ export async function getMonthlyAttendanceReport(input: MonthlyAttendanceReportI
   if (run) {
     for (const it of allItems) {
       itemsByEmp.set(Number(it.employeeId), it);
+    }
+  }
+
+  // استعلام 7 (فقط للموظفين غير المجمّدين بلقطة مسيّر): السلف النشطة المصروفة المستحقة في الشهر دفعة واحدة (O(1))
+  const liveEmployeeIds = employeeIds.filter((id) => !itemsByEmp.has(id));
+  const liveAdvancesDueByEmp = new Map<number, ReturnType<typeof money>>();
+  if (liveEmployeeIds.length > 0) {
+    const rawActiveAdvances = await db
+      .select({
+        id: employeeAdvances.id,
+        employeeId: employeeAdvances.employeeId,
+        receiptId: employeeAdvances.receiptId,
+        sourceType: employeeAdvances.sourceType,
+        remaining: employeeAdvances.remaining,
+        monthlyDeduction: employeeAdvances.monthlyDeduction,
+        installmentsCount: employeeAdvances.installmentsCount,
+        payrollPeriod: employeeAdvances.payrollPeriod,
+        deferredForPeriod: employeeAdvances.deferredForPeriod,
+      })
+      .from(employeeAdvances)
+      .where(
+        and(
+          inArray(employeeAdvances.employeeId, liveEmployeeIds),
+          eq(employeeAdvances.status, "ACTIVE"),
+          or(
+            and(
+              eq(employeeAdvances.sourceType, "SALARY_ADVANCE"),
+              eq(employeeAdvances.payrollPeriod, p),
+            ),
+            and(
+              eq(employeeAdvances.sourceType, "INSTALLMENT_LOAN"),
+              or(
+                isNull(employeeAdvances.deferredForPeriod),
+                ne(employeeAdvances.deferredForPeriod, p),
+              ),
+              or(
+                isNull(employeeAdvances.payrollPeriod),
+                lte(employeeAdvances.payrollPeriod, p),
+              ),
+            ),
+            and(
+              eq(employeeAdvances.sourceType, "OTHER_DEDUCTION"),
+              or(
+                isNull(employeeAdvances.payrollPeriod),
+                lte(employeeAdvances.payrollPeriod, p),
+              ),
+            ),
+          ),
+        ),
+      )
+      .orderBy(asc(employeeAdvances.id));
+
+    const disbursedAdvances =
+      rawActiveAdvances.length > 0
+        ? await filterDisbursedActiveAdvancesTx(db, rawActiveAdvances)
+        : [];
+    for (const adv of disbursedAdvances) {
+      const due = computeDueAdvanceAmountForPeriod(
+        {
+          sourceType: adv.sourceType,
+          remaining: toDbMoney(money(adv.remaining)),
+          monthlyDeduction: adv.monthlyDeduction,
+          installmentsCount: adv.installmentsCount,
+          payrollPeriod: adv.payrollPeriod,
+          deferredForPeriod: adv.deferredForPeriod,
+        },
+        p,
+      );
+      if (!due.gt(0)) continue;
+      const empId = Number(adv.employeeId);
+      const prev = liveAdvancesDueByEmp.get(empId) ?? money(0);
+      liveAdvancesDueByEmp.set(empId, round2(prev.plus(due)));
     }
   }
 
@@ -402,6 +489,15 @@ export async function getMonthlyAttendanceReport(input: MonthlyAttendanceReportI
     const amountDue = empItem
       ? round2(money(empItem.gross).plus(money(empItem.overtime))).toFixed(2)
       : liveAmountDue;
+    const advancesDeducted = empItem
+      ? round2(money(empItem.advanceDeduction ?? 0)).toFixed(2)
+      : "0.00";
+    const advancesDue = empItem
+      ? advancesDeducted
+      : round2(liveAdvancesDueByEmp.get(empId) ?? money(0)).toFixed(2);
+    const netPayable = empItem
+      ? round2(money(empItem.net ?? amountDue)).toFixed(2)
+      : round2(money(amountDue).minus(money(advancesDue))).toFixed(2);
 
     const reviewDays = pay.days.filter((d) => d.state !== "inProgress" && !!meta.get(d.date)?.needsReview).length;
 
@@ -429,6 +525,9 @@ export async function getMonthlyAttendanceReport(input: MonthlyAttendanceReportI
       reviewDays,
       basePay: pay.basePay,
       totalDue: round2(money(amountDue)).toFixed(2),
+      advancesDue,
+      advancesDeducted,
+      netPayable,
       attendanceExempt: exempt,
       dueBasis,
       frozen: empItem != null,
@@ -450,6 +549,8 @@ export async function getMonthlyAttendanceReport(input: MonthlyAttendanceReportI
       absentDays: sumInt((r) => r.absentDays),
       reviewDays: sumInt((r) => r.reviewDays),
       totalDue: sumMoney((r) => r.totalDue),
+      advancesDue: sumMoney((r) => r.advancesDue),
+      netPayable: sumMoney((r) => r.netPayable),
       withoutSchedule: rows.filter((r) => !r.hasOwnSchedule && !r.attendanceExempt).length,
       exempt: rows.filter((r) => r.attendanceExempt).length,
     },

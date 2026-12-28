@@ -43,6 +43,7 @@ import { assertCommissionPeriodMutableTx, assertPeriod, prevPeriod } from "./per
 import { assertCompanyCommissionAuthority } from "./scope";
 
 export const PLAN_UPDATED_NEEDS_RECOMPUTE_MARKER = "[PLAN_UPDATED_NEEDS_RECOMPUTE]";
+export const UPSTREAM_REOPENED_NEEDS_RECOMPUTE_MARKER = "[UPSTREAM_REOPENED_NEEDS_RECOMPUTE]";
 
 export type TierMode = "TARGET_PCT" | "AMOUNT_SLAB";
 export type PlanBasis = "NET_SALES" | "COLLECTED" | "PROFIT";
@@ -336,6 +337,18 @@ export async function updatePlan(
       branchId: verifiedActor.branchId ?? actor.branchId,
       isOwner: verifiedActor.isOwner,
     });
+    // ترتيب الأقفال الكلي (مطابق لـ computeCommissionRun): نقفل مسودّات التشغيلات قبل خطة العمولة
+    // لتفادي أي تقاطع أقفال مع احتساب متزامن يحمل قفل التشغيلة ويحتاج قفلاً مشتركاً على الخطة (FK planId).
+    const openDrafts = await tx
+      .select({
+        id: commissionRuns.id,
+        period: commissionRuns.period,
+        notes: commissionRuns.notes,
+      })
+      .from(commissionRuns)
+      .where(eq(commissionRuns.status, "draft"))
+      .orderBy(asc(commissionRuns.period), asc(commissionRuns.id))
+      .for("update");
     const [plan] = await tx.select().from(commissionPlans).where(eq(commissionPlans.id, input.planId)).for("update");
     if (!plan) throw new TRPCError({ code: "NOT_FOUND", message: "الخطة غير موجودة." });
 
@@ -370,15 +383,6 @@ export async function updatePlan(
       .where(eq(commissionPlans.id, input.planId));
 
     // وسم المسودّات المفتوحة التي تشير إلى هذه الخطة حتى تنتبه الواجهة لضرورة إعادة الاحتساب
-    const openDrafts = await tx
-      .select({
-        id: commissionRuns.id,
-        period: commissionRuns.period,
-        notes: commissionRuns.notes,
-      })
-      .from(commissionRuns)
-      .where(eq(commissionRuns.status, "draft"))
-      .for("update");
     const affectedDraftRuns: { runId: number; period: string }[] = [];
     if (openDrafts.length > 0) {
       const [refLines, planAssignments] = await Promise.all([

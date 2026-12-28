@@ -167,8 +167,16 @@ vi.mock("@/lib/trpc", () => {
       },
       decisions: {
         inbox: {
-          useQuery: (_input: unknown, options?: { enabled?: boolean }) =>
-            query("decisions", options),
+          useQuery: (input: unknown, options?: { enabled?: boolean }) => {
+            const isMainInbox =
+              typeof input === "object" &&
+              input !== null &&
+              "pageCursor" in input;
+            return query(
+              isMainInbox ? "decisions" : "decisionsChips",
+              options,
+            );
+          },
         },
       },
       notifications: {
@@ -236,6 +244,12 @@ function resetQueries() {
     }),
     branches: ready([]),
     decisions: ready({
+      rows: [decisionRow],
+      total: 1,
+      failedSources: [],
+      kinds: [decisionRow.kind],
+    }),
+    decisionsChips: ready({
       rows: [decisionRow],
       total: 1,
       failedSources: [],
@@ -392,6 +406,7 @@ describe("MyWork component wiring", () => {
     expect(container.textContent).toContain("كل الأعمار");
     expect(harness.enabled).toMatchObject({
       decisions: true,
+      decisionsChips: false,
       branches: true,
       notifications: false,
       announcements: false,
@@ -405,6 +420,7 @@ describe("MyWork component wiring", () => {
     ).toContain("تحديثات");
     expect(harness.enabled).toMatchObject({
       decisions: false,
+      decisionsChips: false,
       branches: false,
       notifications: true,
       announcements: true,

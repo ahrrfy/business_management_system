@@ -292,6 +292,27 @@ function resolveAuditBranchScope(
   return Number(actor.branchId);
 }
 
+function doesCompletedTerminationCoverPending(
+  empStatus: string | null | undefined,
+  empTerminationDate: string | null | undefined,
+  pendingLastDay: string,
+  completedLastDays: string[],
+): boolean {
+  if (completedLastDays.length === 0) return false;
+  const cleanPending = pendingLastDay.slice(0, 10);
+  if (completedLastDays.some((d) => d.slice(0, 10) >= cleanPending)) {
+    return true;
+  }
+  if (empStatus === "terminated") {
+    const cleanEmpTerm = empTerminationDate
+      ? empTerminationDate.slice(0, 10)
+      : null;
+    if (!cleanEmpTerm) return true;
+    return completedLastDays.some((d) => d.slice(0, 10) >= cleanEmpTerm);
+  }
+  return false;
+}
+
 function isConflictingPayrollRow(
   rowPeriod: string,
   lastDay: string,
@@ -511,7 +532,10 @@ export async function dryRunAudit(
     const completedTermsForPendingEmps =
       pendingTermEmpIds.length > 0
         ? await tx
-            .select({ employeeId: employeeTerminations.employeeId })
+            .select({
+              employeeId: employeeTerminations.employeeId,
+              lastDay: employeeTerminations.lastDay,
+            })
             .from(employeeTerminations)
             .where(
               and(
@@ -521,9 +545,13 @@ export async function dryRunAudit(
               ),
             )
         : [];
-    const completedTermEmpIdSet = new Set(
-      completedTermsForPendingEmps.map((r) => Number(r.employeeId)),
-    );
+    const completedLastDaysByEmp = new Map<number, string[]>();
+    for (const r of completedTermsForPendingEmps) {
+      const eId = Number(r.employeeId);
+      const list = completedLastDaysByEmp.get(eId) ?? [];
+      list.push(String(r.lastDay).slice(0, 10));
+      completedLastDaysByEmp.set(eId, list);
+    }
     const overlapRows =
       pendingTermEmpIds.length > 0
         ? await tx
@@ -675,7 +703,12 @@ export async function dryRunAudit(
             branchId != null ? (branchNameMap.get(branchId) ?? null) : null,
           employmentStatus: String(t.employmentStatus ?? "active"),
           employeeTerminationDate: toYmd(t.employeeTerminationDate),
-          hasCompletedTermination: completedTermEmpIdSet.has(empId),
+          hasCompletedTermination: doesCompletedTerminationCoverPending(
+            t.employmentStatus,
+            toYmd(t.employeeTerminationDate),
+            lastDayYmd,
+            completedLastDaysByEmp.get(empId) ?? [],
+          ),
           terminationType: t.terminationType,
           lastDay: lastDayYmd,
           settlement: toDbMoney(t.settlement),
@@ -1519,7 +1552,7 @@ export async function remediateRetroactiveTerminationAndPayroll(
         }),
       });
     }
-    const [existingCompletedTerm] = await tx
+    const completedTermRows = await tx
       .select({
         id: employeeTerminations.id,
         lastDay: employeeTerminations.lastDay,
@@ -1532,39 +1565,10 @@ export async function remediateRetroactiveTerminationAndPayroll(
           isNull(employeeTerminations.recognitionReversedAt),
         ),
       )
-      .for("share")
-      .limit(1);
-    const hasCompletedTermination = Boolean(existingCompletedTerm);
-    const allowManuallyTerminatedWithoutCompleted =
-      lockedEmp.employmentStatus === "terminated" &&
-      !hasCompletedTermination &&
-      input.existingTerminationId != null;
-
-    if (hasCompletedTermination) {
-      throw new TRPCError({
-        code: "CONFLICT",
-        message: appErrorMessage({
-          what: "يوجد إنهاء خدمة مكتمل مسبقاً لهذا الموظف",
-          why: `الطلب المعلّق مكرّر أو يتيم لوجود إنهاء خدمة مكتمل وسارٍ (#${existingCompletedTerm!.id} بتاريخ ${existingCompletedTerm!.lastDay})`,
-          doThis: "ألغِ الطلب المعلّق اليتيم بدلاً من إكماله، ثم اعكس بند الراتب المتداخل مباشرة إن وُجد",
-        }),
-      });
-    }
-    if (
-      lockedEmp.employmentStatus === "terminated" &&
-      !allowManuallyTerminatedWithoutCompleted
-    ) {
-      throw new TRPCError({
-        code: "CONFLICT",
-        message: appErrorMessage({
-          what: "الموظف منتهي الخدمة مسبقاً",
-          why: "لا يمكن إنشاء إنهاء خدمة جديد بأثر رجعي لموظف حالته منتهي الخدمة بالفعل دون طلب معلّق قائم",
-          doThis: "استخدم مسار عكس بند الراتب الفردي لمعالجة بنود الرواتب الزائدة إن وجدت",
-        }),
-      });
-    }
+      .for("share");
 
     let terminationId: number;
+    let existingLockedTermId: number | null = null;
     let lockedEarnedGrossWages = previewEarnedGrossWages;
     let lockedWageReductions = previewWageReductions;
     let lockedLastDay = previewLastDay;
@@ -1600,10 +1604,56 @@ export async function remediateRetroactiveTerminationAndPayroll(
           }),
         });
       }
-      terminationId = Number(lockedTerm.id);
+      existingLockedTermId = Number(lockedTerm.id);
       lockedLastDay = String(lockedTerm.lastDay).slice(0, 10);
       lockedEarnedGrossWages = money(lockedTerm.earnedGrossWages);
       lockedWageReductions = money(lockedTerm.wageReductions);
+    }
+
+    const targetLastDay =
+      existingLockedTermId != null
+        ? lockedLastDay
+        : String(input.terminationInput!.lastDay).slice(0, 10);
+    const coveringCompletedTerm = completedTermRows.find((r) =>
+      doesCompletedTerminationCoverPending(
+        lockedEmp.employmentStatus,
+        toYmd(lockedEmp.terminationDate),
+        targetLastDay,
+        [String(r.lastDay)],
+      ),
+    );
+    const hasCompletedTermination = Boolean(coveringCompletedTerm);
+    const allowManuallyTerminatedWithoutCompleted =
+      lockedEmp.employmentStatus === "terminated" &&
+      !hasCompletedTermination &&
+      existingLockedTermId != null;
+
+    if (hasCompletedTermination) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "يوجد إنهاء خدمة مكتمل مسبقاً لهذا الموظف",
+          why: `الطلب المعلّق مكرّر أو يتيم لوجود إنهاء خدمة مكتمل وسارٍ (#${coveringCompletedTerm!.id} بتاريخ ${coveringCompletedTerm!.lastDay})`,
+          doThis: "ألغِ الطلب المعلّق اليتيم بدلاً من إكماله، ثم اعكس بند الراتب المتداخل مباشرة إن وُجد",
+        }),
+      });
+    }
+    if (
+      lockedEmp.employmentStatus === "terminated" &&
+      !allowManuallyTerminatedWithoutCompleted
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "الموظف منتهي الخدمة مسبقاً",
+          why: "لا يمكن إنشاء إنهاء خدمة جديد بأثر رجعي لموظف حالته منتهي الخدمة بالفعل دون طلب معلّق قائم",
+          doThis: "استخدم مسار عكس بند الراتب الفردي لمعالجة بنود الرواتب الزائدة إن وجدت",
+        }),
+      });
+    }
+
+    if (existingLockedTermId != null) {
+      terminationId = existingLockedTermId;
     } else {
       const tIn = input.terminationInput!;
       const [existingPending] = await tx
@@ -2056,6 +2106,7 @@ export async function cancelOrphanPendingTerminations(
         id: employees.id,
         branchId: employees.branchId,
         employmentStatus: employees.employmentStatus,
+        terminationDate: employees.terminationDate,
       })
       .from(employees)
       .where(inArray(employees.id, empIds))
@@ -2091,6 +2142,7 @@ export async function cancelOrphanPendingTerminations(
       .select({
         employeeId: employeeTerminations.employeeId,
         id: employeeTerminations.id,
+        lastDay: employeeTerminations.lastDay,
       })
       .from(employeeTerminations)
       .where(
@@ -2101,13 +2153,23 @@ export async function cancelOrphanPendingTerminations(
         ),
       )
       .for("share");
-    const completedEmpIds = new Set(
-      completedRows.map((r) => Number(r.employeeId)),
-    );
+    const completedLastDaysByEmp = new Map<number, string[]>();
+    for (const r of completedRows) {
+      const eId = Number(r.employeeId);
+      const list = completedLastDaysByEmp.get(eId) ?? [];
+      list.push(String(r.lastDay).slice(0, 10));
+      completedLastDaysByEmp.set(eId, list);
+    }
 
-    const orphans = lockedTerms.filter((t) =>
-      completedEmpIds.has(Number(t.employeeId)),
-    );
+    const orphans = lockedTerms.filter((t) => {
+      const emp = empById.get(Number(t.employeeId));
+      return doesCompletedTerminationCoverPending(
+        emp?.employmentStatus,
+        toYmd(emp?.terminationDate),
+        String(t.lastDay),
+        completedLastDaysByEmp.get(Number(t.employeeId)) ?? [],
+      );
+    });
     if (
       requestedIds &&
       requestedIds.length > 0 &&

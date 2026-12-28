@@ -13,7 +13,7 @@
  * ========================================================================== */
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
-import { and, asc, desc, eq, inArray, like, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, like, lt, ne, or, sql } from "drizzle-orm";
 import { fullEmployeeName } from "@shared/hr";
 import {
   accountingEntries,
@@ -58,7 +58,10 @@ import {
   STANDALONE_COMMISSION_DISBURSED_MARKER,
 } from "./disbursement";
 import { OWNER_DEFERRED_COMMISSIONS_MARKER } from "./period";
-import { PLAN_UPDATED_NEEDS_RECOMPUTE_MARKER } from "./plans";
+import {
+  PLAN_UPDATED_NEEDS_RECOMPUTE_MARKER,
+  UPSTREAM_REOPENED_NEEDS_RECOMPUTE_MARKER,
+} from "./plans";
 import { assertPeriodOpen } from "../periodLockService";
 import { requireDb, withTx, type Actor } from "../tx";
 
@@ -99,7 +102,8 @@ export async function listRuns(scopedBranchId: number | null = null) {
         digitalPayoutHold,
         planUpdatedNeedsRecompute:
           r.status === "draft" &&
-          String(r.notes ?? "").includes(PLAN_UPDATED_NEEDS_RECOMPUTE_MARKER),
+          (String(r.notes ?? "").includes(PLAN_UPDATED_NEEDS_RECOMPUTE_MARKER) ||
+            String(r.notes ?? "").includes(UPSTREAM_REOPENED_NEEDS_RECOMPUTE_MARKER)),
       });
     }
     return out;
@@ -234,7 +238,8 @@ export async function getRun(id: number, scopedBranchId: number | null = null) {
     digitalPayoutHold,
     planUpdatedNeedsRecompute:
       run.status === "draft" &&
-      String(run.notes ?? "").includes(PLAN_UPDATED_NEEDS_RECOMPUTE_MARKER),
+      (String(run.notes ?? "").includes(PLAN_UPDATED_NEEDS_RECOMPUTE_MARKER) ||
+        String(run.notes ?? "").includes(UPSTREAM_REOPENED_NEEDS_RECOMPUTE_MARKER)),
     lines: lines.map((l) => ({
       ...l,
       employeeName: fullEmployeeName(l),
@@ -335,6 +340,48 @@ export async function approveRunInTx(
     throw new TRPCError({ code: "CONFLICT", message: "تغيّرت فترة تشغيلة العمولات أثناء الاعتماد." });
   }
   if (run.status !== "draft") throw new TRPCError({ code: "CONFLICT", message: "التشغيلة معتمدة فعلاً." });
+  const [olderDraft] = await tx
+    .select({ id: commissionRuns.id, period: commissionRuns.period })
+    .from(commissionRuns)
+    .where(and(eq(commissionRuns.status, "draft"), lt(commissionRuns.period, run.period)))
+    .orderBy(asc(commissionRuns.period), asc(commissionRuns.id))
+    .limit(1);
+  if (olderDraft) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: appErrorMessage({
+        what: "لا يمكن اعتماد تشغيلة عمولات قبل إغلاق التشغيلات الأقدم",
+        why: `توجد تشغيلة أقدم لشهر ${olderDraft.period} (#${olderDraft.id}) لا تزال مسودة، والترحيل السالب يعتمد على الأسطر المعتمدة للأشهر السابقة`,
+        doThis: `اعتمد أو احذف تشغيلة شهر ${olderDraft.period} أولاً ثم أعد احتساب شهر ${run.period} قبل اعتماده`,
+      }),
+    });
+  }
+  const [laterApproved] = await tx
+    .select({ id: commissionRuns.id, period: commissionRuns.period })
+    .from(commissionRuns)
+    .where(and(eq(commissionRuns.status, "approved"), gt(commissionRuns.period, run.period)))
+    .orderBy(asc(commissionRuns.period), asc(commissionRuns.id))
+    .limit(1);
+  if (laterApproved) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: appErrorMessage({
+        what: "لا يمكن اعتماد تشغيلة عمولات لشهر يسبق تشغيلة معتمدة لاحقة",
+        why: `توجد تشغيلة عمولات معتمدة لشهر لاحق (${laterApproved.period}) بُني ترحيلها السالب على الأشهر السابقة`,
+        doThis: `أعد فتح تشغيلة شهر ${laterApproved.period} أولاً ثم اعتمد شهر ${run.period} وأعد احتساب اللاحق`,
+      }),
+    });
+  }
+  if (String(run.notes ?? "").includes(UPSTREAM_REOPENED_NEEDS_RECOMPUTE_MARKER)) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: appErrorMessage({
+        what: "تتطلب هذه المسودة إعادة احتساب بعد إعادة فتح تشغيلة أقدم",
+        why: `أُعيد فتح تشغيلة عمولات لشهر يسبق ${run.period}، وقد يتغير الترحيل السالب لهذه التشغيلة بعد تعديل الشهر السابق`,
+        doThis: "أعد احتساب هذه التشغيلة على مستوى الشركة لتحديث الترحيل السالب ثم اعتمدها",
+      }),
+    });
+  }
   if (!actor.isOwner && run.createdBy != null && Number(run.createdBy) === actor.userId) {
     throw new TRPCError({ code: "FORBIDDEN", message: "المعتمد يجب ان يختلف عن من احتسب التشغيلة (فصل مهام)." });
   }
@@ -615,6 +662,31 @@ export async function reopenOrReverseRun(
 
     await assertPeriodOpen(tx, new Date(`${run.period}-01`));
 
+    // ٠) حارس الاعتمادية التتابعية (carry-in/carry-out): لا يُعاد فتح تشغيلة أقدم مع وجود تشغيلات لاحقة معتمدة
+    const downstreamRuns = await tx
+      .select({
+        id: commissionRuns.id,
+        period: commissionRuns.period,
+        status: commissionRuns.status,
+        notes: commissionRuns.notes,
+      })
+      .from(commissionRuns)
+      .where(gt(commissionRuns.period, run.period))
+      .orderBy(asc(commissionRuns.period), asc(commissionRuns.id))
+      .for("update");
+    const approvedDownstream = downstreamRuns.filter((d) => d.status === "approved");
+    if (approvedDownstream.length > 0) {
+      const periodsList = approvedDownstream.map((d) => d.period).join("، ");
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن إعادة فتح تشغيلة عمولات قبل فك اعتماد التشغيلات اللاحقة",
+          why: `توجد تشغيلات عمولات معتمدة لاحقة (${periodsList}) بُني ترحيلها السالب على نتائج شهر ${run.period}`,
+          doThis: "أعد فتح التشغيلات المعتمدة اللاحقة بالترتيب العكسي أولاً ثم أعد فتح هذه التشغيلة",
+        }),
+      });
+    }
+
     // ١) حارس الالتقاط في مسيّر رواتب معتمد أو مدفوع
     let requiresPayrollRegeneration = false;
     let draftPayrollToClear: { id: number; revisionNo: number } | null = null;
@@ -860,6 +932,20 @@ export async function reopenOrReverseRun(
         version: nextVersion,
       })
       .where(eq(commissionRuns.id, runId));
+
+    for (const draftDownstream of downstreamRuns) {
+      if (draftDownstream.status !== "draft") continue;
+      const curNotes = String(draftDownstream.notes ?? "").trim();
+      if (!curNotes.includes(UPSTREAM_REOPENED_NEEDS_RECOMPUTE_MARKER)) {
+        const nextNotes = curNotes
+          ? `${curNotes} | ${UPSTREAM_REOPENED_NEEDS_RECOMPUTE_MARKER}`
+          : UPSTREAM_REOPENED_NEEDS_RECOMPUTE_MARKER;
+        await tx
+          .update(commissionRuns)
+          .set({ notes: nextNotes })
+          .where(eq(commissionRuns.id, Number(draftDownstream.id)));
+      }
+    }
 
     await logAuditTx(
       tx,

@@ -67,24 +67,10 @@ export default function MonthlyAttendanceReport() {
     );
   }, [d?.rows, search]);
 
-  const rowAdvanceAmount = (r: (typeof filteredRows)[number]): string => {
-    const ext = r as {
-      advances?: { totalDue?: string; totalDeducted?: string };
-      advancesDue?: string;
-      advancesDeducted?: string;
-      advanceDeduction?: string;
-    };
-    return ext.advancesDeducted ?? ext.advances?.totalDeducted ?? ext.advancesDue ?? ext.advances?.totalDue ?? ext.advanceDeduction ?? "0";
-  };
+  const rowAdvanceAmount = (r: (typeof filteredRows)[number]): string =>
+    r.frozen ? r.advancesDeducted : r.advancesDue;
 
-  const rowNetAmount = (r: (typeof filteredRows)[number]): string => {
-    const ext = r as { netPayable?: string; netDue?: string; payrollNet?: string };
-    if (ext.netPayable != null) return ext.netPayable;
-    if (ext.netDue != null) return ext.netDue;
-    if (ext.payrollNet != null) return ext.payrollNet;
-    const adv = D(rowAdvanceAmount(r));
-    return adv.gt(0) ? D(r.totalDue || 0).minus(adv).toFixed(2) : String(r.totalDue || "0");
-  };
+  const rowNetAmount = (r: (typeof filteredRows)[number]): string => r.netPayable;
 
   const filteredTotals = useMemo(() => {
     if (!d) return null;
@@ -108,7 +94,7 @@ export default function MonthlyAttendanceReport() {
       absentDays += Number(r.absentDays || 0);
       reviewDays += Number(r.reviewDays || 0);
       if (r.dueBasis === "exempt") exempt += 1;
-      if ((r as { withoutSchedule?: boolean }).withoutSchedule) withoutSchedule += 1;
+      if (!r.hasOwnSchedule && !r.attendanceExempt) withoutSchedule += 1;
     }
     return {
       ...d.totals,
@@ -296,11 +282,7 @@ export default function MonthlyAttendanceReport() {
                 filteredTotals &&
                 void printMonthlyAttendanceThermal({
                   period: d.period,
-                  rows: filteredRows.map((r) => ({
-                    ...r,
-                    advancesDue: rowAdvanceAmount(r),
-                    netPayable: rowNetAmount(r),
-                  })) as never,
+                  rows: filteredRows,
                   totals: filteredTotals,
                 })
               }
@@ -316,11 +298,7 @@ export default function MonthlyAttendanceReport() {
                 filteredTotals &&
                 printMonthlyAttendance({
                   period: d.period,
-                  rows: filteredRows.map((r) => ({
-                    ...r,
-                    advancesDue: rowAdvanceAmount(r),
-                    netPayable: rowNetAmount(r),
-                  })) as never,
+                  rows: filteredRows,
                   totals: filteredTotals,
                 })
               }

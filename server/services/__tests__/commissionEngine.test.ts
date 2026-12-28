@@ -15,7 +15,13 @@ import * as s from "../../../drizzle/schema";
 import { getDb } from "../../db";
 import { truncateTables } from "./__testUtils__";
 import { computeCommissionRun } from "../commissions/engine";
-import { approveRun, deleteDraft, getRun, unapproveRun } from "../commissions/runs";
+import {
+  approveRun,
+  deleteDraft,
+  getRun,
+  reopenOrReverseRun,
+  unapproveRun,
+} from "../commissions/runs";
 import { assignPlan, createPlan } from "../commissions/plans";
 import { saveTargets } from "../commissions/targets";
 
@@ -343,5 +349,45 @@ describe("commissionEngine — دورة الحياة (I5+I6)", () => {
     await expect(computeCommissionRun("2026-06", COMPUTER)).rejects.toMatchObject({ code: "BAD_REQUEST" });
     const runs = await db().select().from(s.commissionRuns).where(and(eq(s.commissionRuns.period, "2026-06")));
     expect(runs.length).toBe(0);
+  });
+
+  it("حارس الاعتمادية اللاحقة: يمنع إعادة فتح أو احتساب شهر أقدم قبل فك اعتماد اللاحق ويلزم بإعادة الاحتساب", async () => {
+    const d = db();
+    await d.update(s.users).set({ isOwner: true }).where(eq(s.users.id, 1));
+    const OWNER = { userId: 1, branchId: 1, role: "admin", isOwner: true };
+
+    await makeTargetPlanAssigned([11, 15], "2026-01");
+    await saveTargets({ period: "2026-06", rows: [{ employeeId: 11, target: "1000000" }] }, COMPUTER);
+    await saveTargets({ period: "2026-07", rows: [{ employeeId: 11, target: "1000000" }] }, COMPUTER);
+
+    const june = await computeCommissionRun("2026-06", COMPUTER);
+    await approveRun(june.runId, APPROVER);
+    const july = await computeCommissionRun("2026-07", COMPUTER);
+    await approveRun(july.runId, APPROVER);
+
+    // 1) Reopening 2026-06 while 2026-07 is approved is rejected
+    await expect(
+      reopenOrReverseRun(june.runId, OWNER, "تصحيح مبيعات حزيران"),
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+
+    // 2) Computing an earlier missing month (2026-05) while 2026-06/2026-07 are approved is rejected
+    await expect(
+      computeCommissionRun("2026-05", COMPUTER),
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+
+    // 3) Reopen in reverse chronological order: 2026-07 first, then 2026-06
+    await reopenOrReverseRun(july.runId, OWNER, "فك اعتماد تموز لتصحيح حزيران");
+    await reopenOrReverseRun(june.runId, OWNER, "إعادة فتح حزيران للتصحيح");
+
+    // Re-approve 2026-06; 2026-07 draft carries UPSTREAM_REOPENED_NEEDS_RECOMPUTE_MARKER and blocks stale re-approval
+    await approveRun(june.runId, APPROVER);
+    await expect(approveRun(july.runId, APPROVER)).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+    });
+
+    // Recomputing 2026-07 company-wide clears the upstream marker and allows approval
+    await computeCommissionRun("2026-07", COMPUTER);
+    const reapprovedJuly = await approveRun(july.runId, APPROVER);
+    expect(reapprovedJuly.status).toBe("approved");
   });
 });

@@ -235,7 +235,42 @@ describe("Wave 2.1 — Complete Commissions & Targets Lifecycle", () => {
       expect(plansSrc).toContain("export async function replaceAssignment");
       expect(plansSrc).toContain("export async function cancelAssignment");
       expect(plansSrc).toContain("PLAN_UPDATED_NEEDS_RECOMPUTE_MARKER");
+      expect(plansSrc).toContain("UPSTREAM_REOPENED_NEEDS_RECOMPUTE_MARKER");
       expect(plansSrc).toContain("planIsActive: commissionPlans.isActive");
+      // Lock-order guard: updatePlan must lock draft commissionRuns BEFORE commissionPlans (matching computeCommissionRun)
+      const updatePlanSlice = plansSrc.slice(
+        plansSrc.indexOf("export async function updatePlan"),
+        plansSrc.indexOf("export async function setPlanActive"),
+      );
+      expect(updatePlanSlice.indexOf("from(commissionRuns)")).toBeGreaterThan(-1);
+      expect(updatePlanSlice.indexOf("from(commissionPlans)")).toBeGreaterThan(-1);
+      expect(updatePlanSlice.indexOf("from(commissionRuns)")).toBeLessThan(
+        updatePlanSlice.indexOf("from(commissionPlans)"),
+      );
+
+      // Downstream carry-in guard: reopenOrReverseRun and computeCommissionRun block when later approved runs exist and mark later drafts
+      const runsSrc = readFileSync(
+        path.resolve(process.cwd(), "server/services/commissions/runs.ts"),
+        "utf8",
+      );
+      const reopenSlice = runsSrc.slice(
+        runsSrc.indexOf("export async function reopenOrReverseRun"),
+        runsSrc.indexOf("export async function deleteDraft"),
+      );
+      expect(reopenSlice).toContain("gt(commissionRuns.period, run.period)");
+      expect(reopenSlice).toContain("UPSTREAM_REOPENED_NEEDS_RECOMPUTE_MARKER");
+      const approveSlice = runsSrc.slice(
+        runsSrc.indexOf("export async function approveRunInTx"),
+        runsSrc.indexOf("export async function approveRun("),
+      );
+      expect(approveSlice).toContain("lt(commissionRuns.period, run.period)");
+      expect(approveSlice).toContain("gt(commissionRuns.period, run.period)");
+      expect(approveSlice).toContain("UPSTREAM_REOPENED_NEEDS_RECOMPUTE_MARKER");
+      const computeSlice = engineSrc.slice(
+        engineSrc.indexOf("export async function computeCommissionRun"),
+      );
+      expect(computeSlice).toContain("gt(commissionRuns.period, p)");
+      expect(computeSlice).toContain("UPSTREAM_REOPENED_NEEDS_RECOMPUTE_MARKER");
       expect(routerSrc).toContain("replaceAssignment: commissionsWriteProcedure");
       expect(routerSrc).toContain("cancelAssignment: commissionsWriteProcedure");
     });

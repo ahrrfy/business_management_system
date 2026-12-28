@@ -1520,7 +1520,7 @@ export async function createTermination(
         }),
       });
     }
-    const [existingCompletedTerm] = await tx
+    const [overlappingCompletedTerm] = await tx
       .select({
         id: employeeTerminations.id,
         lastDay: employeeTerminations.lastDay,
@@ -1531,19 +1531,29 @@ export async function createTermination(
           eq(employeeTerminations.employeeId, input.employeeId),
           eq(employeeTerminations.status, "completed"),
           isNull(employeeTerminations.recognitionReversedAt),
+          gte(employeeTerminations.lastDay, input.lastDay),
         ),
       )
       .for("share")
       .limit(1);
-    if (existingCompletedTerm || emp.employmentStatus === "terminated") {
+    if (emp.employmentStatus === "terminated" || overlappingCompletedTerm) {
       throw new TRPCError({
         code: "CONFLICT",
         message: appErrorMessage({
-          what: "الموظف منتهي الخدمة مسبقاً",
-          why: existingCompletedTerm
-            ? `يوجد إجراء إنهاء خدمة مكتمل وسارٍ (#${existingCompletedTerm.id} بتاريخ ${existingCompletedTerm.lastDay}) لهذا الموظف`
-            : "حالة الموظف الوظيفية مسجّلة مسبقاً «منتهي الخدمة»",
-          doThis: "لا يمكن إنشاء معاملة إنهاء خدمة جديدة لموظف منتهية خدمته بالفعل",
+          what:
+            emp.employmentStatus === "terminated"
+              ? "الموظف منتهي الخدمة مسبقاً"
+              : "تاريخ آخر يوم عمل يتداخل مع إنهاء خدمة مكتمل سابق",
+          why:
+            emp.employmentStatus === "terminated"
+              ? overlappingCompletedTerm
+                ? `يوجد إجراء إنهاء خدمة مكتمل وسارٍ (#${overlappingCompletedTerm.id} بتاريخ ${overlappingCompletedTerm.lastDay}) لهذا الموظف`
+                : "حالة الموظف الوظيفية مسجّلة مسبقاً «منتهي الخدمة»"
+              : `يوجد إجراء إنهاء خدمة مكتمل وسارٍ (#${overlappingCompletedTerm!.id} بتاريخ ${overlappingCompletedTerm!.lastDay}) يغطي تاريخ ${input.lastDay} لفترة خدمة سابقة`,
+          doThis:
+            emp.employmentStatus === "terminated"
+              ? "لا يمكن إنشاء معاملة إنهاء خدمة جديدة لموظف منتهية خدمته بالفعل"
+              : "اختر تاريخ آخر يوم عمل لاحقاً لتاريخ إنهاء الخدمة السابق في فترة الخدمة الحالية",
         }),
       });
     }
@@ -2226,25 +2236,43 @@ export async function completeTerminationTx(
       message: "سجل إنهاء الخدمة غير موجود",
     });
   if (t.status === "completed") throw new Error("إنهاء الخدمة مكتمل مسبقاً");
+  const completedCandidates = await tx
+    .select({
+      id: employeeTerminations.id,
+      lastDay: employeeTerminations.lastDay,
+      status: employeeTerminations.status,
+      recognitionReversedAt: employeeTerminations.recognitionReversedAt,
+    })
+    .from(employeeTerminations)
+    .where(
+      and(
+        eq(employeeTerminations.employeeId, expectedEmployeeId),
+        eq(employeeTerminations.status, "completed"),
+        isNull(employeeTerminations.recognitionReversedAt),
+        gte(employeeTerminations.lastDay, t.lastDay),
+      ),
+    )
+    .for("share");
+  const existingCompleted = completedCandidates.find(
+    (row) =>
+      row.status === "completed" &&
+      row.recognitionReversedAt == null &&
+      Number(row.id) !== Number(t.id) &&
+      String(row.lastDay).slice(0, 10) >= String(t.lastDay).slice(0, 10),
+  );
   if (emp.employmentStatus === "terminated") {
-    if (!options?.allowManuallyTerminatedWithoutCompleted) {
+    if (!options?.allowManuallyTerminatedWithoutCompleted || existingCompleted) {
       throw new Error("الموظف منتهي الخدمة مسبقاً");
     }
-    const [existingCompleted] = await tx
-      .select({ id: employeeTerminations.id })
-      .from(employeeTerminations)
-      .where(
-        and(
-          eq(employeeTerminations.employeeId, expectedEmployeeId),
-          eq(employeeTerminations.status, "completed"),
-          isNull(employeeTerminations.recognitionReversedAt),
-        ),
-      )
-      .for("share")
-      .limit(1);
-    if (existingCompleted) {
-      throw new Error("الموظف منتهي الخدمة مسبقاً");
-    }
+  } else if (existingCompleted) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: "تاريخ آخر يوم عمل يتداخل مع إنهاء خدمة مكتمل سابق",
+        why: `يوجد إجراء إنهاء خدمة مكتمل وسارٍ (#${existingCompleted.id} بتاريخ ${existingCompleted.lastDay}) يغطي تاريخ ${t.lastDay} لفترة خدمة سابقة`,
+        doThis: "اختر تاريخ آخر يوم عمل لاحقاً لتاريخ إنهاء الخدمة السابق في فترة الخدمة الحالية",
+      }),
+    });
   }
 
   const clearance = await getEmployeeClearance(expectedEmployeeId, scope, tx, {
@@ -2851,6 +2879,32 @@ export async function updatePendingTermination(
           what: "لا يمكن تعديل إجراء إنهاء الخدمة",
           why: "الإجراء مكتمل ومثبت الاستحقاق مسبقاً ولا يُعدَّل إلا وهو بحالة معلّق",
           doThis: "استخدم مسارات عكس الصرف أو عكس الاستحقاق الرسمية للإنهاءات المكتملة",
+        }),
+      });
+    }
+    const [overlappingCompletedTerm] = await tx
+      .select({
+        id: employeeTerminations.id,
+        lastDay: employeeTerminations.lastDay,
+      })
+      .from(employeeTerminations)
+      .where(
+        and(
+          eq(employeeTerminations.employeeId, Number(emp.id)),
+          eq(employeeTerminations.status, "completed"),
+          isNull(employeeTerminations.recognitionReversedAt),
+          gte(employeeTerminations.lastDay, input.lastDay),
+        ),
+      )
+      .for("share")
+      .limit(1);
+    if (overlappingCompletedTerm) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تاريخ آخر يوم عمل يتداخل مع إنهاء خدمة مكتمل سابق",
+          why: `يوجد إجراء إنهاء خدمة مكتمل وسارٍ (#${overlappingCompletedTerm.id} بتاريخ ${overlappingCompletedTerm.lastDay}) يغطي تاريخ ${input.lastDay} لفترة خدمة سابقة`,
+          doThis: "اختر تاريخ آخر يوم عمل لاحقاً لتاريخ إنهاء الخدمة السابق في فترة الخدمة الحالية",
         }),
       });
     }

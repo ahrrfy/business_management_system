@@ -37,6 +37,7 @@ export interface MonthlyRow {
   advancesDue?: string;
   advancesDeducted?: string;
   netPayable?: string;
+  frozen?: boolean;
   reviewDays: number;
 }
 
@@ -58,6 +59,10 @@ export interface MonthlyAttendanceData {
 }
 
 const h2 = (v: string | number) => Number(v).toFixed(2);
+const rowAdvDecimal = (r: MonthlyRow) =>
+  r.frozen
+    ? D(r.advancesDeducted ?? r.advancesDue ?? 0)
+    : D(r.advancesDue ?? r.advancesDeducted ?? 0);
 
 export function printMonthlyAttendance(d: MonthlyAttendanceData): boolean {
   const header = pageHeader(
@@ -78,7 +83,7 @@ export function printMonthlyAttendance(d: MonthlyAttendanceData): boolean {
 
   const hasAnyAdvances =
     D(d.totals.advancesDue ?? 0).gt(0) ||
-    d.rows.some((r) => D(r.advancesDeducted ?? r.advancesDue ?? 0).gt(0));
+    d.rows.some((r) => rowAdvDecimal(r).gt(0));
 
   const table = docTableV2(
     [
@@ -101,7 +106,7 @@ export function printMonthlyAttendance(d: MonthlyAttendanceData): boolean {
       { key: "rev", label: "للمراجعة", width: 46 },
     ],
     d.rows.map((r) => {
-      const advAmt = D(r.advancesDeducted ?? r.advancesDue ?? 0);
+      const advAmt = rowAdvDecimal(r);
       const netAmt = r.netPayable ?? D(r.totalDue).minus(advAmt).toFixed(2);
       return {
         name: r.employeeName,
@@ -167,7 +172,7 @@ export function printMonthlyAttendance(d: MonthlyAttendanceData): boolean {
 export function buildMonthlyAttendanceThermalDoc(d: MonthlyAttendanceData): PrintDoc {
   const hasAnyAdvances =
     D(d.totals.advancesDue ?? 0).gt(0) ||
-    d.rows.some((r) => D(r.advancesDeducted ?? r.advancesDue ?? 0).gt(0));
+    d.rows.some((r) => rowAdvDecimal(r).gt(0));
   const grandAmount = hasAnyAdvances ? (d.totals.netPayable ?? d.totals.totalDue) : d.totals.totalDue;
   return {
     kind: "zreport",
