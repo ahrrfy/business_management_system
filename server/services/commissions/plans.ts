@@ -673,6 +673,40 @@ export async function replaceAssignment(
 }> {
   return withTx(async (tx) => {
     const verifiedActor = await resolveSelfDealingActorTx(tx, actor);
+    const [previewAssign] = await tx
+      .select({ employeeId: commissionAssignments.employeeId })
+      .from(commissionAssignments)
+      .where(eq(commissionAssignments.id, input.assignmentId))
+      .limit(1);
+    if (!previewAssign) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر تصحيح إسناد خطة العمولة",
+          why: `لم يُعثر على سجل إسناد بالمعرّف #${input.assignmentId}`,
+          doThis: "حدّث لوحة الإسناد وتحقق من بقاء الإسناد قبل إعادة المحاولة",
+        }),
+      });
+    }
+
+    // Lock employees BEFORE commissionAssignments to match assignPlan's lock order.
+    const [emp] = await tx
+      .select({ id: employees.id, branchId: employees.branchId, userId: employees.userId })
+      .from(employees)
+      .where(eq(employees.id, previewAssign.employeeId))
+      .for("update")
+      .limit(1);
+    if (!emp) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر تصحيح إسناد خطة العمولة",
+          why: `الموظف المرتبط بالإسناد (#${previewAssign.employeeId}) غير موجود في سجل الموظفين`,
+          doThis: "حدّث الصفحة وراجع ملف الموظف في شاشة الموارد البشرية",
+        }),
+      });
+    }
+
     const [a] = await tx
       .select()
       .from(commissionAssignments)
@@ -685,23 +719,6 @@ export async function replaceAssignment(
           what: "تعذّر تصحيح إسناد خطة العمولة",
           why: `لم يُعثر على سجل إسناد بالمعرّف #${input.assignmentId}`,
           doThis: "حدّث لوحة الإسناد وتحقق من بقاء الإسناد قبل إعادة المحاولة",
-        }),
-      });
-    }
-
-    const [emp] = await tx
-      .select({ id: employees.id, branchId: employees.branchId, userId: employees.userId })
-      .from(employees)
-      .where(eq(employees.id, a.employeeId))
-      .for("update")
-      .limit(1);
-    if (!emp) {
-      throw new TRPCError({
-        code: "NOT_FOUND",
-        message: appErrorMessage({
-          what: "تعذّر تصحيح إسناد خطة العمولة",
-          why: `الموظف المرتبط بالإسناد (#${a.employeeId}) غير موجود في سجل الموظفين`,
-          doThis: "حدّث الصفحة وراجع ملف الموظف في شاشة الموارد البشرية",
         }),
       });
     }
@@ -840,6 +857,40 @@ export async function cancelAssignment(
 }> {
   return withTx(async (tx) => {
     const verifiedActor = await resolveSelfDealingActorTx(tx, actor);
+    const [previewAssign] = await tx
+      .select({ employeeId: commissionAssignments.employeeId })
+      .from(commissionAssignments)
+      .where(eq(commissionAssignments.id, input.assignmentId))
+      .limit(1);
+    if (!previewAssign) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر إلغاء إسناد خطة العمولة",
+          why: `لم يُعثر على سجل إسناد بالمعرّف #${input.assignmentId}`,
+          doThis: "حدّث لوحة الإسناد وتحقق مما إذا كان الإسناد قد أُلغي مسبقاً",
+        }),
+      });
+    }
+
+    // Lock employees BEFORE commissionAssignments to match assignPlan's lock order.
+    const [emp] = await tx
+      .select({ id: employees.id, branchId: employees.branchId, userId: employees.userId })
+      .from(employees)
+      .where(eq(employees.id, previewAssign.employeeId))
+      .for("update")
+      .limit(1);
+    if (!emp) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر إلغاء إسناد خطة العمولة",
+          why: `الموظف المرتبط بالإسناد (#${previewAssign.employeeId}) غير موجود في سجل الموظفين`,
+          doThis: "حدّث الصفحة وراجع ملف الموظف في شاشة الموارد البشرية",
+        }),
+      });
+    }
+
     const [a] = await tx
       .select()
       .from(commissionAssignments)
@@ -852,23 +903,6 @@ export async function cancelAssignment(
           what: "تعذّر إلغاء إسناد خطة العمولة",
           why: `لم يُعثر على سجل إسناد بالمعرّف #${input.assignmentId}`,
           doThis: "حدّث لوحة الإسناد وتحقق مما إذا كان الإسناد قد أُلغي مسبقاً",
-        }),
-      });
-    }
-
-    const [emp] = await tx
-      .select({ id: employees.id, branchId: employees.branchId, userId: employees.userId })
-      .from(employees)
-      .where(eq(employees.id, a.employeeId))
-      .for("update")
-      .limit(1);
-    if (!emp) {
-      throw new TRPCError({
-        code: "NOT_FOUND",
-        message: appErrorMessage({
-          what: "تعذّر إلغاء إسناد خطة العمولة",
-          why: `الموظف المرتبط بالإسناد (#${a.employeeId}) غير موجود في سجل الموظفين`,
-          doThis: "حدّث الصفحة وراجع ملف الموظف في شاشة الموارد البشرية",
         }),
       });
     }

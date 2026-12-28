@@ -11,7 +11,7 @@
  * ========================================================================== */
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
-import { and, desc, eq, inArray, isNotNull, isNull, gte, ne, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import Decimal from "decimal.js";
 import { fullEmployeeName } from "@shared/hr";
 import {
@@ -888,7 +888,11 @@ export async function getEmployeeCommissionSummary(
       .where(
         and(
           eq(commissionAssignments.employeeId, employeeId),
-          isNull(commissionAssignments.effectiveTo),
+          lte(commissionAssignments.effectiveFrom, p),
+          or(
+            isNull(commissionAssignments.effectiveTo),
+            gte(commissionAssignments.effectiveTo, p),
+          ),
         ),
       )
       .orderBy(desc(commissionAssignments.effectiveFrom))

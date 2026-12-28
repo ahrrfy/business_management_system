@@ -355,7 +355,7 @@ describe("PR-1 Wave 1.1 UI regressions (MyWork, HR Penalties, HR Contracts, Digi
     host.remove();
   });
 
-  it("MyWork keeps all kind filter chips visible when clicking one kind chip and never sends kind to server", () => {
+  it("MyWork keeps all kind filter chips visible via unfiltered chip query while sending kind to server for pagination", () => {
     uiState.inboxKinds = ["hrEnterprise.penalty.approve", "hrEnterprise.contract.approve"];
     uiState.inboxRows = [
       makeDecisionRow({ id: 101, kind: "hrEnterprise.penalty.approve", title: "عقوبة موظف #101" }),
@@ -385,10 +385,13 @@ describe("PR-1 Wave 1.1 UI regressions (MyWork, HR Penalties, HR Contracts, Digi
     // ALL 4 chips remain visible with original unfiltered counts!
     expect(chips().length).toBe(4);
     expect(chips().some((b) => b.textContent?.includes("عقوبة"))).toBe(true);
-    // Every inbox query call kept `kind` absent (never sent to server)
-    for (const input of uiState.inboxInputs) {
-      expect(input).not.toHaveProperty("kind");
-    }
+    // Server receives kind filter on the paginated inbox query AND unfiltered chip metadata query keeps chips intact
+    expect(
+      uiState.inboxInputs.some((input) => input.kind === "hrEnterprise.contract.approve"),
+    ).toBe(true);
+    expect(
+      uiState.inboxInputs.some((input) => input.kind == null),
+    ).toBe(true);
   });
 
   it("EmployeePenaltiesTab wraps table in ScrollTableShell, constrains status/allocation cells, and lets Owner resolve historical attestations", () => {
