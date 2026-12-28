@@ -94,7 +94,7 @@ describe("Wave 4 — Finance, Treasury, Shifts, Vouchers, Month-Close & Live Pro
   describe("2. Month-close readiness", () => {
     it("filters PENDING status on vouchers, maps MEDIUM purchase blockers to WARN, surfaces pending expenses, and respects approved historical missed-day exceptions", () => {
       const src = readRepoFile("server/services/reports/monthCloseReadiness.ts");
-      expect(src).toContain('eq(receipts.status, "PENDING")');
+      expect(src).toContain('inArray(receipts.status, ["PENDING", "COMPLETED"])');
       expect(src).toContain('blocker.severity === "MEDIUM"');
       expect(src).toContain('? ("WARN" as const)');
       expect(src).toContain("pendingExpenses");

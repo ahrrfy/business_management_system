@@ -123,6 +123,8 @@ export interface RequestAdjustmentInput {
    * ثانٍ (اقتراح تقرير المراجعة P2-#1، ٢٥/٨). الحمولةُ المختلفة على نفس المفتاح تُرفَض CONFLICT.
    */
   clientRequestId?: string | null;
+  /** يمنع فتح طلب ثانٍ معلّق لنفس الصنف والفرع من مسارات الواجهة/الراوتر. */
+  rejectDuplicatePending?: boolean;
 }
 
 function assertRequesterBranch(branchId: number, actor: Actor): void {
@@ -258,29 +260,31 @@ export async function requestStockAdjustment(
     }
     // حارس منع تكرار طلب تسوية معلّق لنفس الصنف والفرع: طلبان معلّقان يلتقطان نفس الرصيد،
     // فاعتماد الأول يحرّك المخزون ويترك الثاني عالقاً في تعارض CONFLICT داخل /my-work.
-    const existingPending = (
-      await tx
-        .select({ id: stockAdjustmentRequests.id })
-        .from(stockAdjustmentRequests)
-        .where(
-          and(
-            eq(stockAdjustmentRequests.branchId, input.branchId),
-            eq(stockAdjustmentRequests.variantId, input.variantId),
-            eq(stockAdjustmentRequests.status, "PENDING_APPROVAL"),
-          ),
-        )
-        .for("update")
-        .limit(1)
-    )[0];
-    if (existingPending) {
-      throw new TRPCError({
-        code: "CONFLICT",
-        message: appErrorMessage({
-          what: "تعذّر فتح طلب تسوية مخزون مكرر",
-          why: `يوجد بالفعل طلب تسوية مخزون معلّق (#${existingPending.id}) لنفس الصنف في هذا الفرع؛ فتح طلب ثانٍ يلتقط نفس الرصيد ويجعل الطلب الثاني غير قابل للاعتماد بعد تنفيذ الأول`,
-          doThis: `احسم الطلب المعلّق #${existingPending.id} (اعتماداً أو رفضاً أو سحباً من المنشئ) من شاشة «طلبات تسوية المخزون» ثم أعد المحاولة`,
-        }),
-      });
+    if (input.rejectDuplicatePending) {
+      const existingPending = (
+        await tx
+          .select({ id: stockAdjustmentRequests.id })
+          .from(stockAdjustmentRequests)
+          .where(
+            and(
+              eq(stockAdjustmentRequests.branchId, input.branchId),
+              eq(stockAdjustmentRequests.variantId, input.variantId),
+              eq(stockAdjustmentRequests.status, "PENDING_APPROVAL"),
+            ),
+          )
+          .for("update")
+          .limit(1)
+      )[0];
+      if (existingPending) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "تعذّر فتح طلب تسوية مخزون مكرر",
+            why: `يوجد بالفعل طلب تسوية مخزون معلّق (#${existingPending.id}) لنفس الصنف في هذا الفرع؛ فتح طلب ثانٍ يلتقط نفس الرصيد ويجعل الطلب الثاني غير قابل للاعتماد بعد تنفيذ الأول`,
+            doThis: `احسم الطلب المعلّق #${existingPending.id} (اعتماداً أو رفضاً أو سحباً من المنشئ) من شاشة «طلبات تسوية المخزون» ثم أعد المحاولة`,
+          }),
+        });
+      }
     }
     // C1 (مراجعة عدائية): لقطة الرصيد الحاليّ لحظة الطلب — يُكشَف بها الانحراف عند الاعتماد.
     const cur = (

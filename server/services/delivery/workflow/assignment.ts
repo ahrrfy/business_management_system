@@ -228,21 +228,12 @@ export async function mutateWorkflowAssignment(
           );
       } else if (input.action === "declareReturn") {
         for (const member of members) {
-          if (
-            member.parcelStatus === "DELIVERED" ||
-            member.courierDeliveredAt != null ||
-            money(member.counterSettledAmount ?? "0").gt(0)
-          ) {
-            throw fulfillmentError(
-              "لا يمكن إعلان رجوع طرد ثبت تسليمه؛ استخدم التراجع عن التسليم أو مرتجع المبيعات",
-            );
-          }
           const rights = await returnCarrierRightsTx(tx, [member.id]);
           if (money(member.collectedAmount).gt(0) || rights.cash.gt(0)) {
             if (
               member.returnDeclaredAt != null ||
-              !["DISPATCHED", "PARTIAL"].includes(member.status) ||
-              ["CANCELLED", "RETURNED", "DELIVERED"].includes(member.parcelStatus)
+              !["DISPATCHED", "PARTIAL", "DELIVERED"].includes(member.status) ||
+              ["CANCELLED", "RETURNED"].includes(member.parcelStatus)
             )
               throw fulfillmentError("الإرسالية لا تقبل إعلان رجوع جديد");
             await tx
@@ -265,7 +256,16 @@ export async function mutateWorkflowAssignment(
                 releasedExposure: "0.00",
               },
             });
-          } else
+          } else {
+            if (
+              member.parcelStatus === "DELIVERED" ||
+              member.courierDeliveredAt != null ||
+              money(member.counterSettledAmount ?? "0").gt(0)
+            ) {
+              throw fulfillmentError(
+                "لا يمكن إعلان رجوع طرد ثبت تسليمه؛ استخدم التراجع عن التسليم أو مرتجع المبيعات",
+              );
+            }
             await declareConsignmentReturn(
               {
                 consignmentId: member.id,
@@ -276,6 +276,7 @@ export async function mutateWorkflowAssignment(
               tx,
               { shipmentMember: true },
             );
+          }
         }
       } else {
         const leader = members.find((c) => c.id === consignmentId);

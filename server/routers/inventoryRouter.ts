@@ -501,6 +501,7 @@ export const inventoryRouter = router({
           reason: input.reason ?? null,
           attachmentUrl: input.attachmentUrl ?? null,
           clientRequestId: input.clientRequestId ?? null,
+          rejectDuplicatePending: true,
         },
         { userId: ctx.user.id, branchId: ctx.user.branchId ?? 1, role: ctx.user.role },
       );

@@ -1472,13 +1472,27 @@ export async function loadWorkflowPreviewTx(
     declareReturn: [
       Boolean(cn) &&
         operationalMembers.length > 0 &&
-        operationalMembers.every(
-          (member) =>
+        operationalMembers.every((member) => {
+          const retMember = returnMembers.find(
+            (rm) => rm.consignmentId === member.id,
+          );
+          const hasCarrierCashCustody =
+            money(member.collectedAmount ?? "0").gt(0) ||
+            money(retMember?.cashInCourierCustody ?? "0").gt(0);
+          if (hasCarrierCashCustody) {
+            return (
+              member.returnDeclaredAt == null &&
+              ["DISPATCHED", "PARTIAL", "DELIVERED"].includes(member.status) &&
+              !["CANCELLED", "RETURNED"].includes(member.parcelStatus)
+            );
+          }
+          return (
             member.returnDeclaredAt == null &&
             member.parcelStatus !== "DELIVERED" &&
             member.courierDeliveredAt == null &&
-            money(member.counterSettledAmount ?? "0").isZero(),
-        ) &&
+            money(member.counterSettledAmount ?? "0").isZero()
+          );
+        }) &&
         !returnMembers.every((member) => member.received),
       "لا توجد شحنة بالطريق تقبل إعلان رجوع",
     ],

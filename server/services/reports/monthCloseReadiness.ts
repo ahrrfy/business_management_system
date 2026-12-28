@@ -238,7 +238,7 @@ async function countRecognizedAccruedSettlements(
         SUBSTRING(r.internalNote, CHAR_LENGTH('@SYSTEM_PAYMENT_REQUEST:') + 1) AS payload
       FROM receipts r
       WHERE r.receiptApprovalStatus = 'PENDING_APPROVAL'
-        AND r.receiptStatus = 'PENDING'
+        AND r.receiptStatus IN ('PENDING', 'COMPLETED')
         AND r.voucherNumber IS NOT NULL
         AND COALESCE(r.voucherDate, DATE(r.createdAt)) <= ${to}
         AND r.internalNote LIKE '@SYSTEM_PAYMENT_REQUEST:%'
@@ -416,7 +416,7 @@ export async function getMonthCloseReadiness(
   const pendingVoucherWhere = withBranch(
     and(
       eq(receipts.approvalStatus, "PENDING_APPROVAL"),
-      eq(receipts.status, "PENDING"),
+      inArray(receipts.status, ["PENDING", "COMPLETED"]),
       isNotNull(receipts.voucherNumber),
       sql`COALESCE(${receipts.voucherDate}, DATE(${receipts.createdAt})) <= ${to}`,
     ) as SQL,

@@ -259,6 +259,21 @@ export async function createQuotation(input: CreateQuotationInput, actor: Actor,
             }),
           });
         }
+        if (
+          sourceRequest.status === "QUOTED" &&
+          prevQuote != null &&
+          prevQuote.status !== "EXPIRED" &&
+          prevQuote.status !== "REJECTED"
+        ) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: "تعذّر إنشاء العرض الرسمي",
+              why: `صدر للطلب عرض رسمي قائم بالفعل (${prevQuote.quoteNumber})`,
+              doThis: "افتح العرض الرسمي المرتبط، أو أعد حالة الطلب إلى «تم التواصل» لإصدار عرض تسعير بديل",
+            }),
+          });
+        }
         if (prevQuote) {
           supersededQuotation = {
             id: Number(prevQuote.id),

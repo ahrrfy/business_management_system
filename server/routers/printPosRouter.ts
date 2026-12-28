@@ -724,10 +724,6 @@ export const printPosRouter = router({
             ? "MIXED"
             : requestedCancelMethod;
 
-      const paidDec = money(inv.paidAmount ?? "0");
-      const involvesCardRail =
-        paidDec.gt(0) &&
-        (effectiveCancelMethod === "CARD" || effectiveCancelMethod === "MIXED");
       const cancelPayload = {
         invoiceId: input.invoiceId,
         refundPaymentMethod: effectiveCancelMethod,
@@ -736,13 +732,6 @@ export const printPosRouter = router({
         clientRequestId: input.clientRequestId,
       };
       try {
-        if (involvesCardRail && !actor.isOwner) {
-          throw new OperationalApprovalRequiredError({
-            result: "APPROVAL_REQUIRED",
-            reason: "رد البطاقة ينفذه المراجع المستقل بعد قبول طلب الإلغاء",
-            approvalOperation: "salesControl.requestCancel",
-          });
-        }
         const res = await cancelSale(
           { ...cancelPayload, enforceOperationalDecision: true },
           actor,
