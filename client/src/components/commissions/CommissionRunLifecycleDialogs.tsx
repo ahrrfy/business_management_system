@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { CheckSquare, Printer, Receipt, ShieldCheck, Square, Undo2, Unlock } from "lucide-react";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { Button } from "@/components/ui/button";
@@ -531,14 +531,19 @@ export function CommissionReverseDisburseDialog({
     [run?.lines],
   );
 
+  const initContextRef = useRef({ isOwner, paidLines });
+  initContextRef.current = { isOwner, paidLines };
+
+  const runId = run?.id ?? null;
   useEffect(() => {
     if (!open) return;
-    setRail(createInitialEmployeePaymentRailValue(isOwner));
+    const ctx = initContextRef.current;
+    setRail(createInitialEmployeePaymentRailValue(ctx.isOwner));
     setBranchId("");
     setReason("");
     setRequestKey(crypto.randomUUID());
-    setSelectedLineIds(paidLines.map((l) => Number(l.id)));
-  }, [open, isOwner, paidLines]);
+    setSelectedLineIds(ctx.paidLines.map((l) => Number(l.id)));
+  }, [open, runId]);
 
   const isDrawerMode =
     rail.paymentMethod === "CASH" && rail.cashBucket === "DRAWER";
