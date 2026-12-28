@@ -23,6 +23,8 @@ import { ErrorState, LoadingState } from "@/components/PageState";
 import { RowActions, type RowAction } from "@/components/list";
 import { canSeeGate, type RoleGate } from "@/lib/navVisibility";
 import { DispatchDialog, type DispatchParty } from "@/components/delivery/DispatchDialog";
+import { canSwitchInvoiceDelivery, InvoiceDeliverySwitchDialog } from "@/components/delivery/InvoiceDeliverySwitchDialog";
+import { InvoiceDispatchDialog } from "@/components/delivery/InvoiceDispatchDialog";
 import { DeliveryDepartureOverlay, type DeliveryDepartureData } from "@/components/delivery/DeliveryDepartureOverlay";
 import { MarkPickedUpDialog } from "@/components/delivery/MarkPickedUpDialog";
 import { ManagerApprovalDialog } from "@/components/reception/ManagerApprovalDialog";
@@ -38,7 +40,7 @@ import { printDeliverySlip, printReadyOrderLabel } from "@/lib/printing/delivery
 import { preopenShippingLabelWindow } from "@/lib/printing/shippingLabel";
 import { preopenDocumentWindow, printReceipt } from "@/lib/printing/print";
 import { invoiceToReceipt } from "@/lib/printing/invoiceReceipt";
-import { printDeliveryFeeRefundReceipt, printInvoicePaymentReceipt } from "@/lib/printing/cashierLifecycleReceipts";
+import { printDeliveryFeeHeldReceipt, printDeliveryFeeRefundReceipt, printInvoicePaymentReceipt } from "@/lib/printing/cashierLifecycleReceipts";
 import { D, fmt, fmtInt, positiveDiff, round2 } from "@/lib/money";
 import { openWhatsApp } from "@/lib/whatsapp";
 import { notify } from "@/lib/notify";
@@ -272,6 +274,8 @@ export default function ReceptionOrderQueue({
   const [departureData, setDepartureData] = useState<DeliveryDepartureData | null>(null);
   const [cancelWorkOrderId, setCancelWorkOrderId] = useState<number | null>(null);
   const [reverseTarget, setReverseTarget] = useState<QueueRow | null>(null);
+  const [invoiceSwitchTarget, setInvoiceSwitchTarget] = useState<QueueRow | null>(null);
+  const [invoiceDispatchTarget, setInvoiceDispatchTarget] = useState<QueueRow | null>(null);
 
   const invalidateAll = () => {
     void utils.workOrders?.list?.invalidate?.();
@@ -370,10 +374,16 @@ export default function ReceptionOrderQueue({
     },
   });
   const setDeliveryMethod = trpc.workOrders.setDeliveryMethod.useMutation({
-    onSuccess: (r) => {
+    onSuccess: (r, vars) => {
       const snap = reclassifyPrintRef.current;
       reclassifyPrintRef.current = null;
-      notify.ok("حُدِّثت طريقة التسليم", Number(r.refundedFee) > 0 ? `رُدّت أمانة الأجرة ${fmt(r.refundedFee)} د.ع نقداً للزبون` : undefined);
+      const summary =
+        Number(r.refundedFee) > 0
+          ? `رُدّت أمانة الأجرة ${fmt(r.refundedFee)} د.ع نقداً للزبون`
+          : Number(r.collectedFee ?? 0) > 0
+            ? `قُبضت أمانة الأجرة ${fmt(r.collectedFee)} د.ع`
+            : undefined;
+      notify.ok("حُدِّثت طريقة التسليم", summary);
       if (snap) {
         if (Number(r.refundedFee) > 0) {
           void printDeliveryFeeRefundReceipt(
@@ -385,6 +395,24 @@ export default function ReceptionOrderQueue({
               paymentMethod: "CASH",
               cashierName: me.data?.name ?? null,
               reason: "تحويل طريقة التسليم إلى استلام مباشر من الفرع",
+            },
+            snap.win ? { into: snap.win } : undefined,
+          );
+        } else if (Number(r.collectedFee ?? 0) > 0) {
+          void printDeliveryFeeHeldReceipt(
+            {
+              receiptNumber: r.feeReceiptId != null ? `DLV-FEE-${r.feeReceiptId}` : null,
+              documentNumber: snap.row.orderNumber,
+              documentKind: "WORK_ORDER",
+              customerName: snap.row.customerName,
+              recipientPhone: vars.deliveryPhone ?? snap.row.deliveryPhone ?? snap.row.customerPhone,
+              deliveryAddress: vars.deliveryAddress ?? snap.row.deliveryAddress,
+              deliveryGovernorate: vars.governorate ?? null,
+              amount: String(r.collectedFee),
+              paymentMethod: vars.deliveryFeeTender?.method ?? "CASH",
+              paymentReference: vars.deliveryFeeTender?.reference ?? null,
+              shiftId: vars.deliveryFeeTender?.shiftId ?? null,
+              cashierName: me.data?.name ?? null,
             },
             snap.win ? { into: snap.win } : undefined,
           );
@@ -722,11 +750,23 @@ export default function ReceptionOrderQueue({
             rows={deliveredRows}
             emptyLabel="لا طلبات مُسلَّمة اليوم بعد."
             canFulfill={false}
+            canReclassify={canReclassify}
+            canDispatch={canDispatch}
             loading={deliveredToday.isLoading}
             error={deliveredToday.isError}
             onRetry={() => { void deliveredToday.refetch(); }}
             canReverseWo={canReverseWo}
             onReverse={setReverseTarget}
+            canSwitchRowDelivery={(row) =>
+              canSwitchInvoiceDelivery(me.data, {
+                status: (row as { invoiceStatus?: string | null }).invoiceStatus ?? "PAID",
+                sourceType: "WORKORDER",
+                shiftType: "RECEPTION",
+                consignmentStatus: row.consignmentStatus,
+              })
+            }
+            onSwitchInvoiceDelivery={setInvoiceSwitchTarget}
+            onDispatchInvoice={setInvoiceDispatchTarget}
           />
         </>
       )}
@@ -812,31 +852,60 @@ export default function ReceptionOrderQueue({
         order={dispatchTarget}
         parties={(parties.data ?? []) as DispatchParty[]}
         pending={dispatch.isPending}
+        externalPaymentChannel="PRINT_POS"
         onClose={() => setDispatchTarget(null)}
-        onConfirm={async ({ partyId, fee, recipientName, recipientPhone, deliveryAddress, notes, assignedUserId, externalTrackingRef, collectCreditOnDelivery, absorbHeldFeeDifferenceByShop }) => {
+        onConfirm={async ({ partyId, fee, feeCollection, recipientName, recipientPhone, deliveryAddress, governorate, notes, assignedUserId, externalTrackingRef, collectCreditOnDelivery, absorbHeldFeeDifferenceByShop, deliveryFeeTender }) => {
           if (!canDispatch || !canReadParties) return;
           const ord = dispatchTarget!;
           const party = (parties.data ?? []).find((p) => p.id === partyId);
           const labelWin = preopenShippingLabelWindow();
           const slipWin = preopenDocumentWindow();
+          const feeWin = feeCollection === "COUNTER" && deliveryFeeTender != null ? preopenDocumentWindow() : null;
           try {
             const r = await dispatch.mutateAsync({
               workOrderId: ord.id,
               partyId,
               deliveryFee: fee,
+              ...(feeCollection ? { feeCollection } : {}),
               recipientName: recipientName || undefined,
               recipientPhone: recipientPhone || undefined,
               deliveryAddress: deliveryAddress || ord.deliveryAddress || undefined,
+              ...(governorate ? { governorate } : {}),
               notes: notes || undefined,
               clientRequestId: crypto.randomUUID(),
               assignedUserId,
               externalTrackingRef,
               collectCreditOnDelivery,
               ...(absorbHeldFeeDifferenceByShop ? { absorbHeldFeeDifferenceByShop: true } : {}),
+              ...(deliveryFeeTender ? { deliveryFeeTender } : {}),
             });
             void printReadyOrderLabel(ord, { partyName: party?.name ?? null, trackingNumber: r.consignmentNumber, cod: r.codAmount, externalTrackingRef, into: labelWin });
             if (slipWin) printDeliverySlip(ord, party, { ...r, externalTrackingRef }, { into: slipWin });
             else printDeliverySlip(ord, party, { ...r, externalTrackingRef });
+            const collectedFeeNum = Number(r.collectedFee ?? 0);
+            if (feeCollection === "COUNTER" && deliveryFeeTender != null && collectedFeeNum > 0) {
+              void printDeliveryFeeHeldReceipt(
+                {
+                  receiptNumber: r.feeReceiptId != null ? `DLV-FEE-${r.feeReceiptId}` : r.consignmentNumber,
+                  documentNumber: ord.orderNumber,
+                  documentKind: "WORK_ORDER",
+                  customerName: recipientName || ord.customerName,
+                  recipientPhone: recipientPhone || ord.deliveryPhone || ord.customerPhone,
+                  deliveryAddress: deliveryAddress || ord.deliveryAddress,
+                  deliveryGovernorate: governorate ?? null,
+                  amount: String(r.collectedFee),
+                  paymentMethod: deliveryFeeTender.method,
+                  paymentReference: deliveryFeeTender.reference ?? null,
+                  shiftId: deliveryFeeTender.shiftId ?? null,
+                  cashierName: me.data?.name ?? null,
+                },
+                feeWin ? { into: feeWin } : undefined,
+              ).catch(() => {
+                try { feeWin?.close(); } catch { /* noop */ }
+              });
+            } else if (feeWin) {
+              try { feeWin.close(); } catch { /* noop */ }
+            }
             setDepartureData({
               consignmentNumber: r.consignmentNumber,
               orderNumber: ord.orderNumber,
@@ -848,11 +917,12 @@ export default function ReceptionOrderQueue({
               courierPhone: party?.phone,
               codAmount: r.codAmount,
               deliveryFee: fee,
-              feeCollection: ord.deliveryFeeCollection ?? "COURIER",
+              feeCollection: feeCollection ?? ord.deliveryFeeCollection ?? "COURIER",
             });
           } catch {
             labelWin?.close();
             slipWin?.close();
+            feeWin?.close();
           }
         }}
       />
@@ -915,18 +985,93 @@ export default function ReceptionOrderQueue({
       />
 
       <ReclassifyDeliveryDialog
-        order={reclassifyTarget}
+        order={
+          reclassifyTarget
+            ? {
+                ...reclassifyTarget,
+                siblings:
+                  reclassifyTarget.draftId != null
+                    ? {
+                        total: Math.max(1, Number(reclassifyTarget.draftTotalCount ?? 1)),
+                        draftNumber: reclassifyTarget.draftNumber,
+                      }
+                    : null,
+              }
+            : null
+        }
         pending={setDeliveryMethod.isPending}
         onClose={() => setReclassifyTarget(null)}
         onConfirm={(payload) => {
           if (!canReclassify) return;
           const ord = reclassifyTarget!;
-          if (!payload.hasDelivery) {
-            reclassifyPrintRef.current = { win: preopenDocumentWindow(), row: ord };
-          }
+          const needsPrint =
+            !payload.hasDelivery ||
+            Boolean(payload.confirmFeeRefund) ||
+            (payload.deliveryFeeCollection === "COUNTER" && payload.deliveryFeeTender != null);
+          reclassifyPrintRef.current = {
+            win: needsPrint ? preopenDocumentWindow() : null,
+            row: ord,
+          };
           setDeliveryMethod.mutate({ workOrderId: ord.id, ...payload });
         }}
       />
+      {invoiceSwitchTarget && invoiceSwitchTarget.invoiceId != null && (
+        <InvoiceDeliverySwitchDialog
+          invoice={{
+            id: Number(invoiceSwitchTarget.invoiceId),
+            invoiceNumber: invoiceSwitchTarget.invoiceNumber ?? `#${invoiceSwitchTarget.invoiceId}`,
+            branchId: Number(invoiceSwitchTarget.branchId),
+            status: (invoiceSwitchTarget as { invoiceStatus?: string | null }).invoiceStatus ?? "PAID",
+            total: (invoiceSwitchTarget as { invoiceTotal?: string | null }).invoiceTotal ?? invoiceSwitchTarget.salePrice,
+            paidAmount: (invoiceSwitchTarget as { invoicePaidAmount?: string | null }).invoicePaidAmount ?? "0",
+            returnedTotal: (invoiceSwitchTarget as { invoiceReturnedTotal?: string | null }).invoiceReturnedTotal ?? "0",
+            paymentMode: invoiceSwitchTarget.invoicePaymentMode ?? invoiceSwitchTarget.paymentMode ?? null,
+            customerName: invoiceSwitchTarget.customerName ?? null,
+            customerPhone: invoiceSwitchTarget.customerPhone ?? null,
+            hasDelivery: Boolean(invoiceSwitchTarget.invoiceHasDelivery ?? invoiceSwitchTarget.hasDelivery),
+            deliveryAddress: invoiceSwitchTarget.invoiceDeliveryAddress ?? invoiceSwitchTarget.deliveryAddress ?? null,
+            deliveryPhone: invoiceSwitchTarget.invoiceDeliveryPhone ?? invoiceSwitchTarget.deliveryPhone ?? null,
+            deliveryGovernorate: invoiceSwitchTarget.invoiceDeliveryGovernorate ?? null,
+            plannedDeliveryFee: invoiceSwitchTarget.invoicePlannedDeliveryFee ?? invoiceSwitchTarget.deliveryCost ?? "0.00",
+            deliveryFeeCollection: (invoiceSwitchTarget.invoiceDeliveryFeeCollection ?? invoiceSwitchTarget.deliveryFeeCollection ?? "COURIER") as "COURIER" | "COUNTER" | "SHOP",
+          }}
+          open
+          onOpenChange={(open) => {
+            if (!open) setInvoiceSwitchTarget(null);
+          }}
+          onCompleted={() => {
+            void active.refetch();
+            void deliveredToday.refetch();
+            invalidateAll();
+          }}
+        />
+      )}
+      {invoiceDispatchTarget && invoiceDispatchTarget.invoiceId != null && (
+        <InvoiceDispatchDialog
+          invoice={{
+            id: Number(invoiceDispatchTarget.invoiceId),
+            invoiceNumber: invoiceDispatchTarget.invoiceNumber ?? `#${invoiceDispatchTarget.invoiceId}`,
+            branchId: Number(invoiceDispatchTarget.branchId),
+            total: (invoiceDispatchTarget as { invoiceTotal?: string | null }).invoiceTotal ?? invoiceDispatchTarget.salePrice,
+            paidAmount: (invoiceDispatchTarget as { invoicePaidAmount?: string | null }).invoicePaidAmount ?? "0",
+            returnedTotal: (invoiceDispatchTarget as { invoiceReturnedTotal?: string | null }).invoiceReturnedTotal ?? "0",
+            paymentMode: invoiceDispatchTarget.invoicePaymentMode ?? invoiceDispatchTarget.paymentMode ?? null,
+            customerName: invoiceDispatchTarget.customerName ?? null,
+            customerPhone: invoiceDispatchTarget.customerPhone ?? null,
+            deliveryAddress: invoiceDispatchTarget.invoiceDeliveryAddress ?? invoiceDispatchTarget.deliveryAddress ?? null,
+            governorate: invoiceDispatchTarget.invoiceDeliveryGovernorate ?? null,
+          }}
+          open
+          onOpenChange={(open) => {
+            if (!open) setInvoiceDispatchTarget(null);
+          }}
+          onCompleted={() => {
+            void active.refetch();
+            void deliveredToday.refetch();
+            invalidateAll();
+          }}
+        />
+      )}
 
       {cancelWorkOrderId != null && <WorkOrderQuickCancelDialog workOrderId={cancelWorkOrderId} onOpenChange={(v) => { if (!v) setCancelWorkOrderId(null); }} onSuccess={() => { setCancelWorkOrderId(null); void active.refetch(); invalidateAll(); }} />}
       {reverseTarget && <ReverseDeliveryRequestDialog workOrderId={reverseTarget.id} orderNumber={reverseTarget.orderNumber} title={reverseTarget.title} defaultOpen hideTrigger onOpenChange={(v) => { if (!v) setReverseTarget(null); }} onRequested={() => { setReverseTarget(null); void active.refetch(); void deliveredToday.refetch(); invalidateAll(); }} />}
@@ -1004,7 +1149,7 @@ function buildQueueFamilyStats(allActiveRows: QueueRow[]): Map<string, QueueFami
   return map;
 }
 
-function QueueSection({ title, hideHeader = false, icon: Icon, rows, familyStatsByKey, emptyLabel, canFulfill, canReclassify = false, canDispatch = false, canCancelWo = false, canReverseWo = false, partiesReady = true, loading = false, error = false, onRetry, onDispatch, onPickup, onReclassify, onCancel, onReverse, shelfAudit }: {
+function QueueSection({ title, hideHeader = false, icon: Icon, rows, familyStatsByKey, emptyLabel, canFulfill, canReclassify = false, canDispatch = false, canCancelWo = false, canReverseWo = false, canSwitchRowDelivery, partiesReady = true, loading = false, error = false, onRetry, onDispatch, onPickup, onReclassify, onCancel, onReverse, onSwitchInvoiceDelivery, onDispatchInvoice, shelfAudit }: {
   title: string;
   hideHeader?: boolean;
   icon: LucideIcon;
@@ -1023,8 +1168,11 @@ function QueueSection({ title, hideHeader = false, icon: Icon, rows, familyStats
   onReclassify?: (r: QueueRow) => void;
   canCancelWo?: boolean;
   canReverseWo?: boolean;
+  canSwitchRowDelivery?: (r: QueueRow) => boolean;
   onCancel?: (r: QueueRow) => void;
   onReverse?: (r: QueueRow) => void;
+  onSwitchInvoiceDelivery?: (r: QueueRow) => void;
+  onDispatchInvoice?: (r: QueueRow) => void;
   shelfAudit?: ShelfAuditSelectionProps;
 }) {
   const groups = groupQueueRows(rows, familyStatsByKey);
@@ -1046,7 +1194,7 @@ function QueueSection({ title, hideHeader = false, icon: Icon, rows, familyStats
       ) : (
         <ul className="divide-y">
           {groups.map((group) => !group.isMultiFamily ? (
-            <QueueRowItem key={group.rows[0]!.id} row={group.rows[0]!} canFulfill={canFulfill} canReclassify={canReclassify} canDispatch={canDispatch} canCancelWo={canCancelWo} canReverseWo={canReverseWo} partiesReady={partiesReady} onDispatch={onDispatch} onPickup={onPickup} onReclassify={onReclassify} onCancel={onCancel} onReverse={onReverse} shelfAudit={shelfAudit} />
+            <QueueRowItem key={group.rows[0]!.id} row={group.rows[0]!} canFulfill={canFulfill} canReclassify={canReclassify} canDispatch={canDispatch} canCancelWo={canCancelWo} canReverseWo={canReverseWo} canSwitchRowDelivery={canSwitchRowDelivery} partiesReady={partiesReady} onDispatch={onDispatch} onPickup={onPickup} onReclassify={onReclassify} onCancel={onCancel} onReverse={onReverse} onSwitchInvoiceDelivery={onSwitchInvoiceDelivery} onDispatchInvoice={onDispatchInvoice} shelfAudit={shelfAudit} />
           ) : (
             <li key={group.key}>
               <div className="flex flex-wrap items-center gap-2 bg-muted/30 px-3 py-1.5 text-xs">
@@ -1057,7 +1205,7 @@ function QueueSection({ title, hideHeader = false, icon: Icon, rows, familyStats
                 {group.readyCount < group.totalCount && <span className="text-muted-foreground">لا يُسلَّم الجزء الجاهز إلا بإقرار صريح</span>}
               </div>
               <ul className="divide-y">
-                {group.rows.map((r: QueueRow) => <QueueRowItem key={r.id} row={r} canFulfill={canFulfill} canReclassify={canReclassify} canDispatch={canDispatch} canCancelWo={canCancelWo} canReverseWo={canReverseWo} partiesReady={partiesReady} onDispatch={onDispatch} onPickup={onPickup} onReclassify={onReclassify} onCancel={onCancel} onReverse={onReverse} shelfAudit={shelfAudit} />)}
+                {group.rows.map((r: QueueRow) => <QueueRowItem key={r.id} row={r} canFulfill={canFulfill} canReclassify={canReclassify} canDispatch={canDispatch} canCancelWo={canCancelWo} canReverseWo={canReverseWo} canSwitchRowDelivery={canSwitchRowDelivery} partiesReady={partiesReady} onDispatch={onDispatch} onPickup={onPickup} onReclassify={onReclassify} onCancel={onCancel} onReverse={onReverse} onSwitchInvoiceDelivery={onSwitchInvoiceDelivery} onDispatchInvoice={onDispatchInvoice} shelfAudit={shelfAudit} />)}
               </ul>
             </li>
           ))}
@@ -1115,7 +1263,7 @@ function groupQueueRows(rows: QueueRow[], familyStatsByKey?: ReadonlyMap<string,
   return Array.from(groups.values());
 }
 
-function QueueRowItem({ row: r, canFulfill, canReclassify, canDispatch, canCancelWo = false, canReverseWo = false, partiesReady, onDispatch, onPickup, onReclassify, onCancel, onReverse, shelfAudit }: {
+function QueueRowItem({ row: r, canFulfill, canReclassify, canDispatch, canCancelWo = false, canReverseWo = false, canSwitchRowDelivery, partiesReady, onDispatch, onPickup, onReclassify, onCancel, onReverse, onSwitchInvoiceDelivery, onDispatchInvoice, shelfAudit }: {
   row: QueueRow;
   canFulfill: boolean;
   canReclassify: boolean;
@@ -1126,8 +1274,11 @@ function QueueRowItem({ row: r, canFulfill, canReclassify, canDispatch, canCance
   onReclassify?: (r: QueueRow) => void;
   canCancelWo?: boolean;
   canReverseWo?: boolean;
+  canSwitchRowDelivery?: (r: QueueRow) => boolean;
   onCancel?: (r: QueueRow) => void;
   onReverse?: (r: QueueRow) => void;
+  onSwitchInvoiceDelivery?: (r: QueueRow) => void;
+  onDispatchInvoice?: (r: QueueRow) => void;
   shelfAudit?: ShelfAuditSelectionProps;
 }) {
   const isReady = r.status === "READY";
@@ -1156,6 +1307,35 @@ function QueueRowItem({ row: r, canFulfill, canReclassify, canDispatch, canCance
   }
   if (!isFinal && !hasLiveConsignment && onReclassify) {
     actions.push({ key: "reclassify", kind: "edit", label: "تغيير الطريقة", hidden: !canReclassify, onSelect: () => onReclassify(r), gate: RECLASSIFY_GATE });
+  }
+  if (
+    r.status === "DELIVERED" &&
+    r.invoiceId != null &&
+    !hasLiveConsignment &&
+    !isDeadInvoiceStatus((r as { invoiceStatus?: string | null }).invoiceStatus ?? null)
+  ) {
+    if (onSwitchInvoiceDelivery) {
+      const canSwitchDelivered = canSwitchRowDelivery ? canSwitchRowDelivery(r) : false;
+      actions.push({
+        key: "switch-invoice-delivery",
+        kind: "edit",
+        label: "تحويل / إسناد للتوصيل",
+        icon: Truck,
+        hidden: !canSwitchDelivered,
+        onSelect: () => onSwitchInvoiceDelivery(r),
+      });
+    }
+    if (r.invoiceHasDelivery && onDispatchInvoice) {
+      actions.push({
+        key: "dispatch-invoice",
+        kind: "approve",
+        label: "إسناد لمندوب",
+        icon: Truck,
+        hidden: !canDispatch,
+        onSelect: () => onDispatchInvoice(r),
+        gate: DISPATCH_GATE,
+      });
+    }
   }
   if (!isFinal && !hasLiveConsignment && r.invoiceId == null && onCancel) {
     actions.push({ key: "cancel-wo", kind: "cancel", variant: "destructive", label: "إلغاء الطلب", hidden: !canCancelWo, onSelect: () => onCancel(r), gate: CANCEL_WO_GATE });

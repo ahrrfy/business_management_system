@@ -66,8 +66,14 @@ export async function loadExcessFeeSourceTx(
     throw deliveryRefundError(
       "المصدر يتبع فرعاً آخر؛ اختر رقمه من الفرع الصحيح",
     );
-  if (wo && wo.status !== "READY")
-    throw deliveryRefundError("رد الأجرة قبل التجميع متاح لأمر شغل جاهز فقط");
+  const woEligible =
+    !wo ||
+    ["RECEIVED", "IN_PROGRESS", "READY"].includes(wo.status) ||
+    (wo.status === "DELIVERED" && wo.invoiceId != null);
+  if (!woEligible)
+    throw deliveryRefundError(
+      "رد الأجرة قبل التجميع متاح لأمر شغل نشط أو مسلّم بفاتورة فقط",
+    );
   if (inv && ["RETURNED", "SUPERSEDED"].includes(inv.status))
     throw deliveryRefundError("الفاتورة مغلقة؛ استخدم رد الأجرة بعد المرتجع");
   const woIds = linked.map((r) => Number(r.id));
@@ -141,63 +147,131 @@ export async function loadExcessFeeSourceTx(
     (r) =>
       r.direction === "IN" &&
       r.status === "COMPLETED" &&
-      r.approvalStatus === "APPROVED",
+      r.approvalStatus === "APPROVED" &&
+      Number(r.branchId) === branchId,
   );
-  if (sources.length !== 1 || Number(sources[0].branchId) !== branchId)
+  if (sources.length < 1)
     throw deliveryRefundError(
-      "يجب تحديد إيصال أمانة أصلي واحد مثبت في فرع المصدر",
+      "يجب وجود إيصال أمانة أصلي مثبت في فرع المصدر",
     );
   if (
     feeRows.some(
       (r) =>
         r.direction === "OUT" &&
-        ((r.status === "PENDING" &&
-          r.approvalStatus === "PENDING_APPROVAL" &&
-          Number(r.id) !== options.allowedPendingReceiptId) ||
-          (r.status === "COMPLETED" && r.approvalStatus === "APPROVED")),
+        r.status === "PENDING" &&
+        r.approvalStatus === "PENDING_APPROVAL" &&
+        Number(r.id) !== options.allowedPendingReceiptId,
     )
   )
     throw deliveryRefundError(
-      "الأجرة لها طلب رد معلق أو رد منفذ؛ راجع الإيصالات ولا تنشئ رداً مكرراً",
+      "الأجرة لها طلب رد معلق؛ راجع الإيصالات ولا تنشئ رداً مكرراً",
     );
-  const receipt = sources[0],
-    amount = round2(money(receipt.amount));
+  const completedOutRows = feeRows.filter(
+    (r) =>
+      r.direction === "OUT" &&
+      r.status === "COMPLETED" &&
+      r.approvalStatus === "APPROVED",
+  );
+  const completedOut = completedOutRows.reduce(
+    (sum, r) => sum.plus(money(r.amount)),
+    money(0),
+  );
+  const totalIn = round2(
+    sources.reduce((sum, r) => sum.plus(money(r.amount)), money(0)),
+  );
+  const amount = round2(totalIn.minus(completedOut));
+  if (!amount.gt(0))
+    throw deliveryRefundError("رصيد الأجرة المحتجز صفري أو مسترد بالكامل");
+  const sourceRemaining = sources.map((s) => ({
+    row: s,
+    remaining: round2(money(s.amount)),
+  }));
+  const unmatchedOuts: typeof completedOutRows = [];
+  for (const outRow of completedOutRows) {
+    let remOut = round2(money(outRow.amount));
+    for (const entry of sourceRemaining) {
+      if (!remOut.gt(0)) break;
+      if (entry.row.paymentMethod !== outRow.paymentMethod || !entry.remaining.gt(0))
+        continue;
+      const take = entry.remaining.lt(remOut) ? entry.remaining : remOut;
+      entry.remaining = round2(entry.remaining.minus(take));
+      remOut = round2(remOut.minus(take));
+    }
+    if (remOut.gt(0)) {
+      unmatchedOuts.push({ ...outRow, amount: toDbMoney(remOut) });
+    }
+  }
+  for (const outRow of unmatchedOuts) {
+    let remOut = round2(money(outRow.amount));
+    for (const entry of sourceRemaining) {
+      if (!remOut.gt(0)) break;
+      if (!entry.remaining.gt(0)) continue;
+      const take = entry.remaining.lt(remOut) ? entry.remaining : remOut;
+      entry.remaining = round2(entry.remaining.minus(take));
+      remOut = round2(remOut.minus(take));
+    }
+  }
+  const remainingCashSources = sourceRemaining
+    .filter((e) => e.row.paymentMethod === "CASH" && e.remaining.gt(0))
+    .map((e) => e.row);
+  const hasCashRemaining = remainingCashSources.length > 0;
+  const lastRemainingCash = remainingCashSources[remainingCashSources.length - 1];
+  const cashShiftId =
+    lastRemainingCash?.shiftId == null ? null : Number(lastRemainingCash.shiftId);
   const evidence = await tx
     .select({ amount: accountingEntries.amount })
     .from(accountingEntries)
     .where(
       and(
-        eq(accountingEntries.receiptId, Number(receipt.id)),
+        inArray(
+          accountingEntries.receiptId,
+          sources.map((s) => Number(s.id)),
+        ),
         eq(accountingEntries.entryType, "DELIVERY_FEE_HELD"),
         eq(accountingEntries.branchId, branchId),
       ),
     );
   if (
-    !evidence.reduce((sum, e) => sum.plus(money(e.amount)), money(0)).eq(amount)
+    !evidence.reduce((sum, e) => sum.plus(money(e.amount)), money(0)).eq(totalIn)
   )
     throw deliveryRefundError(
       "إيصال الأجرة لا يطابق قيد أمانة مثبتاً؛ اطلب مراجعة المصدر المحاسبي قبل الرد",
     );
-  if (
-    receipt.workOrderId != null &&
-    linked.find((w) => Number(w.id) === Number(receipt.workOrderId))?.status !==
-      "READY"
-  )
+  const receipt = sources[sources.length - 1];
+  const receiptWo =
+    receipt.workOrderId != null
+      ? linked.find((w) => Number(w.id) === Number(receipt.workOrderId))
+      : undefined;
+  const receiptWoEligible =
+    !receiptWo ||
+    ["RECEIVED", "IN_PROGRESS", "READY"].includes(receiptWo.status) ||
+    (receiptWo.status === "DELIVERED" && receiptWo.invoiceId != null);
+  if (!receiptWoEligible)
     throw deliveryRefundError(
-      "أمر الشغل صاحب الأجرة ليس جاهزاً؛ راجع مصدر الخدمة قبل الرد",
+      "أمر الشغل صاحب الأجرة غير مؤهل؛ راجع مصدر الخدمة قبل الرد",
     );
-  if (!amount.gt(0)) throw deliveryRefundError("رصيد الأجرة الأصلي غير موجب");
   if (!["CASH", "CARD", "TRANSFER", "WALLET"].includes(receipt.paymentMethod))
     throw deliveryRefundError("وسيلة الأجرة لا تدعم الرد قبل التجميع");
-  const collectingShift =
-    receipt.shiftId == null
-      ? undefined
-      : (
-          await tx
-            .select()
-            .from(shifts)
-            .where(eq(shifts.id, Number(receipt.shiftId)))
-        )[0];
+  const cashShiftIds = Array.from(
+    new Set(
+      remainingCashSources
+        .map((s) => (s.shiftId == null ? null : Number(s.shiftId)))
+        .filter((id): id is number => id != null),
+    ),
+  );
+  const collectingShifts = cashShiftIds.length
+    ? await tx.select().from(shifts).where(inArray(shifts.id, cashShiftIds))
+    : [];
+  const collectingShiftById = new Map(
+    collectingShifts.map((sh) => [Number(sh.id), sh]),
+  );
+  const needsManagerApproval =
+    hasCashRemaining &&
+    remainingCashSources.some((s) => {
+      const sh =
+        s.shiftId == null ? undefined : collectingShiftById.get(Number(s.shiftId));
+      return !(sh?.status === "OPEN" && Number(sh.userId) === actor.userId);
+    });
   return {
     sourceKind: input.sourceKind,
     sourceId: input.sourceId,
@@ -208,14 +282,15 @@ export async function loadExcessFeeSourceTx(
     invoiceId,
     workOrderId:
       receipt.workOrderId == null ? null : Number(receipt.workOrderId),
+    sourcesIncludeInv: sources.some((s) =>
+      String(s.referenceNumber ?? "").startsWith("DLV-FEE-INV-"),
+    ),
+    allSourceIds: sources.map((s) => Number(s.id)),
+    hasCashRemaining,
+    cashShiftId,
     receipt,
     amount: toDbMoney(amount),
-    needsManagerApproval:
-      receipt.paymentMethod === "CASH" &&
-      !(
-        collectingShift?.status === "OPEN" &&
-        Number(collectingShift.userId) === actor.userId
-      ),
+    needsManagerApproval,
   };
 }
 
@@ -347,14 +422,11 @@ export async function requestExcessFeeRefund(
     if (replay != null) return { receiptId: replay, replayed: true };
     const preview = await loadExcessFeeSourceTx(tx, input, actor);
     let cash: { shiftId: number } | null = null;
-    if (preview.receipt.paymentMethod === "CASH") {
+    if (preview.hasCashRemaining) {
       cash = await resolveBranchCashShiftTx(
         tx,
         actor.branchId,
-        input.refundShiftId ??
-          (preview.receipt.shiftId == null
-            ? null
-            : Number(preview.receipt.shiftId)),
+        input.refundShiftId ?? preview.cashShiftId,
       );
       await lockCashSourceForUpdate(tx, {
         branchId: actor.branchId,
@@ -373,9 +445,8 @@ export async function requestExcessFeeRefund(
         "تغير إيصال الأجرة أو مبلغها منذ المعاينة؛ أعد مسح المصدر",
       );
     if (
-      (current.needsManagerApproval ||
-        cash?.shiftId !== current.receipt.shiftId) &&
-      current.receipt.paymentMethod === "CASH"
+      current.hasCashRemaining &&
+      (current.needsManagerApproval || cash?.shiftId !== current.cashShiftId)
     ) {
       const manager =
         input.approvedByManagerId == null
@@ -396,7 +467,7 @@ export async function requestExcessFeeRefund(
           "رد النقد خارج وردية قبضك يحتاج اعتماد مدير مختلف موثق",
         );
     }
-    if (current.workOrderId != null) {
+    if (current.workOrderId != null && !current.sourcesIncludeInv) {
       await refundWorkOrderDeliveryFeeHeld(tx, {
         workOrderId: current.workOrderId,
         branchId: actor.branchId,
@@ -410,6 +481,7 @@ export async function requestExcessFeeRefund(
         tx,
         {
           invoiceId: current.invoiceId,
+          ...(current.workOrderId == null ? {} : { workOrderId: current.workOrderId }),
           branchId: actor.branchId,
           sourceNumber: current.number,
           reason: input.reason,

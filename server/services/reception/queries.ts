@@ -182,9 +182,28 @@ export async function listReceptionInvoices(input: ReceptionInvoiceQueueInput) {
           workOrderId: workOrders.id,
           workOrderNumber: workOrders.orderNumber,
           workOrderStatus: workOrders.status,
-          hasDelivery: workOrders.hasDelivery,
-          deliveryAddress: workOrders.deliveryAddress,
-          deliveryPhone: workOrders.deliveryPhone,
+          hasDelivery: sql<boolean>`COALESCE(${invoices.hasDelivery}, ${workOrders.hasDelivery}, false)`,
+          deliveryAddress: sql<string | null>`COALESCE(NULLIF(${invoices.deliveryAddress}, ''), ${workOrders.deliveryAddress})`,
+          deliveryPhone: sql<string | null>`COALESCE(NULLIF(${invoices.deliveryPhone}, ''), ${workOrders.deliveryPhone})`,
+          deliveryGovernorate: invoices.deliveryGovernorate,
+          plannedDeliveryFee: invoices.plannedDeliveryFee,
+          deliveryFeeCollection: invoices.deliveryFeeCollection,
+          deliveryFree: invoices.deliveryFree,
+          deliveryWaivedAmount: invoices.deliveryWaivedAmount,
+          heldDeliveryFee: sql<string>`COALESCE((
+            SELECT SUM(CASE WHEN r.direction = 'IN' THEN r.amount ELSE -r.amount END)
+            FROM receipts r
+            WHERE (
+              (r.invoiceId = ${invoices.id} AND (r.referenceNumber LIKE 'DLV-FEE-INV-%' OR r.referenceNumber LIKE 'DLV-FEE-WO-%'))
+              OR (
+                r.workOrderId IS NOT NULL
+                AND r.referenceNumber = CONCAT('DLV-FEE-WO-', r.workOrderId)
+                AND EXISTS (SELECT 1 FROM workOrders wo_h WHERE wo_h.id = r.workOrderId AND wo_h.invoiceId = ${invoices.id})
+              )
+            )
+              AND r.receiptStatus = 'COMPLETED'
+              AND r.receiptApprovalStatus = 'APPROVED'
+          ), 0.00)`,
           consignmentId: deliveryConsignments.id,
           consignmentNumber: deliveryConsignments.consignmentNumber,
           consignmentStatus: deliveryConsignments.status,

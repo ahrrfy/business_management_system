@@ -1,5 +1,7 @@
 // حوار تعديل تفاصيل أمر الشغل — مستخرج من WorkOrders.tsx لخفض حجم الصفحة.
 import React, { useEffect, useRef, useState } from "react";
+import { Truck } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -62,7 +64,17 @@ type EditForm = {
   channelHandle: string;
 };
 
-export function EditWorkOrderDialog({ workOrderId, onClose, onSaved }: { workOrderId: number | null; onClose: () => void; onSaved: () => void }) {
+export function EditWorkOrderDialog({
+  workOrderId,
+  onClose,
+  onSaved,
+  onSwitchToDelivery,
+}: {
+  workOrderId: number | null;
+  onClose: () => void;
+  onSaved: () => void;
+  onSwitchToDelivery?: () => void;
+}) {
   const detail = trpc.workOrders.get.useQuery({ workOrderId: workOrderId ?? 0 }, { enabled: workOrderId != null });
   const preflight = trpc.workOrders.controlPreflight.useQuery(
     { workOrderId: workOrderId ?? 0 },
@@ -568,6 +580,21 @@ export function EditWorkOrderDialog({ workOrderId, onClose, onSaved }: { workOrd
               </div>
             </div>
             <DialogFooter>
+              {onSwitchToDelivery && !d.consignmentId && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="me-auto gap-1.5"
+                  disabled={update.isPending || requestControl.isPending}
+                  onClick={() => {
+                    onClose();
+                    onSwitchToDelivery();
+                  }}
+                >
+                  <Truck aria-hidden className="size-3.5" />
+                  {d.hasDelivery ? "تعديل التوصيل والدفع" : "تحويل إلى توصيل"}
+                </Button>
+              )}
               <button className="wob-btn wob-btn-ghost" onClick={onClose} disabled={update.isPending || requestControl.isPending}>إلغاء</button>
               <button className="wob-btn wob-btn-primary" disabled={update.isPending || requestControl.isPending || reason.trim().length < 3} onClick={submit}>
                 {update.isPending || requestControl.isPending ? ACTION_LABELS.saving : canDirect ? "حفظ التعديل" : "إرسال طلب التعديل"}

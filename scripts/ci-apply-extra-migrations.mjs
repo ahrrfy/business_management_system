@@ -287,6 +287,8 @@ const EXTRA_MIGRATIONS = [
   "drizzle/migrations/0450_preset_roles_and_collection_shift.sql",
   // PR-2 (0452): توسعة purchaseCharges.status بحالة VOIDED وتحديث قيد chk_purchase_charge_lifecycle بعد 0305.
   "drizzle/migrations/0452_purchase_charges_voided.sql",
+  // 0453: أعمدة خطة التوصيل المسبقة على الفواتير (hasDelivery, deliveryAddress, deliveryPhone, deliveryGovernorate, plannedDeliveryFee, invoiceDeliveryFeeCollection).
+  "drizzle/migrations/0453_invoice_delivery_plan.sql",
 ];
 
 // Production deploys may need one narrowly-scoped, idempotent repair without

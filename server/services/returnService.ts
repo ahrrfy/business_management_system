@@ -41,6 +41,7 @@ import {
   isNull,
   lte,
   ne,
+  or,
   sql,
 } from "drizzle-orm";
 import {
@@ -49,6 +50,7 @@ import {
   deliveryConsignments,
   deliveryLedgerEntries,
   deliveryParties,
+  deliveryShipmentMembers,
   digitalSaleDetails,
   invoiceItemBundleComponents,
   invoiceItemServiceMaterials,
@@ -124,7 +126,10 @@ import {
   assertTreasuryOutException,
   computeDrawerCashBalance,
   lockCashSourceForUpdate,
+  MATERIALIZED_RECEIPT_STATUSES,
 } from "./cash/cashAvailability";
+import { assertNoPendingHeldFeeRefundTx } from "./delivery/feeHeld";
+import { refundHeldInvoiceFeeTx } from "./delivery/returns";
 import {
   effectiveRefundCap,
   isSurfacedRefundMethod,
@@ -939,6 +944,120 @@ export async function returnSaleInTx(
       cashBucket: prelockedRefundSource.cashBucket,
       shiftId: prelockedRefundSource.shiftId,
     });
+  }
+  let prelockedFeeRefundSource: {
+    shiftId: number | null;
+    cashBucket: "DRAWER" | "TREASURY";
+  } | null = prelockedRefundSource;
+  let feeRefundPrelockError: TRPCError | null = null;
+  if (
+    !input.internalCorrectionReversal &&
+    (deliveryPreview == null || deliveryPreview.status === "RETURNED")
+  ) {
+    const branchForFee = Number(invPreview.branchId);
+    const [woForFee] = await tx
+      .select({ id: workOrders.id })
+      .from(workOrders)
+      .where(eq(workOrders.invoiceId, input.invoiceId))
+      .limit(1);
+    const feeRefs = woForFee
+      ? [`DLV-FEE-INV-${input.invoiceId}`, `DLV-FEE-WO-${Number(woForFee.id)}`]
+      : [`DLV-FEE-INV-${input.invoiceId}`];
+    const preFeeRows = await tx
+      .select({
+        direction: receipts.direction,
+        amount: receipts.amount,
+        paymentMethod: receipts.paymentMethod,
+      })
+      .from(receipts)
+      .where(
+        and(
+          woForFee == null
+            ? eq(receipts.invoiceId, input.invoiceId)
+            : or(
+                eq(receipts.invoiceId, input.invoiceId),
+                eq(receipts.workOrderId, Number(woForFee.id)),
+              ),
+          or(
+            inArray(receipts.referenceNumber, feeRefs),
+            sql`EXISTS (SELECT 1 FROM accountingEntries ae WHERE ae.receiptId = ${receipts.id} AND ae.entryType = 'DELIVERY_FEE_HELD')`,
+          ),
+          inArray(receipts.status, [...MATERIALIZED_RECEIPT_STATUSES]),
+          eq(receipts.approvalStatus, "APPROVED"),
+        ),
+      );
+    let preFeeCashIn = money(0);
+    let preFeeCashOut = money(0);
+    for (const r of preFeeRows) {
+      if (r.paymentMethod !== "CASH") continue;
+      if (r.direction === "IN") preFeeCashIn = preFeeCashIn.plus(money(r.amount));
+      else preFeeCashOut = preFeeCashOut.plus(money(r.amount));
+    }
+    const preFeeCashNet = round2(Decimal.max(0, preFeeCashIn.minus(preFeeCashOut)));
+    if (preFeeCashNet.gt(0) && prelockedFeeRefundSource == null) {
+      const isNonManagerCashier =
+        actor.role !== "admin" && actor.role !== "manager";
+      try {
+        let feeShiftId: number | null =
+          cashRefund?.shiftId ??
+          (input.refund?.method === "CASH" ? (input.refund.shiftId ?? null) : null);
+        if (feeShiftId == null && isNonManagerCashier) {
+          const callerShifts = await tx
+            .select({ id: shifts.id })
+            .from(shifts)
+            .where(
+              and(
+                eq(shifts.branchId, branchForFee),
+                eq(shifts.userId, actor.userId),
+                eq(shifts.status, "OPEN"),
+              ),
+            );
+          if (callerShifts.length === 1) {
+            feeShiftId = Number(callerShifts[0].id);
+          } else if (callerShifts.length > 1) {
+            throw new TRPCError({
+              code: "PRECONDITION_FAILED",
+              message: appErrorMessage({
+                what: "تعدّد أدراج الكاشير المفتوحة",
+                why: `لديك أكثر من وردية مفتوحة في هذا الفرع (${callerShifts.length}) — حدّد درج الوردية المستهدف لرد أمانة أجرة التوصيل`,
+                doThis: "اختر الوردية المفتوحة التي سيخرج منها النقد قبل تأكيد المرتجع الكامل",
+              }),
+            });
+          }
+        }
+        const feeRoute =
+          feeShiftId != null
+            ? {
+                ...(await resolveBranchCashShiftTx(tx, branchForFee, feeShiftId)),
+                cashBucket: "DRAWER" as const,
+              }
+            : await shiftIdForCashTx(
+                tx,
+                {
+                  userId: actor.userId,
+                  branchId: branchForFee,
+                  role: isNonManagerCashier ? "cashier" : actor.role,
+                },
+                branchForFee,
+                "رد أمانة أجرة التوصيل عند المرتجع الكامل",
+              );
+        prelockedFeeRefundSource = {
+          shiftId: feeRoute.shiftId,
+          cashBucket: feeRoute.cashBucket ?? "DRAWER",
+        };
+        await lockCashSourceForUpdate(tx, {
+          branchId: branchForFee,
+          cashBucket: prelockedFeeRefundSource.cashBucket,
+          shiftId: prelockedFeeRefundSource.shiftId,
+        });
+      } catch (err) {
+        if (err instanceof TRPCError) {
+          feeRefundPrelockError = err;
+        } else {
+          throw err;
+        }
+      }
+    }
   }
   // مسارات التوصيل تتشارك ترتيباً واحداً بعد المصدر: party→consignment→invoice.
   // بدونه يمسك التوريد الإرسالية ثم ينتظر الفاتورة بينما المرتجع يمسك الفاتورة ثم ينتظرها.
@@ -2571,6 +2690,22 @@ export async function returnSaleInTx(
         actor,
         clientRequestId: input.clientRequestId,
       });
+      if (allExtraCoveredOnFull) {
+        await refundPreDispatchHeldFeeOnFullReturnTx(
+          tx,
+          {
+            invoiceId: Number(inv.id),
+            invoiceNumber: inv.invoiceNumber,
+            branchId: Number(inv.branchId),
+            reason:
+              resolutionReason ||
+              `رد أمانة أجرة التوصيل — مرتجع كامل للفاتورة ${inv.invoiceNumber}`,
+          },
+          actor,
+          prelockedFeeRefundSource,
+          feeRefundPrelockError,
+        );
+      }
     }
     if (!input.internalCorrectionReversal && hasExtraChargeLines && selectedExtraValue.gt(0)) {
       const [fullGoodsReturnEntry] = await tx
@@ -4045,6 +4180,22 @@ export async function returnSaleInTx(
       actor,
       clientRequestId: input.clientRequestId,
     });
+    if (fullyReturned && allExtraCoveredPartial) {
+      await refundPreDispatchHeldFeeOnFullReturnTx(
+        tx,
+        {
+          invoiceId: Number(inv.id),
+          invoiceNumber: inv.invoiceNumber,
+          branchId: Number(inv.branchId),
+          reason:
+            resolutionReason ||
+            `رد أمانة أجرة التوصيل — مرتجع كامل للفاتورة ${inv.invoiceNumber}`,
+        },
+        actor,
+        prelockedFeeRefundSource,
+        feeRefundPrelockError,
+      );
+    }
   }
 
   await syncInvoiceSadaqahInTx(tx, input.invoiceId, actor.userId);
@@ -5044,4 +5195,152 @@ export async function postPurchaseReturnCartCardRefund(
     postingSourceComponents: source,
   });
   return receiptId;
+}
+
+async function refundPreDispatchHeldFeeOnFullReturnTx(
+  tx: Tx,
+  params: {
+    invoiceId: number;
+    invoiceNumber: string;
+    branchId: number;
+    reason: string;
+  },
+  actor: Actor & { role?: string },
+  prelockedFeeRefundSource: {
+    shiftId: number | null;
+    cashBucket: "DRAWER" | "TREASURY";
+  } | null,
+  prelockError: TRPCError | null,
+): Promise<void> {
+  const cns = await tx
+    .select({
+      id: deliveryConsignments.id,
+      status: deliveryConsignments.status,
+      feeSettledAt: deliveryConsignments.feeSettledAt,
+    })
+    .from(deliveryConsignments)
+    .where(eq(deliveryConsignments.invoiceId, params.invoiceId))
+    .for("update");
+  const hasActiveConsignment = cns.some(
+    (c) => !["CANCELLED", "RETURNED"].includes(c.status),
+  );
+  if (hasActiveConsignment) return;
+  if (cns.some((c) => c.feeSettledAt != null)) return;
+  const cnIds = cns.map((c) => Number(c.id));
+  if (cnIds.length > 0) {
+    const memberships = await tx
+      .select({ leaderConsignmentId: deliveryShipmentMembers.leaderConsignmentId })
+      .from(deliveryShipmentMembers)
+      .where(inArray(deliveryShipmentMembers.consignmentId, cnIds))
+      .for("share");
+    const leaderIds = Array.from(
+      new Set(memberships.map((m) => Number(m.leaderConsignmentId))),
+    );
+    if (leaderIds.length > 0) {
+      const siblingConsignments = await tx
+        .select({
+          id: deliveryConsignments.id,
+          status: deliveryConsignments.status,
+        })
+        .from(deliveryShipmentMembers)
+        .innerJoin(
+          deliveryConsignments,
+          eq(deliveryConsignments.id, deliveryShipmentMembers.consignmentId),
+        )
+        .where(inArray(deliveryShipmentMembers.leaderConsignmentId, leaderIds))
+        .for("share");
+      if (
+        siblingConsignments.some(
+          (s) => !["CANCELLED", "RETURNED"].includes(s.status),
+        )
+      ) {
+        return;
+      }
+    }
+  }
+
+  const [wo] = await tx
+    .select({ id: workOrders.id })
+    .from(workOrders)
+    .where(eq(workOrders.invoiceId, params.invoiceId))
+    .limit(1);
+  const workOrderId = wo ? Number(wo.id) : undefined;
+  const feeRefs =
+    workOrderId == null
+      ? [`DLV-FEE-INV-${params.invoiceId}`]
+      : [`DLV-FEE-INV-${params.invoiceId}`, `DLV-FEE-WO-${workOrderId}`];
+  const heldRows = await tx
+    .select({
+      direction: receipts.direction,
+      amount: receipts.amount,
+      paymentMethod: receipts.paymentMethod,
+    })
+    .from(receipts)
+    .where(
+      and(
+        workOrderId == null
+          ? eq(receipts.invoiceId, params.invoiceId)
+          : or(
+              eq(receipts.invoiceId, params.invoiceId),
+              eq(receipts.workOrderId, workOrderId),
+            ),
+        or(
+          inArray(receipts.referenceNumber, feeRefs),
+          sql`EXISTS (SELECT 1 FROM accountingEntries ae WHERE ae.receiptId = ${receipts.id} AND ae.entryType = 'DELIVERY_FEE_HELD')`,
+        ),
+        inArray(receipts.status, [...MATERIALIZED_RECEIPT_STATUSES]),
+        eq(receipts.approvalStatus, "APPROVED"),
+      ),
+    )
+    .for("update");
+  let totalNet = money(0);
+  let cashNet = money(0);
+  for (const r of heldRows) {
+    const amt = money(r.amount);
+    if (r.direction === "IN") {
+      totalNet = totalNet.plus(amt);
+      if (r.paymentMethod === "CASH") cashNet = cashNet.plus(amt);
+    } else {
+      totalNet = totalNet.minus(amt);
+      if (r.paymentMethod === "CASH") cashNet = cashNet.minus(amt);
+    }
+  }
+  totalNet = round2(totalNet);
+  cashNet = round2(Decimal.max(0, cashNet));
+  if (totalNet.lte(0)) return;
+
+  await assertNoPendingHeldFeeRefundTx(tx, {
+    invoiceId: params.invoiceId,
+    ...(workOrderId == null ? {} : { workOrderId }),
+  });
+
+  if (cashNet.gt(0) && prelockedFeeRefundSource == null) {
+    if (prelockError) throw prelockError;
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: appErrorMessage({
+        what: "يلزم درج وردية مفتوحة لرد أمانة أجرة التوصيل",
+        why: `توجد أمانة أجرة توصيل نقدية (${cashNet.toFixed(2)} د.ع) على الفاتورة المرتجعة بالكامل`,
+        doThis: "افتح ورديتك وحدّدها عند تنفيذ المرتجع لرد الأمانة للزبون",
+      }),
+    });
+  }
+
+  await refundHeldInvoiceFeeTx(
+    tx,
+    {
+      invoiceId: params.invoiceId,
+      ...(workOrderId == null ? {} : { workOrderId }),
+      branchId: params.branchId,
+      consignmentNumber: params.invoiceNumber,
+      sourceNumber: params.invoiceNumber,
+      reason: params.reason,
+    },
+    {
+      userId: actor.userId,
+      branchId: params.branchId,
+      role: actor.role ?? "cashier",
+    },
+    prelockedFeeRefundSource,
+  );
 }

@@ -414,6 +414,25 @@ export const invoices = mysqlTable(
     freeShippingPromotionId: bigint("freeShippingPromotionId", {
       mode: "number",
     }),
+    // خطة التوصيل المسبقة للفاتورة (0453): منفصلة عن إيراد `deliveryFee` لتخزين
+    // نية وبيانات التوصيل قبل الإسناد أو عنده لأي فاتورة حيّة (بما فيها المدفوعة).
+    hasDelivery: boolean("hasDelivery").default(false).notNull(),
+    deliveryAddress: text("deliveryAddress"),
+    deliveryPhone: varchar("deliveryPhone", { length: 32 }),
+    deliveryGovernorate: varchar("deliveryGovernorate", { length: 40 }),
+    plannedDeliveryFee: decimal("plannedDeliveryFee", {
+      precision: 15,
+      scale: 2,
+    })
+      .default("0.00")
+      .notNull(),
+    deliveryFeeCollection: mysqlEnum("invoiceDeliveryFeeCollection", [
+      "COURIER",
+      "COUNTER",
+      "SHOP",
+    ])
+      .default("COURIER")
+      .notNull(),
     status: mysqlEnum("invoiceStatus", [
       "PENDING",
       "CONFIRMED",

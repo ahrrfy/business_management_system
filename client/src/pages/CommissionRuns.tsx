@@ -562,7 +562,7 @@ export default function CommissionRuns() {
       id: "actions",
       header: "إجراء",
       enableSorting: false,
-      meta: { kind: "actions", stickyActions: false },
+      meta: { kind: "actions", stickyActions: true },
       cell: ({ row }) => (
         <span className="whitespace-nowrap inline-flex items-center gap-2">
           <button

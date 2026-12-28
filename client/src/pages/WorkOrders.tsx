@@ -16,6 +16,7 @@ import { hasModuleAccess, moduleAccessAllowed, type PermissionMap, type RoleKey 
 import { notify } from "@/lib/notify";
 import { confirm } from "@/lib/confirm";
 import { exportRows } from "@/lib/export";
+import { fmtDate } from "@/lib/date";
 import { fmtAr, fmtInt, D, toAccessibleMoney } from "@/lib/money";
 
 import { ShippingLabelSizeSelect } from "@/components/ShippingLabelSizeSelect";
@@ -814,7 +815,7 @@ export default function WorkOrders() {
                 { key: "customerName", header: "العميل", map: (r) => r.customerName ?? "" },
                 { key: "quantity", header: "الكمية", map: (r) => Number(r.quantity ?? 0) },
                 { key: "salePrice", header: "السعر", map: (r) => Number(r.salePrice ?? 0) },
-                { key: "dueDate", header: "الاستحقاق", map: (r) => (r.dueDate ? String(r.dueDate).slice(0, 10) : "") },
+                { key: "dueDate", header: "الاستحقاق", map: (r) => (r.dueDate ? fmtDate(r.dueDate) : "") },
                 { key: "priority", header: "الأولوية", map: (r) => PRIORITIES[r.priority ?? "NORMAL"]?.label ?? "" },
                 { key: "receptionChannel", header: "القناة", map: (r) => receptionChannelLabel(r.receptionChannel) },
                 { key: "assigneeName", header: "المسؤول", map: (r) => r.assigneeName ?? "" },

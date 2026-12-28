@@ -1154,11 +1154,29 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
           receiptIds,
           allowInTransitCounter: effectiveAllowInTransitCounter,
           convertCourierFeeToCounter:
-            feeHeldReceiptId != null
+            hasActiveOrDeliveredConsignment && feeHeldReceiptId != null
               ? { receiptId: feeHeldReceiptId, amount: deliveryFeeIncluded }
               : null,
           confirmDeliveryIfZeroRemaining: Boolean(input.confirmDeliveryNow),
         });
+        if (
+          !hasActiveOrDeliveredConsignment &&
+          feeHeldReceiptId != null &&
+          deliveryFeeIncluded.gt(0)
+        ) {
+          const existingPlannedFee = round2(money(inv.plannedDeliveryFee ?? "0"));
+          const nextPlannedFee = existingPlannedFee.gt(deliveryFeeIncluded)
+            ? existingPlannedFee
+            : deliveryFeeIncluded;
+          await tx
+            .update(invoices)
+            .set({
+              hasDelivery: true,
+              deliveryFeeCollection: "COUNTER",
+              plannedDeliveryFee: toDbMoney(nextPlannedFee),
+            })
+            .where(eq(invoices.id, input.invoiceId));
+        }
         if (
           deliveryFeeIncluded.gt(0) &&
           hasActiveOrDeliveredConsignment &&

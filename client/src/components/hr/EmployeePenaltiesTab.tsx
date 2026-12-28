@@ -14,8 +14,12 @@ import { payrollStatusLabel } from "@/lib/payrollAccrual";
 import { trpc } from "@/lib/trpc";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { PENALTY_TYPE_LABELS } from "@shared/hr";
-import { AlertTriangle, CheckCircle, Plus, Printer, ShieldOff, XCircle } from "lucide-react";
-import { printHrDecisionNotice } from "@/lib/printing/printHrDecisionAndPayrollSheet";
+import { AlertTriangle, CheckCircle, Plus, Printer, Receipt, ShieldOff, XCircle } from "lucide-react";
+import {
+  printHrDecisionNotice,
+  printHrDecisionThermal,
+  type HrDecisionNoticePrintInput,
+} from "@/lib/printing/printHrDecisionAndPayrollSheet";
 import {
   PenaltyCancelDialog,
   PenaltyHistoricalAttestationDialog,
@@ -177,7 +181,7 @@ export function EmployeePenaltiesTab({
                   <TableHead>المبلغ المثبّت في المسير</TableHead>
                   <TableHead>السبب</TableHead>
                   <TableHead>الحالة</TableHead>
-                  <TableHead className="w-36">إجراء</TableHead>
+                  <TableHead className="w-44 sticky end-0 z-30 bg-muted border-s border-border/70 text-center">إجراء</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -268,7 +272,7 @@ export function EmployeePenaltiesTab({
                           </span>
                         )}
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="sticky end-0 z-10 bg-card border-s border-border/70">
                         {p.status === "DRAFT" && hist?.status === "NEEDS_RECONCILIATION" && (
                           isOwner ? (
                             <Button
@@ -293,40 +297,56 @@ export function EmployeePenaltiesTab({
                         )}
                         {(canCancelRow || canWaiveRow || p.status === "APPROVED" || p.status === "APPLIED") && (
                           <div className="flex flex-wrap items-center gap-1">
-                            {(p.status === "APPROVED" || p.status === "APPLIED") && (
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="sm"
-                                className="h-7 px-2 text-xs"
-                                aria-label="طباعة إشعار القرار"
-                                title="طباعة إشعار القرار"
-                                onClick={() =>
-                                  printHrDecisionNotice({
-                                    kind: p.penaltyType === "SUSPENSION" ? "SUSPENSION" : "PENALTY",
-                                    decisionId: p.id,
-                                    decisionNumber: p.decisionNumber,
-                                    decisionDate: fmtDate(p.decisionDate),
-                                    employeeName:
-                                      employeeName ||
-                                      (p as { employeeName?: string }).employeeName ||
-                                      `موظف #${employeeId}`,
-                                    employeeId,
-                                    branchName: branchName ?? null,
-                                    jobTitle: jobTitle ?? null,
-                                    penaltyTypeLabel: PENALTY_TYPE_LABELS[p.penaltyType as keyof typeof PENALTY_TYPE_LABELS] ?? p.penaltyType,
-                                    amount: String(p.deductionAmount ?? "0.00"),
-                                    days: p.deductionDays,
-                                    suspensionFrom: (p as { suspensionFrom?: string | null }).suspensionFrom ?? null,
-                                    suspensionTo: (p as { suspensionTo?: string | null }).suspensionTo ?? null,
-                                    payrollPeriod: toYearMonth(p.decisionDate),
-                                    reason: p.reason,
-                                  })
-                                }
-                              >
-                                <Printer className="h-3.5 w-3.5" aria-hidden />
-                              </Button>
-                            )}
+                            {(p.status === "APPROVED" || p.status === "APPLIED") && (() => {
+                              const decisionPrintInput: HrDecisionNoticePrintInput = {
+                                kind: p.penaltyType === "SUSPENSION" ? "SUSPENSION" : "PENALTY",
+                                decisionId: p.id,
+                                decisionNumber: p.decisionNumber,
+                                decisionDate: fmtDate(p.decisionDate),
+                                employeeName:
+                                  employeeName ||
+                                  (p as { employeeName?: string }).employeeName ||
+                                  `موظف #${employeeId}`,
+                                employeeId,
+                                branchName: branchName ?? null,
+                                jobTitle: jobTitle ?? null,
+                                penaltyTypeLabel:
+                                  PENALTY_TYPE_LABELS[p.penaltyType as keyof typeof PENALTY_TYPE_LABELS] ?? p.penaltyType,
+                                amount: String(p.deductionAmount ?? "0.00"),
+                                days: p.deductionDays,
+                                suspensionFrom: (p as { suspensionFrom?: string | null }).suspensionFrom ?? null,
+                                suspensionTo: (p as { suspensionTo?: string | null }).suspensionTo ?? null,
+                                payrollPeriod: toYearMonth(p.decisionDate),
+                                reason: p.reason,
+                              };
+                              return (
+                                <>
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    className="h-7 px-2 text-xs gap-1"
+                                    aria-label="طباعة إشعار القرار حراري 80مم"
+                                    title="طباعة إشعار القرار حراري 80مم"
+                                    onClick={() => void printHrDecisionThermal(decisionPrintInput)}
+                                  >
+                                    <Receipt className="h-3 w-3" aria-hidden />
+                                    80مم
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="sm"
+                                    className="h-7 px-2 text-xs"
+                                    aria-label="طباعة إشعار القرار"
+                                    title="طباعة إشعار القرار"
+                                    onClick={() => printHrDecisionNotice(decisionPrintInput)}
+                                  >
+                                    <Printer className="h-3.5 w-3.5" aria-hidden />
+                                  </Button>
+                                </>
+                              );
+                            })()}
                             {p.status === "DRAFT" && !hist && (
                               <Button
                                 variant="ghost"

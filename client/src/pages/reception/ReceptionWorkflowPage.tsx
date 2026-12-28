@@ -6,15 +6,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useIsMutating } from "@tanstack/react-query";
 import { useSessionBranchInference } from "@/hooks/useSessionContext";
 import { WorkflowBranchBar } from "@/components/delivery/workflow/WorkflowBranchBar";
-import { WorkflowEditLookupPanel } from "@/components/delivery/workflow/WorkflowEditLookupPanel";
-import { WorkflowDispatchStation } from "@/components/delivery/workflow/WorkflowDispatchStation";
-import { WorkflowPrintActions } from "@/components/delivery/workflow/WorkflowPrintActions";
-import { WorkflowCollectStation } from "@/components/delivery/workflow/WorkflowCollectStation";
-import { WorkflowReturnSourceCard } from "@/components/delivery/workflow/WorkflowReturnSourceCard";
-import {
-  WorkflowLegacyReturnStation,
-  type WorkflowLegacyReturnSource as ScannedOrder,
-} from "@/components/delivery/workflow/WorkflowLegacyReturnStation";
+import type { WorkflowLegacyReturnSource as ScannedOrder } from "@/components/delivery/workflow/WorkflowLegacyReturnStation";
 import { lazyWithRetry } from "@/lib/lazyWithRetry";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -35,9 +27,24 @@ import {
   type WorkflowMode,
 } from "@/components/delivery/workflow/workflowModes";
 import type { WorkflowScanPreview } from "@shared/deliveryWorkflow";
+import { WorkflowDispatchStation } from "@/components/delivery/workflow/WorkflowDispatchStation";
+import { WorkflowCollectStation } from "@/components/delivery/workflow/WorkflowCollectStation";
+import { WorkflowEditLookupPanel } from "@/components/delivery/workflow/WorkflowEditLookupPanel";
+import { WorkflowReturnSourceCard } from "@/components/delivery/workflow/WorkflowReturnSourceCard";
+import { WorkflowLegacyReturnStation } from "@/components/delivery/workflow/WorkflowLegacyReturnStation";
+const CancelDeliveryAssignmentSection = lazyWithRetry(() =>
+  import("@/components/delivery/CancelDeliveryAssignmentSection").then((module) => ({
+    default: module.CancelDeliveryAssignmentSection,
+  })),
+);
 const AftercareStation = lazyWithRetry(() =>
   import("@/components/fulfillment/AftercareStation").then((module) => ({
     default: module.AftercareStation,
+  })),
+);
+const DeliveryOperationalIntelligenceBar = lazyWithRetry(() =>
+  import("@/components/delivery/DeliveryOperationalIntelligenceBar").then((module) => ({
+    default: module.DeliveryOperationalIntelligenceBar,
   })),
 );
 import { Link, useLocation, useSearch } from "wouter";
@@ -84,11 +91,7 @@ import {
 } from "@/lib/printing/printDeliveryDispatchSlip";
 import { printReadyOrderLabel } from "@/lib/printing/deliveryDocs";
 import { storefrontUrl } from "@/lib/siteHosts";
-import { ReceptionCollectSection } from "@/components/reception/ReceptionCollectSection";
-import { DispatchPreviewCard } from "@/components/delivery/DispatchPreviewCard";
 import { CancelDeliveryAssignmentDialog } from "@/components/delivery/CancelDeliveryAssignmentDialog";
-import { CancelDeliveryAssignmentSection } from "@/components/delivery/CancelDeliveryAssignmentSection";
-import { DeliveryOperationalIntelligenceBar } from "@/components/delivery/DeliveryOperationalIntelligenceBar";
 import { computePartySummaryExposure } from "@/components/delivery/DeliveryPartyExposureBadge";
 import {
   invoiceStatusBadgeVariant,
@@ -758,7 +761,9 @@ export default function DeliveryWorkflowPage() {
       >
         {showKpis && allParties.length > 0 && (
           <div className="mx-auto max-w-7xl mb-3">
-            <DeliveryOperationalIntelligenceBar parties={allParties} />
+            <React.Suspense fallback={null}>
+              <DeliveryOperationalIntelligenceBar parties={allParties} />
+            </React.Suspense>
           </div>
         )}
         {activeSection === "dispatch" && branchId && me.data && (
@@ -769,7 +774,7 @@ export default function DeliveryWorkflowPage() {
             parties={allParties}
             scannedBarcode={dispatchScannedCode}
             onBarcodeConsumed={() => setDispatchScannedCode(null)}
-              onLookupReset={clearLookup}
+            onLookupReset={clearLookup}
             onAftercare={(raw) => openAftercare({ raw })}
             onNavigateToStation={navigateToStationWithBarcode}
             onRefunds={(codes) => {
@@ -780,28 +785,36 @@ export default function DeliveryWorkflowPage() {
         )}
 
         {activeSection === "cancelAssignment" && branchId && (
-          <CancelDeliveryAssignmentSection
-            key={(me.data?.id ?? 0) + ":" + branchId}
-            branchId={branchId}
-            scannedBarcode={cancelScannedCode}
-            onBarcodeConsumed={() => setCancelScannedCode(null)}
+          <React.Suspense
+            fallback={
+              <div role="status" aria-label="تحميل محطة إلغاء الإسناد">
+                <Skeleton className="mx-auto h-28 max-w-4xl" />
+              </div>
+            }
+          >
+            <CancelDeliveryAssignmentSection
+              key={(me.data?.id ?? 0) + ":" + branchId}
+              branchId={branchId}
+              scannedBarcode={cancelScannedCode}
+              onBarcodeConsumed={() => setCancelScannedCode(null)}
               onLookupReset={clearLookup}
-            onAssignmentCancelled={() => {
-              void utils.delivery.invalidate();
-            }}
-            onNavigateToDispatchBarcode={(raw) => {
-              setDispatchScannedCode(raw);
-              chooseSection("dispatch");
-            }}
-            onNavigateToAftercare={openAftercare}
-            onNavigateToReturnBarcode={(raw) =>
-              navigateToStationWithBarcode("return", raw)
-            }
-            onNavigateToCollectBarcode={(raw) =>
-              navigateToStationWithBarcode("collect", raw)
-            }
-            onOpenCharge={(chargeId) => setCollectAction("charges", chargeId)}
-          />
+              onAssignmentCancelled={() => {
+                void utils.delivery.invalidate();
+              }}
+              onNavigateToDispatchBarcode={(raw) => {
+                setDispatchScannedCode(raw);
+                chooseSection("dispatch");
+              }}
+              onNavigateToAftercare={openAftercare}
+              onNavigateToReturnBarcode={(raw) =>
+                navigateToStationWithBarcode("return", raw)
+              }
+              onNavigateToCollectBarcode={(raw) =>
+                navigateToStationWithBarcode("collect", raw)
+              }
+              onOpenCharge={(chargeId) => setCollectAction("charges", chargeId)}
+            />
+          </React.Suspense>
         )}
         {activeSection === "collect" && branchId && (
           <WorkflowCollectStation
@@ -843,7 +856,7 @@ export default function DeliveryWorkflowPage() {
               executionId={positiveWorkflowParam(pageParams, "executionId")}
               scannedBarcode={aftercareScannedCode}
               onBarcodeConsumed={() => setAftercareScannedCode(null)}
-                onLookupReset={clearLookup}
+              onLookupReset={clearLookup}
             />
           </React.Suspense>
         )}
@@ -892,7 +905,7 @@ export default function DeliveryWorkflowPage() {
             branchId={branchId}
             shiftId={shift?.id}
             preview={returnWorkflow}
-              onClear={clearLookup}
+            onClear={clearLookup}
             onAftercare={openAftercare}
             onChanged={(value) => setReturnWorkflow(value)}
             onCollect={(raw) => {
@@ -912,7 +925,7 @@ export default function DeliveryWorkflowPage() {
             onModeChange={setReturnType}
             onBarcodeChange={setReturnBarcodeInput}
             onLookup={lookupWorkOrder}
-              onClear={clearLookup}
+            onClear={clearLookup}
           />
         )}
       </div>

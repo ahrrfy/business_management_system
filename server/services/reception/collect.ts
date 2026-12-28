@@ -58,6 +58,17 @@ export async function collectOnReceptionInvoice(
           },
         ];
   // رفض قبل جلب الفاتورة/الوردية: مرجع يكتبه الموظف ليس إثبات تسوية خارجية.
+  const hasFeeIncluded = money(input.includeDeliveryFeeAmount ?? "0").gt(0);
+  if (effectiveLegs.every((leg) => money(leg.amount).lte(0)) && !hasFeeIncluded) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تعذّر تنفيذ التحصيل بلا مبلغ",
+        why: "مجموع دفعات الفاتورة وأمانة أجرة التوصيل يساوي صفراً",
+        doThis: "أدخل مبلغ الدفعة المستلم أو فعّل تحصيل أمانة أجرة التوصيل الموجبة",
+      }),
+    });
+  }
   for (const leg of effectiveLegs) {
     assertPosPaymentMethodEnabled(leg.method);
   }
@@ -80,6 +91,7 @@ export async function collectOnReceptionInvoice(
         shiftId: invoices.shiftId,
         sourceType: invoices.sourceType,
         paymentMode: invoices.paymentMode,
+        hasDelivery: invoices.hasDelivery,
       })
       .from(invoices)
       .where(eq(invoices.id, input.invoiceId))
@@ -139,7 +151,8 @@ export async function collectOnReceptionInvoice(
   if (
     !isReceptionOrPrintShift &&
     !isNonRetailChannelOrder &&
-    !isCodOrHandoverOrder
+    !isCodOrHandoverOrder &&
+    !(Boolean(inv.hasDelivery) && hasFeeIncluded)
   ) {
     throw new TRPCError({
       code: "FORBIDDEN",

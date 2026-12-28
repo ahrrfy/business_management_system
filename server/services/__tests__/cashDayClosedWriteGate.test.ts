@@ -70,7 +70,7 @@ const RECEIPT_INSERT_INVENTORY: Readonly<Record<string, number>> = {
   "reception/deposits.ts": 4,
   "returnService.ts": 5,
   // م٢ ق٧: ردُّ إلغاء البيع/المرتجع الكامل وردُّ عكس تسليم أمر الشغل يكتبهما منفّذا محرّك العكس —
-  // `sale/cancel.ts` و`workOrder/reverseDelivery.ts` لم يعودا يكتبان إيصالاً (يقفلان المصدر وحسب).
+  // `sale/cancel.ts` لا يكتب إيصالاً، بينما `workOrder/reverseDelivery.ts` يكتب إيصال ردّ أمانة أجرة التوصيل فقط (محمي بـ assertCashOutAvailable).
   "reversal/executors/invoiceRefund.ts": 2,
   "reversal/executors/workOrderDelivery.ts": 1,
   "sale/correct.ts": 1,
@@ -85,8 +85,10 @@ const RECEIPT_INSERT_INVENTORY: Readonly<Record<string, number>> = {
   "workOrder/cancel.ts": 5,
   "workOrder/create.ts": 1,
   "workOrder/deliver.ts": 2,
-  "workOrder/deliveryFeeRefund.ts": 2,
+  "workOrder/deliveryFeeRefund.ts": 3,
   "workOrder/depositAdjust.ts": 3,
+  "workOrder/fulfillment.ts": 1,
+  "workOrder/reverseDelivery.ts": 1,
   "zakatSadaqah/disbursementHelper.ts": 2,
 };
 

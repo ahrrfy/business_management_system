@@ -143,17 +143,116 @@ export const printPosRouter = router({
       );
     }),
 
-  /** تحصيل المتبقي على فاتورة طباعة محجوزة عبر نفس محرك التحصيل المحمي (collectOnReceptionInvoice). */
+  /** تحصيل المتبقي على فاتورة طباعة محجوزة أو أمانة أجرة توصيلها عبر نفس محرك التحصيل المحمي. */
   collectHeldSale: posCashierProcedure
-    .input(z.object({
-      invoiceId: z.number().int().positive(),
-      amount: positiveMoneyString,
-      method: z.enum(["CASH", "CARD", "TRANSFER", "WALLET", "TELECOM"]),
-      reference: z.string().trim().min(1).max(100).optional(),
-      externalPaymentAttemptId: z.number().int().positive().optional(),
-      externalPaymentDeviceId: z.string().trim().min(1).max(64).optional(),
-      clientRequestId: z.string().trim().min(1).max(80),
-    }))
+    .input(
+      z
+        .object({
+          invoiceId: z.number().int().positive(),
+          amount: nonNegMoneyString.optional(),
+          method: z.enum(["CASH", "CARD", "TRANSFER", "WALLET", "TELECOM"]).optional(),
+          reference: z.string().trim().max(100).nullish(),
+          externalPaymentAttemptId: z.number().int().positive().nullish(),
+          externalPaymentDeviceId: z.string().trim().min(1).max(64).nullish(),
+          includeDeliveryFeeAmount: positiveMoneyString.optional(),
+          confirmDeliveryNow: z.boolean().optional(),
+          payments: z
+            .array(
+              z.object({
+                amount: nonNegMoneyString,
+                method: z.enum(["CASH", "CARD", "TRANSFER", "WALLET", "TELECOM"]),
+                reference: z.string().trim().max(100).nullish(),
+                externalPaymentAttemptId: z.number().int().positive().nullish(),
+                externalPaymentDeviceId: z.string().trim().min(1).max(64).nullish(),
+              }),
+            )
+            .min(1)
+            .max(10)
+            .optional(),
+          clientRequestId: z.string().trim().min(1).max(80),
+        })
+        .superRefine((input, refinement) => {
+          const hasFeeIncluded = money(input.includeDeliveryFeeAmount ?? "0").gt(0);
+          if (input.payments && input.payments.length > 0) {
+            for (let idx = 0; idx < input.payments.length; idx++) {
+              const leg = input.payments[idx]!;
+              const allowZeroFeeOnly =
+                input.payments.length === 1 &&
+                hasFeeIncluded &&
+                money(leg.amount).isZero();
+              if (!allowZeroFeeOnly && money(leg.amount).lte(0)) {
+                refinement.addIssue({
+                  code: z.ZodIssueCode.custom,
+                  path: ["payments", idx, "amount"],
+                  message: "المبلغ يجب أن يكون أكبر من صفر",
+                });
+              }
+              if (leg.method !== "CASH" && !leg.externalPaymentAttemptId) {
+                refinement.addIssue({
+                  code: z.ZodIssueCode.custom,
+                  path: ["payments", idx, "externalPaymentAttemptId"],
+                  message: "أكّد الدفع الخارجي قبل تسجيل الدفعة",
+                });
+              }
+              if (
+                leg.method === "CASH" &&
+                (leg.externalPaymentAttemptId != null ||
+                  leg.externalPaymentDeviceId != null)
+              ) {
+                refinement.addIssue({
+                  code: z.ZodIssueCode.custom,
+                  path: ["payments", idx, "externalPaymentAttemptId"],
+                  message: "الدفع النقدي لا يحمل محاولة دفع خارجية",
+                });
+              }
+            }
+            return;
+          }
+          if (!input.amount && !hasFeeIncluded) {
+            refinement.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ["amount"],
+              message: "المبلغ مطلوب",
+            });
+          } else if (
+            input.amount != null &&
+            money(input.amount).lte(0) &&
+            !hasFeeIncluded
+          ) {
+            refinement.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ["amount"],
+              message: "المبلغ يجب أن يكون أكبر من صفر",
+            });
+          }
+          if (!input.method) {
+            refinement.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ["method"],
+              message: "طريقة الدفع مطلوبة",
+            });
+            return;
+          }
+          if (input.method !== "CASH" && !input.externalPaymentAttemptId) {
+            refinement.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ["externalPaymentAttemptId"],
+              message: "أكّد الدفع الخارجي قبل تسجيل الدفعة",
+            });
+          }
+          if (
+            input.method === "CASH" &&
+            (input.externalPaymentAttemptId != null ||
+              input.externalPaymentDeviceId != null)
+          ) {
+            refinement.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ["externalPaymentAttemptId"],
+              message: "الدفع النقدي لا يحمل محاولة دفع خارجية",
+            });
+          }
+        }),
+    )
     .mutation(async ({ input, ctx }) => {
       const elevated = ctx.user.role === "admin";
       if (!elevated && ctx.user.branchId == null) {
@@ -349,6 +448,23 @@ export const printPosRouter = router({
           customerId: invoices.customerId,
           customerName: customers.name,
           customerPhone: sql<string | null>`COALESCE(${customers.phone}, ${customers.whatsapp})`,
+          hasDelivery: invoices.hasDelivery,
+          deliveryAddress: invoices.deliveryAddress,
+          deliveryPhone: invoices.deliveryPhone,
+          deliveryGovernorate: invoices.deliveryGovernorate,
+          plannedDeliveryFee: invoices.plannedDeliveryFee,
+          deliveryFeeCollection: invoices.deliveryFeeCollection,
+          deliveryFee: invoices.deliveryFee,
+          deliveryFree: invoices.deliveryFree,
+          deliveryWaivedAmount: invoices.deliveryWaivedAmount,
+          heldDeliveryFee: sql<string>`COALESCE((
+            SELECT SUM(CASE WHEN r.direction = 'IN' THEN r.amount ELSE -r.amount END)
+            FROM receipts r
+            WHERE r.invoiceId = ${invoices.id}
+              AND (r.referenceNumber LIKE 'DLV-FEE-INV-%' OR r.referenceNumber LIKE 'DLV-FEE-WO-%')
+              AND r.receiptStatus = 'COMPLETED'
+              AND r.receiptApprovalStatus = 'APPROVED'
+          ), 0.00)`,
         })
         .from(invoices)
         .innerJoin(shifts, eq(invoices.shiftId, shifts.id))
@@ -356,7 +472,27 @@ export const printPosRouter = router({
         .where(
           and(
             effectiveBranchId != null ? eq(invoices.branchId, effectiveBranchId) : sql`1=1`,
-            inArray(invoices.status, ["PENDING", "PARTIALLY_PAID"]),
+            or(
+              inArray(invoices.status, ["PENDING", "PARTIALLY_PAID"]),
+              and(
+                eq(invoices.status, "PAID"),
+                eq(invoices.hasDelivery, true),
+                eq(invoices.deliveryFeeCollection, "COUNTER"),
+                sql`CAST(${invoices.plannedDeliveryFee} AS DECIMAL(15,2)) > COALESCE((
+                  SELECT SUM(CASE WHEN r.direction = 'IN' THEN r.amount ELSE -r.amount END)
+                  FROM receipts r
+                  WHERE r.invoiceId = ${invoices.id}
+                    AND (r.referenceNumber LIKE 'DLV-FEE-INV-%' OR r.referenceNumber LIKE 'DLV-FEE-WO-%')
+                    AND r.receiptStatus = 'COMPLETED'
+                    AND r.receiptApprovalStatus = 'APPROVED'
+                ), 0)`,
+                sql`NOT EXISTS (
+                  SELECT 1 FROM deliveryConsignments dc
+                  WHERE dc.invoiceId = ${invoices.id}
+                    AND dc.consignmentStatus NOT IN ('CANCELLED', 'RETURNED')
+                )`,
+              ),
+            ),
             eq(invoices.sourceType, "POS"),
             eq(shifts.shiftType, "PRINT_SERVICES"),
           ),

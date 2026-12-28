@@ -1147,6 +1147,20 @@ export async function correctSaleInTx(
         : inv.salesRepId === attribution.primaryUserId && inv.salespersonNameSnapshot != null
           ? inv.salespersonNameSnapshot
           : await userNameSnapshot(tx, attribution.primaryUserId),
+      ...(inv.hasDelivery || activeAmendedCn != null
+        ? {
+            hasDelivery: true,
+            deliveryAddress: inv.deliveryAddress ?? null,
+            deliveryPhone: inv.deliveryPhone ?? inv.contactPhone ?? null,
+            deliveryGovernorate: inv.deliveryGovernorate ?? null,
+            plannedDeliveryFee: activeAmendedCn
+              ? toDbMoney(money(activeAmendedCn.deliveryFee ?? inv.plannedDeliveryFee ?? "0"))
+              : toDbMoney(money(inv.plannedDeliveryFee ?? "0")),
+            deliveryFeeCollection: (baselineAmendedFeeCollection ??
+              inv.deliveryFeeCollection ??
+              "COURIER") as "COURIER" | "COUNTER" | "SHOP",
+          }
+        : {}),
     }).where(eq(invoices.id, newId));
     const newTotal = round2(money(repost.total));
     if (allocatedAmount.gt(0)) {

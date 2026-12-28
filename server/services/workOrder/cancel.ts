@@ -45,7 +45,11 @@ import {
   mayCancelWorkOrderWithoutApproval,
 } from "@shared/workOrderControlAuthority";
 import type { ApprovedWorkOrderControl } from "./update";
-import { workOrderFeeHeldNet, requestNoncashWorkOrderFeeRefundTx } from "./deliveryFeeRefund";
+import {
+  loadWorkOrderFeeHeldBreakdownTx,
+  workOrderFeeHeldNet,
+  requestNoncashWorkOrderFeeRefundTx,
+} from "./deliveryFeeRefund";
 import { computeWorkOrderInvoiceNetPaidInTx } from "./reverseDelivery";
 import { publishRealtimeEvent } from "../../realtime";
 import { assertOperationAuthorityTx } from "../authorization/operationAuthority";
@@ -54,6 +58,19 @@ import {
   type WorkOrderStatusChangedPayload,
   type ReceptionQueueUpdatedPayload,
 } from "@shared/realtimeEvents";
+
+async function resolveUniqueFeeRefundDedupeKey(
+  tx: Tx,
+  baseKey: string,
+  refundReceiptId: number,
+): Promise<string> {
+  const [existing] = await tx
+    .select({ id: accountingEntries.id })
+    .from(accountingEntries)
+    .where(eq(accountingEntries.dedupeKey, baseKey))
+    .limit(1);
+  return existing ? `${baseKey}:R:${refundReceiptId}` : baseKey;
+}
 
 async function resolveLockedReceptionCashShift(
   tx: Tx,
@@ -918,81 +935,96 @@ export async function cancelWorkOrderInTx(
     }
 
     // تدقيق ٦/٨ (ث٢) — **ردّ أمانة أجرة التوصيل** المقبوضة في الاستقبال (DLV-FEE-WO-x): الطلب
-    // أُلغي فلم يقع توصيل ⇒ الأمانة مالُ الزبون. كانت تُستثنى من ردّ العربون (السطر أعلاه) ولا
-    // تُعالَج في أيّ موضع آخر ⇒ نقدٌ في الدرج بلا مالكٍ ولا قيد إبراء.
-    const feeHeldRow = (
-      await tx
-        .select({ v: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'IN' THEN ${receipts.amount} ELSE -${receipts.amount} END), 0)` })
-        .from(receipts)
-        .where(and(
-          eq(receipts.workOrderId, workOrderId),
-          eq(receipts.referenceNumber, `DLV-FEE-WO-${workOrderId}`),
-          eq(receipts.status, "COMPLETED"),
-          eq(receipts.approvalStatus, "APPROVED"),
-        ))
-    )[0];
-    const feeHeldNet = round2(money(feeHeldRow?.v ?? "0"));
-    if (feeHeldNet.gt(0)) {
-      const feeSource = (await tx.select({paymentMethod:receipts.paymentMethod}).from(receipts).where(and(
-        eq(receipts.workOrderId,workOrderId),eq(receipts.referenceNumber,`DLV-FEE-WO-${workOrderId}`),
-        eq(receipts.direction,"IN"),eq(receipts.status,"COMPLETED"),
-      )).for("update").limit(1))[0];
-      if (feeSource && feeSource.paymentMethod !== "CASH") {
+    // أُلغي فلم يقع توصيل ⇒ الأمانة مالُ الزبون. ندعم الإيصالات المتعدّدة واختلاط النقديّ بغير النقديّ.
+    const feeBreakdown = await loadWorkOrderFeeHeldBreakdownTx(tx, workOrderId, { lock: true });
+    if (feeBreakdown.feeHeldNet.gt(0)) {
+      if (feeBreakdown.nonCashRemaining.gt(0)) {
         const pendingFee = await requestNoncashWorkOrderFeeRefundTx(tx, {
-          workOrderId,branchId:Number(wo.branchId),actor,reason:opts.reason ?? "إلغاء أمر الشغل",
+          workOrderId,
+          branchId: Number(wo.branchId),
+          actor,
+          reason: opts.reason ?? "إلغاء أمر الشغل",
+          amount: feeBreakdown.nonCashRemaining,
         });
-        pendingRefundReceiptIds.push(pendingFee.receiptId);
-        pendingRefundAmountD = pendingRefundAmountD.plus(feeHeldNet);
-        if (refundedAmountD.lte(0)) resolvedRefundMethod = feeSource.paymentMethod;
-      } else {
-      if (opRail === "CARD") {
-        throw new TRPCError({
-          code: "PRECONDITION_FAILED",
-          message: appErrorMessage({
-            what: `تعذّر ردّ أمانة أجرة التوصيل لطلب الخدمة ${wo.orderNumber}`,
-            why: `على الطلب أمانة أجرة توصيل ${feeHeldNet.toFixed(2)} د.ع قُبضت نقداً وتُردّ نقداً، وردُّ البطاقة معلّقٌ باعتماد — فلا يُردّ نقدٌ محتجَز على مسارٍ لا يخرج فيه المال الآن`,
-            doThis: "بدّل رافد الردّ إلى «درج الاستقبال» أو «الخزينة الإدارية» ليخرج المبلغ نقداً مع بقيّة مستحقّات العميل",
-          }),
+        pendingRefundReceiptIds.push(...pendingFee.receiptIds);
+        pendingRefundAmountD = pendingRefundAmountD.plus(money(pendingFee.amount));
+        if (refundedAmountD.lte(0) && pendingFee.items[0]?.paymentMethod) {
+          resolvedRefundMethod = pendingFee.items[0].paymentMethod as typeof resolvedRefundMethod;
+        }
+      }
+      if (feeBreakdown.cashRemaining.gt(0)) {
+        if (opRail === "CARD") {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: appErrorMessage({
+              what: `تعذّر ردّ أمانة أجرة التوصيل لطلب الخدمة ${wo.orderNumber}`,
+              why: `على الطلب أمانة أجرة توصيل ${feeBreakdown.cashRemaining.toFixed(2)} د.ع قُبضت نقداً وتُردّ نقداً، وردُّ البطاقة معلّقٌ باعتماد — فلا يُردّ نقدٌ محتجَز على مسارٍ لا يخرج فيه المال الآن`,
+              doThis: "بدّل رافد الردّ إلى «درج الاستقبال» أو «الخزينة الإدارية» ليخرج المبلغ نقداً مع بقيّة مستحقّات العميل",
+            }),
+          });
+        }
+        const feeShiftId = await resolveCashSinkShift();
+        // نظيرُ المسارين أعلاه: خروجُ الخزينة يُعلَن استثناءً مغلقاً لا يمرّ حيادياً (Codex P1 #930).
+        if (cashSinkBucket === "TREASURY") assertTreasuryOutException("WORK_ORDER_CANCELLATION_COMPENSATION");
+        await assertCashOutAvailable(tx, {
+          branchId: Number(wo.branchId),
+          cashBucket: cashSinkBucket,
+          shiftId: feeShiftId,
+          amount: feeBreakdown.cashRemaining,
+          operation: "رد أمانة أجرة توصيل أمر الشغل",
+        });
+        const feeOut = await tx.insert(receipts).values({
+          branchId: Number(wo.branchId),
+          shiftId: feeShiftId,
+          workOrderId,
+          direction: "OUT",
+          amount: toDbMoney(feeBreakdown.cashRemaining),
+          paymentMethod: "CASH",
+          cashBucket: cashSinkBucket,
+          status: "COMPLETED",
+          approvalStatus: "APPROVED",
+          partyType: "OTHER",
+          referenceNumber: `DLV-FEE-WO-${workOrderId}`,
+          description: `ردّ أمانة أجرة توصيل — إلغاء طلب #${workOrderId}`,
+          createdBy: actor.userId,
+        });
+        const feeOutReceiptId = extractInsertId(feeOut);
+        refundedAmountD = refundedAmountD.plus(feeBreakdown.cashRemaining);
+        resolvedRefundMethod = cashSinkBucket === "TREASURY" ? "TREASURY" : "CASH";
+        // الحساب يتبع الدلو: خروج من الخزينة يقيد على TREASURY_CASH لا على CASH.
+        const feeAssetRole = paymentAssetRole("CASH", cashSinkBucket, "OUT");
+        const feeRefundDedupeKey = await resolveUniqueFeeRefundDedupeKey(
+          tx,
+          `DELIVERY_FEE_HELD_REFUND:WO:${workOrderId}`,
+          feeOutReceiptId,
+        );
+        await postEntry(tx, {
+          entryType: "DELIVERY_FEE_HELD",
+          dedupeKey: feeRefundDedupeKey,
+          branchId: Number(wo.branchId),
+          receiptId: feeOutReceiptId,
+          amount: feeBreakdown.cashRemaining.neg(),
+          notes:
+            `ردّ أمانة أجرة توصيل — إلغاء طلب #${workOrderId}` +
+            (cashSinkBucket === "TREASURY" ? " (من الخزينة الإدارية)" : ""),
+          postingSourceComponents: {
+            roleDebits: { COURIER_PAYABLE: feeBreakdown.cashRemaining },
+            roleCredits: { [feeAssetRole]: feeBreakdown.cashRemaining },
+          },
+          postingIntent: createPostingIntent(
+            "DELIVERY_FEE_HELD_PAYOUT",
+            "DELIVERY_FEE_HELD",
+            [
+              debitLine("COURIER_PAYABLE", feeBreakdown.cashRemaining),
+              creditLine(feeAssetRole, feeBreakdown.cashRemaining),
+            ],
+            {
+              roleDebits: { COURIER_PAYABLE: feeBreakdown.cashRemaining },
+              roleCredits: { [feeAssetRole]: feeBreakdown.cashRemaining },
+            },
+          ),
         });
       }
-      const feeShiftId = await resolveCashSinkShift();
-      // نظيرُ المسارين أعلاه: خروجُ الخزينة يُعلَن استثناءً مغلقاً لا يمرّ حيادياً (Codex P1 #930).
-      if (cashSinkBucket === "TREASURY") assertTreasuryOutException("WORK_ORDER_CANCELLATION_COMPENSATION");
-      await assertCashOutAvailable(tx, {
-        branchId: Number(wo.branchId), cashBucket: cashSinkBucket, shiftId: feeShiftId,
-        amount: feeHeldNet, operation: "رد أمانة أجرة توصيل أمر الشغل",
-      });
-      const feeOut = await tx.insert(receipts).values({
-        branchId: Number(wo.branchId), shiftId: feeShiftId, workOrderId,
-        direction: "OUT", amount: toDbMoney(feeHeldNet), paymentMethod: "CASH", cashBucket: cashSinkBucket,
-        status: "COMPLETED", approvalStatus: "APPROVED", partyType: "OTHER",
-        referenceNumber: `DLV-FEE-WO-${workOrderId}`,
-        description: `ردّ أمانة أجرة توصيل — إلغاء طلب #${workOrderId}`,
-        createdBy: actor.userId,
-      });
-      refundedAmountD = refundedAmountD.plus(feeHeldNet);
-      resolvedRefundMethod = cashSinkBucket === "TREASURY" ? "TREASURY" : "CASH";
-      // الحساب يتبع الدلو: خروج من الخزينة يقيد على TREASURY_CASH لا على CASH.
-      const feeAssetRole = paymentAssetRole("CASH", cashSinkBucket, "OUT");
-      await postEntry(tx, {
-        entryType: "DELIVERY_FEE_HELD",
-        dedupeKey: `DELIVERY_FEE_HELD_REFUND:WO:${workOrderId}`,
-        branchId: Number(wo.branchId),
-        receiptId: extractInsertId(feeOut),
-        amount: feeHeldNet.neg(),
-        notes: `ردّ أمانة أجرة توصيل — إلغاء طلب #${workOrderId}`
-          + (cashSinkBucket === "TREASURY" ? " (من الخزينة الإدارية)" : ""),
-        postingSourceComponents: {
-          roleDebits: { COURIER_PAYABLE: feeHeldNet },
-          roleCredits: { [feeAssetRole]: feeHeldNet },
-        },
-        postingIntent: createPostingIntent("DELIVERY_FEE_HELD_PAYOUT", "DELIVERY_FEE_HELD", [debitLine("COURIER_PAYABLE", feeHeldNet), creditLine(feeAssetRole, feeHeldNet)], {
-          roleDebits: { COURIER_PAYABLE: feeHeldNet },
-          roleCredits: { [feeAssetRole]: feeHeldNet },
-        }),
-      });
-    }
-
     }
 
     // تفكيك الأجور المرتبطة بأمر الشغل عبر CHECKOUT_CHARGES_LINKED:
@@ -2055,9 +2087,16 @@ export async function approveWorkOrderCancellationRefund(
         const nextDeposit = round2(Decimal.max(0, money(wo.deposit ?? "0").minus(amount)));
         await tx.update(workOrders).set({ deposit: toDbMoney(nextDeposit) }).where(eq(workOrders.id, workOrderId));
       }
+      const altFeeDedupeKey = feeRefund
+        ? await resolveUniqueFeeRefundDedupeKey(
+            tx,
+            `DELIVERY_FEE_HELD_REFUND:WO:${workOrderId}`,
+            altReceiptId,
+          )
+        : null;
       await postEntry(tx, {
         entryType: feeRefund ? "DELIVERY_FEE_HELD" : "PAYMENT_OUT",
-        ...(feeRefund ? { dedupeKey: `DELIVERY_FEE_HELD_REFUND:WO:${workOrderId}` } : {}),
+        ...(altFeeDedupeKey ? { dedupeKey: altFeeDedupeKey } : {}),
         branchId: Number(refund.branchId),
         invoiceId: refund.invoiceId != null ? Number(refund.invoiceId) : null,
         receiptId: altReceiptId,
@@ -2167,9 +2206,16 @@ export async function approveWorkOrderCancellationRefund(
       referenceNumber: feeRefund ? `DLV-FEE-WO-${workOrderId}` : confirmedReference,
       ...(feeRefund ? {partyType: "OTHER" as const, internalNote:`WORK_ORDER_CUSTOMER_REFUND:FEE:${workOrderId}:${sourceReceiptId}:${encodeURIComponent(confirmedReference)}`} : {}),
     }).where(eq(receipts.id, receiptId));
+    const approvedFeeDedupeKey = feeRefund
+      ? await resolveUniqueFeeRefundDedupeKey(
+          tx,
+          `DELIVERY_FEE_HELD_REFUND:WO:${workOrderId}`,
+          receiptId,
+        )
+      : null;
     await postEntry(tx, {
       entryType: feeRefund ? "DELIVERY_FEE_HELD" : "PAYMENT_OUT",
-      ...(feeRefund ? {dedupeKey:`DELIVERY_FEE_HELD_REFUND:WO:${workOrderId}`} : {}),
+      ...(approvedFeeDedupeKey ? { dedupeKey: approvedFeeDedupeKey } : {}),
       branchId: Number(refund.branchId),
       invoiceId: refund.invoiceId != null ? Number(refund.invoiceId) : null,
       receiptId,

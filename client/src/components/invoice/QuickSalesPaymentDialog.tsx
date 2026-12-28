@@ -211,6 +211,10 @@ export function QuickSalesPaymentDialog({
         heldDeliveryFee?: string | null;
         deliveryFee?: string | null;
         deliveryFree?: boolean | null;
+        hasDelivery?: boolean | null;
+        plannedDeliveryFee?: string | null;
+        deliveryFeeCollection?: "COURIER" | "COUNTER" | "SHOP" | null;
+        deliveryGovernorate?: string | null;
         governorate?: string | null;
         contactPhone?: string | null;
         customerPhone?: string | null;
@@ -225,16 +229,30 @@ export function QuickSalesPaymentDialog({
     effConsignmentParcelStatus !== "DELIVERED" &&
     (IN_TRANSIT_CONSIGNMENT_STATUSES.has(effConsignmentStatus ?? "") ||
       IN_TRANSIT_CONSIGNMENT_STATUSES.has(effConsignmentParcelStatus ?? ""));
-  const hasAnyConsignment = Boolean(effConsignmentStatus || effConsignmentParcelStatus);
+  const hasAnyConsignment = Boolean(
+    (effConsignmentStatus && !["CANCELLED", "RETURNED"].includes(effConsignmentStatus)) ||
+      (effConsignmentParcelStatus && !["CANCELLED", "RETURNED"].includes(effConsignmentParcelStatus)),
+  );
   const existingHeldFeeD = round2(D(invAny?.heldDeliveryFee ?? "0"));
   const headerBilledFeeD = round2(D(invAny?.deliveryFee ?? "0"));
+  const plannedDeliveryFeeD = round2(D(invAny?.plannedDeliveryFee ?? "0"));
+  const outstandingPlannedFeeD =
+    Boolean(invAny?.hasDelivery) &&
+    invAny?.deliveryFeeCollection === "COUNTER" &&
+    plannedDeliveryFeeD.gt(existingHeldFeeD)
+      ? round2(plannedDeliveryFeeD.minus(existingHeldFeeD))
+      : D(0);
   const isInvFreeDelivery = Boolean(invAny?.deliveryFree);
   const canCollectPreDispatchFee =
     !isInvoiceDead &&
     !hasAnyConsignment &&
     !isInvFreeDelivery &&
-    existingHeldFeeD.lte(0) &&
-    headerBilledFeeD.lte(0);
+    headerBilledFeeD.lte(0) &&
+    (existingHeldFeeD.lte(0) || outstandingPlannedFeeD.gt(0));
+  const isFeeOnlyCollection =
+    D(effectiveRemaining).lte(0) &&
+    canCollectPreDispatchFee &&
+    outstandingPlannedFeeD.gt(0);
   const effCourierFeeCollection =
     invAny?.courierFeeCollection ?? courierFeeCollection ?? null;
   const effCourierFeeD = round2(D(invAny?.courierFee ?? courierFee ?? "0"));
@@ -340,6 +358,12 @@ export function QuickSalesPaymentDialog({
     prevOpenRef.current = open;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, effectiveRemaining]);
+
+  useEffect(() => {
+    if (!open || pendingIntent || !outstandingPlannedFeeD.gt(0) || !canCollectPreDispatchFee) return;
+    setIncludeDeliveryFee(true);
+    setPreDispatchFeeInput(outstandingPlannedFeeD.toFixed(2));
+  }, [open, pendingIntent, outstandingPlannedFeeD.toFixed(2), canCollectPreDispatchFee]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const prevRemainingRef = useRef(effectiveRemaining);
   useEffect(() => {
@@ -1001,9 +1025,13 @@ export function QuickSalesPaymentDialog({
                     const next = e.target.checked;
                     setIncludeDeliveryFee(next);
                     setExternalAttempt(null);
-                    if (next && !preDispatchFeeInput.trim() && invAny?.governorate) {
-                      const q = deliveryFeeFor(invAny.governorate);
-                      if (q > 0) setPreDispatchFeeInput(D(q).toFixed(2));
+                    if (next && !preDispatchFeeInput.trim()) {
+                      if (outstandingPlannedFeeD.gt(0)) {
+                        setPreDispatchFeeInput(outstandingPlannedFeeD.toFixed(2));
+                      } else if (invAny?.deliveryGovernorate || invAny?.governorate) {
+                        const q = deliveryFeeFor((invAny.deliveryGovernorate ?? invAny.governorate)!);
+                        if (q > 0) setPreDispatchFeeInput(D(q).toFixed(2));
+                      }
                     }
                   }}
                   className="size-4 rounded-[5px] border-input accent-primary focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]"
@@ -1098,9 +1126,9 @@ export function QuickSalesPaymentDialog({
                 (!pendingIntent &&
                   (isInvoiceRefreshing ||
                     isInvoiceDead ||
-                    (canReadSalesInvoice && inv != null && D(liveRemaining).lte(0) && !addedCourierFeeD.gt(0)) ||
+                    (canReadSalesInvoice && inv != null && D(liveRemaining).lte(0) && !addedCourierFeeD.gt(0) && !isFeeOnlyCollection) ||
                     (splitTender.active
-                      ? splitTender.problem(remObligationD.toFixed(2)) != null || !splitTotals.applied.gt(0)
+                      ? splitTender.problem(remObligationD.toFixed(2)) != null || (!splitTotals.applied.gt(0) && !addedCourierFeeD.gt(0))
                       : (!parsedAmount.gt(0) && !addedCourierFeeD.gt(0)) ||
                         (method !== "CASH" && !externalConfirmed))))
               }

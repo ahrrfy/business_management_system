@@ -1057,7 +1057,66 @@ export const salesCorrectionProcedure = branchScopedProcedure.use(
       ctx: {
         ...ctx,
         user: ctx.user,
-        invoiceCorrectionScope: delegated || salesFull || ctx.user.role === "admin" ? "sales" as const : "reception" as const,
+        invoiceCorrectionScope:
+          delegated || salesFull || ctx.user.role === "admin"
+            ? ("sales" as const)
+            : ("reception" as const),
+      },
+    });
+  }),
+);
+
+/**
+ * محاولة وتأكيد الدفع الإلكتروني الخارجي لـ sales.initiateExternalPayment / confirmExternalPayment:
+ * - مبيعات FULL أو admin/delegated ⇒ scope = "sales" (POS و SALES_COLLECTION)
+ * - محطة استقبال workorders:FULL مع products:READ/FULL ⇒ scope = "collection_only" (SALES_COLLECTION فقط)
+ * - مندوبي المبيعات reservations:FULL || crm:FULL مع products:READ/FULL ⇒ scope = "collection_only" (SALES_COLLECTION فقط)
+ */
+export const salesExternalPaymentProcedure = branchScopedProcedure.use(
+  t.middleware(async ({ ctx, next, path }) => {
+    if (!ctx.user) {
+      throw new TRPCError({
+        code: "UNAUTHORIZED",
+        message: appErrorMessage({
+          what: "تعذّر بدء الدفع الإلكتروني",
+          why: UNAUTHED_ERR_MSG,
+          doThis: "سجّل الدخول ثم أعد المحاولة",
+        }),
+      });
+    }
+    const override = (ctx.user.permissionsOverride ?? null) as Record<string, AccessLevel> | null;
+    const map = resolvePermissions(ctx.user.role as RoleKey, override);
+    const salesFull = map.sales === "FULL";
+    const receptionFull = map.workorders === "FULL";
+    const repCollection = map.reservations === "FULL" || map.crm === "FULL";
+    const productsReadable = map.products === "READ" || map.products === "FULL";
+    const delegated = canonicalOperationAllowed(ctx.user, path);
+    const allowed =
+      delegated ||
+      ctx.user.role === "admin" ||
+      salesFull ||
+      (productsReadable && (receptionFull || repCollection));
+    if (!allowed) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذّر تنفيذ الدفع الإلكتروني",
+          why: FORBIDDEN_MSG,
+          doThis: "يتطلب الإجراء صلاحية المبيعات الكاملة أو الاستقبال أو الحجوزات والعملاء مع قراءة المنتجات",
+        }),
+      });
+    }
+    assertTwoFactorEnrolled(ctx.user, path);
+    return next({
+      ctx: {
+        ...ctx,
+        user: ctx.user,
+        externalPaymentScope:
+          ctx.user.role === "admin" ||
+          salesFull ||
+          canonicalOperationAllowed(ctx.user, "sales.create")
+            ? ("sales" as const)
+            : ("collection_only" as const),
       },
     });
   }),
@@ -1090,7 +1149,10 @@ export const salesCorrectionComparisonProcedure = branchScopedProcedure.use(
       ctx: {
         ...ctx,
         user: ctx.user,
-        invoiceCorrectionScope: delegated || salesFull || ctx.user.role === "admin" ? "sales" as const : "reception" as const,
+        invoiceCorrectionScope:
+          delegated || salesFull || ctx.user.role === "admin"
+            ? ("sales" as const)
+            : ("reception" as const),
       },
     });
   }),
@@ -1548,6 +1610,7 @@ export const deliveryManagerProcedure = moduleProcedure(["manager"], "store", "F
 /** عمليات توصيل شديدة الحساسية: بوابة store:FULL ثم admin و2FA مركزياً. */
 export const deliveryAdminProcedure = deliveryManagerProcedure.use(requireAdmin);
 export const deliveryCashierProcedure = moduleProcedure(["cashier", "manager"], "store", "FULL");
+export const deliveryExternalPaymentProcedure = moduleProcedure(["cashier", "manager", "sales_rep"], "store", "FULL");
 
 export function deliverySettlementAllowed(user: {
   role: string;

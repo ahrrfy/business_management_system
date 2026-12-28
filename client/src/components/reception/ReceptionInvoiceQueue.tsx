@@ -2,6 +2,7 @@
 import { useMemo, useState } from "react";
 import { Link } from "wouter";
 import {
+  ArrowLeftRight,
   FileText,
   FileWarning,
   HandCoins,
@@ -21,6 +22,11 @@ import { EmptyState } from "@/components/EmptyState";
 import { ErrorState } from "@/components/PageState";
 import type { DispatchParty } from "@/components/delivery/DispatchDialog";
 import { InvoiceDispatchDialog } from "@/components/delivery/InvoiceDispatchDialog";
+import {
+  canSwitchInvoiceDelivery,
+  InvoiceDeliverySwitchDialog,
+  type SwitchableInvoice,
+} from "@/components/delivery/InvoiceDeliverySwitchDialog";
 import { InvoiceDetailDrawer } from "@/components/invoice/InvoiceDetailDrawer";
 import { QuickSalesPaymentDialog } from "@/components/invoice/QuickSalesPaymentDialog";
 import { SalesReturnDrawer } from "@/components/invoice/SalesReturnDrawer";
@@ -125,6 +131,7 @@ export function ReceptionInvoiceQueue({
 
   const [collectTarget, setCollectTarget] = useState<Row | null>(null);
   const [dispatchTarget, setDispatchTarget] = useState<Row | null>(null);
+  const [switchTarget, setSwitchTarget] = useState<SwitchableInvoice | null>(null);
   const [returnTarget, setReturnTarget] = useState<Row | null>(null);
   const [inlineReturnId, setInlineReturnId] = useState<number | null>(null);
   const [cancelInvoiceId, setCancelInvoiceId] = useState<number | null>(null);
@@ -427,6 +434,42 @@ export function ReceptionInvoiceQueue({
                             تعديل
                           </a>
                         )}
+                        {isLiveRow && (!row.consignmentId || row.consignmentStatus === "CANCELLED" || row.consignmentStatus === "RETURNED") && canSwitchInvoiceDelivery(me.data, { status: row.status, sourceType: row.sourceType, shiftType: "RECEPTION", consignmentStatus: row.consignmentStatus }) && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-7 px-1.5"
+                            title="تحويل / تعديل التوصيل"
+                            aria-label={`تحويل التوصيل للفاتورة ${row.invoiceNumber}`}
+                            onClick={() =>
+                              setSwitchTarget({
+                                id: Number(row.id),
+                                invoiceNumber: row.invoiceNumber,
+                                branchId,
+                                sourceType: row.sourceType,
+                                status: row.status,
+                                total: row.total,
+                                paidAmount: row.paidAmount,
+                                returnedTotal: row.returnedTotal,
+                                paymentMode: row.paymentMode,
+                                customerName: row.customerName ?? row.contactName ?? null,
+                                customerPhone: row.customerPhone ?? row.contactPhone ?? row.deliveryPhone ?? null,
+                                hasDelivery: Boolean(row.hasDelivery),
+                                deliveryAddress: row.deliveryAddress ?? null,
+                                deliveryPhone: row.deliveryPhone ?? null,
+                                deliveryGovernorate: row.deliveryGovernorate ?? null,
+                                plannedDeliveryFee: row.plannedDeliveryFee ?? null,
+                                deliveryFeeCollection: row.deliveryFeeCollection ?? null,
+                                deliveryFree: Boolean(row.deliveryFree),
+                                deliveryWaivedAmount: row.deliveryWaivedAmount ?? null,
+                                heldDeliveryFee: row.heldDeliveryFee ?? null,
+                                consignmentStatus: row.consignmentStatus ?? null,
+                              })
+                            }
+                          >
+                            <ArrowLeftRight aria-hidden className="size-3" />
+                          </Button>
+                        )}
                         {isLiveRow && (!row.consignmentId || row.consignmentStatus === "CANCELLED" || row.consignmentStatus === "RETURNED") && actions.canDispatch && (
                           <Button size="sm" variant="outline" className="h-7 px-1.5" title="إسناد للتوصيل" aria-label={`إسناد الفاتورة ${row.invoiceNumber} للتوصيل`} onClick={() => setDispatchTarget(row)}>
                             <Truck aria-hidden className="size-3" />
@@ -495,9 +538,16 @@ export function ReceptionInvoiceQueue({
             total: dispatchTarget.total,
             paidAmount: dispatchTarget.paidAmount,
             returnedTotal: dispatchTarget.returnedTotal,
+            paymentMode: dispatchTarget.paymentMode,
             customerName: dispatchTarget.customerName ?? dispatchTarget.contactName,
             customerPhone: dispatchTarget.customerPhone ?? dispatchTarget.contactPhone ?? dispatchTarget.deliveryPhone,
             deliveryAddress: dispatchTarget.deliveryAddress,
+            governorate: dispatchTarget.deliveryGovernorate ?? null,
+            plannedDeliveryFee: dispatchTarget.plannedDeliveryFee ?? null,
+            deliveryFeeCollection: dispatchTarget.deliveryFeeCollection ?? null,
+            deliveryFree: Boolean(dispatchTarget.deliveryFree),
+            deliveryWaivedAmount: dispatchTarget.deliveryWaivedAmount ?? null,
+            heldDeliveryFee: dispatchTarget.heldDeliveryFee ?? null,
             branchId,
           }}
           onOpenChange={(open) => { if (!open) setDispatchTarget(null); }}
@@ -508,6 +558,20 @@ export function ReceptionInvoiceQueue({
           }}
         />
       )}
+
+      <InvoiceDeliverySwitchDialog
+        invoice={switchTarget}
+        open={Boolean(switchTarget)}
+        onOpenChange={(open) => {
+          if (!open) setSwitchTarget(null);
+        }}
+        onCompleted={() => {
+          setSwitchTarget(null);
+          resetPaging();
+          void utils.reception.invoiceQueue.invalidate();
+          void utils.workOrders.list.invalidate();
+        }}
+      />
 
       <InvoiceDetailDrawer
         invoiceId={detailInvoiceId}

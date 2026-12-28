@@ -3,7 +3,7 @@ import { deriveWorkOrderFlowSteps } from "@shared/workOrderFlowSteps";
 import { PageHeader } from "@/components/PageHeader";
 import { printShippingLabel } from "@/lib/printing/shippingLabel";
 import { preopenDocumentWindow } from "@/lib/printing/brand";
-import { printDeliveryFeeRefundReceipt, printInvoicePaymentReceipt, printOrderCancellationReceipt } from "@/lib/printing/cashierLifecycleReceipts";
+import { printInvoicePaymentReceipt, printOrderCancellationReceipt } from "@/lib/printing/cashierLifecycleReceipts";
 import DesignFileCard from "@/components/workOrders/DesignFileCard";
 import ReverseDeliveryRequestDialog from "@/components/workOrders/ReverseDeliveryRequestDialog";
 import { workOrderStatusBadgeCls, workOrderStatusLabel } from "@shared/workOrderStatus";
@@ -19,7 +19,7 @@ import { AppSelect } from "@/components/ui/AppSelect";
 import { BarcodeDisplay } from "@/components/BarcodeDisplay";
 import { confirm } from "@/lib/confirm";
 import { D, fmtAr, formatQuantity, positiveDiff } from "@/lib/money";
-import { fmtDateTime } from "@/lib/date";
+import { fmtDate, fmtDateTime } from "@/lib/date";
 import { cn } from "@/lib/utils";
 import { variantDescriptor, variantDisplayName } from "@shared/variantDisplay";
 import { trpc, type RouterInputs } from "@/lib/trpc";
@@ -34,7 +34,7 @@ import { CopyInline } from "@/components/CopyButton";
 import { WorkOrderMaterialsEditor } from "@/components/workOrders/WorkOrderMaterialsEditor";
 import { workOrderMaterialValue } from "@shared/workOrderMaterialCost";
 import { WorkOrderTimelineCard } from "@/components/workOrders/WorkOrderTimelineCard";
-import { WorkOrderDetailDialogs } from "@/components/workOrders/WorkOrderDetailDialogs";
+import { DeliveredWorkOrderDeliveryActions, printWorkOrderReclassifyReceipt, WorkOrderDetailDialogs } from "@/components/workOrders/WorkOrderDetailDialogs";
 import { WorkOrderPendingControlsBanner } from "@/components/workOrders/WorkOrderPendingControlsBanner";
 import { WorkOrderHeaderOpsButtons, WorkOrderQuickStickyBar, WorkOrderSpoilageDialog } from "@/components/workOrders/WorkOrderSpoilageDialog";
 import type { ManagerApprovalInput } from "@/components/reception/ManagerApprovalDialog";
@@ -283,12 +283,16 @@ export default function WorkOrderDetail() {
   // «الإسناد يحتوي على مشكلة، يسند الطلب منذ البداية ولا نعلم هل الشركة أم المندوب»). المكوّن
   // نفسه المُستعمَل في ReceptionOrderQueue (حارس أمانة الأجرة موحَّد بين الشاشتَين).
   const [reclassifyOpen, setReclassifyOpen] = useState(false);
+  const [invoiceSwitchOpen, setInvoiceSwitchOpen] = useState(false);
+  const [invoiceDispatchOpen, setInvoiceDispatchOpen] = useState(false);
   const setDeliveryMethodMut = trpc.workOrders.setDeliveryMethod.useMutation({
-    onSuccess: async (r) => {
+    onSuccess: async (r, vars) => {
       const win = setDeliveryWinRef.current; setDeliveryWinRef.current = null;
-      notify.ok("حُدِّثت طريقة التسليم", Number(r.refundedFee) > 0 ? `رُدّت أمانة الأجرة ${fmtAr(r.refundedFee)} د.ع نقداً للزبون` : undefined);
-      if (D(r.refundedFee ?? 0).gt(0)) void printDeliveryFeeRefundReceipt({ sourceRef: wo.data?.orderNumber ?? `#${workOrderId}`, customerName: wo.data?.customerName, customerPhone: wo.data?.customerPhone, amount: r.refundedFee, paymentMethod: "CASH", cashierName: me.data?.name, reason: "تحويل أمر الشغل إلى استلام مباشر" }, win ? { into: win } : undefined).catch((err) => { try { win?.close(); } catch { /* noop */ } notifyPrintFailure(err); });
-      else { try { win?.close(); } catch { /* noop */ } }
+      const summary = Number(r.refundedFee) > 0
+        ? `رُدّت أمانة الأجرة ${fmtAr(r.refundedFee)} د.ع للزبون`
+        : Number(r.collectedFee ?? 0) > 0 ? `قُبضت أمانة الأجرة ${fmtAr(r.collectedFee)} د.ع` : undefined;
+      notify.ok("حُدِّثت طريقة التسليم", summary);
+      printWorkOrderReclassifyReceipt({ workOrderId, data: wo.data, result: r, vars, cashierName: me.data?.name, win });
       setReclassifyOpen(false);
       await refresh();
     },
@@ -651,7 +655,7 @@ export default function WorkOrderDetail() {
               <Field label="رقم الأمر"><CopyInline value={data.orderNumber} successMessage="تم نَسخ رَقم الأَمر" /></Field>
               <Field label="العميل">{data.customerName ?? "عميل نقدي"}</Field>
               <Field label="الكمية">{formatQuantity(data.quantity)}</Field>
-              <Field label="الاستحقاق">{data.dueDate ? String(data.dueDate).slice(0, 10) : "—"}</Field>
+              <Field label="الاستحقاق">{fmtDate(data.dueDate)}</Field>
               <Field label="قناة الاستلام"><ChannelBadge channel={data.receptionChannel} handle={data.channelHandle} /></Field>
               {/* ش٥ (0220): الزبون يرى **طلباً واحداً** — والأمرُ كان لا يعرف إخوته، فيُشحَن
                   نصفُ الطلب صامتاً بينما نصفُه الآخر لم يبدأ. */}
@@ -1158,6 +1162,13 @@ export default function WorkOrderDetail() {
             {data.hasDelivery ? "تحويل لاستلامٍ مباشر" : "تحويل إلى توصيل"}
           </Button>
         )}
+        <DeliveredWorkOrderDeliveryActions
+          data={data}
+          canSwitch={canSetDeliveryMethod}
+          canDispatch={canDispatchDelivery}
+          onOpenSwitch={() => setInvoiceSwitchOpen(true)}
+          onOpenDispatch={() => setInvoiceDispatchOpen(true)}
+        />
         {(cancelDirectAllowed || canRequestCancel) && data.invoiceId == null && (data.status === "RECEIVED" || data.status === "IN_PROGRESS" || data.status === "READY") && (
           <Button
             variant="outline"
@@ -1195,7 +1206,11 @@ export default function WorkOrderDetail() {
         reclassifyOpen={reclassifyOpen}
         setReclassifyOpen={setReclassifyOpen}
         reclassifyPending={setDeliveryMethodMut.isPending}
-        onConfirmReclassify={(payload) => { setDeliveryWinRef.current = preopenDocumentWindow(); setDeliveryMethodMut.mutate({ workOrderId, ...payload }); }}
+        onConfirmReclassify={(payload) => {
+          const needsPrint = !payload.hasDelivery || Boolean(payload.confirmFeeRefund) || (payload.deliveryFeeCollection === "COUNTER" && payload.deliveryFeeTender != null);
+          setDeliveryWinRef.current = needsPrint ? preopenDocumentWindow() : null;
+          setDeliveryMethodMut.mutate({ workOrderId, ...payload });
+        }}
         editOpen={editOpen}
         setEditOpen={setEditOpen}
         depositModalOpen={depositModalOpen}
@@ -1206,6 +1221,11 @@ export default function WorkOrderDetail() {
         setReopenStatusOpen={setReopenStatusOpen}
         dispatchOpen={dispatchOpen}
         setDispatchOpen={setDispatchOpen}
+        invoiceSwitchOpen={invoiceSwitchOpen}
+        setInvoiceSwitchOpen={setInvoiceSwitchOpen}
+        invoiceDispatchOpen={invoiceDispatchOpen}
+        setInvoiceDispatchOpen={setInvoiceDispatchOpen}
+        cashierName={me.data?.name}
         dispatchParties={dispatchParties.data ?? []}
         dispatchPending={dispatchMut.isPending}
         dispatchRequestIdRef={dispatchRequestIdRef}

@@ -5,6 +5,7 @@ import {
   deliveryParties,
   invoices,
   onlineOrders,
+  workOrders,
 } from "../../../../drizzle/schema";
 import {
   deliveryDocumentSnapshots,
@@ -39,7 +40,13 @@ import {
   chargeDispatchEligibilityTx,
 } from "../../fulfillment/requests";
 import { money, toDbMoney } from "../../money";
-import { withTx, type Actor } from "../../tx";
+import { enqueuePostCommit, withTx, type Actor } from "../../tx";
+import { publishRealtimeEvent } from "../../../realtime";
+import { REALTIME_EVENT_TYPES } from "../../../../shared/realtimeEvents";
+import { canUserWaiveDeliveryFee } from "../../../../shared/deliveryFeeCollection";
+import type { DeliveryTxActor } from "../types";
+import { dispatchInvoiceInTx } from "../dispatchInvoice";
+import { dispatchInvoiceShipmentInTx, loadShipmentMembersTx } from "../shipments";
 import { dispatchOnlineOrder } from "../../storeAdmin/dispatchOnlineOrder";
 import { onlineOrderDispatchSnapshotTx } from "../../storeAdmin/onlineOrderTracking";
 import { logAuditTx } from "../../auditService";
@@ -55,7 +62,6 @@ import {
   bootstrapHistoricalShipmentDocumentSnapshotsTx,
   createShipmentDispatchDocumentSnapshotsTx,
 } from "../documentSnapshots";
-import { loadShipmentMembersTx } from "../shipments";
 import { attachUnattachedInvoiceChargesTx } from "../../fulfillment/chargeDelivery";
 
 function validateSources(sources: WorkflowDispatchSource[]) {
@@ -591,6 +597,42 @@ export async function dispatchWorkflowBatch(
           auth.actor.userId,
         );
       }
+      const explicitChargeIdsForPath = preview.sources
+        .filter((source) => source.source.kind === "charge")
+        .map((source) => source.source.id);
+      const canUseDirectInvoicePath =
+        first.relations.fulfillmentRequestId == null &&
+        explicitChargeIdsForPath.length === 0 &&
+        preview.sources.every((p) => p.relations.invoiceId != null);
+      const directInvIds = canUseDirectInvoicePath
+        ? preview.sources.map((p) => p.relations.invoiceId!)
+        : [];
+      const directWoIds = canUseDirectInvoicePath
+        ? preview.sources.flatMap((p) =>
+            p.relations.workOrderId != null ? [p.relations.workOrderId] : [],
+          )
+        : [];
+      const directInvPlanRows = directInvIds.length
+        ? await tx
+            .select({
+              id: invoices.id,
+              hasDelivery: invoices.hasDelivery,
+              deliveryGovernorate: invoices.deliveryGovernorate,
+            })
+            .from(invoices)
+            .where(inArray(invoices.id, directInvIds))
+        : [];
+      const directWoPlanRows = directWoIds.length
+        ? await tx
+            .select({ id: workOrders.id, status: workOrders.status })
+            .from(workOrders)
+            .where(inArray(workOrders.id, directWoIds))
+        : [];
+      const useDirectInvoiceDispatch =
+        canUseDirectInvoicePath &&
+        (directInvPlanRows.some((r) => r.hasDelivery === true) ||
+          directWoPlanRows.some((r) => r.status === "DELIVERED"));
+
       const phone = canonicalIraqiMobile(input.recipientPhone);
       if (
         first.recipient.customerId == null &&
@@ -599,6 +641,7 @@ export async function dispatchWorkflowBatch(
           first.source.kind === "charge" &&
           phone
         ) &&
+        !(useDirectInvoiceDispatch && first.recipient.phone == null && phone) &&
         phone !== first.recipient.phone
       )
         throw fulfillmentError("هاتف المستلم العابر يختلف عن المصدر الحقيقي");
@@ -673,6 +716,96 @@ export async function dispatchWorkflowBatch(
         }
         return eligible;
       };
+      if (useDirectInvoiceDispatch) {
+        const deliveryActor: DeliveryTxActor = {
+          ...auth.actor,
+          canWaiveShipping:
+            (actor as Actor & { canWaiveShipping?: boolean }).canWaiveShipping ??
+            canUserWaiveDeliveryFee(auth.current),
+        };
+        if (preview.sources.length === 1) {
+          const invId = directInvIds[0]!;
+          const invPlan = directInvPlanRows.find((r) => r.id === invId);
+          const dispatched = await dispatchInvoiceInTx(
+            tx,
+            {
+              invoiceId: invId,
+              partyId: input.partyId,
+              collectCreditOnDelivery: input.collectCreditOnDelivery,
+              deliveryFee: effectiveBatchFee,
+              feeCollection: effectiveBatchFeeCollection,
+              recipientName: input.recipientName,
+              recipientPhone: input.recipientPhone,
+              deliveryAddress: input.deliveryAddress,
+              governorate: invPlan?.deliveryGovernorate ?? null,
+              clientRequestId: `${input.clientRequestId}:invoiceDispatch`,
+              assignedUserId: input.assignedUserId ?? null,
+              externalTrackingRef: input.externalTrackingRef ?? null,
+              notes: input.notes ?? null,
+            },
+            deliveryActor,
+            { deferDocumentSnapshots: true },
+          );
+          enqueuePostCommit(tx, () => {
+            publishRealtimeEvent(
+              REALTIME_EVENT_TYPES.DELIVERY_DISPATCHED,
+              {
+                deliveryId: dispatched.consignmentId,
+                invoiceId: dispatched.invoiceId,
+                orderId: directWoPlanRows[0]?.id,
+                trackingNumber: dispatched.consignmentNumber,
+                driverId: input.assignedUserId ?? input.partyId,
+                branchId: dispatched.branchId,
+              },
+              { branchId: dispatched.branchId },
+            );
+          });
+          await recordFulfillmentMutationTx(
+            tx,
+            context,
+            dispatched.consignmentId,
+          );
+          return resultTx(
+            tx,
+            dispatched.consignmentId,
+            false,
+            input,
+            auth.actor.userId,
+          );
+        }
+        const shipment = await dispatchInvoiceShipmentInTx(
+          tx,
+          {
+            invoiceId: directInvIds[0]!,
+            invoiceIds: directInvIds,
+            partyId: input.partyId,
+            collectCreditOnDelivery: input.collectCreditOnDelivery,
+            deliveryFee: effectiveBatchFee,
+            feeCollection: effectiveBatchFeeCollection,
+            recipientName: input.recipientName,
+            recipientPhone: input.recipientPhone,
+            deliveryAddress: input.deliveryAddress,
+            governorate:
+              directInvPlanRows.find((r) => r.deliveryGovernorate)?.deliveryGovernorate ??
+              null,
+            clientRequestId: `${input.clientRequestId}:invoiceShipment`,
+            assignedUserId: input.assignedUserId ?? null,
+            externalTrackingRef: input.externalTrackingRef ?? null,
+            notes: input.notes ?? null,
+          },
+          deliveryActor,
+          { deferDocumentSnapshots: true },
+        );
+        await recordFulfillmentMutationTx(tx, context, shipment.consignmentId);
+        return resultTx(
+          tx,
+          shipment.consignmentId,
+          false,
+          input,
+          auth.actor.userId,
+        );
+      }
+
       let request;
       let requestAuthority: WorkflowRequestCompositionAuthority;
       const requestId = first.relations.fulfillmentRequestId;

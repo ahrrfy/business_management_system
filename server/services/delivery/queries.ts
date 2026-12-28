@@ -14,12 +14,16 @@ import {
 // لذلك قائمة «المفتوح للتوريد» تقبل branchId وتعرض فقط طرود ذلك الفرع. أما السجل الإداري العام
 // للجهة فيبقى عابراً للفروع لمن يملك صلاحية رؤيتها، وتبقى كل حركة موسومة بفرعها.
 import { effectiveDeliveryLedgerEntrySql } from "./legacyLedger";
-import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, ne, notInArray, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/mysql-core";
 import { DEAD_INVOICE_STATUSES } from "@shared/invoiceStatus";
-import { accountingEntries, customers, deliveryConsignments, deliveryEvents, deliveryLedgerEntries, deliveryParties, deliveryRemittanceLines, deliveryRemittances, deliveryShipmentMembers, invoices, onlineOrders, receipts, users, workOrders } from "../../../drizzle/schema";
+import { accountingEntries, customers, deliveryConsignments, deliveryEvents, deliveryLedgerEntries, deliveryParties, deliveryRemittanceLines, deliveryRemittances, deliveryShipmentMembers, invoices, onlineOrders, receipts, shifts, users, workOrders } from "../../../drizzle/schema";
 import Decimal from "decimal.js";
+import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { getDb } from "../../db";
+import { withTx } from "../tx";
+import { loadInvoiceDeliveryFeeHeldTx } from "./dispatchInvoice";
 import { money, round2 } from "../money";
 import { openBalanceExpr } from "@shared/predicates/openBalance";
 import { computePartyExposure,
@@ -217,7 +221,29 @@ export async function countReadyForDispatch(branchId: number | null): Promise<nu
     )))
   )[0];
 
-  return Number(woCount?.c ?? 0) + Number(onlineCount?.c ?? 0);
+  const invConds = [
+    eq(invoices.hasDelivery, true),
+    notInArray(invoices.status, [...DEAD_INVOICE_STATUSES]),
+    ne(invoices.sourceType, "ONLINE"),
+    sql`NOT EXISTS (
+      SELECT 1 FROM deliveryConsignments dc
+      WHERE dc.invoiceId = ${invoices.id}
+        AND dc.consignmentStatus NOT IN ('CANCELLED', 'RETURNED')
+    )`,
+    sql`NOT EXISTS (
+      SELECT 1 FROM workOrders wo
+      WHERE wo.invoiceId = ${invoices.id}
+        AND wo.workOrderStatus = 'READY'
+    )`,
+  ];
+  if (branchId != null) invConds.push(eq(invoices.branchId, branchId));
+  const invCount = (await db
+    .select({ c: sql<number>`COUNT(*)` })
+    .from(invoices)
+    .where(and(...invConds))
+  )[0];
+
+  return Number(woCount?.c ?? 0) + Number(onlineCount?.c ?? 0) + Number(invCount?.c ?? 0);
 }
 
 /** أوامر الشغل وطلبات المتجر الجاهزة القابلة للإرسال عبر مندوب — تبويب «جاهز للإرسال». */
@@ -314,7 +340,67 @@ export async function listReadyForDispatch(branchId: number | null) {
     )))
     .orderBy(desc(onlineOrders.id));
 
-  return [...woRows, ...onlineRows];
+  const invConds = [
+    eq(invoices.hasDelivery, true),
+    notInArray(invoices.status, [...DEAD_INVOICE_STATUSES]),
+    ne(invoices.sourceType, "ONLINE"),
+    sql`NOT EXISTS (
+      SELECT 1 FROM deliveryConsignments dc
+      WHERE dc.invoiceId = ${invoices.id}
+        AND dc.consignmentStatus NOT IN ('CANCELLED', 'RETURNED')
+    )`,
+    sql`NOT EXISTS (
+      SELECT 1 FROM workOrders wo
+      WHERE wo.invoiceId = ${invoices.id}
+        AND wo.workOrderStatus = 'READY'
+    )`,
+  ];
+  if (branchId != null) invConds.push(eq(invoices.branchId, branchId));
+
+  const invRows = await db
+    .select({
+      id: invoices.id,
+      orderNumber: invoices.invoiceNumber,
+      title: sql<string>`CONCAT('فاتورة #', ${invoices.invoiceNumber})`,
+      quantity: sql<number>`1`,
+      salePrice: sql<string>`GREATEST(${invoices.total} - COALESCE(${invoices.returnedTotal}, 0), 0)`,
+      deposit: sql<string>`COALESCE(${invoices.paidAmount}, 0.00)`,
+      branchId: invoices.branchId,
+      customerId: invoices.customerId,
+      customerName: sql<string | null>`COALESCE(NULLIF(${customers.name}, ''), NULLIF(${invoices.contactName}, ''))`,
+      customerPhone: sql<string | null>`COALESCE(NULLIF(${customers.whatsapp}, ''), NULLIF(${invoices.deliveryPhone}, ''), NULLIF(${invoices.contactPhone}, ''), NULLIF(${customers.phone}, ''), NULLIF(${customers.phone2}, ''), NULLIF(${customers.phone3}, ''))`,
+      deliveryAddress: sql<string | null>`COALESCE(NULLIF(${invoices.deliveryAddress}, ''), NULLIF(${customers.address}, ''))`,
+      deliveryPhone: invoices.deliveryPhone,
+      paymentMode: invoices.paymentMode,
+      hasDelivery: invoices.hasDelivery,
+      dueDate: sql<Date | null>`NULL`,
+      deliveryFeeCollection: invoices.deliveryFeeCollection,
+      deliveryCost: invoices.plannedDeliveryFee,
+      deliveryGovernorate: invoices.deliveryGovernorate,
+      deliveryFree: invoices.deliveryFree,
+      deliveryWaivedAmount: invoices.deliveryWaivedAmount,
+      heldDeliveryFee: sql<string>`COALESCE((
+        SELECT SUM(CASE WHEN r.direction = 'IN' THEN r.amount ELSE -r.amount END)
+        FROM receipts r
+        WHERE (
+          (r.invoiceId = ${invoices.id} AND (r.referenceNumber LIKE 'DLV-FEE-INV-%' OR r.referenceNumber LIKE 'DLV-FEE-WO-%'))
+          OR (
+            r.workOrderId IS NOT NULL
+            AND r.referenceNumber = CONCAT('DLV-FEE-WO-', r.workOrderId)
+            AND EXISTS (SELECT 1 FROM workOrders wo_f WHERE wo_f.id = r.workOrderId AND wo_f.invoiceId = ${invoices.id})
+          )
+        )
+          AND r.receiptStatus = 'COMPLETED'
+          AND r.receiptApprovalStatus = 'APPROVED'
+      ), 0.00)`,
+      sourceType: sql<"WORK_ORDER" | "ONLINE_ORDER" | "INVOICE">`'INVOICE'`,
+    })
+    .from(invoices)
+    .leftJoin(customers, eq(invoices.customerId, customers.id))
+    .where(and(...invConds))
+    .orderBy(desc(invoices.id));
+
+  return [...woRows, ...onlineRows, ...invRows];
 }
 
 /** التزامات الجهة القابلة لإجراء موظف: COD مُسلّم للتوريد، طرد غير محصّل للإرجاع، أو أجرة مستحقة للدفع.
@@ -2245,4 +2331,99 @@ export async function predictiveSearchConsignments(
 
   return withShipmentSummaries(deduplicated.slice(0, effLimit));
 
+}
+
+export async function getInvoiceFeeHeldPreflight(
+  invoiceId: number,
+  scopedBranch: number | null,
+  opts?: { scope?: "sales" | "reception" },
+) {
+  return withTx(async (tx) => {
+    const [inv] = await tx
+      .select({
+        id: invoices.id,
+        branchId: invoices.branchId,
+        sourceType: invoices.sourceType,
+        shiftId: invoices.shiftId,
+      })
+      .from(invoices)
+      .where(eq(invoices.id, invoiceId))
+      .limit(1);
+    if (!inv) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر جلب بيانات أمانة التوصيل",
+          why: `الفاتورة #${invoiceId} غير موجودة`,
+          doThis: "حدّث قائمة الفواتير واختر فاتورة قائمة",
+        }),
+      });
+    }
+    if (scopedBranch != null && Number(inv.branchId) !== scopedBranch) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذّر عرض أمانة توصيل الفاتورة",
+          why: `الفاتورة #${invoiceId} تخص فرعاً آخر غير فرعك المسند`,
+          doThis: "افتح الفاتورة من فرعها الصحيح أو اطلب متابعة مسؤول النظام",
+        }),
+      });
+    }
+    if (opts?.scope === "reception") {
+      let shiftType: string | null = null;
+      if (inv.shiftId != null) {
+        const [sh] = await tx
+          .select({ shiftType: shifts.shiftType })
+          .from(shifts)
+          .where(eq(shifts.id, Number(inv.shiftId)))
+          .limit(1);
+        shiftType = sh?.shiftType ?? null;
+      }
+      if (
+        inv.sourceType !== "WORKORDER" &&
+        shiftType !== "RECEPTION" &&
+        shiftType !== "PRINT_SERVICES"
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر عرض بيانات توصيل الفاتورة",
+            why: "صلاحية الاستقبال تقتصر على فواتير أوامر الشغل والاستقبال والمطبعة فقط",
+            doThis: "اطلب من كاشير المبيعات أو مدير الفرع تنفيذ العملية لهذه الفاتورة",
+          }),
+        });
+      }
+    }
+    const heldMap = await loadInvoiceDeliveryFeeHeldTx(tx, [Number(inv.id)], {
+      lock: false,
+    });
+    const net = heldMap.get(Number(inv.id));
+    const openShifts = (
+      await tx
+        .select({
+          shiftId: shifts.id,
+          userId: shifts.userId,
+          shiftType: shifts.shiftType,
+          userName: users.name,
+        })
+        .from(shifts)
+        .innerJoin(users, eq(users.id, shifts.userId))
+        .where(
+          and(
+            eq(shifts.branchId, Number(inv.branchId)),
+            eq(shifts.status, "OPEN"),
+          ),
+        )
+    ).map((s) => ({
+      shiftId: Number(s.shiftId),
+      userId: Number(s.userId),
+      shiftType: s.shiftType,
+      userName: s.userName ?? `وردية #${s.shiftId}`,
+    }));
+    return {
+      net: net ? net.toFixed(2) : "0.00",
+      branchId: Number(inv.branchId),
+      openShifts,
+    };
+  });
 }

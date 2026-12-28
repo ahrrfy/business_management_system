@@ -132,11 +132,14 @@ import {
   router,
   salesCashierProcedure,
   salesCorrectionProcedure,
+  salesExternalPaymentProcedure,
   salesManagerProcedure,
   salesReadProcedure,
   sellingStationProcedure,
   type InvoiceScope,
 } from "../trpc";
+import { switchInvoiceDeliveryMethod } from "../services/sale/deliverySwitch";
+import { getInvoiceFeeHeldPreflight } from "../services/delivery/queries";
 import { writeOffInvoiceBadDebt } from "../services/commissions/badDebtWriteOff";
 import { invoiceBarcodeSet } from "../services/barcodeService";
 import {
@@ -1201,7 +1204,7 @@ export const saleRouter = router({
     }),
 
   /** محاولة دفع خارجية مستقلة: INITIATED أولاً، بلا أثر على الفاتورة/الذمّة. */
-  initiateExternalPayment: salesCorrectionProcedure
+  initiateExternalPayment: salesExternalPaymentProcedure
     .input(
       z.object({
         branchId: z.number().int().positive(),
@@ -1215,16 +1218,16 @@ export const saleRouter = router({
     )
     .mutation(async ({ input, ctx }) => {
       if (
-        ctx.invoiceCorrectionScope === "reception" &&
+        ctx.externalPaymentScope === "collection_only" &&
         input.channel !== "SALES_COLLECTION"
       ) {
         throw new TRPCError({
           code: "FORBIDDEN",
           message: appErrorMessage({
             what: "تعذّر بدء عملية الدفع",
-            why: "محطة الاستقبال مخوّلة بفرق تعديل الفاتورة فقط",
+            why: "صلاحيتك مخوّلة بالتحصيل ومحاولة فرق الدفع فقط (SALES_COLLECTION)",
             doThis:
-              "ابدأ التعديل من شاشة الاستقبال، أو استخدم نقطة البيع للعملية المستقلة",
+              "ابدأ التحصيل من شاشة الاستقبال أو عروض الأسعار أو التوصيل، أو استخدم نقطة البيع للعملية المستقلة",
           }),
         });
       }
@@ -1247,7 +1250,7 @@ export const saleRouter = router({
     }),
 
   /** تأكيد خادمي مسجّل؛ البيع اللاحق يستهلك المحاولة مرةً واحدة داخل معاملته. */
-  confirmExternalPayment: salesCorrectionProcedure
+  confirmExternalPayment: salesExternalPaymentProcedure
     .input(
       z.object({
         branchId: z.number().int().positive(),
@@ -1258,16 +1261,16 @@ export const saleRouter = router({
     )
     .mutation(async ({ input, ctx }) => {
       if (
-        ctx.invoiceCorrectionScope === "reception" &&
+        ctx.externalPaymentScope === "collection_only" &&
         input.channel !== "SALES_COLLECTION"
       ) {
         throw new TRPCError({
           code: "FORBIDDEN",
           message: appErrorMessage({
             what: "تعذّر تأكيد عملية الدفع",
-            why: "محطة الاستقبال مخوّلة بفرق تعديل الفاتورة فقط",
+            why: "صلاحيتك مخوّلة بالتحصيل وتأكيد فرق الدفع فقط (SALES_COLLECTION)",
             doThis:
-              "ارجع إلى شاشة تعديل الفاتورة، أو أكّد العملية المستقلة من نقطة البيع",
+              "أكّد التحصيل من شاشة الاستقبال أو عروض الأسعار أو التوصيل، أو استخدم نقطة البيع للعملية المستقلة",
           }),
         });
       }
@@ -1288,6 +1291,85 @@ export const saleRouter = router({
         },
         { userId: ctx.user.id, branchId, role: ctx.user.role },
       );
+    }),
+
+  invoiceFeeHeldPreflight: salesCorrectionProcedure
+    .input(z.object({ invoiceId: z.number().int().positive() }))
+    .query(({ input, ctx }) =>
+      getInvoiceFeeHeldPreflight(input.invoiceId, ctx.scopedBranchId, {
+        scope: ctx.invoiceCorrectionScope,
+      }),
+    ),
+
+  switchDeliveryMethod: salesCorrectionProcedure
+    .input(
+      z.object({
+        invoiceId: z.number().int().positive(),
+        hasDelivery: z.boolean(),
+        deliveryAddress: z.string().max(1000).nullish(),
+        deliveryPhone: z.string().max(32).nullish(),
+        governorate: z.string().max(60).nullish(),
+        deliveryFee: nonNegMoneyString.nullish(),
+        deliveryFeeCollection: z.enum(["COURIER", "COUNTER", "SHOP"]).nullish(),
+        deliveryFeeTender: z
+          .object({
+            method: z.enum(["CASH", "CARD"]),
+            shiftId: z.number().int().positive().nullish(),
+            reference: z.string().trim().max(100).nullish(),
+            externalPaymentAttemptId: z.number().int().positive().nullish(),
+            externalPaymentDeviceId: z.string().trim().max(64).nullish(),
+            channel: z.enum(["PRINT_POS", "SALES_COLLECTION"]).nullish(),
+          })
+          .nullish(),
+        confirmFeeRefund: z.boolean().optional(),
+        refundShiftId: z.number().int().positive().nullish(),
+        reason: z.string().trim().max(300).nullish(),
+        clientRequestId: z.string().trim().min(1).max(120).optional(),
+        managerApproval: managerApprovalSchema.optional(),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const { managerApproval, ...rest } = input;
+      const scopedBranch = canCrossBranches(ctx.user)
+        ? undefined
+        : ctx.user.branchId != null
+          ? Number(ctx.user.branchId)
+          : undefined;
+      let approvedByManagerId: number | null = null;
+      if (managerApproval) {
+        approvedByManagerId = await verifyManagerApproval(
+          managerApproval,
+          ctx,
+          scopedBranch,
+        );
+      }
+      const res = await switchInvoiceDeliveryMethod(
+        {
+          ...rest,
+          approvedByManagerId,
+        },
+        {
+          userId: ctx.user.id,
+          branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : 0,
+          role: ctx.user.role,
+          isOwner: Boolean(ctx.user.isOwner),
+          permissionsOverride: (ctx.user.permissionsOverride ?? null) as never,
+        },
+      );
+      await logAudit(ctx, {
+        action: "sale.switchDeliveryMethod",
+        entityType: "invoice",
+        entityId: input.invoiceId,
+        newValue: {
+          hasDelivery: res.hasDelivery,
+          deliveryFeeCollection: res.deliveryFeeCollection,
+          plannedDeliveryFee: res.plannedDeliveryFee,
+          collectedFee: res.collectedFee,
+          refundedFee: res.refundedFee,
+          replayed: res.replayed,
+        },
+      });
+      return res;
     }),
 
   /** التحقق من اعتماد المدير (مسح باركود شارة أو PIN أو بريد وكلمة مرور) */
@@ -2489,6 +2571,29 @@ export const saleRouter = router({
               deliveryPartyName: sql<
                 string | null
               >`COALESCE(${deliveryParties.name}, ${onlineDeliveryParty.name})`,
+              hasDelivery: invoices.hasDelivery,
+              deliveryAddress: invoices.deliveryAddress,
+              deliveryPhone: invoices.deliveryPhone,
+              deliveryGovernorate: invoices.deliveryGovernorate,
+              plannedDeliveryFee: invoices.plannedDeliveryFee,
+              deliveryFeeCollection: invoices.deliveryFeeCollection,
+              deliveryFee: invoices.deliveryFee,
+              deliveryFree: invoices.deliveryFree,
+              deliveryWaivedAmount: invoices.deliveryWaivedAmount,
+              heldDeliveryFee: sql<string>`COALESCE((
+                SELECT SUM(CASE WHEN r.direction = 'IN' THEN r.amount ELSE -r.amount END)
+                FROM receipts r
+                WHERE (
+                  (r.invoiceId = ${invoices.id} AND (r.referenceNumber LIKE 'DLV-FEE-INV-%' OR r.referenceNumber LIKE 'DLV-FEE-WO-%'))
+                  OR (
+                    r.workOrderId IS NOT NULL
+                    AND r.referenceNumber = CONCAT('DLV-FEE-WO-', r.workOrderId)
+                    AND EXISTS (SELECT 1 FROM workOrders wo_h WHERE wo_h.id = r.workOrderId AND wo_h.invoiceId = ${invoices.id})
+                  )
+                )
+                  AND r.receiptStatus = 'COMPLETED'
+                  AND r.receiptApprovalStatus = 'APPROVED'
+              ), 0.00)`,
             })
             .from(invoices)
             .leftJoin(customers, eq(invoices.customerId, customers.id))
@@ -2617,6 +2722,29 @@ export const saleRouter = router({
               deliveryPartyName: sql<
                 string | null
               >`COALESCE(${deliveryParties.name}, ${onlineDeliveryParty.name})`,
+              hasDelivery: invoices.hasDelivery,
+              deliveryAddress: invoices.deliveryAddress,
+              deliveryPhone: invoices.deliveryPhone,
+              deliveryGovernorate: invoices.deliveryGovernorate,
+              plannedDeliveryFee: invoices.plannedDeliveryFee,
+              deliveryFeeCollection: invoices.deliveryFeeCollection,
+              deliveryFee: invoices.deliveryFee,
+              deliveryFree: invoices.deliveryFree,
+              deliveryWaivedAmount: invoices.deliveryWaivedAmount,
+              heldDeliveryFee: sql<string>`COALESCE((
+                SELECT SUM(CASE WHEN r.direction = 'IN' THEN r.amount ELSE -r.amount END)
+                FROM receipts r
+                WHERE (
+                  (r.invoiceId = ${invoices.id} AND (r.referenceNumber LIKE 'DLV-FEE-INV-%' OR r.referenceNumber LIKE 'DLV-FEE-WO-%'))
+                  OR (
+                    r.workOrderId IS NOT NULL
+                    AND r.referenceNumber = CONCAT('DLV-FEE-WO-', r.workOrderId)
+                    AND EXISTS (SELECT 1 FROM workOrders wo_h WHERE wo_h.id = r.workOrderId AND wo_h.invoiceId = ${invoices.id})
+                  )
+                )
+                  AND r.receiptStatus = 'COMPLETED'
+                  AND r.receiptApprovalStatus = 'APPROVED'
+              ), 0.00)`,
             })
             .from(invoices)
             .leftJoin(customers, eq(invoices.customerId, customers.id))
@@ -2835,6 +2963,10 @@ export const saleRouter = router({
             deliveryFee: invoices.deliveryFee,
             deliveryFree: invoices.deliveryFree,
             deliveryWaivedAmount: invoices.deliveryWaivedAmount,
+            hasDelivery: invoices.hasDelivery,
+            deliveryPhone: invoices.deliveryPhone,
+            plannedDeliveryFee: invoices.plannedDeliveryFee,
+            deliveryFeeCollection: invoices.deliveryFeeCollection,
             // إفصاح توصيل الاستقبال (COURIER/COD): الأجرة على الإرسالية لا على الفاتورة (تمريرٌ
             // لا إيراد) — نُرجعها للعرض/الطباعة فقط كي تُظهر الفاتورة «يدفع الزبون شاملاً التوصيل».
             // ١٠/٨ — قناة المتجر (تمرير كامل): الأجرة = shippingCost على الطلب، للفواتير الجديدة
@@ -2874,10 +3006,10 @@ export const saleRouter = router({
             onlineOrderNumber: onlineOrders.orderNumber,
             deliveryAddress: sql<
               string | null
-            >`COALESCE(NULLIF(${deliveryConsignments.deliveryAddress}, ''), NULLIF(${onlineOrders.shippingAddress}, ''))`,
+            >`COALESCE(NULLIF(${deliveryConsignments.deliveryAddress}, ''), NULLIF(${invoices.deliveryAddress}, ''), NULLIF(${onlineOrders.shippingAddress}, ''))`,
             deliveryGovernorate: sql<
               string | null
-            >`COALESCE(NULLIF(${deliveryConsignments.governorate}, ''), NULLIF(${onlineOrders.governorate}, ''))`,
+            >`COALESCE(NULLIF(${deliveryConsignments.governorate}, ''), NULLIF(${invoices.deliveryGovernorate}, ''), NULLIF(${onlineOrders.governorate}, ''))`,
             externalTrackingRef: sql<
               string | null
             >`COALESCE(NULLIF(${deliveryConsignments.externalTrackingRef}, ''), NULLIF(${onlineOrders.trackingNumber}, ''))`,

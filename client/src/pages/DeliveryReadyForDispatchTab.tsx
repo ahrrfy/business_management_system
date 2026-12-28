@@ -12,6 +12,10 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { RowActions } from "@/components/list";
 import { DispatchDialog } from "@/components/delivery/DispatchDialog";
 import {
+  InvoiceDispatchDialog,
+  type DispatchableInvoice,
+} from "@/components/delivery/InvoiceDispatchDialog";
+import {
   DeliveryDepartureOverlay,
   type DeliveryDepartureData,
 } from "@/components/delivery/DeliveryDepartureOverlay";
@@ -47,34 +51,32 @@ export function DeliveryReadyForDispatchTab() {
   const parties = trpc.delivery.listParties.useQuery({ activeOnly: true }, { refetchOnWindowFocus: true });
   const me = trpc.auth.me.useQuery();
   const canDispatch = useOperationPermission("delivery.dispatch").allowed;
+  const canDispatchInvoice = useOperationPermission("delivery.dispatchInvoice").allowed;
   const canDispatchByBarcode = useOperationPermission("delivery.dispatchByBarcode").allowed;
   const [target, setTarget] = useState<ReadyOrder | null>(null);
+  const [invoiceTarget, setInvoiceTarget] = useState<DispatchableInvoice | null>(null);
   const [query, setQuery] = useState("");
   const [departureData, setDepartureData] = useState<DeliveryDepartureData | null>(null);
 
-  // كشفُ الطلبات الجديدة بين استعلامَين متتاليَين (Slice A، ٢٩/٨/٢٦) — بلاغ المالك: «الطلب انجزة
-  // فني المطبعة وحوّله لجاهز، لا شي يظهر ولا شي يلاحظه موظّفو الاستقبال والتوصيل». تبويب Dispatch
-  // يعتمد `readyForDispatch` (READY + hasDelivery ولا إرسالية بعد) — أي طلبٍ يظهر فيه لأوّل مرّة
-  // هو *بالتحديد* حالةٌ تحتاج فعلاً بشرياً. نفس نمط ReceptionOrderQueue حرفياً.
-  const knownReadyRef = useRef<Set<number>>(new Set());
+  const knownReadyRef = useRef<Set<string>>(new Set());
   const firstLoadRef = useRef<boolean>(true);
   useEffect(() => {
     const rows = ready.data;
     if (!rows) return;
-    const currentIds = new Set<number>();
-    for (const r of rows) currentIds.add(Number(r.id));
+    const currentKeys = new Set<string>();
+    for (const r of rows) currentKeys.add(`${r.sourceType}:${r.id}`);
     if (firstLoadRef.current) {
-      knownReadyRef.current = currentIds;
+      knownReadyRef.current = currentKeys;
       firstLoadRef.current = false;
       return;
     }
-    const freshIds: number[] = [];
-    Array.from(currentIds).forEach((id) => {
-      if (!knownReadyRef.current.has(id)) freshIds.push(id);
+    const freshKeys: string[] = [];
+    Array.from(currentKeys).forEach((key) => {
+      if (!knownReadyRef.current.has(key)) freshKeys.push(key);
     });
-    knownReadyRef.current = currentIds;
-    if (freshIds.length > 0) {
-      const freshRows = rows.filter((r) => freshIds.includes(Number(r.id)));
+    knownReadyRef.current = currentKeys;
+    if (freshKeys.length > 0) {
+      const freshRows = rows.filter((r) => freshKeys.includes(`${r.sourceType}:${r.id}`));
       const first = freshRows[0]!;
       const suffix = freshRows.length > 1 ? ` (و${freshRows.length - 1} طلب/طلبات أخرى)` : "";
       notify.info(
@@ -276,8 +278,39 @@ export function DeliveryReadyForDispatchTab() {
                   hidden:
                     o.sourceType === "ONLINE_ORDER"
                       ? !canDispatchByBarcode
-                      : !canDispatch,
-                  onSelect: () => setTarget(o),
+                      : o.sourceType === "INVOICE"
+                        ? !canDispatchInvoice
+                        : !canDispatch,
+                  onSelect: () => {
+                    if (o.sourceType === "INVOICE") {
+                      const extra = o as ReadyOrder & {
+                        deliveryGovernorate?: string | null;
+                        deliveryFree?: boolean | null;
+                        deliveryWaivedAmount?: string | null;
+                        heldDeliveryFee?: string | null;
+                      };
+                      setInvoiceTarget({
+                        id: o.id,
+                        invoiceNumber: o.orderNumber,
+                        branchId: o.branchId,
+                        total: o.salePrice,
+                        paidAmount: o.deposit,
+                        paymentMode: "paymentMode" in o ? (o.paymentMode ?? "PREPAID") : "PREPAID",
+                        customerName: o.customerName,
+                        customerPhone: o.deliveryPhone ?? o.customerPhone,
+                        deliveryAddress: o.deliveryAddress,
+                        governorate: extra.deliveryGovernorate ?? null,
+                        deliveryFee: "0",
+                        plannedDeliveryFee: o.deliveryCost,
+                        deliveryFeeCollection: o.deliveryFeeCollection,
+                        deliveryFree: extra.deliveryFree ?? false,
+                        deliveryWaivedAmount: extra.deliveryWaivedAmount ?? null,
+                        heldDeliveryFee: extra.heldDeliveryFee ?? null,
+                      });
+                      return;
+                    }
+                    setTarget(o);
+                  },
                   gate: {
                     roles: ["cashier", "manager"],
                     module: "store",
@@ -285,7 +318,9 @@ export function DeliveryReadyForDispatchTab() {
                     operations: [
                       o.sourceType === "ONLINE_ORDER"
                         ? "delivery.dispatchByBarcode"
-                        : "delivery.dispatch",
+                        : o.sourceType === "INVOICE"
+                          ? "delivery.dispatchInvoice"
+                          : "delivery.dispatch",
                     ],
                   },
                 },
@@ -295,7 +330,7 @@ export function DeliveryReadyForDispatchTab() {
         },
       },
     ],
-    [canDispatch, canDispatchByBarcode],
+    [canDispatch, canDispatchByBarcode, canDispatchInvoice],
   );
 
   const dispatchByBarcodeMutation = trpc.delivery.dispatchByBarcode.useMutation();
@@ -546,6 +581,17 @@ export function DeliveryReadyForDispatchTab() {
                 notify.err(err);
               }
             }
+          }}
+        />
+        <InvoiceDispatchDialog
+          invoice={invoiceTarget}
+          open={Boolean(invoiceTarget)}
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) setInvoiceTarget(null);
+          }}
+          onCompleted={() => {
+            setInvoiceTarget(null);
+            void ready.refetch();
           }}
         />
       </Card>

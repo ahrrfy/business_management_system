@@ -237,7 +237,7 @@ export function EmployeeAdvanceRepaymentPanel({
         status: REQUEST_STATUS_LABEL[request.status] ?? request.status,
         employee: request.employeeName || `موظف #${request.employeeId}`,
         branchId: Number(request.branchId),
-        transactionDate: String(request.transactionDate).slice(0, 10),
+        transactionDate: fmtDate(request.transactionDate),
         requestAmount: toExcelMoney(request.amount),
         method: formatRepaymentMethod(request.paymentMethod, request.cashBucket),
         reference: request.referenceNumber ?? (request.cardLastFour ? `**** ${request.cardLastFour}` : ""),
@@ -333,7 +333,7 @@ export function EmployeeAdvanceRepaymentPanel({
                       <div className="text-muted-foreground">
                         طلب #{request.id}
                         {request.targetAdvanceId ? ` · سلفة #${request.targetAdvanceId}` : ""}
-                        {request.originalRequestId ? ` ← أصل #${request.originalRequestId}` : ""} · {String(request.transactionDate).slice(0, 10)}
+                        {request.originalRequestId ? ` ← أصل #${request.originalRequestId}` : ""} · {fmtDate(request.transactionDate)}
                       </div>
                     </td>
                     <td className="p-2 font-bold"><bdi dir="ltr" className="tabular-nums">{iqd(request.amount)}</bdi> د.ع</td>
