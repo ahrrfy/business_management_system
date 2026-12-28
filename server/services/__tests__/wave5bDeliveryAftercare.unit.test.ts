@@ -510,7 +510,7 @@ describe("Wave 5B — Group 4: Custody Review, Write-Off Cancel, Payment Refund 
 
     const routerSrc = readRepo("server/routers/deliveryRouter.ts");
     expect(routerSrc).toContain("isOwner: ctx.user.isOwner === true");
-    expect(routerSrc).toContain("writeOff: deliveryManagerProcedure");
+    expect(routerSrc).toContain("writeOff: deliveryAdminProcedure");
     expect(routerSrc).toContain("cancelWriteOffRequest: deliveryManagerProcedure");
     expect(routerSrc).toContain("reverseRemittance: deliveryManagerProcedure");
   });
