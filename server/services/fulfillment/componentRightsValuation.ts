@@ -16,7 +16,10 @@ import { allocateLineCost } from "../billing";
 import { money, round2 } from "../money";
 import { assertPeriodOpen } from "../periodLockService";
 import type { Actor } from "../tx";
-import type { SourceSnapshot } from "./aftercareSources";
+import {
+  isMissingHeldProductEligible,
+  type SourceSnapshot,
+} from "./aftercareSources";
 import { assertFulfillmentBranch, fulfillmentError } from "./core";
 import { rightsAbsorbedAmount } from "./componentRightsPolicy";
 
@@ -33,7 +36,7 @@ export async function validateAftercareSourceRightsTx(
   const { source, rights } = input;
   assertFulfillmentBranch(actor, source.invoice.branchId);
   if (!rights.length) return;
-  await assertPeriodOpen(tx, source.invoice.invoiceDate);
+  await assertPeriodOpen(tx, new Date());
   if (source.invoice.sourceType === "WORKORDER")
     throw fulfillmentError(
       "أصل أمر الشغل يعكس مواد WIP بمسار عكس التسليم؛ لا تعتمد تسوية مخزون مكوّن قبل تحديد مستند صرف مخزني أصلي مستقل ومراجعته مع المسؤول",
@@ -155,12 +158,7 @@ export async function validateAftercareSourceRightsTx(
       .innerJoin(products, eq(products.id, productVariants.productId))
       .where(eq(productVariants.id, right.componentVariantId))
       .limit(1);
-    if (
-      !product ||
-      product.isConsignment ||
-      product.isService ||
-      product.productType === "DIGITAL_CARD"
-    )
+    if (!isMissingHeldProductEligible(product))
       throw fulfillmentError(
         "حق المكوّن يخص المبيع المخزني المملوك؛ راجع مسار الأصل للخدمة أو الأمانة قبل اعتماد التسوية",
         "CONFLICT",

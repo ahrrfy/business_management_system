@@ -34,6 +34,7 @@ import {
 } from "../ledgerService";
 import { logAuditTx } from "../auditService";
 import { consignmentCustomerCreditDedupeFilter } from "./consignmentCreditKeys";
+import { effectiveDeliveryLedgerEntrySql } from "./legacyLedger";
 import { deliveryCustomerCollectionIntent } from "./posting";
 import {
   getInvoiceBadDebtWriteOffTotalTx,
@@ -205,11 +206,16 @@ export async function reconcileDeliveryCustomerAr(
 
     const [ledgerAgg] = await db
       .select({
-        netCustody: sql<string>`GREATEST(0, COALESCE(SUM(CASE WHEN ${deliveryLedgerEntries.entryType} IN ('COD_COLLECTED', 'SHORTFALL_ASSIGNED') THEN ${deliveryLedgerEntries.amount} WHEN ${deliveryLedgerEntries.entryType} = 'COD_RETURNED' THEN -${deliveryLedgerEntries.amount} ELSE 0 END), 0))`,
+        netCustody: sql<string>`GREATEST(0, COALESCE(SUM(CASE WHEN ${deliveryLedgerEntries.entryType} IN ('COD_COLLECTED', 'SHORTFALL_ASSIGNED') THEN ${deliveryLedgerEntries.amount} WHEN ${deliveryLedgerEntries.entryType} = 'COD_RETURNED' OR (${deliveryLedgerEntries.entryType} = 'SHORTFALL_SETTLED' AND ${deliveryLedgerEntries.eventKey} LIKE '%:UNDO:%') THEN -${deliveryLedgerEntries.amount} ELSE 0 END), 0))`,
         remittedOrWrittenOff: sql<string>`GREATEST(0, COALESCE(SUM(CASE WHEN ${deliveryLedgerEntries.entryType} IN ('COD_REMITTED', 'COD_WRITTEN_OFF') THEN ${deliveryLedgerEntries.amount} ELSE 0 END), 0))`,
       })
       .from(deliveryLedgerEntries)
-      .where(eq(deliveryLedgerEntries.consignmentId, cnId));
+      .where(
+        and(
+          eq(deliveryLedgerEntries.consignmentId, cnId),
+          effectiveDeliveryLedgerEntrySql(),
+        ),
+      );
 
     const ledgerEvidence = Decimal.max(
       money(ledgerAgg?.netCustody ?? "0"),
@@ -320,11 +326,16 @@ export async function reconcileDeliveryCustomerAr(
 
         const [ledgerAgg] = await tx
           .select({
-            netCustody: sql<string>`GREATEST(0, COALESCE(SUM(CASE WHEN ${deliveryLedgerEntries.entryType} IN ('COD_COLLECTED', 'SHORTFALL_ASSIGNED') THEN ${deliveryLedgerEntries.amount} WHEN ${deliveryLedgerEntries.entryType} = 'COD_RETURNED' THEN -${deliveryLedgerEntries.amount} ELSE 0 END), 0))`,
+            netCustody: sql<string>`GREATEST(0, COALESCE(SUM(CASE WHEN ${deliveryLedgerEntries.entryType} IN ('COD_COLLECTED', 'SHORTFALL_ASSIGNED') THEN ${deliveryLedgerEntries.amount} WHEN ${deliveryLedgerEntries.entryType} = 'COD_RETURNED' OR (${deliveryLedgerEntries.entryType} = 'SHORTFALL_SETTLED' AND ${deliveryLedgerEntries.eventKey} LIKE '%:UNDO:%') THEN -${deliveryLedgerEntries.amount} ELSE 0 END), 0))`,
             remittedOrWrittenOff: sql<string>`GREATEST(0, COALESCE(SUM(CASE WHEN ${deliveryLedgerEntries.entryType} IN ('COD_REMITTED', 'COD_WRITTEN_OFF') THEN ${deliveryLedgerEntries.amount} ELSE 0 END), 0))`,
           })
           .from(deliveryLedgerEntries)
-          .where(eq(deliveryLedgerEntries.consignmentId, Number(cn.id)));
+          .where(
+            and(
+              eq(deliveryLedgerEntries.consignmentId, Number(cn.id)),
+              effectiveDeliveryLedgerEntrySql(),
+            ),
+          );
 
         const ledgerEvidence = Decimal.max(
           money(ledgerAgg?.netCustody ?? "0"),
@@ -357,10 +368,25 @@ export async function reconcileDeliveryCustomerAr(
         });
         if (delta.lte(0)) return false;
 
+        const [priorReconcileRow] = await tx
+          .select({ c: sql<number>`COUNT(*)` })
+          .from(accountingEntries)
+          .where(
+            and(
+              eq(accountingEntries.entryType, "PAYMENT_IN"),
+              sql`(${accountingEntries.dedupeKey} = ${`PAYMENT_IN:DELIVERY_RECONCILE:${cn.id}`} OR ${accountingEntries.dedupeKey} LIKE ${`PAYMENT_IN:DELIVERY_RECONCILE:${cn.id}:R%`})`,
+            ),
+          );
+        const priorReconcileCount = Number(priorReconcileRow?.c ?? 0);
+        const reconcileDedupeKey =
+          priorReconcileCount === 0
+            ? `PAYMENT_IN:DELIVERY_RECONCILE:${cn.id}`
+            : `PAYMENT_IN:DELIVERY_RECONCILE:${cn.id}:R${priorReconcileCount + 1}`;
+
         await postEntry(tx, {
           entryType: "PAYMENT_IN",
           postingIntent: deliveryCustomerCollectionIntent(delta),
-          dedupeKey: `PAYMENT_IN:DELIVERY_RECONCILE:${cn.id}`,
+          dedupeKey: reconcileDedupeKey,
           branchId: Number(cn.branchId),
           invoiceId: Number(inv.id),
           customerId: Number(inv.customerId),

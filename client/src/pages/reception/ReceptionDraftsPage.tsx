@@ -388,6 +388,7 @@ export function DraftDetailsModal({
   const [refundAmount, setRefundAmount] = useState("");
   const [refundReason, setRefundReason] = useState("");
   const [refundCashBucket, setRefundCashBucket] = useState<"DRAWER" | "TREASURY">("DRAWER");
+  const [refundShiftId, setRefundShiftId] = useState<string>("");
   const [refundReference, setRefundReference] = useState("");
   const [managerApprovalAsk, setManagerApprovalAsk] = useState<RefundVars | null>(null);
 
@@ -419,6 +420,7 @@ export function DraftDetailsModal({
       setRefundAmount("");
       setRefundReason("");
       setRefundCashBucket("DRAWER");
+      setRefundShiftId("");
       setRefundReference("");
       setManagerApprovalAsk(null);
       void paymentsQ.refetch();
@@ -460,6 +462,8 @@ export function DraftDetailsModal({
 
   const draft = draftQ.data;
   const payments = paymentsQ.data?.rows ?? [];
+  const pendingRefunds = paymentsQ.data?.pendingRefunds ?? [];
+  const openReceptionShifts = paymentsQ.data?.openReceptionShifts ?? [];
   const heldNet = paymentsQ.data?.heldNet ?? "0.00";
   const hasHeldDeposit = Number(heldNet) > 0;
   const isElevatedRole = me.data?.role === "admin" || me.data?.role === "manager" || me.data?.isOwner === true;
@@ -469,6 +473,12 @@ export function DraftDetailsModal({
     const parentId = (row as { parentPaymentId?: number | null }).parentPaymentId;
     if ((row as { kind?: string }).kind === "REFUND" && parentId != null) {
       acc.set(Number(parentId), (acc.get(Number(parentId)) ?? 0) + Number(row.amount ?? 0));
+    }
+    return acc;
+  }, new Map());
+  const pendingRefundByCollectionId = pendingRefunds.reduce<Map<number, number>>((acc, row) => {
+    if (row.collectionId != null && row.status === "PENDING" && row.approvalStatus === "PENDING_APPROVAL") {
+      acc.set(Number(row.collectionId), (acc.get(Number(row.collectionId)) ?? 0) + Number(row.amount ?? 0));
     }
     return acc;
   }, new Map());
@@ -510,6 +520,16 @@ export function DraftDetailsModal({
     }
     const isCash = !method || method === "CASH" || method === "TELECOM";
     const useTreasury = isCash && refundCashBucket === "TREASURY";
+    const resolvedDrawerShiftId =
+      !isCash || useTreasury
+        ? undefined
+        : refundShiftId
+          ? Number(refundShiftId)
+          : (shiftQ.data?.id ?? (openReceptionShifts.length === 1 ? openReceptionShifts[0]!.shiftId : undefined));
+    if (isCash && !useTreasury && openReceptionShifts.length > 1 && resolvedDrawerShiftId == null) {
+      notify.warn("اختر وردية الاستقبال أولاً", "توجد أكثر من وردية استقبال مفتوحة في الفرع؛ اختر الدرج الذي سيُصرف منه العربون.");
+      return;
+    }
 
     reservePrintWindow();
     refundM.mutate({
@@ -518,7 +538,7 @@ export function DraftDetailsModal({
       reason: refundReason.trim(),
       ...(isCash ? { cashBucket: refundCashBucket } : {}),
       ...(!isCash && refundReference.trim() ? { reference: refundReference.trim() } : {}),
-      refundShiftId: !isCash || useTreasury ? undefined : (shiftQ.data?.id ?? undefined),
+      refundShiftId: resolvedDrawerShiftId,
       clientRequestId: `ref-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
     });
   }
@@ -628,6 +648,25 @@ export function DraftDetailsModal({
                   <Banknote className="size-4 text-[var(--sem-warn)]" />
                   <span>سجل العرابين والمقبوضات:</span>
                 </h4>
+                {pendingRefunds.length > 0 && (
+                  <div className="space-y-1.5 rounded-lg border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)]/30 p-2.5 text-xs">
+                    <div className="font-bold text-[var(--sem-warn)]">
+                      طلبات رد عربون غير نقدي قائمة ({pendingRefunds.length}):
+                    </div>
+                    {pendingRefunds.map((pr) => (
+                      <div key={pr.receiptId} className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span>
+                          طلب #{pr.receiptId} · {fmtAr(pr.amount)} د.ع ({pr.paymentMethod === "CARD" ? "بطاقة" : pr.paymentMethod === "TRANSFER" ? "تحويل" : pr.paymentMethod})
+                        </span>
+                        <span className="font-semibold text-muted-foreground">
+                          {pr.status === "PENDING" && pr.approvalStatus === "PENDING_APPROVAL"
+                            ? "بانتظار اعتماد المالك"
+                            : "مرفوض خارجيا — بانتظار تسوية بديلة او اغلاق من المالك"}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
 
                 {payments.length === 0 ? (
                   <p className="text-muted-foreground p-3 rounded-lg border border-dashed text-center">
@@ -640,17 +679,20 @@ export function DraftDetailsModal({
                       const isHeld = kind !== "APPLICATION" && kind !== "REFUND" && p.status === "HELD";
                       const isCashLikeRefund = !p.method || p.method === "CASH" || p.method === "TELECOM";
                       const alreadyRefunded = refundedByParentId.get(Number(p.id)) ?? 0;
-                      const remainingRefundable = Math.max(0, Number(p.amount ?? 0) - alreadyRefunded);
+                      const pendingNonCashRefund = pendingRefundByCollectionId.get(Number(p.id)) ?? 0;
+                      const remainingRefundable = Math.max(0, Number(p.amount ?? 0) - alreadyRefunded - pendingNonCashRefund);
                       const statusLabel =
                         kind === "APPLICATION"
                           ? "مُطبّق عند التثبيت"
                           : kind === "REFUND"
                             ? "رد عربون"
-                            : p.status === "HELD"
-                              ? "محتجز (عربون)"
-                              : p.status === "APPLIED"
-                                ? "مُطبّق على فاتورة"
-                                : "مردود";
+                            : pendingNonCashRefund > 0 && remainingRefundable <= 0
+                              ? "طلب رد غير نقدي معلق للمالك"
+                              : p.status === "HELD"
+                                ? "محتجز (عربون)"
+                                : p.status === "APPLIED"
+                                  ? "مُطبّق على فاتورة"
+                                  : "مردود";
                       return (
                         <div
                           key={p.id}
@@ -699,15 +741,32 @@ export function DraftDetailsModal({
                                       className="h-8 w-full sm:min-w-44 sm:flex-1 text-xs"
                                     />
                                     {isCashLikeRefund ? (
-                                      <AppSelect
-                                        aria-label="مصدر رد النقد"
-                                        value={refundCashBucket}
-                                        onValueChange={(value) => setRefundCashBucket(value as "DRAWER" | "TREASURY")}
-                                        className="h-8 w-auto min-w-36 text-xs"
-                                      >
-                                        <option value="DRAWER">درج الوردية المفتوحة</option>
-                                        <option value="TREASURY">الخزينة الإدارية</option>
-                                      </AppSelect>
+                                      <>
+                                        <AppSelect
+                                          aria-label="مصدر رد النقد"
+                                          value={refundCashBucket}
+                                          onValueChange={(value) => setRefundCashBucket(value as "DRAWER" | "TREASURY")}
+                                          className="h-8 w-auto min-w-36 text-xs"
+                                        >
+                                          <option value="DRAWER">درج الوردية المفتوحة</option>
+                                          <option value="TREASURY">الخزينة الإدارية</option>
+                                        </AppSelect>
+                                        {refundCashBucket === "DRAWER" && openReceptionShifts.length > 0 && (
+                                          <AppSelect
+                                            aria-label="وردية الاستقبال لصرف العربون"
+                                            value={refundShiftId}
+                                            onValueChange={setRefundShiftId}
+                                            placeholder="اختر وردية استقبال..."
+                                            className="h-8 w-auto min-w-44 text-xs"
+                                          >
+                                            {openReceptionShifts.map((sh) => (
+                                              <option key={sh.shiftId} value={String(sh.shiftId)}>
+                                                وردية #{sh.shiftId} — {sh.userName}{sh.isMine ? " (ورديتك)" : ""}
+                                              </option>
+                                            ))}
+                                          </AppSelect>
+                                        )}
+                                      </>
                                     ) : (
                                       <Input
                                         aria-label="رقم المرجع البنكي"
@@ -750,7 +809,13 @@ export function DraftDetailsModal({
                                     setRefundPaymentId(p.id);
                                     setRefundAmount(remainingRefundable.toFixed(2));
                                     setRefundReason("رد عربون بناءً على رغبة العميل وإلغاء الطلب");
-                                    setRefundCashBucket(shiftQ.data?.id != null ? "DRAWER" : "TREASURY");
+                                    const defaultShiftId =
+                                      shiftQ.data?.id ??
+                                      (openReceptionShifts.length === 1 ? openReceptionShifts[0]!.shiftId : null);
+                                    setRefundCashBucket(
+                                      openReceptionShifts.length > 0 ? "DRAWER" : "TREASURY",
+                                    );
+                                    setRefundShiftId(defaultShiftId != null ? String(defaultShiftId) : "");
                                     setRefundReference("");
                                   }}
                                 >

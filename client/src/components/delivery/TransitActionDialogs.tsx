@@ -312,33 +312,93 @@ export function DeclareReturnDialog({ row, pending, onCancel, onConfirm }: { row
 
 // ───────────────────────── إثبات تسليم يدويّ ─────────────────────────
 
-export function ManualProofDialog({ row, pending, onCancel, onConfirm }: { row: InTransitRow; pending: boolean; onCancel: () => void; onConfirm: (collectedAmount: string, evidence: string) => void }) {
+export function ManualProofDialog({
+  row,
+  pending,
+  onCancel,
+  onConfirm,
+}: {
+  row: InTransitRow;
+  pending: boolean;
+  onCancel: () => void;
+  onConfirm: (
+    collectedAmount: string,
+    evidence: string,
+    shortfallReason?: ShortfallReason,
+  ) => void;
+}) {
   const remaining = statementQueueRemaining(row).toNumber();
   const [amount, setAmount] = useState(String(remaining));
   const [evidence, setEvidence] = useState("");
+  const [shortfallReason, setShortfallReason] = useState<ShortfallReason | "">("");
+  const amountNum = Number(amount);
+  const amountValid = amount.trim() !== "" && Number.isFinite(amountNum) && amountNum >= 0 && amountNum <= remaining + 0.005;
+  const isShort = amountValid && remaining - amountNum > 0.005;
+  const reasonValid =
+    !isShort ||
+    (shortfallReason !== "" &&
+      SHORTFALL_REASONS.includes(shortfallReason as ShortfallReason));
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[var(--pos-overlay)] p-4" role="dialog" aria-modal="true" aria-label={`إثبات تسليم يدوي ${row.consignmentNumber}`} onClick={onCancel} dir="rtl">
       <div className="w-full max-w-md rounded-2xl bg-card p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
         <div className="mb-1 flex items-center gap-2 text-base font-bold text-[var(--sem-info)]">
           <ShieldCheck aria-hidden className="size-5" />
-          إثبات تسليم يدويّ — {row.consignmentNumber}
+          إثبات تسليم يدوي — {row.consignmentNumber}
         </div>
         <p className="mb-3 text-xs leading-relaxed text-muted-foreground">
-          سلطةٌ استثنائية للمدير: لطرد لا بوّابة له ولا كشف بعد. يُثبَت التسليم بدليل مكتوب (مصدره: مكالمة/صورة/شهادة موظّف) وتُدوَّن هويّة الفاعل والدليل في سجلّ التدقيق. المبلغ المُعلَن تحصيله يُبرِئ ذمّة العميل بمقداره، والفرق يبقى ذمّةً حيّةً تُقبَض بالكاونتر.
+          سلطة استثنائية للمدير: لطرد لا بوابة له ولا كشف بعد. يثبت التسليم بدليل مكتوب وتدون هوية الفاعل والدليل في سجل التدقيق. عند تحصيل مبلغ أقل من المطلوب يلزم اختيار سبب العجز ويقيد الفرق عجزاً على جهة التوصيل مع تبرئة ذمة العميل بالكامل.
         </p>
         <div className="mb-3 grid grid-cols-2 gap-2 rounded-lg border bg-muted/30 p-2 text-xs">
           <span className="text-muted-foreground">المطلوب تحصيله</span>
           <span className="text-end font-black tabular-nums" dir="ltr">{fmt(String(remaining))} د.ع</span>
         </div>
-        <Label htmlFor="proof-amount" className="text-xs">المُعلَن تحصيله فعلاً</Label>
+        <Label htmlFor="proof-amount" className="text-xs">المعلن تحصيله فعلا</Label>
         <div className="mb-3">
-          <MoneyInput id="proof-amount" value={amount} onChange={(v) => setAmount(v)} ariaLabel="المبلغ المُعلَن تحصيله" />
+          <MoneyInput id="proof-amount" value={amount} onChange={(v) => setAmount(v)} ariaLabel="المبلغ المعلن تحصيله" />
         </div>
-        <Label htmlFor="proof-ev" className="text-xs">الدليل (إلزاميّ — ≥٤ حروف)</Label>
-        <Input id="proof-ev" value={evidence} onChange={(e) => setEvidence(e.target.value)} placeholder="مصدر الدليل — مكالمة/صورة/شهادة…" className="mb-4" />
+        {isShort && (
+          <div className="mb-3 space-y-1.5 rounded-lg border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)]/50 p-2.5">
+            <Label className="text-xs font-bold text-[var(--sem-warn)]">
+              سبب نقص التحصيل ({fmt(String(Math.max(0, remaining - amountNum).toFixed(2)))} د.ع) *
+            </Label>
+            <div className="grid grid-cols-1 gap-1.5">
+              {SHORTFALL_REASONS.map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  disabled={pending}
+                  onClick={() => setShortfallReason(r)}
+                  className={cn(
+                    "rounded-lg border px-2.5 py-1.5 text-start text-xs transition",
+                    shortfallReason === r
+                      ? "border-[var(--sem-warn)] bg-[var(--sem-warn-bg)] font-bold text-[var(--sem-warn)]"
+                      : "bg-card text-foreground hover:bg-muted",
+                  )}
+                >
+                  <div>{SHORTFALL_REASON_LABEL_AR[r]}</div>
+                  <div className="text-2xs text-muted-foreground">
+                    {SHORTFALL_REASON_DESCRIPTION_AR[r]}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        <Label htmlFor="proof-ev" className="text-xs">الدليل (إلزامي — 4 حروف فأكثر)</Label>
+        <Input id="proof-ev" value={evidence} onChange={(e) => setEvidence(e.target.value)} placeholder="مصدر الدليل — مكالمة/صورة/شهادة..." className="mb-4" />
         <div className="flex items-center justify-end gap-2">
           <Button variant="ghost" size="sm" onClick={onCancel} disabled={pending}>تراجع</Button>
-          <Button size="sm" disabled={pending || evidence.trim().length < 4 || Number(amount) < 0} onClick={() => onConfirm(String(Number(amount).toFixed(2)), evidence.trim())}>
+          <Button
+            size="sm"
+            disabled={pending || evidence.trim().length < 4 || !amountValid || !reasonValid}
+            onClick={() =>
+              onConfirm(
+                String(amountNum.toFixed(2)),
+                evidence.trim(),
+                isShort ? (shortfallReason as ShortfallReason) : undefined,
+              )
+            }
+          >
             {pending ? "جارٍ…" : "تسجيل الإثبات"}
           </Button>
         </div>

@@ -63,15 +63,7 @@ import { preopenShippingLabelWindow, printShippingLabel } from "@/lib/printing/s
 import { DigitalCardsPickerDialog, type DigitalBasketCapture } from "@/components/pos/DigitalCardsPickerDialog";
 import { DigitalFulfillmentDialog } from "@/components/pos/DigitalFulfillmentDialog";
 import { captureDigitalInvoiceBasketItems, resolveDigitalInvoiceSettlement, toDigitalPrepareLine, toDigitalPrepareRegularLine, validateDigitalInvoiceCheckout } from "@/components/pos/digitalBasket";
-import { AlertTriangle, Lock, CreditCard, Tag } from "lucide-react";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { AlertTriangle, CreditCard, Tag } from "lucide-react";
 
 import {
   InvoiceHeader,
@@ -103,6 +95,7 @@ import { SalesCorrectionPanel, resolvePriorReceipt, computeOriginalCashRefundCap
 import { salesRepresentativeOptions } from "@/components/invoice/salesRepresentatives";
 import { salesOperationAllowed, salesCostVisible, salesCorrectionKinds, salesEditorActions, salesDigitalAllowed, salesExternalPaymentAllowed, salesEditorShortcuts } from "@/lib/salesOperationAccess";
 
+import { SalesCreditApprovalDialog } from "@/components/sales/SalesCreditApprovalDialog";
 import type { ManagerApprovalInput } from "@shared/managerApproval";
 const INVOICE_TYPE = "SALE" as const;
 
@@ -619,7 +612,7 @@ export default function SalesInvoice() {
   }
 
   /** يبني payload البيع بأموال نصّية (decimal.js) — لا parseFloat. */
-  function buildPayload(approval?: Approval) {
+  function buildPayload(approval?: Approval, creditApprovalId?: number) {
     const paidStr = computePaidStr();
     // إيصال دفع يُرسَل فقط إن كان هناك مبلغ مدفوع فعلاً (>0)؛ غير ذلك = ذمة كاملة.
     const hasPayment = D(paidStr).gt(0);
@@ -688,6 +681,7 @@ export default function SalesInvoice() {
           : undefined,
       clientRequestId,
       notes: composeDocumentNotes({ notes: state.notes, terms: state.terms }),
+      ...(creditApprovalId != null ? { creditApprovalId } : {}),
       ...(approval ? { managerApproval: approval } : {}),
     };
   }
@@ -850,7 +844,7 @@ export default function SalesInvoice() {
     void durable.finish(id);
   }
 
-  function handleSubmit(approval?: Approval, requestReview = false) {
+  function handleSubmit(approval?: Approval, requestReview = false, creditApprovalId?: number) {
     if(!isCorrection && (durable.pending || durable.busy || durable.unreadable || (clientRequestId && state.branchId && !durable.ready)))return;
     // قيمة مالية غير رقمية (في المدفوع/الخصم) تجعل decimal.js يرمي — نلتقطها برسالة واضحة بدل تعطّل صامت.
     let err: string | null;
@@ -901,7 +895,7 @@ export default function SalesInvoice() {
         if (state.items.some((c) => !!c.digital)) {
           startDigitalFulfillment(approval);
         } else {
-          create.mutate(buildPayload(approval));
+          create.mutate(buildPayload(approval, creditApprovalId));
         }
       }
     } catch {
@@ -1346,57 +1340,22 @@ export default function SalesInvoice() {
       <ShortcutsBar shortcuts={salesEditorShortcuts(availableActions, isCorrection)} />
 
       </div>
-      {/* حوار موافقة المدير (تجاوز حدّ الائتمان / بيع بأقل من التكلفة) */}
-      <Dialog open={!!creditPrompt} onOpenChange={(o) => { if (!o) closeApprovalPrompt(); }}>
-        <DialogContent dir="rtl" className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-destructive">
-              <Lock aria-hidden className="size-5" />
-              {isCorrection ? "مراجعة مستقلة مطلوبة" : "موافقة مدير مطلوبة"}
-            </DialogTitle>
-            <DialogDescription className="text-right">
-              {isCorrection
-                ? `${creditPrompt ?? "التعديل يحتاج مراجعة"} أرسل الطلب إلى مراجع مستقل؛ لا يتغيّر المال أو المخزون حتى اعتماده.`
-                : creditPrompt ?? "تجاوز حدّ الائتمان — يلزم اعتماد مدير لإتمام البيع الآجل."}
-            </DialogDescription>
-          </DialogHeader>
-          {!isCorrection && <div className="space-y-3 py-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="mgr-approve-email" className="text-xs">اسم مستخدم المدير (أو البريد)</Label>
-              <Input id="mgr-approve-email" dir="ltr" type="text" autoComplete="username" value={mgrEmail} onChange={(e) => setMgrEmail(e.target.value)} placeholder="اسم المستخدم أو البريد" autoFocus />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="mgr-approve-pwd" className="text-xs">كلمة المرور</Label>
-              <Input
-                id="mgr-approve-pwd"
-                dir="ltr"
-                type="password"
-                value={mgrPwd}
-                onChange={(e) => setMgrPwd(e.target.value)}
-                onKeyDown={(e) => { if (e.key === "Enter") handleApprove(); }}
-                placeholder="••••••••"
-              />
-            </div>
-          </div>}
-          <DialogFooter className="gap-2 sm:gap-2">
-            <Button type="button" variant="outline" onClick={closeApprovalPrompt}>
-              إلغاء
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              disabled={isCorrection ? reissue.isPending || exchange.isPending : create.isPending}
-              onClick={handleApprove}
-            >
-              {(isCorrection ? reissue.isPending || exchange.isPending : create.isPending)
-                ? isCorrection ? ACTION_LABELS.sending : ACTION_LABELS.approving
-                : isCorrection
-                  ? "إرسال إلى مراجع مستقل"
-                  : "اعتماد وإتمام البيع"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {/* حوار موافقة المدير أو اختيار موافقة ائتمان مسبقة */}
+      <SalesCreditApprovalDialog
+        open={!!creditPrompt}
+        message={creditPrompt}
+        isCorrection={isCorrection}
+        branchId={state.branchId}
+        customerId={state.entityId}
+        mgrEmail={mgrEmail}
+        setMgrEmail={setMgrEmail}
+        mgrPwd={mgrPwd}
+        setMgrPwd={setMgrPwd}
+        isPending={isCorrection ? reissue.isPending || exchange.isPending : create.isPending}
+        onClose={closeApprovalPrompt}
+        onApproveManager={handleApprove}
+        onApprovePreApproval={(preId) => handleSubmit(undefined, false, preId)}
+      />
 
       <DigitalFulfillmentDialog intentId={durable.intentId} finalizing={durable.busy} finalizeError={durable.error} onClose={() => { releaseReservedPrintWindow(); printAfterSaveRef.current = false; shareAfterSaveRef.current = false; durable.dismiss(); }} onAllExecuted={finalizeDigitalIntent} onCancelledWithoutExecution={(id) => durable.syncCancelledIntent(id)} />
     </div>

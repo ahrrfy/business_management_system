@@ -10,7 +10,7 @@ import { DataTable } from "@/components/data-table/DataTable";
 import { CollectConsignmentDialog } from "./CollectConsignmentDialog";
 import { CancelDeliveryAssignmentDialog } from "./CancelDeliveryAssignmentDialog";
 import { ConsignmentTimelineDrawer } from "./ConsignmentTimelineDrawer";
-import { ReturnConsignmentDialog } from "./ReturnConsignmentDialog";
+import { ReturnConsignmentDialog, type ReturnConsignmentTarget } from "./ReturnConsignmentDialog";
 import { DeliveryWorkspaceExport } from "./CompanyWorkspace";
 import { CompanyConsignmentFinancials } from "./CompanyConsignmentFinancials";
 import {
@@ -69,13 +69,7 @@ export function ConsignmentsTab({
     new Map(),
   );
   const [timelineId, setTimelineId] = useState<number | null>(null);
-  const [returnTarget, setReturnTarget] = useState<{
-    consignmentId: number;
-    label: string;
-    isWorkOrder?: boolean;
-    isOnlineOrder?: boolean;
-    workOrderId?: number | null;
-  } | null>(null);
+  const [returnTarget, setReturnTarget] = useState<ReturnConsignmentTarget | null>(null);
   const resetPage = () => {
     setPage(0);
     setCursors([undefined]);
@@ -515,7 +509,15 @@ export function ConsignmentsTab({
         target={returnTarget}
         pending={receiveReturn.isPending}
         onClose={() => setReturnTarget(null)}
-        onConfirm={({ consignmentId, refundShiftId, cashBucket, workOrderDisposition, onlineOrderDisposition }) => {
+        onConfirm={({
+          consignmentId,
+          refundShiftId,
+          cashBucket,
+          returnReason,
+          workOrderDisposition,
+          onlineOrderDisposition,
+          courierReturnTripFee,
+        }) => {
           const row =
             list.find((item) => Number(item.id) === Number(consignmentId)) ??
             selected.get(consignmentId);
@@ -535,8 +537,10 @@ export function ConsignmentsTab({
             consignmentId,
             refundShiftId,
             ...(cashBucket ? { cashBucket } : {}),
+            ...(returnReason ? { returnReason } : {}),
             ...(workOrderDisposition ? { workOrderDisposition } : {}),
             ...(onlineOrderDisposition ? { onlineOrderDisposition } : {}),
+            ...(courierReturnTripFee ? { courierReturnTripFee } : {}),
             clientRequestId: crypto.randomUUID(),
           });
         }}

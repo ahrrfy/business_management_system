@@ -598,6 +598,7 @@ export const returnRouter = router({
             userId: ctx.user.id,
             branchId: ctx.user.branchId ?? null,
             role: ctx.user.role,
+            isOwner: ctx.user.isOwner === true,
           } as never;
           const {
             request,
@@ -673,6 +674,7 @@ export const returnRouter = router({
         userId: ctx.user.id,
         branchId: Number(ctx.user.branchId ?? 0),
         role: ctx.user.role,
+        isOwner: ctx.user.isOwner === true,
       });
       await logAudit(ctx, {
         action: "return.rejectRequest",

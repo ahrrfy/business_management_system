@@ -461,13 +461,33 @@ export const promotionRouter = router({
       z.object({
         id: z.number().int().positive(),
         reason: z.string().trim().min(5).max(255),
+        paymentMethod: z.enum(["CASH", "CARD", "TRANSFER", "WALLET"]).optional(),
+        cashBucket: z.enum(["TREASURY", "DRAWER"]).nullable().optional(),
+        shiftId: z.number().int().positive().nullable().optional(),
+        cardLastFour: z.string().trim().regex(/^\d{4}$/).optional(),
+        referenceNumber: z.string().trim().min(1).max(120).optional(),
       }),
     )
     .mutation(async ({ input, ctx }) => {
+      const hasOverride =
+        input.paymentMethod != null ||
+        input.cashBucket !== undefined ||
+        input.shiftId !== undefined ||
+        input.cardLastFour != null ||
+        input.referenceNumber != null;
       const result = await svc.reissueTerminationPayment(
         input.id,
         promotionActor(ctx.user),
         input.reason,
+        hasOverride
+          ? {
+              paymentMethod: input.paymentMethod,
+              cashBucket: input.cashBucket,
+              shiftId: input.shiftId,
+              cardLastFour: input.cardLastFour ?? null,
+              referenceNumber: input.referenceNumber ?? null,
+            }
+          : undefined,
       );
       if (!result.replayed) await logAudit(ctx, {
         action: "termination.payment.reissue",
@@ -478,6 +498,13 @@ export const promotionRouter = router({
           receiptId: result.receiptId,
           attempt: result.attempt,
           replayed: result.replayed,
+          ...(hasOverride
+            ? {
+                paymentMethod: input.paymentMethod ?? null,
+                cashBucket: input.cashBucket ?? null,
+                shiftId: input.shiftId ?? null,
+              }
+            : {}),
         },
       });
       else noteIdempotentAuditReplay();

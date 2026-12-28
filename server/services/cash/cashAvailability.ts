@@ -281,6 +281,8 @@ export const TREASURY_OUT_EXCEPTION_POLICY = Object.freeze({
   DIGITAL_CARD_REVERSAL_COMPENSATION: "REVERSAL_COMPENSATION",
   EXCHANGE_REVERSAL_COMPENSATION: "REVERSAL_COMPENSATION",
   TREASURY_FUNDING_REVERSAL_COMPENSATION: "REVERSAL_COMPENSATION",
+  // عكس تصفية دفعة البطاقة المصرفية (CBS-*) عند خطأ الإدخال: إعادة الصافي من الخزينة إلى حساب البطاقة المصرفية.
+  CARD_BATCH_SETTLEMENT_REVERSAL: "REVERSAL_COMPENSATION",
   // ردُّ عربون/حصص/أمانة أمرِ شغلٍ مُلغى: عكسٌ مقيَّدٌ بمصدره (إيصالُ القبض بهويّته، ومبلغٌ لا
   // يتجاوزه) — نظيرُ SALE_CANCELLATION_COMPENSATION تماماً، فيُعفى من طابور مالك الصرف الخارجي.
   WORK_ORDER_CANCELLATION_COMPENSATION: "REVERSAL_COMPENSATION",

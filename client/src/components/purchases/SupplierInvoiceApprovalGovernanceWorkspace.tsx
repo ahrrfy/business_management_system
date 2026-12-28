@@ -133,12 +133,14 @@ export function SupplierInvoiceApprovalGovernanceWorkspace({
   requestPending,
   decisionPending,
   draftActionPending,
+  withdrawPending = false,
   onRequestReversal,
   onRequestPost,
   onUpdateDraft,
   onVoidDraft,
   onRunThreeWayMatch,
   onDecideApproval,
+  onWithdrawApproval,
 }: {
   operationUser?: OperationUser | null;
   invoices: SupplierInvoiceListRow[];
@@ -153,6 +155,7 @@ export function SupplierInvoiceApprovalGovernanceWorkspace({
   onRetryPending: () => void;
   requestPending: boolean;
   decisionPending: boolean;
+  withdrawPending?: boolean;
   draftActionPending?: boolean;
   onRequestReversal: (input: {
     supplierInvoiceId: number;
@@ -196,6 +199,7 @@ export function SupplierInvoiceApprovalGovernanceWorkspace({
     matchKey: string;
   }) => Promise<unknown>;
   onDecideApproval: Parameters<typeof GovernanceApprovalQueue>[0]["onDecide"];
+  onWithdrawApproval?: Parameters<typeof GovernanceApprovalQueue>[0]["onWithdraw"];
 }) {
   const can = (path: string) =>
     operationUser == null || canLifecycleOperation(operationUser, path, true);
@@ -773,8 +777,10 @@ export function SupplierInvoiceApprovalGovernanceWorkspace({
         loading={pendingLoading}
         error={pendingError}
         pending={decisionPending}
+        withdrawPending={withdrawPending}
         onRetry={onRetryPending}
         onDecide={onDecideApproval}
+        onWithdraw={onWithdrawApproval}
       />
 
       <SupplierInvoiceDetailDrawer

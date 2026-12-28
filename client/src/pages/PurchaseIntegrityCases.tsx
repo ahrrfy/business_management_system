@@ -103,6 +103,8 @@ export default function PurchaseIntegrityCases() {
       (casesQuery.data ?? []).map((row) => ({
         id: Number(row.id),
         caseNumber: row.caseNumber,
+        caseKey: row.caseKey,
+        origin: row.origin,
         code: row.code,
         severity: row.severity,
         status: row.status,
@@ -158,6 +160,24 @@ export default function PurchaseIntegrityCases() {
     },
     onError: (error) => notify.err(error),
   });
+  const syncClearedCases =
+    trpc.purchaseIntegrity.syncClearedSystemCases.useMutation({
+      onSuccess: async (res) => {
+        if (res.resolvedCount > 0) {
+          notify.ok(
+            `تمت مزامنة وإغلاق ${res.resolvedCount.toLocaleString("ar-IQ-u-nu-latn")} قضية آلية أثبت الفحص الحي زوال انحرافها.`,
+          );
+        } else if (res.pendingResolutionCount > 0) {
+          notify.info(
+            `تم رفع ${res.pendingResolutionCount.toLocaleString("ar-IQ-u-nu-latn")} قضية آلية محلولة لاعتماد المالك النهائي.`,
+          );
+        } else {
+          notify.info("لا توجد قضايا آلية مفتوحة متبقية بعد المزامنة مع الفحص الحي.");
+        }
+        await invalidateAll();
+      },
+      onError: (error) => notify.err(error),
+    });
 
   return (
     <div className="space-y-4">
@@ -208,7 +228,12 @@ export default function PurchaseIntegrityCases() {
           pending={
             openCase.isPending ||
             requestResolution.isPending ||
-            decideResolution.isPending
+            decideResolution.isPending ||
+            syncClearedCases.isPending
+          }
+          syncingCleared={syncClearedCases.isPending}
+          onSyncClearedSystemCases={() =>
+            syncClearedCases.mutateAsync({ branchId })
           }
           onRetry={() =>
             void Promise.all([casesQuery.refetch(), blockersQuery.refetch()])

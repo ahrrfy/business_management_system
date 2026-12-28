@@ -74,6 +74,7 @@ import {
   previewCostWave,
   rejectCostWave,
   submitCostWave,
+  withdrawCostWave,
 } from "../services/inventory/costWaveService";
 import { withTx } from "../services/tx";
 import { retryOnDup } from "../lib/retryDup";
@@ -877,6 +878,35 @@ export const inventoryRouter = router({
     .mutation(({ input, ctx }) =>
       rejectCostWave(input.id, input.reason, costWaveActor(ctx.user)),
     ),
+
+  withdrawCostWave: inventoryManagerProcedure
+    .input(
+      z.object({
+        id: z.number().int().positive(),
+        reason: z
+          .string()
+          .trim()
+          .max(COST_WAVE_MAX_REASON_LENGTH)
+          .optional(),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const res = await withdrawCostWave(
+        input.id,
+        input.reason,
+        costWaveActor(ctx.user),
+      );
+      await logAudit(ctx, {
+        action: "inventory.costWaveWithdraw",
+        entityType: "costUpdateWave",
+        entityId: input.id,
+        newValue: {
+          status: res.status,
+          reason: input.reason?.trim() || "سحب موجة التكلفة من المنشئ قبل التطبيق",
+        },
+      });
+      return res;
+    }),
 
   pendingAdjustments: inventoryReadProcedure
     .input(z.object({ status: z.enum(["PENDING_APPROVAL", "APPROVED", "REJECTED"]).optional() }).optional())

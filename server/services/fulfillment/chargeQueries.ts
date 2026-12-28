@@ -25,6 +25,29 @@ import {
 } from "./visibility";
 import { money, toDbMoney } from "../money";
 
+/** Computes remaining courier excess on an entry after refunds and subsequent UNDO reversals. */
+export function computeCourierExcessRemainingAmount(input: {
+  entryId: number;
+  consignmentId: number;
+  originalAmount: string;
+  refundedAmount: string;
+  undoEntries: Array<{
+    id: number;
+    consignmentId: number;
+    amount: string;
+  }>;
+}): string {
+  const undoneNet = input.undoEntries
+    .filter(
+      (u) => u.consignmentId === input.consignmentId && u.id > input.entryId,
+    )
+    .reduce((sum, u) => sum.plus(money(u.amount)), money(0));
+  const remaining = money(input.originalAmount)
+    .minus(input.refundedAmount)
+    .plus(undoneNet);
+  return toDbMoney(remaining.gt(0) ? remaining : money(0));
+}
+
 export type ListFulfillmentChargesInput = {
   branchId: number;
   search?: string;
@@ -210,6 +233,31 @@ export function getFulfillmentCharge(id: number, actor: Actor) {
               ),
             )
         : [];
+      const excessUndoEntries = excessEntries.length
+        ? await tx
+            .select({
+              id: accountingEntries.id,
+              amount: accountingEntries.amount,
+              dedupeKey: accountingEntries.dedupeKey,
+            })
+            .from(accountingEntries)
+            .where(
+              and(
+                eq(accountingEntries.branchId, charge.branchId),
+                or(
+                  ...cnIds.map((cnId) => {
+                    const prefix = `FULFILLMENT_COURIER_EXCESS_UNDO:${cnId}:`;
+                    return sql`LEFT(${accountingEntries.dedupeKey},${prefix.length})=${prefix}`;
+                  }),
+                ),
+              ),
+            )
+        : [];
+      const parsedUndoEntries = excessUndoEntries.map((u) => ({
+        id: Number(u.id),
+        consignmentId: Number(u.dedupeKey?.split(":")[1]),
+        amount: u.amount,
+      }));
       const [customer] = charge.customerId
         ? await tx
             .select({
@@ -241,17 +289,25 @@ export function getFulfillmentCharge(id: number, actor: Actor) {
           : payments.filter((p) => p.payment.kind !== "PAYEE_PAYMENT"),
         request: request ?? null,
         customer: customer ?? null,
-        excessCollections: excessEntries.map((e) => ({
-          ...e,
-          consignmentId: Number(e.dedupeKey?.split(":")[1]),
-          remainingAmount: toDbMoney(
-            money(e.amount).minus(
-              excessRefunds
-                .filter((r) => r.reference === `FC-COURIER-EXCESS:${e.id}`)
-                .reduce((s, r) => s.plus(money(r.amount)), money(0)),
-            ),
-          ),
-        })),
+        excessCollections: excessEntries.map((e) => {
+          const consignmentId = Number(e.dedupeKey?.split(":")[1]);
+          const refundedAmount = toDbMoney(
+            excessRefunds
+              .filter((r) => r.reference === `FC-COURIER-EXCESS:${e.id}`)
+              .reduce((s, r) => s.plus(money(r.amount)), money(0)),
+          );
+          return {
+            ...e,
+            consignmentId,
+            remainingAmount: computeCourierExcessRemainingAmount({
+              entryId: Number(e.id),
+              consignmentId,
+              originalAmount: e.amount,
+              refundedAmount,
+              undoEntries: parsedUndoEntries,
+            }),
+          };
+        }),
         consignmentIds: Array.from(
           new Set(
             [...consignments, ...directConsignments]
@@ -448,7 +504,7 @@ export async function listFulfillmentCourierExcess(
             branchId: fulfillmentRequests.branchId,
             originalAmount: accountingEntries.amount,
             collectedAt: accountingEntries.entryDate,
-            remainingAmount: sql<string>`${accountingEntries.amount} - COALESCE((SELECT SUM(r.amount) FROM receipts r WHERE r.referenceNumber=CONCAT('FC-COURIER-EXCESS:',${accountingEntries.id}) AND r.direction='OUT' AND r.receiptStatus IN ('COMPLETED','REVERSED')),0)`,
+            remainingAmount: sql<string>`GREATEST(0, ${accountingEntries.amount} - COALESCE((SELECT SUM(r.amount) FROM receipts r WHERE r.referenceNumber=CONCAT('FC-COURIER-EXCESS:',${accountingEntries.id}) AND r.direction='OUT' AND r.receiptStatus IN ('COMPLETED','REVERSED')),0) + COALESCE((SELECT SUM(u.amount) FROM accountingEntries u WHERE u.branchId=${accountingEntries.branchId} AND u.dedupeKey LIKE CONCAT('FULFILLMENT_COURIER_EXCESS_UNDO:',${deliveryConsignments.id},':%') AND u.id>${accountingEntries.id}),0))`,
           })
           .from(accountingEntries)
           .innerJoin(deliveryConsignments, sourceMatch)

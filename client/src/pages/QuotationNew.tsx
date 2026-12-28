@@ -153,6 +153,7 @@ export default function QuotationNew() {
     const staleLines = request.items.filter((item) => !item.isCurrentCatalogLine);
     const sourceContext = [
       `طلب متجر مصدر: ${request.requestNumber}`,
+      request.officialQuoteNumber ? `اعادة تسعير بديلة للعرض السابق: ${request.officialQuoteNumber}` : null,
       request.companyName ? `الجهة: ${request.companyName}` : null,
       request.governorate ? `المحافظة: ${request.governorate}` : null,
       `وصف العميل: ${request.customerNote}`,

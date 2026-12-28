@@ -15,6 +15,7 @@ import {
   payrollObligations,
   payrollPenaltyAllocations,
   receipts,
+  shifts,
   terminationAdvanceAllocations,
   users,
 } from "../../drizzle/schema";
@@ -2005,16 +2006,29 @@ export async function reverseTerminationPayment(
  * escape hatch after a returned or rejected payment. An active owner request is
  * approved immediately by the global owner policy.
  */
+export interface ReissueTerminationPaymentOverride {
+  paymentMethod?: "CASH" | "CARD" | "TRANSFER" | "WALLET";
+  cashBucket?: "TREASURY" | "DRAWER" | null;
+  shiftId?: number | null;
+  cardLastFour?: string | null;
+  referenceNumber?: string | null;
+}
+
 export async function reissueTerminationPayment(
   terminationId: number,
   actor: TerminationActor,
   reasonInput: string,
+  payoutOverride?: ReissueTerminationPaymentOverride,
 ) {
   const reason = reasonInput.trim();
   if (reason.length < 5) {
     throw new TRPCError({
       code: "BAD_REQUEST",
-      message: "سبب إعادة إصدار طلب الصرف التفصيلي إلزامي.",
+      message: appErrorMessage({
+        what: "سبب إعادة إصدار طلب الصرف مطلوب",
+        why: "إعادة إصدار صرف تسوية نهاية الخدمة تتطلب سبباً تدقيقياً واضحاً (5 أحرف على الأقل)",
+        doThis: "أدخل سبب إعادة الإصدار ثم أعد المحاولة",
+      }),
     });
   }
   return withTx(async (tx) => {
@@ -2035,6 +2049,22 @@ export async function reissueTerminationPayment(
       )
       .where(eq(employeeTerminations.id, terminationId))
       .limit(1);
+    const effectivePreviewMethod =
+      payoutOverride?.paymentMethod ?? reissuePreview?.settlementPaymentMethod;
+    const effectivePreviewBucket =
+      effectivePreviewMethod === "CASH"
+        ? (payoutOverride?.cashBucket ??
+            (reissuePreview?.settlementCashBucket === "DRAWER"
+              ? "DRAWER"
+              : "TREASURY"))
+        : null;
+    const effectivePreviewShiftId =
+      effectivePreviewMethod === "CASH" && effectivePreviewBucket === "DRAWER"
+        ? (payoutOverride?.shiftId ??
+            (reissuePreview?.settlementShiftId != null
+              ? Number(reissuePreview.settlementShiftId)
+              : null))
+        : null;
     const prelockedTreasurySources: LockedCashSource[] = [];
     const prelockedDrawerSources: LockedCashSource[] = [];
     let prelockedGateBranchId: number | undefined;
@@ -2045,23 +2075,48 @@ export async function reissueTerminationPayment(
     ) {
       prelockedGateBranchId = Number(reissuePreview.branchId);
       await lockBranchMonthCloseGate(tx, prelockedGateBranchId);
-      if (reissuePreview.settlementPaymentMethod === "CASH") {
-        const bucket =
-          reissuePreview.settlementCashBucket === "DRAWER"
-            ? "DRAWER"
-            : "TREASURY";
-        if (bucket === "DRAWER") {
+      if (effectivePreviewMethod === "CASH") {
+        if (effectivePreviewBucket === "DRAWER") {
           const shiftId =
-            reissuePreview.settlementShiftId != null
-              ? Number(reissuePreview.settlementShiftId)
+            effectivePreviewShiftId != null
+              ? Number(effectivePreviewShiftId)
               : await openShiftIdTx(tx, actor.userId, prelockedGateBranchId);
           if (shiftId != null) {
+            const [shiftRow] = await tx
+              .select({ id: shifts.id, status: shifts.status, branchId: shifts.branchId })
+              .from(shifts)
+              .where(eq(shifts.id, shiftId))
+              .for("update")
+              .limit(1);
+            if (
+              !shiftRow ||
+              shiftRow.status !== "OPEN" ||
+              Number(shiftRow.branchId) !== prelockedGateBranchId
+            ) {
+              throw new TRPCError({
+                code: "PRECONDITION_FAILED",
+                message: appErrorMessage({
+                  what: "لا يمكن إعادة إصدار الصرف على وردية مغلقة",
+                  why: `الوردية المثبتة (#${shiftId}) أُغلقت أو لا تتبع فرع التسوية، ولا يجوز تبديل مصدر النقد صامتاً`,
+                  doThis: "اختر صراحةً في نافذة إعادة الإصدار خزينة الفرع الإدارية أو وردية مفتوحة حالياً أو طريقة دفع بديلة",
+                }),
+              });
+            }
             const lockedDrawer = await lockCashSourceForUpdate(tx, {
               branchId: prelockedGateBranchId,
               cashBucket: "DRAWER",
               shiftId,
             });
             prelockedDrawerSources.push(lockedDrawer);
+          } else {
+            throw new TRPCError({
+              code: "PRECONDITION_FAILED",
+              message: appErrorMessage({
+                what: "لا توجد وردية مفتوحة محددة للصرف من الدرج",
+                why: "طلب إعادة الإصدار محدد على درج الوردية دون وجود وردية مفتوحة صالحة",
+                doThis: "اختر وردية مفتوحة في الفرع أو حوّل مصدر الصرف صراحةً إلى خزينة الفرع",
+              }),
+            });
           }
         } else {
           const lockedTreasury = await lockCashSourceForUpdate(tx, {
@@ -2155,10 +2210,43 @@ export async function reissueTerminationPayment(
       };
     }
     const attempt = requests.length + 1;
-    const payment = assertTerminationPaymentMethod(
-      termination.settlementPaymentMethod,
-      termination.settlementPaymentReference,
-    );
+    const rawMethod =
+      payoutOverride?.paymentMethod ?? termination.settlementPaymentMethod;
+    const rawRef =
+      payoutOverride?.paymentMethod != null
+        ? (payoutOverride.paymentMethod === "CASH"
+            ? null
+            : (payoutOverride.referenceNumber?.trim() ||
+                payoutOverride.cardLastFour?.trim() ||
+                null))
+        : termination.settlementPaymentReference;
+    const payment = assertTerminationPaymentMethod(rawMethod, rawRef);
+    const resolvedCashBucket: "TREASURY" | "DRAWER" | null =
+      payment.method === "CASH"
+        ? (payoutOverride?.cashBucket ??
+            (termination.settlementCashBucket === "DRAWER"
+              ? "DRAWER"
+              : "TREASURY"))
+        : null;
+    const resolvedShiftId: number | null =
+      payment.method === "CASH" && resolvedCashBucket === "DRAWER"
+        ? (payoutOverride?.shiftId ??
+            (termination.settlementShiftId != null
+              ? Number(termination.settlementShiftId)
+              : (prelockedDrawerSources[0]?.shiftId ?? null)))
+        : null;
+
+    if (payoutOverride?.paymentMethod != null || payoutOverride?.cashBucket !== undefined || payoutOverride?.shiftId !== undefined) {
+      await tx
+        .update(employeeTerminations)
+        .set({
+          settlementPaymentMethod: payment.method,
+          settlementPaymentReference: payment.storedReference,
+          settlementCashBucket: resolvedCashBucket,
+          settlementShiftId: resolvedShiftId,
+        })
+        .where(eq(employeeTerminations.id, terminationId));
+    }
     const [employee] = await tx
       .select({
         firstName: employees.firstName,
@@ -2215,19 +2303,8 @@ export async function reissueTerminationPayment(
         paymentEvidenceReference: payment.storedReference,
         settlementSnapshotHash: termination.settlementSnapshotHash,
         obligationId: Number(obligation.id),
-        cashBucket:
-          payment.method === "CASH"
-            ? (termination.settlementCashBucket === "DRAWER"
-                ? "DRAWER"
-                : "TREASURY")
-            : null,
-        shiftId:
-          payment.method === "CASH" &&
-          termination.settlementCashBucket === "DRAWER"
-            ? (termination.settlementShiftId != null
-                ? Number(termination.settlementShiftId)
-                : (prelockedDrawerSources[0]?.shiftId ?? null))
-            : null,
+        cashBucket: resolvedCashBucket,
+        shiftId: resolvedShiftId,
       },
       prelockedGateBranchId === Number(obligation.branchIdSnapshot)
         ? {

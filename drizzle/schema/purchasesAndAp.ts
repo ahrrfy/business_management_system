@@ -2740,7 +2740,7 @@ export const purchaseCharges = mysqlTable(
       "TRANSFER",
       "WALLET",
     ]),
-    status: mysqlEnum("status", ["DRAFT", "POSTED", "REVERSED"])
+    status: mysqlEnum("status", ["DRAFT", "POSTED", "REVERSED", "VOIDED"])
       .default("DRAFT")
       .notNull(),
     version: int("version").default(1).notNull(),
@@ -2807,6 +2807,7 @@ export const purchaseCharges = mysqlTable(
         (${table.status} = 'DRAFT' AND ${table.postingEntryId} IS NULL AND ${table.postedBy} IS NULL AND ${table.postedAt} IS NULL AND ${table.reversalEntryId} IS NULL AND ${table.reversedBy} IS NULL AND ${table.reversedAt} IS NULL)
         OR (${table.status} = 'POSTED' AND ${table.postingEntryId} IS NOT NULL AND ${table.postedBy} IS NOT NULL AND ${table.postedAt} IS NOT NULL AND (${table.settlement} = 'PAYABLE' OR ${table.paymentReceiptId} IS NOT NULL) AND ${table.reversalEntryId} IS NULL AND ${table.reversedBy} IS NULL AND ${table.reversedAt} IS NULL)
         OR (${table.status} = 'REVERSED' AND ${table.postingEntryId} IS NOT NULL AND ${table.postedAt} IS NOT NULL AND ${table.reversalEntryId} IS NOT NULL AND ${table.reversedBy} IS NOT NULL AND ${table.reversedAt} IS NOT NULL AND ${table.reversalReason} IS NOT NULL)
+        OR (${table.status} = 'VOIDED' AND ${table.postingEntryId} IS NULL AND ${table.postedBy} IS NULL AND ${table.postedAt} IS NULL AND ${table.paymentReceiptId} IS NULL AND ${table.reversalEntryId} IS NULL AND ${table.reversalReceiptId} IS NULL AND ${table.reversedBy} IS NOT NULL AND ${table.reversedAt} IS NOT NULL AND ${table.reversalReason} IS NOT NULL)
       )`,
     ),
   }),

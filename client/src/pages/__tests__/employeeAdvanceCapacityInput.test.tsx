@@ -38,6 +38,7 @@ vi.mock("@/lib/trpc", () => ({
       advanceBalance: { useQuery: () => ({ data: { balance: "0.00", activeCount: 0, capacity: capacity() } }) },
       advanceGrant: { useMutation: () => ({ mutate: state.mutate, isPending: false }) },
       advanceCancel: { useMutation: () => ({ mutate: vi.fn(), isPending: false }) },
+      advanceWaiveShortage: { useMutation: () => ({ mutate: vi.fn(), isPending: false }) },
     },
     hrEnterprise: {
       loans: {
@@ -62,7 +63,7 @@ vi.mock("@/components/list", () => ({
 }));
 vi.mock("@/components/ui/dialog", () => {
   const Pass = ({ children }: { children?: React.ReactNode }) => <>{children}</>;
-  return { Dialog: ({ open, children }: { open: boolean; children?: React.ReactNode }) => open ? <div>{children}</div> : null, DialogContent: Pass, DialogFooter: Pass, DialogHeader: Pass, DialogTitle: Pass, useDialogComposition: () => ({ isComposing: () => false, setComposing: vi.fn(), justEndedComposing: () => false, markCompositionEnd: vi.fn() }) };
+  return { Dialog: ({ open, children }: { open: boolean; children?: React.ReactNode }) => open ? <div>{children}</div> : null, DialogContent: Pass, DialogDescription: Pass, DialogFooter: Pass, DialogHeader: Pass, DialogTitle: Pass, useDialogComposition: () => ({ isComposing: () => false, setComposing: vi.fn(), justEndedComposing: () => false, markCompositionEnd: vi.fn() }) };
 });
 
 let root: Root;

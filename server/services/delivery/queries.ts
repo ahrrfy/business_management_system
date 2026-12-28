@@ -189,7 +189,11 @@ export async function countReadyForDispatch(branchId: number | null): Promise<nu
   const woCount = (await db
     .select({ c: sql<number>`COUNT(*)` })
     .from(workOrders)
-    .where(and(...woConds))
+    .leftJoin(invoices, eq(workOrders.invoiceId, invoices.id))
+    .where(and(...woConds, or(
+      isNull(workOrders.invoiceId),
+      and(isNotNull(invoices.id), notInArray(invoices.status, [...DEAD_INVOICE_STATUSES])),
+    )))
   )[0];
 
   const onlineConds = [
@@ -262,7 +266,11 @@ export async function listReadyForDispatch(branchId: number | null) {
     })
     .from(workOrders)
     .leftJoin(customers, eq(workOrders.customerId, customers.id))
-    .where(and(...woConds))
+    .leftJoin(invoices, eq(workOrders.invoiceId, invoices.id))
+    .where(and(...woConds, or(
+      isNull(workOrders.invoiceId),
+      and(isNotNull(invoices.id), notInArray(invoices.status, [...DEAD_INVOICE_STATUSES])),
+    )))
     .orderBy(desc(workOrders.id));
 
   const onlineConds = [
@@ -832,6 +840,7 @@ export async function listPartyRemittances(partyId: number, opts?: { from?: stri
          JOIN deliveryCompanyStatements originalStatement ON originalStatement.id = statementBatch.statementId
          WHERE statementBatch.remittanceId = ${deliveryRemittances.id} LIMIT 1), ${deliveryRemittances.statementAttachmentUrl})`,
       cashReceived: remittanceCashReceivedSql(),
+      isReversed: sql<boolean>`COALESCE(${deliveryRemittances.notes}, '') LIKE '%[REVERSED:%'`,
     })
     .from(deliveryRemittances)
     .leftJoin(users, eq(deliveryRemittances.receivedBy, users.id))

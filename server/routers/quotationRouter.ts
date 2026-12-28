@@ -6,6 +6,7 @@ import { getDb } from "../db";
 import {
   convertQuotation,
   createQuotation,
+  extendQuotationValidity,
   getQuotation,
   setQuotationStatus,
   updateQuotation,
@@ -24,6 +25,7 @@ import {
   INBOUND_PAYMENT_DISABLED_MESSAGE,
   isInboundPaymentMethodEnabled,
 } from "@shared/inboundPaymentPolicy";
+import { appErrorMessage } from "@shared/errors";
 
 const quotationPaymentMethodSchema = z
   .enum(["CASH", "CARD", "CHECK", "TRANSFER", "WALLET", "TELECOM"])
@@ -257,6 +259,52 @@ export const quotationRouter = router({
         role: ctx.user.role,
       });
       await logAudit(ctx, { action: "quotation.setStatus", entityType: "quotation", entityId: input.quotationId, newValue: { status: input.status },
+      });
+      return res;
+    }),
+
+  extendValidity: quotationsWriteProcedure
+    .input(
+      z.object({
+        quotationId: z.number().int().positive(),
+        validUntil: ymd,
+        reason: z.string().trim().min(3).max(300).optional(),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      if (ctx.user.branchId == null && ctx.user.role !== "admin") {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر تمديد صلاحية عرض السعر",
+            why: "لا يوجد فرع مُسنَد لحسابك الحالي",
+            doThis: "تواصل مع مدير النظام لإسناد فرع لحسابك ثم أعد المحاولة",
+          }),
+        });
+      }
+      const res = await extendQuotationValidity(
+        input.quotationId,
+        input.validUntil,
+        {
+          userId: ctx.user.id,
+          branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : -1,
+          role: ctx.user.role,
+        },
+        input.reason,
+      );
+      await logAudit(ctx, {
+        action: "quotation.extendValidity",
+        entityType: "quotation",
+        entityId: input.quotationId,
+        oldValue: {
+          validUntil: res.previousValidUntil,
+          status: res.previousStatus,
+        },
+        newValue: {
+          validUntil: res.validUntil,
+          status: res.status,
+          reason: input.reason ?? null,
+        },
       });
       return res;
     }),

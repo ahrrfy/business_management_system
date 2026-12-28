@@ -540,7 +540,7 @@ export default function AnomalyWatch() {
   }
 
   return (
-    <div className="[&_.workspace-status-bar]:flex-wrap [&_.workspace-status-bar]:gap-y-1 [&_.workspace-status-bar]:py-1.5">
+    <div className="[&_.workspace-status-bar]:static [&_.workspace-status-bar]:grid [&_.workspace-status-bar]:grid-cols-2 sm:[&_.workspace-status-bar]:grid-cols-5 [&_.workspace-status-bar]:gap-0 [&_.workspace-status-bar]:rounded-xl [&_.workspace-status-bar]:border [&_.workspace-status-bar]:border-border/80 [&_.workspace-status-bar]:p-0 [&_.workspace-status-bar]:overflow-hidden [&_.workspace-status-bar>div]:min-w-0 [&_.workspace-status-bar>div]:border-b [&_.workspace-status-bar>div]:border-e [&_.workspace-status-bar>div]:border-border/60 [&_.workspace-status-bar>div]:px-2.5 [&_.workspace-status-bar>div]:py-1.5">
     <ReportShell
       title="رقيب الشذوذ"
       description="كواشف رقابية حتمية لرصد البيع دون الكلفة والخصومات والمرتجعات والعجوزات وفجوات الترقيم."

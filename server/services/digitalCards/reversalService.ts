@@ -17,6 +17,7 @@
  * كلتاهما مديريّة وتُسجَّل في التدقيق، وكلتاهما ذرّية: إمّا الكلّ أو لا شيء.
  */
 import { TRPCError } from "@trpc/server";
+import { getOperationPermission } from "@shared/operationPermissions";
 import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
 import { assertServiceOperationTx, loadOperationUserTx, type ServiceOperationActor, type StoredOperationSnapshot } from "../authorization/operationAuthority";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
@@ -31,11 +32,11 @@ import {
   invoiceItems,
 } from "../../../drizzle/schema";
 import type { DB, Tx } from "../../db";
+import { withTx, type Actor } from "../tx";
 import { adjustCustomerBalance, adjustSupplierBalance, computeInvoiceStatus, postEntry } from "../ledgerService";
 import { lockCashSourceForUpdate } from "../cash/cashAvailability";
 import { createPostingIntent, creditLine, debitLine, signedPostingLines } from "../accounting/postingEngine";
 import { money, sumMoney, toDbMoney } from "../money";
-import type { Actor } from "../tx";
 import { logAuditTx } from "../auditService";
 import { rethrowIfTransactionFatal } from "../../lib/txFatalError";
 import type { DigitalCardRefundControl, DigitalRefundTender } from "../../../shared/digitalPaymentSettlement";
@@ -695,6 +696,78 @@ export async function rejectLossRefund(
   });
 
   return { invoiceId: input.invoiceId, rejected: details.length };
+}
+
+/**
+ * ④ **سحب ذاتي** من مُنشئ طلب ردّ الخسارة قبل الاعتماد وقبل وجود أي حجز/إثبات ردّ (`digitalRefundItems`).
+ * يُعيد البنود إلى `ISSUED` بلا أثرٍ ماليّ حتى لا تبقى طلبات خاطئة عالقة بانتظار مدير آخر.
+ */
+export async function withdrawLossRefundWithTx(
+  input: { invoiceId: number; detailIds: number[]; reason?: string | null },
+  actor: Actor & ServiceOperationActor,
+): Promise<{ invoiceId: number; withdrawn: number }> {
+  return withTx((tx) => withdrawLossRefund(tx, input, actor));
+}
+
+export async function withdrawLossRefund(
+  tx: Tx,
+  input: { invoiceId: number; detailIds: number[]; reason?: string | null },
+  actor: Actor & ServiceOperationActor,
+): Promise<{ invoiceId: number; withdrawn: number }> {
+  const withdrawOpPath = getOperationPermission("digitalCards.reversal.withdrawLossRefund")
+    ? "digitalCards.reversal.withdrawLossRefund"
+    : "digitalCards.reversal.requestLossRefund";
+  await assertServiceOperationTx(tx, actor, withdrawOpPath, [
+    "digitalCards.reversal.requestLossRefund",
+  ]);
+  const authority = await loadOperationUserTx(tx, actor.userId);
+  await lockLossRefundInvoice(tx, input.invoiceId, authority);
+  const details = await lockDetails(tx, input.invoiceId, input.detailIds, "LOSS_REFUND_PENDING");
+  const evidenced = await tx
+    .select({ id: digitalRefundItems.id })
+    .from(digitalRefundItems)
+    .where(inArray(digitalRefundItems.detailId, input.detailIds))
+    .limit(1);
+  if (evidenced.length) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: "تعذّر سحب طلب ردّ الخسارة",
+        why: "يوجد حجز أو إثبات رد محفوظ لهذه البنود؛ أكمل قرار الرد الأصلي أو حرّر الحجز أولاً",
+        doThis: "افتح حجز الرد القائم وطابق سجل الجهاز قبل تغيير القرار",
+      }),
+    });
+  }
+  const allRequestedByActor = details.every(
+    (d) => d.lossRefundRequestedBy != null && Number(d.lossRefundRequestedBy) === actor.userId,
+  );
+  if (!allRequestedByActor) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذّر سحب طلب ردّ الخسارة",
+        why: "سحب الطلب متاح لمنشئ الطلب نفسه فقط لكل البطاقات المختارة قبل الاعتماد",
+        doThis: "اختر بطاقات طلبك فقط، أو استخدم إجراء الرفض بصلاحية مدير مستقل",
+      }),
+    });
+  }
+
+  await tx
+    .update(digitalSaleDetails)
+    .set({
+      fulfillmentStatus: "ISSUED",
+      lossRefundRequestedBy: null,
+      lossRefundRequestedAt: null,
+      lossRefundReason: null,
+    })
+    .where(inArray(digitalSaleDetails.id, details.map((d) => Number(d.id))));
+
+  await auditLog(tx, actor, "digitalCards.reversal.lossRefundWithdrawn", input.invoiceId, {
+    details: details.length,
+    withdrawReason: input.reason?.trim() || null,
+  });
+
+  return { invoiceId: input.invoiceId, withdrawn: details.length };
 }
 
 /**

@@ -1,6 +1,7 @@
 import { paymentMethodCompact, paymentMethodProse } from "@shared/terms";
 import React, { useState } from "react";
 import { AlertTriangle, CheckCircle2, ExternalLink } from "lucide-react";
+import { AppSelect } from "@/components/ui/AppSelect";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -23,9 +24,17 @@ export type PendingWorkOrderRefund = RouterOutputs["workOrders"]["pendingCancell
 export type WorkOrderRefundApprovalPayload = {
   receiptId: number;
   confirmationReference: string;
-  mode?: "EXTERNAL_CONFIRM" | "REJECT" | "ALTERNATIVE_CASH";
+  mode?: "EXTERNAL_CONFIRM" | "REJECT" | "ALTERNATIVE_CASH" | "DISMISS";
   alternativeBucket?: "TREASURY" | "DRAWER";
+  refundShiftId?: number | null;
   reason?: string;
+};
+
+export type OpenReceptionShiftOption = {
+  shiftId: number;
+  branchId: number;
+  userName?: string | null;
+  shiftType?: string | null;
 };
 
 type ApprovalResult = {
@@ -67,11 +76,16 @@ export function WorkOrderRefundApprovals({ isOwner }: { isOwner: boolean }) {
 function OwnerWorkOrderRefundApprovals() {
   const utils = trpc.useUtils();
   const queue = trpc.workOrders.pendingCancellationRefunds.useQuery();
+  const openShiftsQ = trpc.treasury.getOpenShifts.useQuery(undefined, {
+    staleTime: 10_000,
+  });
   const [lastResult, setLastResult] = useState<ApprovalResult | null>(null);
   const approve = trpc.workOrders.approveCancellationRefund.useMutation({
     onSuccess: async (result, vars) => {
       setLastResult({ receiptId: Number(result.receiptId), replayed: result.replayed });
-      if (vars.mode === "REJECT") {
+      if (vars.mode === "DISMISS") {
+        notify.ok("تم إغلاق طلب الرد بلا صرف", "أُزيل الطلب من القائمة وحُفظ السبب في سجل التدقيق.");
+      } else if (vars.mode === "REJECT") {
         notify.ok("سجل رفض التحويل الخارجي", "بامكانك الان تسوية ذمة الزبون بمسار بديل من الخزينة او الدرج.");
       } else if (vars.mode === "ALTERNATIVE_CASH") {
         notify.ok("تمت التسوية النقدية البديلة", "صرف المبلغ بمسار بديل واغلقت ذمة الزبون على الامر الملغى.");
@@ -89,9 +103,19 @@ function OwnerWorkOrderRefundApprovals() {
     return null;
   }
 
+  const openReceptionShifts: OpenReceptionShiftOption[] = (openShiftsQ.data ?? [])
+    .filter((sh) => sh.shiftType === "RECEPTION")
+    .map((sh) => ({
+      shiftId: Number(sh.shiftId),
+      branchId: Number(sh.branchId),
+      userName: sh.userName ?? null,
+      shiftType: sh.shiftType ?? null,
+    }));
+
   return (
     <WorkOrderRefundApprovalsView
       rows={rows}
+      openReceptionShifts={openReceptionShifts}
       isLoading={queue.isLoading}
       errorMessage={queue.error?.message ?? null}
       lastResult={lastResult}
@@ -103,6 +127,7 @@ function OwnerWorkOrderRefundApprovals() {
 
 export function WorkOrderRefundApprovalsView({
   rows,
+  openReceptionShifts = [],
   isLoading,
   errorMessage,
   lastResult,
@@ -110,6 +135,7 @@ export function WorkOrderRefundApprovalsView({
   onApprove,
 }: {
   rows: PendingWorkOrderRefund[];
+  openReceptionShifts?: OpenReceptionShiftOption[];
   isLoading: boolean;
   errorMessage: string | null;
   lastResult: ApprovalResult | null;
@@ -118,6 +144,29 @@ export function WorkOrderRefundApprovalsView({
 }) {
   const [references, setReferences] = useState<Record<number, string>>({});
   const [reasons, setReasons] = useState<Record<number, string>>({});
+  const [selectedShiftIds, setSelectedShiftIds] = useState<Record<number, string>>({});
+
+  async function dismissRequest(row: PendingWorkOrderRefund, reason: string) {
+    const trimmed = reason.trim();
+    if (trimmed.length < 3) {
+      notify.warn("سبب الإغلاق مطلوب", "اكتب سبب إغلاق طلب الرد بلا صرف (3 محارف على الأقل).");
+      return;
+    }
+    const ok = await confirm({
+      variant: "warning",
+      title: "إغلاق طلب الرد بلا صرف",
+      description: `سيُغلق طلب الرد رقم #${row.receiptId} بقيمة ${fmtAr(row.amount)} د.ع دون صرف نقدي أو خارجي، ويبقى العربون الأصلي كما هو.`,
+      confirmText: "تأكيد الإغلاق بلا صرف",
+      cancelText: "تراجع",
+    });
+    if (!ok) return;
+    onApprove({
+      receiptId: Number(row.receiptId),
+      confirmationReference: "",
+      mode: "DISMISS",
+      reason: trimmed,
+    });
+  }
 
   async function rejectExternal(row: PendingWorkOrderRefund, reason: string) {
     const trimmed = reason.trim();
@@ -145,8 +194,31 @@ export function WorkOrderRefundApprovalsView({
     row: PendingWorkOrderRefund,
     bucket: "TREASURY" | "DRAWER",
     reason: string,
+    refundShiftId?: number | null,
   ) {
-    const label = bucket === "TREASURY" ? "الخزينة الادارية" : "درج الاستقبال";
+    const receiptId = Number(row.receiptId);
+    const rowBranchId =
+      row.branchId != null && Number.isFinite(Number(row.branchId))
+        ? Number(row.branchId)
+        : null;
+    const branchShifts =
+      rowBranchId == null
+        ? []
+        : openReceptionShifts.filter((sh) => Number(sh.branchId) === rowBranchId);
+    const resolvedShiftId =
+      bucket === "DRAWER"
+        ? (refundShiftId ??
+            (selectedShiftIds[receiptId]
+              ? Number(selectedShiftIds[receiptId])
+              : branchShifts.length === 1
+                ? branchShifts[0]!.shiftId
+                : null))
+        : null;
+    if (bucket === "DRAWER" && branchShifts.length > 1 && resolvedShiftId == null) {
+      notify.warn("اختر وردية الاستقبال أولاً", "توجد أكثر من وردية استقبال مفتوحة في الفرع؛ اختر الدرج الذي سيُصرف منه المبلغ.");
+      return;
+    }
+    const label = bucket === "TREASURY" ? "الخزينة الادارية" : resolvedShiftId ? `درج الاستقبال (وردية #${resolvedShiftId})` : "درج الاستقبال";
     const ok = await confirm({
       variant: "danger",
       title: `تأكيد التسوية البديلة من ${label}`,
@@ -156,10 +228,11 @@ export function WorkOrderRefundApprovalsView({
     });
     if (!ok) return;
     onApprove({
-      receiptId: Number(row.receiptId),
+      receiptId,
       confirmationReference: "",
       mode: "ALTERNATIVE_CASH",
       alternativeBucket: bucket,
+      ...(bucket === "DRAWER" && resolvedShiftId != null ? { refundShiftId: resolvedShiftId } : {}),
       reason: reason.trim() || "تعذر الاسترداد على الوسيلة الاصلية",
     });
   }
@@ -218,10 +291,21 @@ export function WorkOrderRefundApprovalsView({
 
         {rows.map((row) => {
           const receiptId = Number(row.receiptId);
+          const rowBranchId =
+            row.branchId != null && Number.isFinite(Number(row.branchId))
+              ? Number(row.branchId)
+              : null;
+          const branchShifts =
+            rowBranchId == null
+              ? []
+              : openReceptionShifts.filter((sh) => Number(sh.branchId) === rowBranchId);
           return (
             <WorkOrderRefundApprovalRow
               key={receiptId}
               row={row}
+              branchReceptionShifts={branchShifts}
+              selectedShiftId={selectedShiftIds[receiptId] ?? (branchShifts.length === 1 ? String(branchShifts[0]!.shiftId) : "")}
+              onShiftChange={(val) => setSelectedShiftIds((cur) => ({ ...cur, [receiptId]: val }))}
               reference={references[receiptId] ?? ""}
               reason={reasons[receiptId] ?? ""}
               isPending={pendingReceiptId === receiptId}
@@ -230,6 +314,7 @@ export function WorkOrderRefundApprovalsView({
               onReasonChange={(value) => setReasons((current) => ({ ...current, [receiptId]: value }))}
               onSubmit={submit}
               onReject={rejectExternal}
+              onDismiss={dismissRequest}
               onAlternativeSettle={settleAlternative}
             />
           );
@@ -241,6 +326,9 @@ export function WorkOrderRefundApprovalsView({
 
 export function WorkOrderRefundApprovalRow({
   row,
+  branchReceptionShifts = [],
+  selectedShiftId = "",
+  onShiftChange,
   reference,
   reason = "",
   isPending,
@@ -249,9 +337,13 @@ export function WorkOrderRefundApprovalRow({
   onReasonChange,
   onSubmit,
   onReject,
+  onDismiss,
   onAlternativeSettle,
 }: {
   row: PendingWorkOrderRefund;
+  branchReceptionShifts?: OpenReceptionShiftOption[];
+  selectedShiftId?: string;
+  onShiftChange?: (value: string) => void;
   reference: string;
   reason?: string;
   isPending: boolean;
@@ -260,14 +352,17 @@ export function WorkOrderRefundApprovalRow({
   onReasonChange?: (value: string) => void;
   onSubmit: (row: PendingWorkOrderRefund, reference: string) => void | Promise<void>;
   onReject?: (row: PendingWorkOrderRefund, reason: string) => void | Promise<void>;
+  onDismiss?: (row: PendingWorkOrderRefund, reason: string) => void | Promise<void>;
   onAlternativeSettle?: (
     row: PendingWorkOrderRefund,
     bucket: "TREASURY" | "DRAWER",
     reason: string,
+    refundShiftId?: number | null,
   ) => void | Promise<void>;
 }) {
   const receiptId = Number(row.receiptId);
   const isRejected = row.approvalStatus === "REJECTED" || row.status === "FAILED";
+  const canDismiss = Boolean((row as { canDismiss?: boolean }).canDismiss);
   const referenceError = reference.length > 0 ? refundReferenceError(reference) : null;
   return (
     <section className="rounded-md border bg-background p-4" aria-labelledby={`refund-title-${receiptId}`}>
@@ -318,15 +413,35 @@ export function WorkOrderRefundApprovalRow({
           >
             {isPending ? "جار تثبيت الرد..." : "تأكيد التنفيذ واعتماد الرد"}
           </Button>
-          {(onReject || onAlternativeSettle) && (
+          {(onReject || onDismiss || onAlternativeSettle) && (
             <div className="space-y-2 border-t pt-2">
               <Input
                 value={reason}
                 maxLength={200}
                 aria-label="سبب تعذر الرد الخارجي أو ملاحظة التسوية البديلة"
-                placeholder="سبب تعذر الرد الخارجي / ملاحظة التسوية البديلة"
+                placeholder="سبب تعذر الرد الخارجي / إغلاق الطلب / التسوية البديلة"
                 onChange={(e) => onReasonChange?.(e.target.value)}
               />
+              {onAlternativeSettle && branchReceptionShifts.length > 0 && (
+                <div className="space-y-1">
+                  <Label htmlFor={`refund-alt-shift-${receiptId}`} className="text-xs">
+                    وردية الاستقبال للصرف النقدي البديل (الدرج)
+                  </Label>
+                  <AppSelect
+                    id={`refund-alt-shift-${receiptId}`}
+                    size="sm"
+                    value={selectedShiftId}
+                    onValueChange={(val) => onShiftChange?.(val)}
+                    placeholder="اختر وردية استقبال مفتوحة..."
+                  >
+                    {branchReceptionShifts.map((sh) => (
+                      <option key={sh.shiftId} value={String(sh.shiftId)}>
+                        وردية #{sh.shiftId} — {sh.userName ?? "كاشير استقبال"}
+                      </option>
+                    ))}
+                  </AppSelect>
+                </div>
+              )}
               <div className="flex flex-wrap gap-1.5">
                 {!isRejected && onReject && (
                   <Button
@@ -337,6 +452,17 @@ export function WorkOrderRefundApprovalRow({
                     onClick={() => void onReject(row, reason)}
                   >
                     تعذر الرد الخارجي
+                  </Button>
+                )}
+                {canDismiss && onDismiss && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={anyApprovalPending}
+                    onClick={() => void onDismiss(row, reason)}
+                  >
+                    إغلاق الطلب بلا صرف
                   </Button>
                 )}
                 {onAlternativeSettle && (
@@ -354,8 +480,15 @@ export function WorkOrderRefundApprovalRow({
                       type="button"
                       variant="secondary"
                       size="sm"
-                      disabled={anyApprovalPending}
-                      onClick={() => void onAlternativeSettle(row, "DRAWER", reason)}
+                      disabled={anyApprovalPending || (branchReceptionShifts.length > 1 && !selectedShiftId)}
+                      onClick={() =>
+                        void onAlternativeSettle(
+                          row,
+                          "DRAWER",
+                          reason,
+                          selectedShiftId ? Number(selectedShiftId) : null,
+                        )
+                      }
                     >
                       رد نقدي بديل (درج)
                     </Button>

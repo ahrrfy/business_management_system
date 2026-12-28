@@ -28,7 +28,7 @@ function serviceFiles(dir: string): string[] {
 
 const RECEIPT_INSERT_INVENTORY: Readonly<Record<string, number>> = {
   "assets/dispose.ts": 1,
-  "cardAccountService.ts": 3,
+  "cardAccountService.ts": 6,
   "cashDropService.ts": 3,
   "cashHandoverService.ts": 2,
   "cashTransferService.ts": 3,
@@ -38,9 +38,9 @@ const RECEIPT_INSERT_INVENTORY: Readonly<Record<string, number>> = {
   "delivery/feeHeld.ts": 1,
   "delivery/fees.ts": 2,
   "delivery/inboundTenders.ts": 1,
-  "delivery/paymentRefunds.ts": 1,
+  "delivery/paymentRefunds.ts": 2,
   "delivery/reconcileLegacyExtraCharges.ts": 1,
-  "delivery/remittance.ts": 5,
+  "delivery/remittance.ts": 6,
   "delivery/returns.ts": 2,
   "delivery/settle.ts": 2,
   "digitalCards/refundPayments.ts": 1,
@@ -91,7 +91,6 @@ const RECEIPT_INSERT_INVENTORY: Readonly<Record<string, number>> = {
 };
 
 const NON_PHYSICAL_ONLY_WRITERS = new Set([
-  "delivery/paymentRefunds.ts", // Original CARD/TRANSFER/WALLET/CHECK refunds only.
   "exchange/settleSupplier.ts", // EXCHANGE + cashBucket=null
   "installment/bounce.ts", // bounced CHECK compensation, never CASH
 ]);

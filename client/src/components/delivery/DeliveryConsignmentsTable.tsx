@@ -184,6 +184,12 @@ export function DeliveryConsignmentsTable({
                             (c as { sourceType?: string | null }).sourceType === "WORK_ORDER",
                           isOnlineOrder:
                             (c as { sourceType?: string | null }).sourceType === "ONLINE_ORDER",
+                          returnDeclaredReason:
+                            (c as { returnDeclaredReason?: string | null }).returnDeclaredReason ?? null,
+                          parcelStatus: c.parcelStatus ?? null,
+                          deliveryFee: (c as { deliveryFee?: string | null }).deliveryFee ?? null,
+                          feeCollection: (c as { feeCollection?: string | null }).feeCollection ?? null,
+                          feeSettledAt: (c as { feeSettledAt?: unknown }).feeSettledAt ?? null,
                         })}
                       >
                         <RotateCcw aria-hidden className="inline size-3" /> مُرتجَع

@@ -242,6 +242,22 @@ export default function PurchaseReturnsGovernance() {
       },
       onError: (error) => notify.err(error),
     });
+  const withdrawReturn =
+    trpc.purchaseReturnGovernance.withdrawReturn.useMutation({
+      onSuccess: async () => {
+        notify.ok("تم سحب طلب مرتجع الشراء المعلّق");
+        await invalidateAll();
+      },
+      onError: (error) => notify.err(error),
+    });
+  const withdrawReversal =
+    trpc.purchaseReturnGovernance.withdrawReversal.useMutation({
+      onSuccess: async () => {
+        notify.ok("تم سحب طلب عكس مرتجع الشراء المعلّق");
+        await invalidateAll();
+      },
+      onError: (error) => notify.err(error),
+    });
 
   const retrySources = () => {
     const retries: Array<Promise<unknown>> = [];
@@ -308,10 +324,13 @@ export default function PurchaseReturnsGovernance() {
           onRetrySources={retrySources}
           requestPending={requestReturn.isPending || requestReversal.isPending}
           decisionPending={decideReturn.isPending || decideReversal.isPending}
+          withdrawPending={withdrawReturn.isPending || withdrawReversal.isPending}
           onRequestReturn={(input) => requestReturn.mutateAsync(input)}
           onRequestReversal={(input) => requestReversal.mutateAsync(input)}
           onDecideReturn={(input) => decideReturn.mutateAsync(input)}
           onDecideReversal={(input) => decideReversal.mutateAsync(input)}
+          onWithdrawReturn={(input) => withdrawReturn.mutateAsync(input)}
+          onWithdrawReversal={(input) => withdrawReversal.mutateAsync(input)}
           pendingReturnLoading={
             canReadPendingReturns && pendingReturnsQuery.isLoading
           }

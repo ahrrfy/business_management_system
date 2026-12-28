@@ -44,6 +44,7 @@ import {
   type WorkflowDocumentBody,
 } from "../documentSnapshots";
 import { reverseAutoOffsetShopDeliveryFeeTx } from "../shopFeeAutoOffset";
+import { declareConsignmentReturn } from "../declaredReturn";
 
 export interface ReceiveWorkflowReturnInput {
   source: WorkflowDispatchSource;
@@ -446,6 +447,27 @@ export function receiveWorkflowReturn(
               operationKey: `workflow.physicalReturn:${input.clientRequestId}:${row.id}`,
               reason: input.evidence.trim(),
             });
+            // إذا استُلم الطرد فعلياً دون إعلان رجوع مسبق وكان بلا تحصيل أو توريد،
+            // نثبّت إعلان الرجوع ونحرّر تعرّض COD في نفس المعاملة كي يبقى قابلاً لإعادة الإصدار.
+            if (
+              row.returnDeclaredAt == null &&
+              row.status === "DISPATCHED" &&
+              row.courierDeliveredAt == null &&
+              money(row.collectedAmount ?? "0").isZero() &&
+              money(row.counterSettledAmount ?? "0").isZero() &&
+              row.remittanceId == null
+            ) {
+              await declareConsignmentReturn(
+                {
+                  consignmentId: Number(row.id),
+                  reason: input.evidence.trim(),
+                  clientRequestId: `${input.clientRequestId}:phys-declare:${row.id}`,
+                },
+                auth.actor,
+                tx,
+                { shipmentMember: true },
+              );
+            }
           }
           await tx
             .update(deliveryConsignments)

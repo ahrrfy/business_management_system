@@ -166,6 +166,11 @@ vi.mock("@/lib/trpc", () => ({
         useQuery: () => ({ data: null, isLoading: false }),
       },
     },
+    creditApproval: {
+      activeForCustomer: {
+        useQuery: () => ({ data: [], isLoading: false }),
+      },
+    },
     suppliers: {
       search: {
         useQuery: () => ({ data: [], isLoading: false }),

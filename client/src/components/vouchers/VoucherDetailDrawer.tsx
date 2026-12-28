@@ -20,6 +20,7 @@ import {
   voucherShortHash,
   type VoucherDetailRecord,
 } from "@/components/vouchers/voucherExport";
+import { VoucherClosedDrawerFallbackDialog, isClosedDrawerVoucherError, type ClosedDrawerVoucherTarget } from "@/components/vouchers/VoucherClosedDrawerFallbackDialog";
 import { VoucherRejectDialog } from "@/components/vouchers/VoucherRejectDialog";
 import {
   accrualPaymentAttemptLabel,
@@ -78,6 +79,7 @@ export function VoucherDetailDrawer({ voucherId, open, onOpenChange, onActionSuc
   const branches = trpc.branches.list.useQuery();
   const query = trpc.vouchers.get.useQuery({ receiptId: voucherId ?? 0 }, { enabled: open && voucherId != null });
 
+  const [closedDrawerTarget, setClosedDrawerTarget] = useState<ClosedDrawerVoucherTarget | null>(null);
   const [rejectOpen, setRejectOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
   const [resubmitOpen, setResubmitOpen] = useState(false);
@@ -117,11 +119,24 @@ export function VoucherDetailDrawer({ voucherId, open, onOpenChange, onActionSuc
 
   const approveMut = trpc.vouchers.approve.useMutation({
     onSuccess: async (res) => {
+      setClosedDrawerTarget(null);
       await refreshAll();
       notify.ok(`تم اعتماد السند ${res.voucherNumber}`);
       setStampInfo({ isOpen: true, voucherNumber: res.voucherNumber, title: query.data?.direction === "OUT" ? "صرف واعتماد" : "معتمد رسميا" });
     },
-    onError: (e) => notify.err(e),
+    onError: (e, variables) => {
+      if (!variables.cashSourceOverride && isClosedDrawerVoucherError(e) && query.data) {
+        setClosedDrawerTarget({
+          receiptId: Number(query.data.id),
+          voucherNumber: query.data.voucherNumber,
+          amount: query.data.amount,
+          branchId: query.data.branchId != null ? Number(query.data.branchId) : null,
+          referenceNumber: query.data.referenceNumber,
+        });
+        return;
+      }
+      notify.err(e);
+    },
   });
   const rejectMut = trpc.vouchers.reject.useMutation({
     onSuccess: async (res) => { setRejectOpen(false); setRejectReason(""); await refreshAll(); notify.ok(`تم رفض السند ${res.voucherNumber}`); },
@@ -221,7 +236,7 @@ export function VoucherDetailDrawer({ voucherId, open, onOpenChange, onActionSuc
               {v ? (
                 <>
                   <MovementTypeBadge kind={v.direction === "IN" ? "RECEIPT" : "PAYMENT"} />
-                  <Badge variant={v.approvalStatus === "PENDING_APPROVAL" ? "warning" : v.approvalStatus === "REJECTED" ? "destructive" : "success"}>
+                  <Badge variant={v.status === "REVERSED" && v.approvalStatus === "PENDING_APPROVAL" ? "destructive" : v.approvalStatus === "PENDING_APPROVAL" ? "warning" : v.approvalStatus === "REJECTED" ? "destructive" : "success"}>
                     {voucherApprovalLabel(v)}
                   </Badge>
                   {v.status === "REVERSED" ? <Badge variant="destructive">ملغى</Badge> : null}
@@ -331,10 +346,10 @@ export function VoucherDetailDrawer({ voucherId, open, onOpenChange, onActionSuc
                     <Button type="button" variant="outline" size="sm" onClick={() => void handlePrint("a4")}><Printer aria-hidden className="size-4 ms-1" />طباعة A4</Button>
                   </>
                 ) : null}
-                {canShowVoucherApprovalAction({ direction: v.direction, approvalStatus: v.approvalStatus, isOwner, canManageLegacyReceipt: canApprove }) ? (
+                {canShowVoucherApprovalAction({ direction: v.direction, approvalStatus: v.approvalStatus, status: v.status, isOwner, canManageLegacyReceipt: canApprove }) ? (
                   <Button type="button" size="sm" disabled={approveMut.isPending} onClick={() => void handleApprove()}>{v.direction === "OUT" ? "اعتماد المالك وصرف" : "اعتماد المالك"}</Button>
                 ) : null}
-                {canShowVoucherRejectAction({ direction: v.direction, approvalStatus: v.approvalStatus, isOwner, canManageLegacyReceipt: canReject }) ? (
+                {canShowVoucherRejectAction({ direction: v.direction, approvalStatus: v.approvalStatus, status: v.status, isOwner, canManageLegacyReceipt: canReject }) ? (
                   <Button type="button" variant="destructive" size="sm" disabled={rejectMut.isPending} onClick={() => { setRejectReason(""); setRejectOpen(true); }}>رفض</Button>
                 ) : null}
                 {showResubmit ? (
@@ -355,6 +370,12 @@ export function VoucherDetailDrawer({ voucherId, open, onOpenChange, onActionSuc
         </SheetContent>
       </Sheet>
 
+      <VoucherClosedDrawerFallbackDialog
+        target={closedDrawerTarget}
+        isPending={approveMut.isPending}
+        onClose={() => setClosedDrawerTarget(null)}
+        onConfirm={(receiptId, cashSourceOverride) => approveMut.mutate({ receiptId, cashSourceOverride })}
+      />
       <VoucherRejectDialog
         rejectTarget={rejectOpen && v ? v : null}
         rejectReason={rejectReason}

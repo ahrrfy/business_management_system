@@ -22,6 +22,7 @@ import {
   financialPeriods,
   invoices,
   payrollRuns,
+  stocktakeAssignments,
   stocktakeSessions,
 } from "../../../../drizzle/schema";
 import { decideMissedDailyCountException } from "../../cash/missedDailyCountException";
@@ -268,9 +269,28 @@ export const stocktakeSessionOpenSource: DecisionSource = {
     if (!rows.length) return [];
     const bNames = await branchNames(db, ids(rows.map((r) => r.branchId)));
     const uNames = await userNames(db, ids(rows.map((r) => r.createdBy)));
+    // مرآة finalize.ts:138-153: من كُلّف بالعدّ (method = USER) لا يعتمد الجلسة ما لم يكن مالكاً أو أدمن
+    const isElevated = actor.isOwner === true || actor.role === "admin";
+    const assignedSessionIds = isElevated
+      ? new Set<number>()
+      : new Set(
+          (
+            await db
+              .select({ sessionId: stocktakeAssignments.sessionId })
+              .from(stocktakeAssignments)
+              .where(
+                and(
+                  inArray(stocktakeAssignments.sessionId, ids(rows.map((r) => r.id))),
+                  eq(stocktakeAssignments.method, "USER"),
+                  eq(stocktakeAssignments.userId, actor.userId),
+                ),
+              )
+          ).map((a) => Number(a.sessionId)),
+        );
     return rows
       .filter(
         (r) =>
+          !assignedSessionIds.has(Number(r.id)) &&
           !sodHidden({
             blocked: [r.createdBy, r.firstSignBy],
             actor,

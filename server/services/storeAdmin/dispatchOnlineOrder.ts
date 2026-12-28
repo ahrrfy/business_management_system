@@ -589,7 +589,7 @@ export async function dispatchOnlineOrder(input: DispatchOnlineOrderInput, actor
     const historicalDispatches = (await tx.select({ count: sql<number>`count(*)` }).from(deliveryConsignments).where(and(eq(deliveryConsignments.sourceType, "ONLINE_ORDER"), eq(deliveryConsignments.sourceId, cur.id))))[0]?.count ?? 0;
     const cancellationVersion = (await tx.select({ id: sql<number>`COALESCE((SELECT MAX(de.id) FROM deliveryEvents de
       INNER JOIN deliveryConsignments dc ON dc.id = de.consignmentId
-      WHERE dc.invoiceId = ${invoiceId} AND de.eventType = 'ASSIGNMENT_CANCELLED'), 0)` }).from(onlineOrders)
+      WHERE dc.invoiceId = ${invoiceId} AND de.eventType IN ('ASSIGNMENT_CANCELLED', 'RETURNED')), 0)` }).from(onlineOrders)
       .where(eq(onlineOrders.id, cur.id)).limit(1))[0]?.id ?? 0;
     const dispatchRes = await dispatchInvoiceInTx(tx, {
       invoiceId,

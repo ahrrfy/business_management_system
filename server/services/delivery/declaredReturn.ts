@@ -130,8 +130,9 @@ export async function declareConsignmentReturn(
       }
     }
 
-    // عزلُ الفرع — نفس حارس `returnConsignment` حرفياً (الأدمن وحده يعبُر الفروع).
-    const scopedBranch = actor.role === "admin" ? null : (actor.branchId ?? null);
+    // عزلُ الفرع — نفس حارس `returnConsignment` حرفياً (الأدمن أو المالك يعبُران الفروع).
+    const scopedBranch =
+      actor.role === "admin" || actor.isOwner === true ? null : (actor.branchId ?? null);
     if (scopedBranch != null && Number(cn.branchId) !== scopedBranch) {
       throw new TRPCError({ code: "FORBIDDEN", message: "الإرسالية تخصّ فرعاً آخر" });
     }
@@ -150,6 +151,20 @@ export async function declareConsignmentReturn(
     }
     if (cn.parcelStatus === "RETURNED" || cn.parcelStatus === "CANCELLED") {
       throw new TRPCError({ code: "PRECONDITION_FAILED", message: "الطرد مُرجَعٌ أو ملغىً سلفاً" });
+    }
+    if (
+      cn.parcelStatus === "DELIVERED" ||
+      cn.courierDeliveredAt != null ||
+      money(cn.counterSettledAmount ?? "0").gt(0)
+    ) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: `لا يمكن إعلان رجوع الإرسالية ${cn.consignmentNumber} بعد ثبوت التسليم`,
+          why: "سُجِّل تسليم هذا الطرد أو سداد كاونتري مرتبط به؛ إعلان الرجوع يحرّر تعرّضاً مُسلَّماً ويحبس الإرسالية.",
+          doThis: "استخدم التراجع عن تأكيد التسليم إذا أُكّد بالخطأ، أو أنشئ مرتجع بيع رسمي للبضاعة المسلّمة.",
+        }),
+      });
     }
     // ⛔ طردٌ حُصِّل منه مال ليس رجوعاً نظيفاً: تحريرُ تعرّضه يُخفي نقداً بيد الجهة بلا مطالبة.
     // مسارُه الاسترجاعُ الكامل الذي يعرف كيف يردّ ما قُبض.
@@ -268,6 +283,7 @@ export async function retractDeclaredReturn(
   input: RetractDeclaredReturnInput,
   actor: DeliveryTxActor,
   existingTx?: Tx,
+  options: { shipmentMember?: boolean } = {},
 ) {
   const run = async (tx: Tx) => {
     const consignmentId = Number(input.consignmentId);
@@ -318,9 +334,11 @@ export async function retractDeclaredReturn(
       .where(eq(deliveryParties.id, Number(preview.partyId)))
       .for("update")
       .limit(1);
-    await assertStandaloneConsignmentTx(tx, consignmentId, "التراجع عن إعلان الرجوع", {
-      currentRead: true,
-    });
+    if (!options.shipmentMember) {
+      await assertStandaloneConsignmentTx(tx, consignmentId, "التراجع عن إعلان الرجوع", {
+        currentRead: true,
+      });
+    }
 
     const payloadHash = idempotencyHash({ consignmentId, reason, op: "retract" });
     if (input.clientRequestId) {
@@ -356,7 +374,8 @@ export async function retractDeclaredReturn(
         }),
       });
     }
-    const scopedBranch = actor.role === "admin" ? null : (actor.branchId ?? null);
+    const scopedBranch =
+      actor.role === "admin" || actor.isOwner === true ? null : (actor.branchId ?? null);
     if (scopedBranch != null && Number(cn.branchId) !== scopedBranch) {
       throw new TRPCError({
         code: "FORBIDDEN",

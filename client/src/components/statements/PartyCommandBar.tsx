@@ -80,6 +80,7 @@ export interface PartyCommandBarProps {
   partyType: "SUPPLIER" | "CUSTOMER";
   partyName: string;
   phone?: string | null;
+  hidePhoneButton?: boolean;
   whatsappMessage?: string | (() => string);
   canWriteVoucher?: boolean;
   onOpenQuickVoucher: (type: "PAYMENT" | "RECEIPT") => void;
@@ -90,6 +91,7 @@ export interface PartyCommandBarProps {
 export function PartyCommandBar({
   partyType,
   phone,
+  hidePhoneButton = false,
   whatsappMessage,
   canWriteVoucher = true,
   onOpenQuickVoucher,
@@ -123,7 +125,7 @@ export function PartyCommandBar({
           <span>الملف الشامل</span>
         </Button>
       )}
-      {intlPhone && (
+      {intlPhone && !hidePhoneButton && (
         <Button asChild type="button" size="sm" variant="outline" className="h-8 gap-1 text-xs">
           <a href={`tel:${intlPhone}`} dir="ltr">
             <Phone aria-hidden className="size-3.5" />

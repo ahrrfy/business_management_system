@@ -500,11 +500,15 @@ export async function getAnomalyWatch(opts: {
         c.createdBy AS reversedById, ur.name AS reversedByName,
         DATE_FORMAT(COALESCE(c.createdAt, r.createdAt), '%Y-%m-%d %H:%i') AS reversedAt
       FROM receipts r
-      LEFT JOIN receipts c ON c.referenceNumber = CONCAT('CANCEL-VCH-', r.id)
+      LEFT JOIN receipts c
+        ON c.referenceNumber = CONCAT('CANCEL-VCH-', r.id)
+       AND c.receiptStatus = 'COMPLETED'
+       AND c.receiptApprovalStatus = 'APPROVED'
       LEFT JOIN users uc ON uc.id = r.createdBy
       LEFT JOIN users ur ON ur.id = c.createdBy
       WHERE r.voucherNumber IS NOT NULL
         AND r.receiptStatus = 'REVERSED'
+        AND (c.id IS NOT NULL OR r.receiptApprovalStatus = 'APPROVED')
         AND COALESCE(c.createdAt, r.createdAt) >= ${fromTs}
         AND COALESCE(c.createdAt, r.createdAt) < ${toTs}
         ${branchReceipt}
@@ -667,7 +671,7 @@ export async function getAnomalyWatch(opts: {
                       '-',
                       1
                     ) AS UNSIGNED
-                  ) > COALESCE((SELECT lastValue FROM documentCounters WHERE counterKey = 'unified_transaction_floor'), 100000 + oo.id)
+                  ) > COALESCE((SELECT lastValue FROM documentCounters WHERE counterKey = 'unified_transaction_floor'), 100000)
                   AND oo.createdAt < ${toTs}
 
                 UNION ALL

@@ -364,10 +364,15 @@ export function DeliverySettleTab() {
   const partyRow = obligations.data?.find((p) => String(p.partyId) === partyId);
 
   const remainingOf = (c: OpenConsignment) => statementQueueRemaining(c);
-  const remittableOf = (c: OpenConsignment) =>
-    Boolean(c.physicalReturnReceived) && c.parcelStatus !== "DELIVERED"
-      ? D(c.cashInCourierCustody ?? 0)
-      : remainingOf(c);
+  const remittableOf = (c: OpenConsignment) => {
+    const rem = remainingOf(c);
+    if (Boolean(c.physicalReturnReceived) && c.parcelStatus !== "DELIVERED") {
+      return D(c.cashInCourierCustody ?? 0);
+    }
+    return c.cashInCourierCustody != null
+      ? Decimal.min(rem, D(c.cashInCourierCustody))
+      : rem;
+  };
   const isRemittable = (c: OpenConsignment) =>
     ((c.moneyStatus === "UNSETTLED" || c.moneyStatus === "PARTIAL") &&
       ((c.parcelStatus === "DELIVERED" &&
@@ -558,9 +563,16 @@ export function DeliverySettleTab() {
         confirmText: "صرف الأجور",
       });
       if (!okFee) return;
+      const effectiveSettleBranchId =
+        branchId > 0
+          ? branchId
+          : (partyRow as { branchId?: number | null } | undefined)?.branchId ??
+            (activeShift as { branchId?: number | null } | null)?.branchId ??
+            undefined;
       feeWinRef.current = preopenDocumentWindow();
       const feePayload = {
         partyId: Number(partyId),
+        ...(effectiveSettleBranchId ? { branchId: Number(effectiveSettleBranchId) } : {}),
         shiftId: activeShift.id,
         consignmentIds: validLines.map((line) => line.consignmentId),
         clientRequestId: remitReqId,
@@ -627,10 +639,17 @@ export function DeliverySettleTab() {
       confirmText: "تأكيد التسوية",
     });
     if (!ok) return;
+    const resolvedMutationBranchId =
+      branchId > 0
+        ? branchId
+        : (partyRow as { branchId?: number | null } | undefined)?.branchId ??
+          (activeShift as { branchId?: number | null } | null)?.branchId ??
+          undefined;
     if (statementMode) {
       stmtWinRef.current = { win: preopenDocumentWindow(), count: validLines.length };
       const submitted = {
         partyId: Number(partyId),
+        ...(resolvedMutationBranchId ? { branchId: Number(resolvedMutationBranchId) } : {}),
         ...(activeShift?.id && useCashShift ? { targetShiftId: activeShift.id } : {}),
         statementNumber: statementNumber.trim(),
         appendToStatement,
@@ -651,6 +670,7 @@ export function DeliverySettleTab() {
       feeWinRef.current = preopenDocumentWindow();
       queuedFeePayoutRef.current = {
         partyId: Number(partyId),
+        ...(resolvedMutationBranchId ? { branchId: Number(resolvedMutationBranchId) } : {}),
         shiftId: activeShift.id,
         consignmentIds: validLines.map((line) => line.consignmentId),
         clientRequestId: `${remitReqId}:fee-payout`,
@@ -660,6 +680,7 @@ export function DeliverySettleTab() {
     }
     const submitted = {
       partyId: Number(partyId),
+      ...(resolvedMutationBranchId ? { branchId: Number(resolvedMutationBranchId) } : {}),
       ...(activeShift?.id && useCashShift ? { targetShiftId: activeShift.id } : {}),
       lines: validLines,
       countedCash: effectiveCounted.toFixed(2),
@@ -1044,7 +1065,15 @@ export function DeliverySettleTab() {
         target={returnTarget}
         pending={ret.isPending}
         onClose={() => setReturnTarget(null)}
-        onConfirm={({ consignmentId, refundShiftId, cashBucket, workOrderDisposition, onlineOrderDisposition }) => {
+        onConfirm={({
+          consignmentId,
+          refundShiftId,
+          cashBucket,
+          returnReason,
+          workOrderDisposition,
+          onlineOrderDisposition,
+          courierReturnTripFee,
+        }) => {
           const row = list.find((c) => Number(c.id) === Number(consignmentId));
           retWinRef.current = { win: preopenDocumentWindow(), row, consignmentId };
           ret.mutate({
@@ -1052,8 +1081,10 @@ export function DeliverySettleTab() {
             clientRequestId: crypto.randomUUID(),
             refundShiftId,
             ...(cashBucket ? { cashBucket } : {}),
+            ...(returnReason ? { returnReason } : {}),
             ...(workOrderDisposition ? { workOrderDisposition } : {}),
             ...(onlineOrderDisposition ? { onlineOrderDisposition } : {}),
+            ...(courierReturnTripFee ? { courierReturnTripFee } : {}),
           });
         }}
       />

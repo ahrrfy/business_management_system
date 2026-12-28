@@ -6,6 +6,7 @@ import { trpc } from "@/lib/trpc";
 import { createErpTrpcClient } from "@/lib/trpcClient";
 import { initConnectivity } from "@/lib/offline/connectivity";
 import { applyStoredDisplayScale } from "@/lib/displayScale";
+import { applyStoredThemeClass } from "@/lib/theme/applyStoredTheme";
 import { installGlobalInteractionAudio } from "@/lib/audioFeedback";
 import { installDateTimeInputLocaleGuard } from "@/lib/dateTimeInputLocale";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -21,6 +22,7 @@ import "./lib/theme/comfort.css";
 import "./sentry";
 
 applyStoredDisplayScale();
+applyStoredThemeClass();
 installGlobalInteractionAudio();
 installDateTimeInputLocaleGuard();
 
@@ -57,6 +59,7 @@ createRoot(document.getElementById("root")!).render(
         defaultTheme="system"
         enableSystem
         disableTransitionOnChange
+        scriptProps={{ type: "application/json" }}
       >
         <StorefrontBootstrap />
         <InteractionDraftSafety />

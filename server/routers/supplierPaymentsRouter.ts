@@ -11,6 +11,8 @@ import {
   listSupplierPaymentCashSources,
   requestSupplierPayment,
   requestSupplierPaymentRefund,
+  withdrawSupplierPaymentRefundRequest,
+  withdrawSupplierPaymentRequest,
   SUPPLIER_PAYMENT_TREASURY_DECISION_CAPABILITY,
 } from "../services/purchase/supplierPayments";
 import {
@@ -121,6 +123,16 @@ export const supplierPaymentsRouter = router({
         SUPPLIER_PAYMENT_TREASURY_DECISION_CAPABILITY,
       ),
     ),
+  withdrawPayment: purchasesManagerProcedure
+    .input(
+      z.object({
+        requestId: z.number().int().positive(),
+        reason: z.string().trim().min(1).max(500).optional(),
+      }),
+    )
+    .mutation(({ input, ctx }) =>
+      withdrawSupplierPaymentRequest(input, actor(ctx)),
+    ),
   requestRefund: purchasesManagerProcedure
     .input(
       z.object({
@@ -171,6 +183,16 @@ export const supplierPaymentsRouter = router({
         actor(ctx),
         SUPPLIER_PAYMENT_TREASURY_DECISION_CAPABILITY,
       ),
+    ),
+  withdrawRefund: purchasesManagerProcedure
+    .input(
+      z.object({
+        requestId: z.number().int().positive(),
+        reason: z.string().trim().min(1).max(500).optional(),
+      }),
+    )
+    .mutation(({ input, ctx }) =>
+      withdrawSupplierPaymentRefundRequest(input, actor(ctx)),
     ),
   pendingPayments: supplierPaymentsSharedQueueProcedure
     .input(z.object({ branchId: z.number().int().positive().optional() }))

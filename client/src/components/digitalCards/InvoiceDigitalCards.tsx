@@ -68,7 +68,7 @@ export function InvoiceDigitalCards({
   // مرآة `digitalCardsManagerProcedure` (moduleProcedure(["manager"],…,"FULL")) — العكس قرارٌ مديريّ.
   const legacyReverse = !!me.data?.role && moduleAccessAllowed(role, override, "digital_cards", "FULL", ["manager"]);
   const canReverse = digitalAccess.can("digitalCards.reversal.reversible", legacyReverse) &&
-    ["approve", "requestLossRefund", "lossRefund", "rejectLossRefund"].some((action) => digitalAccess.can(`digitalCards.reversal.${action}`, legacyReverse));
+    ["approve", "requestLossRefund", "lossRefund", "rejectLossRefund", "withdrawLossRefund"].some((action) => digitalAccess.can(`digitalCards.reversal.${action}`, legacyReverse));
   const showCost = canReadAdmin && digitalAccess.costVisible();
 
   const adminDetails = digitalAccess.query("digitalCards.sales.saleDetails", trpc.digitalCards.sales.saleDetails.useQuery(
@@ -272,6 +272,10 @@ function ReversalDialog({
     onSuccess: () => done("رُفض طلب ردّ الخسارة", "عادت البطاقات كما كانت بلا أثرٍ ماليّ."),
     onError: (e) => notify.err(e),
   });
+  const withdrawLossMut = trpc.digitalCards.reversal.withdrawLossRefund.useMutation({
+    onSuccess: () => done("تم سحب طلب ردّ الخسارة", "عادت البطاقات إلى حالتها الصادرة بلا أثر مالي."),
+    onError: (e) => notify.err(e),
+  });
 
   // المعكوس/المردود نهائياً لا يُعرَض؛ والمعلّق يُعرَض ليُعتمَد أو يُرفَض.
   const rows = (q.data ?? []).filter(
@@ -279,7 +283,7 @@ function ReversalDialog({
   );
   const pendingRows = rows.filter((r) => r.fulfillmentStatus === "LOSS_REFUND_PENDING");
   const issuedRows = rows.filter((r) => r.fulfillmentStatus === "ISSUED");
-  const busy = approveMut.isPending || lossMut.isPending || requestLossMut.isPending || rejectLossMut.isPending;
+  const busy = approveMut.isPending || lossMut.isPending || requestLossMut.isPending || rejectLossMut.isPending || withdrawLossMut.isPending;
 
   const selectedPending = pendingRows.filter((r) => selected.includes(r.id));
   const selectedIssued = issuedRows.filter((r) => selected.includes(r.id));
@@ -287,6 +291,9 @@ function ReversalDialog({
   const ownPendingSelected = selectedPending.length > 0 &&
     !me.data?.isOwner &&
     selectedPending.some((r) => Number(r.lossRefundRequestedBy) === Number(me.data?.id));
+  const allSelectedOwnPending = selectedPending.length > 0 &&
+    me.data?.id != null &&
+    selectedPending.every((r) => Number(r.lossRefundRequestedBy) === Number(me.data?.id));
 
   function submit(kind: "approve" | "requestLoss") {
     if (!digitalAccess.can(`digitalCards.reversal.${kind === "approve" ? "approve" : "requestLossRefund"}`)) return;
@@ -404,7 +411,7 @@ function ReversalDialog({
             <strong> ويسجّل الخسارة</strong> فعلاً؛ والرفض يعيدها كما كانت.
             {ownPendingSelected && (
               <span className="block pt-1 text-destructive">
-                لا تعتمد طلباً قدّمتَه بنفسك — يلزم مديرٌ آخر.
+                لا تعتمد طلباً قدّمتَه بنفسك — يلزم مديرٌ آخر، أو يمكنك سحب طلبك مباشرة بزر «سحب طلبي».
               </span>
             )}
           </p>
@@ -415,6 +422,20 @@ function ReversalDialog({
 
           {selectedPending.length > 0 ? (
             <>
+              {allSelectedOwnPending && !evidence && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={
+                    (!digitalAccess.can("digitalCards.reversal.withdrawLossRefund") &&
+                      !digitalAccess.can("digitalCards.reversal.requestLossRefund")) ||
+                    busy
+                  }
+                  onClick={() => withdrawLossMut.mutate({ invoiceId, detailIds: selectedPending.map((r) => r.id) })}
+                >
+                  {withdrawLossMut.isPending ? "جارٍ السحب…" : "سحب طلبي"}
+                </Button>
+              )}
               <Button
                 size="sm"
                 variant="outline"

@@ -270,12 +270,14 @@ export function AftercareSettlementPanel({
               )}
           </div>
           {settlement.status !== "POSTED" &&
-            canWithdraw &&
-            (settlement.createdBy === me.data?.id ||
-              settlement.approvedBy === me.data?.id) && (
+            ((canWithdraw &&
+              (settlement.createdBy === me.data?.id ||
+                settlement.approvedBy === me.data?.id)) ||
+              Boolean(me.data?.isOwner) ||
+              canApprove) && (
               <div className="space-y-2">
                 <Label>
-                  سبب سحب التسوية للتصحيح
+                  سبب سحب أو رفض التسوية قبل الترحيل
                   <Textarea
                     value={reason}
                     onChange={(event) => setReason(event.target.value)}
@@ -597,10 +599,7 @@ function AftercareOriginalRights({
   const selected = query.data?.rights.find(
     (right) => right.rightIndex === Number(rightIndex),
   );
-  const rails =
-    query.data?.originalRefundMethods.filter(
-      (rail) => rail.method !== "CHECK",
-    ) ?? [];
+  const rails = query.data?.originalRefundMethods ?? [];
   const change = (method: string, patch: Partial<(typeof drafts)[string]>) =>
     setDrafts((previous) => ({
       ...previous,
@@ -884,7 +883,7 @@ function AftercareOriginalRights({
                         </Label>
                       )}
                     </div>
-                    {rail.method !== "CASH" && (
+                    {rail.method === "CARD" && (
                       <Label className="flex items-center gap-2">
                         <Checkbox
                           checked={draft.pendingExternal}
@@ -917,7 +916,10 @@ function AftercareOriginalRights({
                               ? Number(draft.shiftId)
                               : undefined,
                             reference: draft.reference || undefined,
-                            pendingExternal: draft.pendingExternal,
+                            pendingExternal:
+                              rail.method === "CARD"
+                                ? draft.pendingExternal
+                                : false,
                           },
                         ]
                       : [];

@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, inArray, like, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, like, ne, or, sql } from "drizzle-orm";
 import { appErrorMessage } from "@shared/errors";
 import {
   deliveryConsignments,
@@ -31,7 +31,9 @@ import { loadExcessFeeSourceTx } from "./excessFeeRefund";
 import { reserveExternalRefundConfirmationTx } from "../externalRefundConfirmation";
 import { resolveBranchCashShiftTx } from "../shiftService";
 import {
+  assertCashOutAvailable,
   assertNonPhysicalOutReceipt,
+  assertTreasuryOutException,
   lockCashSourceForUpdate,
 } from "../cash/cashAvailability";
 import { type Actor, withTx } from "../tx";
@@ -746,40 +748,431 @@ export async function approveDeliveryPaymentRefund(
   });
 }
 
+export async function rejectDeliveryPaymentRefund(
+  input: {
+    branchId: number;
+    receiptId: number;
+    reason: string;
+    clientRequestId: string;
+  },
+  actor: Actor,
+) {
+  return withTx(async (tx) => {
+    const reason = input.reason.trim();
+    if (reason.length < 3 || reason.length > 500) {
+      throw deliveryRefundError("سبب رفض طلب الرد مطلوب (3–500 محرف)");
+    }
+    assertApprover({
+      actor: await resolveApprovalActor(tx, actor),
+      trigger: "MONEY_OUT",
+      subject: `رفض طلب رد توصيل غير نقدي #${input.receiptId}`,
+      legacy: () => {
+        throw deliveryRefundError("رفض طلب رد التوصيل غير النقدي محصور بحساب مالك نشط");
+      },
+    });
+    let refund = (
+      await tx
+        .select()
+        .from(receipts)
+        .where(eq(receipts.id, input.receiptId))
+        .for("update")
+        .limit(1)
+    )[0];
+    if (!refund) throw deliveryRefundError("طلب الرد غير موجود");
+    scope(actor, Number(refund.branchId));
+    if (Number(refund.branchId) !== input.branchId) {
+      throw deliveryRefundError("طلب الرد يتبع فرعاً آخر");
+    }
+    const note = parseNote(refund.internalNote);
+    if (!note) {
+      throw deliveryRefundError("الإيصال ليس طلب رد مقبوضات توصيل غير نقدي");
+    }
+    const requestHash = idempotencyHash({ ...input, reason, op: "reject" });
+    const replay = await checkIdempotency(
+      tx,
+      "delivery.refund.reject",
+      input.clientRequestId,
+      requestHash,
+      { forUpdate: true },
+    );
+    if (replay != null) {
+      return {
+        receiptId: input.receiptId,
+        status: "FAILED" as const,
+        approvalStatus: "REJECTED" as const,
+        replayed: true,
+      };
+    }
+    if (refund.status === "FAILED" && refund.approvalStatus === "REJECTED") {
+      return {
+        receiptId: input.receiptId,
+        status: "FAILED" as const,
+        approvalStatus: "REJECTED" as const,
+        replayed: true,
+      };
+    }
+    if (
+      refund.status !== "PENDING" ||
+      refund.approvalStatus !== "PENDING_APPROVAL" ||
+      refund.direction !== "OUT"
+    ) {
+      throw deliveryRefundError("حالة طلب الرد لا تسمح برفضه");
+    }
+    await tx
+      .update(receipts)
+      .set({
+        status: "FAILED",
+        approvalStatus: "REJECTED",
+        approvedBy: actor.userId,
+        approvedAt: new Date(),
+        description: `${refund.description ?? "طلب رد توصيل غير نقدي"} — مرفوض: ${reason}`.slice(0, 500),
+      })
+      .where(eq(receipts.id, input.receiptId));
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: Number(refund.branchId) },
+      {
+        action: "delivery.refund.reject",
+        entityType: "receipt",
+        entityId: String(input.receiptId),
+        oldValue: { status: refund.status, approvalStatus: refund.approvalStatus },
+        newValue: {
+          status: "FAILED",
+          approvalStatus: "REJECTED",
+          kind: note.kind,
+          invoiceId: note.invoiceId,
+          amount: refund.amount,
+          reason,
+        },
+      },
+    );
+    await recordIdempotencyKey(
+      tx,
+      "delivery.refund.reject",
+      input.clientRequestId,
+      input.receiptId,
+      requestHash,
+    );
+    return {
+      receiptId: input.receiptId,
+      status: "FAILED" as const,
+      approvalStatus: "REJECTED" as const,
+      replayed: false,
+    };
+  });
+}
+
+export async function settleDeliveryPaymentRefundAlternativeCash(
+  input: {
+    branchId: number;
+    receiptId: number;
+    reason: string;
+    alternativeBucket: "DRAWER" | "TREASURY";
+    refundShiftId?: number | null;
+    clientRequestId: string;
+  },
+  actor: Actor,
+) {
+  return withTx(async (tx) => {
+    const reason = input.reason.trim();
+    if (reason.length < 3 || reason.length > 500) {
+      throw deliveryRefundError("سبب التسوية النقدية البديلة مطلوب (3–500 محرف)");
+    }
+    assertApprover({
+      actor: await resolveApprovalActor(tx, actor),
+      trigger: "MONEY_OUT",
+      subject: `تسوية نقدية بديلة لرد توصيل غير نقدي #${input.receiptId}`,
+      legacy: () => {
+        throw deliveryRefundError("التسوية النقدية البديلة لرد التوصيل محصورة بحساب مالك نشط");
+      },
+    });
+    const initial = (
+      await tx
+        .select()
+        .from(receipts)
+        .where(eq(receipts.id, input.receiptId))
+        .limit(1)
+    )[0];
+    if (!initial) throw deliveryRefundError("طلب الرد غير موجود");
+    scope(actor, Number(initial.branchId));
+    if (Number(initial.branchId) !== input.branchId) {
+      throw deliveryRefundError("طلب الرد يتبع فرعاً آخر");
+    }
+    const note = parseNote(initial.internalNote);
+    if (!note) {
+      throw deliveryRefundError("الإيصال ليس طلب رد مقبوضات توصيل غير نقدي");
+    }
+    const requestHash = idempotencyHash({ ...input, reason, op: "alt-cash" });
+    const replay = await checkIdempotency(
+      tx,
+      "delivery.refund.altCash",
+      input.clientRequestId,
+      requestHash,
+      { forUpdate: true },
+    );
+    if (replay != null) {
+      return {
+        receiptId: input.receiptId,
+        replacementReceiptId: replay,
+        replayed: true,
+      };
+    }
+
+    const altBucket = input.alternativeBucket;
+    let altShiftId: number | null = null;
+    if (altBucket === "TREASURY") {
+      assertTreasuryOutException("SALE_RETURN_COMPENSATION");
+      await lockCashSourceForUpdate(tx, {
+        branchId: Number(initial.branchId),
+        cashBucket: "TREASURY",
+        shiftId: null,
+      });
+    } else {
+      const resolved = await resolveBranchCashShiftTx(
+        tx,
+        Number(initial.branchId),
+        input.refundShiftId ?? null,
+      );
+      altShiftId = resolved.shiftId;
+      await lockCashSourceForUpdate(tx, {
+        branchId: Number(initial.branchId),
+        cashBucket: "DRAWER",
+        shiftId: altShiftId,
+      });
+    }
+
+    const refund = (
+      await tx
+        .select()
+        .from(receipts)
+        .where(eq(receipts.id, input.receiptId))
+        .for("update")
+        .limit(1)
+    )[0];
+    if (
+      !refund ||
+      refund.status !== "PENDING" ||
+      refund.approvalStatus !== "PENDING_APPROVAL" ||
+      refund.direction !== "OUT"
+    ) {
+      throw deliveryRefundError("تغيرت حالة طلب الرد قبل التسوية النقدية البديلة");
+    }
+    const inv = (
+      await tx
+        .select()
+        .from(invoices)
+        .where(eq(invoices.id, note.invoiceId))
+        .for("update")
+        .limit(1)
+    )[0];
+    if (!inv) throw deliveryRefundError("فاتورة طلب الرد غير موجودة");
+
+    const amount = round2(money(refund.amount));
+    await assertCashOutAvailable(tx, {
+      branchId: Number(refund.branchId),
+      cashBucket: altBucket,
+      shiftId: altShiftId,
+      amount,
+      operation: "تسوية نقدية بديلة لرد توصيل غير نقدي",
+    });
+
+    const altRef =
+      note.kind === "FEE"
+        ? `DLV-FEE-INV-${note.invoiceId}`
+        : note.kind === "EXTRA_CHARGE"
+          ? `DLV-EXTRA-REFUND-${note.consignmentId ?? note.invoiceId}`
+          : `DLV-ALT-REFUND-${input.receiptId}`;
+    const altInsert = await tx.insert(receipts).values({
+      branchId: Number(refund.branchId),
+      shiftId: altShiftId,
+      invoiceId: note.invoiceId,
+      direction: "OUT",
+      amount: toDbMoney(amount),
+      paymentMethod: "CASH",
+      cashBucket: altBucket,
+      status: "COMPLETED",
+      approvalStatus: "APPROVED",
+      approvedBy: actor.userId,
+      approvedAt: new Date(),
+      executedBy: actor.userId,
+      executedAt: new Date(),
+      referenceNumber: altRef,
+      partyType: note.kind === "FEE" ? "OTHER" : (refund.partyType ?? "CUSTOMER"),
+      partyId: note.kind === "FEE" ? null : (refund.partyId ?? inv.customerId ?? null),
+      description: `تسوية نقدية بديلة (${altBucket === "TREASURY" ? "خزينة" : "درج"}) لطلب الرد #${input.receiptId} — ${reason}`.slice(0, 500),
+      internalNote: JSON.stringify({
+        deliveryRefundAltCash: {
+          ...note,
+          replacedReceiptId: input.receiptId,
+          reason,
+        },
+      }),
+      createdBy: actor.userId,
+    });
+    const replacementReceiptId = extractInsertId(altInsert);
+
+    await tx
+      .update(receipts)
+      .set({
+        status: "FAILED",
+        approvalStatus: "REJECTED",
+        approvedBy: actor.userId,
+        approvedAt: new Date(),
+        internalNote: JSON.stringify({
+          deliveryRefund: {
+            ...note,
+            providerReference: `ALT-CASH-#${replacementReceiptId}`,
+          },
+        }),
+        description: `${refund.description ?? "طلب رد غير نقدي"} — استُبدل بتسوية نقدية #${replacementReceiptId}: ${reason}`.slice(0, 500),
+      })
+      .where(eq(receipts.id, input.receiptId));
+
+    const asset = paymentAccountRole("CASH", altBucket, "OUT");
+    const counter = note.kind === "FEE" ? "COURIER_PAYABLE" : "AR";
+    const entryType = note.kind === "FEE" ? "DELIVERY_FEE_HELD" : "PAYMENT_OUT";
+    const components = {
+      roleDebits: { [counter]: amount },
+      roleCredits: { [asset]: amount },
+    };
+    await postEntry(tx, {
+      entryType,
+      branchId: Number(refund.branchId),
+      invoiceId: note.invoiceId,
+      receiptId: replacementReceiptId,
+      customerId: inv.customerId,
+      amount: note.kind === "FEE" ? amount.neg() : amount,
+      paymentMethod: "CASH",
+      dedupeKey: `DELIVERY_PAYMENT_REFUND_ALT:${input.receiptId}`,
+      notes: `تسوية نقدية بديلة لرد ${note.kind} (إيصال #${input.receiptId}) — ${reason}`,
+      postingIntent: createPostingIntent(
+        note.kind === "FEE"
+          ? "DELIVERY_FEE_HELD_PAYOUT"
+          : "PAYMENT_OUT_CUSTOMER_REFUND",
+        entryType,
+        [debitLine(counter, amount), creditLine(asset, amount)],
+        components,
+      ),
+      postingSourceComponents: components,
+    });
+
+    if (note.kind === "GOODS") {
+      await allocateVoucherToInvoiceTx(tx, {
+        invoiceId: note.invoiceId,
+        amount,
+        direction: "OUT",
+        paymentMethod: "CASH",
+        voucherBranchId: Number(refund.branchId),
+      });
+      if (inv.customerId != null) {
+        await adjustCustomerBalance(tx, Number(inv.customerId), amount);
+      }
+      await closeDeferredSaleRefundEffectsTx(
+        tx,
+        {
+          invoiceId: note.invoiceId,
+          receiptId: replacementReceiptId,
+          amount,
+          reason: `تسوية نقدية بديلة لطلب رد #${input.receiptId}`,
+        },
+        {
+          userId: actor.userId,
+          branchId: Number(refund.branchId),
+          role: actor.role ?? "user",
+        },
+      );
+    } else if (note.kind === "EXTRA_CHARGE" && inv.customerId != null) {
+      await adjustCustomerBalance(tx, Number(inv.customerId), amount);
+    }
+
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: Number(refund.branchId) },
+      {
+        action: "delivery.refund.alternativeCash",
+        entityType: "receipt",
+        entityId: String(input.receiptId),
+        newValue: {
+          replacementReceiptId,
+          alternativeBucket: altBucket,
+          shiftId: altShiftId,
+          kind: note.kind,
+          amount: toDbMoney(amount),
+          reason,
+        },
+      },
+    );
+    await recordIdempotencyKey(
+      tx,
+      "delivery.refund.altCash",
+      input.clientRequestId,
+      replacementReceiptId,
+      requestHash,
+    );
+    return {
+      receiptId: input.receiptId,
+      replacementReceiptId,
+      replayed: false,
+    };
+  });
+}
+
 export async function listDeliveryPaymentRefunds(
   input: { branchId?: number | null },
   actor: Actor,
 ) {
   return withTx(async (tx) => {
     const branch =
-      actor.role === "admin" ? (input.branchId ?? null) : actor.branchId;
-    if (actor.role !== "admin" && branch == null)
+      actor.role === "admin" || actor.isOwner === true
+        ? (input.branchId ?? null)
+        : actor.branchId;
+    if (actor.role !== "admin" && actor.isOwner !== true && branch == null)
       throw deliveryRefundError("لا فرع مسند للمستخدم");
-    const pending = await tx
-      .select({
-        id: receipts.id,
-        invoiceId: receipts.invoiceId,
-        workOrderId: receipts.workOrderId,
-        amount: receipts.amount,
-        method: receipts.paymentMethod,
-        status: receipts.status,
-        approvalStatus: receipts.approvalStatus,
-        description: receipts.description,
-        note: receipts.internalNote,
-        createdBy: receipts.createdBy,
-      })
-      .from(receipts)
-      .where(
-        and(
-          or(
-            like(receipts.internalNote, '{"deliveryRefund":%'),
-            like(receipts.internalNote, "WORK_ORDER_CUSTOMER_REFUND:FEE:%"),
+    const baseNoteFilter = or(
+      like(receipts.internalNote, '{"deliveryRefund":%'),
+      like(receipts.internalNote, "WORK_ORDER_CUSTOMER_REFUND:FEE:%"),
+    );
+    const branchCond = branch == null ? [] : [eq(receipts.branchId, branch)];
+    const receiptSelect = {
+      id: receipts.id,
+      invoiceId: receipts.invoiceId,
+      workOrderId: receipts.workOrderId,
+      amount: receipts.amount,
+      method: receipts.paymentMethod,
+      status: receipts.status,
+      approvalStatus: receipts.approvalStatus,
+      description: receipts.description,
+      note: receipts.internalNote,
+      createdBy: receipts.createdBy,
+    };
+    // فصل الطلبات المعلّقة عن السجل التاريخي حتى لا تُحجب الطلبات المعلّقة القديمة خلف 100 صف منتهٍ.
+    const [activePending, recentHistory] = await Promise.all([
+      tx
+        .select(receiptSelect)
+        .from(receipts)
+        .where(
+          and(
+            baseNoteFilter,
+            eq(receipts.status, "PENDING"),
+            eq(receipts.approvalStatus, "PENDING_APPROVAL"),
+            ...branchCond,
           ),
-          ...(branch == null ? [] : [eq(receipts.branchId, branch)]),
-        ),
-      )
-      .orderBy(desc(receipts.id))
-      .limit(100);
+        )
+        .orderBy(desc(receipts.id)),
+      tx
+        .select(receiptSelect)
+        .from(receipts)
+        .where(
+          and(
+            baseNoteFilter,
+            ne(receipts.status, "PENDING"),
+            ...branchCond,
+          ),
+        )
+        .orderBy(desc(receipts.id))
+        .limit(100),
+    ]);
+    const pending = [...activePending, ...recentHistory];
     const candidates = await tx
       .select({
         consignmentId: deliveryConsignments.id,
@@ -795,10 +1188,22 @@ export async function listDeliveryPaymentRefunds(
       .where(
         and(
           eq(deliveryConsignments.feeCollection, "COUNTER"),
+          sql`${deliveryConsignments.deliveryFee} > 0`,
+          sql`${deliveryConsignments.feeSettledAt} IS NULL`,
           or(
             inArray(deliveryConsignments.status, ["RETURNED", "CANCELLED"]),
             inArray(invoices.status, ["RETURNED", "CANCELLED"]),
           ),
+          sql`NOT EXISTS (
+            SELECT 1 FROM receipts r_out
+            WHERE r_out.invoiceId = ${deliveryConsignments.invoiceId}
+              AND r_out.direction = 'OUT'
+              AND r_out.receiptStatus IN ('PENDING', 'COMPLETED')
+              AND (
+                r_out.referenceNumber = CONCAT('DLV-FEE-INV-', ${deliveryConsignments.invoiceId})
+                OR r_out.internalNote LIKE CONCAT('%"consignmentId":', ${deliveryConsignments.id}, ',%')
+              )
+          )`,
           ...(branch == null
             ? []
             : [eq(deliveryConsignments.branchId, branch)]),

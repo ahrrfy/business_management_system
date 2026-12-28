@@ -38,9 +38,11 @@ import {
   Smartphone,
   AlertTriangle,
   CheckCircle2,
+  RotateCcw,
 } from "lucide-react";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { CardBrandLogos } from "@/components/ui/CardBrandLogos";
+import { ReverseCardBatchDialog, type ReverseCardBatchTarget } from "@/components/treasury/ReverseCardBatchDialog";
 
 
 const SOURCE_AR: Record<string, string> = {
@@ -120,6 +122,7 @@ export default function CardAccount() {
   const [settleFeeAmount, setSettleFeeAmount] = useState("0");
   const [settleReferenceNote, setSettleReferenceNote] = useState("");
   const [settleClientRequestId, setSettleClientRequestId] = useState(newClientRequestId);
+  const [reverseTarget, setReverseTarget] = useState<ReverseCardBatchTarget | null>(null);
   useEffect(() => {
     setSettleClientRequestId(newClientRequestId());
   }, [effBranch, settleGrossAmount, settleFeeAmount, settleReferenceNote]);
@@ -431,8 +434,8 @@ export default function CardAccount() {
               </div>
             )}
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <div>
+            <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="space-y-1.5">
                 <Label htmlFor="settle-gross">المبلغ الإجمالي المسحوب من البطاقة (د.ع) *</Label>
                 <MoneyInput
                   id="settle-gross"
@@ -442,7 +445,7 @@ export default function CardAccount() {
                   ariaLabel="المبلغ الإجمالي المسحوب من البطاقة"
                 />
               </div>
-              <div>
+              <div className="space-y-1.5">
                 <Label htmlFor="settle-fee">عمولة المصرف والخصم التجاري (د.ع)</Label>
                 <MoneyInput
                   id="settle-fee"
@@ -452,7 +455,7 @@ export default function CardAccount() {
                   ariaLabel="عمولة المصرف والخصم التجاري"
                 />
               </div>
-              <div>
+              <div className="space-y-1.5">
                 <Label htmlFor="settle-note">مرجع الإشعار المصرفي / ملاحظة</Label>
                 <Input
                   id="settle-note"
@@ -697,11 +700,49 @@ export default function CardAccount() {
               },
               {
                 id: "runningBalance",
-                header: "الرصيد بعد الحركة",
+                header: s?.branchId == null ? "الرصيد بعد الحركة (إجمالي الفروع)" : "الرصيد بعد الحركة",
                 accessorFn: (r) => (r.runningBalance != null ? fmtAr(r.runningBalance) : "—"),
                 meta: { kind: "money" },
                 cell: ({ row }) => (row.original.runningBalance != null ? fmtAr(row.original.runningBalance) : "—"),
               },
+              ...(accountKind === "CARD" && canSettleBatch
+                ? ([
+                    {
+                      id: "actions",
+                      header: "إجراء",
+                      enableSorting: false,
+                      meta: { kind: "actions" },
+                      cell: ({ row }) => {
+                        const r = row.original;
+                        const ref = r.referenceNumber ?? "";
+                        const isReversibleBatch =
+                          !r.reversed &&
+                          r.direction === "OUT" &&
+                          /^CBS-\d+-\d{8}-\d+$/.test(ref);
+                        if (!isReversibleBatch) {
+                          return <span className="text-xs text-muted-foreground">—</span>;
+                        }
+                        return (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 px-2 text-xs text-destructive gap-1"
+                            onClick={() =>
+                              setReverseTarget({
+                                settlementReference: ref,
+                                amount: String(r.amount),
+                              })
+                            }
+                          >
+                            <RotateCcw aria-hidden className="size-3.5" />
+                            عكس التصفية
+                          </Button>
+                        );
+                      },
+                    },
+                  ] as ColumnDef<MovementRow, unknown>[])
+                : []),
             ]}
           />
         </CardContent>
@@ -728,16 +769,16 @@ export default function CardAccount() {
                 </div>
               )}
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <div>
+              <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="space-y-1.5">
                   <Label htmlFor="rec-date">حتى تاريخ</Label>
                   <Input id="rec-date" type="date" value={asOfDate} onChange={(e) => setAsOfDate(e.target.value)} max={todayStr()} />
                 </div>
-                <div>
+                <div className="space-y-1.5">
                   <Label htmlFor="rec-bal">رصيد {stmtLabel}</Label>
                   <MoneyInput id="rec-bal" value={statementBalance} onChange={setStatementBalance} placeholder="0" ariaLabel={`رصيد ${stmtLabel}`} allowNegative />
                 </div>
-                <div>
+                <div className="space-y-1.5">
                   <Label htmlFor="rec-label">وصف الكشف (اختياري)</Label>
                   <Input id="rec-label" value={statementLabel} onChange={(e) => setStatementLabel(e.target.value)} placeholder="كشف حزيران 2026" maxLength={120} />
                 </div>
@@ -835,6 +876,17 @@ export default function CardAccount() {
           </div>
         </CardContent>
       </Card>
+      <ReverseCardBatchDialog
+        target={reverseTarget}
+        onClose={() => setReverseTarget(null)}
+        onReversed={async () => {
+          await Promise.all([
+            utils.cardAccount.summary.invalidate(),
+            utils.cardAccount.movements.invalidate(),
+            utils.treasury.getDashboard.invalidate(),
+          ]);
+        }}
+      />
     </div>
   );
 }

@@ -17,13 +17,23 @@ import {
 import {
   approveDeliveryPaymentRefund,
   listDeliveryPaymentRefunds,
+  rejectDeliveryPaymentRefund,
   requestReturnedInvoiceFeeRefund,
+  settleDeliveryPaymentRefundAlternativeCash,
 } from "../services/delivery/paymentRefunds";
 function actor(
-  ctx: { user: { id: number; role: string; branchId?: number | null } },
+  ctx: {
+    user: {
+      id: number;
+      role: string;
+      isOwner?: boolean | null;
+      branchId?: number | null;
+    };
+  },
   requested: number,
 ) {
-  const branchId = ctx.user.role === "admin" ? requested : ctx.user.branchId;
+  const crossBranch = ctx.user.role === "admin" || ctx.user.isOwner === true;
+  const branchId = crossBranch ? requested : ctx.user.branchId;
   if (branchId == null || branchId !== requested)
     throw new TRPCError({
       code: "FORBIDDEN",
@@ -33,7 +43,12 @@ function actor(
         doThis: "اختر الفرع المسند لحسابك أو اطلب إسناد الفرع الصحيح",
       }),
     });
-  return { userId: ctx.user.id, branchId, role: ctx.user.role };
+  return {
+    userId: ctx.user.id,
+    branchId,
+    role: ctx.user.role,
+    isOwner: ctx.user.isOwner === true,
+  };
 }
 const id = z.number().int().positive(),
   key = z.string().trim().min(1).max(80);
@@ -102,5 +117,34 @@ export const deliveryFeeRefundRouter = router({
     )
     .mutation(({ ctx, input }) =>
       approveDeliveryPaymentRefund(input, actor(ctx, input.branchId)),
+    ),
+  reject: ownerProcedure
+    .input(
+      z.object({
+        branchId: id,
+        receiptId: id,
+        reason: z.string().trim().min(3).max(500),
+        clientRequestId: key,
+      }),
+    )
+    .mutation(({ ctx, input }) =>
+      rejectDeliveryPaymentRefund(input, actor(ctx, input.branchId)),
+    ),
+  settleAlternativeCash: ownerProcedure
+    .input(
+      z.object({
+        branchId: id,
+        receiptId: id,
+        reason: z.string().trim().min(3).max(500),
+        alternativeBucket: z.enum(["DRAWER", "TREASURY"]),
+        refundShiftId: id.nullish(),
+        clientRequestId: key,
+      }),
+    )
+    .mutation(({ ctx, input }) =>
+      settleDeliveryPaymentRefundAlternativeCash(
+        input,
+        actor(ctx, input.branchId),
+      ),
     ),
 });

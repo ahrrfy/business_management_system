@@ -6,6 +6,7 @@ import {
   listPendingGoodsReceiptReversals,
   recreateGoodsReceiptAfterReversal,
   requestGoodsReceiptReversal,
+  withdrawGoodsReceiptReversal,
 } from "../services/purchase/goodsReceipts";
 import { canSeeCostForUser, purchasesManagerProcedure, purchasesReadProcedure, requireAtomicPermission, router } from "../trpc";
 
@@ -85,6 +86,15 @@ export const goodsReceiptReversalRouter = router({
       }),
     )
     .mutation(({ input, ctx }) => decideGoodsReceiptReversal(input, actor(ctx))),
+  withdrawReversal: purchasesManagerProcedure
+    .use(requireAtomicPermission("purchasing.goods_receipt_reversal.create"))
+    .input(
+      z.object({
+        requestId: z.number().int().positive(),
+        reason: z.string().trim().min(1).max(500).optional(),
+      }),
+    )
+    .mutation(({ input, ctx }) => withdrawGoodsReceiptReversal(input, actor(ctx))),
   recreateAfterReversal: purchasesManagerProcedure
     .use(requireAtomicPermission("purchasing.goods_receipt_reversal.create"))
     .input(

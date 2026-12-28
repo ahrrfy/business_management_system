@@ -162,7 +162,8 @@ async function loadSettlementLines(
       }
       continue;
     }
-    if (round2(money(r.cashInCourierCustody ?? "0")).lte(0)) {
+    const cashInCustody = round2(money(r.cashInCourierCustody ?? "0"));
+    if (cashInCustody.lte(0) || cashInCustody.lt(remaining)) {
       unremittableDeliveredIds.push(Number(r.id));
       continue;
     }

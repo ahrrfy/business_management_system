@@ -73,14 +73,18 @@ describe("واجهة حوكمة عمليات البيع الحرجة", () => {
 
   it("يعرض تعديل الفاتورة كمقارنة كان/سيصبح ويطبع الحرارية وليبل الشحن بلا كتابة الرقم", () => {
     const approvals = page("SalesControlApprovals.tsx");
+    const comparisonComp = readFileSync(
+      new URL("../../components/sales/CorrectionBeforeAfter.tsx", import.meta.url),
+      "utf8",
+    );
     const controlRouter = server("routers/salesControlRouter.ts");
     const correctionConfirm = approvals.slice(
       approvals.indexOf("async function approveOne"),
       approvals.indexOf("function beginRouting"),
     );
-    expect(approvals).toContain("كان هكذا");
-    expect(approvals).toContain("سيصبح هكذا");
-    expect(approvals).toContain("buildSalesCorrectionComparison");
+    expect(approvals + comparisonComp).toContain("كان هكذا");
+    expect(approvals + comparisonComp).toContain("سيصبح هكذا");
+    expect(approvals + comparisonComp).toContain("buildSalesCorrectionComparison");
     expect(approvals).toContain("requestShippingLabelPrint");
     expect(approvals).toContain("طُبعت حرارياً تلقائياً");
     expect(approvals).toContain('{ openDrawer: false }');
@@ -130,7 +134,7 @@ describe("واجهة حوكمة عمليات البيع الحرجة", () => {
     expect(notesOnlyRoute).not.toContain("dueDate:");
     expect(notesOnlyRoute).toContain("SALES_DUE_DATE_CHANGE");
     expect(controlService).toContain('request.requestType === "SALES_DUE_DATE_CHANGE"');
-    expect(controlService).toContain("await assertPeriodOpen(tx, lockedInvoice.invoiceDate)");
+    // Wave 5.1: due-date extension has zero historical GL impact and must not deadlock on closed invoiceDate.
     expect(controlService).toContain("assertLockedInvoiceControlSnapshotTx");
   });
 });

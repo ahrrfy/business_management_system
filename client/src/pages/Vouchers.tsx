@@ -32,6 +32,7 @@ import {
   type VoucherPeriodPreset,
   type VoucherRow,
 } from "@/components/vouchers/voucherExport";
+import { VoucherClosedDrawerFallbackDialog, isClosedDrawerVoucherError, type ClosedDrawerVoucherTarget } from "@/components/vouchers/VoucherClosedDrawerFallbackDialog";
 import { VoucherRejectDialog } from "@/components/vouchers/VoucherRejectDialog";
 import { VoucherSummaryCards } from "@/components/vouchers/VoucherSummaryCards";
 import {
@@ -205,6 +206,7 @@ export default function Vouchers() {
 
   const approveMut = trpc.vouchers.approve.useMutation({
     onSuccess: async (res, variables) => {
+      setClosedDrawerTarget(null);
       const approvedDirection = all.find((row) => Number(row.id) === variables.receiptId)?.direction;
       await invalidateVoucherData();
       notify.ok(
@@ -219,9 +221,25 @@ export default function Vouchers() {
         actorName: me.data?.name ?? undefined,
       });
     },
-    onError: (e) => notify.err(e),
+    onError: (e, variables) => {
+      if (!variables.cashSourceOverride && isClosedDrawerVoucherError(e)) {
+        const targetRow = all.find((row) => Number(row.id) === variables.receiptId);
+        if (targetRow) {
+          setClosedDrawerTarget({
+            receiptId: Number(targetRow.id),
+            voucherNumber: targetRow.voucherNumber,
+            amount: targetRow.amount,
+            branchId: targetRow.branchId != null ? Number(targetRow.branchId) : null,
+            referenceNumber: targetRow.referenceNumber,
+          });
+          return;
+        }
+      }
+      notify.err(e);
+    },
   });
 
+  const [closedDrawerTarget, setClosedDrawerTarget] = useState<ClosedDrawerVoucherTarget | null>(null);
   const [stampInfo, setStampInfo] = useState<{ isOpen: boolean; voucherNumber?: string; title?: string; actorName?: string }>({ isOpen: false });
   const [rejectTarget, setRejectTarget] = useState<VoucherRow | null>(null);
   const [rejectReason, setRejectReason] = useState("");
@@ -622,7 +640,7 @@ export default function Vouchers() {
             getRowClassName={(r) =>
               [
                 r.status === "REVERSED" ? "opacity-60" : "",
-                r.approvalStatus === "PENDING_APPROVAL" ? "[&>td]:bg-[var(--sem-warn-bg)]" : "",
+                r.approvalStatus === "PENDING_APPROVAL" && r.status !== "REVERSED" ? "[&>td]:bg-[var(--sem-warn-bg)]" : "",
                 r.approvalStatus === "REJECTED" ? "[&>td]:bg-[var(--sem-neg-bg)]" : "",
               ]
                 .filter(Boolean)
@@ -705,7 +723,13 @@ export default function Vouchers() {
                 cell: ({ row }) => {
                   const r = row.original;
                   const variant =
-                    r.approvalStatus === "PENDING_APPROVAL" ? "warning" : r.approvalStatus === "REJECTED" ? "destructive" : "success";
+                    r.status === "REVERSED" && r.approvalStatus === "PENDING_APPROVAL"
+                      ? "destructive"
+                      : r.approvalStatus === "PENDING_APPROVAL"
+                        ? "warning"
+                        : r.approvalStatus === "REJECTED"
+                          ? "destructive"
+                          : "success";
                   return (
                     <div className="flex flex-col items-center gap-1">
                       <MovementTypeBadge kind={r.direction === "IN" ? "RECEIPT" : "PAYMENT"} />
@@ -875,6 +899,7 @@ export default function Vouchers() {
                           hidden: !canShowVoucherApprovalAction({
                             direction: r.direction,
                             approvalStatus: r.approvalStatus,
+                            status: r.status,
                             isOwner,
                             canManageLegacyReceipt: canApproveReceipt,
                           }),
@@ -891,6 +916,7 @@ export default function Vouchers() {
                           hidden: !canShowVoucherRejectAction({
                             direction: r.direction,
                             approvalStatus: r.approvalStatus,
+                            status: r.status,
                             isOwner,
                             canManageLegacyReceipt: canRejectReceipt,
                           }),
@@ -971,6 +997,13 @@ export default function Vouchers() {
       />
       <VoucherDeepLinkDialog />
       {/* حوار سبب الرفض — بديل window.prompt: السبب سجلّ تدقيقي إلزامي. */}
+      <VoucherClosedDrawerFallbackDialog
+        target={closedDrawerTarget}
+        isPending={approveMut.isPending}
+        onClose={() => setClosedDrawerTarget(null)}
+        onConfirm={(receiptId, cashSourceOverride) => approveMut.mutate({ receiptId, cashSourceOverride })}
+      />
+
       <VoucherRejectDialog
         rejectTarget={rejectTarget}
         rejectReason={rejectReason}

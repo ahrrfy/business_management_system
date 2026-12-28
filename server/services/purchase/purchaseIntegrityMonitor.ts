@@ -9,7 +9,26 @@ import {
   type PurchaseIntegrityCode,
   type PurchaseIntegritySeverity,
 } from "../purchaseIntegrityService";
-import { openSystemPurchaseIntegrityCase } from "./integrityCases";
+import {
+  openSystemPurchaseIntegrityCase,
+  recordClearedSystemIntegrityEvidenceForBranch,
+} from "./integrityCases";
+
+const MONITOR_CODE_LABELS: Partial<Record<PurchaseIntegrityCode, string>> = {
+  CASH_RECEIVED_PAYMENT_COVERAGE_GAP: "نقص تغطية شراء نقدي مستلم",
+  PAID_AMOUNT_GL_DRIFT: "انحراف المدفوع المسجل عن الدفتر",
+  NEGATIVE_PO_LEDGER_BALANCE: "رصيد دفتري سالب لأمر الشراء",
+  PO_PAYMENT_OVER_ALLOCATION: "تخصيص دفع يتجاوز الاعتراف الدفتري",
+  HISTORICAL_CREDIT_REVIEW_CANDIDATE: "أمر آجل قديم مرشح للمراجعة",
+  STALE_PENDING_PO_PAYMENT: "طلب دفع معلق تجاوز المهلة",
+  STALE_REJECTED_PO_PAYMENT: "طلب دفع مرفوض قديم بلا إغلاق",
+  INVALID_PENDING_PO_PAYMENT: "طلب دفع معلق أخفق في أدلة المصدر",
+  UNAPPROVED_PAYMENT_OUT_LEDGER_ENTRY: "قيد صرف بلا سند معتمد مطابق",
+  LEDGER_BRANCH_OR_SUPPLIER_MISMATCH: "قيد بفرع أو مورد لا يطابق المستند",
+  IDEMPOTENCY_CONFLICTING_PO_PAY_REFERENCE: "مرجع دفع متعارض بين محاولتين",
+  DUPLICATE_PAYMENT_LEDGER_MATERIALIZATION: "سند صرف واحد بقيدين",
+  IDEMPOTENCY_RECEIPT_REF_REUSED: "سند مرتبط بأكثر من مفتاح تنفيذ",
+};
 
 const DEFAULT_CRON = "40 1 * * *";
 const PAGE_SIZE = 200;
@@ -64,7 +83,9 @@ export async function runPurchaseIntegrityMonitorOnce(
 
   for (const row of branchRows) {
     const branchId = Number(row.id);
+    const branchActiveFindingIds = new Set<string>();
     let offset = 0;
+    let branchTruncated = false;
     while (offset < branchLimit) {
       const report = await getPurchaseIntegrityReport({
         branchId,
@@ -80,9 +101,13 @@ export async function runPurchaseIntegrityMonitorOnce(
         const typedCode = code as PurchaseIntegrityCode;
         codeCounts[typedCode] = (codeCounts[typedCode] ?? 0) + Number(count);
       }
+      for (const finding of report.findings) {
+        branchActiveFindingIds.add(finding.id);
+      }
       if (options.persistSystemCases) {
         for (const finding of report.findings) {
           if (finding.severity !== "CRITICAL" && finding.severity !== "HIGH") continue;
+          const arLabel = MONITOR_CODE_LABELS[finding.code] ?? finding.code;
           try {
             await openSystemPurchaseIntegrityCase({
               caseKey: `SYS:${branchId}:${finding.id}`.slice(0, 180),
@@ -90,7 +115,7 @@ export async function runPurchaseIntegrityMonitorOnce(
               supplierId: finding.supplierId > 0 ? finding.supplierId : null,
               purchaseOrderId: finding.purchaseOrderId > 0 ? finding.purchaseOrderId : null,
               severity: finding.severity,
-              title: `${finding.code} — ${finding.poNumber}`.slice(0, 255),
+              title: `${arLabel} — أمر الشراء ${finding.poNumber}`.slice(0, 255),
               description: finding.summaryAr.slice(0, 1000),
               evidence: finding.evidence,
               reason: "اكتشاف آلي من المراقب اليومي لسلامة المشتريات",
@@ -103,7 +128,20 @@ export async function runPurchaseIntegrityMonitorOnce(
       if (!report.page.hasMore) break;
       offset = report.page.nextOffset ?? offset + report.page.scannedOrderCount;
     }
-    if (offset >= branchLimit) truncatedBranchIds.push(branchId);
+    if (offset >= branchLimit) {
+      branchTruncated = true;
+      truncatedBranchIds.push(branchId);
+    }
+    if (options.persistSystemCases && !branchTruncated) {
+      try {
+        await recordClearedSystemIntegrityEvidenceForBranch(
+          branchId,
+          branchActiveFindingIds,
+        );
+      } catch (err) {
+        logger.warn({ err, branchId }, "[purchase-integrity] failed to annotate cleared system cases");
+      }
+    }
   }
 
   return {

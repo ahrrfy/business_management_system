@@ -112,13 +112,13 @@ describe("partial settlement receiving drawer", () => {
   }
   it("uses and locks the current receiving shift supplied by the barcode station", async () => {
     await render();
-    const drawer = host.querySelector("select")!;
+    const drawer = host.querySelector<HTMLSelectElement>('select[aria-label="درج استلام التوريد"]')!;
     expect(drawer.value).toBe("22");
     expect(drawer.disabled).toBe(true);
   });
   it("preserves explicit drawer choice when opened outside the barcode station", async () => {
     await render(false);
-    const drawer = host.querySelector("select")!;
+    const drawer = host.querySelector<HTMLSelectElement>('select[aria-label="درج استلام التوريد"]')!;
     expect(drawer.value).toBe("");
     expect(drawer.disabled).toBe(false);
   });

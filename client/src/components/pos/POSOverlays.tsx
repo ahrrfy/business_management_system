@@ -21,12 +21,13 @@ export interface POSOverlaysProps {
   cashDropping: boolean;
   onCloseCashDropping: () => void;
   creditPrompt: string | null;
+  customerId?: number | null;
   mgrEmail: string;
   setMgrEmail: (s: string) => void;
   mgrPwd: string;
   setMgrPwd: (s: string) => void;
   isSalePending: boolean;
-  onApproveCredit: (approval?: ManagerApprovalInput) => void;
+  onApproveCredit: (approval?: ManagerApprovalInput, creditApprovalId?: number) => void;
   onCancelCredit: () => void;
 }
 
@@ -46,6 +47,7 @@ export function POSOverlays({
   cashDropping,
   onCloseCashDropping,
   creditPrompt,
+  customerId,
   mgrEmail,
   setMgrEmail,
   mgrPwd,
@@ -91,6 +93,7 @@ export function POSOverlays({
           onApprove={onApproveCredit}
           onCancel={onCancelCredit}
           branchId={branchId}
+          customerId={customerId}
           currentUserId={me?.id}
         />
       )}

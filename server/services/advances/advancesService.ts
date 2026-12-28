@@ -21,6 +21,7 @@ import {
   branches,
   employeeAdvanceHistoricalRecoveries,
   employeeAdvanceRepaymentAllocations,
+  employeeAdvanceRepaymentRequests,
   employeeAdvances,
   employeeLoanRequests,
   employees,
@@ -61,6 +62,8 @@ import {
   resolveSelfDealingActorTx,
 } from "../hr/selfDealingGuard";
 import { postEntry } from "../ledgerService";
+import { logAuditTx } from "../auditService";
+import { assertPeriodOpen } from "../periodLockService";
 import {
   createPostingIntent,
   creditLine,
@@ -139,6 +142,7 @@ export interface AdvanceProjection {
   employmentStatus: string | null;
   branchName: string | null;
   voucherNumber: string | null;
+  receiptReferenceNumber?: string | null;
   employeeName?: string;
   employeeUserId?: number | null;
   preferredPayoutMethod?: "CASH" | "CARD" | "TRANSFER" | "WALLET" | null;
@@ -228,6 +232,7 @@ export async function listAdvances(filters?: ListAdvancesFilters) {
           employmentStatus: employees.employmentStatus,
           branchName: branches.name,
           voucherNumber: receipts.voucherNumber,
+          receiptReferenceNumber: receipts.referenceNumber,
         })
         .from(employeeAdvances)
         .leftJoin(employees, eq(employeeAdvances.employeeId, employees.id))
@@ -1315,7 +1320,12 @@ export async function cancelAdvance(input: { advanceId: number; reason?: string 
         });
       }
       const [rc] = await tx
-        .select({ status: receipts.status, voucherNumber: receipts.voucherNumber, approvalStatus: receipts.approvalStatus })
+        .select({
+          status: receipts.status,
+          voucherNumber: receipts.voucherNumber,
+          approvalStatus: receipts.approvalStatus,
+          referenceNumber: receipts.referenceNumber,
+        })
         .from(receipts)
         .where(eq(receipts.id, Number(adv.receiptId)))
         .for("update")
@@ -1328,6 +1338,21 @@ export async function cancelAdvance(input: { advanceId: number; reason?: string 
             what: "لا يمكن إلغاء السلفة",
             why: "سند الصرف المرتبط غير موجود",
             doThis: "نفّذ مطابقة مالية للسلفة وسندها قبل إعادة الإلغاء",
+          }),
+        });
+      }
+      if (
+        adv.sourceType === "OTHER_DEDUCTION" &&
+        rc.voucherNumber == null &&
+        (rc.referenceNumber?.startsWith("SV-") ||
+          rc.referenceNumber?.startsWith("CV-"))
+      ) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "لا تُلغى ذمة عجز الصندوق أو العهدة عبر الإلغاء العام للسلفة",
+            why: `هذه الذمة مرتبطة بإيصال عجز نظامي (${rc.referenceNumber}) خرج به النقد فعلياً من العهدة ولا يملك سنداً قابلاً للعكس`,
+            doThis: "استخدم إجراء «إعفاء ذمة العجز (للمالك)» لتسوية الذمة بقيد خسائر عجز متوازن مع بقاء إيصال العجز محفوظاً للتدقيق",
           }),
         });
       }
@@ -1379,6 +1404,235 @@ export async function cancelAdvance(input: { advanceId: number; reason?: string 
       status: "CANCELLED" as const,
       receiptId: adv.receiptId != null ? Number(adv.receiptId) : null,
       voucherNotice,
+    };
+  });
+}
+
+/**
+ * إعفاء محكوم بصلاحية المالك النشط لذمة عجز وردية (SV-*) أو عجز عهدة نقدية (CV-*):
+ *   - يبقي إيصال عجز النقد المادي (SV-* / CV-*) محفوظاً بلا تعديل لأن النقد فُقد فعلياً.
+ *   - يرحّل قيداً متوازناً (Dr LOSSES / Cr EMPLOYEE_ADVANCES) بقيمة المتبقي غير المستقطع.
+ *   - يعلّم ذمة الموظف CANCELLED مع سجل تدقيق كامل ويحافظ على مطابقة reconcileEmployeeAdvances = 0.
+ */
+export async function waiveSystemShortageAdvance(
+  input: { advanceId: number; reason: string },
+  actor: Actor,
+) {
+  const reason = input.reason?.trim() ?? "";
+  if (reason.length < 5) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "سبب إعفاء ذمة العجز مطلوب",
+        why: "إسقاط ذمة عجز وردية أو عهدة نقدية يحمّل المبلغ على حساب الخسائر ويتطلب سبباً موثقاً (5 أحرف على الأقل)",
+        doThis: "اكتب سبب الإعفاء بوضوح ثم أعد المحاولة",
+      }),
+    });
+  }
+  return withTx(async (tx) => {
+    await assertOperationAuthorityTx(
+      tx,
+      actor,
+      "payroll.advanceWaiveShortage",
+      currentHrWriteAllowed,
+    );
+    const verifiedActor = await resolveSelfDealingActorTx(tx, actor, {
+      lockShare: false,
+    });
+    assertOwnerOnly(verifiedActor, {
+      what: "إعفاء ذمة عجز الوردية أو العهدة محصور بمالك النظام النشط",
+      why: "تحويل ذمة عجز نقدي من الموظف إلى خسائر المنشأة قرار مالي سيادي يتطلب صلاحية المالك النشط حصراً",
+      doThis: "اطلب من مالك النظام النشط مراجعة الحالة وتنفيذ الإعفاء",
+    });
+
+    const [adv] = await tx
+      .select()
+      .from(employeeAdvances)
+      .where(eq(employeeAdvances.id, input.advanceId))
+      .for("update")
+      .limit(1);
+    if (!adv) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "سجل ذمة العجز غير موجود",
+          why: `لم يُعثر على سجل الاستقطاع #${input.advanceId}`,
+          doThis: "حدّث جدول السلف وتحقق من السجل المطلوب",
+        }),
+      });
+    }
+    if (adv.status !== "ACTIVE") {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "لا يمكن إعفاء ذمة غير نشطة",
+          why: `حالة السجل الحالية هي ${adv.status} وليست نشطة`,
+          doThis: "يُسمح بالإعفاء لذمم العجز النشطة ذات الرصيد المتبقي فقط",
+        }),
+      });
+    }
+    if (adv.sourceType !== "OTHER_DEDUCTION" || adv.receiptId == null) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "هذا السجل ليس ذمة عجز نظامية قابلة للإعفاء",
+          why: "مسار إعفاء العجز محصور بذمم عجز الورديات (SV-*) وعجوزات العهد النقدية (CV-*) فقط",
+          doThis: "استخدم مسار الإلغاء أو السداد المعتاد لبقية أنواع السلف والاستقطاعات",
+        }),
+      });
+    }
+
+    const [rc] = await tx
+      .select({
+        id: receipts.id,
+        voucherNumber: receipts.voucherNumber,
+        referenceNumber: receipts.referenceNumber,
+        status: receipts.status,
+      })
+      .from(receipts)
+      .where(eq(receipts.id, Number(adv.receiptId)))
+      .for("update")
+      .limit(1);
+    const ref = rc?.referenceNumber ?? "";
+    const isSystemShortage =
+      rc != null &&
+      rc.voucherNumber == null &&
+      (ref.startsWith("SV-") || ref.startsWith("CV-"));
+    if (!isSystemShortage) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "الإيصال المرتبط ليس إيصال عجز نظامي (SV-* أو CV-*)",
+          why: `المرجع المرتبط (${ref || "غير محدد"}) لا يطابق نمط إيصالات عجز الوردية أو عجز العهدة`,
+          doThis: "راجع السند المرتبط من شاشة السندات أو استخدم مسار الإلغاء القياسي",
+        }),
+      });
+    }
+
+    const waiverAmount = money(adv.remaining);
+    if (waiverAmount.lte(0)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "لا يوجد رصيد متبقٍ لإعفائه على ذمة العجز",
+          why: "المبلغ المتبقي على الذمة يساوي صفراً بالفعل",
+          doThis: "حدّث الشاشة؛ الذمة مسوّاة بالكامل",
+        }),
+      });
+    }
+
+    const [pendingRepayment] = await tx
+      .select({ id: employeeAdvanceRepaymentRequests.id })
+      .from(employeeAdvanceRepaymentRequests)
+      .where(
+        and(
+          eq(employeeAdvanceRepaymentRequests.employeeId, Number(adv.employeeId)),
+          eq(employeeAdvanceRepaymentRequests.status, "PENDING"),
+        ),
+      )
+      .limit(1);
+    if (pendingRepayment) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "يوجد طلب سداد سلفة معلّق لهذا الموظف",
+          why: `طلب السداد #${pendingRepayment.id} ما زال معلّقاً وقد يخصّص على هذه الذمة عند اعتماده`,
+          doThis: "احسم طلب السداد المعلّق (اعتماداً أو رفضاً) أولاً ثم أعد تنفيذ إعفاء ذمة العجز",
+        }),
+      });
+    }
+
+    await assertPeriodOpen(tx, new Date());
+
+    const postingSourceComponents = {
+      roleDebits: { LOSSES: waiverAmount },
+      roleCredits: { EMPLOYEE_ADVANCES: waiverAmount },
+    };
+    const postingIntent = createPostingIntent(
+      "ADJUST_SHORTAGE_ADVANCE_WAIVER",
+      "ADJUST",
+      [
+        debitLine("LOSSES", waiverAmount),
+        creditLine("EMPLOYEE_ADVANCES", waiverAmount),
+      ],
+      postingSourceComponents,
+    );
+    await postEntry(tx, {
+      entryType: "ADJUST",
+      branchId: Number(adv.branchId),
+      dedupeKey: `SHORTAGE_ADVANCE_WAIVER:${adv.id}`,
+      amount: waiverAmount,
+      cost: waiverAmount,
+      profit: waiverAmount.negated(),
+      notes: `إعفاء مالك لذمة عجز (${ref}) — استقطاع #${adv.id}: ${reason}`.slice(
+        0,
+        255,
+      ),
+      createdBy: actor.userId,
+      postingIntent,
+      postingSourceComponents,
+    });
+
+    const waiverNote = [adv.note, `إعفاء مالك للعجز (${ref}): ${reason}`]
+      .filter(Boolean)
+      .join(" — ")
+      .slice(0, 255);
+    const [updated] = await tx
+      .update(employeeAdvances)
+      .set({
+        status: "CANCELLED",
+        cancelledAt: new Date(),
+        note: waiverNote,
+      })
+      .where(
+        and(
+          eq(employeeAdvances.id, Number(adv.id)),
+          eq(employeeAdvances.status, "ACTIVE"),
+          eq(employeeAdvances.remaining, adv.remaining),
+        ),
+      );
+    if (updated.affectedRows !== 1) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "لم يكتمل إعفاء ذمة العجز",
+          why: "تغيّرت حالة الذمة أو رصيدها المتبقي أثناء المعالجة",
+          doThis: "حدّث الشاشة وتحقق من رصيد الذمة قبل إعادة المحاولة",
+        }),
+      });
+    }
+
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: Number(adv.branchId) },
+      {
+        action: "payroll.advance.waiveShortage",
+        entityType: "employeeAdvance",
+        entityId: Number(adv.id),
+        branchId: Number(adv.branchId),
+        oldValue: {
+          status: adv.status,
+          amount: adv.amount,
+          remaining: adv.remaining,
+          receiptId: adv.receiptId,
+          sourceReference: ref,
+        },
+        newValue: {
+          status: "CANCELLED",
+          waivedAmount: toDbMoney(waiverAmount),
+          sourceReference: ref,
+          reason,
+        },
+      },
+    );
+
+    return {
+      id: Number(adv.id),
+      status: "CANCELLED" as const,
+      sourceReference: ref,
+      waivedAmount: toDbMoney(waiverAmount),
+      receiptId: Number(adv.receiptId),
+      notice: `تم إعفاء ذمة العجز (${ref}) بمبلغ ${toDbMoney(waiverAmount)} د.ع بقيد خسائر متوازن مع بقاء إيصال العجز محفوظاً.`,
     };
   });
 }

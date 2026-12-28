@@ -1,7 +1,7 @@
 import { canLifecycleOperation } from "@/lib/lifecycleOperationAccess";
 import type { OperationUser } from "@shared/operationPermissions";
 import { useMemo, useRef, useState } from "react";
-import { ReceiptText, RotateCcw } from "lucide-react";
+import { ReceiptText, RotateCcw, Trash2 } from "lucide-react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { DataTable } from "@/components/data-table/DataTable";
@@ -59,7 +59,7 @@ export type PurchaseChargeListRow = {
   id: number;
   chargeNumber: string;
   version: number;
-  status: "DRAFT" | "POSTED" | "REVERSED";
+  status: "DRAFT" | "POSTED" | "REVERSED" | "VOIDED";
   chargeType: string;
   settlement: "PAID" | "PAYABLE";
   amount: string | null;
@@ -101,9 +101,13 @@ export function PurchaseChargesGovernanceWorkspace({
   onRetry,
   requestPending,
   decisionPending,
+  voidPending = false,
+  withdrawPending = false,
   onCreateAndRequestPost,
   onRequestControl,
   onDecideControl,
+  onVoidDraft,
+  onWithdrawControl,
 }: {
   operationUser?: OperationUser | null;
   branchId: number;
@@ -119,6 +123,8 @@ export function PurchaseChargesGovernanceWorkspace({
   onRetry: () => void;
   requestPending: boolean;
   decisionPending: boolean;
+  voidPending?: boolean;
+  withdrawPending?: boolean;
   onCreateAndRequestPost: (
     input: {
       branchId: number;
@@ -151,6 +157,13 @@ export function PurchaseChargesGovernanceWorkspace({
     reason: string;
   }) => Promise<unknown>;
   onDecideControl: Parameters<typeof GovernanceApprovalQueue>[0]["onDecide"];
+  onVoidDraft?: (input: {
+    purchaseChargeId: number;
+    expectedChargeVersion: number;
+    requestKey: string;
+    reason: string;
+  }) => Promise<unknown>;
+  onWithdrawControl?: Parameters<typeof GovernanceApprovalQueue>[0]["onWithdraw"];
 }) {
   const can = (path: string) =>
     operationUser == null || canLifecycleOperation(operationUser, path, true);
@@ -159,6 +172,8 @@ export function PurchaseChargesGovernanceWorkspace({
     row: PurchaseChargeListRow;
     kind: "POST" | "REVERSE";
   } | null>(null);
+  const [voidTarget, setVoidTarget] = useState<PurchaseChargeListRow | null>(null);
+  const [voidReason, setVoidReason] = useState("");
   const [accountId, setAccountId] = useState("");
   const [payeeSupplierId, setPayeeSupplierId] = useState("");
   const [chargeType, setChargeType] = useState<ChargeType>("SHIPPING");
@@ -256,33 +271,52 @@ export function PurchaseChargesGovernanceWorkspace({
             ? "مسودة بلا أثر"
             : row.original.status === "POSTED"
               ? "مرحّل"
-              : "معكوس",
+              : row.original.status === "VOIDED"
+                ? "ملغى"
+                : "معكوس",
       },
       {
         id: "actions",
         header: "الإجراء",
         cell: ({ row }) =>
-          row.original.status === "REVERSED" ? (
+          row.original.status === "REVERSED" || row.original.status === "VOIDED" ? (
             "—"
           ) : (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() =>
-                setControl({
-                  row: row.original,
-                  kind: row.original.status === "DRAFT" ? "POST" : "REVERSE",
-                })
-              }
-              disabled={!can("purchaseCharges.requestControl")}
-            >
-              {row.original.status === "DRAFT" ? "طلب ترحيل" : "طلب عكس"}
-            </Button>
+            <div className="flex flex-wrap gap-1.5">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  setControl({
+                    row: row.original,
+                    kind: row.original.status === "DRAFT" ? "POST" : "REVERSE",
+                  })
+                }
+                disabled={!can("purchaseCharges.requestControl")}
+              >
+                {row.original.status === "DRAFT" ? "طلب ترحيل" : "طلب عكس"}
+              </Button>
+              {row.original.status === "DRAFT" && onVoidDraft ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="destructive"
+                  onClick={() => {
+                    setVoidReason("");
+                    setVoidTarget(row.original);
+                  }}
+                  disabled={!can("purchaseCharges.voidDraft") || voidPending}
+                >
+                  <Trash2 aria-hidden className="size-3.5" />
+                  إلغاء المسودة
+                </Button>
+              ) : null}
+            </div>
           ),
       },
     ],
-    [],
+    [onVoidDraft, voidPending],
   );
 
   const draftAttemptRef = useRef<{
@@ -460,8 +494,10 @@ export function PurchaseChargesGovernanceWorkspace({
         loading={loading}
         error={error}
         pending={decisionPending}
+        withdrawPending={withdrawPending}
         onRetry={onRetry}
         onDecide={onDecideControl}
+        onWithdraw={onWithdrawControl}
       />
 
       <Dialog open={createOpen} onOpenChange={(open) => !open && resetCreate()}>
@@ -730,6 +766,75 @@ export function PurchaseChargesGovernanceWorkspace({
               onClick={() => void submitControl()}
             >
               إرسال للاعتماد
+            </SubmitButton>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={voidTarget != null}
+        onOpenChange={(open) => {
+          if (!open && !voidPending) {
+            setVoidTarget(null);
+            setVoidReason("");
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>إلغاء مسودة مصروف الشراء {voidTarget?.chargeNumber}</DialogTitle>
+            <DialogDescription>
+              تُغلق المسودة بحالة «ملغى» دون أي قيد أو حركة نقد، وتُنهى أي طلبات ترحيل معلّقة مرتبطة بها تلقائياً.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <Label htmlFor="purchase-charge-void-reason">سبب إلغاء المسودة</Label>
+            <Textarea
+              id="purchase-charge-void-reason"
+              value={voidReason}
+              rows={3}
+              maxLength={500}
+              onChange={(event) => setVoidReason(event.target.value)}
+              placeholder="اكتب سبب الغاء المسودة (مثل: خطا في المبلغ او تاريخ في فترة مغلقة)"
+            />
+            <p className="text-xs text-muted-foreground">مطلوب: 3–500 محرف.</p>
+          </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={voidPending}
+              onClick={() => {
+                setVoidTarget(null);
+                setVoidReason("");
+              }}
+            >
+              تراجع
+            </Button>
+            <SubmitButton
+              type="button"
+              variant="destructive"
+              pending={voidPending}
+              pendingText={ACTION_LABELS.processing}
+              disabled={
+                !voidTarget ||
+                !onVoidDraft ||
+                voidReason.trim().length < 3 ||
+                !can("purchaseCharges.voidDraft")
+              }
+              onClick={async () => {
+                if (!voidTarget || !onVoidDraft) return;
+                await onVoidDraft({
+                  purchaseChargeId: voidTarget.id,
+                  expectedChargeVersion: voidTarget.version,
+                  requestKey: newGovernanceKey(`purchase-charge-void-${voidTarget.id}`),
+                  reason: voidReason.trim(),
+                });
+                setVoidTarget(null);
+                setVoidReason("");
+              }}
+            >
+              تأكيد إلغاء المسودة
             </SubmitButton>
           </DialogFooter>
         </DialogContent>

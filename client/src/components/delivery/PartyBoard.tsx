@@ -204,7 +204,7 @@ export function PartyBoard({ rows, loading, isError, errorMessage = null, onRetr
                 key: "settle-today",
                 kind: "pay",
                 label: "سوِّ اليوم",
-                hidden: !onSettleToday,
+                hidden: !onSettleToday || r.partyType === "COMPANY",
                 disabled: !f.settleReady,
                 disabledReason: "لا طرودَ سُلِّمت ولم تُورَّد — الرصيدُ السائب يُسوَّى بـ«تسوية عهدة سائبة»",
                 onSelect: () => onSettleToday?.(r),
@@ -245,7 +245,7 @@ export function PartyBoard({ rows, loading, isError, errorMessage = null, onRetr
                 disabled: balanceDirection({ currentBalance: custodyStored }, "deliveryParty") !== "receivable",
                 disabledReason: "لا عجز قابل للشطب",
                 onSelect: () => onWriteOff?.(r),
-                gate: { roles: ["admin"] },
+                gate: { roles: ["manager"], module: "store", level: "FULL" },
               },
             ]}
           />

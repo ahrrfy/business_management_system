@@ -1,7 +1,7 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import {
   accountingEntries,
   accounts,
@@ -42,7 +42,8 @@ import { assertPurchaseBranch } from "./internal";
 import { assertExpectedVersion, assertIndependentPurchaseReviewer } from "./returnGovernance";
 import { purchaseChargeControlTrigger } from "@shared/approvalTriggers";
 import { assertApprover, resolveApprovalActor } from "../approval/ownerGate";
-import { payloadHashMatches } from "../idempotency";
+import { checkIdempotency, idempotencyHash, payloadHashMatches, recordIdempotencyKey } from "../idempotency";
+import { logAuditTx } from "../auditService";
 
 const ACCRUABLE_ROLES = new Set<AccountRole>(["RENT", "UTILITIES", "OPERATING_EXPENSE", "DELIVERY_EXPENSE", "OTHER_EXPENSE"]);
 const EXPENSE_ROLES = new Set<AccountRole>([
@@ -90,6 +91,18 @@ export interface DecidePurchaseChargeControlInput {
   decisionKey: string;
   action: "APPROVE" | "REJECT";
   reviewReason: string;
+}
+
+export interface VoidPurchaseChargeDraftInput {
+  purchaseChargeId: number;
+  expectedChargeVersion: number;
+  requestKey: string;
+  reason: string;
+}
+
+export interface WithdrawPurchaseChargeControlInput {
+  requestId: number;
+  reason?: string | null;
 }
 
 function required(value: string | null | undefined, label: string, max: number): string {
@@ -357,13 +370,331 @@ export async function decidePurchaseChargeControl(input: DecidePurchaseChargeCon
       postingEntryId = await entryId(tx, dedupeKey);
       await tx.update(purchaseCharges).set({ status: "REVERSED", reversalEntryId: postingEntryId, reversalReceiptId: receiptId, reversedBy: actor.userId, reversedAt: new Date(), reversalReason: request.reason, version: sql`${purchaseCharges.version} + 1` }).where(eq(purchaseCharges.id, Number(charge.id)));
     }
-    await tx.update(purchaseChargeControlRequests).set({ status: "APPROVED", pendingGuard: null, reviewedBy: actor.userId, reviewedAt: new Date(), reviewReason, decisionKey, decisionHash: hash, appliedAt: new Date() }).where(eq(purchaseChargeControlRequests.id, input.requestId));
+    const approvedAt = new Date();
+    await tx.update(purchaseChargeControlRequests).set({ status: "APPROVED", pendingGuard: null, reviewedBy: actor.userId, reviewedAt: approvedAt, reviewReason, decisionKey, decisionHash: hash, appliedAt: approvedAt }).where(eq(purchaseChargeControlRequests.id, input.requestId));
+    // إنهاء أي طلبات تحكّم شقيقة معلّقة على نفس مصروف الشراء بعد انتقاله النهائي
+    const siblingPending = await tx
+      .select({ id: purchaseChargeControlRequests.id })
+      .from(purchaseChargeControlRequests)
+      .where(
+        and(
+          eq(purchaseChargeControlRequests.purchaseChargeId, Number(charge.id)),
+          eq(purchaseChargeControlRequests.status, "PENDING"),
+          ne(purchaseChargeControlRequests.id, input.requestId),
+        ),
+      )
+      .for("update");
+    const staleReason = "انتهت صلاحية الطلب تلقائياً بعد اعتماد قرار آخر على مصروف الشراء";
+    for (const sibling of siblingPending) {
+      const siblingId = Number(sibling.id);
+      await tx
+        .update(purchaseChargeControlRequests)
+        .set({
+          status: "STALE",
+          pendingGuard: null,
+          reviewedBy: actor.userId,
+          reviewedAt: approvedAt,
+          reviewReason: staleReason,
+          decisionKey: `STALE-PC:${charge.id}:${siblingId}:${decisionKey.slice(0, 48)}`,
+          decisionHash: decisionHash(siblingId, "STALE", staleReason),
+          appliedAt: null,
+        })
+        .where(eq(purchaseChargeControlRequests.id, siblingId));
+    }
     return { requestId: input.requestId, status: "APPROVED" as const, purchaseChargeId: Number(charge.id), idempotent: false as const };
   });
 }
 
+/**
+ * إلغاء مسودة مصروف شراء غير مرحّلة (DRAFT → VOIDED) دون قفل فترة محاسبية
+ * (لا أثر دفتري أو نقدي)، مع إنهاء أي طلبات تحكّم شقيقة معلّقة تلقائياً.
+ */
+export async function voidPurchaseChargeDraft(
+  input: VoidPurchaseChargeDraftInput,
+  actor: Actor,
+) {
+  const requestKey = input.requestKey.trim();
+  if (!requestKey || requestKey.length > 120) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تعذّر إلغاء مسودة مصروف الشراء",
+        why: "مفتاح الطلب مفقود أو يتجاوز 120 محرفاً",
+        doThis: "حدّث الشاشة ثم أعد محاولة إلغاء المسودة",
+      }),
+    });
+  }
+  const reason = input.reason.trim();
+  if (reason.length < 3 || reason.length > 500) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تعذّر إلغاء مسودة مصروف الشراء",
+        why: "سبب الإلغاء إلزامي ويجب أن يكون بين 3 و500 محرف",
+        doThis: "اكتب سبباً واضحاً لإلغاء المسودة ثم أعد المحاولة",
+      }),
+    });
+  }
+  const payloadHash = idempotencyHash({
+    purchaseChargeId: input.purchaseChargeId,
+    expectedChargeVersion: input.expectedChargeVersion,
+    reason,
+  });
+
+  return withTx(async (tx) => {
+    const replay = await checkIdempotency(
+      tx,
+      "purchase.charge.voidDraft",
+      requestKey,
+      payloadHash,
+      { requireStoredHash: true, forUpdate: true },
+    );
+    if (replay != null) {
+      const existingCharge = (
+        await tx
+          .select()
+          .from(purchaseCharges)
+          .where(eq(purchaseCharges.id, replay))
+          .limit(1)
+      )[0];
+      if (existingCharge) assertPurchaseBranch(existingCharge, actor);
+      return {
+        purchaseChargeId: replay,
+        status: "VOIDED" as const,
+        version: Number(existingCharge?.version ?? input.expectedChargeVersion + 1),
+        staledControlRequestIds: [] as number[],
+        idempotent: true as const,
+      };
+    }
+
+    const charge = (
+      await tx
+        .select()
+        .from(purchaseCharges)
+        .where(eq(purchaseCharges.id, input.purchaseChargeId))
+        .for("update")
+        .limit(1)
+    )[0];
+    if (!charge) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر إلغاء مسودة مصروف الشراء",
+          why: `مصروف الشراء رقم ${input.purchaseChargeId} غير موجود`,
+          doThis: "حدّث قائمة مصاريف الشراء واختر مصروفاً قائماً",
+        }),
+      });
+    }
+    assertPurchaseBranch(charge, actor);
+
+    const isMaker = Number(charge.createdBy) === actor.userId;
+    const isManagerOrElevated =
+      actor.isOwner === true || actor.role === "admin" || actor.role === "manager";
+    if (!isMaker && !isManagerOrElevated) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذّر إلغاء مسودة مصروف الشراء",
+          why: "إلغاء المسودة متاح لمنشئ المصروف أو مدير الفرع أو المالك فقط",
+          doThis: "اطلب من منشئ المصروف أو مدير الفرع إلغاء المسودة",
+        }),
+      });
+    }
+
+    if (charge.status !== "DRAFT") {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذّر إلغاء مصروف الشراء",
+          why:
+            charge.status === "VOIDED"
+              ? "مسودة مصروف الشراء ملغاة مسبقاً"
+              : "لا يمكن إلغاء مصروف الشراء بعد ترحيله أو عكسه",
+          doThis:
+            charge.status === "POSTED"
+              ? "استخدم مسار «طلب عكس» لمعالجة المصروف المرحّل بدلاً من إلغاء المسودة"
+              : "حدّث قائمة مصاريف الشراء لمراجعة حالته الحالية",
+        }),
+      });
+    }
+
+    assertExpectedVersion(Number(charge.version), input.expectedChargeVersion, "مصروف الشراء");
+
+    const now = new Date();
+    const pendingControls = await tx
+      .select({ id: purchaseChargeControlRequests.id })
+      .from(purchaseChargeControlRequests)
+      .where(
+        and(
+          eq(purchaseChargeControlRequests.purchaseChargeId, Number(charge.id)),
+          eq(purchaseChargeControlRequests.status, "PENDING"),
+        ),
+      )
+      .for("update");
+    const staledControlRequestIds: number[] = [];
+    const staleReason = `انتهت صلاحية الطلب تلقائياً بعد إلغاء مسودة مصروف الشراء: ${reason}`.slice(0, 500);
+    for (const req of pendingControls) {
+      const reqId = Number(req.id);
+      staledControlRequestIds.push(reqId);
+      await tx
+        .update(purchaseChargeControlRequests)
+        .set({
+          status: "STALE",
+          pendingGuard: null,
+          reviewedBy: actor.userId,
+          reviewedAt: now,
+          reviewReason: staleReason,
+          decisionKey: `VOID-PC:${charge.id}:${reqId}:${requestKey.slice(0, 48)}`,
+          decisionHash: decisionHash(reqId, "STALE", staleReason),
+          appliedAt: null,
+        })
+        .where(eq(purchaseChargeControlRequests.id, reqId));
+    }
+
+    // أرشفة بصمة الدليل حتى يتمكن المشغّل من إعادة إنشاء المصروف الصحيح بنفس رقم الدليل دون تعارض فريد
+    const archivedEvidenceHash = sha256(
+      stableCanonical({
+        voidedPurchaseChargeId: Number(charge.id),
+        originalEvidenceHash: charge.evidenceHash,
+      }),
+    );
+    const nextVersion = Number(charge.version) + 1;
+    await tx
+      .update(purchaseCharges)
+      .set({
+        status: "VOIDED",
+        evidenceHash: archivedEvidenceHash,
+        reversedBy: actor.userId,
+        reversedAt: now,
+        reversalReason: reason,
+        version: nextVersion,
+      })
+      .where(eq(purchaseCharges.id, Number(charge.id)));
+
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: Number(charge.branchId) },
+      {
+        action: "purchaseCharge.voidDraft",
+        entityType: "purchaseCharge",
+        entityId: Number(charge.id),
+        branchId: Number(charge.branchId),
+        oldValue: { status: charge.status, version: Number(charge.version) },
+        newValue: {
+          status: "VOIDED",
+          version: nextVersion,
+          reason,
+          staledControlRequestIds,
+        },
+      },
+    );
+
+    await recordIdempotencyKey(
+      tx,
+      "purchase.charge.voidDraft",
+      requestKey,
+      Number(charge.id),
+      payloadHash,
+    );
+
+    return {
+      purchaseChargeId: Number(charge.id),
+      status: "VOIDED" as const,
+      version: nextVersion,
+      staledControlRequestIds,
+      idempotent: false as const,
+    };
+  });
+}
+
+/** سحب ذاتي من المنشئ لطلب تحكم مصروف شراء معلّق قبل الاعتماد (بلا أثر مالي). */
+export async function withdrawPurchaseChargeControl(
+  input: WithdrawPurchaseChargeControlInput,
+  actor: Actor,
+) {
+  const withdrawReason = (
+    input.reason?.trim() || "سحب الطلب من المنشئ قبل الاعتماد"
+  ).slice(0, 500);
+  return withTx(async (tx) => {
+    const request = (
+      await tx
+        .select()
+        .from(purchaseChargeControlRequests)
+        .where(eq(purchaseChargeControlRequests.id, input.requestId))
+        .for("update")
+        .limit(1)
+    )[0];
+    if (!request) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر سحب طلب مصروف الشراء",
+          why: `طلب التحكم رقم ${input.requestId} غير موجود`,
+          doThis: "حدّث قائمة طلبات مصاريف الشراء المعلّقة",
+        }),
+      });
+    }
+    assertPurchaseBranch(request, actor);
+    if (request.status !== "PENDING") {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذّر سحب طلب مصروف الشراء",
+          why: "الطلب لم يعد معلّقاً وقد حُسم مسبقاً",
+          doThis: "حدّث قائمة طلبات مصاريف الشراء لعرض الحالة النهائية",
+        }),
+      });
+    }
+    if (Number(request.requestedBy) !== actor.userId) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذّر سحب طلب مصروف الشراء",
+          why: "سحب الطلب متاح لمنشئ الطلب نفسه فقط قبل الاعتماد",
+          doThis: "استخدم زر الرفض بصلاحية مراجع مستقل أو اطلب من منشئ الطلب سحبه",
+        }),
+      });
+    }
+    const now = new Date();
+    const withdrawKey = `WITHDRAW-PC:${input.requestId}:${randomUUID().slice(0, 16)}`;
+    await tx
+      .update(purchaseChargeControlRequests)
+      .set({
+        status: "REJECTED",
+        pendingGuard: null,
+        reviewedBy: actor.userId,
+        reviewedAt: now,
+        reviewReason: withdrawReason,
+        decisionKey: withdrawKey,
+        decisionHash: decisionHash(input.requestId, "WITHDRAW", withdrawReason),
+        appliedAt: null,
+      })
+      .where(eq(purchaseChargeControlRequests.id, input.requestId));
+
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: Number(request.branchId) },
+      {
+        action: "purchaseCharge.control.withdraw",
+        entityType: "purchaseChargeControlRequest",
+        entityId: input.requestId,
+        branchId: Number(request.branchId),
+        oldValue: { status: "PENDING", purchaseChargeId: Number(request.purchaseChargeId) },
+        newValue: { status: "REJECTED", withdrawnByMaker: true, reason: withdrawReason },
+      },
+    );
+
+    return {
+      requestId: input.requestId,
+      purchaseChargeId: Number(request.purchaseChargeId),
+      status: "REJECTED" as const,
+      withdrawn: true as const,
+    };
+  });
+}
+
 export async function listPurchaseCharges(
-  input: { branchId: number; status?: "DRAFT" | "POSTED" | "REVERSED"; purchaseOrderId?: number; limit?: number },
+  input: { branchId: number; status?: "DRAFT" | "POSTED" | "REVERSED" | "VOIDED"; purchaseOrderId?: number; limit?: number },
   actor: Actor,
 ) {
   assertPurchaseBranch({ branchId: input.branchId }, actor);

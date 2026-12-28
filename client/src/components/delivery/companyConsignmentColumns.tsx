@@ -166,6 +166,16 @@ export function CompanyConsignmentActions({
                 workOrderId: c.workOrderId,
                 isWorkOrder: c.workOrderId != null || c.sourceType === "WORK_ORDER",
                 isOnlineOrder: c.sourceType === "ONLINE_ORDER",
+                ...((c as { returnDeclaredReason?: string | null }).returnDeclaredReason
+                  ? { returnDeclaredReason: (c as { returnDeclaredReason?: string | null }).returnDeclaredReason }
+                  : {}),
+                ...(Number((c as { deliveryFee?: string | null }).deliveryFee ?? 0) > 0 &&
+                (c as { feeSettledAt?: unknown }).feeSettledAt == null
+                  ? {
+                      deliveryFee: String((c as { deliveryFee?: string | null }).deliveryFee),
+                      feeCollection: (c as { feeCollection?: string | null }).feeCollection ?? null,
+                    }
+                  : {}),
               })
             }
           >

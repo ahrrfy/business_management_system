@@ -20,8 +20,13 @@ import type {
   FulfillmentMutationIdentity,
 } from "../../../shared/fulfillment";
 import { aftercareDispositionLabel } from "../../../shared/fulfillment";
+import { moduleAccessAllowed } from "../../../shared/permissions";
 import type { Tx } from "../../db";
 import { extractInsertId } from "../../lib/insertId";
+import {
+  loadOperationUserTx,
+  storedCanonicalOperationAllowed,
+} from "../authorization/operationAuthority";
 import { logAuditTx } from "../auditService";
 import { applyValuedInboundMovement } from "../inventoryService";
 import { lockInventoryVariants } from "../inventory/stockLock";
@@ -793,7 +798,25 @@ export async function withdrawAftercareSettlement(
 ) {
   evidence(input.reason);
   return withTx(async (tx) => {
-    await aftercarePermissionTx(tx, actor, "settlementWithdraw");
+    const current = await loadOperationUserTx(tx, actor.userId);
+    const canOverrideWithdraw =
+      current.isOwner === true ||
+      (storedCanonicalOperationAllowed(
+        current,
+        "delivery.fulfillment.aftercare.approveSettlement",
+      ) ??
+        moduleAccessAllowed(
+          current.role ?? "",
+          current.persistedPermissionsOverride,
+          "store",
+          "FULL",
+          ["manager"],
+        ));
+    if (canOverrideWithdraw) {
+      await aftercarePermissionTx(tx, actor, "approveSettlement");
+    } else {
+      await aftercarePermissionTx(tx, actor, "settlementWithdraw");
+    }
     const row = await settlementTx(tx, input.id, actor);
     const context = fulfillmentMutationContext(
       "aftercare.settlementWithdraw",
@@ -807,9 +830,11 @@ export async function withdrawAftercareSettlement(
     assertFulfillmentVersion(row, input.expectedVersion);
     if (!["REQUESTED", "APPROVED"].includes(row.status))
       throw fulfillmentError("لا يسحب مستند مرحّل؛ صحح آثاره بمستند مرتبط");
-    if (row.createdBy !== actor.userId && row.approvedBy !== actor.userId)
+    const isDirectParticipant =
+      row.createdBy === actor.userId || row.approvedBy === actor.userId;
+    if (!isDirectParticipant && !canOverrideWithdraw)
       throw fulfillmentError(
-        "سحب التسوية غير المرحّلة لطالبها أو مراجعها فقط",
+        "سحب التسوية غير المرحّلة لطالبها أو مراجعها أو المالك/المسؤول المخوّل باعتماد التسويات فقط",
         "FORBIDDEN",
       );
     await tx
@@ -822,9 +847,15 @@ export async function withdrawAftercareSettlement(
       entityType: "aftercareSettlement",
       entityId: row.id,
       newValue: {
-        reason: input.reason,
+        reason: input.reason.trim(),
         previousStatus: row.status,
         previewHash: row.previewHash,
+        withdrawnByOverride: !isDirectParticipant,
+        overrideKind: !isDirectParticipant
+          ? current.isOwner
+            ? "OWNER"
+            : "APPROVER_MANAGER"
+          : null,
       },
     });
     return { id: row.id, replay: false };

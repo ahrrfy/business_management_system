@@ -1472,7 +1472,13 @@ export async function loadWorkflowPreviewTx(
     declareReturn: [
       Boolean(cn) &&
         operationalMembers.length > 0 &&
-        operationalMembers.every((member) => member.returnDeclaredAt == null) &&
+        operationalMembers.every(
+          (member) =>
+            member.returnDeclaredAt == null &&
+            member.parcelStatus !== "DELIVERED" &&
+            member.courierDeliveredAt == null &&
+            money(member.counterSettledAmount ?? "0").isZero(),
+        ) &&
         !returnMembers.every((member) => member.received),
       "لا توجد شحنة بالطريق تقبل إعلان رجوع",
     ],

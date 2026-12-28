@@ -342,7 +342,7 @@ export async function recordReturnTripPhysicalReceiptIfNeededTx(
   ) {
     return;
   }
-  const rawReason = (actor.returnReason ?? "").trim();
+  const rawReason = (actor.returnReason ?? cn.returnDeclaredReason ?? "").trim();
   const receiptEvidence =
     rawReason.length >= 5
       ? rawReason
@@ -770,7 +770,7 @@ export async function returnConsignment(
       || cn.parcelStatus === "PICKED_UP"
       || cn.parcelStatus === "OUT_FOR_DELIVERY";
     if (inTransitParcel) {
-      const reason = (actor.returnReason ?? "").trim();
+      const reason = (actor.returnReason ?? cn.returnDeclaredReason ?? "").trim();
       if (reason.length < 2) {
         throw new TRPCError({
           code: "BAD_REQUEST",
@@ -807,6 +807,7 @@ export async function returnConsignment(
         : "";
     const resolvedReturnReason =
       (actor.returnReason ?? "").trim() ||
+      (cn.returnDeclaredReason ?? "").trim() ||
       receiptEvidenceReason ||
       (cn.failureReason ?? "").trim() ||
       null;

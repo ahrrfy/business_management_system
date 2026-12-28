@@ -1200,18 +1200,19 @@ export async function createPrintSaleInTx(
         }),
       });
     }
-    // B5 (١٩/٦/٢٦): الموافقة لم تعد blanket — تحتاج (أ) creditApprovalId أو (ب) managerOverrideByUserId.
-    let effectivePrintApprovalId = input.creditApprovalId;
+    // B5 + A4: لا يُستهلك أي creditApprovalId إلا بعد التحقق الفعلي منه عبر validateApproval عند وجود ذمة موجبة.
+    let effectivePrintApprovalId: number | undefined;
     if (cumulativeCreditExposure.gt(0) && input.customerId) {
       if (input.receptionDeferredAuthorized === true) {
         // التفويض لا يأتي من printPosRouter؛ checkoutReception وحدها تضبطه بعد قفل هوية العميل.
-      } else if (input.creditApproved) {
+      } else if (input.creditApproved || input.creditApprovalId != null) {
         if (!input.creditApprovalId && !input.managerOverrideByUserId) {
           throw new TRPCError({
             code: "FORBIDDEN",
             message: "تجاوز السقف يحتاج موافقة مُسجَّلة (creditApprovalId) أو هوية مدير مُتحقَّق منها.",
           });
         }
+        effectivePrintApprovalId = input.creditApprovalId;
         if (!effectivePrintApprovalId && input.managerOverrideByUserId) {
           const created = await (await import("./creditApprovalService")).createApproval(tx, {
             customerId: input.customerId,

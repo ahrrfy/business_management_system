@@ -8,6 +8,7 @@
  * [`workOrderFeeHeldNet`](./deliveryFeeRefund.ts)) — فأيُّ تغييرٍ في قواعد الردّ ينعكس هنا
  * تلقائياً. تكرارُ المنطق نسخاً كان سيُنتج تمهيداً يشيخ بصمتٍ ويكذب على الشاشة.
  */
+import Decimal from "decimal.js";
 import { and, eq, inArray, isNull, notLike, or, sql } from "drizzle-orm";
 import {
   invoices, receipts, shifts, users, workOrders } from "../../../drizzle/schema";
@@ -269,10 +270,20 @@ export async function consignmentReturnPreflight(
         await tx.select({ paidAmount: invoices.paidAmount }).from(invoices)
           .where(eq(invoices.id, Number(cn.invoiceId))).limit(1)
       )[0];
-      const caps = await loadRefundCaps(tx, Number(cn.invoiceId));
-      const cashNet = money(caps.netByMethod.get("CASH") ?? "0");
+      const [capsWithExtra, capsGoodsOnly] = await Promise.all([
+        loadRefundCaps(tx, Number(cn.invoiceId), { includeExtraCharges: true }),
+        loadRefundCaps(tx, Number(cn.invoiceId)),
+      ]);
+      const cashWithExtra = money(capsWithExtra.netByMethod.get("CASH") ?? "0");
+      const cashGoods = money(capsGoodsOnly.netByMethod.get("CASH") ?? "0");
+      const extraChargeCash = round2(Decimal.max(0, cashWithExtra.minus(cashGoods)));
       const paidAmount = money(inv?.paidAmount ?? "0");
-      if (cashNet.gt(0) && paidAmount.gt(0)) paid = paid.plus(cashNet.lt(paidAmount) ? cashNet : paidAmount);
+      if (cashGoods.gt(0) && paidAmount.gt(0)) {
+        paid = paid.plus(cashGoods.lt(paidAmount) ? cashGoods : paidAmount);
+      }
+      if (extraChargeCash.gt(0)) {
+        paid = paid.plus(extraChargeCash);
+      }
     }
     /**
      * ⚠️ **مراجعُ الأجرة ليست `DLV-FEE-CN-…`** (مراجعة Codex P1، الجولة الثانية): ذلك نمطٌ

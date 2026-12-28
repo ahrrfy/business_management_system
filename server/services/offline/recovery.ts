@@ -114,6 +114,7 @@ export interface RecoveryQueueRow {
   channel: "RETAIL" | "PRINT" | "RECEPTION" | "RETURN";
   /** الترحيل الآليّ لبيع التجزئة وحده؛ البقيّة تُعرَض للرصد وتُسوَّى يدوياً. */
   postable: boolean;
+  needsExplicitPriceOverride: boolean;
 }
 
 /** الطابور المعلَّق في نطاق المدير — admin يعبُر الفروع، وغيره فرعه وحده. */
@@ -147,6 +148,7 @@ export async function listRecoveryQueue(
     let quarantineClassification: string | null = null;
     let cryptoProofVerifiedAtQuarantine = false;
     let clientClockUnverifiedByServerWallClock = false;
+    let legacyMissingProof = false;
     try {
       const p = JSON.parse(r.payload) as ReplayOfflineSaleInput & {
         refund?: { amount?: string };
@@ -184,6 +186,7 @@ export async function listRecoveryQueue(
           ? (p.regularSale?.lines?.length ?? 0) +
             (p.printSale?.lines?.length ?? 0)
           : (p.lines?.length ?? 0);
+      legacyMissingProof = Boolean(p.legacyMissingProof);
       quarantineClassification =
         typeof p.quarantineClassification === "string"
           ? p.quarantineClassification
@@ -195,6 +198,16 @@ export async function listRecoveryQueue(
     } catch {
       // حمولةٌ تالفة تبقى مرئيّةً بأرقام صفرية — إخفاؤها أسوأ من عرضها ناقصة.
     }
+    const needsExplicitPriceOverride =
+      r.channel !== "RETURN" &&
+      !canAutoApproveRecoveryPriceOverride(
+        { rejectCode: r.rejectCode },
+        {
+          legacyMissingProof,
+          quarantineClassification,
+          cryptoProofVerifiedAtQuarantine,
+        },
+      );
     const captured =
       r.capturedAt instanceof Date
         ? r.capturedAt.getTime()
@@ -206,6 +219,7 @@ export async function listRecoveryQueue(
       quarantineClassification,
       cryptoProofVerifiedAtQuarantine,
       clientClockUnverifiedByServerWallClock,
+      needsExplicitPriceOverride,
       offlineReceiptNumber: r.offlineReceiptNumber,
       capturedAt: r.capturedAt,
       amount,
@@ -259,12 +273,43 @@ export async function postRecoveryItem(
   targetShiftId: number,
   actor: Actor,
   auditCtx?: AuditContext,
+  options?: { approvePriceOverride?: boolean },
 ): Promise<{
   recoveryItemId: number;
   invoiceId: number;
   offlineReceiptNumber: string;
 }> {
   return withTx(async (tx) => {
+    const requestedPriceOverride = options?.approvePriceOverride === true;
+    let explicitPriceOverrideApproved = false;
+    if (requestedPriceOverride) {
+      const [approverRow] = await tx
+        .select({
+          isActive: users.isActive,
+          isOwner: users.isOwner,
+          role: users.role,
+          branchId: users.branchId,
+        })
+        .from(users)
+        .where(eq(users.id, actor.userId))
+        .limit(1);
+      const isAuthorizedOverrideActor =
+        approverRow?.isActive === true &&
+        (approverRow.isOwner === true ||
+          approverRow.role === "admin" ||
+          approverRow.role === "manager");
+      if (!isAuthorizedOverrideActor) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر اعتماد تجاوز السعر لترحيل البيع المحتجَز",
+            why: "اعتماد البيع تحت التكلفة للعناصر المحتجَزة محصور بمدير أو مالك نشط",
+            doThis: "اطلب من مدير الفرع أو المالك ترحيل العنصر مع تفعيل خيار اعتماد تجاوز السعر",
+          }),
+        });
+      }
+      explicitPriceOverrideApproved = true;
+    }
     // Post and discard serialize on the same recovery row until commit/rollback.
     const [item] = await tx
       .select()
@@ -310,9 +355,15 @@ export async function postRecoveryItem(
             invoiceId,
             targetShiftId: effectiveShiftId,
             branchId: Number(item.branchId),
+            ...(explicitPriceOverrideApproved
+              ? {
+                  explicitPriceOverrideApproved: true,
+                  priceOverrideApprovedBy: actor.userId,
+                }
+              : {}),
           },
         });
-        if (priceOverride)
+        if (priceOverride || explicitPriceOverrideApproved)
           await logAuditTx(tx, auditCtx, {
             action: "sale.priceOverride",
             entityType: "invoice",
@@ -321,6 +372,7 @@ export async function postRecoveryItem(
               approvedByUserId: actor.userId,
               byRole: actor.role ?? null,
               offlineRecovery: true,
+              explicitManagerApproval: explicitPriceOverrideApproved,
             },
           });
       }
@@ -607,10 +659,9 @@ export async function postRecoveryItem(
         quarantineClassification?: string | null;
         cryptoProofVerifiedAtQuarantine?: boolean;
       };
-      const allowPriceOverride = canAutoApproveRecoveryPriceOverride(
-        item,
-        printPayload,
-      );
+      const allowPriceOverride =
+        explicitPriceOverrideApproved ||
+        canAutoApproveRecoveryPriceOverride(item, printPayload);
       const printRes = await createPrintSaleInTx(
         tx,
         {
@@ -650,10 +701,9 @@ export async function postRecoveryItem(
         quarantineClassification?: string | null;
         cryptoProofVerifiedAtQuarantine?: boolean;
       };
-      const allowPriceOverride = canAutoApproveRecoveryPriceOverride(
-        item,
-        recPayload,
-      );
+      const allowPriceOverride =
+        explicitPriceOverrideApproved ||
+        canAutoApproveRecoveryPriceOverride(item, recPayload);
       const recPaid =
         recPayload.paidAmount ??
         recPayload.payment?.amount ??
@@ -700,14 +750,16 @@ export async function postRecoveryItem(
       const primary = recRes.regularSale ?? recRes.printSale;
       invoiceId = primary?.invoiceId ?? 0;
     } else {
-      const allowPriceOverride = canAutoApproveRecoveryPriceOverride(
-        item,
-        payload as {
-          legacyMissingProof?: boolean;
-          quarantineClassification?: string | null;
-          cryptoProofVerifiedAtQuarantine?: boolean;
-        },
-      );
+      const allowPriceOverride =
+        explicitPriceOverrideApproved ||
+        canAutoApproveRecoveryPriceOverride(
+          item,
+          payload as {
+            legacyMissingProof?: boolean;
+            quarantineClassification?: string | null;
+            cryptoProofVerifiedAtQuarantine?: boolean;
+          },
+        );
       const saleInput = {
         ...offlineSaleInput(
           {

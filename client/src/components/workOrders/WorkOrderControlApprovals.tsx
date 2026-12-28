@@ -92,6 +92,7 @@ function SupervisorWorkOrderControlApprovals({
   currentUserId: number | null | undefined;
 }) {
   const me = trpc.auth.me.useQuery();
+  const isOwner = me.data?.isOwner === true;
   const canApprove = canLifecycleOperation(me.data, "workOrders.approveControl", true);
   const canReject = canLifecycleOperation(me.data, "workOrders.rejectControl", true);
   const utils = trpc.useUtils();
@@ -152,6 +153,7 @@ function SupervisorWorkOrderControlApprovals({
       <WorkOrderControlApprovalsView
         rows={rows}
         currentUserId={currentUserId}
+        isOwner={isOwner}
         isLoading={queue.isLoading}
         errorMessage={queue.error?.message ?? null}
         onRetry={() => { void queue.refetch(); }}
@@ -165,6 +167,7 @@ function SupervisorWorkOrderControlApprovals({
         decision={decision}
         request={detail.data ?? null}
         currentUserId={currentUserId}
+        isOwner={isOwner}
         note={note}
         isLoading={detail.isLoading}
         errorMessage={detail.error?.message ?? null}
@@ -190,6 +193,7 @@ function SupervisorWorkOrderControlApprovals({
 export function WorkOrderControlApprovalsView({
   rows,
   currentUserId,
+  isOwner = false,
   isLoading,
   errorMessage,
   onRetry,
@@ -201,6 +205,7 @@ export function WorkOrderControlApprovalsView({
 }: {
   rows: PendingWorkOrderControl[];
   currentUserId: number | null | undefined;
+  isOwner?: boolean;
   isLoading: boolean;
   errorMessage: string | null;
   onRetry: () => void;
@@ -245,6 +250,7 @@ export function WorkOrderControlApprovalsView({
             key={Number(row.id)}
             row={row}
             currentUserId={currentUserId}
+            isOwner={isOwner}
             onApprove={onApprove}
             onReject={onReject}
             onWithdraw={onWithdraw}
@@ -260,6 +266,7 @@ export function WorkOrderControlApprovalsView({
 export function WorkOrderControlApprovalRow({
   row,
   currentUserId,
+  isOwner = false,
   onApprove,
   onReject,
   onWithdraw,
@@ -268,6 +275,7 @@ export function WorkOrderControlApprovalRow({
 }: {
   row: PendingWorkOrderControl;
   currentUserId: number | null | undefined;
+  isOwner?: boolean;
   onApprove: (row: PendingWorkOrderControl) => void;
   onReject: (row: PendingWorkOrderControl) => void;
   onWithdraw?: (row: PendingWorkOrderControl) => void;
@@ -286,6 +294,7 @@ export function WorkOrderControlApprovalRow({
   const orderNumber = display.orderNumber?.trim() || `#${workOrderId}`;
   const requester = display.requestedByName?.trim() || `مستخدم #${Number(row.requestedBy)}`;
   const ownRequest = currentUserId != null && Number(row.requestedBy) === Number(currentUserId);
+  const ownBlocked = ownRequest && !isOwner;
   return (
     <section className="rounded-md border bg-background p-4" aria-labelledby={`control-request-title-${requestId}`}>
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -309,10 +318,10 @@ export function WorkOrderControlApprovalRow({
           </dl>
         </div>
         <div className="flex shrink-0 flex-wrap gap-2">
-          {canApprove && <Button size="sm" onClick={() => onApprove(row)} disabled={ownRequest}>
+          {canApprove && <Button size="sm" onClick={() => onApprove(row)} disabled={ownBlocked}>
             <CheckCircle2 aria-hidden className="size-4" /> اعتماد وتطبيق
           </Button>}
-          {canReject && <Button size="sm" variant="destructive" onClick={() => onReject(row)} disabled={ownRequest}>
+          {canReject && <Button size="sm" variant="destructive" onClick={() => onReject(row)} disabled={ownBlocked}>
             <XCircle aria-hidden className="size-4" /> رفض
           </Button>}
           {ownRequest && onWithdraw && (
@@ -322,7 +331,7 @@ export function WorkOrderControlApprovalRow({
           )}
         </div>
       </div>
-      {ownRequest && (
+      {ownBlocked && (
         <div role="note" className="mt-3 flex items-start gap-2 rounded-md border border-[var(--sem-warn)]/30 bg-[var(--sem-warn-bg)] p-3 text-sm font-medium text-[var(--sem-warn)]">
           <AlertTriangle aria-hidden className="mt-0.5 size-4 shrink-0" />
           هذا الطلب أنشأه حسابك؛ لا يمكنك اعتماده أو رفضه. يجب أن يحسمه مدير أو أدمن آخر.
@@ -342,6 +351,7 @@ export function WorkOrderControlDecisionDialog({
   decision,
   request,
   currentUserId,
+  isOwner = false,
   note,
   isLoading,
   errorMessage,
@@ -354,6 +364,7 @@ export function WorkOrderControlDecisionDialog({
   decision: WorkOrderControlDecision | null;
   request: WorkOrderControlDetail | null;
   currentUserId: number | null | undefined;
+  isOwner?: boolean;
   note: string;
   isLoading: boolean;
   errorMessage: string | null;
@@ -388,7 +399,7 @@ export function WorkOrderControlDecisionDialog({
     // مرجعُ البطاقة يمرّ كاملاً — إسقاطُه كان يمنع اعتمادَ الطلب كما قُدِّم (مراجعة Codex P2).
     requestedReference: requestedPayload?.refundReference ?? null,
   });
-  const ownRequest = request != null
+  const ownRequest = !isOwner && request != null
     && currentUserId != null
     && Number(request.requestedBy) === Number(currentUserId);
   const trimmed = note.trim();

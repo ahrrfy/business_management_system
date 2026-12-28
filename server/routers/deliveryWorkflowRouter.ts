@@ -3,7 +3,7 @@ import {
   WORKFLOW_SOURCE_KINDS,
   WORKFLOW_STATIONS,
 } from "../../shared/deliveryWorkflow";
-import { nonNegMoneyString } from "../lib/schemas";
+import { nonNegMoneyString, positiveMoneyString } from "../lib/schemas";
 import {
   deliveryCashierProcedure,
   deliveryReadProcedure,
@@ -24,6 +24,10 @@ import { retryOnDeadlock } from "../lib/retryDeadlock";
 import { receiveWorkflowReturn } from "../services/delivery/workflow/returns";
 import { SHORTFALL_REASONS } from "../../shared/shortfallReason";
 import { previewPartialDeliverySettlement, settlePartialDeliveryOutcome } from "../services/delivery/workflow/partialOutcome";
+import {
+  listConsignmentCustodyReviewItems,
+  resolveDeliveryCustodyReview,
+} from "../services/delivery/custody";
 
 const source = z.object({
   kind: z.enum(WORKFLOW_SOURCE_KINDS),
@@ -33,6 +37,14 @@ const source = z.object({
 const branchId = z.number().int().positive().optional();
 const clientRequestId = z.string().trim().min(8).max(56);
 import { canUserWaiveDeliveryFee } from "@shared/deliveryFeeCollection";
+
+const inboundPartialTenderLegSchema = z.object({
+  method: z.enum(["CASH", "CARD"]),
+  amount: positiveMoneyString,
+  reference: z.string().trim().max(100).nullish(),
+  externalPaymentAttemptId: z.number().int().positive().nullish(),
+  externalPaymentDeviceId: z.string().trim().max(64).nullish(),
+});
 
 function actorOf(ctx: {
   user: {
@@ -48,6 +60,7 @@ function actorOf(ctx: {
     userId: ctx.user.id,
     branchId: ctx.user.branchId ?? 0,
     role: ctx.user.role,
+    isOwner: ctx.user.isOwner === true,
     canWaiveShipping: canUserWaiveDeliveryFee(ctx.user),
   };
 }
@@ -56,10 +69,36 @@ export const deliveryWorkflowRouter = router({
     .input(z.object({ consignmentId: z.number().int().positive() }))
     .query(({ input, ctx }) => previewPartialDeliverySettlement(input, actorOf(ctx))),
   settlePartialOutcome: storeManagerProcedure
-    .input(z.object({ consignmentId: z.number().int().positive(), expectedVersion: z.string().min(1).max(128),
-      cashReceivedAmount: nonNegMoneyString, targetShiftId: z.number().int().positive().optional(),
-      evidence: z.string().trim().min(5).max(2000), clientRequestId }))
+    .input(z.object({
+      consignmentId: z.number().int().positive(),
+      expectedVersion: z.string().min(1).max(128),
+      cashReceivedAmount: nonNegMoneyString,
+      targetShiftId: z.number().int().positive().optional(),
+      paymentMethod: z.enum(["CASH", "CARD"]).nullish(),
+      reference: z.string().trim().max(100).nullish(),
+      externalPaymentAttemptId: z.number().int().positive().nullish(),
+      externalPaymentDeviceId: z.string().trim().max(64).nullish(),
+      payments: z.array(inboundPartialTenderLegSchema).min(1).max(4).nullish(),
+      evidence: z.string().trim().min(5).max(2000),
+      clientRequestId,
+    }))
     .mutation(({ input, ctx }) => retryOnDeadlock(() => settlePartialDeliveryOutcome(input, actorOf(ctx)))),
+  listCustodyReviews: deliveryReadProcedure
+    .input(z.object({ consignmentId: z.number().int().positive() }))
+    .query(({ input, ctx }) => listConsignmentCustodyReviewItems(input.consignmentId, actorOf(ctx))),
+  resolveCustodyReview: storeManagerProcedure
+    .input(
+      z.object({
+        custodyItemId: z.number().int().positive(),
+        expectedVersion: z.number().int().positive(),
+        reviewNote: z.string().trim().min(3).max(500),
+        verifiedUnitCost: nonNegMoneyString.nullish(),
+        clientRequestId,
+      }),
+    )
+    .mutation(({ input, ctx }) =>
+      retryOnDeadlock(() => resolveDeliveryCustodyReview(input, actorOf(ctx))),
+    ),
   receiveReturn: deliveryCashierProcedure
     .input(
       z.object({
@@ -159,6 +198,10 @@ export const deliveryWorkflowRouter = router({
         assignedUserId: z.number().int().positive().optional(),
         externalTrackingRef: z.string().trim().max(100).optional(),
         physicalHeldConfirmed: z.boolean().optional(),
+        heldFeeDisposition: z
+          .enum(["APPLY_TO_INVOICE_OR_CREDIT", "KEEP_FOR_REDISPATCH"])
+          .nullish(),
+        switchToWalkIn: z.boolean().optional(),
       }),
     )
     .mutation(({ input, ctx }) =>

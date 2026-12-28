@@ -85,13 +85,16 @@ export async function loadExcessFeeSourceTx(
   if (
     consignments.some(
       (c) =>
-        !["CANCELLED", "RETURNED"].includes(c.status) || c.feeSettledAt != null,
+        !["CANCELLED", "RETURNED"].includes(c.status) ||
+        (c.feeCollection !== "SHOP" && c.feeSettledAt != null),
     )
   )
     throw deliveryRefundError(
       "المصدر له إرسالية حية أو أجرة ناقل مصروفة؛ ألغ الإسناد غير المنفذ أولاً أو استخدم مسار التسوية",
     );
-  if (consignments.length) {
+  // أجرة مشوار الإرجاع على حساب المكتبة (feeCollection = 'SHOP') لا تستهلك أمانة العميل (COUNTER)
+  const counterConsignments = consignments.filter((c) => c.feeCollection !== "SHOP");
+  if (counterConsignments.length) {
     const earned = await tx
       .select({ id: deliveryLedgerEntries.id })
       .from(deliveryLedgerEntries)
@@ -99,7 +102,7 @@ export async function loadExcessFeeSourceTx(
         and(
           inArray(
             deliveryLedgerEntries.consignmentId,
-            consignments.map((c) => Number(c.id)),
+            counterConsignments.map((c) => Number(c.id)),
           ),
           inArray(deliveryLedgerEntries.entryType, ["FEE_EARNED", "FEE_PAID"]),
         ),

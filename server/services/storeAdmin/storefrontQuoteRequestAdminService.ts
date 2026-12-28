@@ -35,7 +35,8 @@ const ALLOWED_TRANSITIONS: Record<
   PENDING: ["CONTACTED", "CANCELLED"],
   // QUOTED لا يمر من تحديث حالة يدوي: ينشأ فقط داخل معاملة إصدار quotations الرسمي وربطه.
   CONTACTED: ["CLOSED", "CANCELLED"],
-  QUOTED: ["CLOSED", "CANCELLED"],
+  // يمكن إعادة طلب QUOTED إلى CONTACTED لمتابعة إعادة التسعير ما دام العرض المرتبط غير محوّل لفاتورة.
+  QUOTED: ["CONTACTED", "CLOSED", "CANCELLED"],
   CLOSED: [],
   CANCELLED: [],
 };
@@ -86,6 +87,7 @@ export async function listStorefrontQuoteRequests(input: {
       staffNote: storefrontQuoteRequests.staffNote,
       officialQuotationId: storefrontQuoteRequests.officialQuotationId,
       officialQuoteNumber: quotations.quoteNumber,
+      officialQuotationStatus: quotations.status,
       createdAt: storefrontQuoteRequests.createdAt,
       customerName: customers.name,
       customerPhone: customers.phone,
@@ -132,6 +134,7 @@ export async function listStorefrontQuoteRequests(input: {
       staffNote: row.staffNote ?? null,
       officialQuotationId: row.officialQuotationId ? Number(row.officialQuotationId) : null,
       officialQuoteNumber: row.officialQuoteNumber ?? null,
+      officialQuotationStatus: row.officialQuotationStatus ?? null,
       customerName: row.customerName ?? null,
       customerPhone: row.customerPhone ?? null,
       createdAt: row.createdAt,
@@ -173,11 +176,15 @@ export async function getStorefrontQuoteRequestForOfficialQuotation(input: {
         contactPreference: storefrontQuoteRequests.contactPreference,
         customerNote: storefrontQuoteRequests.customerNote,
         customerId: storefrontQuoteRequests.customerId,
+        officialQuotationId: storefrontQuoteRequests.officialQuotationId,
+        officialQuoteNumber: quotations.quoteNumber,
+        officialQuotationStatus: quotations.status,
         customerName: customers.name,
         customerPriceTier: customers.defaultPriceTier,
       })
       .from(storefrontQuoteRequests)
       .leftJoin(customers, eq(customers.id, storefrontQuoteRequests.customerId))
+      .leftJoin(quotations, eq(quotations.id, storefrontQuoteRequests.officialQuotationId))
       .where(eq(storefrontQuoteRequests.id, input.requestId))
       .limit(1)
   )[0];
@@ -201,15 +208,23 @@ export async function getStorefrontQuoteRequestForOfficialQuotation(input: {
       }),
     });
   }
-  if (request.status !== "CONTACTED") {
+  if (request.status !== "CONTACTED" && request.status !== "QUOTED") {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: appErrorMessage({
         what: "لا يمكن تحرير عرض رسمي من هذا الطلب",
-        why: request.status === "QUOTED"
-          ? "صدر للطلب عرض رسمي بالفعل"
-          : "يجب تسجيل تواصل ومراجعة الطلب قبل تحرير العرض الرسمي",
+        why: "يجب تسجيل تواصل ومراجعة الطلب قبل تحرير العرض الرسمي أو إعادة تسعيره",
         doThis: "حدّث حالة الطلب من طابور المتجر ثم أعد فتحه",
+      }),
+    });
+  }
+  if (request.officialQuotationId != null && request.officialQuotationStatus === "CONVERTED") {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: "لا يمكن إعادة تسعير هذا الطلب",
+        why: `العرض الرسمي السابق (${request.officialQuoteNumber ?? `#${request.officialQuotationId}`}) محوّل إلى فاتورة مبيعات بالفعل`,
+        doThis: "افتح الفاتورة المرتبطة أو أنشئ طلباً جديداً عند الحاجة",
       }),
     });
   }
@@ -275,6 +290,9 @@ export async function getStorefrontQuoteRequestForOfficialQuotation(input: {
     customerId: request.customerId ? Number(request.customerId) : null,
     customerName: request.customerName ?? null,
     customerPriceTier: priceTier,
+    officialQuotationId: request.officialQuotationId ? Number(request.officialQuotationId) : null,
+    officialQuoteNumber: request.officialQuoteNumber ?? null,
+    officialQuotationStatus: request.officialQuotationStatus ?? null,
     items: items.map((item) => {
       const productUnitId = item.productUnitId ? Number(item.productUnitId) : null;
       const suggested = productUnitId
@@ -321,6 +339,7 @@ export async function updateStorefrontQuoteRequestStatus(
           id: storefrontQuoteRequests.id,
           branchId: storefrontQuoteRequests.branchId,
           status: storefrontQuoteRequests.status,
+          officialQuotationId: storefrontQuoteRequests.officialQuotationId,
         })
         .from(storefrontQuoteRequests)
         .where(eq(storefrontQuoteRequests.id, input.requestId))
@@ -367,6 +386,23 @@ export async function updateStorefrontQuoteRequestStatus(
           doThis: "حدث الطلب ثم اختر الاجراء التالي المتاح في مسار المتابعة",
         }),
       });
+    }
+    if (from === "QUOTED" && input.status === "CONTACTED" && request.officialQuotationId != null) {
+      const [linkedQuote] = await tx
+        .select({ status: quotations.status, quoteNumber: quotations.quoteNumber })
+        .from(quotations)
+        .where(eq(quotations.id, Number(request.officialQuotationId)))
+        .limit(1);
+      if (linkedQuote?.status === "CONVERTED") {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "تعذر اعادة الطلب للمراجعة",
+            why: `العرض الرسمي المرتبط (${linkedQuote.quoteNumber}) محول الى فاتورة مبيعات بالفعل`,
+            doThis: "اغلق الطلب بدلا من اعادته للتواصل او راجع الفاتورة المرتبطة",
+          }),
+        });
+      }
     }
     await tx
       .update(storefrontQuoteRequests)

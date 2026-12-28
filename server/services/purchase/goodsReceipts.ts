@@ -1,8 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { applyValuedInboundMovement } from "../inventoryService";
 import { lockEconomicInventoryScope, readEconomicVariant } from "../inventory/economicOwnership";
 import { TRPCError } from "@trpc/server";
 import Decimal from "decimal.js";
-import { and, asc, desc, eq, inArray, like, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, like, ne, sql } from "drizzle-orm";
 import {
   branchStock,
   goodsReceiptAccountingLinks,
@@ -36,6 +37,7 @@ import { money, round2, toDateStr, toDbMoney } from "../money";
 import { nextCounterValue } from "../numbering";
 import { assertPeriodOpen } from "../periodLockService";
 import { withTx, type Actor } from "../tx";
+import { logAuditTx } from "../auditService";
 import {
   postGoodsReceiptGrniTx,
   postGoodsReceiptReversalTx,
@@ -1668,6 +1670,37 @@ export async function decideGoodsReceiptReversal(
         appliedAt: decidedAt,
       })
       .where(eq(goodsReceiptReversalRequests.id, input.requestId));
+    // إنهاء أي طلبات عكس استلام شقيقة معلّقة على نفس إذن الاستلام بعد انتقاله
+    const siblingPending = await tx
+      .select({ id: goodsReceiptReversalRequests.id })
+      .from(goodsReceiptReversalRequests)
+      .where(
+        and(
+          eq(goodsReceiptReversalRequests.goodsReceiptId, Number(receipt.id)),
+          eq(goodsReceiptReversalRequests.status, "PENDING"),
+          ne(goodsReceiptReversalRequests.id, input.requestId),
+        ),
+      )
+      .for("update");
+    const staleReason = "انتهت صلاحية الطلب تلقائياً بعد اعتماد عكس آخر على إذن الاستلام";
+    for (const sibling of siblingPending) {
+      const siblingId = Number(sibling.id);
+      await tx
+        .update(goodsReceiptReversalRequests)
+        .set({
+          status: "STALE",
+          pendingGuard: null,
+          reviewedBy: actor.userId,
+          reviewedAt: decidedAt,
+          reviewReason: staleReason,
+          decisionKey: `STALE-GRN:${receipt.id}:${siblingId}:${decisionKey.slice(0, 48)}`,
+          decisionHash: sha256(
+            stableCanonical({ requestId: siblingId, action: "STALE", reviewReason: staleReason }),
+          ),
+          appliedAt: null,
+        })
+        .where(eq(goodsReceiptReversalRequests.id, siblingId));
+    }
     return {
       requestId: input.requestId,
       reversalId,
@@ -1835,4 +1868,98 @@ export async function listPendingGoodsReceiptReversals(
         .orderBy(asc(goodsReceiptReversalRequests.requestedAt)),
     { gate: "NONE" },
   );
+}
+
+/** سحب ذاتي من المنشئ لطلب عكس إذن استلام معلّق قبل الاعتماد (بلا أثر مخزني أو دفتري). */
+export async function withdrawGoodsReceiptReversal(
+  input: { requestId: number; reason?: string | null },
+  actor: Actor,
+) {
+  const withdrawReason = (
+    input.reason?.trim() || "سحب طلب عكس الاستلام من المنشئ قبل الاعتماد"
+  ).slice(0, 500);
+  return withTx(async (tx) => {
+    const request = (
+      await tx
+        .select()
+        .from(goodsReceiptReversalRequests)
+        .where(eq(goodsReceiptReversalRequests.id, input.requestId))
+        .for("update")
+        .limit(1)
+    )[0];
+    if (!request) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر سحب طلب عكس إذن الاستلام",
+          why: `طلب عكس الاستلام رقم ${input.requestId} غير موجود`,
+          doThis: "حدّث قائمة طلبات عكس أذون الاستلام المعلّقة",
+        }),
+      });
+    }
+    assertPurchaseBranch(request, actor);
+    if (request.status !== "PENDING") {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذّر سحب طلب عكس إذن الاستلام",
+          why: "الطلب لم يعد معلّقاً وقد حُسم مسبقاً",
+          doThis: "حدّث القائمة لعرض الحالة النهائية للطلب",
+        }),
+      });
+    }
+    if (Number(request.requestedBy) !== actor.userId) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذّر سحب طلب عكس إذن الاستلام",
+          why: "سحب الطلب متاح لمنشئ الطلب نفسه فقط قبل الاعتماد",
+          doThis: "استخدم زر الرفض بصلاحية مراجع مستقل أو اطلب من منشئ الطلب سحبه",
+        }),
+      });
+    }
+    const now = new Date();
+    const withdrawKey = `WITHDRAW-GRN:${input.requestId}:${randomUUID().slice(0, 16)}`;
+    const withdrawHash = sha256(
+      stableCanonical({
+        requestId: input.requestId,
+        action: "WITHDRAW",
+        reviewReason: withdrawReason,
+      }),
+    );
+
+    await tx
+      .update(goodsReceiptReversalRequests)
+      .set({
+        status: "REJECTED",
+        pendingGuard: null,
+        reviewedBy: actor.userId,
+        reviewedAt: now,
+        reviewReason: withdrawReason,
+        decisionKey: withdrawKey,
+        decisionHash: withdrawHash,
+        appliedAt: null,
+      })
+      .where(eq(goodsReceiptReversalRequests.id, input.requestId));
+
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: Number(request.branchId) },
+      {
+        action: "goodsReceipt.reversalRequest.withdraw",
+        entityType: "goodsReceiptReversalRequest",
+        entityId: input.requestId,
+        branchId: Number(request.branchId),
+        oldValue: { status: "PENDING", goodsReceiptId: Number(request.goodsReceiptId) },
+        newValue: { status: "REJECTED", withdrawnByMaker: true, reason: withdrawReason },
+      },
+    );
+
+    return {
+      requestId: input.requestId,
+      goodsReceiptId: Number(request.goodsReceiptId),
+      status: "REJECTED" as const,
+      withdrawn: true as const,
+    };
+  });
 }

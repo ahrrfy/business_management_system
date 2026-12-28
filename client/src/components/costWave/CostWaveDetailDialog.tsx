@@ -14,6 +14,7 @@ import {
   CheckCircle2,
   FileCheck2,
   ShieldCheck,
+  Undo2,
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -108,6 +109,14 @@ export function CostWaveDetailDialog({
     },
     onError: (error) => toast.error(error.message),
   });
+  const withdraw = trpc.inventory.withdrawCostWave.useMutation({
+    onSuccess: async () => {
+      setRejectionReason("");
+      await refresh();
+      toast.success("تم سحب موجة التكلفة المعلّقة وتحرير الأصناف المحجوزة");
+    },
+    onError: (error) => toast.error(error.message),
+  });
 
   const itemColumns = COST_WAVE_ITEM_COLUMNS;
 
@@ -121,12 +130,32 @@ export function CostWaveDetailDialog({
     (row) => Number(row.approverId) === Number(me.data?.id),
   );
   const isCreator = Number(data?.wave.createdBy) === Number(me.data?.id);
+  const canWithdraw =
+    data?.wave.status === "PENDING_APPROVAL" &&
+    (isCreator || Boolean(me.data?.isOwner));
   const ownerCanFinalizeCreatedWave =
     Boolean(me.data?.isOwner) && Number(data?.wave.approvalCount ?? 0) >= 1;
   const canDecide =
     data?.wave.status === "PENDING_APPROVAL" &&
     (!isCreator || ownerCanFinalizeCreatedWave) &&
     !alreadyDecided;
+
+  async function withdrawNow() {
+    if (!data || !canOperation("inventory.withdrawCostWave")) return;
+    const ok = await confirm({
+      variant: "warning",
+      title: `سحب موجة التكلفة #${data.wave.id}`,
+      description:
+        "سيتم إلغاء الموجة المعلّقة دون أي أثر على التكاليف وتحرير جميع الأصناف المرتبطة بها فوراً.",
+      confirmText: "تأكيد سحب الموجة",
+    });
+    if (ok) {
+      withdraw.mutate({
+        id: data.wave.id,
+        reason: rejectionReason.trim() || undefined,
+      });
+    }
+  }
 
   async function approveNow() {
     if (!data) return;
@@ -289,7 +318,7 @@ export function CostWaveDetailDialog({
                 <div className="flex flex-wrap items-end gap-2">
                   <Button
                     onClick={approveNow}
-                    disabled={!canOperation("inventory.approveCostWave") || (approve.isPending || reject.isPending)}
+                    disabled={!canOperation("inventory.approveCostWave") || (approve.isPending || reject.isPending || withdraw.isPending)}
                   >
                     <CheckCircle2 aria-hidden />
                     {approve.isPending
@@ -304,7 +333,8 @@ export function CostWaveDetailDialog({
                       !canOperation("inventory.rejectCostWave") || (rejectionReason.trim().length <
                         COST_WAVE_MIN_REASON_LENGTH ||
                       approve.isPending ||
-                      reject.isPending)
+                      reject.isPending ||
+                      withdraw.isPending)
                     }
                     onClick={() =>
                       (canOperation("inventory.rejectCostWave") && reject.mutate({
@@ -317,6 +347,43 @@ export function CostWaveDetailDialog({
                     {reject.isPending
                       ? ACTION_LABELS.processing
                       : ACTION_LABELS.reject}
+                  </Button>
+                  {canWithdraw && canOperation("inventory.withdrawCostWave") && (
+                    <Button
+                      variant="outline"
+                      disabled={approve.isPending || reject.isPending || withdraw.isPending}
+                      onClick={() => void withdrawNow()}
+                    >
+                      <Undo2 aria-hidden />{" "}
+                      {withdraw.isPending ? ACTION_LABELS.processing : "سحب الموجة"}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {!canDecide && canWithdraw && canOperation("inventory.withdrawCostWave") && (
+              <div className="grid gap-3 rounded-md border p-3 md:grid-cols-[1fr_auto]">
+                <div className="space-y-1.5">
+                  <label htmlFor="cost-wave-withdraw-reason" className="text-sm font-medium">
+                    سبب سحب الموجة (اختياري)
+                  </label>
+                  <Textarea
+                    id="cost-wave-withdraw-reason"
+                    value={rejectionReason}
+                    onChange={(event) => setRejectionReason(event.target.value)}
+                    placeholder="اكتب سبب سحب الموجة قبل التطبيق إن رغبت"
+                    maxLength={COST_WAVE_MAX_REASON_LENGTH}
+                  />
+                </div>
+                <div className="flex items-end">
+                  <Button
+                    variant="outline"
+                    disabled={withdraw.isPending}
+                    onClick={() => void withdrawNow()}
+                  >
+                    <Undo2 aria-hidden />{" "}
+                    {withdraw.isPending ? ACTION_LABELS.processing : "سحب الموجة المعلّقة"}
                   </Button>
                 </div>
               </div>

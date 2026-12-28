@@ -75,9 +75,11 @@ export function GoodsReceiptReversalGovernanceWorkspace({
   detailReversals,
   detailAccountingLinks,
   detailLoading,
+  withdrawPending = false,
   onRequestReversal,
   onRecreateAfterReversal,
   onDecideReversal,
+  onWithdrawReversal,
 }: {
   operationUser?: OperationUser | null;
   receipts: GoodsReceiptListRow[];
@@ -92,6 +94,7 @@ export function GoodsReceiptReversalGovernanceWorkspace({
   onRetryPending: () => void;
   requestPending: boolean;
   decisionPending: boolean;
+  withdrawPending?: boolean;
   recreatePending?: boolean;
   selectedReceiptId: number | null;
   onSelectReceipt: (receiptId: number | null) => void;
@@ -124,6 +127,7 @@ export function GoodsReceiptReversalGovernanceWorkspace({
     notes?: string | null;
   }) => Promise<unknown>;
   onDecideReversal: Parameters<typeof GovernanceApprovalQueue>[0]["onDecide"];
+  onWithdrawReversal?: Parameters<typeof GovernanceApprovalQueue>[0]["onWithdraw"];
 }) {
   const can = (path: string) =>
     operationUser == null || canLifecycleOperation(operationUser, path, true);
@@ -325,8 +329,10 @@ export function GoodsReceiptReversalGovernanceWorkspace({
         loading={pendingLoading}
         error={pendingError}
         pending={decisionPending}
+        withdrawPending={withdrawPending}
         onRetry={onRetryPending}
         onDecide={onDecideReversal}
+        onWithdraw={onWithdrawReversal}
       />
 
       <Dialog

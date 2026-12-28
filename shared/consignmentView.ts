@@ -86,6 +86,7 @@ export function deriveConsignmentView(
   // (درس [[read-every-writer-before-you-rely-on-a-field]]: اقرأ مَن يكتب الحقل قبل البناء عليه.)
   if (!LIVE_STATUSES.includes(r.status as (typeof LIVE_STATUSES)[number]))
     return "CLOSED";
+  if (r.parcelStatus === "RETURNED") return "RETURN_DECLARED";
   if (r.parcelStatus === "FAILED") return "FAILED";
   // سُلِّم فعلاً والإغلاق لم يكتمل ⇒ النقد بيد الجهة بانتظار التوريد (الحيّ هنا DISPATCHED/PARTIAL).
   if (r.parcelStatus === "DELIVERED") return "DELIVERED_AWAITING_REMIT";

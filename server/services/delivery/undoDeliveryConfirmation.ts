@@ -29,6 +29,7 @@ import {
   deliveryEvents,
   deliveryLedgerEntries,
   deliveryParties,
+  deliveryRemittanceLines,
   invoices,
   loyaltyAccounts,
   loyaltyLedgerEntries,
@@ -238,6 +239,17 @@ export async function undoDeliveryConfirmation(
       });
     }
 
+    if (cn.returnDeclaredAt != null) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: `لا يمكن التراجع عن تأكيد التسليم للإرسالية ${cn.consignmentNumber} لوجود إعلان رجوع نشط`,
+          why: "أُعلن رجوع الإرسالية مسبقاً؛ التراجع عن التسليم مع إعلان رجوع نشط يكسر توازن العهدة.",
+          doThis: "تراجع عن إعلان الرجوع أولاً أو استكمل استلام المرتجع الرسمي.",
+        }),
+      });
+    }
+
     // حارس الفترة المحاسبية + العمولات المعتمدة
     await assertPeriodOpen(tx, cn.courierDeliveredAt);
     const deliveryPeriod = periodOfDate(cn.courierDeliveredAt);
@@ -262,14 +274,21 @@ export async function undoDeliveryConfirmation(
       });
     }
 
-    // حارس غياب أي توريد أو سداد كاونتري أو تسوية أجرة
+    // حارس غياب أي توريد أو سداد كاونتري أو تسوية أجرة (نسمح بـ SETTLED فقط عند صفر تحصيل وصفر سداد وصفر توريد مثل التسليم المدفوع مسبقاً أو عجز 100%)
+    const [existingRemitLine] = await tx
+      .select({ id: deliveryRemittanceLines.id })
+      .from(deliveryRemittanceLines)
+      .where(eq(deliveryRemittanceLines.consignmentId, consignmentId))
+      .limit(1);
     if (
       money(cn.collectedAmount ?? 0).gt(0) ||
       money(cn.counterSettledAmount ?? 0).gt(0) ||
       cn.feeSettledAt != null ||
-      cn.moneyStatus === "SETTLED" ||
+      cn.remittanceId != null ||
+      existingRemitLine != null ||
       cn.moneyStatus === "PARTIAL" ||
-      cn.status === "PARTIAL"
+      cn.status === "PARTIAL" ||
+      cn.status === "WRITTEN_OFF"
     ) {
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
@@ -491,6 +510,17 @@ export async function undoDeliveryConfirmation(
           notes: `عكس عجز تحصيل بعد التراجع عن تأكيد التسليم — ${reason}`,
         });
       }
+      // استعادة تعرّض COD الأصلي كي لا ينخفض الرصيد المتبقي تحت الصفر عند إعادة التسليم أو الإلغاء
+      await appendDeliveryLedgerEntry(tx, {
+        eventKey: `CN:${consignmentId}:COD_ASSIGNED:UNDO_RESTORE:U${undoCycle}`,
+        partyId: Number(cn.partyId),
+        consignmentId,
+        branchId: Number(cn.branchId),
+        entryType: "COD_ASSIGNED",
+        amount: toDbMoney(totalReversedCustody),
+        actorUserId: actor.userId,
+        notes: `استعادة تعرّض COD بعد التراجع عن تأكيد التسليم — ${reason}`,
+      });
     }
 
     // (3) عكس تحصيلات الأجور الإضافية المرتبطة بالتأكيد

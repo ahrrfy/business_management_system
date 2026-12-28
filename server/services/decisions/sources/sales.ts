@@ -496,28 +496,38 @@ export const workOrderCancellationRefundSource: DecisionSource = {
   key: "workOrder.cancellationRefund",
   kinds: ["workOrder.cancellationRefund.approve"],
   gate: { type: "OWNER" },
-  supportedActions: ["APPROVE"],
+  supportedActions: ["APPROVE", "REJECT"],
   async list(actor, scope) {
-    const rows = await listPendingWorkOrderCancellationRefunds(serviceActor(actor));
+    const allRows = await listPendingWorkOrderCancellationRefunds(serviceActor(actor));
+    // إظهار الطلبات المعلّقة فعلياً فقط (تطابق freshness) حتى لا تبقى صفوف FAILED/REJECTED عالقة في «مطلوب مني الآن».
+    const rows = allRows.filter(
+      (r) => r.status === "PENDING" && r.approvalStatus === "PENDING_APPROVAL",
+    );
     const db = requireDb();
-    const woRows = rows.length
-      ? await db.select({ id: workOrders.id, branchId: workOrders.branchId }).from(workOrders).where(inArray(workOrders.id, ids(rows.map((r) => r.workOrderId))))
+    const woIds = ids(rows.map((r) => r.workOrderId));
+    const woRows = woIds.length
+      ? await db.select({ id: workOrders.id, branchId: workOrders.branchId }).from(workOrders).where(inArray(workOrders.id, woIds))
       : [];
     const branchByWo = new Map(woRows.map((w) => [Number(w.id), Number(w.branchId)]));
-    const branches = await branchNames(db, ids(woRows.map((w) => w.branchId)));
+    const resolvedBranchIds = ids(
+      rows.map((r) => (r.branchId != null ? Number(r.branchId) : branchByWo.get(Number(r.workOrderId)) ?? null)),
+    );
+    const branches = await branchNames(db, resolvedBranchIds);
     return rows
       .filter((r) => {
-        const b = branchByWo.get(Number(r.workOrderId));
+        const b = r.branchId != null ? Number(r.branchId) : (branchByWo.get(Number(r.workOrderId)) ?? null);
         return scope.branchIds ? b != null && scope.branchIds.includes(b) : true;
       })
       .map((r) => {
-        const branchId = branchByWo.get(Number(r.workOrderId)) ?? null;
+        const branchId = r.branchId != null ? Number(r.branchId) : (branchByWo.get(Number(r.workOrderId)) ?? null);
         const methodLabel = paymentMethodCompact(r.paymentMethod);
         return buildRow(
           {
             kind: "workOrder.cancellationRefund.approve",
             id: Number(r.receiptId),
-            title: `رد عربون الغاء امر شغل ${r.orderNumber} · ${methodLabel}`,
+            title: r.workOrderId != null
+              ? `رد عربون الغاء امر شغل ${r.orderNumber} · ${methodLabel}`
+              : `رد عربون مسودة ${r.orderNumber ?? `#${r.receiptId}`} · ${methodLabel}`,
             subkind: methodLabel,
             party: r.customerName,
             amount: r.amount,
@@ -529,8 +539,8 @@ export const workOrderCancellationRefundSource: DecisionSource = {
             summaryItems: [{ label: r.description ?? "رد عربون", unitPrice: r.amount }],
             reason: r.description,
             hrefId: Number(r.receiptId),
-            allowedActions: ["APPROVE"],
-            rejectReason: "NOT_SUPPORTED",
+            allowedActions: ["APPROVE", "REJECT"],
+            rejectReason: "REQUIRED",
             requiredReference: { key: "confirmationReference", label: "مرجع تنفيذ الاسترداد الخارجي (جهاز الدفع/البنك)", minLength: 3 },
             trigger: "MONEY_OUT",
           },
@@ -546,6 +556,28 @@ export const workOrderCancellationRefundSource: DecisionSource = {
   async decide(input, actor, options) {
     const audit = options.audit as Parameters<typeof approveWorkOrderCancellationRefund>[3] | undefined;
     if (!audit) throw new Error("audit context required for cancellation refund approval");
+    if (input.action === "REJECT") {
+      const [row] = await requireDb()
+        .select({ internalNote: receipts.internalNote })
+        .from(receipts)
+        .where(eq(receipts.id, input.id))
+        .limit(1);
+      const cleanNote = String(row?.internalNote ?? "").split(":REPLACED_BY:")[0]!;
+      const canDismiss =
+        cleanNote.startsWith("WORK_ORDER_CUSTOMER_REFUND:DRAFT_DEPOSIT:") ||
+        cleanNote.endsWith(":DEFERRED_APPLY");
+      await approveWorkOrderCancellationRefund(input.id, serviceActor(actor), "", audit, {
+        mode: canDismiss ? "DISMISS" : "REJECT",
+        reason: input.reason ?? "",
+      });
+      return decided(
+        input,
+        "REJECTED",
+        canDismiss
+          ? `طلب رد العربون (ايصال ${input.id}): أُغلق بلا صرف وحُفظ السبب.`
+          : `طلب رد العربون (ايصال ${input.id}): سُجل رفض التحويل الخارجي وأُتيح المسار النقدي البديل.`,
+      );
+    }
     await approveWorkOrderCancellationRefund(input.id, serviceActor(actor), input.reference ?? "", audit);
     return decided(input, "EXECUTED", `رد العربون (ايصال ${input.id}): اعتُمد بمرجع التنفيذ الخارجي وسُجّل صرفه.`);
   },

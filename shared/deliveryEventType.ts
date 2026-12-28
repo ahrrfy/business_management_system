@@ -44,6 +44,7 @@ export const DELIVERY_EVENT_TYPES = [
   "OUT_FOR_DELIVERY",
   /** `courier.ts` — وصل الزبون وانتقلت المسؤوليّة. */
   "DELIVERED",
+  "DELIVERY_CONFIRMATION_UNDONE",
   "PARTIAL_DELIVERY_SCOPE_CORRECTED",
   /** بوّابة المندوب / `staffTransition.ts` — حاول فتعذّر. */
   "FAILED",
@@ -67,6 +68,8 @@ export const DELIVERY_EVENT_TYPES = [
   "MONEY_PARTIAL",
   /** `remittance.ts` — توريدٌ أغلق مال الطرد. */
   "MONEY_SETTLED",
+  /** `remittance.ts` — عكس سند توريد موثّق. */
+  "REMITTANCE_REVERSED",
   /** `settle.ts` — شُطب العجز باعتمادٍ ثانٍ. */
   "MONEY_WRITTEN_OFF",
 
@@ -112,6 +115,7 @@ export const DELIVERY_EVENT_LABEL: Readonly<Record<DeliveryEventType, string>> =
   PICKED_UP: "التقط الطرد",
   OUT_FOR_DELIVERY: "خرج للتوصيل",
   DELIVERED: "سلم",
+  DELIVERY_CONFIRMATION_UNDONE: "تراجع عن تأكيد التسليم",
   PARTIAL_DELIVERY_SCOPE_CORRECTED: "تسوية تسليم ومرتجع جزئي",
   FAILED: "تعذر التسليم",
   PARCEL_FAILED: "أرجع الطرد من عهدة السائق",
@@ -122,6 +126,7 @@ export const DELIVERY_EVENT_LABEL: Readonly<Record<DeliveryEventType, string>> =
   STATEMENT_DIFFERENCE: "توثيق فرق كشف الشركة",
   MONEY_PARTIAL: "توريد جزئي للنقد",
   MONEY_SETTLED: "توريد كامل للنقد",
+  REMITTANCE_REVERSED: "عكس سند التوريد",
   MONEY_WRITTEN_OFF: "شطب عجزه",
   STALE_ESCALATED: "متصعد لركوده",
   WORKFLOW_RETURN_RECEIVED: "استلم الطرد الراجع وفحصت عهدته",

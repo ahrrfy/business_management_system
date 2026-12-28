@@ -250,6 +250,20 @@ export default function SupplierPaymentsGovernance() {
     },
     onError: (error) => notify.err(error),
   });
+  const withdrawPayment = trpc.supplierPayments.withdrawPayment.useMutation({
+    onSuccess: async () => {
+      notify.ok("تم سحب طلب سداد المورد وتحرير الفواتير المحجوزة");
+      await invalidateAll();
+    },
+    onError: (error) => notify.err(error),
+  });
+  const withdrawRefund = trpc.supplierPayments.withdrawRefund.useMutation({
+    onSuccess: async () => {
+      notify.ok("تم سحب طلب استرداد دفعة المورد المعلّق");
+      await invalidateAll();
+    },
+    onError: (error) => notify.err(error),
+  });
 
   return (
     <div className="space-y-2.5">
@@ -353,10 +367,13 @@ export default function SupplierPaymentsGovernance() {
           onLoadMoreRefundSources={() => void refundSourcesQuery.fetchNextPage()}
           requestPending={requestPayment.isPending || requestRefund.isPending}
           decisionPending={decidePayment.isPending || decideRefund.isPending}
+          withdrawPending={withdrawPayment.isPending || withdrawRefund.isPending}
           onRequestPayment={(input) => requestPayment.mutateAsync(input)}
           onRequestRefund={(input) => requestRefund.mutateAsync(input)}
           onDecidePayment={(input) => decidePayment.mutateAsync(input)}
           onDecideRefund={(input) => decideRefund.mutateAsync(input)}
+          onWithdrawPayment={(input) => withdrawPayment.mutateAsync(input)}
+          onWithdrawRefund={(input) => withdrawRefund.mutateAsync(input)}
           pendingPaymentLoading={pendingPaymentsQuery.isLoading}
           pendingRefundLoading={pendingRefundsQuery.isLoading}
           pendingPaymentError={pendingPaymentsQuery.error}

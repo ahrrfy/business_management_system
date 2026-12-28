@@ -52,7 +52,7 @@ export function ConvertShortfallToAdvanceDialog({
 
   const amountVal = moneyInput(amount);
   const deductionVal = moneyInput(monthlyDeduction);
-  const missingLinkedUser = party.userId == null;
+  const missingLinkedUser = !party.hasLinkedDriverUser && party.userId == null;
   const amountValid =
     /^\d+(\.\d{1,2})?$/.test(amount) && amountVal.gt(0);
   const deductionValid =

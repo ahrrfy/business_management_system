@@ -61,7 +61,10 @@ import {
   deliveryRemitIntent,
 } from "../delivery/posting";
 import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
-import { settleAssignedChargeAtCounterTx } from "./chargeDelivery";
+import {
+  activeConsignmentAssignedChargeIdsTx,
+  settleAssignedChargeAtCounterTx,
+} from "./chargeDelivery";
 import {
   appendDeliveryEvent,
   appendDeliveryLedgerEntry,
@@ -639,6 +642,227 @@ export function completeFulfillmentCharge(
         evidence,
         legacyPostedAt: row.legacyPostedAt,
       });
+      return projectFulfillmentChargeCost(
+        await loadFulfillmentChargeTx(tx, row.id, actor),
+        costVisible,
+      );
+    }),
+  );
+}
+
+/**
+ * Cancel a DRAFT fulfillment charge (zero GL) or an unpaid APPROVED charge
+ * (paidAmount = 0 && payeePaidAmount = 0, reversing accrual/cost GL entries).
+ */
+export function cancelFulfillmentCharge(
+  input: Transition & { reason: string },
+  actor: Actor,
+) {
+  return retryOnDup(() =>
+    withTx(async (tx) => {
+      await assertChargeOperationTx(tx, actor, "cancel", false);
+      const reason = input.reason.trim();
+      if (reason.length < 5 || reason.length > 2000)
+        throw fulfillmentError(
+          "سبب إلغاء مستند الأجر مطلوب (من 5 إلى 2000 محرف)",
+        );
+      const previewRow = await loadFulfillmentChargeTx(tx, input.id, actor);
+      const costVisible = await fulfillmentCostVisibleTx(tx, actor);
+      const ctx = context("cancel", input, actor, previewRow.branchId);
+      if (await findFulfillmentReplayTx(tx, ctx))
+        return projectFulfillmentChargeCost(
+          await loadFulfillmentChargeTx(tx, previewRow.id, actor),
+          costVisible,
+        );
+      // C-03 lock order: invoice -> fulfillmentCharge
+      await lockChargeInvoiceIfPresentTx(tx, previewRow.invoiceId);
+      const row = await loadFulfillmentChargeTx(tx, input.id, actor, {
+        lock: true,
+      });
+      if (await findFulfillmentReplayTx(tx, ctx))
+        return projectFulfillmentChargeCost(row, costVisible);
+      assertFulfillmentVersion(row, input.expectedVersion);
+      if (row.status === "CANCELLED")
+        throw fulfillmentError("مستند الأجر ملغى مسبقاً", "CONFLICT");
+      if (row.status === "COMPLETED")
+        throw fulfillmentError(
+          "لا يُلغى مستند أجر مكتمل؛ استخدم مسار الرد الموثق لمعالجة المبالغ المقبوضة",
+          "CONFLICT",
+        );
+      if (row.status !== "DRAFT" && row.status !== "APPROVED")
+        throw fulfillmentError("حالة مستند الأجر لا تقبل الإلغاء", "CONFLICT");
+
+      const previousStatus = row.status;
+      let reversedAmount = "0.00";
+      let reversedCost = "0.00";
+
+      if (row.status === "APPROVED") {
+        await assertChargeOperationTx(tx, actor, "cancel", true);
+        if (money(row.externalCost).gt(0) && !costVisible)
+          throw fulfillmentError(
+            "إلغاء أجر معتمد بتكلفة خارجية يتطلب صلاحية عرض التكلفة والربح الحالية",
+            "FORBIDDEN",
+          );
+        const [existingPayment] = await tx
+          .select({ id: fulfillmentChargePayments.id })
+          .from(fulfillmentChargePayments)
+          .where(eq(fulfillmentChargePayments.chargeId, row.id))
+          .limit(1);
+        if (
+          money(row.paidAmount).gt(0) ||
+          money(row.refundedAmount).gt(0) ||
+          money(row.payeePaidAmount).gt(0) ||
+          existingPayment != null
+        )
+          throw fulfillmentError(
+            "لا يُلغى أجر عليه حركات قبض أو رد أو سداد مستفيد؛ استخدم مسار الرد الموثق",
+            "CONFLICT",
+          );
+        const assigned = await activeConsignmentAssignedChargeIdsTx(tx, [
+          row.id,
+        ]);
+        if (assigned.has(row.id))
+          throw fulfillmentError(
+            "الأجر مُسند حالياً إلى إرسالية توصيل نشطة؛ ألغِ الإسناد أو استلم الرجعة أولاً قبل إلغاء الأجر",
+            "CONFLICT",
+          );
+        if (row.invoiceId != null) {
+          const [activeInvoiceCn] = await tx
+            .select({ id: deliveryConsignments.id })
+            .from(deliveryConsignments)
+            .where(
+              and(
+                eq(deliveryConsignments.invoiceId, row.invoiceId),
+                sql`${deliveryConsignments.status} NOT IN ('CANCELLED','RETURNED','WRITTEN_OFF','SETTLED')`,
+                sql`${deliveryConsignments.parcelStatus} NOT IN ('DELIVERED','CANCELLED','RETURNED')`,
+              ),
+            )
+            .limit(1);
+          if (activeInvoiceCn)
+            throw fulfillmentError(
+              "الفاتورة المرتبطة بالأجر قيد التوصيل حالياً؛ لا يُلغى الأجر أثناء وجود إرسالية مفتوحة",
+              "CONFLICT",
+            );
+        }
+
+        if (money(row.amount).gt(0)) {
+          const accrualKey = `FULFILLMENT_CHARGE_ACCRUAL:${row.id}`;
+          const cancelKey = `FULFILLMENT_CHARGE_CANCEL:${row.id}`;
+          const [accrualEntry] = await tx
+            .select({ id: accountingEntries.id })
+            .from(accountingEntries)
+            .where(eq(accountingEntries.dedupeKey, accrualKey))
+            .limit(1);
+          const [cancelEntry] = await tx
+            .select({ id: accountingEntries.id })
+            .from(accountingEntries)
+            .where(eq(accountingEntries.dedupeKey, cancelKey))
+            .limit(1);
+          if (accrualEntry && !cancelEntry) {
+            const amount = money(row.amount);
+            const recognized = !!row.legacyPostedAt;
+            const debit =
+              row.category === "PASS_THROUGH"
+                ? "OTHER_LIABILITY"
+                : !recognized &&
+                    (row.category === "SERVICE" ||
+                      row.category === "OUTSOURCED")
+                  ? "DEFERRED_REVENUE"
+                  : "OTHER_REVENUE";
+            const revenue =
+              row.category === "PASS_THROUGH" || !recognized
+                ? zero()
+                : amount.negated();
+            await postEntry(tx, {
+              entryType: "ADJUST",
+              branchId: row.branchId,
+              customerId: row.customerId,
+              invoiceId: row.invoiceId,
+              amount: amount.negated(),
+              revenue,
+              profit: revenue,
+              createdBy: actor.userId,
+              dedupeKey: cancelKey,
+              notes: `إلغاء أجر غير مسدد: ${reason}`,
+              postingIntent: chargeCreditIntent(
+                row.category,
+                amount,
+                recognized,
+              ),
+              postingSourceComponents: {
+                roleDebits: { [debit]: toDbMoney(amount) },
+                roleCredits: { AR: toDbMoney(amount) },
+              },
+            });
+            if (row.customerId)
+              await adjustCustomerBalance(tx, row.customerId, amount.negated());
+            reversedAmount = toDbMoney(amount);
+          }
+        }
+
+        if (money(row.externalCost).gt(0)) {
+          const costKey = `FULFILLMENT_CHARGE_COST:${row.id}`;
+          const revKey = `FULFILLMENT_CHARGE_COST_REV:${row.id}`;
+          const [accruedCost] = await tx
+            .select({ id: accountingEntries.id })
+            .from(accountingEntries)
+            .where(eq(accountingEntries.dedupeKey, costKey))
+            .limit(1);
+          const [reversedCostEntry] = await tx
+            .select({ id: accountingEntries.id })
+            .from(accountingEntries)
+            .where(eq(accountingEntries.dedupeKey, revKey))
+            .limit(1);
+          if (accruedCost && !reversedCostEntry) {
+            const payable = chargePayableRole(row);
+            const costAmt = money(row.externalCost);
+            await postEntry(tx, {
+              entryType: "ADJUST",
+              branchId: row.branchId,
+              supplierId: row.payeeSupplierId,
+              deliveryPartyId: row.payeePartyId,
+              amount: costAmt.negated(),
+              cost: costAmt.negated(),
+              profit: costAmt,
+              createdBy: actor.userId,
+              dedupeKey: revKey,
+              notes: `عكس تكلفة أجر ملغى: ${reason}`,
+              postingIntent: chargeCostReversalIntent(costAmt, payable),
+              postingSourceComponents: {
+                roleDebits: { [payable]: toDbMoney(costAmt) },
+                roleCredits: { OPERATING_EXPENSE: toDbMoney(costAmt) },
+              },
+            });
+            if (row.payeeSupplierId)
+              await adjustSupplierBalance(
+                tx,
+                row.payeeSupplierId,
+                costAmt.negated(),
+              );
+            reversedCost = toDbMoney(costAmt);
+          }
+        }
+      }
+
+      await tx
+        .update(fulfillmentCharges)
+        .set({
+          status: "CANCELLED",
+          cancelledBy: actor.userId,
+          cancelledAt: new Date(),
+          reason,
+          version: row.version + 1,
+        })
+        .where(eq(fulfillmentCharges.id, row.id));
+      await recordFulfillmentMutationTx(tx, ctx, row.id);
+      await audit(tx, actor, "cancel", row, {
+        previousStatus,
+        reason,
+        reversedAmount,
+        reversedCost,
+      });
+      if (row.invoiceId != null)
+        await syncInvoiceSadaqahInTx(tx, Number(row.invoiceId), actor.userId);
       return projectFulfillmentChargeCost(
         await loadFulfillmentChargeTx(tx, row.id, actor),
         costVisible,
@@ -1703,7 +1927,7 @@ export function collectFulfillmentCharges(
         if (
           (await findIdempotentRefId(
             tx,
-            `charge.collect.split.${input.branchId}`,
+            `fulfillment.charge.collect.split.${input.branchId}`,
             input.clientRequestId,
           )) != null
         ) {
@@ -1727,7 +1951,7 @@ export function collectFulfillmentCharges(
       if (
         (await findIdempotentRefId(
           tx,
-          `charge.collect.${input.branchId}`,
+          `fulfillment.charge.collect.${input.branchId}`,
           input.clientRequestId,
         )) != null
       ) {
@@ -2112,10 +2336,24 @@ export async function refundFulfillmentChargeInTx(
     clientRequestId: input.clientRequestId,
     sourceHash: ctx.sourceHash,
   });
+  const nextRefunded = money(row.refundedAmount).plus(amount);
+  const autoCompletePassThrough =
+    row.status === "APPROVED" &&
+    row.category === "PASS_THROUGH" &&
+    money(row.paidAmount).eq(money(row.amount)) &&
+    nextRefunded.plus(row.payeePaidAmount).eq(money(row.externalCost));
   await tx
     .update(fulfillmentCharges)
     .set({
-      refundedAmount: toDbMoney(money(row.refundedAmount).plus(amount)),
+      refundedAmount: toDbMoney(nextRefunded),
+      ...(autoCompletePassThrough
+        ? {
+            status: "COMPLETED" as const,
+            completedBy: actor.userId,
+            completedAt: new Date(),
+            completionEvidence: `اكتملت تسوية التحصيل بالنيابة بالرد للعميل بالإيصال #${receiptId}`,
+          }
+        : {}),
       version: row.version + 1,
     })
     .where(eq(fulfillmentCharges.id, row.id));
@@ -2892,7 +3130,7 @@ export function refundFulfillmentCourierExcess(
         payeeName: null,
         approvedBy: charge?.approvedBy ?? null,
       };
-      const ctx = context("courierExcessRefund", input, actor, row.branchId);
+      const ctx = context("cxRefund", input, actor, row.branchId);
       const replay = await findFulfillmentReplayTx(tx, ctx);
       if (replay) return { receiptId: replay };
       assertFulfillmentVersion(source, input.expectedVersion);
@@ -3224,10 +3462,31 @@ export function settleFulfillmentChargePayee(
         clientRequestId: input.clientRequestId,
         sourceHash: ctx.sourceHash,
       });
+      const nextPayeePaid = money(row.payeePaidAmount).plus(amount);
+      const autoComplete =
+        row.status === "APPROVED" &&
+        ((row.category === "SHOP_EXPENSE" &&
+          nextPayeePaid.eq(money(row.externalCost))) ||
+          (row.category === "PASS_THROUGH" &&
+            money(row.paidAmount).eq(money(row.amount)) &&
+            nextPayeePaid
+              .plus(row.refundedAmount)
+              .eq(money(row.externalCost))));
       await tx
         .update(fulfillmentCharges)
         .set({
-          payeePaidAmount: toDbMoney(money(row.payeePaidAmount).plus(amount)),
+          payeePaidAmount: toDbMoney(nextPayeePaid),
+          ...(autoComplete
+            ? {
+                status: "COMPLETED" as const,
+                completedBy: actor.userId,
+                completedAt: new Date(),
+                completionEvidence:
+                  row.category === "SHOP_EXPENSE"
+                    ? `اكتمل سداد مصروف المكتبة للمستفيد بالإيصال #${receiptId}`
+                    : `اكتمل تحصيل وسداد التحصيل بالنيابة بالإيصال #${receiptId}`,
+              }
+            : {}),
           version: row.version + 1,
         })
         .where(eq(fulfillmentCharges.id, row.id));

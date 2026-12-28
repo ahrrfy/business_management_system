@@ -19,6 +19,7 @@ import {
   getCardMovements,
   getCardSummary,
   listCardReconciliations,
+  reverseCardBatchSettlement,
   settleCardBatchToTreasury,
   type CardScope,
 } from "../services/cardAccountService";
@@ -138,6 +139,44 @@ export const cardAccountRouter = router({
           grossAmount: res.grossAmount,
           feeAmount: res.feeAmount,
           netTreasuryAmount: res.netTreasuryAmount,
+          cardBalanceAfter: res.cardBalanceAfter,
+          treasuryBalanceAfter: res.treasuryBalanceAfter,
+        },
+      });
+      return res;
+    }),
+
+  /** عكس تصفية دفعة بطاقة مصرفية (CBS-*) بقيد عكسي متوازن وإعادة الصافي من الخزينة لحساب البطاقة. */
+  reverseBatchSettlement: treasuryManagerProcedure
+    .use(requireAtomicPermission("treasury.card_account.reconcile"))
+    .input(
+      z.object({
+        settlementReference: z.string().trim().min(5).max(80),
+        reason: z.string().trim().min(5).max(300),
+        clientRequestId: z.string().trim().min(1).max(64),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const res = await retryOnDup(() =>
+        reverseCardBatchSettlement(input, {
+          userId: ctx.user.id,
+          role: ctx.user.role,
+          branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : null,
+          isOwner: Boolean(ctx.user.isOwner),
+        }),
+      );
+      await logAudit(ctx, {
+        action: "cardAccount.reverseBatchSettlement",
+        entityType: "receipt",
+        entityId: res.treasuryOutReceiptId,
+        branchId: res.branchId,
+        newValue: {
+          settlementReference: res.settlementReference,
+          reversalReference: res.reversalReference,
+          grossAmount: res.grossAmount,
+          feeAmount: res.feeAmount,
+          netTreasuryAmount: res.netTreasuryAmount,
+          reason: input.reason,
           cardBalanceAfter: res.cardBalanceAfter,
           treasuryBalanceAfter: res.treasuryBalanceAfter,
         },

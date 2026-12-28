@@ -21,6 +21,7 @@ import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { CheckCircle2, CircleAlert, RefreshCw, ShieldCheck, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { DigitalRefundTenderFields } from "@/components/digitalCards/DigitalRefundTenderFields";
+import { DismissWalletVarianceSection } from "@/components/digitalCards/DismissWalletVarianceSection";
 import type { DigitalRefundMethod, DigitalRefundTender } from "@shared/digitalPaymentSettlement";
 
 type Reconciliation = RouterOutputs["digitalCards"]["wallets"]["reconciliations"][number];
@@ -1059,14 +1060,27 @@ function ResolveVarianceDialog({
 
             {statement.isLoading && <LoadingState />}
             {!statement.isLoading && !pending && !active && (
-              <div className="space-y-2">
-                <label className="text-sm font-medium" htmlFor="variance-reason">سبب الاختلاف بعد مراجعة تقرير الجهاز</label>
-                <Textarea id="variance-reason" value={reason} onChange={(event) => setReason(event.target.value)} rows={3} placeholder="مثال: حركة شحن ظهرت في جهاز المزوّد ولم تكن مسجلة في النظام…" />
-                <Button size="sm" disabled={!digitalAccess.can("digitalCards.wallets.requestAdjustment") || (requestMut.isPending)} onClick={requestCorrection}>
-                  {requestMut.isPending ? ACTION_LABELS.sending : "إرسال طلب تصحيح"}
-                </Button>
-                <p className="text-xs text-muted-foreground">إرسال الطلب لا يغير الرصيد.</p>
-              </div>
+              <>
+                <div className="space-y-2">
+                  <label className="text-sm font-medium" htmlFor="variance-reason">سبب الاختلاف بعد مراجعة تقرير الجهاز</label>
+                  <Textarea id="variance-reason" value={reason} onChange={(event) => setReason(event.target.value)} rows={3} placeholder="مثال: حركة شحن ظهرت في جهاز المزوّد ولم تكن مسجلة في النظام…" />
+                  <Button size="sm" disabled={!digitalAccess.can("digitalCards.wallets.requestAdjustment") || (requestMut.isPending)} onClick={requestCorrection}>
+                    {requestMut.isPending ? ACTION_LABELS.sending : "إرسال طلب تصحيح"}
+                  </Button>
+                  <p className="text-xs text-muted-foreground">إرسال الطلب لا يغير الرصيد.</p>
+                </div>
+                <DismissWalletVarianceSection
+                  reconciliationId={Number(reconciliation.id)}
+                  businessDate={String(reconciliation.businessDate)}
+                  countedBy={reconciliation.countedBy}
+                  currentUserId={me.data?.id}
+                  isOwner={me.data?.isOwner === true}
+                  onDone={() => {
+                    invalidate();
+                    onClose();
+                  }}
+                />
+              </>
             )}
 
             {pending && (

@@ -475,9 +475,9 @@ describe("purchase-return fresh transaction authority", () => {
         "لا يمكن إرجاع الفاتورة كلياً أو جزئياً",
       ),
     });
-    expect(state.period).toHaveBeenCalledTimes(2);
-    expect(state.period).toHaveBeenNthCalledWith(
-      2,
+    // Wave 5.1: cart returns post on current date (new Date()), never deadlocking on closed historical invoiceDate.
+    expect(state.period).toHaveBeenCalledTimes(1);
+    expect(state.period).not.toHaveBeenCalledWith(
       expect.anything(),
       originalInvoiceDate,
     );

@@ -255,12 +255,16 @@ function assertAttemptActorAuthority(
       }),
     });
   }
-  if (row.confirmedBy == null || Number(row.confirmedBy) !== actor.userId) {
+  if (
+    row.confirmedBy == null ||
+    !allowedOwners.has(Number(row.confirmedBy)) ||
+    Number(row.confirmedBy) !== Number(row.createdBy)
+  ) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: appErrorMessage({
         what: "تعذّر إتمام القبض بهذا الإثبات",
-        why: "الإثبات لم يُثبَّت مؤكَّداً باسمك — الفتحُ وحده لا يكفي، والتأكيدُ هو ما يشهد بنجاح العملية لدى المزوّد",
+        why: "الإثبات لم يُثبَّت مؤكَّداً باسم صاحبه المخوَّل — الفتحُ وحده لا يكفي، والتأكيدُ هو ما يشهد بنجاح العملية لدى المزوّد",
         doThis: "اضغط «تأكيد نجاح الدفع لدى المزوّد» بعد ظهور العملية ناجحةً على الجهاز، ثمّ أعِد إتمام البيع",
       }),
     });

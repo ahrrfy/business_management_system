@@ -53,16 +53,18 @@ import {
 } from "../services/deliveryService";
 import {
   approveDeliveryCodWriteOff,
+  cancelDeliveryCodWriteOffRequest,
   listDeliveryCodWriteOffRequests,
   rejectDeliveryCodWriteOff,
   requestDeliveryCodWriteOff,
 } from "../services/delivery/writeoffRequests";
+import { reverseDeliveryRemittance } from "../services/delivery/remittance";
 import { declareConsignmentReturn, retractDeclaredReturn } from "../services/delivery/declaredReturn";
 import { undoDeliveryConfirmation } from "../services/delivery/undoDeliveryConfirmation";
 import { reconcileDeliveryCustomerAr } from "../services/delivery/reconcileDeliveryAr";
 import { cancelDeliveryAssignment } from "../services/delivery/cancellation";
 import { dispatchInvoiceShipment, listShipmentInvoiceCandidates, getShipmentDetails } from "../services/delivery/shipments";
-import { confirmShipmentDelivery, cancelShipmentAssignment, returnShipment, reassignShipmentDriver, markShipmentFailed, declareShipmentReturn } from "../services/delivery/shipmentOperations";
+import { confirmShipmentDelivery, cancelShipmentAssignment, returnShipment, reassignShipmentDriver, markShipmentFailed, declareShipmentReturn, retractShipmentDeclaredReturn } from "../services/delivery/shipmentOperations";
 import { routeOperationAuthority } from "../services/authorization/operationAuthority";
 import { logAudit } from "../services/auditService";
 import { GOVERNORATE_IDS } from "@shared/governorates";
@@ -118,12 +120,13 @@ function actorOf(ctx: { user: { id: number; branchId?: number | null; role?: str
         ? Number(ctx.user.branchId)
         : undefined,
     role: ctx.user.role,
+    isOwner: ctx.user.isOwner === true,
     canWaiveShipping: canUserWaiveDeliveryFee(ctx.user),
   };
 }
-function governanceActorOf(ctx: { user: { id: number; branchId?: number | null; role?: string } }) {
+function governanceActorOf(ctx: { user: { id: number; branchId?: number | null; role?: string; isOwner?: boolean | null } }) {
   const actor = actorOf(ctx);
-  return { ...actor, branchId: actor.branchId ?? 0, reviewAuthorized: true as const };
+  return { ...actor, branchId: actor.branchId ?? 0, isOwner: ctx.user.isOwner === true, reviewAuthorized: true as const };
 }
 function isCrossBranchDeliveryUser(user: { role?: string; isOwner?: boolean | null }): boolean {
   return user.role === "admin" || user.isOwner === true;
@@ -155,7 +158,7 @@ async function assertPartyInScope(partyId: number, scopedBranchId: number | null
  * فرعٍ مُسنَد فرعُ الجهة نفسها — ولا تسويةَ بلا فرعٍ محدَّد: النقدُ يدخل درجَ فرعٍ بعينه.
  */
 function settlementBranchOf(
-  ctx: { user: { role?: string; branchId?: number | null } },
+  ctx: { user: { role?: string; isOwner?: boolean | null; branchId?: number | null } },
   requested: number | null | undefined,
   party: { branchId?: number | null },
 ): number {
@@ -1099,8 +1102,8 @@ export const deliveryRouter = router({
       }),
     )
     .mutation(async ({ input, ctx }) => {
-      await assertPartyInScope(input.partyId, scopedBranchOf(ctx));
-      const branchId = effectiveBranch(ctx, input.branchId);
+      const party = await assertPartyInScope(input.partyId, scopedBranchOf(ctx));
+      const branchId = settlementBranchOf(ctx, input.branchId, party);
       const res = await retryOnDeadlock(() => recordCompanyStatement({
         branchId,
         partyId: input.partyId,
@@ -1268,8 +1271,8 @@ export const deliveryRouter = router({
       clientRequestId: z.string().trim().min(8).max(100),
     }))
     .mutation(async ({ input, ctx }) => {
-      await assertPartyInScope(input.partyId, scopedBranchOf(ctx));
-      const branchId = effectiveBranch(ctx, input.branchId);
+      const party = await assertPartyInScope(input.partyId, scopedBranchOf(ctx));
+      const branchId = settlementBranchOf(ctx, input.branchId, party);
       const res = await retryOnDeadlock(() => payPartyDeliveryFees({
         partyId: input.partyId,
         branchId,
@@ -1414,30 +1417,51 @@ export const deliveryRouter = router({
       return { ...res, releasedExposure: "releasedExposure" in res ? res.releasedExposure : undefined };
     }),
 
-  /** D1 (PR #5): التراجع عن إعلان رجوع طردٍ سُجِّل بالخطأ قبل استلامه فعلياً. */
+  /** D1 (PR #5): التراجع عن إعلان رجوع طردٍ (أو شحنة مجمّعة) سُجِّل بالخطأ قبل استلامه فعلياً. */
   retractDeclaredReturn: storeFulfillProcedure
     .input(
       z.object({
         consignmentId: z.number().int().positive(),
+        wholeShipment: z.boolean().optional(),
         reason: z.string().trim().min(3).max(500),
         clientRequestId: z.string().trim().min(8).max(64).optional(),
       }),
     )
     .mutation(async ({ input, ctx }) => {
-      const res = await retryOnDeadlock(() =>
-        retractDeclaredReturn(
-          {
-            consignmentId: input.consignmentId,
-            reason: input.reason,
-            clientRequestId: input.clientRequestId ?? null,
-          },
-          actorOf(ctx),
-        ),
-      );
+      const payload = {
+        consignmentId: input.consignmentId,
+        reason: input.reason,
+        clientRequestId: input.clientRequestId ?? null,
+      };
+      const res = input.wholeShipment
+        ? await retryOnDeadlock(() => retractShipmentDeclaredReturn(payload, actorOf(ctx)))
+        : await retryOnDeadlock(() => retractDeclaredReturn(payload, actorOf(ctx)));
       await logAudit(ctx, {
         action: "delivery.retractDeclaredReturn",
         entityType: "deliveryConsignment",
         entityId: input.consignmentId,
+        newValue: { reason: input.reason, wholeShipment: input.wholeShipment ?? false },
+      });
+      return res;
+    }),
+
+  /** عكس سند توريد توصيل موثّق (مدير/مالك) مع إعادة الإرساليات وتحرير رقم كشف الشركة. */
+  reverseRemittance: deliveryManagerProcedure
+    .input(
+      z.object({
+        remittanceId: z.number().int().positive(),
+        reason: z.string().trim().min(3).max(500),
+        clientRequestId: z.string().trim().min(8).max(64),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const res = await retryOnDeadlock(() =>
+        reverseDeliveryRemittance(input, actorOf(ctx)),
+      );
+      await logAudit(ctx, {
+        action: "delivery.reverseRemittance",
+        entityType: "deliveryRemittance",
+        entityId: input.remittanceId,
         newValue: { reason: input.reason },
       });
       return res;
@@ -1519,8 +1543,8 @@ export const deliveryRouter = router({
     )
     .mutation(async ({ input, ctx }) => {
       // IDOR كتابة (F7): كاشير فرعٍ لا يُسوّي عهدة جهة فرعٍ آخر (وإلا يُحوّل نقدها لدرجه ويصفّر عهدتها).
-      await assertPartyInScope(input.partyId, scopedBranchOf(ctx));
-      const branchId = effectiveBranch(ctx, input.branchId);
+      const party = await assertPartyInScope(input.partyId, scopedBranchOf(ctx));
+      const branchId = settlementBranchOf(ctx, input.branchId, party);
       const res = await retryOnDup(() =>
         settleDeliveryBalance(
           {
@@ -1556,8 +1580,8 @@ export const deliveryRouter = router({
       }),
     )
     .mutation(async ({ input, ctx }) => {
-      await assertPartyInScope(input.partyId, scopedBranchOf(ctx));
-      const branchId = effectiveBranch(ctx, input.branchId);
+      const party = await assertPartyInScope(input.partyId, scopedBranchOf(ctx));
+      const branchId = settlementBranchOf(ctx, input.branchId, party);
       return retryOnDeadlock(() =>
         retryOnDup(() =>
           convertDeliveryShortfallToAdvance(
@@ -1584,8 +1608,8 @@ export const deliveryRouter = router({
   writeOff: deliveryAdminProcedure
     .input(deliveryWriteOffInput)
     .mutation(async ({ input, ctx }) => {
-      await assertPartyInScope(input.partyId, scopedBranchOf(ctx));
-      const branchId = effectiveBranch(ctx, input.branchId);
+      const party = await assertPartyInScope(input.partyId, scopedBranchOf(ctx));
+      const branchId = settlementBranchOf(ctx, input.branchId, party);
       const res = await retryOnDeadlock(() => requestDeliveryCodWriteOff({
         requestKey: input.clientRequestId,
         branchId,
@@ -1655,6 +1679,24 @@ export const deliveryRouter = router({
       return res;
     }),
 
+  cancelWriteOffRequest: deliveryManagerProcedure
+    .input(z.object({
+      id: z.number().int().positive(),
+      expectedVersion: z.number().int().positive(),
+      decisionKey: z.string().trim().min(8).max(120),
+      reason: z.string().trim().min(3).max(500),
+    }))
+    .mutation(async ({ input, ctx }) => {
+      const res = await cancelDeliveryCodWriteOffRequest(input, governanceActorOf(ctx));
+      await logAudit(ctx, {
+        action: "delivery.writeOffCancel",
+        entityType: "deliveryCodWriteOffRequest",
+        entityId: input.id,
+        newValue: { expectedVersion: input.expectedVersion, reason: input.reason },
+      });
+      return res;
+    }),
+
   // استرداد عجز مشطوب (٩/٨) — نقدٌ عاد بعد شطبه (لم يكن له أي مسار: settle يرفض تجاوز العهدة
   // الصفرية والتوريد يرفض الإرسالية المغلقة). يعكس الخسارة ويُدخل النقد الدرج. بوّابة مُبوَّبة
   // بوحدة (store FULL + manager) لا دوراً خاماً — نمط authz-guard المعتمد للنقاط الجديدة.
@@ -1717,8 +1759,8 @@ export const deliveryRouter = router({
       }),
     )
     .mutation(async ({ input, ctx }) => {
-      await assertPartyInScope(input.partyId, scopedBranchOf(ctx));
-      const branchId = effectiveBranch(ctx, input.branchId);
+      const party = await assertPartyInScope(input.partyId, scopedBranchOf(ctx));
+      const branchId = settlementBranchOf(ctx, input.branchId, party);
       // retryOnDup (مراجعة نهائية ١٠/٨): كنظير settle — إعادة محاولة idempotent على سباق المفتاح.
       const res = await retryOnDup(() => recoverDeliveryWriteOff({ branchId, partyId: input.partyId, amount: input.amount, shiftType: input.shiftType, targetShiftId: input.targetShiftId ?? null, notes: input.notes, clientRequestId: input.clientRequestId }, actorOf(ctx)));
       await logAudit(ctx, { action: "delivery.recoverWriteOff", entityType: "deliveryParty", entityId: input.partyId, newValue: { amount: input.amount } });

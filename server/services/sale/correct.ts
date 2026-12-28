@@ -269,8 +269,14 @@ export async function correctSaleInTx(
     ? await loadCurrentOperationalAuthorityTx(tx, actor.userId)
     : null;
   if (currentOperationalAuthority) {
-    if (currentOperationalAuthority.role !== actor.role ||
-      Number(currentOperationalAuthority.branchId) !== Number(actor.branchId)) {
+    if (
+      currentOperationalAuthority.role !== actor.role ||
+      (
+        currentOperationalAuthority.role !== "admin" &&
+        !currentOperationalAuthority.isOwner &&
+        Number(currentOperationalAuthority.branchId) !== Number(actor.branchId)
+      )
+    ) {
       throw new TRPCError({ code: "CONFLICT", message: appErrorMessage({
         what: "تعذر تثبيت تفويض تعديل الفاتورة", why: "تغير دور الحساب أو فرعه أثناء التنفيذ",
         doThis: "حدث الصفحة وأعد التعديل بصلاحيات الحساب الحالية",
@@ -279,8 +285,8 @@ export async function correctSaleInTx(
     await assertOperationAuthorityTx(tx, actor, "sales.reissue", (current) => {
       const permissions = resolvePermissions(current.role as RoleKey, current.permissionsOverride as PermissionMap | null);
       return current.isOwner === true || current.role === "admin" || (
-        (permissions.products === "READ" || permissions.products === "FULL") &&
-        (permissions.sales === "FULL" || permissions.workorders === "FULL")
+        (permissions.products === "READ" || permissions.products === "FULL" || permissions.pos === "FULL") &&
+        (permissions.sales === "FULL" || permissions.workorders === "FULL" || permissions.pos === "FULL")
       );
     });
   }
@@ -513,14 +519,18 @@ export async function correctSaleInTx(
                 approvalOperation: "salesControl.requestReissue",
               });
             }
-            if (originalShift.shiftType === "RECEPTION") throw new TRPCError({
-              code: "PRECONDITION_FAILED",
-              message: appErrorMessage({
-                what: "تعذّر تنفيذ تعديل الفاتورة",
-                why: `وردية الأصل من نوع ${originalShift.shiftType} مغلقة ولا توجد وردية مفتوحة بديلة من النوع نفسه`,
-                doThis: "افتح وردية القناة نفسها ثم أعد اعتماد طلب التعديل؛ لم يتغير المال أو المخزون",
-              }),
-            });
+            if (
+              originalShift.shiftType === "RECEPTION" ||
+              originalShift.shiftType === "PRINT_SERVICES"
+            )
+              throw new TRPCError({
+                code: "PRECONDITION_FAILED",
+                message: appErrorMessage({
+                  what: "تعذّر تنفيذ تعديل الفاتورة",
+                  why: `وردية الأصل من نوع ${originalShift.shiftType} مغلقة ولا توجد وردية مفتوحة بديلة من النوع نفسه`,
+                  doThis: "افتح وردية القناة نفسها ثم أعد اعتماد طلب التعديل؛ لم يتغير المال أو المخزون",
+                }),
+              });
           }
           channelShiftId = currentSameChannel ? Number(currentSameChannel.id) : null;
         }
@@ -1274,6 +1284,8 @@ export async function correctSaleInTx(
             amount: leg.amount,
             attemptId: leg.externalPaymentAttemptId,
             deviceId: leg.externalPaymentDeviceId,
+            authorizedAttemptOwnerUserId:
+              input.authorizedExternalPaymentOwnerUserId,
           },
           actor,
           async (attempt) => {

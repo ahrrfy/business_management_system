@@ -1,5 +1,7 @@
+import { TRPCError } from "@trpc/server";
 import Decimal from "decimal.js";
 import { and, asc, eq, inArray, lt, or } from "drizzle-orm";
+import { appErrorMessage } from "@shared/errors";
 import {
   deliveryConsignments,
   deliveryEvents,
@@ -24,8 +26,10 @@ import {
 import { componentRightsAdjustments } from "../../../drizzle/fulfillmentRightsSchema";
 import type { Tx } from "../../db";
 import { extractInsertId } from "../../lib/insertId";
+import { logAuditTx } from "../auditService";
 import { fulfillmentError } from "../fulfillment/core";
-import { money, toDbMoney } from "../money";
+import { money, round2, toDbMoney } from "../money";
+import { withTx, type Actor } from "../tx";
 
 export type DeliveryCustodyState = (typeof DELIVERY_CUSTODY_STATES)[number];
 
@@ -1086,6 +1090,11 @@ function custodyRuleForEvent(eventType: string): CustodyLifecycleRule | null {
       fromStates: ["PREPARED_HELD", "CARRIER_CUSTODY"],
       toState: "CUSTOMER_DELIVERED",
     };
+  if (eventType === "DELIVERY_CONFIRMATION_UNDONE")
+    return {
+      fromStates: ["CUSTOMER_DELIVERED"],
+      toState: "CARRIER_CUSTODY",
+    };
   if (["WORKFLOW_RETURN_RECEIVED", "AFTERCARE_RETURNED"].includes(eventType))
     return {
       // Both events are emitted only by the existing staff-authorized, physically
@@ -1294,11 +1303,12 @@ export async function applyDeliveryCustodyEventTx(
     return applySelectedCustodyTx(tx, input, false);
   if (input.eventType === "PARTIAL_DELIVERY_SCOPE_CORRECTED")
     return applySelectedCustodyTx(tx, input, true);
-  // إرجاع طرد أمر شغل إلى «جاهز للتسليم» (RETURN_TO_READY) يعيد المخرج المادي إلى عهدة المكتبة
-  // الجاهزة للإسناد أو التسليم المباشر (PREPARED_HELD) دون عكس البيع التجاري.
+  // إرجاع طرد أمر شغل إلى «جاهز للتسليم» (RETURN_TO_READY) أو طلب متجر إلى «قيد التجهيز»
+  // (RETURN_TO_PROCESSING) يعيد المخرج المادي إلى عهدة المكتبة (PREPARED_HELD) دون عكس البيع التجاري.
   if (
     input.eventType === "RETURNED" &&
-    input.payload?.workOrderDisposition === "RETURN_TO_READY"
+    (input.payload?.workOrderDisposition === "RETURN_TO_READY" ||
+      input.payload?.onlineOrderDisposition === "RETURN_TO_PROCESSING")
   ) {
     return applyCustodyLifecycleRuleTx(tx, input, {
       fromStates: [
@@ -1324,6 +1334,7 @@ const RECORDED_CUSTODY_EVENT_TYPES = [
   "ASSIGNMENT_REACTIVATED",
   "ASSIGNMENT_CANCELLED",
   "DELIVERED",
+  "DELIVERY_CONFIRMATION_UNDONE",
   "AFTERCARE_DELIVERED",
   "WORKFLOW_RETURN_RECEIVED",
   "PARTIAL_DELIVERY_SCOPE_CORRECTED",
@@ -1472,4 +1483,237 @@ export async function closeWorkOrderDirectHandoverCustodyTx(
     }
   }
   return { transitioned };
+}
+
+export interface ResolveCustodyReviewInput {
+  custodyItemId: number;
+  expectedVersion: number;
+  reviewNote: string;
+  verifiedUnitCost?: string | null;
+  clientRequestId: string;
+}
+
+/**
+ * حسم بند عهدة عالق في حالة `REVIEW_REQUIRED` بعد التحقق الإداري أو تزويد التكلفة التاريخية،
+ * لإعادة فتح مسارات الإرجاع المخزني (`RESTOCKED_CLOSED`) وتسوية التسليم الجزئي.
+ */
+export async function resolveDeliveryCustodyReview(
+  input: ResolveCustodyReviewInput,
+  actor: Actor & { isOwner?: boolean },
+) {
+  const note = input.reviewNote.trim();
+  if (note.length < 3 || note.length > 500) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "ملاحظة حسم مراجعة العهدة غير صالحة",
+        why: "يجب توثيق سبب الحسم أو مرجع التحقق (بين 3 و500 حرف).",
+        doThis: "أدخل توثيقاً واضحاً لحسم مراجعة العهدة ثم أعد المحاولة.",
+      }),
+    });
+  }
+  const eventKey = `CUSTODY:REVIEW_RESOLVED:${input.custodyItemId}:${input.clientRequestId}`;
+  return withTx(async (tx) => {
+    const [existingEvent] = await tx
+      .select()
+      .from(deliveryCustodyEvents)
+      .where(eq(deliveryCustodyEvents.eventKey, eventKey))
+      .limit(1);
+    const [row] = await tx
+      .select()
+      .from(deliveryCustodyItems)
+      .where(eq(deliveryCustodyItems.id, input.custodyItemId))
+      .for("update")
+      .limit(1);
+    if (!row) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "بند العهدة غير موجود",
+          why: `لم يُعثر على بند عهدة بالمعرّف #${input.custodyItemId}.`,
+          doThis: "حدّث الشاشة وتحقق من رقم الإرسالية.",
+        }),
+      });
+    }
+    const crossBranch = actor.isOwner === true || actor.role === "admin";
+    if (!crossBranch && Number(row.branchId) !== Number(actor.branchId ?? 0)) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "بند العهدة يتبع فرعاً آخر",
+          why: `لا تملك صلاحية حسم مراجعة عهدة الفرع #${row.branchId}.`,
+          doThis: "اطلب من مدير الفرع المختص أو المالك تنفيذ الحسم.",
+        }),
+      });
+    }
+    if (existingEvent) {
+      return {
+        custodyItemId: Number(row.id),
+        consignmentId: Number(row.consignmentId),
+        reviewStatus: row.reviewStatus,
+        version: Number(row.version),
+        idempotentReplay: true as const,
+      };
+    }
+    if (row.reviewStatus !== "REVIEW_REQUIRED") {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "بند العهدة ليس بحالة تتطلب مراجعة",
+          why: `الحالة الحالية للبند هي ${row.reviewStatus}.`,
+          doThis: "حدّث الشاشة؛ البند محسوم بالفعل ولا يحتاج تدخلاً إضافياً.",
+        }),
+      });
+    }
+    if (Number(row.version) !== input.expectedVersion) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تغيّر بند العهدة منذ آخر معاينة",
+          why: `النسخة المتوقعة (${input.expectedVersion}) لا تطابق النسخة الحالية (${row.version}).`,
+          doThis: "حدّث بطاقة العهدة ثم أعد الحسم.",
+        }),
+      });
+    }
+
+    let nextUnitCost = row.originalIssueUnitCost;
+    let nextIssueValue = row.originalIssueValue;
+    if (input.verifiedUnitCost != null && input.verifiedUnitCost.trim() !== "") {
+      const parsedCost = round2(money(input.verifiedUnitCost));
+      if (!parsedCost.isFinite() || parsedCost.lt(0)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "تكلفة الوحدة الموثّقة غير صالحة",
+            why: "يجب أن تكون تكلفة الوحدة رقماً غير سالب.",
+            doThis: "أدخل تكلفة وحدة صحيحة (صفر فأكثر) ثم أعد المحاولة.",
+          }),
+        });
+      }
+      nextUnitCost = toDbMoney(parsedCost);
+      nextIssueValue = toDbMoney(round2(parsedCost.mul(Number(row.baseQuantity))));
+    }
+
+    const q = quantities(row);
+    const activeState =
+      (DELIVERY_CUSTODY_STATES.find((state) => q[state] > 0) ??
+        "PREPARED_HELD") as DeliveryCustodyState;
+    const nextVersion = Number(row.version) + 1;
+
+    await tx
+      .update(deliveryCustodyItems)
+      .set({
+        reviewStatus: "VERIFIED",
+        reviewReason: null,
+        originalIssueUnitCost: nextUnitCost,
+        originalIssueValue: nextIssueValue,
+        version: nextVersion,
+        updatedBy: actor.userId,
+      })
+      .where(
+        and(
+          eq(deliveryCustodyItems.id, Number(row.id)),
+          eq(deliveryCustodyItems.version, input.expectedVersion),
+        ),
+      );
+
+    await tx.insert(deliveryCustodyEvents).values({
+      eventKey,
+      custodyItemId: Number(row.id),
+      consignmentId: Number(row.consignmentId),
+      operationId: `delivery.custody.resolveReview:${input.clientRequestId}`,
+      eventType: "CUSTODY_REVIEW_RESOLVED",
+      fromState: null,
+      toState: activeState,
+      baseQuantity: Number(row.baseQuantity),
+      evidence: {
+        previousReviewStatus: row.reviewStatus,
+        previousReviewReason: row.reviewReason,
+        reviewNote: note,
+        verifiedUnitCost: nextUnitCost,
+        verifiedIssueValue: nextIssueValue,
+      },
+      actorUserId: actor.userId,
+    });
+
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: Number(row.branchId) },
+      {
+        action: "delivery.custody.resolveReview",
+        entityType: "deliveryCustodyItem",
+        entityId: Number(row.id),
+        branchId: Number(row.branchId),
+        oldValue: {
+          reviewStatus: row.reviewStatus,
+          reviewReason: row.reviewReason,
+          originalIssueUnitCost: row.originalIssueUnitCost,
+          originalIssueValue: row.originalIssueValue,
+        },
+        newValue: {
+          reviewStatus: "VERIFIED",
+          reviewNote: note,
+          originalIssueUnitCost: nextUnitCost,
+          originalIssueValue: nextIssueValue,
+        },
+      },
+    );
+
+    return {
+      custodyItemId: Number(row.id),
+      consignmentId: Number(row.consignmentId),
+      reviewStatus: "VERIFIED" as const,
+      version: nextVersion,
+      idempotentReplay: false as const,
+    };
+  });
+}
+
+export async function listConsignmentCustodyReviewItems(
+  consignmentId: number,
+  actor: Actor & { isOwner?: boolean },
+) {
+  return withTx(
+    async (tx) => {
+      const [cn] = await tx
+        .select({ id: deliveryConsignments.id, branchId: deliveryConsignments.branchId })
+        .from(deliveryConsignments)
+        .where(eq(deliveryConsignments.id, consignmentId))
+        .limit(1);
+      if (!cn) return [];
+      const crossBranch = actor.isOwner === true || actor.role === "admin";
+      if (!crossBranch && Number(cn.branchId) !== Number(actor.branchId ?? 0)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "الإرسالية تتبع فرعاً آخر",
+            why: `لا تملك صلاحية استعراض عهدة الفرع #${cn.branchId}.`,
+            doThis: "استعرض الإرسالية من حساب الفرع المختص.",
+          }),
+        });
+      }
+      return tx
+        .select({
+          id: deliveryCustodyItems.id,
+          consignmentId: deliveryCustodyItems.consignmentId,
+          sourceLineKey: deliveryCustodyItems.sourceLineKey,
+          itemKind: deliveryCustodyItems.itemKind,
+          baseQuantity: deliveryCustodyItems.baseQuantity,
+          originalIssueUnitCost: deliveryCustodyItems.originalIssueUnitCost,
+          originalIssueValue: deliveryCustodyItems.originalIssueValue,
+          reviewStatus: deliveryCustodyItems.reviewStatus,
+          reviewReason: deliveryCustodyItems.reviewReason,
+          version: deliveryCustodyItems.version,
+        })
+        .from(deliveryCustodyItems)
+        .where(
+          and(
+            eq(deliveryCustodyItems.consignmentId, consignmentId),
+            eq(deliveryCustodyItems.reviewStatus, "REVIEW_REQUIRED"),
+          ),
+        )
+        .orderBy(asc(deliveryCustodyItems.id));
+    },
+    { gate: "NONE" },
+  );
 }

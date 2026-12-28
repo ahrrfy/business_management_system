@@ -6,6 +6,7 @@ import { withdrawSupplierVoucherSettlementTx } from "./supplierSettlement";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import {
   accountingEntries,
+  cashTransfers,
   charityDisbursements,
   employeeLoanRequests,
   employeeSpotBonuses,
@@ -94,6 +95,21 @@ export async function cancelVoucher(
           what: "لا يمكن إلغاء سند صرف الزكاة أو الصدقة من شاشة السندات العامة",
           why: "هذا السند مرتبط بسجل صرف خيري ومسيّر صدقة أو شهادة زكاة وقيد تسوية محاسبي مستقل",
           doThis: "راجع سجل دفعات الزكاة والصدقة في الوحدة المصدرية؛ لا يجوز إلغاء السند العام بمعزل عن التزام الصدقة أو الزكاة",
+        }),
+      });
+    }
+    const [linkedCashTransfer] = await tx
+      .select({ id: cashTransfers.id, transferNumber: cashTransfers.transferNumber })
+      .from(cashTransfers)
+      .where(eq(cashTransfers.sentReceiptId, receiptId))
+      .limit(1);
+    if (linkedCashTransfer || preview.referenceNumber?.startsWith("CT-")) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "لا يمكن إلغاء سند تحويل نقدي بين الفروع من شاشة السندات العامة",
+          why: "هذا السند مرتبط بتحويل نقدي بين الفروع، وإلغاؤه وحده يترك التحويل معلّقاً في الطريق ويعطّل المطابقة اليومية للخزينة",
+          doThis: "افتح شاشة التحويلات النقدية بين الفروع واستخدم إجراء إلغاء التحويل (cashTransfers.cancel) لعكس السند والتحويل معاً",
         }),
       });
     }
@@ -302,23 +318,6 @@ export async function cancelVoucher(
       });
     }
 
-    // قفل الفترة (تدقيق ١٧/٧): الإلغاء يقلب الأصل إلى REVERSED فيختفي من تدفّق الشهر النقدي — لو كان
-    // السند مؤرَّخاً داخل فترة مُقفَلة تتغيّر أرقامها بأثر رجعي. نرفض الإلغاء ونطلب فتح الفترة أولاً
-    // (يبقى مبدأ العكس بقيد مؤرَّخ اليوم للحالات المفتوحة فقط — مطابق لدلالة assertPeriodOpen).
-    const lock = await getActiveLock(tx);
-    if (lock) {
-      const rawDate = r.voucherDate ?? r.createdAt;
-      const vDay = rawDate
-        ? new Date(rawDate).toISOString().slice(0, 10)
-        : "";
-      if (vDay && vDay <= lock.cutoffDate) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message: `الفترة المالية مُقفَلة حتى ${lock.cutoffDate} — لا يمكن إلغاء سند مؤرَّخ داخلها. يلزم فتح الفترة أوّلاً (admin).`,
-        });
-      }
-    }
-
     const voucherNumber = String(r.voucherNumber);
 
     if (originalSystemRequest?.kind === "EMPLOYEE_ADVANCE") {
@@ -337,7 +336,8 @@ export async function cancelVoucher(
       });
     }
 
-    // سند مُعلَّق غير مُعتمَد ⇒ لا أثَر مالي لعَكسه. نَكتفي بتَعليمه REVERSED وفكّ أي رابط حيّ في طلبات السلف/المكافآت.
+    // سند مُعلَّق غير مُعتمَد ⇒ لا أثَر مالي لعَكسه (ولا يخضع لقفل الفترة المحاسبية).
+    // نُحدِّث status إلى REVERSED وapprovalStatus إلى REJECTED كي لا يعلّق إقفال الشهر أو يظهر قابلاً للاعتماد.
     if (
       r.approvalStatus === "PENDING_APPROVAL" ||
       r.approvalStatus === "REJECTED"
@@ -363,9 +363,33 @@ export async function cancelVoucher(
         );
       await tx
         .update(receipts)
-        .set({ status: "REVERSED" })
+        .set({
+          status: "REVERSED",
+          approvalStatus: "REJECTED",
+        })
         .where(eq(receipts.id, receiptId));
       return { receiptId, voucherNumber, status: "REVERSED" as const };
+    }
+
+    // قفل الفترة (تدقيق ١٧/٧): الإلغاء يقلب الأصل المرحَّل إلى REVERSED فيختفي من تدفّق الشهر النقدي — لو كان
+    // السند مؤرَّخاً داخل فترة مُقفَلة تتغيّر أرقامها بأثر رجعي. نرفض الإلغاء ونطلب فتح الفترة أولاً
+    // (يبقى مبدأ العكس بقيد مؤرَّخ اليوم للحالات المفتوحة فقط — مطابق لدلالة assertPeriodOpen).
+    const lock = await getActiveLock(tx);
+    if (lock) {
+      const rawDate = r.voucherDate ?? r.createdAt;
+      const vDay = rawDate
+        ? new Date(rawDate).toISOString().slice(0, 10)
+        : "";
+      if (vDay && vDay <= lock.cutoffDate) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "لا يمكن إلغاء سند مرحَّل داخل فترة محاسبية مقفلة",
+            why: `الفترة المالية مُقفَلة حتى ${lock.cutoffDate}، والسند مؤرَّخ في ${vDay}`,
+            doThis: "اطلب فتح الفترة المحاسبية أوّلاً من صلاحية الإدارة قبل عكس هذا السند",
+          }),
+        });
+      }
     }
 
     const amount = money(r.amount);

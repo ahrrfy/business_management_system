@@ -49,6 +49,7 @@ export {
   listPurchaseOrderRevisions,
 } from "./purchase/revisions";
 export {
+  cancelDraftPurchaseRequisition,
   closeRemainingPurchaseRequisition,
   computeRequisitionCloseRemainingPlan,
   createPurchaseRequisition,

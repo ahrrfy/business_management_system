@@ -187,6 +187,7 @@ vi.mock("@/components/ui/dialog", () => {
       children?: React.ReactNode;
     }) => (open ? <div role="dialog">{children}</div> : null),
     DialogContent: Pass,
+    DialogDescription: Pass,
     DialogFooter: Pass,
     DialogHeader: Pass,
     DialogTitle: Pass,
@@ -412,6 +413,9 @@ vi.mock("@/lib/trpc", () => ({
         }),
       },
       advanceCancel: {
+        useMutation: () => ({ mutate: vi.fn(), isPending: false }),
+      },
+      advanceWaiveShortage: {
         useMutation: () => ({ mutate: vi.fn(), isPending: false }),
       },
       deferInstallment: {

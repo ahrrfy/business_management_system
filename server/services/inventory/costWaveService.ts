@@ -1645,6 +1645,107 @@ export async function rejectCostWave(
   });
 }
 
+/**
+ * سحب ذاتي لموجة تكلفة معلّقة (`PENDING_APPROVAL → REJECTED`) من منشئها أو مالك النظام
+ * قبل التطبيق النهائي، مع تحرير جميع الأصناف المحجوزة بالموجة وتوثيق الحدث في السجل.
+ */
+export async function withdrawCostWave(
+  waveId: number,
+  reasonInput: string | null | undefined,
+  actor: Actor,
+): Promise<{ waveId: number; status: "REJECTED"; withdrawn: true }> {
+  assertManagerActor(actor);
+  const rawReason = reasonInput?.trim() ?? "";
+  const reason = rawReason || "سحب موجة التكلفة من المنشئ قبل التطبيق";
+  if (reason.length > COST_WAVE_MAX_REASON_LENGTH) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تعذّر سحب موجة التكلفة",
+        why: `سبب السحب يتجاوز ${COST_WAVE_MAX_REASON_LENGTH} محرف`,
+        doThis: "اختصر سبب السحب ثم أعد المحاولة",
+      }),
+    });
+  }
+  return withTx(async (tx) => {
+    const wave = (
+      await tx
+        .select()
+        .from(costUpdateWaves)
+        .where(eq(costUpdateWaves.id, waveId))
+        .for("update")
+        .limit(1)
+    )[0];
+    if (!wave) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر سحب موجة التكلفة",
+          why: `موجة التكلفة رقم ${waveId} غير موجودة`,
+          doThis: "حدّث قائمة موجات التكلفة واختر موجة قائمة",
+        }),
+      });
+    }
+    assertWaveAuthority(wave, actor);
+    if (wave.status !== "PENDING_APPROVAL") {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذّر سحب موجة التكلفة",
+          why: "الموجة لم تعد في انتظار الاعتماد ولا يمكن سحبها بعد التطبيق أو الإغلاق",
+          doThis: "حدّث القائمة لمراجعة الحالة النهائية للموجة",
+        }),
+      });
+    }
+    const resolvedActor = await resolveApprovalActor(tx, actor);
+    const isCreator = Number(wave.createdBy) === actor.userId;
+    if (!isCreator && !resolvedActor.isOwner) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذّر سحب موجة التكلفة",
+          why: "سحب الموجة المعلّقة متاح لمنشئها أو مالك النظام فقط قبل تطبيقها",
+          doThis: "استخدم إجراء الرفض بصلاحية مراجع مستقل أو اطلب من منشئ الموجة سحبها",
+        }),
+      });
+    }
+
+    const now = new Date();
+    await tx
+      .update(costUpdateWaves)
+      .set({
+        status: "REJECTED",
+        rejectedBy: actor.userId,
+        rejectedAt: now,
+        rejectionReason: reason,
+      })
+      .where(eq(costUpdateWaves.id, waveId));
+    await insertEvent(tx, {
+      waveId,
+      stage: "REJECTED",
+      actorUserId: actor.userId,
+      fingerprint: wave.previewFingerprint,
+      snapshot: approvalSnapshot(wave, Number(wave.approvalCount), {
+        withdrawnByMakerOrOwner: true,
+        rejectionReason: reason,
+        rejectedAt: now.toISOString(),
+      }),
+    });
+    if (!isCreator) {
+      enqueuePostCommit(tx, () =>
+        notifyCostWaveCreator({
+          waveId,
+          createdBy: Number(wave.createdBy),
+          title: "سُحبت موجة التكلفة",
+          body: `الموجة #${waveId} · ${reason}`,
+          eventSuffix: "withdrawn",
+        }),
+      );
+    }
+    return { waveId, status: "REJECTED", withdrawn: true };
+  });
+}
+
 export type CostWaveListView = "AWAITING_MINE" | "MY_REQUESTS" | "HISTORY";
 
 export async function listCostWaves(

@@ -2706,9 +2706,8 @@ async function createSaleInTxInner(
     });
   }
   // 7.b فحص حدّ الائتمان (H4): null=بلا حدّ، 0=حظر آجل، >0=فحص الإسقاط.
-  //     B5 (١٩/٦/٢٦): الموافقة لم تعد blanket — تحتاج إمّا (أ) creditApprovalId جاهز، أو (ب) managerOverrideByUserId
-  //     يكون الـrouter قد وثّق هويته. الخدمة في حالة (ب) تُنشئ approval ذرّياً داخل نفس withTx.
-  let effectiveApprovalId = input.creditApprovalId;
+  //     B5 + A4: لا يُستهلك أي creditApprovalId إلا بعد التحقق الفعلي منه عبر validateApproval عند وجود ذمة موجبة.
+  let effectiveApprovalId: number | undefined;
   // وضع الافتتاح — إعفاء حاجز الائتمان (قرار المالك ١٠/٨): أثناء النافذة الفعّالة تُعفى قنوات
   // الاستقبال/التنفيذ من فحص السقف/الموافقة. الدَّين يُرحَّل ذمّةً كاملة على العميل (AR) لكنه لا
   // يُرفض — يُرخَّى الحاجز لا التسجيل. مؤقّتٌ وينتهي بانتهاء النافذة (البيع الآجل يظلّ يتطلّب عميلاً).
@@ -2759,7 +2758,7 @@ async function createSaleInTxInner(
       "sale: إعفاء حدّ الائتمان أثناء وضع الافتتاح — الذمّة تُرحَّل على العميل كاملةً",
     );
   } else if (cumulativeCreditExposure.gt(0) && input.customerId) {
-    if (input.creditApproved) {
+    if (input.creditApproved || input.creditApprovalId != null) {
       if (!input.creditApprovalId && !input.managerOverrideByUserId) {
         throw new TRPCError({
           code: "FORBIDDEN",
@@ -2767,6 +2766,7 @@ async function createSaleInTxInner(
             "تجاوز السقف يحتاج موافقة مُسجَّلة (creditApprovalId) أو هوية مدير مُتحقَّق منها — لا تُقبل موافقة بلا سقف.",
         });
       }
+      effectiveApprovalId = input.creditApprovalId;
       if (!effectiveApprovalId && input.managerOverrideByUserId) {
         // تَنشئ Approval تلقائياً، مرتبطة بهذا العميل + سقف=cumulativeCreditExposure (تماماً)، single-use.
         const created = await (

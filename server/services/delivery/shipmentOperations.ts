@@ -44,7 +44,7 @@ import {
 } from "./shipments";
 import { staffMarkFailed } from "./staffTransition";
 import type { DeliveryTxActor } from "./types";
-import { declareConsignmentReturn } from "./declaredReturn";
+import { declareConsignmentReturn, retractDeclaredReturn } from "./declaredReturn";
 import { physicalReturnReceiptTx } from "./workflow/returnReceipt";
 import { assignedGoodsCodDue, attachUnattachedInvoiceChargesTx, loadAssignedChargeClaimsTx } from "../fulfillment/chargeDelivery";
 import { creditCollectionChoiceTx } from "./creditCollectionTerms";
@@ -408,6 +408,49 @@ export async function declareShipmentReturn(
           tx,
           { shipmentMember: true },
         );
+    },
+  );
+}
+
+/** Retracts a previously declared return across every operational member of a grouped shipment. */
+export async function retractShipmentDeclaredReturn(
+  input: {
+    consignmentId: number;
+    reason: string;
+    clientRequestId?: string | null;
+  },
+  actor: DeliveryTxActor,
+) {
+  const normalized = {
+    ...input,
+    reason: input.reason.trim(),
+  };
+  return executeShipment(
+    "delivery.retractShipmentDeclaredReturn",
+    normalized,
+    actor,
+    async (tx, rows) => {
+      const declaredRows = rows.filter((row) => row.returnDeclaredAt != null);
+      if (declaredRows.length === 0) {
+        reject(
+          "لا يوجد إعلان رجوع نشط على هذه الشحنة",
+          "حدّث تفاصيل الشحنة؛ الإرساليات متاحة بالفعل لإكمال التسليم أو الإرجاع",
+        );
+      }
+      for (const row of declaredRows) {
+        await retractDeclaredReturn(
+          {
+            consignmentId: Number(row.id),
+            reason: normalized.reason,
+            clientRequestId: normalized.clientRequestId
+              ? memberKey(normalized, Number(row.id))
+              : null,
+          },
+          actor,
+          tx,
+          { shipmentMember: true },
+        );
+      }
     },
   );
 }

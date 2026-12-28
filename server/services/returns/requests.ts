@@ -103,7 +103,6 @@ function db() {
 /** يُنشئ طلب إرجاع — **بلا أيّ أثرٍ ماليّ أو مخزنيّ**. */
 export async function createReturnRequest(input: CreateReturnRequestInput, actor: Actor & { role?: string },
 ) {
-  const d = db();
   const reason = input.reason.trim();
   if (reason.length < 3) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "سبب الإرجاع مطلوب (رفض العميل، صنف خاطئ، تلف…)",
@@ -114,135 +113,120 @@ export async function createReturnRequest(input: CreateReturnRequestInput, actor
     });
   }
 
-  const inv = (await d.select().from(invoices).where(eq(invoices.id, input.invoiceId)).limit(1))[0];
-  if (!inv) throw new TRPCError({ code: "NOT_FOUND", message: "الفاتورة غير موجودة" });
-  // عزل الفرع: الموظّف لا يطلب إرجاعاً على فاتورة فرعٍ آخر (مرآة حرّاس المرتجع نفسه).
-  if (actor.branchId != null && actor.role !== "admin" && Number(inv.branchId) !== Number(actor.branchId)) {
-    throw new TRPCError({ code: "FORBIDDEN", message: "الفاتورة تخصّ فرعاً آخر",
-    });
-  }
-  if (isDeadInvoice(inv)) {
-    const extraCheck =
-      inv.status === "RETURNED"
-        ? await loadInvoiceReturnableExtraCharges(d, input.invoiceId)
-        : null;
-    if (!extraCheck?.hasRemaining) {
-      throw new TRPCError({
-        code: "PRECONDITION_FAILED",
-        message: `الفاتورة ${invoiceStatusLabel(inv.status)} — لا يُطلَب إرجاعٌ عليها`,
+  /**
+   * ⭐ **الحارسان المتقابلان يتسلسلان على صفّ الفاتورة** (Codex، P2 + Wave 5A).
+   *
+   * قراءة الفاتورة والتحقق من `salesControlRequests` وكميات الأسطر والأجور الإضافية
+   * تتم كلها داخل `withTx` **بعد** قفل صف الفاتورة `FOR UPDATE` لمنع سباق TOCTOU
+   * الذي كان يسمح بإنشاء طلب قديم وطلب تحكم متزامنين على نفس الفاتورة.
+   */
+  return withTx(async (tx) => {
+    const inv = (
+      await tx
+        .select()
+        .from(invoices)
+        .where(eq(invoices.id, input.invoiceId))
+        .for("update")
+        .limit(1)
+    )[0];
+    if (!inv) throw new TRPCError({ code: "NOT_FOUND", message: "الفاتورة غير موجودة" });
+    // عزل الفرع: الموظّف لا يطلب إرجاعاً على فاتورة فرعٍ آخر (مرآة حرّاس المرتجع نفسه).
+    if (actor.branchId != null && actor.role !== "admin" && Number(inv.branchId) !== Number(actor.branchId)) {
+      throw new TRPCError({ code: "FORBIDDEN", message: "الفاتورة تخصّ فرعاً آخر",
       });
     }
-  }
-  /**
-   * ⭐ فاتورة أمر الشغل خارج هذا الطابور (تدقيق ١/٩/٢٦).
-   *
-   * المسارات الثلاثة الأخرى ترفضها صراحةً (`requestSalesControl` و`sales.cancel` و`sales.correct`)
-   * لأنّ **`workOrders.reverseDelivery` هو المخرج الوحيد لأمرٍ مُسلَّم** — وحدَه يعكس COGS/WIP
-   * ويقيّد هدر الخامة ويُعيد فتح العربون. وكان هذا الطابورُ وحدَه بلا حارس: يعتمده المدير
-   * فيُنفَّذ `returnSaleInTx` على الفاتورة (إيرادٌ وذمّةٌ معكوسان، الحالة RETURNED) بينما
-   * `workOrders.status` يبقى DELIVERED — مستندان متناقضان، و`reverseDelivery` يُقفَل بعدها
-   * إلى الأبد («فاتورة أمر الشغل معكوسة أو ملغاة سلفاً») ⇒ عربونٌ محتجَزٌ بلا مخرج.
-   *
-   * ⛔ الحارس هنا لا في `returnSaleInTx`: النواة تخدم أيضاً مسارَي **التوصيل** الشرعيَّين
-   * (`failCourierDelivery` و`reverseDispatchedInvoice`)، وفواتير `delivery/dispatch.ts:335`
-   * تحمل `sourceType="WORKORDER"` — فحارسٌ في النواة كان يكسر عكسَ طردٍ لم يُسلَّم أصلاً.
-   */
-  if (inv.sourceType === "WORKORDER") {
-    throw new TRPCError({
-      code: "PRECONDITION_FAILED",
-      message: "فاتورة أمر الشغل تُعالَج من شاشة أمر الشغل (عكس التسليم) — لا من طابور المرتجعات",
-    });
-  }
-  /**
-   * تماثلُ الحاجزَين: `assertApprovable` يرفض اعتماد هذا الطلب ما دام هناك طلب تحكّمٍ معلّق،
-   * و`requestSalesControl` يرفض إنشاء طلبٍ محكومٍ فوق طلبٍ قديمٍ معلّق — لكنّ هذا الطرف كان
-   * مفتوحاً، فيُنشَأ طلبٌ قديمٌ فوق طلبٍ محكوم فيقفل كلٌّ منهما اعتماد الآخر، والرسالتان تُحيل
-   * كلٌّ منهما إلى الأخرى. المنعُ عند الإنشاء أرحم من حلقةٍ مغلقةٍ عند الاعتماد.
-   */
-  const governedPending = (await d
-    .select({ id: salesControlRequests.id })
-    .from(salesControlRequests)
-    .where(and(
-      eq(salesControlRequests.invoiceId, input.invoiceId),
-      eq(salesControlRequests.status, "PENDING"),
-    ))
-    .limit(1))[0];
-  if (governedPending) {
-    throw new TRPCError({
-      code: "CONFLICT",
-      message: `على هذه الفاتورة طلب تحكّمٍ معلّق (#${governedPending.id}) — احسمه من «طلبات العمليات» قبل طلبٍ جديد`,
-    });
-  }
-
-  // الأسطر تخصّ هذه الفاتورة، والكميات ضمن المتبقّي (تحقّقٌ استرشاديّ؛ الحسم عند التنفيذ).
-  if (input.lines.length > 0) {
-    const itemIds = input.lines.map((l) => Number(l.invoiceItemId));
-    const items = await d
-      .select({
-        id: invoiceItems.id,
-        invoiceId: invoiceItems.invoiceId,
-        baseQuantity: invoiceItems.baseQuantity,
-        returnedBaseQuantity: invoiceItems.returnedBaseQuantity,
-      })
-      .from(invoiceItems)
-      .where(inArray(invoiceItems.id, itemIds));
-    const byId = new Map(items.map((i) => [Number(i.id), i]));
-    for (const line of input.lines) {
-      const item = byId.get(Number(line.invoiceItemId));
-      if (!item || Number(item.invoiceId) !== Number(input.invoiceId)) {
-        throw new TRPCError({ code: "BAD_REQUEST", message: `البند ${line.invoiceItemId} لا يخصّ هذه الفاتورة`,
-        });
-      }
-      const remaining = Number(item.baseQuantity) - Number(item.returnedBaseQuantity ?? 0);
-      if (line.baseQuantity <= 0 || line.baseQuantity > remaining) {
+    if (isDeadInvoice(inv)) {
+      const extraCheck =
+        inv.status === "RETURNED"
+          ? await loadInvoiceReturnableExtraCharges(tx, input.invoiceId)
+          : null;
+      if (!extraCheck?.hasRemaining) {
         throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: `كمية البند ${line.invoiceItemId} خارج المتبقّي القابل للإرجاع (${remaining})`,
+          code: "PRECONDITION_FAILED",
+          message: `الفاتورة ${invoiceStatusLabel(inv.status)} — لا يُطلَب إرجاعٌ عليها`,
         });
       }
     }
-  }
-  if (input.extraChargeLines && input.extraChargeLines.length > 0) {
-    const extraSummary = await loadInvoiceReturnableExtraCharges(d, input.invoiceId);
-    const extraById = new Map(extraSummary.lines.map((l) => [l.chargeId, l]));
-    for (const sel of input.extraChargeLines) {
-      const line = extraById.get(Number(sel.chargeId));
-      if (!line || money(line.remainingAmount).lte(0)) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: appErrorMessage({
-            what: "تعذّر إنشاء طلب المرتجع",
-            why: `الأجر الإضافي رقم #${sel.chargeId} غير مرتبط بهذه الفاتورة أو سبق إرجاعه بالكامل`,
-            doThis: "حدّث بيانات الفاتورة واختر الأجور المتبقية القابلة للإرجاع فقط",
-          }),
-        });
-      }
-      if (sel.amount != null) {
-        const reqAmt = round2(money(sel.amount));
-        if (reqAmt.lte(0) || reqAmt.gt(money(line.remainingAmount))) {
+    if (inv.sourceType === "WORKORDER") {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: "فاتورة أمر الشغل تُعالَج من شاشة أمر الشغل (عكس التسليم) — لا من طابور المرتجعات",
+      });
+    }
+    const governedPending = (await tx
+      .select({ id: salesControlRequests.id })
+      .from(salesControlRequests)
+      .where(and(
+        eq(salesControlRequests.invoiceId, input.invoiceId),
+        eq(salesControlRequests.status, "PENDING"),
+      ))
+      .limit(1))[0];
+    if (governedPending) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: `على هذه الفاتورة طلب تحكّمٍ معلّق (#${governedPending.id}) — احسمه من «طلبات العمليات» قبل طلبٍ جديد`,
+      });
+    }
+
+    // الأسطر تخصّ هذه الفاتورة، والكميات ضمن المتبقّي (تحت القفل الحقيقي للفاتورة).
+    if (input.lines.length > 0) {
+      const itemIds = input.lines.map((l) => Number(l.invoiceItemId));
+      const items = await tx
+        .select({
+          id: invoiceItems.id,
+          invoiceId: invoiceItems.invoiceId,
+          baseQuantity: invoiceItems.baseQuantity,
+          returnedBaseQuantity: invoiceItems.returnedBaseQuantity,
+        })
+        .from(invoiceItems)
+        .where(inArray(invoiceItems.id, itemIds));
+      const byId = new Map(items.map((i) => [Number(i.id), i]));
+      for (const line of input.lines) {
+        const item = byId.get(Number(line.invoiceItemId));
+        if (!item || Number(item.invoiceId) !== Number(input.invoiceId)) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: `البند ${line.invoiceItemId} لا يخصّ هذه الفاتورة`,
+          });
+        }
+        const remaining = Number(item.baseQuantity) - Number(item.returnedBaseQuantity ?? 0);
+        if (line.baseQuantity <= 0 || line.baseQuantity > remaining) {
           throw new TRPCError({
             code: "BAD_REQUEST",
-            message: appErrorMessage({
-              what: "تعذّر إنشاء طلب المرتجع",
-              why: `مبلغ الأجر الإضافي رقم #${sel.chargeId} (${reqAmt.toFixed(2)} د.ع) خارج المتبقّي القابل للإرجاع (${line.remainingAmount} د.ع)`,
-              doThis: `عدّل مبلغ الأجر الإضافي ليكون ضمن المتبقي (${line.remainingAmount} د.ع) ثم أعد الإرسال`,
-            }),
+            message: `كمية البند ${line.invoiceItemId} خارج المتبقّي القابل للإرجاع (${remaining})`,
           });
         }
       }
     }
-  }
+    if (input.extraChargeLines && input.extraChargeLines.length > 0) {
+      const extraSummary = await loadInvoiceReturnableExtraCharges(tx, input.invoiceId);
+      const extraById = new Map(extraSummary.lines.map((l) => [l.chargeId, l]));
+      for (const sel of input.extraChargeLines) {
+        const line = extraById.get(Number(sel.chargeId));
+        if (!line || money(line.remainingAmount).lte(0)) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: "تعذّر إنشاء طلب المرتجع",
+              why: `الأجر الإضافي رقم #${sel.chargeId} غير مرتبط بهذه الفاتورة أو سبق إرجاعه بالكامل`,
+              doThis: "حدّث بيانات الفاتورة واختر الأجور المتبقية القابلة للإرجاع فقط",
+            }),
+          });
+        }
+        if (sel.amount != null) {
+          const reqAmt = round2(money(sel.amount));
+          if (reqAmt.lte(0) || reqAmt.gt(money(line.remainingAmount))) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: appErrorMessage({
+                what: "تعذّر إنشاء طلب المرتجع",
+                why: `مبلغ الأجر الإضافي رقم #${sel.chargeId} (${reqAmt.toFixed(2)} د.ع) خارج المتبقّي القابل للإرجاع (${line.remainingAmount} د.ع)`,
+                doThis: `عدّل مبلغ الأجر الإضافي ليكون ضمن المتبقي (${line.remainingAmount} د.ع) ثم أعد الإرسال`,
+              }),
+            });
+          }
+        }
+      }
+    }
 
-  /**
-   * ⭐ **الحارسان المتقابلان يتسلسلان على صفّ الفاتورة** (Codex، P2).
-   *
-   * فحصُ «طلبٌ معلّقٌ في الجدول الآخر» كان قراءةً حرّة خارج معاملة، فطلبٌ قديمٌ وطلبٌ محكومٌ
-   * يبدآن متزامنين يريان كلاهما لا شيء ثمّ يُدرجان معاً — فيقفل كلٌّ منهما اعتمادَ الآخر.
-   * القفلُ على `invoices` هو المِفتاح المشترك الوحيد بين الجدولين (لا قيدَ قاعدةٍ يجمعهما).
-   */
-  return withTx(async (tx) => {
-    await tx.select({ id: invoices.id }).from(invoices)
-      .where(eq(invoices.id, input.invoiceId)).for("update").limit(1);
     return insertReturnRequestTx(tx, input, actor, inv);
   }, { gate: "NONE" });
 }
@@ -383,6 +367,19 @@ export async function loadApprovableRequest(requestId: number, actor: Actor & { 
   return assertApprovable(d, req, actor);
 }
 
+async function isVerifiedActiveOwnerTx(
+  d: Tx | ReturnType<typeof db>,
+  actor: Actor & { role?: string },
+): Promise<boolean> {
+  if (actor.isOwner !== true) return false;
+  const [ownerRow] = await d
+    .select({ isActive: users.isActive, isOwner: users.isOwner })
+    .from(users)
+    .where(eq(users.id, actor.userId))
+    .limit(1);
+  return Boolean(ownerRow?.isActive && ownerRow?.isOwner);
+}
+
 /** التحقّقُ المشترك — يعمل على معاملةٍ أو على الاتصال المباشر بلا فرق. */
 async function assertApprovable(
   d: Tx | ReturnType<typeof db>,
@@ -394,7 +391,12 @@ async function assertApprovable(
   const inv = (await d.select().from(invoices).where(eq(invoices.id, Number(req.invoiceId))).limit(1))[0];
   if (!inv) throw new TRPCError({ code: "NOT_FOUND", message: "فاتورة الطلب غير موجودة",
     });
-  assertReviewerAuthority(req, actor, inv.createdBy == null ? null : Number(inv.createdBy));
+  const activeOwner = await isVerifiedActiveOwnerTx(d, actor);
+  assertReviewerAuthority(
+    req,
+    { ...actor, isOwner: activeOwner },
+    inv.createdBy == null ? null : Number(inv.createdBy),
+  );
   const governedPending = (
     await d.select({ id: salesControlRequests.id }).from(salesControlRequests).where(and(
       eq(salesControlRequests.invoiceId, Number(req.invoiceId)),
@@ -438,10 +440,13 @@ function assertReviewerAuthority(
   if (
     actor.branchId != null &&
     actor.role !== "admin" &&
+    actor.isOwner !== true &&
     Number(req.branchId) !== Number(actor.branchId)
   ) {
     throw new TRPCError({ code: "FORBIDDEN", message: "الطلب يخصّ فرعاً آخر" });
   }
+  // المالك النشط مُعفى من حاجز فصل المهام اتساقاً مع salesControlRequests حتى لا تتجمد الفواتير.
+  if (actor.isOwner === true) return;
   // فصل المهام صفةٌ للعملية لا للدور: لا admin ولا manager يعتمد/يرفض طلبه أو فاتورته.
   if (Number(req.createdBy) === Number(actor.userId)) {
     throw new TRPCError({
@@ -617,9 +622,10 @@ export async function rejectReturnRequest(
     if (!invoice) {
       throw new TRPCError({ code: "NOT_FOUND", message: "فاتورة الطلب غير موجودة" });
     }
+    const activeOwner = await isVerifiedActiveOwnerTx(tx, actor);
     assertReviewerAuthority(
       request,
-      actor,
+      { ...actor, isOwner: activeOwner },
       invoice.createdBy == null ? null : Number(invoice.createdBy),
     );
     const rejectedAt = new Date();

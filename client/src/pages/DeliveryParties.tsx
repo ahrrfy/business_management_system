@@ -83,6 +83,7 @@ export default function DeliveryParties() {
       {canReviewWriteOff && (
         <WriteOffApprovalQueue
           userId={Number(me.data?.id ?? 0)}
+          isOwner={me.data?.isOwner === true}
           onChanged={() => {
             void utils.delivery.listParties.invalidate();
             void utils.delivery.listWriteOffRequests.invalidate();
@@ -161,10 +162,13 @@ export default function DeliveryParties() {
       {settleFor && (
         <SettleDialog
           party={settleFor}
+          defaultBranchId={parsedBranchId && Number.isFinite(parsedBranchId) && parsedBranchId > 0 ? parsedBranchId : undefined}
           onClose={() => setSettleFor(null)}
           onDone={() => { setSettleFor(null); utils.delivery.listParties.invalidate(); }}
           onConvertToAdvance={
-            canConvertShortfall && settleFor.partyType === "INDIVIDUAL" && settleFor.userId != null
+            canConvertShortfall &&
+            settleFor.partyType === "INDIVIDUAL" &&
+            (settleFor.hasLinkedDriverUser || settleFor.userId != null)
               ? () => {
                   const target = settleFor;
                   setSettleFor(null);
@@ -255,11 +259,13 @@ function CreatePartyDialog({ onClose, onDone }: { onClose: () => void; onDone: (
 
 function SettleDialog({
   party,
+  defaultBranchId,
   onClose,
   onDone,
   onConvertToAdvance,
 }: {
   party: Party;
+  defaultBranchId?: number;
   onClose: () => void;
   onDone: () => void;
   onConvertToAdvance?: () => void;
@@ -328,7 +334,22 @@ function SettleDialog({
       )}
       <div className="flex gap-2.5">
         <Button variant="outline" className="flex-1" onClick={onClose}>إلغاء</Button>
-        <Button className="flex-1" disabled={m.isPending || !/^\d+(\.\d{1,2})?$/.test(amount) || Number(amount) <= 0} onClick={() => { winRef.current = preopenDocumentWindow(); m.mutate({ partyId: party.id, amount, clientRequestId: reqId }); }}>{m.isPending ? ACTION_LABELS.saving : "تسجيل التسوية"}</Button>
+        <Button
+          className="flex-1"
+          disabled={m.isPending || !/^\d+(\.\d{1,2})?$/.test(amount) || Number(amount) <= 0}
+          onClick={() => {
+            const resolvedBranchId = party.branchId ?? defaultBranchId ?? me.data?.branchId ?? undefined;
+            winRef.current = preopenDocumentWindow();
+            m.mutate({
+              partyId: party.id,
+              ...(resolvedBranchId != null && Number(resolvedBranchId) > 0 ? { branchId: Number(resolvedBranchId) } : {}),
+              amount,
+              clientRequestId: reqId,
+            });
+          }}
+        >
+          {m.isPending ? ACTION_LABELS.saving : "تسجيل التسوية"}
+        </Button>
       </div>
     </Modal>
   );
@@ -355,7 +376,9 @@ function WriteOffDialog({ party, defaultBranchId, onClose, onDone }: { party: Pa
   useEffect(() => {
     if (open.hasNextPage && !open.isFetchingNextPage) void open.fetchNextPage();
   }, [open.hasNextPage, open.isFetchingNextPage, open.fetchNextPage]);
-  const openRows = (open.data?.pages ?? []).flatMap((p) => p.rows);
+  const openRows = (open.data?.pages ?? [])
+    .flatMap((p) => p.rows)
+    .filter((c) => c.parcelStatus === "DELIVERED" && c.moneyStatus !== "SETTLED");
   const chosen = openRows.find((c) => String(c.id) === consignmentId) ?? null;
   const chosenRemaining = chosen ? statementQueueRemaining(chosen) : null;
   // IDEMPOTENCY (تدقيق ٢/٧): مفتاح ثابت لكل جلسة حوار — النقر المزدوج لا يشطب العجز مرّتين.
@@ -431,11 +454,29 @@ function WriteOffDialog({ party, defaultBranchId, onClose, onDone }: { party: Pa
   );
 }
 
-function WriteOffApprovalQueue({ userId, onChanged }: { userId: number; onChanged: () => void }) {
+const WRITEOFF_STATUS_LABEL: Record<string, string> = {
+  PENDING: "معلق",
+  APPROVED: "معتمد",
+  REJECTED: "مرفوض / مسحوب",
+  STALE: "منتهي الصلاحية",
+};
+
+function WriteOffApprovalQueue({
+  userId,
+  isOwner,
+  onChanged,
+}: {
+  userId: number;
+  isOwner: boolean;
+  onChanged: () => void;
+}) {
   const me = trpc.auth.me.useQuery();
   const canApprove = lifecycleActionAllowed(me.data, "delivery.approveWriteOffRequest", true);
   const canReject = lifecycleActionAllowed(me.data, "delivery.rejectWriteOffRequest", true);
-  const pending = trpc.delivery.listWriteOffRequests.useQuery({ status: "PENDING" });
+  const [statusFilter, setStatusFilter] = useState<"PENDING" | "APPROVED" | "REJECTED" | "STALE" | "ALL">("PENDING");
+  const pending = trpc.delivery.listWriteOffRequests.useQuery(
+    statusFilter === "ALL" ? undefined : { status: statusFilter },
+  );
   const [rejectReasons, setRejectReasons] = useState<Record<number, string>>({});
   const approveSnapRef = useRef<{ win: Window | null; row: { id: number | string; partyName: string; amount: string; reason: string } } | null>(null);
   const approve = trpc.delivery.approveWriteOffRequest.useMutation({
@@ -469,26 +510,47 @@ function WriteOffApprovalQueue({ userId, onChanged }: { userId: number; onChange
     onSuccess: () => { notify.ok("رُفض طلب الشطب بلا أثر مالي"); onChanged(); },
     onError: (e) => notify.err(e),
   });
+  const cancelReq = trpc.delivery.cancelWriteOffRequest.useMutation({
+    onSuccess: () => { notify.ok("تم سحب طلب الشطب وفك الحجز بلا أثر مالي"); onChanged(); },
+    onError: (e) => notify.err(e),
+  });
   const rows = pending.data ?? [];
+  const busy = approve.isPending || reject.isPending || cancelReq.isPending;
   return (
-    <section className="rounded-xl border bg-card p-4" aria-label="طلبات شطب عهدة COD المعلقة">
-      <div className="mb-3 flex items-center justify-between gap-3">
+    <section className="rounded-xl border bg-card p-4" aria-label="طلبات شطب عهدة COD">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="flex items-center gap-2 font-bold"><ShieldCheck className="size-4" aria-hidden /> مراجعة طلبات الشطب</h2>
-          <p className="text-xs text-muted-foreground">الطالب لا يعتمد طلبه، ومحتسب/محصل العهدة لا يراجع شطبها.</p>
+          <p className="text-xs text-muted-foreground">الطالب لا يعتمد طلبه (باستثناء المالك)، ويمكن لمقدّم الطلب أو المالك سحب الطلب المعلّق.</p>
         </div>
-        {!pending.isError ? <Badge variant="outline">{rows.length} معلق</Badge> : null}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(["PENDING", "APPROVED", "REJECTED", "STALE", "ALL"] as const).map((st) => (
+            <Button
+              key={st}
+              type="button"
+              size="sm"
+              variant={statusFilter === st ? "default" : "outline"}
+              className="h-7 px-2.5 text-xs"
+              onClick={() => setStatusFilter(st)}
+            >
+              {st === "ALL" ? "الكل" : WRITEOFF_STATUS_LABEL[st]}
+            </Button>
+          ))}
+          {!pending.isError ? <Badge variant="outline">{rows.length}</Badge> : null}
+        </div>
       </div>
       {pending.isLoading ? (
-          <p className="text-sm text-muted-foreground">{ACTION_LABELS.loading}</p>
+        <p className="text-sm text-muted-foreground">{ACTION_LABELS.loading}</p>
       ) : pending.isError ? (
         <ErrorState onRetry={() => void pending.refetch()} />
       ) : rows.length === 0 ? (
-        <p className="text-sm text-muted-foreground">لا طلبات شطب معلقة.</p>
+        <p className="text-sm text-muted-foreground">لا طلبات شطب في هذا التصنيف.</p>
       ) : (
         <div className="space-y-3">
           {rows.map((row) => {
             const own = Number(row.requestedBy) === userId;
+            const blockedBySod = own && !isOwner;
+            const isPendingRow = row.status === "PENDING";
             const reason = rejectReasons[Number(row.id)] ?? "";
             return (
               <article key={row.id} className="rounded-lg border p-3">
@@ -498,57 +560,80 @@ function WriteOffApprovalQueue({ userId, onChanged }: { userId: number; onChange
                     <p className="text-xs text-muted-foreground">{row.consignmentNumber ? `إرسالية ${row.consignmentNumber}` : "عهدة سائبة"} · الطالب: {row.requesterName}</p>
                     <p className="mt-1 text-sm">{row.reason}</p>
                     <p className="text-xs text-muted-foreground">الإثبات: {row.evidenceNote ?? row.attachmentUrl ?? "—"}</p>
+                    {row.reviewNote && (
+                      <p className="mt-1 text-xs text-muted-foreground">ملاحظة القرار: {row.reviewNote}</p>
+                    )}
                   </div>
-                  {own && <Badge variant="outline">طلبك — يلزم مراجع آخر</Badge>}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Badge variant="outline">{WRITEOFF_STATUS_LABEL[row.status] ?? row.status}</Badge>
+                    {isPendingRow && blockedBySod && <Badge variant="outline">طلبك — يلزم مراجع آخر</Badge>}
+                  </div>
                 </div>
-                <div className="mt-3 grid gap-2 md:grid-cols-[1fr_auto_auto]">
-                  <Input
-                    aria-label={`سبب رفض طلب الشطب رقم ${row.id}`}
-                    value={reason}
-                    onChange={(e) => setRejectReasons((old) => ({ ...old, [Number(row.id)]: e.target.value }))}
-                    placeholder="سبب الرفض (عند الرفض)"
-                    disabled={own}
-                  />
-                  <Button
-                    size="sm"
-                    disabled={!canApprove || own || approve.isPending || reject.isPending}
-                    onClick={async () => {
-                      const ok = await confirm({
-                        variant: "danger",
-                        title: `اعتماد طلب الشطب #${row.id}`,
-                        description: `سيُطبّق الشطب بقيمة ${fmt(row.amount)} د.ع الآن داخل معاملة واحدة بعد إعادة مطابقة النسخة وفصل المهام.`,
-                        confirmText: "اعتماد وتطبيق",
-                      });
-                      if (ok) {
-                        approveSnapRef.current = {
-                          win: preopenDocumentWindow(),
-                          row: { id: row.id, partyName: row.partyName, amount: row.amount, reason: row.reason },
-                        };
-                        approve.mutate({
+                {isPendingRow && (
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <Input
+                      className="min-w-48 flex-1"
+                      aria-label={`سبب رفض أو سحب طلب الشطب رقم ${row.id}`}
+                      value={reason}
+                      onChange={(e) => setRejectReasons((old) => ({ ...old, [Number(row.id)]: e.target.value }))}
+                      placeholder="سبب الرفض أو السحب (3 أحرف فأكثر)"
+                    />
+                    <Button
+                      size="sm"
+                      disabled={!canApprove || blockedBySod || busy}
+                      onClick={async () => {
+                        const ok = await confirm({
+                          variant: "danger",
+                          title: `اعتماد طلب الشطب #${row.id}`,
+                          description: `سيُطبّق الشطب بقيمة ${fmt(row.amount)} د.ع الآن داخل معاملة واحدة بعد إعادة مطابقة النسخة وفصل المهام.`,
+                          confirmText: "اعتماد وتطبيق",
+                        });
+                        if (ok) {
+                          approveSnapRef.current = {
+                            win: preopenDocumentWindow(),
+                            row: { id: row.id, partyName: row.partyName, amount: row.amount, reason: row.reason },
+                          };
+                          approve.mutate({
+                            id: Number(row.id),
+                            expectedVersion: Number(row.basePartyVersion),
+                            decisionKey: `writeoff-approve-${row.id}-${userId}`,
+                          });
+                        }
+                      }}
+                    >
+                      <ShieldCheck className="size-4" aria-hidden /> اعتماد
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="text-destructive"
+                      disabled={!canReject || blockedBySod || reason.trim().length < 3 || busy}
+                      onClick={() => reject.mutate({
+                        id: Number(row.id),
+                        expectedVersion: Number(row.basePartyVersion),
+                        decisionKey: `writeoff-reject-${row.id}-${userId}`,
+                        reason: reason.trim(),
+                      })}
+                    >
+                      <XCircle className="size-4" aria-hidden /> رفض
+                    </Button>
+                    {(own || isOwner) && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={reason.trim().length < 3 || busy}
+                        onClick={() => cancelReq.mutate({
                           id: Number(row.id),
                           expectedVersion: Number(row.basePartyVersion),
-                          decisionKey: `writeoff-approve-${row.id}-${userId}`,
-                        });
-                      }
-                    }}
-                  >
-                    <ShieldCheck className="size-4" aria-hidden /> اعتماد
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="text-destructive"
-                    disabled={!canReject || own || reason.trim().length < 3 || approve.isPending || reject.isPending}
-                    onClick={() => reject.mutate({
-                      id: Number(row.id),
-                      expectedVersion: Number(row.basePartyVersion),
-                      decisionKey: `writeoff-reject-${row.id}-${userId}`,
-                      reason: reason.trim(),
-                    })}
-                  >
-                    <XCircle className="size-4" aria-hidden /> رفض
-                  </Button>
-                </div>
+                          decisionKey: `writeoff-cancel-${row.id}-${userId}`,
+                          reason: reason.trim(),
+                        })}
+                      >
+                        سحب الطلب
+                      </Button>
+                    )}
+                  </div>
+                )}
               </article>
             );
           })}

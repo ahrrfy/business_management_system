@@ -2,7 +2,7 @@ import { loadWorkOrderDepositReceiptSet } from "./depositReceiptSet";
 import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
 // READY → DELIVERED: إنشاء فاتورة (sourceType=WORKORDER) + دفعة اختيارية + قيد SALE + تسوية الذمم.
 import { TRPCError } from "@trpc/server";
-import { and, asc, eq, inArray, isNull, notLike, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, like, notLike, or, sql } from "drizzle-orm";
 import { customers, invoiceItems, invoices, productUnits, productVariants, products, receipts, shifts, workOrderEvents, workOrders } from "../../../drizzle/schema";
 import { fulfillmentCharges } from "../../../drizzle/fulfillmentSchema";
 import { allocateCombinedPaymentLegs } from "@shared/checkoutCharges";
@@ -21,7 +21,7 @@ import { readOpeningWindowState } from "../openingModeService";
 import { appliedCollectionsForWorkOrder, linkSoleTargetCollectionsToInvoice } from "../deposits";
 import type { Tx } from "../../db";
 import { type Actor, withTx } from "../tx";
-import { assertNoLiveConsignment, assertWorkOrderBranch, loadWorkOrder, workOrderInvoiceSourceId, resolveDeliveryInvoiceNumber } from "./helpers";
+import { assertNoLiveConsignment, assertWorkOrderBranch, loadWorkOrder, workOrderInvoiceSourceId, resolveDeliveryInvoiceNumber, stalePendingWorkOrderControlsTx } from "./helpers";
 import { isDeadInvoiceStatus } from "@shared/invoiceStatus";
 import { logAuditTx } from "../auditService";
 import { recordWorkOrderEvent } from "../workOrderEvents";
@@ -1166,6 +1166,42 @@ export async function deliverWorkOrderInTx(
       woUnpaidCharges.reduce((sum, c) => sum.plus(money(chargeRemaining(c))), money(0)),
     );
     const depositPaid = round2(money(wo.deposit ?? "0"));
+    const pendingDeferredRefunds = await tx
+      .select({ id: receipts.id })
+      .from(receipts)
+      .where(
+        and(
+          eq(receipts.workOrderId, Number(wo.id)),
+          eq(receipts.direction, "OUT"),
+          eq(receipts.status, "PENDING"),
+          eq(receipts.approvalStatus, "PENDING_APPROVAL"),
+          like(receipts.internalNote, "WORK_ORDER_CUSTOMER_REFUND:%:DEFERRED_APPLY%"),
+          notLike(receipts.internalNote, "%:REPLACED_BY:%"),
+          notLike(receipts.internalNote, "%:DISMISSED%"),
+        ),
+      )
+      .for("update")
+      .limit(1);
+    if (pendingDeferredRefunds.length > 0) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذّر تسليم أمر الشغل قبل حسم رد العربون المعلّق",
+          why: `يوجد طلب رد عربون غير نقدي معلّق (#${pendingDeferredRefunds[0]!.id}) على هذا الأمر بانتظار قرار المالك`,
+          doThis: "اعتمد أو أغلق طلب رد العربون المعلّق أولاً ثم أعد تسليم الأمر",
+        }),
+      });
+    }
+    if (depositPaid.gt(salePrice)) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذّر تسليم أمر الشغل — العربون يتجاوز سعر البيع",
+          why: `العربون المقبوض (${depositPaid.toFixed(2)} د.ع) أكبر من سعر البيع (${salePrice.toFixed(2)} د.ع)`,
+          doThis: "ردّ فرق العربون الزائد للعميل أولاً أو صحّح سعر البيع قبل التسليم",
+        }),
+      });
+    }
     const appliedDepositParts = depositPaid.gt(0)
       ? await appliedCollectionsForWorkOrder(tx, Number(wo.id))
       : [];
@@ -1667,6 +1703,12 @@ export async function deliverWorkOrderInTx(
     });
 
     await syncInvoiceSadaqahInTx(tx, invoiceId, actor.userId);
+    await stalePendingWorkOrderControlsTx(
+      tx,
+      Number(wo.id),
+      actor.userId,
+      "تم تسليم أمر الشغل؛ أصبحت طلبات التحكم السابقة متقادمة",
+    );
 
     if (input.clientRequestId) {
       await recordIdempotencyKey(tx, "workOrder.deliver", input.clientRequestId, invoiceId, requestFingerprint);

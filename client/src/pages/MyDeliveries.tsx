@@ -799,6 +799,17 @@ function DeliveryCard({ row, busy, onConfirm, onPartial, onFail, onAcknowledge, 
               </button>
             )}
 
+            {row.kind === "consignment" && row.status === "FAILED" && (
+              <button
+                type="button"
+                onClick={() => onTransition("OUT_FOR_DELIVERY")}
+                disabled={busy}
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] px-3.5 py-2 text-xs font-extrabold text-[var(--sem-pos)] transition touch-manipulation hover:opacity-90 active:scale-[0.98] disabled:opacity-50"
+              >
+                <Truck aria-hidden className="size-3.5" /> إعادة محاولة التوصيل
+              </button>
+            )}
+
             {/* تعذّر التسليم */}
             {(row.kind === "online" || (row.kind === "consignment" && row.status !== "FAILED")) && (
               <button
@@ -807,32 +818,34 @@ function DeliveryCard({ row, busy, onConfirm, onPartial, onFail, onAcknowledge, 
                 disabled={busy}
                 className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[var(--sem-neg)]/40 px-3 py-2 text-xs font-extrabold text-[var(--sem-neg)] transition touch-manipulation hover:bg-[var(--sem-neg-bg)] active:scale-[0.98] disabled:opacity-50"
               >
-                <XCircle aria-hidden className="size-3.5" /> تعذّر التسليم
+                <XCircle aria-hidden className="size-3.5" /> تعذر التسليم
               </button>
             )}
 
-            {/* تسليم جزئي — متاح للإرساليات التي عليها مبلغ مطلوب */}
-            {row.kind === "consignment" && (row.shipmentMemberCount ?? 1) <= 1 && row.sourceType !== "AFTERCARE_EXECUTION" && (Number(row.codDue) > 0 || row.fulfillmentRequestId != null || row.sourceType === "FULFILLMENT_REQUEST") && (
+            {/* تسليم جزئي — متاح للإرساليات التي عليها مبلغ مطلوب (غير المتعثرة) */}
+            {row.kind === "consignment" && row.status !== "FAILED" && (row.shipmentMemberCount ?? 1) <= 1 && row.sourceType !== "AFTERCARE_EXECUTION" && (Number(row.codDue) > 0 || row.fulfillmentRequestId != null || row.sourceType === "FULFILLMENT_REQUEST") && (
               <button
                 type="button"
                 disabled={busy}
                 onClick={onPartial}
                 className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[var(--sem-warn)]/50 bg-[var(--sem-warn-bg)] px-3.5 py-2 text-xs font-extrabold text-[var(--sem-warn)] transition touch-manipulation hover:bg-[var(--sem-warn)]/20 active:scale-[0.98] disabled:opacity-50"
               >
-                <AlertCircle aria-hidden className="size-3.5" /> {row.fulfillmentRequestId != null || row.sourceType === "FULFILLMENT_REQUEST" ? "سجّل المقبوض الفعلي" : "تسليم جزئي"}
+                <AlertCircle aria-hidden className="size-3.5" /> {row.fulfillmentRequestId != null || row.sourceType === "FULFILLMENT_REQUEST" ? "سجل المقبوض الفعلي" : "تسليم جزئي"}
               </button>
             )}
 
-            {/* تم التسليم بالكامل */}
-            <button
-              type="button"
-              onClick={onConfirm}
-              disabled={busy || needsClaimAck}
-              className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-extrabold text-primary-foreground shadow-xs transition touch-manipulation hover:bg-primary/90 active:scale-[0.98] disabled:opacity-50"
-            >
-              {busy ? <Loader2 aria-hidden className="size-3.5 animate-spin" /> : <CheckCircle2 aria-hidden className="size-3.5" />}
-              تم التسليم
-            </button>
+            {/* تم التسليم بالكامل — يختفي عند FAILED حتى يعاد الإخراج للتوصيل */}
+            {(row.kind === "online" || row.status !== "FAILED") && (
+              <button
+                type="button"
+                onClick={onConfirm}
+                disabled={busy || needsClaimAck}
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-extrabold text-primary-foreground shadow-xs transition touch-manipulation hover:bg-primary/90 active:scale-[0.98] disabled:opacity-50"
+              >
+                {busy ? <Loader2 aria-hidden className="size-3.5 animate-spin" /> : <CheckCircle2 aria-hidden className="size-3.5" />}
+                تم التسليم
+              </button>
+            )}
           </div>
         )}
       </div>

@@ -103,6 +103,7 @@ function source(mode: Mode): DecisionSource {
                   ...(authority.costVisible
                     ? [{ label: "التكلفة الخارجية", unitPrice: charge.externalCost }]
                     : []),
+                  { label: "راجع المبلغ والسبب قبل الاعتماد أو الإلغاء" },
                 ],
               },
               scope.now,
@@ -149,7 +150,10 @@ function source(mode: Mode): DecisionSource {
                 reason: settlement.reason,
                 summaryItems: [
                   { label: settlement.evidence },
-                  { label: "راجع الكميات والأصل والعهدة قبل اعتماد التسوية" },
+                  {
+                    label:
+                      "راجع الكميات والأصل والعهدة قبل اعتماد التسوية أو سحبها بسبب موثق",
+                  },
                 ],
               },
               scope.now,

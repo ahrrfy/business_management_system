@@ -164,6 +164,20 @@ export default function PurchaseChargesGovernance() {
     },
     onError: (error) => notify.err(error),
   });
+  const voidDraft = trpc.purchaseCharges.voidDraft.useMutation({
+    onSuccess: async () => {
+      notify.ok("تم إلغاء مسودة مصروف الشراء بنجاح");
+      await invalidateAll();
+    },
+    onError: (error) => notify.err(error),
+  });
+  const withdrawControl = trpc.purchaseCharges.withdrawControl.useMutation({
+    onSuccess: async () => {
+      notify.ok("تم سحب طلب مصروف الشراء المعلّق بنجاح");
+      await invalidateAll();
+    },
+    onError: (error) => notify.err(error),
+  });
 
   const createdByRequestIdRef = useRef<Map<string, number>>(new Map());
   async function createAndRequestPost(
@@ -242,9 +256,13 @@ export default function PurchaseChargesGovernance() {
           }
           requestPending={create.isPending || requestControl.isPending}
           decisionPending={decideControl.isPending}
+          voidPending={voidDraft.isPending}
+          withdrawPending={withdrawControl.isPending}
           onCreateAndRequestPost={createAndRequestPost}
           onRequestControl={(input) => requestControl.mutateAsync(input)}
           onDecideControl={(input) => decideControl.mutateAsync(input)}
+          onVoidDraft={(input) => voidDraft.mutateAsync(input)}
+          onWithdrawControl={(input) => withdrawControl.mutateAsync(input)}
         />
       )}
     </div>

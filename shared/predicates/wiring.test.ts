@@ -29,7 +29,7 @@ describe("وصلُ المسندات المشتركة بمستهلكيها (م٥ 
     const src = readSource("client/src/pages/DeliveryPartyDetail.tsx");
     expect(src).toMatch(/from ["']@shared\/predicates["']/);
     expect(src).toMatch(
-      /balanceDirection\(party, ["']deliveryParty["']\) === ["']receivable["']/,
+      /balanceDirection\((?:party|\{\s*currentBalance:\s*liveCashInCustody\s*\}), ["']deliveryParty["']\) === ["']receivable["']/,
     );
   });
 

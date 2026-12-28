@@ -40,6 +40,7 @@ export function MissedDailyCountExceptionPanel({
   const me = trpc.auth.me.useQuery();
   const canRequest = treasuryOperationAllowed(me.data, "treasury.missedDailyCount.request", canManage);
   const canDecide = treasuryOperationAllowed(me.data, "treasury.missedDailyCount.decide", canManage);
+  const canWithdraw = treasuryOperationAllowed(me.data, "treasury.missedDailyCount.withdraw", canManage);
   const historical = businessDate < todayUtc();
   const enabled = branchId > 0 && historical && treasuryOperationAllowed(me.data, "treasury.missedDailyCount.context", true);
   const utils = trpc.useUtils();
@@ -50,16 +51,21 @@ export function MissedDailyCountExceptionPanel({
   const [reason, setReason] = useState("");
   const [evidenceReference, setEvidenceReference] = useState("");
   const [decisionNote, setDecisionNote] = useState("");
+  const [withdrawNote, setWithdrawNote] = useState("");
   const [requestId, setRequestId] = useState(newClientRequestId);
   const [decisionRequestId, setDecisionRequestId] =
+    useState(newClientRequestId);
+  const [withdrawRequestId, setWithdrawRequestId] =
     useState(newClientRequestId);
 
   useEffect(() => {
     setReason("");
     setEvidenceReference("");
     setDecisionNote("");
+    setWithdrawNote("");
     setRequestId(newClientRequestId());
     setDecisionRequestId(newClientRequestId());
+    setWithdrawRequestId(newClientRequestId());
   }, [branchId, businessDate]);
 
   const refresh = async () => {
@@ -92,6 +98,18 @@ export function MissedDailyCountExceptionPanel({
       );
       setDecisionNote("");
       setDecisionRequestId(newClientRequestId());
+      await refresh();
+    },
+    onError: (error) => notify.err(error),
+  });
+  const withdrawM = trpc.treasury.missedDailyCount.withdraw.useMutation({
+    onSuccess: async () => {
+      notify.ok(
+        "سُحب طلب الاستثناء",
+        "أُغلق الطلب المعلّق ويمكنك إنشاء طلب جديد بدليل الترحيل الحالي.",
+      );
+      setWithdrawNote("");
+      setWithdrawRequestId(newClientRequestId());
       await refresh();
     },
     onError: (error) => notify.err(error),
@@ -191,7 +209,19 @@ export function MissedDailyCountExceptionPanel({
           </div>
         </div>
 
-        {!context.carryForward && !active && (
+        {context.existingUnclosedReconciliation && (
+          <div className="flex gap-2 rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)]/40 p-3 text-xs">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0 text-[var(--sem-warn)]" />
+            <span>
+              توجد مطابقة يومية غير مغلقة لهذا التاريخ (#
+              <bdi dir="ltr">{context.existingUnclosedReconciliation.id}</bdi>)
+              تجاوزت منتصف الليل UTC. يمكنك توثيق استثناء بديل مرتبط بمطابقة
+              لاحقة مغلقة لرفع حاجز إقفال الشهر.
+            </span>
+          </div>
+        )}
+
+        {!context.carryForward && (!active || (active.status === "APPROVED" && !context.approvedExemptionValid)) && (
           <div className="flex gap-2 rounded-md border border-[var(--sem-warn)]/40 p-3 text-xs">
             <AlertTriangle className="mt-0.5 size-4 shrink-0 text-[var(--sem-warn)]" />
             لا توجد مطابقة خزينة لاحقة مغلقة أصبحت تاريخية وغير قابلة لإعادة
@@ -200,7 +230,7 @@ export function MissedDailyCountExceptionPanel({
           </div>
         )}
 
-        {context.carryForward && !active && (
+        {context.carryForward && (!active || (active.status === "APPROVED" && !context.approvedExemptionValid)) && (
           <div className="rounded-md border p-3 text-xs">
             <div className="flex items-center gap-2 font-bold">
               <ShieldCheck className="size-4" /> دليل الترحيل الحالي
@@ -230,6 +260,11 @@ export function MissedDailyCountExceptionPanel({
 
         {context.actions.canRequest && context.carryForward && canRequest && (
           <div className="space-y-3 border-t pt-4">
+            {active?.status === "APPROVED" && !context.approvedExemptionValid && (
+              <p className="text-xs font-semibold text-foreground">
+                إنشاء طلب استثناء بديل بدليل الترحيل المغلق الحالي:
+              </p>
+            )}
             <Textarea
               aria-label="سبب فقدان الجرد اليومي"
               value={reason}
@@ -264,7 +299,9 @@ export function MissedDailyCountExceptionPanel({
                 })
               }
             >
-              إرسال طلب الاستثناء للمراجعة
+              {active?.status === "APPROVED" && !context.approvedExemptionValid
+                ? "إرسال طلب استثناء بديل للمراجعة"
+                : "إرسال طلب الاستثناء للمراجعة"}
             </Button>
           </div>
         )}
@@ -333,6 +370,39 @@ export function MissedDailyCountExceptionPanel({
                 الإداري.
               </p>
             )}
+            {active.status === "PENDING" &&
+              context.actions.canWithdraw &&
+              canWithdraw && (
+                <div className="space-y-2 rounded-md border border-border/70 bg-muted/20 p-3">
+                  <p className="text-xs font-semibold">سحب الطلب المعلّق</p>
+                  <Textarea
+                    aria-label="سبب سحب طلب الاستثناء"
+                    value={withdrawNote}
+                    onChange={(event) => setWithdrawNote(event.target.value)}
+                    maxLength={480}
+                    rows={2}
+                    placeholder="سبب سحب الطلب (5 أحرف على الأقل)"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={
+                      withdrawM.isPending || withdrawNote.trim().length < 5
+                    }
+                    onClick={() =>
+                      withdrawM.mutate({
+                        exceptionId: Number(active.id),
+                        expectedVersion: Number(active.version),
+                        note: withdrawNote.trim(),
+                        clientRequestId: withdrawRequestId,
+                      })
+                    }
+                  >
+                    {withdrawM.isPending ? "جارٍ السحب…" : "سحب الطلب"}
+                  </Button>
+                </div>
+              )}
             {active.status === "PENDING" &&
               context.actions.canDecide &&
               canDecide && (

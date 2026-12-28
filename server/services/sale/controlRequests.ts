@@ -217,17 +217,30 @@ async function loadCorrectionPaymentReviewerLockTx(tx: Tx, reviewerId: number) {
   )[0] ?? null;
 }
 
-async function clearCorrectionPaymentClaimsTx(tx: Tx, requestId: number, reviewerId: number) {
+async function clearCorrectionPaymentClaimsTx(
+  tx: Tx,
+  requestId: number,
+  reviewerId?: number | null,
+) {
+  const existingClaim = await loadCorrectionPaymentClaimTx(tx, requestId);
+  const ownerIds = new Set<number>();
+  if (existingClaim?.refId != null && Number(existingClaim.refId) > 0) {
+    ownerIds.add(Number(existingClaim.refId));
+  }
+  if (reviewerId != null && Number(reviewerId) > 0) {
+    ownerIds.add(Number(reviewerId));
+  }
   await tx.delete(idempotencyKeys).where(and(
     eq(idempotencyKeys.operation, CORRECTION_PAYMENT_CLAIM_OPERATION),
     eq(idempotencyKeys.clientRequestId, String(requestId)),
-    eq(idempotencyKeys.refId, reviewerId),
   ));
-  await tx.delete(idempotencyKeys).where(and(
-    eq(idempotencyKeys.operation, CORRECTION_PAYMENT_REVIEWER_LOCK_OPERATION),
-    eq(idempotencyKeys.clientRequestId, String(reviewerId)),
-    eq(idempotencyKeys.refId, requestId),
-  ));
+  for (const ownerId of Array.from(ownerIds)) {
+    await tx.delete(idempotencyKeys).where(and(
+      eq(idempotencyKeys.operation, CORRECTION_PAYMENT_REVIEWER_LOCK_OPERATION),
+      eq(idempotencyKeys.clientRequestId, String(ownerId)),
+      eq(idempotencyKeys.refId, requestId),
+    ));
+  }
 }
 
 async function assertCorrectionPaymentNotClaimedTx(
@@ -663,9 +676,24 @@ export async function requestSalesControl(
           }),
         });
       }
-      const preconfirmedCorrectionLegs = resolvePayloadAdditionalLegs(
-        correctionPayload,
-      ).filter(
+      const allAdditionalLegs = resolvePayloadAdditionalLegs(correctionPayload);
+      const unconfirmedNonCashLegs = allAdditionalLegs.filter(
+        (leg) =>
+          leg.method !== "CASH" &&
+          (!leg.externalPaymentAttemptId ||
+            !leg.externalPaymentDeviceId?.trim()),
+      );
+      if (unconfirmedNonCashLegs.length > 1) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "تعذّر إنشاء طلب تعديل الفاتورة",
+            why: "لا يمكن إرسال أكثر من دفعة غير نقدية غير مؤكدة مسبقاً في طلب تعديل واحد لأن حجز الاعتماد يرتبط بمرجع عملية واحدة",
+            doThis: "أكّد دفعات البطاقة أو التحويل على الجهاز قبل إرسال الطلب، أو اجمع الفرق غير النقدي في دفعة واحدة",
+          }),
+        });
+      }
+      const preconfirmedCorrectionLegs = allAdditionalLegs.filter(
         (leg) =>
           leg.method !== "CASH" &&
           (leg.externalPaymentAttemptId != null ||
@@ -1001,6 +1029,7 @@ async function markStaleTx(
     reviewedAt: new Date(),
     reviewNote: note,
   }).where(eq(salesControlRequests.id, requestId));
+  await clearCorrectionPaymentClaimsTx(tx, requestId, actorUserId);
 }
 
 export async function recordExchangeTx(
@@ -1277,11 +1306,30 @@ export async function claimSalesCorrectionPayment(
       throw new TRPCError({ code: "CONFLICT", message: appErrorMessage({ what: "تعذّر حجز دفع فرق التعديل", why: "بيانات الطلب تغيّرت عن النسخة المحفوظة", doThis: "لا تنفّذ الدفع؛ أعد تحميل الشاشة وأنشئ طلباً جديداً" }) });
     }
     const payload = request.payload as unknown as SalesReissueControlPayload;
-    const nonCashLegs = resolvePayloadAdditionalLegs(payload).filter(
-      (leg) => leg.method !== "CASH",
+    const unconfirmedNonCashLegs = resolvePayloadAdditionalLegs(payload).filter(
+      (leg) =>
+        leg.method !== "CASH" &&
+        (!leg.externalPaymentAttemptId || !leg.externalPaymentDeviceId?.trim()),
     );
-    if (nonCashLegs.length === 0) {
-      throw new TRPCError({ code: "BAD_REQUEST", message: appErrorMessage({ what: "تعذّر حجز عملية الدفع", why: "طلب التعديل لا يحمل فرقاً غير نقدي", doThis: "اعتمد الطلب مباشرةً، أو صحّح طريقة دفع الفرق في طلب التعديل" }) });
+    if (unconfirmedNonCashLegs.length === 0) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذّر حجز عملية الدفع",
+          why: "طلب التعديل لا يحمل فرقاً غير نقدي غير مؤكد مسبقاً",
+          doThis: "اعتمد الطلب مباشرةً، أو صحّح طريقة دفع الفرق في طلب التعديل",
+        }),
+      });
+    }
+    if (unconfirmedNonCashLegs.length > 1) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذّر حجز عملية الدفع",
+          why: "الطلب يحتوي أكثر من دفعة غير نقدية غير مؤكدة مسبقاً ولا يمكن ربطها بمرجع واحد",
+          doThis: "ارفض هذا الطلب وأنشئ طلباً جديداً بدفعات غير نقدية مؤكدة مسبقاً أو بدفعة غير نقدية واحدة",
+        }),
+      });
     }
     const live = await loadInvoiceControlSnapshotTx(tx, Number(request.invoiceId));
     if (live.hash !== request.snapshotHash) {
@@ -1289,13 +1337,40 @@ export async function claimSalesCorrectionPayment(
       return { claimed: false as const, stale: true as const };
     }
     await assertPeriodOpen(tx, invoice.invoiceDate);
-    await tx.insert(idempotencyKeys).values({
-      operation: CORRECTION_PAYMENT_REVIEWER_LOCK_OPERATION,
-      clientRequestId: String(actor.userId),
-      refId: requestId,
-      payloadHash: request.payloadHash,
-    }).onDuplicateKeyUpdate({ set: { id: sql`${idempotencyKeys.id}` } });
-    const reviewerLock = await loadCorrectionPaymentReviewerLockTx(tx, actor.userId);
+    let reviewerLock: Awaited<ReturnType<typeof loadCorrectionPaymentReviewerLockTx>> | null =
+      await loadCorrectionPaymentReviewerLockTx(tx, actor.userId);
+    if (
+      reviewerLock &&
+      (Number(reviewerLock.refId) !== requestId ||
+        reviewerLock.payloadHash !== request.payloadHash)
+    ) {
+      const lockedTargetId = Number(reviewerLock.refId ?? 0);
+      const [lockedTarget] =
+        lockedTargetId > 0
+          ? await tx
+              .select({ status: salesControlRequests.status })
+              .from(salesControlRequests)
+              .where(eq(salesControlRequests.id, lockedTargetId))
+              .limit(1)
+          : [];
+      if (!lockedTarget || lockedTarget.status !== "PENDING") {
+        await clearCorrectionPaymentClaimsTx(tx, lockedTargetId, actor.userId);
+        await tx.delete(idempotencyKeys).where(and(
+          eq(idempotencyKeys.operation, CORRECTION_PAYMENT_REVIEWER_LOCK_OPERATION),
+          eq(idempotencyKeys.clientRequestId, String(actor.userId)),
+        ));
+        reviewerLock = null;
+      }
+    }
+    if (!reviewerLock) {
+      await tx.insert(idempotencyKeys).values({
+        operation: CORRECTION_PAYMENT_REVIEWER_LOCK_OPERATION,
+        clientRequestId: String(actor.userId),
+        refId: requestId,
+        payloadHash: request.payloadHash,
+      }).onDuplicateKeyUpdate({ set: { id: sql`${idempotencyKeys.id}` } });
+      reviewerLock = await loadCorrectionPaymentReviewerLockTx(tx, actor.userId);
+    }
     if (
       !reviewerLock
       || Number(reviewerLock.refId) !== requestId
@@ -1336,6 +1411,7 @@ export async function releaseSalesCorrectionPaymentClaim(
   requestId: number,
   actor: SalesControlActor,
   confirmation: "NO_EXTERNAL_PAYMENT_EXECUTED",
+  options?: { forceRelease?: boolean; reason?: string | null },
 ) {
   assertManager(actor, "salesControl.releaseCorrectionPaymentClaim");
   return withTx(async (tx) => {
@@ -1348,8 +1424,53 @@ export async function releaseSalesCorrectionPaymentClaim(
     assertBranch(Number(request.branchId), actor);
     const claim = await loadCorrectionPaymentClaimTx(tx, requestId);
     if (!claim) return { released: true as const, replayed: true as const };
-    if (Number(claim.refId) !== Number(actor.userId)) {
-      throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({ what: "تعذّر تحرير حجز الدفع", why: "الحجز باسم مراجع آخر", doThis: "اطلب من المراجع الظاهر في الطلب تحريره من حسابه" }) });
+    const isForceRelease = Number(claim.refId) !== Number(actor.userId);
+    let forceReason: string | null = null;
+    if (isForceRelease) {
+      if (options?.forceRelease !== true) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر تحرير حجز الدفع",
+            why: "الحجز باسم مراجع آخر",
+            doThis: "اطلب من المراجع الظاهر في الطلب تحريره من حسابه، أو استخدم فك الحجز الإداري بصلاحية المالك/الأدمن بعد التأكد من عدم الدفع",
+          }),
+        });
+      }
+      const [callerRow] = await tx
+        .select({
+          isActive: users.isActive,
+          isOwner: users.isOwner,
+          role: users.role,
+        })
+        .from(users)
+        .where(eq(users.id, actor.userId))
+        .limit(1);
+      if (
+        !callerRow?.isActive ||
+        !(callerRow.isOwner === true || callerRow.role === "admin")
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر فك حجز الدفع إدارياً",
+            why: "فك حجز مراجع آخر محصور بحساب مالك أو أدمن نشط",
+            doThis: "اطلب من المالك أو مدير النظام فك الحجز بعد التحقق من جهاز الدفع",
+          }),
+        });
+      }
+      const trimmedReason = (options.reason ?? "").trim().replace(/\s+/g, " ");
+      if (trimmedReason.length < 3 || trimmedReason.length > 500) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "تعذّر فك حجز الدفع إدارياً",
+            why: "سبب فك الحجز الإداري مطلوب (3 إلى 500 محرف)",
+            doThis: "اكتب سبب فك الحجز (مثل غياب أو تعطيل المراجع بعد التحقق من الجهاز) ثم أعد المحاولة",
+          }),
+        });
+      }
+      forceReason = trimmedReason;
     }
     if (confirmation !== "NO_EXTERNAL_PAYMENT_EXECUTED") {
       throw new TRPCError({
@@ -1376,14 +1497,26 @@ export async function releaseSalesCorrectionPaymentClaim(
       tx,
       { userId: actor.userId, branchId: Number(request.branchId) },
       {
-        action: "sales.correctionPaymentClaim.released",
+        action: isForceRelease
+          ? "sales.correctionPaymentClaim.forceReleased"
+          : "sales.correctionPaymentClaim.released",
         entityType: "salesControlRequest",
         entityId: String(requestId),
         oldValue: { reviewerId: Number(claim.refId), state: "CLAIMED" },
-        newValue: { state: "RELEASED", confirmation },
+        newValue: {
+          state: "RELEASED",
+          confirmation,
+          ...(isForceRelease
+            ? {
+                forceRelease: true,
+                forceReleasedBy: actor.userId,
+                reason: forceReason,
+              }
+            : {}),
+        },
       },
     );
-    return { released: true as const, replayed: false as const };
+    return { released: true as const, replayed: false as const, forceReleased: isForceRelease };
   }, { gate: "NONE" });
 }
 
@@ -1431,6 +1564,16 @@ async function prepareCorrectionExternalPaymentAttempt(
         (!leg.externalPaymentAttemptId || !leg.externalPaymentDeviceId?.trim()),
     );
     if (unconfirmedNonCash.length === 0) return null;
+    if (unconfirmedNonCash.length > 1) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذّر حفظ إثبات دفع فرق التعديل",
+          why: "الطلب يحتوي أكثر من دفعة غير نقدية غير مؤكدة مسبقاً ولا يمكن ربطها بمحاولة دفع واحدة",
+          doThis: "ارفض الطلب وأنشئ طلباً جديداً بدفعات غير نقدية مؤكدة مسبقاً أو بدفعة غير نقدية واحدة",
+        }),
+      });
+    }
     const additional = unconfirmedNonCash[0]!;
     const claim = await loadCorrectionPaymentClaimTx(tx, requestId);
     if (!claim || Number(claim.refId) !== Number(actor.userId) || claim.payloadHash !== request.payloadHash) {
@@ -1550,7 +1693,7 @@ export async function approveSalesControlRequest(
       )[0];
       if (!lockedInvoice) throw new TRPCError({ code: "NOT_FOUND", message: "الفاتورة غير موجودة" });
       await assertLockedInvoiceControlSnapshotTx(tx, lockedInvoice, storedSnapshot);
-      await assertPeriodOpen(tx, lockedInvoice.invoiceDate);
+      // تغيير تاريخ الاستحقاق (dueDate) لا ينشئ أي قيد محاسبي أو حركة دفترية، فلا يخضع لقفل الفترة.
       await tx.update(invoices).set({
         dueDate: dueDate ? new Date(`${dueDate}T00:00:00.000Z`) : null,
       }).where(eq(invoices.id, Number(request.invoiceId)));
@@ -1590,6 +1733,16 @@ export async function approveSalesControlRequest(
           leg.method !== "CASH" &&
           (!leg.externalPaymentAttemptId || !leg.externalPaymentDeviceId?.trim()),
       );
+      if (unconfirmedNonCash.length > 1) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "تعذّر اعتماد تعديل الفاتورة",
+            why: "الطلب يحتوي أكثر من دفعة غير نقدية غير مؤكدة مسبقاً ولا يمكن ربطها بمرجع عملية واحدة",
+            doThis: "ارفض الطلب وأنشئ طلباً جديداً بدفعات غير نقدية مؤكدة مسبقاً أو بدفعة غير نقدية واحدة",
+          }),
+        });
+      }
       if (unconfirmedNonCash.length > 0) {
         if (!preparedExternalAttempt) {
           throw new TRPCError({
@@ -2001,7 +2154,7 @@ export async function listSalesControlRequests(
     actor.role === "admin" ? undefined : eq(salesControlRequests.branchId, actor.branchId),
     mineOnly ? eq(salesControlRequests.requestedBy, actor.userId) : undefined,
   );
-  return db.select({
+  const rows = await db.select({
     ...getTableColumns(salesControlRequests),
     invoiceNumber: invoices.invoiceNumber,
     invoiceStatus: invoices.status,
@@ -2029,6 +2182,43 @@ export async function listSalesControlRequests(
     .where(where)
     .orderBy(options?.order === "ASC" ? asc(salesControlRequests.id) : desc(salesControlRequests.id))
     .limit(300);
+
+  const pendingIds = rows
+    .filter((r) => r.status === "PENDING")
+    .map((r) => String(r.id));
+  const claimByRequestId = new Map<number, { reviewerId: number; reviewerName: string | null }>();
+  if (pendingIds.length > 0) {
+    const claimRows = await db
+      .select({
+        requestIdText: idempotencyKeys.clientRequestId,
+        reviewerId: idempotencyKeys.refId,
+        reviewerName: users.name,
+      })
+      .from(idempotencyKeys)
+      .leftJoin(users, eq(users.id, idempotencyKeys.refId))
+      .where(and(
+        eq(idempotencyKeys.operation, CORRECTION_PAYMENT_CLAIM_OPERATION),
+        inArray(idempotencyKeys.clientRequestId, pendingIds),
+      ));
+    for (const c of claimRows) {
+      const rid = Number(c.requestIdText);
+      const revId = Number(c.reviewerId ?? 0);
+      if (rid > 0 && revId > 0) {
+        claimByRequestId.set(rid, {
+          reviewerId: revId,
+          reviewerName: c.reviewerName ?? null,
+        });
+      }
+    }
+  }
+  return rows.map((row) => {
+    const claim = claimByRequestId.get(Number(row.id));
+    return {
+      ...row,
+      paymentClaimedBy: claim?.reviewerId ?? null,
+      paymentClaimedByName: claim?.reviewerName ?? null,
+    };
+  });
 }
 
 export async function getSalesControlRequest(

@@ -586,6 +586,16 @@ export interface ApproveVoucherOptions {
     mode: "DRAWER" | "TREASURY";
     shiftId?: number | null;
   };
+  /**
+   * تجاوز محكوم وصريح لمصدر الصرف عندما تُغلق وردية الدرج الأصلية لسند
+   * TERMINATION_SETTLEMENT أو EMP-BONUS قبل الاعتماد. لا يُنفَّذ تحويل صامت أبداً؛
+   * يلزم اختيار صريح من المالك للخزينة أو لوردية مفتوحة مع سبب موثّق.
+   */
+  cashSourceOverride?: {
+    mode: "DRAWER" | "TREASURY";
+    shiftId?: number | null;
+    reason: string;
+  };
   prelockedContext?: PrelockedVoucherContext;
 }
 
@@ -792,6 +802,13 @@ export async function approveVoucherTx(
   }
   let employeeAdvanceDrawer: number | null = null;
   let pinnedOutDrawerShiftId: number | null = null;
+  let closedDrawerFallbackPreview: {
+    kind: "EMP_BONUS" | "TERMINATION_SETTLEMENT";
+    originalShiftId: number | null;
+    mode: "DRAWER" | "TREASURY";
+    shiftId: number | null;
+    reason: string;
+  } | null = null;
   const resolveOpenShiftInBranchTx = async (
     candidateShiftId: number | null | undefined,
     expectedBranchId: number,
@@ -874,6 +891,97 @@ export async function approveVoucherTx(
       pinnedOutDrawerShiftId = employeeAdvanceDrawer;
     } else {
       employeeAdvanceDrawer = null;
+    }
+  } else if (
+    cashOutPreview &&
+    preview.approvalStatus !== "APPROVED" &&
+    ((linkedSpotBonusPreview &&
+      preview.cashBucket === "DRAWER" &&
+      preview.shiftId != null) ||
+      (systemRequestPreview?.kind === "TERMINATION_SETTLEMENT" &&
+        systemRequestPreview.cashBucket === "DRAWER"))
+  ) {
+    const fallbackKind = linkedSpotBonusPreview
+      ? ("EMP_BONUS" as const)
+      : ("TERMINATION_SETTLEMENT" as const);
+    const origShiftId = linkedSpotBonusPreview
+      ? Number(preview.shiftId)
+      : (systemRequestPreview?.kind === "TERMINATION_SETTLEMENT"
+          ? systemRequestPreview.shiftId ?? null
+          : null);
+    const openOriginalShiftId = await resolveOpenShiftInBranchTx(
+      origShiftId,
+      Number(preview.branchId),
+    );
+    if (options?.cashSourceOverride) {
+      const overrideReason = options.cashSourceOverride.reason.trim();
+      if (overrideReason.length < 5) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "سبب تغيير مصدر الصرف مطلوب",
+            why: "تحويل مصدر صرف سند بعد إغلاق الوردية الأصلية يتطلب سبباً تدقيقياً واضحاً (5 أحرف على الأقل)",
+            doThis: "أدخل سبب اختيار المصدر البديل ثم أعد اعتماد السند",
+          }),
+        });
+      }
+      if (openOriginalShiftId != null) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "الوردية الأصلية المثبتة ما زالت مفتوحة",
+            why: `لا يُسمح بتغيير مصدر الصرف طالما الوردية الأصلية (#${openOriginalShiftId}) ما زالت مفتوحة وصالحة`,
+            doThis: "اعتمد السند على ورديته الأصلية دون تجاوز المصدر، أو ارفض الطلب وأعد إصداره",
+          }),
+        });
+      }
+      if (options.cashSourceOverride.mode === "DRAWER") {
+        const targetShiftId = options.cashSourceOverride.shiftId ?? null;
+        const resolvedTargetShift = await resolveOpenShiftInBranchTx(
+          targetShiftId,
+          Number(preview.branchId),
+        );
+        if (resolvedTargetShift == null) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: appErrorMessage({
+              what: "الوردية البديلة المختارة غير صالحة للصرف",
+              why: "يجب اختيار وردية مفتوحة حالياً وتتبع نفس فرع السند عند الصرف من الدرج",
+              doThis: "اختر وردية مفتوحة صالحة في الفرع أو اختر الصرف الصريح من خزينة الفرع",
+            }),
+          });
+        }
+        closedDrawerFallbackPreview = {
+          kind: fallbackKind,
+          originalShiftId: origShiftId,
+          mode: "DRAWER",
+          shiftId: resolvedTargetShift,
+          reason: overrideReason,
+        };
+      } else {
+        closedDrawerFallbackPreview = {
+          kind: fallbackKind,
+          originalShiftId: origShiftId,
+          mode: "TREASURY",
+          shiftId: null,
+          reason: overrideReason,
+        };
+      }
+    } else if (openOriginalShiftId == null) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what:
+            fallbackKind === "EMP_BONUS"
+              ? "تعذّر اعتماد صرف المكافأة — الوردية المثبتة أُغلقت"
+              : "تعذّر اعتماد صرف تسوية نهاية الخدمة — الوردية المثبتة أُغلقت",
+          why: "الوردية الأصلية المثبتة على طلب الصرف أُغلقت قبل الاعتماد ولا يجوز تحويل العهدة صامتاً دون اختيار صريح",
+          doThis:
+            fallbackKind === "EMP_BONUS"
+              ? "اختر صراحةً الصرف من خزينة الفرع أو وردية مفتوحة أخرى مع سبب موثّق عند الاعتماد، أو ارفض السند وأعد الصرف"
+              : "اختر صراحةً الصرف من خزينة الفرع أو وردية مفتوحة أخرى مع سبب موثّق عند الاعتماد، أو ارفض السند وأعد إصداره بمصدر صرف جديد",
+        }),
+      });
     }
   } else if (
     cashOutPreview &&
@@ -1007,6 +1115,12 @@ export async function approveVoucherTx(
           cashBucket: preResolvedCancellationOut!.cashBucket,
           shiftId: preResolvedCancellationOut!.shiftId,
         }
+      : closedDrawerFallbackPreview != null
+        ? {
+            branchId: Number(preview.branchId),
+            cashBucket: closedDrawerFallbackPreview.mode,
+            shiftId: closedDrawerFallbackPreview.shiftId,
+          }
       : pinnedOutDrawerShiftId != null
         ? {
             branchId: Number(preview.branchId),
@@ -2113,6 +2227,9 @@ export async function approveVoucherTx(
             : null;
         cashBucket = cancellationOriginal.cashBucket as "DRAWER" | "TREASURY";
       }
+    } else if (closedDrawerFallbackPreview != null) {
+      shiftId = closedDrawerFallbackPreview.shiftId;
+      cashBucket = closedDrawerFallbackPreview.mode;
     } else if (pinnedOutDrawerShiftId != null) {
       shiftId = pinnedOutDrawerShiftId;
       cashBucket = "DRAWER";
@@ -2659,6 +2776,31 @@ export async function approveVoucherTx(
         : {}),
     })
     .where(eq(receipts.id, receiptId));
+
+  if (closedDrawerFallbackPreview != null) {
+    if (terminationSettlementPlan) {
+      await tx
+        .update(employeeTerminations)
+        .set({
+          settlementCashBucket: closedDrawerFallbackPreview.mode,
+          settlementShiftId: closedDrawerFallbackPreview.shiftId,
+        })
+        .where(eq(employeeTerminations.id, terminationSettlementPlan.terminationId));
+    }
+    await logAuditTx(tx, actor, {
+      action: "voucher.approve.closedDrawerFallback",
+      entityType: "receipt",
+      entityId: String(receiptId),
+      branchId,
+      newValue: {
+        kind: closedDrawerFallbackPreview.kind,
+        originalShiftId: closedDrawerFallbackPreview.originalShiftId,
+        targetMode: closedDrawerFallbackPreview.mode,
+        targetShiftId: closedDrawerFallbackPreview.shiftId,
+        reason: closedDrawerFallbackPreview.reason,
+      },
+    });
+  }
 
   if (terminationSettlementPlan) {
     await settleTerminationVoucherTx(tx, {

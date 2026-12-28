@@ -30,12 +30,16 @@ describe("تصحيح COD ومسار المراجعة المستقلة", () => {
 
   it("يرسل استثناء التصحيح للمراجعة دون جمع بيانات مدير أو تمرير علم مالي داخل الحمولة", () => {
     const page = readPage("SalesInvoiceNew.tsx");
+    const creditDialog = readFileSync(
+      new URL("../../components/sales/SalesCreditApprovalDialog.tsx", import.meta.url),
+      "utf8",
+    );
     const approve = page.slice(page.indexOf("function handleApprove"), page.indexOf("function closeApprovalPrompt"));
     expect(approve).toContain("if (isCorrection)");
     expect(approve).toContain("handleSubmit(undefined, true)");
     expect(approve.indexOf("handleSubmit(undefined, true)")).toBeLessThan(approve.indexOf("mgrEmail.trim()"));
-    expect(page).toContain("!isCorrection && <div");
-    expect(page).toContain("إرسال إلى مراجع مستقل");
+    expect(page + creditDialog).toContain("!isCorrection && <div");
+    expect(page + creditDialog).toContain("إرسال إلى مراجع مستقل");
     expect(page).toContain("reissue.mutate({ ...correction, requestReview })");
     const exchange = page.slice(page.indexOf("exchange.mutate({"), page.indexOf("} else {", page.indexOf("exchange.mutate({")));
     expect(exchange).toContain("requestReview,");

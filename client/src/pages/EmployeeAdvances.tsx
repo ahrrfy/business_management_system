@@ -29,7 +29,7 @@ import {
   type PermissionMap,
   type RoleKey,
 } from "@shared/permissions";
-import { Check, CalendarClock, HandCoins, Printer, Receipt, Wallet, X } from "lucide-react";
+import { Check, CalendarClock, HandCoins, Printer, Receipt, ShieldAlert, Wallet, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { formatArabicMoneyWords } from "@shared/tafqit";
 import { printReportDoc } from "@/lib/printing/reportDoc";
@@ -48,6 +48,11 @@ import {
   ExpiredAdvanceRemediationDialog,
   type ExpiredAdvanceTarget,
 } from "@/components/hr/ExpiredAdvanceRemediationDialog";
+import {
+  ShortageAdvanceWaiverDialog,
+  isSystemShortageAdvance,
+  type ShortageAdvanceWaiverTarget,
+} from "@/components/hr/ShortageAdvanceWaiverDialog";
 import { EmployeeAdvanceRepaymentPanel } from "@/components/hr/EmployeeAdvanceRepaymentPanel";
 import { PendingAdvanceRequestsQueue } from "@/components/hr/PendingAdvanceRequestsQueue";
 import { toExcelMoney } from "@/lib/payrollAccrual";
@@ -273,6 +278,8 @@ export default function EmployeeAdvances() {
     useState<ExpiredAdvanceTarget | null>(null);
   const [deferTarget, setDeferTarget] =
     useState<DeferLoanInstallmentTarget | null>(null);
+  const [waiverTarget, setWaiverTarget] =
+    useState<ShortageAdvanceWaiverTarget | null>(null);
 
   const empOpts = trpc.employees.formOptions.useQuery(undefined, {
     enabled: can("employees.formOptions"),
@@ -602,14 +609,22 @@ export default function EmployeeAdvances() {
           r.status === "ACTIVE" &&
           r.sourceType === "INSTALLMENT_LOAN" &&
           D(r.remaining).gt(0);
+        const isSystemShortage = isSystemShortageAdvance(r);
+        const canWaiveShortage =
+          isOwner &&
+          can("payroll.advanceCancel", canGrant) &&
+          r.status === "ACTIVE" &&
+          D(r.remaining).gt(0) &&
+          isSystemShortage;
         const cancellable =
+          !isSystemShortage &&
           can("payroll.advanceCancel", canGrant) &&
           r.status === "ACTIVE" &&
           D(r.remaining).eq(D(r.amount));
         // سلفةٌ نشطة بدأ الخصم فيها: نُظهر «—» بتوضيح — لا نتركها فارغة صامتاً.
         const partiallyDeducted =
           r.status === "ACTIVE" && !D(r.remaining).eq(D(r.amount));
-        if (canPrintReceipt || canDeferLoan || cancellable) {
+        if (canPrintReceipt || canDeferLoan || canWaiveShortage || cancellable) {
           return (
             <div className="flex flex-wrap items-center gap-2">
               {canPrintReceipt && (
@@ -648,6 +663,22 @@ export default function EmployeeAdvances() {
                   }
                 >
                   <CalendarClock className="size-3.5" aria-hidden /> تأجيل قسط شهر
+                </button>
+              )}
+              {canWaiveShortage && (
+                <button
+                  type="button"
+                  className="text-xs text-destructive font-medium hover:underline inline-flex items-center gap-1"
+                  onClick={() =>
+                    setWaiverTarget({
+                      advanceId: Number(r.id),
+                      employeeName: r.employeeName,
+                      remaining: String(r.remaining),
+                      receiptReferenceNumber: r.receiptReferenceNumber,
+                    })
+                  }
+                >
+                  <ShieldAlert className="size-3.5" aria-hidden /> إعفاء العجز
                 </button>
               )}
               {cancellable && (
@@ -1028,6 +1059,12 @@ export default function EmployeeAdvances() {
         defaultPeriod={period || undefined}
         onClose={() => setDeferTarget(null)}
         onDeferred={refresh}
+      />
+
+      <ShortageAdvanceWaiverDialog
+        target={waiverTarget}
+        onClose={() => setWaiverTarget(null)}
+        onWaived={refresh}
       />
     </div>
   );

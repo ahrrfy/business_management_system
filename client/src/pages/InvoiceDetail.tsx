@@ -327,7 +327,7 @@ export default function InvoiceDetail() {
     !externalNeeded ||
     (externalAttempt?.confirmed === true &&
       externalAttempt.fingerprint === externalFingerprint);
-  const canPay = !isDeadInvoice(data.status) && remaining.gt(0);
+  const canPay = (!isDeadInvoice(data.status) || (data.status === "RETURNED" && D(data.extraCharges?.unpaidAmount ?? "0").gt(0))) && remaining.gt(0);
   // الإلغاء صار طلباً صفري الأثر؛ موظف sales=FULL يطلب، ومديرٌ مستقل يعتمد وينفّذ.
   const canDispatchInvoice =
     canDispatch &&

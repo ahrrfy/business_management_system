@@ -576,7 +576,7 @@ export async function cancelPendingCashDrop(
     await tx
       .update(receipts)
       .set({
-        status: "REVERSED",
+        status: "FAILED",
         internalNote: `ملغى قبل الاستلام: ${reason}`.slice(0, 255),
       })
       .where(eq(receipts.id, Number(inRec.id)));

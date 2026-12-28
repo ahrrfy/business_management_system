@@ -280,20 +280,55 @@ export async function settlePriorPaymentsTx(
     const key = Number(r.shiftId);
     cashDeltaByShift.set(key, (cashDeltaByShift.get(key) ?? new Decimal(0)).plus(amount));
   };
-  for (const r of netRows) {
-    const amount = round2(money(r.amount));
-    if (r.paymentMethod === "CASH" && r.cashBucket === "DRAWER" && r.shiftId != null) {
-      const sh = shiftById.get(Number(r.shiftId));
-      if (sh?.status === "OPEN") {
+  // التحقق من توفر النقد في الأدراج المفتوحة يتم على صافي الأثر النقدي الفعلي لكل وردية
+  // (بعد إعادة قيد المستلَم فعلاً في الخطوة ②) وليس على الإخراج الإجمالي المؤقت في الخطوة ①،
+  // حتى لا يُحجب تصحيح تغيير العميل بصافي حركة نقدية صفر بعد عمليات تسليم عهدة من الدرج.
+  const plannedNetCashOutByOpenShift = new Map<
+    number,
+    { branchId: number; netOut: Decimal }
+  >();
+  {
+    let remainingForPlan = received;
+    for (const r of netRows) {
+      const grossAmt = round2(money(r.amount));
+      const reRecordAmt = remainingForPlan.gt(0)
+        ? round2(Decimal.min(grossAmt, remainingForPlan))
+        : money(0);
+      remainingForPlan = remainingForPlan.minus(reRecordAmt);
+      const netOut = round2(grossAmt.minus(reRecordAmt));
+      if (
+        netOut.gt(0) &&
+        r.paymentMethod === "CASH" &&
+        r.cashBucket === "DRAWER" &&
+        r.shiftId != null
+      ) {
+        const sid = Number(r.shiftId);
+        const sh = shiftById.get(sid);
+        if (sh?.status === "OPEN") {
+          const prev = plannedNetCashOutByOpenShift.get(sid);
+          plannedNetCashOutByOpenShift.set(sid, {
+            branchId: Number(r.branchId ?? input.branchId),
+            netOut: round2((prev?.netOut ?? money(0)).plus(netOut)),
+          });
+        }
+      }
+    }
+    for (const [sid, plan] of Array.from(
+      plannedNetCashOutByOpenShift.entries(),
+    ).sort((a, b) => a[0] - b[0])) {
+      if (plan.netOut.gt(0)) {
         await assertCashOutAvailable(tx, {
-          branchId: Number(r.branchId ?? input.branchId),
-          shiftId: Number(r.shiftId),
+          branchId: plan.branchId,
+          shiftId: sid,
           cashBucket: "DRAWER",
-          amount,
+          amount: plan.netOut,
           operation: "عكس قبض الفاتورة بالتصحيح الكامل",
         });
       }
     }
+  }
+  for (const r of netRows) {
+    const amount = round2(money(r.amount));
     const res = await tx.insert(receipts).values({
       invoiceId: input.invoiceId,
       branchId: Number(r.branchId ?? input.branchId),

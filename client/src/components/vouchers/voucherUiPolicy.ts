@@ -72,6 +72,12 @@ export function accrualPaymentAttemptLabel(input: {
 
 /** تسميات دورة الصرف الجديدة مع إبقاء سندات القبض كما هي. */
 export function voucherApprovalLabel(row: VoucherUiRecord): string {
+  if (
+    row.status === "REVERSED" &&
+    (row.approvalStatus === "PENDING_APPROVAL" || row.approvalStatus === "REJECTED")
+  ) {
+    return "ملغى قبل الاعتماد";
+  }
   if (row.approvalStatus === "PENDING_APPROVAL") {
     return row.direction === "OUT"
       ? "بانتظار الاعتماد والصرف"
@@ -91,9 +97,17 @@ export function voucherApprovalLabel(row: VoucherUiRecord): string {
 export function canShowVoucherApprovalAction(input: {
   direction?: string | null;
   approvalStatus?: string | null;
+  status?: string | null;
   isOwner: boolean;
   canManageLegacyReceipt: boolean;
 }): boolean {
+  if (
+    input.status === "REVERSED" ||
+    input.status === "FAILED" ||
+    input.status === "CANCELLED"
+  ) {
+    return false;
+  }
   if (input.approvalStatus !== "PENDING_APPROVAL") return false;
   return input.isOwner;
 }
@@ -102,6 +116,7 @@ export function canShowVoucherApprovalAction(input: {
 export function canShowVoucherRejectAction(input: {
   direction?: string | null;
   approvalStatus?: string | null;
+  status?: string | null;
   isOwner: boolean;
   canManageLegacyReceipt: boolean;
 }): boolean {

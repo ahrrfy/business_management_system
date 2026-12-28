@@ -264,23 +264,47 @@ export const voucherRouter = router({
 
   /** اعتماد سند مُعلَّق — حساب مالكٍ نشط (قرار المالك ٣/٩/٢٦: لا اعتماد ثانٍ بعد المالك). */
   approve: treasuryManagerProcedure
-    .input(z.object({ receiptId: z.number().int().positive() }))
+    .input(
+      z.object({
+        receiptId: z.number().int().positive(),
+        cashSourceOverride: z
+          .object({
+            mode: z.enum(["TREASURY", "DRAWER"]),
+            shiftId: z.number().int().positive().nullish(),
+            reason: z.string().trim().min(5).max(300),
+          })
+          .optional(),
+      }),
+    )
     .mutation(async ({ input, ctx }) => {
       if (ctx.user.branchId == null && !canCrossBranches(ctx.user)) {
         throw new TRPCError({ code: "FORBIDDEN", message: "لا فرع مُسنَد لهذا المستخدم — لا يمكن اعتماد سند" });
       }
-      const res = await approveVoucher(input.receiptId, {
-        userId: ctx.user.id,
-        branchId: Number(ctx.user.branchId ?? 0),
-        role: ctx.user.role,
-        isOwner: Boolean(ctx.user.isOwner),
-      });
+      const res = await approveVoucher(
+        input.receiptId,
+        {
+          userId: ctx.user.id,
+          branchId: Number(ctx.user.branchId ?? 0),
+          role: ctx.user.role,
+          isOwner: Boolean(ctx.user.isOwner),
+        },
+        input.cashSourceOverride
+          ? { cashSourceOverride: input.cashSourceOverride }
+          : undefined,
+      );
       if (!res.replayed) {
         await logAudit(ctx, {
           action: "voucher.approve",
           entityType: "receipt",
           entityId: input.receiptId,
-          newValue: { voucherNumber: res.voucherNumber, signatureHash: res.signatureHash, approvalAuthority: "OWNER" },
+          newValue: {
+            voucherNumber: res.voucherNumber,
+            signatureHash: res.signatureHash,
+            approvalAuthority: "OWNER",
+            ...(input.cashSourceOverride
+              ? { cashSourceOverride: input.cashSourceOverride }
+              : {}),
+          },
         });
         // ن-٢-هـ: إشعار مُنشئ السند بأنّه اعتُمد — الخدمة تقرأ الحمولة بنفسها.
         // Codex P1 ٢٨/٨: لا SELECT في الراوتر (طبقة `services/` تملك الاستعلامات).

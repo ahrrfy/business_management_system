@@ -270,6 +270,7 @@ vi.mock("@/lib/trpc", () => {
           requestLossRefund: { useMutation: () => ({ mutate: vi.fn(), isPending: false }) },
           lossRefund: { useMutation: () => ({ mutate: uiState.lossRefundMutate, isPending: false }) },
           rejectLossRefund: { useMutation: () => ({ mutate: uiState.rejectLossRefundMutate, isPending: false }) },
+          withdrawLossRefund: { useMutation: () => ({ mutate: vi.fn(), isPending: false }) },
         },
       },
     },

@@ -1017,9 +1017,30 @@ export const payrollRouter = router({
   advanceCancel: hrWrite
     .input(z.object({ advanceId: z.number().int().positive(), reason: z.string().trim().max(200).nullish() }))
     .mutation(async ({ input, ctx }) => {
-      const res = await adv.cancelAdvance(input, { userId: ctx.user.id, branchId: ctx.user.branchId ?? 0, role: ctx.user.role });
+      const res = await adv.cancelAdvance(input, {
+        userId: ctx.user.id,
+        branchId: ctx.user.branchId ?? 0,
+        role: ctx.user.role,
+        isOwner: Boolean(ctx.user.isOwner),
+      });
       await logAudit(ctx, { action: "payroll.advanceCancel", entityType: "employeeAdvance", entityId: input.advanceId, newValue: { reason: input.reason ?? null } });
       return res;
+    }),
+
+  advanceWaiveShortage: hrWrite
+    .input(
+      z.object({
+        advanceId: z.number().int().positive(),
+        reason: z.string().trim().min(5).max(255),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      return adv.waiveSystemShortageAdvance(input, {
+        userId: ctx.user.id,
+        branchId: ctx.user.branchId ?? 0,
+        role: ctx.user.role,
+        isOwner: Boolean(ctx.user.isOwner),
+      });
     }),
 
   deferInstallment: hrWrite

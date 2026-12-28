@@ -99,6 +99,12 @@ export async function setupVite(app: Express, server: Server) {
       );
   });
 
+  app.use("/fonts", (_req, res, next) => {
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+    next();
+  });
+
   app.use(vite.middlewares);
   app.use(
     "*",
@@ -169,6 +175,8 @@ export function serveStatic(app: Express, distPathOverride?: string) {
         setHeaders: (res, filePath) => {
           const lower = filePath.toLowerCase();
           if (lower.endsWith(".woff2")) {
+            res.setHeader("Access-Control-Allow-Origin", "*");
+            res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
             res.setHeader(
               "Cache-Control",
               "public, max-age=31536000, immutable",

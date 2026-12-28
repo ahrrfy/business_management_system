@@ -9,6 +9,7 @@ import {
   decideMissedDailyCountException,
   getMissedDailyCountExceptionContext,
   requestMissedDailyCountException,
+  withdrawMissedDailyCountException,
 } from "../services/cash/missedDailyCountException";
 import { auditMetadataFromContext } from "../services/auditService";
 import {
@@ -89,6 +90,23 @@ export const missedDailyCountExceptionRouter = router({
     )
     .mutation(({ input, ctx }) =>
       decideMissedDailyCountException(
+        input,
+        actorFrom(ctx.user),
+        auditMetadataFromContext(ctx),
+      ),
+    ),
+
+  withdraw: treasuryManagerProcedure
+    .input(
+      z.object({
+        exceptionId: z.number().int().positive(),
+        expectedVersion: z.number().int().positive(),
+        note: z.string().trim().min(5).max(480),
+        clientRequestId: clientRequestIdSchema,
+      }),
+    )
+    .mutation(({ input, ctx }) =>
+      withdrawMissedDailyCountException(
         input,
         actorFrom(ctx.user),
         auditMetadataFromContext(ctx),

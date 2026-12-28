@@ -266,6 +266,15 @@ export default function PurchaseRequisitions() {
     },
     onError: (error) => notify.err(error),
   });
+  const cancelDraft = trpc.purchases.cancelDraftRequisition.useMutation({
+    onSuccess: async () => {
+      notify.ok("تم إلغاء مسودة طلب الشراء مباشرة");
+      setCancelTarget(null);
+      setCancelReason("");
+      await invalidate();
+    },
+    onError: (error) => notify.err(error),
+  });
   const closeRemaining = trpc.purchases.closeRemainingRequisition.useMutation({
     onSuccess: async (res) => {
       notify.ok(
@@ -350,24 +359,37 @@ export default function PurchaseRequisitions() {
   }
 
   function requestCancellation(row: RequisitionRow) {
-    if (!canLifecycleOperation(me.data, "purchases.requestRequisitionCancel", true)) return;
+    const permPath =
+      row.status === "DRAFT"
+        ? "purchases.cancelDraftRequisition"
+        : "purchases.requestRequisitionCancel";
+    if (!canLifecycleOperation(me.data, permPath, true)) return;
     setCancelReason("");
     setCancelTarget(row);
   }
 
   function submitCancellation() {
-    if (!canLifecycleOperation(me.data, "purchases.requestRequisitionCancel", true)) return;
     if (!cancelTarget || cancelReason.trim().length < 3) return;
-    cancel.mutate({
+    const isDraft = cancelTarget.status === "DRAFT";
+    const permPath = isDraft
+      ? "purchases.cancelDraftRequisition"
+      : "purchases.requestRequisitionCancel";
+    if (!canLifecycleOperation(me.data, permPath, true)) return;
+    const payload = {
       requisitionId: Number(cancelTarget.id),
       expectedVersion: Number(cancelTarget.version),
       requestKey: stableKey(
-        "cancel",
+        isDraft ? "cancel-draft" : "cancel",
         Number(cancelTarget.id),
         Number(cancelTarget.version),
       ),
       reason: cancelReason.trim(),
-    });
+    };
+    if (isDraft) {
+      cancelDraft.mutate(payload);
+    } else {
+      cancel.mutate(payload);
+    }
   }
 
   function submitCloseRemaining() {
@@ -421,8 +443,8 @@ export default function PurchaseRequisitions() {
             "DRAFT",
             "SUBMITTED",
             "APPROVED",
-            "PARTIALLY_ORDERED",
           ].includes(value.status);
+          const isDraftCancel = value.status === "DRAFT";
           const convertible = ["APPROVED", "PARTIALLY_ORDERED"].includes(
             value.status,
           );
@@ -493,9 +515,19 @@ export default function PurchaseRequisitions() {
                   size="sm"
                   variant="destructive"
                   onClick={() => void requestCancellation(value)}
-                  disabled={(cancel.isPending ||
+                  disabled={
+                    cancel.isPending ||
+                    cancelDraft.isPending ||
                     hasPendingControl ||
-                    controlStateUnavailable) || !canLifecycleOperation(me.data, "purchases.requestRequisitionCancel", true)}
+                    controlStateUnavailable ||
+                    !canLifecycleOperation(
+                      me.data,
+                      isDraftCancel
+                        ? "purchases.cancelDraftRequisition"
+                        : "purchases.requestRequisitionCancel",
+                      true,
+                    )
+                  }
                   title={
                     controlStateUnavailable
                       ? "تعذّر التحقق من الطلبات المعلّقة"
@@ -504,7 +536,8 @@ export default function PurchaseRequisitions() {
                         : undefined
                   }
                 >
-                  <Trash2 aria-hidden className="size-4" /> طلب إلغاء
+                  <Trash2 aria-hidden className="size-4" />{" "}
+                  {isDraftCancel ? "إلغاء المسودة" : "طلب إلغاء"}
                 </Button>
               ) : null}
             </div>
@@ -514,6 +547,7 @@ export default function PurchaseRequisitions() {
     ],
     [
       cancel.isPending,
+      cancelDraft.isPending,
       closeRemaining.isPending,
       submit.isPending,
       pendingRequisitionIds,
@@ -923,9 +957,13 @@ export default function PurchaseRequisitions() {
       <PurchaseCancellationDialog
         open={cancelTarget != null}
         reference={cancelTarget?.requisitionNumber ?? "طلب الشراء"}
-        description="الطلب صفري الأثر: تبقى حالة طلب الشراء وكمياته كما هي حتى قرار مستخدم مستقل."
+        description={
+          cancelTarget?.status === "DRAFT"
+            ? "سيُغلق طلب الشراء المسوّد بحالة ملغى مباشرة دون انتظار اعتماد إضافي."
+            : "الطلب صفري الأثر: تبقى حالة طلب الشراء وكمياته كما هي حتى قرار مستخدم مستقل."
+        }
         reason={cancelReason}
-        pending={cancel.isPending}
+        pending={cancel.isPending || cancelDraft.isPending}
         onReasonChange={setCancelReason}
         onClose={() => {
           setCancelTarget(null);

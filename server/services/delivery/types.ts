@@ -9,6 +9,7 @@ export type DeliveryTxActor = {
   userId: number;
   branchId?: number | null;
   role?: string;
+  isOwner?: boolean;
   operationAuthority?: ServiceOperationAuthority;
   canWaiveShipping?: boolean;
 };

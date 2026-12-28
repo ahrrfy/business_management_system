@@ -1,6 +1,6 @@
 import { scanAfter } from "../decisions/scan";
 import { TRPCError } from "@trpc/server";
-import { and, asc, desc, eq, getTableColumns, inArray, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, inArray, lt, ne, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/mysql-core";
 import {
   branches,
@@ -1210,11 +1210,40 @@ export async function decidePurchaseOrderControl(
         gate.emergency?.reviewedBy != null &&
         Number(gate.emergency.reviewedBy) === actor.userId
       ) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message:
-            "معتمد الاستثناء الطارئ لا يعتمد أمر الشراء نفسه؛ يلزم اعتماد ثانٍ مستقل",
-        });
+        if (resolvedActor.isOwner) {
+          // فصل المهام عند وجود مالك نشط آخر، مع منع الباب المغلق في المنشآت ذات المالك النشط الوحيد
+          const [otherActiveOwner] = await tx
+            .select({ id: users.id })
+            .from(users)
+            .where(
+              and(
+                eq(users.isOwner, true),
+                eq(users.isActive, true),
+                ne(users.id, actor.userId),
+              ),
+            )
+            .for("share")
+            .limit(1);
+          if (otherActiveOwner) {
+            throw new TRPCError({
+              code: "FORBIDDEN",
+              message: appErrorMessage({
+                what: "معتمد الاستثناء الطارئ لا يعتمد أمر الشراء نفسه",
+                why: "يوجد مالك نشط آخر في النظام فيلزم تطبيق فصل المهام بين معتمد الاستثناء الطارئ ومعتمد أمر الشراء",
+                doThis: "اطلب من المالك النشط الآخر اعتماد أمر الشراء",
+              }),
+            });
+          }
+        } else {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: appErrorMessage({
+              what: "معتمد الاستثناء الطارئ لا يعتمد أمر الشراء نفسه",
+              why: "يلزم اعتماد ثانٍ مستقل عن معتمد الاستثناء الطارئ لحماية ضوابط المشتريات",
+              doThis: "اطلب من مدير آخر أو مالك النظام اعتماد أمر الشراء",
+            }),
+          });
+        }
       }
       await tx
         .update(purchaseOrders)
@@ -1435,17 +1464,37 @@ export async function decidePurchaseOrderControl(
         });
       }
     }
+    const approvedAt = new Date();
     await tx
       .update(purchaseOrderControlRequests)
       .set({
         status: "APPROVED",
         pendingGuard: null,
         reviewedBy: actor.userId,
-        reviewedAt: new Date(),
+        reviewedAt: approvedAt,
         reviewReason: reason,
-        appliedAt: new Date(),
+        appliedAt: approvedAt,
       })
       .where(eq(purchaseOrderControlRequests.id, input.requestId));
+    // إنهاء أي طلبات تحكّم شقيقة معلّقة على أمر الشراء نفسه عند انتقال حالته حتى لا تبقى معلّقة في /my-work
+    if (request.kind !== "EMERGENCY_ORDER") {
+      await tx
+        .update(purchaseOrderControlRequests)
+        .set({
+          status: "STALE",
+          pendingGuard: null,
+          reviewedBy: actor.userId,
+          reviewedAt: approvedAt,
+          reviewReason: "انتهت صلاحية الطلب تلقائياً بعد اعتماد قرار آخر على أمر الشراء",
+        })
+        .where(
+          and(
+            eq(purchaseOrderControlRequests.purchaseOrderId, Number(po.id)),
+            eq(purchaseOrderControlRequests.status, "PENDING"),
+            ne(purchaseOrderControlRequests.id, input.requestId),
+          ),
+        );
+    }
     const [updated] = await tx
       .select({
         status: purchaseOrders.status,

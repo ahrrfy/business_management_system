@@ -21,6 +21,25 @@ import { assertFulfillmentBranch, fulfillmentError } from "./core";
 
 export type AftercareSourceInput = { invoiceId?: number; workOrderId?: number };
 
+/** Shared eligibility rule between case creation and component rights settlement for MISSING_HELD. */
+export function isMissingHeldProductEligible(
+  product:
+    | {
+        isConsignment: boolean;
+        isService: boolean;
+        productType: string | null;
+      }
+    | null
+    | undefined,
+): boolean {
+  return Boolean(
+    product &&
+      !product.isConsignment &&
+      !product.isService &&
+      product.productType !== "DIGITAL_CARD",
+  );
+}
+
 /** Original document is the common mutex with sale correction and return. */
 export async function lockAftercareSourceTx(
   tx: Tx,
@@ -285,6 +304,32 @@ export async function assertAftercareCapsTx(
         "CONFLICT",
       );
     if (line.disposition === "MISSING_HELD") {
+      if (source.invoice.sourceType === "WORKORDER")
+        throw fulfillmentError(
+          "أصل أمر الشغل يعكس مواد WIP بمسار عكس التسليم؛ لا يُفتح استكمال مبيع بعهدتنا لأصل أمر شغل، استخدم البديل أو إعادة التنفيذ أو عكس التسليم",
+          "CONFLICT",
+        );
+      if (item.isGift)
+        throw fulfillmentError(
+          "الهدية لا تخضع لمسار استكمال المبيع بعهدتنا؛ استخدم صرف بديل أو راجع الفاتورة الأصلية",
+          "CONFLICT",
+        );
+      const [heldProduct] = await tx
+        .select({
+          isConsignment: products.isConsignment,
+          isService: products.isService,
+          productType: products.productType,
+        })
+        .from(productVariants)
+        .innerJoin(products, eq(products.id, productVariants.productId))
+        .where(eq(productVariants.id, line.componentVariantId))
+        .for("share")
+        .limit(1);
+      if (!isMissingHeldProductEligible(heldProduct))
+        throw fulfillmentError(
+          "استكمال المبيع بعهدتنا يخص المبيع المخزني المملوك فقط؛ الخدمة أو الأمانة أو البطاقة الرقمية تُعالج من مسارها الأصلي",
+          "CONFLICT",
+        );
       if (!line.originalMovementId)
         throw fulfillmentError(
           "استكمال المبيع يستلزم حركة الخصم الأصلية وإثبات وجوده بعهدتنا",
@@ -304,12 +349,9 @@ export async function assertAftercareCapsTx(
         movement.variantId !== line.componentVariantId ||
         movement.movementType !== "OUT" ||
         !(
-          ((movement.referenceType === "INVOICE" || movement.referenceType === "PRINT_SALE") &&
-            movement.referenceId === source.invoice.id) ||
-          (movement.referenceType === "WORK_ORDER" &&
-            item.workOrderId != null &&
-            movement.referenceId === item.workOrderId &&
-            source.invoice.sourceType === "WORKORDER")
+          (movement.referenceType === "INVOICE" ||
+            movement.referenceType === "PRINT_SALE") &&
+          movement.referenceId === source.invoice.id
         ) ||
         movement.quantity < heldQuantity
       )

@@ -1931,6 +1931,10 @@ Object.assign(WORDS, {
   defer: "تأجيل",
   installment: "قسط",
   spoilage: "تالف الطباعة",
+  cases: "القضايا",
+  cleared: "المصفّاة",
+  shortage: "العجز",
+  validity: "الصلاحية",
 });
 
 function labelFor(path, kind) {

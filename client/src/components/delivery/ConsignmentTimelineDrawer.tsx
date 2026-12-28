@@ -9,7 +9,7 @@ import { lifecycleActionAllowed } from "@/lib/lifecycleActionPermission";
  * طردي؟ من أخرجه؟ متى قُبل؟ لماذا فشل؟») بإجابةٍ واحدة: بيانات + خط زمن + قيود دفتر.
  */
 import { useState } from "react";
-import { AlertCircle, ExternalLink, FileText, Loader2, MapPin, MessageCircle, Package, Pencil, Phone, User } from "lucide-react";
+import { AlertCircle, CheckCircle2, ExternalLink, FileText, Loader2, MapPin, MessageCircle, Package, Pencil, Phone, RotateCcw, ShieldAlert, User } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -18,6 +18,9 @@ import { trpc } from "@/lib/trpc";
 import { fmt, D } from "@/lib/money";
 import { fmtDateTime } from "@/lib/date";
 import { cn } from "@/lib/utils";
+import { confirm } from "@/lib/confirm";
+import { notify } from "@/lib/notify";
+import { MoneyInput } from "@/components/form/MoneyInput";
 import {
   CONSIGNMENT_VIEW_AR,
   CONSIGNMENT_VIEW_CLS,
@@ -78,6 +81,99 @@ function TrackingRefEditor({ consignmentId, current }: { consignmentId: number; 
   );
 }
 
+/** لوحة حسم بنود العهدة المعلّقة للمراجعة (`REVIEW_REQUIRED`) داخل درج الإرسالية. */
+function ConsignmentCustodyReviewSection({
+  consignmentId,
+  canResolve,
+  onResolved,
+}: {
+  consignmentId: number;
+  canResolve: boolean;
+  onResolved: () => void;
+}) {
+  const reviewsQ = trpc.delivery.workflow.listCustodyReviews.useQuery(
+    { consignmentId },
+    { enabled: consignmentId > 0 },
+  );
+  const [notes, setNotes] = useState<Record<number, string>>({});
+  const [costs, setCosts] = useState<Record<number, string>>({});
+  const resolveMut = trpc.delivery.workflow.resolveCustodyReview.useMutation({
+    onSuccess: () => {
+      notify.ok("حُسمت مراجعة بند العهدة بنجاح");
+      void reviewsQ.refetch();
+      onResolved();
+    },
+    onError: (e) => notify.err(e),
+  });
+  const items = reviewsQ.data ?? [];
+  if (items.length === 0) return null;
+  return (
+    <section className="space-y-2 rounded-lg border border-[var(--sem-warn)]/45 bg-[var(--sem-warn-bg)]/40 p-3">
+      <div className="flex items-center gap-2 text-xs font-black text-[var(--sem-warn)]">
+        <ShieldAlert aria-hidden className="size-4" />
+        بنود عهدة تتطلب مراجعة تكلفة / حركة ({items.length})
+      </div>
+      <div className="space-y-2">
+        {items.map((item) => {
+          const itemId = Number(item.id);
+          const note = notes[itemId] ?? "";
+          const cost = costs[itemId] ?? (item.originalIssueUnitCost ?? "");
+          return (
+            <div key={itemId} className="space-y-2 rounded-md border bg-card p-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-mono font-bold" dir="ltr">{item.sourceLineKey}</span>
+                <span className="text-muted-foreground">الكمية: {item.baseQuantity}</span>
+              </div>
+              {item.reviewReason && (
+                <p className="text-muted-foreground">{item.reviewReason}</p>
+              )}
+              {canResolve ? (
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <MoneyInput
+                    ariaLabel={`تكلفة الوحدة الموثقة لبند العهدة ${itemId}`}
+                    value={cost}
+                    onChange={(v) => setCosts((prev) => ({ ...prev, [itemId]: v }))}
+                    placeholder="تكلفة الوحدة (اختياري)"
+                  />
+                  <Input
+                    aria-label={`ملاحظة حسم مراجعة بند العهدة ${itemId}`}
+                    value={note}
+                    onChange={(e) => setNotes((prev) => ({ ...prev, [itemId]: e.target.value }))}
+                    placeholder="توثيق التحقق وحسم المراجعة (3 أحرف فأكثر)"
+                  />
+                  <div className="sm:col-span-2 flex justify-end">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-7 gap-1 px-2.5 text-xs"
+                      disabled={resolveMut.isPending || note.trim().length < 3}
+                      onClick={() =>
+                        resolveMut.mutate({
+                          custodyItemId: itemId,
+                          expectedVersion: Number(item.version),
+                          reviewNote: note.trim(),
+                          ...(cost.trim() !== "" ? { verifiedUnitCost: cost.trim() } : {}),
+                          clientRequestId: `custody-resolve-${itemId}-${item.version}`,
+                        })
+                      }
+                    >
+                      <CheckCircle2 aria-hidden className="size-3.5" />
+                      اعتماد وحسم المراجعة
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-2xs text-muted-foreground">يتطلب حسمها صلاحية مدير الفرع أو المالك.</p>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
 export interface ConsignmentTimelineDrawerProps {
   /** `null` = مغلق. تمرير `id` ⇒ يفتح ويسحب البيانات. */
   consignmentId: number | null;
@@ -86,6 +182,7 @@ export interface ConsignmentTimelineDrawerProps {
 
 export function ConsignmentTimelineDrawer({ consignmentId, onClose }: ConsignmentTimelineDrawerProps) {
   const isOpen = consignmentId != null;
+  const utils = trpc.useUtils();
   const me = trpc.auth.me.useQuery();
   const canEditTracking = lifecycleActionAllowed(me.data, "delivery.updateTrackingRef", !!me.data
     && moduleAccessAllowed(
@@ -96,6 +193,28 @@ export function ConsignmentTimelineDrawer({ consignmentId, onClose }: Consignmen
       ["cashier", "manager"],
     ));
   const canEditCollection = lifecycleActionAllowed(me.data, "delivery.reassignConsignment", !!me.data && moduleAccessAllowed(me.data.role as RoleKey, (me.data.permissionsOverride ?? null) as PermissionMap | null, "store", "FULL", ["cashier", "manager"]));
+  const canManagerAct = Boolean(
+    me.data &&
+      (me.data.isOwner === true ||
+        me.data.role === "admin" ||
+        me.data.role === "manager"),
+  );
+  const canUndoDelivery = lifecycleActionAllowed(
+    me.data,
+    "delivery.undoDeliveryConfirmation",
+    canManagerAct,
+  );
+  const undoDeliveryMut = trpc.delivery.undoDeliveryConfirmation.useMutation({
+    onSuccess: () => {
+      notify.ok("تم التراجع عن تأكيد التسليم وإعادة الطرد إلى قيد التوصيل");
+      void Promise.all([
+        utils.delivery.invalidate(),
+        utils.sales.invalidate(),
+        utils.reception.invalidate(),
+      ]);
+    },
+    onError: (e) => notify.err(e),
+  });
   const q = trpc.delivery.consignmentTimeline.useQuery(
     { consignmentId: consignmentId ?? 0 },
     { enabled: isOpen },
@@ -152,6 +271,54 @@ export function ConsignmentTimelineDrawer({ consignmentId, onClose }: Consignmen
           <div className="space-y-6 px-4 pb-6">
             {q.data.shipment && q.data.shipment.memberCount > 1 && <ShipmentDetailsPanel key={q.data.shipment.leaderConsignmentId} shipment={q.data.shipment} />}
             {(q.data.shipment?.memberCount ?? 1) === 1 && viewKey === "PARTIAL_RETURN_PENDING" && <PartialDeliverySettlementButton consignmentId={cn_.id} />}
+            {canUndoDelivery &&
+              (q.data.shipment?.memberCount ?? 1) === 1 &&
+              cn_.parcelStatus === "DELIVERED" &&
+              cn_.courierDeliveredAt != null &&
+              cn_.returnDeclaredAt == null &&
+              cn_.remittanceId == null &&
+              cn_.feeSettledAt == null &&
+              D(cn_.collectedAmount ?? 0).isZero() &&
+              D(cn_.counterSettledAmount ?? 0).isZero() &&
+              !["RETURNED", "CANCELLED", "WRITTEN_OFF", "PARTIAL"].includes(cn_.status) &&
+              cn_.sourceType !== "AFTERCARE_EXECUTION" &&
+              cn_.sourceType !== "FULFILLMENT_REQUEST" && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)]/40 p-3 text-xs">
+                  <span className="font-bold text-foreground">
+                    أُكّد تسليم هذا الطرد دون توريد أو تسوية لاحقة — يمكن التراجع عنه إذا سُجّل بالخطأ.
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 gap-1 px-2.5 text-xs"
+                    disabled={undoDeliveryMut.isPending}
+                    onClick={async () => {
+                      const ok = await confirm({
+                        variant: "danger",
+                        title: `التراجع عن تأكيد تسليم ${cn_.consignmentNumber}`,
+                        description:
+                          "سيتم عكس تبرئة ذمة العميل وعهدة المندوب واستحقاق الأجرة ذرياً وإعادة الطرد إلى حالة قيد التوصيل.",
+                        confirmText: "تأكيد التراجع عن التسليم",
+                      });
+                      if (!ok) return;
+                      undoDeliveryMut.mutate({
+                        consignmentId: cn_.id,
+                        reason: "تأكيد تسليم بالخطأ — التراجع من سجل الإرسالية",
+                        clientRequestId: crypto.randomUUID(),
+                      });
+                    }}
+                  >
+                    <RotateCcw aria-hidden className="size-3.5" />
+                    تراجع عن التسليم
+                  </Button>
+                </div>
+              )}
+            <ConsignmentCustodyReviewSection
+              consignmentId={cn_.id}
+              canResolve={canManagerAct}
+              onResolved={() => void utils.delivery.consignmentTimeline.invalidate({ consignmentId: cn_.id })}
+            />
             <CreditCollectionTermsEditor consignment={cn_} canEdit={canEditCollection} grouped={(q.data.shipment?.memberCount ?? 1) > 1} collectionStarted={q.data.ledger.some((entry) => ["COD_COLLECTED", "COD_REMITTED", "SHORTFALL_ASSIGNED", "SHORTFALL_SETTLED", "COD_WRITTEN_OFF"].includes(entry.entryType))} />
             {/* بيانات المستلم والعنوان */}
             <section>

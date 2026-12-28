@@ -20,6 +20,8 @@ import {
 function refundRow(createdBy = 21): PendingWorkOrderRefund {
   return {
     receiptId: 701,
+    branchId: 1,
+    canDismiss: false,
     workOrderId: 44,
     orderNumber: "WO-0044",
     amount: "12500.00",

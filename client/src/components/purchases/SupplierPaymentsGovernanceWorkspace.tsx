@@ -120,10 +120,13 @@ export function SupplierPaymentsGovernanceWorkspace({
   onLoadMoreRefundSources,
   requestPending,
   decisionPending,
+  withdrawPending = false,
   onRequestPayment,
   onRequestRefund,
   onDecidePayment,
   onDecideRefund,
+  onWithdrawPayment,
+  onWithdrawRefund,
   pendingPaymentLoading,
   pendingRefundLoading,
   pendingPaymentError,
@@ -152,6 +155,7 @@ export function SupplierPaymentsGovernanceWorkspace({
   onLoadMoreRefundSources: () => void;
   requestPending: boolean;
   decisionPending: boolean;
+  withdrawPending?: boolean;
   onRequestPayment: (input: {
     supplierId: number;
     branchId: number;
@@ -204,6 +208,8 @@ export function SupplierPaymentsGovernanceWorkspace({
   }) => Promise<unknown>;
   onDecidePayment: Parameters<typeof GovernanceApprovalQueue>[0]["onDecide"];
   onDecideRefund: Parameters<typeof GovernanceApprovalQueue>[0]["onDecide"];
+  onWithdrawPayment?: Parameters<typeof GovernanceApprovalQueue>[0]["onWithdraw"];
+  onWithdrawRefund?: Parameters<typeof GovernanceApprovalQueue>[0]["onWithdraw"];
   pendingPaymentLoading: boolean;
   pendingRefundLoading: boolean;
   pendingPaymentError?: unknown;
@@ -657,10 +663,12 @@ export function SupplierPaymentsGovernanceWorkspace({
         loading={pendingPaymentLoading}
         error={pendingPaymentError}
         pending={decisionPending}
+        withdrawPending={withdrawPending}
         reviewAllowed={canLifecycleOperation(me.data, "supplierPayments.decidePayment", canDecide)}
         reviewBlockedReason={decisionBlockedReason}
         onRetry={onRetryPendingPayments}
         onDecide={onDecidePayment}
+        onWithdraw={onWithdrawPayment}
       />
       <GovernanceApprovalQueue
         title="طلبات استرداد الدفعات بانتظار اعتماد"
@@ -671,10 +679,12 @@ export function SupplierPaymentsGovernanceWorkspace({
         loading={pendingRefundLoading}
         error={pendingRefundError}
         pending={decisionPending}
+        withdrawPending={withdrawPending}
         reviewAllowed={canLifecycleOperation(me.data, "supplierPayments.decideRefund", canDecide)}
         reviewBlockedReason={decisionBlockedReason}
         onRetry={onRetryPendingRefunds}
         onDecide={onDecideRefund}
+        onWithdraw={onWithdrawRefund}
       />
 
       <Dialog

@@ -1329,7 +1329,10 @@ export async function rejectYearEndReopen(
       message: "طلب فتح نهاية السنة محسوم مسبقاً.",
     });
   }
-  if (Number(request.requestedBy) === input.decidedBy) {
+  if (
+    Number(request.requestedBy) === input.decidedBy &&
+    !(await isActiveOwnerTx(tx, input.decidedBy))
+  ) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: "لا يرفض طالب فتح نهاية السنة طلبه بنفسه (فصل المهام).",
