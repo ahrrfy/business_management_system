@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, Banknote, CheckCircle2, CreditCard, Store, Truck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -96,10 +96,10 @@ export function InvoiceDeliverySwitchDialog({
   const [reason, setReason] = useState("");
   const sessionReqRef = useRef<string>(newClientRequestId());
 
-  useMemo(() => {
+  useEffect(() => {
     if (open && invoice) {
       sessionReqRef.current = newClientRequestId();
-      setHasDelivery(invoice.hasDelivery ? true : true);
+      setHasDelivery(Boolean(invoice.hasDelivery));
       setDeliveryAddress(invoice.deliveryAddress?.trim() || invoice.customerAddress?.trim() || "");
       setDeliveryPhone(invoice.deliveryPhone?.trim() || invoice.customerPhone?.trim() || invoice.contactPhone?.trim() || "");
       setGovernorate(invoice.deliveryGovernorate?.trim() || "");
@@ -136,7 +136,7 @@ export function InvoiceDeliverySwitchDialog({
       if (ownShift && feeShiftId == null) setFeeShiftId(ownShift.shiftId);
       if (ownShift && refundShiftId == null) setRefundShiftId(ownShift.shiftId);
     }
-  }, [openShifts.length, meQ.data?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [open, invoice?.id, openShifts.length, meQ.data?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const initExtM = trpc.sales.initiateExternalPayment.useMutation();
   const confirmExtM = trpc.sales.confirmExternalPayment.useMutation();
