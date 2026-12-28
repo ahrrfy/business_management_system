@@ -83,10 +83,369 @@ function parseNote(raw: string | null): RefundNote | null {
   return null;
 }
 function scope(actor: DeliveryTxActor, branchId: number) {
-  if (actor.role !== "admin" && actor.branchId !== branchId)
+  if (
+    actor.role !== "admin" &&
+    actor.isOwner !== true &&
+    actor.branchId !== branchId
+  )
     throw deliveryRefundError("الإرسالية أو الإيصال يتبع فرعاً آخر");
 }
 
+function isReplacedOrDismissedRefundNote(
+  internalNote: string | null | undefined,
+): boolean {
+  const raw = internalNote ?? "";
+  return (
+    raw.includes('"ALT-CASH-#') ||
+    raw.includes(":REPLACED_BY:") ||
+    raw.includes(":DISMISSED")
+  );
+}
+
+function isActionableDeliveryRefundRow(row: {
+  status: string;
+  approvalStatus: string;
+  internalNote: string | null;
+}): boolean {
+  if (isReplacedOrDismissedRefundNote(row.internalNote)) return false;
+  if (row.status === "PENDING" && row.approvalStatus === "PENDING_APPROVAL") {
+    return true;
+  }
+  return row.status === "FAILED" && row.approvalStatus === "REJECTED";
+}
+
+function parseRefundOutAttribution(
+  internalNote: string | null | undefined,
+): { sourceReceiptIds: number[]; originalMethod: string | null } | null {
+  if (!internalNote) return null;
+  try {
+    const v = JSON.parse(internalNote) as {
+      deliveryRefund?: { sourceReceiptIds?: unknown };
+      deliveryRefundAltCash?: {
+        sourceReceiptIds?: unknown;
+        originalMethod?: unknown;
+      };
+    };
+    const payload = v?.deliveryRefund ?? v?.deliveryRefundAltCash;
+    if (!payload || !Array.isArray(payload.sourceReceiptIds)) return null;
+    const sourceReceiptIds = payload.sourceReceiptIds
+      .map((id) => Number(id))
+      .filter((id) => Number.isInteger(id));
+    const originalMethod =
+      typeof v?.deliveryRefundAltCash?.originalMethod === "string"
+        ? v.deliveryRefundAltCash.originalMethod
+        : null;
+    return { sourceReceiptIds, originalMethod };
+  } catch {
+    return null;
+  }
+}
+
+function isOutAttributableToSourcePool(
+  out: { paymentMethod: string; internalNote: string | null },
+  currentSourceIds: Set<number>,
+  currentMethod: string,
+): boolean {
+  const attr = parseRefundOutAttribution(out.internalNote);
+  if (attr && attr.sourceReceiptIds.length > 0) {
+    return attr.sourceReceiptIds.some((id) => currentSourceIds.has(id));
+  }
+  if (attr?.originalMethod) {
+    return attr.originalMethod === currentMethod;
+  }
+  return out.paymentMethod === currentMethod;
+}
+
+async function validateAndLockDeliveryRefundSourceTx(
+  tx: Tx,
+  params: {
+    receiptId: number;
+    initialRefund: typeof receipts.$inferSelect;
+    note: RefundNote;
+  },
+  actor: Actor,
+) {
+  const { receiptId, initialRefund, note } = params;
+  if (
+    !isActionableDeliveryRefundRow(initialRefund) ||
+    initialRefund.direction !== "OUT" ||
+    initialRefund.cashBucket != null ||
+    !["CARD", "TRANSFER", "WALLET", "CHECK"].includes(
+      initialRefund.paymentMethod,
+    )
+  )
+    throw deliveryRefundError(
+      "حالة طلب الرد أو وسيلته لا تسمح بتنفيذ استرداد غير نقدي",
+    );
+  let cn: typeof deliveryConsignments.$inferSelect | undefined;
+  if (note.purpose === "CONSOLIDATION") {
+    const source = await loadExcessFeeSourceTx(
+      tx,
+      { sourceKind: "INVOICE", sourceId: note.invoiceId },
+      { ...actor, branchId: Number(initialRefund.branchId) },
+      { lock: true, allowedPendingReceiptId: receiptId },
+    );
+    if (
+      source.receipt.id !== note.sourceReceiptIds[0] ||
+      !money(source.amount).eq(money(initialRefund.amount))
+    )
+      throw deliveryRefundError(
+        "تغير مصدر الأجرة الزائدة منذ تقديم طلب الرد",
+      );
+  } else {
+    cn = (
+      await tx
+        .select()
+        .from(deliveryConsignments)
+        .where(eq(deliveryConsignments.id, note.consignmentId!))
+        .limit(1)
+    )[0];
+    if (
+      !cn ||
+      Number(cn.invoiceId) !== note.invoiceId ||
+      Number(cn.branchId) !== Number(initialRefund.branchId) ||
+      Number(initialRefund.invoiceId) !== note.invoiceId
+    )
+      throw deliveryRefundError(
+        "مصدر طلب الرد لم يعد يطابق الإرسالية والفاتورة",
+      );
+    await tx
+      .select({ id: deliveryParties.id })
+      .from(deliveryParties)
+      .where(eq(deliveryParties.id, Number(cn.partyId)))
+      .for("update");
+    await assertReturnEligibleTx(tx, cn, note.kind === "FEE");
+    cn = (
+      await tx
+        .select()
+        .from(deliveryConsignments)
+        .where(eq(deliveryConsignments.id, note.consignmentId!))
+        .for("update")
+        .limit(1)
+    )[0];
+    if (
+      !cn ||
+      Number(cn.invoiceId) !== note.invoiceId ||
+      Number(cn.branchId) !== Number(initialRefund.branchId)
+    )
+      throw deliveryRefundError("تغيّر مصدر الإرسالية أثناء اعتماد الرد");
+  }
+  const currentRefund = (
+    await tx
+      .select()
+      .from(receipts)
+      .where(eq(receipts.id, receiptId))
+      .for("update")
+      .limit(1)
+  )[0];
+  if (
+    !currentRefund ||
+    !isActionableDeliveryRefundRow(currentRefund) ||
+    currentRefund.direction !== "OUT" ||
+    currentRefund.cashBucket != null ||
+    currentRefund.internalNote !== initialRefund.internalNote ||
+    currentRefund.amount !== initialRefund.amount ||
+    currentRefund.paymentMethod !== initialRefund.paymentMethod ||
+    currentRefund.branchId !== initialRefund.branchId ||
+    currentRefund.invoiceId !== initialRefund.invoiceId
+  )
+    throw deliveryRefundError(
+      "تغير طلب الرد بالتوازي؛ حدّث حالته قبل إعادة التنفيذ",
+    );
+  const inv = (
+    await tx
+      .select()
+      .from(invoices)
+      .where(eq(invoices.id, note.invoiceId))
+      .for("update")
+      .limit(1)
+  )[0];
+  if (!inv) throw deliveryRefundError("فاتورة طلب الرد غير موجودة");
+  const amount = round2(money(currentRefund.amount));
+  if (note.kind === "FEE") {
+    if (cn?.feeSettledAt != null && cn.feeCollection !== "SHOP")
+      throw deliveryRefundError(
+        "أجرة الناقل سددت فعلياً؛ ردها للعميل يحتاج قرار مصروف مستقل",
+      );
+    const sources = await tx
+      .select()
+      .from(receipts)
+      .where(
+        and(
+          inArray(receipts.id, note.sourceReceiptIds),
+          eq(receipts.invoiceId, note.invoiceId),
+          eq(receipts.direction, "IN"),
+          eq(receipts.status, "COMPLETED"),
+          eq(receipts.approvalStatus, "APPROVED"),
+        ),
+      )
+      .for("update");
+    const outs = await tx
+      .select({ amount: receipts.amount })
+      .from(receipts)
+      .where(
+        and(
+          eq(receipts.invoiceId, note.invoiceId),
+          or(
+            inArray(receipts.referenceNumber, [
+              `DLV-FEE-INV-${note.invoiceId}`,
+              ...(cn == null ? [] : [String(cn.consignmentNumber)]),
+            ]),
+            sql`EXISTS (SELECT 1 FROM accountingEntries ae WHERE ae.receiptId = ${receipts.id} AND ae.entryType = 'DELIVERY_FEE_HELD')`,
+          ),
+          eq(receipts.direction, "OUT"),
+          eq(receipts.status, "COMPLETED"),
+          eq(receipts.approvalStatus, "APPROVED"),
+        ),
+      )
+      .for("update");
+    const remainingHeld = sources
+      .reduce((s, r) => s.plus(money(r.amount)), money(0))
+      .minus(outs.reduce((s, r) => s.plus(money(r.amount)), money(0)));
+    if (
+      sources.length !== new Set(note.sourceReceiptIds).size ||
+      sources.some(
+        (r) =>
+          !(String(r.referenceNumber ?? "").startsWith("DLV-FEE-")) ||
+          r.paymentMethod !== currentRefund.paymentMethod ||
+          r.branchId !== currentRefund.branchId,
+      ) ||
+      amount.gt(remainingHeld)
+    )
+      throw deliveryRefundError(
+        "الرد يتجاوز صافي أمانة الأجرة أو يخالف وسيلة القبض الأصلية",
+      );
+  } else if (note.kind === "EXTRA_CHARGE") {
+    const currentSourceIds = new Set(note.sourceReceiptIds.map(Number));
+    const sources = await tx
+      .select()
+      .from(receipts)
+      .where(
+        and(
+          inArray(receipts.id, note.sourceReceiptIds),
+          eq(receipts.direction, "IN"),
+          eq(receipts.status, "COMPLETED"),
+          eq(receipts.approvalStatus, "APPROVED"),
+        ),
+      )
+      .for("update");
+    const outs = await tx
+      .select({
+        amount: receipts.amount,
+        paymentMethod: receipts.paymentMethod,
+        internalNote: receipts.internalNote,
+      })
+      .from(receipts)
+      .where(
+        and(
+          eq(receipts.invoiceId, note.invoiceId),
+          eq(
+            receipts.referenceNumber,
+            `DLV-EXTRA-REFUND-${note.consignmentId ?? note.invoiceId}`,
+          ),
+          eq(receipts.direction, "OUT"),
+          eq(receipts.status, "COMPLETED"),
+          eq(receipts.approvalStatus, "APPROVED"),
+        ),
+      )
+      .for("update");
+    const attributableOuts = outs.filter((out) =>
+      isOutAttributableToSourcePool(
+        out,
+        currentSourceIds,
+        currentRefund.paymentMethod,
+      ),
+    );
+    if (
+      sources.length !== currentSourceIds.size ||
+      sources.some(
+        (r) =>
+          r.paymentMethod !== currentRefund.paymentMethod ||
+          r.branchId !== currentRefund.branchId,
+      ) ||
+      amount.gt(
+        sources
+          .reduce((s, r) => s.plus(money(r.amount)), money(0))
+          .minus(
+            attributableOuts.reduce(
+              (s, r) => s.plus(money(r.amount)),
+              money(0),
+            ),
+          ),
+      )
+    )
+      throw deliveryRefundError(
+        "الرد يتجاوز صافي مقبوضات الأجور الإضافية أو يخالف وسيلة القبض الأصلية",
+      );
+  } else {
+    const cap = await loadRefundCaps(tx, note.invoiceId, { lock: true });
+    const altGoodsOuts = await tx
+      .select({
+        amount: receipts.amount,
+        paymentMethod: receipts.paymentMethod,
+        internalNote: receipts.internalNote,
+      })
+      .from(receipts)
+      .where(
+        and(
+          eq(receipts.invoiceId, note.invoiceId),
+          like(receipts.referenceNumber, "DLV-ALT-REFUND-%"),
+          eq(receipts.direction, "OUT"),
+          eq(receipts.status, "COMPLETED"),
+          eq(receipts.approvalStatus, "APPROVED"),
+        ),
+      )
+      .for("update");
+    const legacySourceIds = Array.from(
+      new Set(
+        altGoodsOuts.flatMap((out) => {
+          const attr = parseRefundOutAttribution(out.internalNote);
+          return attr && !attr.originalMethod ? attr.sourceReceiptIds : [];
+        }),
+      ),
+    );
+    const legacySourceRows =
+      legacySourceIds.length > 0
+        ? await tx
+            .select({
+              id: receipts.id,
+              paymentMethod: receipts.paymentMethod,
+            })
+            .from(receipts)
+            .where(inArray(receipts.id, legacySourceIds))
+        : [];
+    const legacyMethodById = new Map(
+      legacySourceRows.map((r) => [Number(r.id), r.paymentMethod]),
+    );
+    const altConsumedOnMethod = altGoodsOuts
+      .filter((out) => {
+        const attr = parseRefundOutAttribution(out.internalNote);
+        if (attr?.originalMethod) {
+          return attr.originalMethod === currentRefund.paymentMethod;
+        }
+        if (attr && attr.sourceReceiptIds.length > 0) {
+          return attr.sourceReceiptIds.some(
+            (id) => legacyMethodById.get(id) === currentRefund.paymentMethod,
+          );
+        }
+        return out.paymentMethod === currentRefund.paymentMethod;
+      })
+      .reduce((s, r) => s.plus(money(r.amount)), money(0));
+    const effectiveMethodCap = (
+      cap.netByMethod.get(currentRefund.paymentMethod as NonCashRail) ??
+      money(0)
+    ).minus(altConsumedOnMethod);
+    if (
+      amount.gt(cap.pool) ||
+      amount.gt(effectiveMethodCap) ||
+      amount.gt(money(inv.paidAmount))
+    )
+      throw deliveryRefundError(
+        "الرد يتجاوز صافي مقبوضات البضاعة غير المردودة على الوسيلة الأصلية",
+      );
+  }
+  return { refund: currentRefund, inv, cn, amount };
+}
 /** Pending is a reserved refund request, never evidence that money has left. */
 export async function createPendingDeliveryRefundTx(
   tx: Tx,
@@ -438,219 +797,20 @@ export async function approveDeliveryPaymentRefund(
         throw deliveryRefundError("طلب الرد منفذ سابقاً بمرجع خارجي مختلف");
       return { receiptId: input.receiptId, replayed: true };
     }
-    if (
-      refund.status !== "PENDING" ||
-      refund.approvalStatus !== "PENDING_APPROVAL" ||
-      refund.direction !== "OUT" ||
-      refund.cashBucket != null ||
-      !["CARD", "TRANSFER", "WALLET", "CHECK"].includes(refund.paymentMethod)
-    )
-      throw deliveryRefundError(
-        "حالة طلب الرد أو وسيلته لا تسمح بتنفيذ استرداد غير نقدي",
-      );
-    let cn: typeof deliveryConsignments.$inferSelect | undefined;
-    if (note.purpose === "CONSOLIDATION") {
-      const source = await loadExcessFeeSourceTx(
-        tx,
-        { sourceKind: "INVOICE", sourceId: note.invoiceId },
-        actor,
-        { lock: true, allowedPendingReceiptId: input.receiptId },
-      );
-      if (
-        source.receipt.id !== note.sourceReceiptIds[0] ||
-        !money(source.amount).eq(money(refund.amount))
-      )
-        throw deliveryRefundError(
-          "تغير مصدر الأجرة الزائدة منذ تقديم طلب الرد",
-        );
-    } else {
-      cn = (
-        await tx
-          .select()
-          .from(deliveryConsignments)
-          .where(eq(deliveryConsignments.id, note.consignmentId!))
-          .limit(1)
-      )[0];
-      if (
-        !cn ||
-        Number(cn.invoiceId) !== note.invoiceId ||
-        Number(cn.branchId) !== Number(refund.branchId) ||
-        Number(refund.invoiceId) !== note.invoiceId
-      )
-        throw deliveryRefundError(
-          "مصدر طلب الرد لم يعد يطابق الإرسالية والفاتورة",
-        );
-      await tx
-        .select({ id: deliveryParties.id })
-        .from(deliveryParties)
-        .where(eq(deliveryParties.id, Number(cn.partyId)))
-        .for("update");
-      await assertReturnEligibleTx(tx, cn, note.kind === "FEE");
-      cn = (
-        await tx
-          .select()
-          .from(deliveryConsignments)
-          .where(eq(deliveryConsignments.id, note.consignmentId!))
-          .for("update")
-          .limit(1)
-      )[0];
-      if (
-        !cn ||
-        Number(cn.invoiceId) !== note.invoiceId ||
-        Number(cn.branchId) !== Number(refund.branchId)
-      )
-        throw deliveryRefundError("تغيّر مصدر الإرسالية أثناء اعتماد الرد");
-    }
-    const currentRefund = (
-      await tx
-        .select()
-        .from(receipts)
-        .where(eq(receipts.id, input.receiptId))
-        .for("update")
-        .limit(1)
-    )[0];
-    if (
-      !currentRefund ||
-      currentRefund.status !== "PENDING" ||
-      currentRefund.approvalStatus !== "PENDING_APPROVAL" ||
-      currentRefund.internalNote !== refund.internalNote ||
-      currentRefund.amount !== refund.amount ||
-      currentRefund.paymentMethod !== refund.paymentMethod ||
-      currentRefund.branchId !== refund.branchId ||
-      currentRefund.invoiceId !== refund.invoiceId
-    )
-      throw deliveryRefundError(
-        "تغير طلب الرد بالتوازي؛ حدّث حالته قبل إعادة التنفيذ",
-      );
-    refund = currentRefund;
+    const validated = await validateAndLockDeliveryRefundSourceTx(
+      tx,
+      { receiptId: input.receiptId, initialRefund: refund, note },
+      actor,
+    );
+    refund = validated.refund;
+    const { inv, cn, amount } = validated;
     assertNonPhysicalOutReceipt({
       classification: "NON_CASH_METHOD",
       paymentMethod: refund.paymentMethod,
       cashBucket: refund.cashBucket,
-      approvalStatus: refund.approvalStatus,
+      approvalStatus: "APPROVED",
       operation: "اعتماد رد توصيل غير نقدي",
     });
-    const inv = (
-      await tx
-        .select()
-        .from(invoices)
-        .where(eq(invoices.id, note.invoiceId))
-        .for("update")
-        .limit(1)
-    )[0]!;
-    const amount = round2(money(refund.amount));
-    if (note.kind === "FEE") {
-      if (cn?.feeSettledAt != null && cn.feeCollection !== "SHOP")
-        throw deliveryRefundError(
-          "أجرة الناقل سددت فعلياً؛ ردها للعميل يحتاج قرار مصروف مستقل",
-        );
-      const sources = await tx
-        .select()
-        .from(receipts)
-        .where(
-          and(
-            inArray(receipts.id, note.sourceReceiptIds),
-            eq(receipts.invoiceId, note.invoiceId),
-            eq(receipts.direction, "IN"),
-            eq(receipts.status, "COMPLETED"),
-            eq(receipts.approvalStatus, "APPROVED"),
-          ),
-        )
-        .for("update");
-      const outs = await tx
-        .select({ amount: receipts.amount })
-        .from(receipts)
-        .where(
-          and(
-            eq(receipts.invoiceId, note.invoiceId),
-            or(
-              inArray(receipts.referenceNumber, [
-                `DLV-FEE-INV-${note.invoiceId}`,
-                ...(cn == null ? [] : [String(cn.consignmentNumber)]),
-              ]),
-              sql`EXISTS (SELECT 1 FROM accountingEntries ae WHERE ae.receiptId = ${receipts.id} AND ae.entryType = 'DELIVERY_FEE_HELD')`,
-            ),
-            eq(receipts.direction, "OUT"),
-            eq(receipts.status, "COMPLETED"),
-            eq(receipts.approvalStatus, "APPROVED"),
-          ),
-        )
-        .for("update");
-      const remainingHeld = sources
-        .reduce((s, r) => s.plus(money(r.amount)), money(0))
-        .minus(outs.reduce((s, r) => s.plus(money(r.amount)), money(0)));
-      if (
-        sources.length !== new Set(note.sourceReceiptIds).size ||
-        sources.some(
-          (r) =>
-            !(String(r.referenceNumber ?? "").startsWith("DLV-FEE-")) ||
-            r.paymentMethod !== refund.paymentMethod ||
-            r.branchId !== refund.branchId,
-        ) ||
-        amount.gt(remainingHeld)
-      )
-        throw deliveryRefundError(
-          "الرد يتجاوز صافي أمانة الأجرة أو يخالف وسيلة القبض الأصلية",
-        );
-    } else if (note.kind === "EXTRA_CHARGE") {
-      const sources = await tx
-        .select()
-        .from(receipts)
-        .where(
-          and(
-            inArray(receipts.id, note.sourceReceiptIds),
-            eq(receipts.direction, "IN"),
-            eq(receipts.status, "COMPLETED"),
-            eq(receipts.approvalStatus, "APPROVED"),
-          ),
-        )
-        .for("update");
-      const outs = await tx
-        .select({ amount: receipts.amount })
-        .from(receipts)
-        .where(
-          and(
-            eq(receipts.invoiceId, note.invoiceId),
-            eq(
-              receipts.referenceNumber,
-              `DLV-EXTRA-REFUND-${note.consignmentId}`,
-            ),
-            eq(receipts.paymentMethod, refund.paymentMethod),
-            eq(receipts.direction, "OUT"),
-            eq(receipts.status, "COMPLETED"),
-            eq(receipts.approvalStatus, "APPROVED"),
-          ),
-        )
-        .for("update");
-      if (
-        sources.length !== new Set(note.sourceReceiptIds).size ||
-        sources.some(
-          (r) =>
-            r.paymentMethod !== refund.paymentMethod ||
-            r.branchId !== refund.branchId,
-        ) ||
-        amount.gt(
-          sources
-            .reduce((s, r) => s.plus(money(r.amount)), money(0))
-            .minus(outs.reduce((s, r) => s.plus(money(r.amount)), money(0))),
-        )
-      )
-        throw deliveryRefundError(
-          "الرد يتجاوز صافي مقبوضات الأجور الإضافية أو يخالف وسيلة القبض الأصلية",
-        );
-    } else {
-      const cap = await loadRefundCaps(tx, note.invoiceId, { lock: true });
-      if (
-        amount.gt(cap.pool) ||
-        amount.gt(
-          cap.netByMethod.get(refund.paymentMethod as NonCashRail) ?? money(0),
-        ) ||
-        amount.gt(money(inv.paidAmount))
-      )
-        throw deliveryRefundError(
-          "الرد يتجاوز صافي مقبوضات البضاعة غير المردودة على الوسيلة الأصلية",
-        );
-    }
     await reserveExternalRefundConfirmationTx(tx, {
       receiptId: input.receiptId,
       method: refund.paymentMethod,
@@ -753,6 +913,7 @@ export async function rejectDeliveryPaymentRefund(
     branchId: number;
     receiptId: number;
     reason: string;
+    dismiss?: boolean;
     clientRequestId: string;
   },
   actor: Actor,
@@ -803,7 +964,11 @@ export async function rejectDeliveryPaymentRefund(
         replayed: true,
       };
     }
-    if (refund.status === "FAILED" && refund.approvalStatus === "REJECTED") {
+    const rawNote = refund.internalNote ?? "";
+    const alreadyDismissed = rawNote.includes(":DISMISSED");
+    const alreadyAltCashReplaced =
+      rawNote.includes('"ALT-CASH-#') || rawNote.includes(":REPLACED_BY:");
+    if (alreadyDismissed) {
       return {
         receiptId: input.receiptId,
         status: "FAILED" as const,
@@ -811,13 +976,18 @@ export async function rejectDeliveryPaymentRefund(
         replayed: true,
       };
     }
-    if (
-      refund.status !== "PENDING" ||
-      refund.approvalStatus !== "PENDING_APPROVAL" ||
-      refund.direction !== "OUT"
-    ) {
+    if (alreadyAltCashReplaced || refund.direction !== "OUT") {
+      throw deliveryRefundError("حالة طلب الرد لا تسمح برفضه أو إغلاقه");
+    }
+    const isPending =
+      refund.status === "PENDING" &&
+      refund.approvalStatus === "PENDING_APPROVAL";
+    const isFailedUnsettled =
+      refund.status === "FAILED" && refund.approvalStatus === "REJECTED";
+    if (!isPending && !isFailedUnsettled) {
       throw deliveryRefundError("حالة طلب الرد لا تسمح برفضه");
     }
+    const shouldDismiss = input.dismiss === true || isFailedUnsettled;
     await tx
       .update(receipts)
       .set({
@@ -825,20 +995,30 @@ export async function rejectDeliveryPaymentRefund(
         approvalStatus: "REJECTED",
         approvedBy: actor.userId,
         approvedAt: new Date(),
-        description: `${refund.description ?? "طلب رد توصيل غير نقدي"} — مرفوض: ${reason}`.slice(0, 500),
+        ...(shouldDismiss
+          ? {
+              internalNote: JSON.stringify({
+                deliveryRefund: { ...note, providerReference: ":DISMISSED" },
+              }),
+            }
+          : {}),
+        description: `${refund.description ?? "طلب رد توصيل غير نقدي"} — ${shouldDismiss ? "أُغلق نهائياً بلا صرف" : "مرفوض"}: ${reason}`.slice(0, 500),
       })
       .where(eq(receipts.id, input.receiptId));
     await logAuditTx(
       tx,
       { userId: actor.userId, branchId: Number(refund.branchId) },
       {
-        action: "delivery.refund.reject",
+        action: shouldDismiss
+          ? "delivery.refund.dismiss"
+          : "delivery.refund.reject",
         entityType: "receipt",
         entityId: String(input.receiptId),
         oldValue: { status: refund.status, approvalStatus: refund.approvalStatus },
         newValue: {
           status: "FAILED",
           approvalStatus: "REJECTED",
+          ...(shouldDismiss ? { dismissed: true } : {}),
           kind: note.kind,
           invoiceId: note.invoiceId,
           amount: refund.amount,
@@ -941,33 +1121,11 @@ export async function settleDeliveryPaymentRefundAlternativeCash(
       });
     }
 
-    const refund = (
-      await tx
-        .select()
-        .from(receipts)
-        .where(eq(receipts.id, input.receiptId))
-        .for("update")
-        .limit(1)
-    )[0];
-    if (
-      !refund ||
-      refund.status !== "PENDING" ||
-      refund.approvalStatus !== "PENDING_APPROVAL" ||
-      refund.direction !== "OUT"
-    ) {
-      throw deliveryRefundError("تغيرت حالة طلب الرد قبل التسوية النقدية البديلة");
-    }
-    const inv = (
-      await tx
-        .select()
-        .from(invoices)
-        .where(eq(invoices.id, note.invoiceId))
-        .for("update")
-        .limit(1)
-    )[0];
-    if (!inv) throw deliveryRefundError("فاتورة طلب الرد غير موجودة");
-
-    const amount = round2(money(refund.amount));
+    const { refund, inv, amount } = await validateAndLockDeliveryRefundSourceTx(
+      tx,
+      { receiptId: input.receiptId, initialRefund: initial, note },
+      actor,
+    );
     await assertCashOutAvailable(tx, {
       branchId: Number(refund.branchId),
       cashBucket: altBucket,
@@ -1003,6 +1161,7 @@ export async function settleDeliveryPaymentRefundAlternativeCash(
       internalNote: JSON.stringify({
         deliveryRefundAltCash: {
           ...note,
+          originalMethod: refund.paymentMethod,
           replacedReceiptId: input.receiptId,
           reason,
         },
@@ -1145,7 +1304,20 @@ export async function listDeliveryPaymentRefunds(
       note: receipts.internalNote,
       createdBy: receipts.createdBy,
     };
-    // فصل الطلبات المعلّقة عن السجل التاريخي حتى لا تُحجب الطلبات المعلّقة القديمة خلف 100 صف منتهٍ.
+    const actionableFilter = or(
+      and(
+        eq(receipts.status, "PENDING"),
+        eq(receipts.approvalStatus, "PENDING_APPROVAL"),
+      ),
+      and(
+        eq(receipts.status, "FAILED"),
+        eq(receipts.approvalStatus, "REJECTED"),
+        sql`COALESCE(${receipts.internalNote}, '') NOT LIKE '%"ALT-CASH-#%'`,
+        sql`COALESCE(${receipts.internalNote}, '') NOT LIKE '%:REPLACED_BY:%'`,
+        sql`COALESCE(${receipts.internalNote}, '') NOT LIKE '%:DISMISSED%'`,
+      ),
+    );
+    // فصل الطلبات المعلّقة أو المتعذرة خارجياً قبل التسوية عن السجل التاريخي حتى لا تُحجب خلف 100 صف منتهٍ.
     const [activePending, recentHistory] = await Promise.all([
       tx
         .select(receiptSelect)
@@ -1153,8 +1325,7 @@ export async function listDeliveryPaymentRefunds(
         .where(
           and(
             baseNoteFilter,
-            eq(receipts.status, "PENDING"),
-            eq(receipts.approvalStatus, "PENDING_APPROVAL"),
+            actionableFilter,
             ...branchCond,
           ),
         )
@@ -1165,7 +1336,7 @@ export async function listDeliveryPaymentRefunds(
         .where(
           and(
             baseNoteFilter,
-            ne(receipts.status, "PENDING"),
+            sql`NOT (${actionableFilter})`,
             ...branchCond,
           ),
         )

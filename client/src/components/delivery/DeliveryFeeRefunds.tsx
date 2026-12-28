@@ -107,18 +107,22 @@ export function DeliveryPaymentRefunds({
       setError(e instanceof Error ? e.message : "تعذّر اعتماد الاسترداد");
     }
   }
-  async function handleReject(row: Row) {
+  async function handleReject(row: Row, dismiss = false) {
     setError(null);
     const note = (actionNotes[row.id] ?? "").trim();
     if (note.length < 3) {
-      setError("اذكر سبب الرفض (3 أحرف فأكثر)");
+      setError(
+        dismiss
+          ? "اذكر سبب إغلاق الطلب بلا صرف (3 أحرف فأكثر)"
+          : "اذكر سبب الرفض (3 أحرف فأكثر)",
+      );
       return;
     }
     try {
       if (row.workOrderId != null) {
         await approveWorkOrder.mutateAsync({
           receiptId: row.id,
-          mode: "REJECT",
+          mode: dismiss ? "DISMISS" : "REJECT",
           reason: note,
         });
       } else {
@@ -126,11 +130,18 @@ export function DeliveryPaymentRefunds({
           branchId,
           receiptId: row.id,
           reason: note,
-          clientRequestId: `refund-reject-${row.id}`,
+          ...(dismiss ? { dismiss: true } : {}),
+          clientRequestId: dismiss
+            ? `refund-dismiss-${row.id}`
+            : `refund-reject-${row.id}`,
         });
       }
       await q.refetch();
-      notify.ok("تم رفض طلب الرد وإغلاقه دون إخراج نقد");
+      notify.ok(
+        dismiss
+          ? "أُغلق طلب الرد نهائياً دون إخراج نقد"
+          : "سُجّل تعذر الاسترداد الخارجي؛ يمكنك التسوية النقدية البديلة أو الإغلاق النهائي",
+      );
     } catch (e) {
       setError(e instanceof Error ? e.message : "تعذر رفض طلب الرد");
     }
@@ -213,6 +224,11 @@ export function DeliveryPaymentRefunds({
         cell: ({ row }) => {
           const st = row.original.status;
           const appr = row.original.approvalStatus;
+          const rawNote = row.original.note ?? "";
+          const isAltCashSettled =
+            (row.original.providerReference ?? "").startsWith("ALT-CASH-#") ||
+            rawNote.includes(":REPLACED_BY:");
+          const isDismissed = rawNote.includes(":DISMISSED");
           if (st === "COMPLETED") {
             return (
               <span className="rounded border border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] px-2 py-0.5 text-xs font-bold text-[var(--sem-pos)]">
@@ -220,7 +236,21 @@ export function DeliveryPaymentRefunds({
               </span>
             );
           }
+          if (isAltCashSettled) {
+            return (
+              <span className="rounded border border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] px-2 py-0.5 text-xs font-bold text-[var(--sem-pos)]">
+                سُوّي نقداً
+              </span>
+            );
+          }
           if (st === "FAILED" || appr === "REJECTED") {
+            if (!isDismissed) {
+              return (
+                <span className="rounded border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2 py-0.5 text-xs font-bold text-[var(--sem-warn)]">
+                  تعذر خارجياً — متاح للنقد البديل
+                </span>
+              );
+            }
             return (
               <span className="rounded border border-[var(--sem-danger)]/40 bg-[var(--sem-danger-bg)] px-2 py-0.5 text-xs font-bold text-[var(--sem-danger)]">
                 مرفوض / ملغى
@@ -240,18 +270,36 @@ export function DeliveryPaymentRefunds({
         cell: ({ row }) => {
           const st = row.original.status;
           const appr = row.original.approvalStatus;
+          const rawNote = row.original.note ?? "";
+          const isAltCashSettled =
+            (row.original.providerReference ?? "").startsWith("ALT-CASH-#") ||
+            rawNote.includes(":REPLACED_BY:");
+          const isDismissed = rawNote.includes(":DISMISSED");
+          const isRejectedUnsettled =
+            (st === "FAILED" || appr === "REJECTED") &&
+            !isAltCashSettled &&
+            !isDismissed;
+          const canDismissRejected =
+            row.original.workOrderId == null ||
+            rawNote.includes("WORK_ORDER_CUSTOMER_REFUND:DRAFT_DEPOSIT:") ||
+            rawNote.includes(":DEFERRED_APPLY");
           if (st === "COMPLETED") {
             return <span dir="ltr">{row.original.providerReference}</span>;
           }
-          if (st === "FAILED" || appr === "REJECTED") {
+          if (isAltCashSettled || isDismissed) {
+            const displayRef =
+              row.original.providerReference &&
+              row.original.providerReference !== ":DISMISSED"
+                ? row.original.providerReference
+                : "أُغلق الطلب بلا صرف";
             return (
-              <span className="text-xs text-muted-foreground">
-                {row.original.providerReference || "أُغلق الطلب"}
+              <span className="text-xs text-muted-foreground" dir="ltr">
+                {displayRef}
               </span>
             );
           }
           if (!owner) {
-            return "يعتمده المالك بعد نجاح الاسترداد";
+            return "يعتمده المالك بعد نجاح الاسترداد أو التسوية النقدية";
           }
           const refVal = references[row.original.id] ?? "";
           const noteVal = actionNotes[row.original.id] ?? "";
@@ -315,15 +363,19 @@ export function DeliveryPaymentRefunds({
                 >
                   تسوية نقدية بديلة
                 </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="text-destructive"
-                  disabled={anyRowPending || noteVal.trim().length < 3}
-                  onClick={() => void handleReject(row.original)}
-                >
-                  رفض
-                </Button>
+                {(!isRejectedUnsettled || canDismissRejected) && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="text-destructive"
+                    disabled={anyRowPending || noteVal.trim().length < 3}
+                    onClick={() =>
+                      void handleReject(row.original, isRejectedUnsettled)
+                    }
+                  >
+                    {isRejectedUnsettled ? "إغلاق بلا صرف" : "رفض"}
+                  </Button>
+                )}
               </div>
             </div>
           );

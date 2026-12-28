@@ -228,6 +228,21 @@ export async function getStorefrontQuoteRequestForOfficialQuotation(input: {
       }),
     });
   }
+  if (
+    request.status === "QUOTED" &&
+    request.officialQuotationId != null &&
+    request.officialQuotationStatus !== "EXPIRED" &&
+    request.officialQuotationStatus !== "REJECTED"
+  ) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "لا يمكن إعادة تسعير هذا الطلب مباشرة مع وجود عرض رسمي قائم",
+        why: `العرض الرسمي السابق (${request.officialQuoteNumber ?? `#${request.officialQuotationId}`}) ما زال في حالة فعّالة (${request.officialQuotationStatus})`,
+        doThis: "أعد حالة الطلب إلى «تم التواصل» من طابور المتجر أولاً لإصدار عرض تسعير بديل",
+      }),
+    });
+  }
 
   const items = await db
     .select({

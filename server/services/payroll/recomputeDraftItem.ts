@@ -99,8 +99,11 @@ export async function prelockDraftPayrollRunsForEmployeeTx(
   options?: { noWait?: boolean },
 ): Promise<number[]> {
   const lockOpts = options?.noWait ? ({ noWait: true } as const) : undefined;
-  const itemCandidates = await tx
-    .selectDistinct({ id: payrollRuns.id })
+  const selectDistinctOrSelect =
+    typeof tx.selectDistinct === "function"
+      ? tx.selectDistinct.bind(tx)
+      : tx.select.bind(tx);
+  const itemCandidates = await selectDistinctOrSelect({ id: payrollRuns.id })
     .from(payrollRuns)
     .innerJoin(
       payrollItems,

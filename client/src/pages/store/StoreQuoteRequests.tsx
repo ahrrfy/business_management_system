@@ -2,7 +2,7 @@ import { confirm } from "@/lib/confirm";
 import { ErrorState } from "@/components/PageState";
 import { Building2, FileText, Phone, RefreshCw, Send } from "lucide-react";
 import { useState } from "react";
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
 
 import { PageHeader } from "@/components/PageHeader";
 import { OrderCustomizationAssets } from "@/components/store-admin/OrderCustomizationAssets";
@@ -31,6 +31,7 @@ const NEXT_STATUS: Partial<Record<Status, ManualStatus>> = {
 };
 
 export default function StoreQuoteRequests() {
+  const [, setLocation] = useLocation();
   const [status, setStatus] = useState<Status | "ALL">("PENDING");
   const [noteDrafts, setNoteDrafts] = useState<Record<number, string>>({});
   const utils = trpc.useUtils();
@@ -158,10 +159,33 @@ export default function StoreQuoteRequests() {
                   {(request.status === "QUOTED" || request.status === "CONTACTED") &&
                     request.officialQuotationId &&
                     request.officialQuotationStatus !== "CONVERTED" && (
-                    <Button asChild size="sm">
-                      <Link href={`/quotations/new?storeQuoteRequestId=${request.id}`}>
-                        <RefreshCw className="size-4" />اعادة تسعير
-                      </Link>
+                    <Button
+                      size="sm"
+                      disabled={update.isPending}
+                      onClick={async () => {
+                        const targetUrl = `/quotations/new?storeQuoteRequestId=${request.id}`;
+                        const hasActiveOfficialQuote =
+                          request.status === "QUOTED" &&
+                          request.officialQuotationStatus !== "EXPIRED" &&
+                          request.officialQuotationStatus !== "REJECTED";
+                        if (hasActiveOfficialQuote) {
+                          const hasDraft = noteDrafts[request.id] !== undefined;
+                          try {
+                            await update.mutateAsync({
+                              requestId: request.id,
+                              status: "CONTACTED",
+                              ...(hasDraft
+                                ? { staffNote: noteDrafts[request.id].trim() || null }
+                                : {}),
+                            });
+                          } catch {
+                            return;
+                          }
+                        }
+                        setLocation(targetUrl);
+                      }}
+                    >
+                      <RefreshCw className="size-4" />اعادة تسعير
                     </Button>
                   )}
                   {request.officialQuotationId && request.officialQuoteNumber && (

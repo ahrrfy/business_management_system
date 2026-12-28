@@ -282,34 +282,6 @@ export async function postRecoveryItem(
   return withTx(async (tx) => {
     const requestedPriceOverride = options?.approvePriceOverride === true;
     let explicitPriceOverrideApproved = false;
-    if (requestedPriceOverride) {
-      const [approverRow] = await tx
-        .select({
-          isActive: users.isActive,
-          isOwner: users.isOwner,
-          role: users.role,
-          branchId: users.branchId,
-        })
-        .from(users)
-        .where(eq(users.id, actor.userId))
-        .limit(1);
-      const isAuthorizedOverrideActor =
-        approverRow?.isActive === true &&
-        (approverRow.isOwner === true ||
-          approverRow.role === "admin" ||
-          approverRow.role === "manager");
-      if (!isAuthorizedOverrideActor) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message: appErrorMessage({
-            what: "تعذّر اعتماد تجاوز السعر لترحيل البيع المحتجَز",
-            why: "اعتماد البيع تحت التكلفة للعناصر المحتجَزة محصور بمدير أو مالك نشط",
-            doThis: "اطلب من مدير الفرع أو المالك ترحيل العنصر مع تفعيل خيار اعتماد تجاوز السعر",
-          }),
-        });
-      }
-      explicitPriceOverrideApproved = true;
-    }
     // Post and discard serialize on the same recovery row until commit/rollback.
     const [item] = await tx
       .select()
@@ -330,6 +302,56 @@ export async function postRecoveryItem(
         code: "FORBIDDEN",
         message: "العنصر لا يخصّ فرعك",
       });
+    }
+    const [approverRow] = await tx
+      .select({
+        isActive: users.isActive,
+        isOwner: users.isOwner,
+        role: users.role,
+        branchId: users.branchId,
+      })
+      .from(users)
+      .where(eq(users.id, actor.userId))
+      .limit(1);
+    if (approverRow) {
+      if (!approverRow.isActive) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "الحساب غير نشط",
+        });
+      }
+      const dbCanCross =
+        approverRow.isOwner === true || approverRow.role === "admin";
+      if (
+        !dbCanCross &&
+        (approverRow.branchId == null ||
+          Number(approverRow.branchId) !== Number(item.branchId))
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "العنصر لا يخصّ فرعك",
+        });
+      }
+    }
+    if (requestedPriceOverride) {
+      const isAuthorizedOverrideActor =
+        approverRow?.isActive === true &&
+        (approverRow.isOwner === true ||
+          approverRow.role === "admin" ||
+          (approverRow.role === "manager" &&
+            approverRow.branchId != null &&
+            Number(approverRow.branchId) === Number(item.branchId)));
+      if (!isAuthorizedOverrideActor) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر اعتماد تجاوز السعر لترحيل البيع المحتجَز",
+            why: "اعتماد البيع تحت التكلفة للعناصر المحتجَزة محصور بمدير الفرع المختص أو مالك نشط",
+            doThis: "اطلب من مدير الفرع المختص أو المالك ترحيل العنصر مع تفعيل خيار اعتماد تجاوز السعر",
+          }),
+        });
+      }
+      explicitPriceOverrideApproved = true;
     }
     const response = (invoiceId: number) => ({
       recoveryItemId: id,
