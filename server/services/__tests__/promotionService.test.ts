@@ -539,16 +539,32 @@ describe("promotionService — إنهاء الخدمة (تسوية بفصل مه
       ACTOR,
     );
     await completeTermination(t1!.id, MANAGER_A);
-    const t2 = await createTermination(
-      {
-        employeeId: emp!.id,
-        terminationType: "استقالة",
-        lastDay: "2026-07-15",
-        breakdown: { otherSettlement: "100000", otherSettlementLabel: "مكافأة تعاقدية" },
-      },
-      ACTOR,
-    );
-    await expect(completeTermination(t2!.id, MANAGER_A)).rejects.toThrow();
+    await expect(
+      createTermination(
+        {
+          employeeId: emp!.id,
+          terminationType: "استقالة",
+          lastDay: "2026-07-15",
+          breakdown: { otherSettlement: "100000", otherSettlementLabel: "مكافأة تعاقدية" },
+        },
+        ACTOR,
+      ),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    // وحتى لو وُجد صف إنهاء معلّق تاريخي لموظف منتهٍ مسبقاً، يرفض completeTermination إكماله.
+    const [legacyRes] = await db().insert(s.employeeTerminations).values({
+      employeeId: emp!.id,
+      terminationType: "استقالة",
+      lastDay: "2026-07-15",
+      otherSettlement: "100000.00",
+      otherSettlementLabel: "مكافأة تعاقدية",
+      settlementEvidenceNote: "اختبار سجل إنهاء معلّق تاريخي لموظف منتهٍ مسبقاً",
+      zeroAmountsAttested: true,
+      settlement: "100000.00",
+      status: "pending",
+      createdBy: ACTOR.userId,
+    });
+    const legacyId = Number((legacyRes as { insertId: number }).insertId);
+    await expect(completeTermination(legacyId, MANAGER_A)).rejects.toThrow();
   });
 
   it("SEC-03: مدير الفرع لا يرى/ينشئ/يكمل إنهاء فرع آخر", async () => {
@@ -1101,7 +1117,7 @@ describe("promotionService — إنهاء الخدمة (تسوية بفصل مه
       {
         employeeId: wageEmployee!.id,
         terminationType: "استقالة",
-        lastDay: "2026-06-30",
+        lastDay: "2026-06-20",
         breakdown: { earnedGrossWages: "0" },
       },
       ACTOR,
@@ -1110,7 +1126,7 @@ describe("promotionService — إنهاء الخدمة (تسوية بفصل مه
       {
         employeeId: commissionEmployee!.id,
         terminationType: "استقالة",
-        lastDay: "2026-06-30",
+        lastDay: "2026-06-20",
         breakdown: { earnedGrossWages: "0" },
       },
       ACTOR,

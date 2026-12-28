@@ -88,6 +88,7 @@ const SYSTEM_REFERENCE_PREFIXES = [
   "EMP-ADV-",
   "EMP-BONUS:",
   "EMP-LEAVE-ENC:",
+  "EMP-LEAVE-ENC-RETURN:",
   "COMM-RUN-",
   "ACCRUAL-REFUND-",
 ] as const;

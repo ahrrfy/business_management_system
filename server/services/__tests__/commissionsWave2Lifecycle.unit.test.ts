@@ -267,6 +267,22 @@ describe("Wave 2.1 — Complete Commissions & Targets Lifecycle", () => {
         { id: 3001, referenceNumber: "COMM-RUN-42-L7" },
       );
       expect(nonCancellable).toBe("COMMISSION_STANDALONE_PAYOUT");
+
+      // Leave-encashment return receipts must also be protected from generic categorization & cancellation
+      expect(isSystemPaymentReference("EMP-LEAVE-ENC-RETURN:9")).toBe(true);
+      const leaveEncReturnClass = classifyHrReceipt({
+        direction: "IN",
+        referenceNumber: "EMP-LEAVE-ENC-RETURN:9",
+        internalNote: JSON.stringify({ kind: "EMPLOYEE_LEAVE_ENCASHMENT_RETURN" }),
+      });
+      expect(leaveEncReturnClass?.kind).toBe("LEAVE_ENCASHMENT_RETURN");
+      expect(
+        await detectNonCancellableHrSubledgerReceiptTx({} as never, {
+          id: 3009,
+          referenceNumber: "EMP-LEAVE-ENC-RETURN:9",
+          internalNote: JSON.stringify({ kind: "EMPLOYEE_LEAVE_ENCASHMENT_RETURN" }),
+        }),
+      ).toBe("SPOT_BONUS");
     });
 
     it("computes live standaloneDisbursed strictly from non-reversed COMPLETED receipts and validates reversal GL intent", async () => {

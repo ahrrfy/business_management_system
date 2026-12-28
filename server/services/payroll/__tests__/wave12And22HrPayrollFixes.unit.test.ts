@@ -346,8 +346,10 @@ describe("Wave 1.2 & Wave 2.2 — Pure Logic & Runtime Unit Tests", () => {
       const cancelSpotBlock = spotSvc.slice(cancelSpotIdx, spotSvc.indexOf("\nexport ", cancelSpotIdx + 1));
       expect(cancelSpotBlock).toContain("recomputeDraftPayrollItemTx(tx, {");
 
-      // Fingerprint fold preserves existing.source === "leave" with needsReview=true
+      // Fingerprint fold preserves existing.source === "leave" AND rechecks approved leaveRequests on subsequent folds
       expect(attSvc).toContain('existing.source === "leave"');
+      expect(attSvc).toContain("overlappingApprovedLeave");
+      expect(attSvc).toContain("valuesWithLeaveConflict");
       expect(attSvc).toContain("needsReview: true");
       expect(attSvc).toContain("بصمة حضور في يوم إجازة معتمدة");
     });

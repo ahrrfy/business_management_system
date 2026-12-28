@@ -6,7 +6,7 @@
  * القراءة hr/READ والكتابة hr/FULL (تُفرض في الموجّه).
  * ========================================================================== */
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, getTableColumns, gte, inArray, like, lte, or, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, getTableColumns, gte, inArray, like, lte, ne, or, sql, type SQL } from "drizzle-orm";
 import Decimal from "decimal.js";
 import { appErrorMessage } from "@shared/errors";
 import { WEEK_DAYS, fullEmployeeName } from "@shared/hr";
@@ -23,6 +23,7 @@ import {
   employeePenalties,
   employees,
   hrAttendanceSettings,
+  leaveRequests,
   payrollRuns,
 } from "../../drizzle/schema";
 import { escLike } from "../lib/sqlLike";
@@ -35,6 +36,7 @@ import { extractInsertId } from "../lib/insertId";
 import { money, round2, toDbMoney } from "./money";
 import { assertPeriodOpen } from "./periodLockService";
 import { DEFAULT_WORK_SCHEDULE, standardMonthlyHours, type WorkSchedule } from "./hr/attendancePay";
+import { LEAVE_ENCASHMENT_TYPE } from "./hr/leaveEncashmentEnvelope";
 import { resolveSelfDealingActorTx } from "./hr/selfDealingGuard";
 import { refoldMonthFingerprintAttendance } from "./hrDevices/attendanceFold";
 import { markReopenedDraftNeedsRegenerateTx } from "./payroll/helpers";
@@ -1409,6 +1411,32 @@ export async function recordAttendance(input: RecordAttendanceInput) {
           : input.reviewReason?.slice(0, 120) ?? null,
     } as const;
 
+    const LEAVE_CONFLICT_REVIEW_REASON =
+      "بصمة حضور في يوم إجازة معتمدة — يُرجى المراجعة أو تقليص الإجازة";
+    const isFingerprintSource = (input.source ?? "manual") === "fingerprint";
+    const [overlappingApprovedLeave] = isFingerprintSource
+      ? await tx
+          .select({ id: leaveRequests.id })
+          .from(leaveRequests)
+          .where(
+            and(
+              eq(leaveRequests.employeeId, input.employeeId),
+              eq(leaveRequests.status, "approved"),
+              ne(leaveRequests.leaveType, LEAVE_ENCASHMENT_TYPE),
+              lte(leaveRequests.fromDate, input.attendanceDate),
+              gte(leaveRequests.toDate, input.attendanceDate),
+            ),
+          )
+          .limit(1)
+      : [undefined];
+    const valuesWithLeaveConflict = overlappingApprovedLeave
+      ? {
+          ...values,
+          needsReview: true,
+          reviewReason: LEAVE_CONFLICT_REVIEW_REASON,
+        }
+      : values;
+
     const [existing] = await tx
       .select({ id: attendance.id, branchId: attendance.branchId, source: attendance.source })
       .from(attendance)
@@ -1418,10 +1446,7 @@ export async function recordAttendance(input: RecordAttendanceInput) {
 
     let savedId: number;
     if (existing) {
-      if (
-        (input.source ?? "manual") === "fingerprint" &&
-        existing.source === "leave"
-      ) {
+      if (isFingerprintSource && existing.source === "leave") {
         if (
           input.scopedBranchId != null &&
           existing.branchId != null &&
@@ -1437,8 +1462,7 @@ export async function recordAttendance(input: RecordAttendanceInput) {
             .set({
               ...values,
               needsReview: true,
-              reviewReason:
-                "بصمة حضور في يوم إجازة معتمدة — يُرجى المراجعة أو تقليص الإجازة",
+              reviewReason: LEAVE_CONFLICT_REVIEW_REASON,
             })
             .where(eq(attendance.id, existing.id));
           savedId = existing.id;
@@ -1447,8 +1471,7 @@ export async function recordAttendance(input: RecordAttendanceInput) {
             .update(attendance)
             .set({
               needsReview: true,
-              reviewReason:
-                "بصمة حضور في يوم إجازة معتمدة — يُرجى المراجعة أو تقليص الإجازة",
+              reviewReason: LEAVE_CONFLICT_REVIEW_REASON,
             })
             .where(eq(attendance.id, existing.id));
           const [preserved] = await tx
@@ -1467,7 +1490,7 @@ export async function recordAttendance(input: RecordAttendanceInput) {
           };
         }
       } else if (
-        (input.source ?? "manual") === "fingerprint" &&
+        isFingerprintSource &&
         existing.source !== "fingerprint" &&
         existing.source !== "leave"
       ) {
@@ -1489,11 +1512,14 @@ export async function recordAttendance(input: RecordAttendanceInput) {
         ) {
           throw new Error("سجلّ حضور هذا اليوم مُثبَت في فرعٍ آخر — لا صلاحية لتعديله");
         }
-        await tx.update(attendance).set(values).where(eq(attendance.id, existing.id));
+        await tx
+          .update(attendance)
+          .set(valuesWithLeaveConflict)
+          .where(eq(attendance.id, existing.id));
         savedId = existing.id;
       }
     } else {
-      const [res] = await tx.insert(attendance).values(values);
+      const [res] = await tx.insert(attendance).values(valuesWithLeaveConflict);
       savedId = extractInsertId(res);
     }
     if (
