@@ -1,7 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
 import { fullEmployeeName } from "@shared/hr";
-import { and, asc, desc, eq, gte, inArray, lt, lte } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lt, lte } from "drizzle-orm";
 import {
   branches,
   employeeLoanRequests,
@@ -48,10 +48,10 @@ import {
   type PaidPayrollItemReversalMode,
   type ReversePayrollItemResult,
 } from "../payroll/itemRemediation";
-import { findZeroAttendanceExemptEmployeesTx } from "../payroll/readinessChecks";
 import {
   acquireTerminationLocksTx,
   completeTerminationTx,
+  isTerminationPayrollConflict,
   reconcileTerminationWage,
   type PromotionActor,
 } from "../promotionService";
@@ -119,6 +119,9 @@ export interface HrRemediationDryRunAuditResult {
     employeeName: string;
     branchId: number | null;
     branchName: string | null;
+    employmentStatus: string;
+    employeeTerminationDate: string | null;
+    hasCompletedTermination: boolean;
     terminationType: string;
     lastDay: string;
     settlement: string;
@@ -127,7 +130,11 @@ export interface HrRemediationDryRunAuditResult {
       itemId: number;
       period: string;
       status: "approved" | "paid";
+      gross?: string;
       net: string;
+      activePaymentEventId?: number | null;
+      paymentMethod?: string | null;
+      cashBucket?: string | null;
     }>;
   }>;
   zeroAttendanceExemptItems: Array<{
@@ -287,21 +294,24 @@ function resolveAuditBranchScope(
 
 function isConflictingPayrollRow(
   rowPeriod: string,
-  lastPeriod: string,
+  lastDay: string,
   row: {
     gross: unknown;
     overtime: unknown;
     commission: unknown;
     net: unknown;
   },
+  termination?: {
+    earnedGrossWages?: unknown;
+    wageReductions?: unknown;
+  } | null,
 ): boolean {
-  const hasWageOrOvertime =
-    money(row.gross as never).gt(0) || money(row.overtime as never).gt(0);
-  const hasAnyPositivePay =
-    hasWageOrOvertime ||
-    money(row.commission as never).gt(0) ||
-    money(row.net as never).gt(0);
-  return rowPeriod === lastPeriod ? hasWageOrOvertime : hasAnyPositivePay;
+  return isTerminationPayrollConflict({
+    rowPeriod,
+    lastDay,
+    row,
+    termination,
+  });
 }
 
 export async function dryRunAudit(
@@ -477,7 +487,11 @@ export async function dryRunAudit(
         terminationType: employeeTerminations.terminationType,
         lastDay: employeeTerminations.lastDay,
         settlement: employeeTerminations.settlement,
+        earnedGrossWages: employeeTerminations.earnedGrossWages,
+        wageReductions: employeeTerminations.wageReductions,
         branchId: employees.branchId,
+        employmentStatus: employees.employmentStatus,
+        employeeTerminationDate: employees.terminationDate,
         firstName: employees.firstName,
         fatherName: employees.fatherName,
         grandfatherName: employees.grandfatherName,
@@ -493,6 +507,22 @@ export async function dryRunAudit(
 
     const pendingTermEmpIds = Array.from(
       new Set(pendingTermRows.map((r) => Number(r.employeeId))),
+    );
+    const completedTermsForPendingEmps =
+      pendingTermEmpIds.length > 0
+        ? await tx
+            .select({ employeeId: employeeTerminations.employeeId })
+            .from(employeeTerminations)
+            .where(
+              and(
+                inArray(employeeTerminations.employeeId, pendingTermEmpIds),
+                eq(employeeTerminations.status, "completed"),
+                isNull(employeeTerminations.recognitionReversedAt),
+              ),
+            )
+        : [];
+    const completedTermEmpIdSet = new Set(
+      completedTermsForPendingEmps.map((r) => Number(r.employeeId)),
     );
     const overlapRows =
       pendingTermEmpIds.length > 0
@@ -523,25 +553,81 @@ export async function dryRunAudit(
     const overlapRunIds = Array.from(
       new Set(overlapRows.map((r) => Number(r.runId))),
     );
-    const overlapReversals =
+    const overlapEvents =
       overlapRunIds.length > 0
         ? await tx
-            .select({ sourceKey: payrollAccountingEvents.sourceKey })
+            .select({
+              id: payrollAccountingEvents.id,
+              runId: payrollAccountingEvents.runId,
+              revisionNo: payrollAccountingEvents.revisionNo,
+              eventKind: payrollAccountingEvents.eventKind,
+              obligationId: payrollAccountingEvents.obligationId,
+              reversalOfId: payrollAccountingEvents.reversalOfId,
+              sourceKey: payrollAccountingEvents.sourceKey,
+              paymentMethod: receipts.paymentMethod,
+              cashBucket: receipts.cashBucket,
+            })
             .from(payrollAccountingEvents)
+            .leftJoin(receipts, eq(payrollAccountingEvents.receiptId, receipts.id))
+            .where(inArray(payrollAccountingEvents.runId, overlapRunIds))
+        : [];
+    const overlapReversedKeys = new Set(
+      overlapEvents
+        .filter((e) => e.eventKind === "ACCRUAL_REVERSAL")
+        .map((e) => e.sourceKey),
+    );
+    const overlapReturnedPaymentIds = new Set(
+      overlapEvents
+        .filter((e) => e.eventKind === "SALARY_PAYMENT_RETURN")
+        .map((e) => Number(e.reversalOfId)),
+    );
+    const overlapItemIds = Array.from(
+      new Set(overlapRows.map((r) => Number(r.itemId))),
+    );
+    const overlapSalaryObs =
+      overlapItemIds.length > 0
+        ? await tx
+            .select({
+              id: payrollObligations.id,
+              itemId: payrollObligations.itemId,
+              revisionNo: payrollObligations.revisionNo,
+            })
+            .from(payrollObligations)
             .where(
               and(
-                inArray(payrollAccountingEvents.runId, overlapRunIds),
-                eq(payrollAccountingEvents.eventKind, "ACCRUAL_REVERSAL"),
+                inArray(payrollObligations.itemId, overlapItemIds),
+                eq(payrollObligations.kind, "SALARY_NET"),
               ),
             )
         : [];
-    const overlapReversedKeys = new Set(
-      overlapReversals.map((r) => r.sourceKey),
+    const overlapObByItemRev = new Map(
+      overlapSalaryObs.map((o) => [
+        `${Number(o.itemId)}:${Number(o.revisionNo)}`,
+        Number(o.id),
+      ]),
     );
+    const overlapActivePaymentByOb = new Map<
+      number,
+      { eventId: number; paymentMethod: string | null; cashBucket: string | null }
+    >();
+    for (const ev of overlapEvents) {
+      if (
+        ev.eventKind === "SALARY_PAYMENT" &&
+        ev.obligationId != null &&
+        !overlapReturnedPaymentIds.has(Number(ev.id))
+      ) {
+        overlapActivePaymentByOb.set(Number(ev.obligationId), {
+          eventId: Number(ev.id),
+          paymentMethod: ev.paymentMethod ?? null,
+          cashBucket: ev.cashBucket ?? null,
+        });
+      }
+    }
 
     const pendingTerminations: HrRemediationDryRunAuditResult["pendingTerminations"] =
       pendingTermRows.map((t) => {
-        const lastPeriod = String(t.lastDay).slice(0, 7);
+        const lastDayYmd = String(t.lastDay).slice(0, 10);
+        const lastPeriod = lastDayYmd.slice(0, 7);
         const empId = Number(t.employeeId);
         const conflictingRuns = overlapRows
           .filter((r) => {
@@ -554,17 +640,31 @@ export async function dryRunAudit(
             ) {
               return false;
             }
-            return isConflictingPayrollRow(String(r.period), lastPeriod, r);
+            return isConflictingPayrollRow(String(r.period), lastDayYmd, r, {
+              earnedGrossWages: t.earnedGrossWages,
+              wageReductions: t.wageReductions,
+            });
           })
-          .map((r) => ({
-            runId: Number(r.runId),
-            itemId: Number(r.itemId),
-            period: String(r.period),
-            status: (r.status === "paid" ? "paid" : "approved") as
-              | "approved"
-              | "paid",
-            net: toDbMoney(r.net),
-          }));
+          .map((r) => {
+            const obId = overlapObByItemRev.get(
+              `${Number(r.itemId)}:${Number(r.revisionNo)}`,
+            );
+            const activePay =
+              obId != null ? (overlapActivePaymentByOb.get(obId) ?? null) : null;
+            return {
+              runId: Number(r.runId),
+              itemId: Number(r.itemId),
+              period: String(r.period),
+              status: (r.status === "paid" ? "paid" : "approved") as
+                | "approved"
+                | "paid",
+              gross: toDbMoney(r.gross),
+              net: toDbMoney(r.net),
+              activePaymentEventId: activePay?.eventId ?? null,
+              paymentMethod: activePay?.paymentMethod ?? null,
+              cashBucket: activePay?.cashBucket ?? null,
+            };
+          });
         const branchId = t.branchId != null ? Number(t.branchId) : null;
         return {
           terminationId: Number(t.terminationId),
@@ -573,8 +673,11 @@ export async function dryRunAudit(
           branchId,
           branchName:
             branchId != null ? (branchNameMap.get(branchId) ?? null) : null,
+          employmentStatus: String(t.employmentStatus ?? "active"),
+          employeeTerminationDate: toYmd(t.employeeTerminationDate),
+          hasCompletedTermination: completedTermEmpIdSet.has(empId),
           terminationType: t.terminationType,
-          lastDay: String(t.lastDay).slice(0, 10),
+          lastDay: lastDayYmd,
           settlement: toDbMoney(t.settlement),
           conflictingRuns,
         };
@@ -706,67 +809,8 @@ export async function dryRunAudit(
         }
       }
 
-      // 3. Zero-attendance exempt employees on this run
-      const exemptCandidates = runItems
-        .filter(
-          (row) =>
-            row.payType === "monthly" &&
-            Boolean(row.attendanceExempt) &&
-            money(row.gross).gt(0),
-        )
-        .map((row) => ({
-          ...row,
-          id: Number(row.employeeId),
-        }));
-      const zeroFlagged = await findZeroAttendanceExemptEmployeesTx(
-        tx,
-        period,
-        exemptCandidates,
-      );
-      const itemByEmployee = new Map(
-        runItems.map((row) => [Number(row.employeeId), row]),
-      );
-      for (const flagged of zeroFlagged) {
-        const item = itemByEmployee.get(flagged.employeeId);
-        if (!item) continue;
-        const itemId = Number(item.itemId);
-        const alreadyReversed = reversedItemSourceKeys.has(
-          `PAYROLL:ACCRUAL-REV:${Number(periodRun.id)}:${Number(periodRun.revisionNo)}:${itemId}`,
-        );
-        const obId = salaryObByItem.get(itemId);
-        const activePay =
-          obId != null ? (activePaymentByObligation.get(obId) ?? null) : null;
-        const branchId =
-          item.itemBranchId != null
-            ? Number(item.itemBranchId)
-            : item.empBranchId != null
-              ? Number(item.empBranchId)
-              : null;
-        zeroAttendanceExemptItems.push({
-          employeeId: flagged.employeeId,
-          employeeName: flagged.employeeName,
-          branchId,
-          branchName:
-            branchId != null ? (branchNameMap.get(branchId) ?? null) : null,
-          runId: Number(periodRun.id),
-          runStatus:
-            periodRun.status === "paid"
-              ? "paid"
-              : periodRun.status === "approved"
-                ? "approved"
-                : "draft",
-          itemId,
-          gross: toDbMoney(item.gross),
-          overtime: toDbMoney(item.overtime),
-          net: toDbMoney(item.net),
-          scheduledHours: flagged.scheduledHours,
-          absentDays: flagged.absentDays,
-          alreadyReversed,
-          activePaymentEventId: activePay?.eventId ?? null,
-          paymentMethod: activePay?.paymentMethod ?? null,
-          cashBucket: activePay?.cashBucket ?? null,
-        });
-      }
+      // 3. Biometric-exempt fixed-salary employees (attendanceExempt = true) are NEVER
+      // flagged as absent in HR remediation (product decision A2); keep empty array for API compatibility.
 
       // 4. Post-termination approved/paid items
       if (periodRun.status === "approved" || periodRun.status === "paid") {
@@ -1119,6 +1163,8 @@ export async function remediateRetroactiveTerminationAndPayroll(
     // Preview read to discover lastDay, settlement voucher prelocks, conflicting payroll items, and required cash locks
     let previewLastDay: string;
     let previewSettlement = money(0);
+    let previewEarnedGrossWages = money(0);
+    let previewWageReductions = money(0);
     let previewSettlementMethod: string | null = null;
     let previewSettlementCashBucket: "TREASURY" | "DRAWER" | null = null;
     let previewSettlementShiftId: number | null = null;
@@ -1129,6 +1175,8 @@ export async function remediateRetroactiveTerminationAndPayroll(
           employeeId: employeeTerminations.employeeId,
           lastDay: employeeTerminations.lastDay,
           settlement: employeeTerminations.settlement,
+          earnedGrossWages: employeeTerminations.earnedGrossWages,
+          wageReductions: employeeTerminations.wageReductions,
           settlementPaymentMethod: employeeTerminations.settlementPaymentMethod,
           settlementCashBucket: employeeTerminations.settlementCashBucket,
           settlementShiftId: employeeTerminations.settlementShiftId,
@@ -1148,6 +1196,8 @@ export async function remediateRetroactiveTerminationAndPayroll(
       }
       previewLastDay = String(termPreview.lastDay).slice(0, 10);
       previewSettlement = money(termPreview.settlement);
+      previewEarnedGrossWages = money(termPreview.earnedGrossWages);
+      previewWageReductions = money(termPreview.wageReductions);
       previewSettlementMethod = termPreview.settlementPaymentMethod;
       previewSettlementCashBucket =
         termPreview.settlementCashBucket === "DRAWER" ? "DRAWER" : "TREASURY";
@@ -1157,7 +1207,10 @@ export async function remediateRetroactiveTerminationAndPayroll(
           : null;
     } else {
       previewLastDay = input.terminationInput!.lastDay;
-      previewSettlement = normalizeTerminationBreakdown(input.terminationInput!).total;
+      const previewBd = normalizeTerminationBreakdown(input.terminationInput!);
+      previewSettlement = previewBd.total;
+      previewEarnedGrossWages = previewBd.earnedGrossWages;
+      previewWageReductions = previewBd.wageReductions;
       previewSettlementMethod = input.terminationInput!.paymentMethod ?? "CASH";
       previewSettlementCashBucket =
         previewSettlementMethod === "CASH"
@@ -1238,7 +1291,10 @@ export async function remediateRetroactiveTerminationAndPayroll(
     const itemsToReversePreview = conflictingPreview.filter((row) => {
       const sk = `PAYROLL:ACCRUAL-REV:${Number(row.runId)}:${Number(row.revisionNo)}:${Number(row.itemId)}`;
       if (previewReversedKeys.has(sk)) return false;
-      return isConflictingPayrollRow(String(row.period), lastPeriod, row);
+      return isConflictingPayrollRow(String(row.period), previewLastDay, row, {
+        earnedGrossWages: previewEarnedGrossWages,
+        wageReductions: previewWageReductions,
+      });
     });
 
     const cashSpecByItemId = new Map<number, CashSourceLockSpec>();
@@ -1463,18 +1519,55 @@ export async function remediateRetroactiveTerminationAndPayroll(
         }),
       });
     }
-    if (lockedEmp.employmentStatus === "terminated") {
+    const [existingCompletedTerm] = await tx
+      .select({
+        id: employeeTerminations.id,
+        lastDay: employeeTerminations.lastDay,
+      })
+      .from(employeeTerminations)
+      .where(
+        and(
+          eq(employeeTerminations.employeeId, input.employeeId),
+          eq(employeeTerminations.status, "completed"),
+          isNull(employeeTerminations.recognitionReversedAt),
+        ),
+      )
+      .for("share")
+      .limit(1);
+    const hasCompletedTermination = Boolean(existingCompletedTerm);
+    const allowManuallyTerminatedWithoutCompleted =
+      lockedEmp.employmentStatus === "terminated" &&
+      !hasCompletedTermination &&
+      input.existingTerminationId != null;
+
+    if (hasCompletedTermination) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "يوجد إنهاء خدمة مكتمل مسبقاً لهذا الموظف",
+          why: `الطلب المعلّق مكرّر أو يتيم لوجود إنهاء خدمة مكتمل وسارٍ (#${existingCompletedTerm!.id} بتاريخ ${existingCompletedTerm!.lastDay})`,
+          doThis: "ألغِ الطلب المعلّق اليتيم بدلاً من إكماله، ثم اعكس بند الراتب المتداخل مباشرة إن وُجد",
+        }),
+      });
+    }
+    if (
+      lockedEmp.employmentStatus === "terminated" &&
+      !allowManuallyTerminatedWithoutCompleted
+    ) {
       throw new TRPCError({
         code: "CONFLICT",
         message: appErrorMessage({
           what: "الموظف منتهي الخدمة مسبقاً",
-          why: "لا يمكن تنفيذ إنهاء خدمة بأثر رجعي لموظف حالته منتهي الخدمة بالفعل",
+          why: "لا يمكن إنشاء إنهاء خدمة جديد بأثر رجعي لموظف حالته منتهي الخدمة بالفعل دون طلب معلّق قائم",
           doThis: "استخدم مسار عكس بند الراتب الفردي لمعالجة بنود الرواتب الزائدة إن وجدت",
         }),
       });
     }
 
     let terminationId: number;
+    let lockedEarnedGrossWages = previewEarnedGrossWages;
+    let lockedWageReductions = previewWageReductions;
+    let lockedLastDay = previewLastDay;
     if (input.existingTerminationId != null) {
       const [lockedTerm] = await tx
         .select()
@@ -1508,6 +1601,9 @@ export async function remediateRetroactiveTerminationAndPayroll(
         });
       }
       terminationId = Number(lockedTerm.id);
+      lockedLastDay = String(lockedTerm.lastDay).slice(0, 10);
+      lockedEarnedGrossWages = money(lockedTerm.earnedGrossWages);
+      lockedWageReductions = money(lockedTerm.wageReductions);
     } else {
       const tIn = input.terminationInput!;
       const [existingPending] = await tx
@@ -1715,7 +1811,10 @@ export async function remediateRetroactiveTerminationAndPayroll(
     const itemsToReverse = conflictingRows.filter((row) => {
       const sk = `PAYROLL:ACCRUAL-REV:${Number(row.runId)}:${Number(row.revisionNo)}:${Number(row.itemId)}`;
       if (currentReversedKeys.has(sk)) return false;
-      return isConflictingPayrollRow(String(row.period), lastPeriod, row);
+      return isConflictingPayrollRow(String(row.period), lockedLastDay, row, {
+        earnedGrossWages: lockedEarnedGrossWages,
+        wageReductions: lockedWageReductions,
+      });
     });
 
     const lockedRuns =
@@ -1816,6 +1915,7 @@ export async function remediateRetroactiveTerminationAndPayroll(
           input.terminationInput?.excessDebtWaiverReason ?? null,
         prelockedLocks: termLocks,
         prelockedVoucherContext,
+        allowManuallyTerminatedWithoutCompleted,
       },
     );
 
@@ -1862,6 +1962,217 @@ export async function remediateRetroactiveTerminationAndPayroll(
       userDisabled: completion.userDisabled,
       deviceLinksReleased: completion.deviceLinksReleased,
       replayed: false,
+    };
+  });
+}
+
+export interface CancelOrphanPendingTerminationsInput {
+  terminationIds?: number[];
+  employeeId?: number;
+  branchId?: number | null;
+  reason?: string | null;
+}
+
+export interface CancelOrphanPendingTerminationsResult {
+  cancelledIds: number[];
+  cancelledCount: number;
+  affectedEmployeeIds: number[];
+}
+
+/**
+ * تنظيف محكوم (للمالك النشط فقط) لطلبات إنهاء الخدمة المعلّقة اليتيمة/المكرّرة التي يمتلك
+ * موظفوها إنهاء خدمة مكتمل وسارٍ بالفعل — يحذف الصفوف المعلّقة اليتيمة فقط دون المساس
+ * نهائياً بحالة الموظف (`employmentStatus`, `isActive`, `terminationDate`, `hrDeviceUsers`).
+ */
+export async function cancelOrphanPendingTerminations(
+  actor: MaybeScopedActor,
+  input?: CancelOrphanPendingTerminationsInput,
+): Promise<CancelOrphanPendingTerminationsResult> {
+  const scopedBranchId = resolveAuditBranchScope(actor, input?.branchId);
+  const cancelReason =
+    input?.reason?.trim().slice(0, 255) ||
+    "تنظيف طلبات إنهاء الخدمة المعلّقة اليتيمة (يوجد إنهاء خدمة مكتمل مسبقاً)";
+  const requestedIds = input?.terminationIds
+    ? Array.from(new Set(input.terminationIds.map(Number))).filter(
+        (id) => Number.isInteger(id) && id > 0,
+      )
+    : undefined;
+
+  return withTx(async (tx) => {
+    const ownerCheck = await resolveApprovalActor(
+      tx,
+      { ...actor, branchId: actor.branchId ?? 0 },
+      { current: true },
+    );
+    if (!ownerCheck.isOwner) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تنظيف الطلبات المعلّقة اليتيمة محصور بمالك النظام النشط",
+          why: "إلغاء طلبات إنهاء الخدمة المعلّقة اليتيمة يتطلب صلاحية المالك النشط",
+          doThis: "اطلب من مالك النظام تنفيذ هذا الإجراء",
+        }),
+      });
+    }
+
+    const previewConds = [
+      eq(employeeTerminations.status, "pending"),
+      scopedBranchId != null
+        ? eq(employees.branchId, scopedBranchId)
+        : undefined,
+      input?.employeeId != null
+        ? eq(employeeTerminations.employeeId, Number(input.employeeId))
+        : undefined,
+      requestedIds && requestedIds.length > 0
+        ? inArray(employeeTerminations.id, requestedIds)
+        : undefined,
+    ].filter(Boolean);
+
+    const previewRows = await tx
+      .select({
+        id: employeeTerminations.id,
+        employeeId: employeeTerminations.employeeId,
+        branchId: employees.branchId,
+      })
+      .from(employeeTerminations)
+      .innerJoin(employees, eq(employeeTerminations.employeeId, employees.id))
+      .where(and(...previewConds))
+      .orderBy(asc(employeeTerminations.employeeId), asc(employeeTerminations.id));
+
+    if (previewRows.length === 0) {
+      return {
+        cancelledIds: [],
+        cancelledCount: 0,
+        affectedEmployeeIds: [],
+      };
+    }
+
+    // Strict global lock order: employees(id ASC) FOR UPDATE -> employeeTerminations(id ASC) FOR UPDATE
+    const empIds = Array.from(
+      new Set(previewRows.map((r) => Number(r.employeeId))),
+    ).sort((a, b) => a - b);
+    const lockedEmps = await tx
+      .select({
+        id: employees.id,
+        branchId: employees.branchId,
+        employmentStatus: employees.employmentStatus,
+      })
+      .from(employees)
+      .where(inArray(employees.id, empIds))
+      .orderBy(asc(employees.id))
+      .for("update");
+    const empById = new Map(lockedEmps.map((e) => [Number(e.id), e]));
+
+    const candidateTermIds = previewRows
+      .map((r) => Number(r.id))
+      .sort((a, b) => a - b);
+    const lockedTerms = await tx
+      .select({
+        id: employeeTerminations.id,
+        employeeId: employeeTerminations.employeeId,
+        terminationType: employeeTerminations.terminationType,
+        lastDay: employeeTerminations.lastDay,
+        settlement: employeeTerminations.settlement,
+        status: employeeTerminations.status,
+        recognizedAt: employeeTerminations.recognizedAt,
+      })
+      .from(employeeTerminations)
+      .where(
+        and(
+          inArray(employeeTerminations.id, candidateTermIds),
+          eq(employeeTerminations.status, "pending"),
+          isNull(employeeTerminations.recognizedAt),
+        ),
+      )
+      .orderBy(asc(employeeTerminations.id))
+      .for("update");
+
+    const completedRows = await tx
+      .select({
+        employeeId: employeeTerminations.employeeId,
+        id: employeeTerminations.id,
+      })
+      .from(employeeTerminations)
+      .where(
+        and(
+          inArray(employeeTerminations.employeeId, empIds),
+          eq(employeeTerminations.status, "completed"),
+          isNull(employeeTerminations.recognitionReversedAt),
+        ),
+      )
+      .for("share");
+    const completedEmpIds = new Set(
+      completedRows.map((r) => Number(r.employeeId)),
+    );
+
+    const orphans = lockedTerms.filter((t) =>
+      completedEmpIds.has(Number(t.employeeId)),
+    );
+    if (
+      requestedIds &&
+      requestedIds.length > 0 &&
+      orphans.length === 0 &&
+      lockedTerms.length > 0
+    ) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "الطلب المعلّق المحدّد ليس يتيماً",
+          why: "لا يوجد إنهاء خدمة مكتمل لهذا الموظف بعد؛ لا يُحذف عبر تنظيف الأيتام إلا الطلب المكرّر بعد إنهاء مكتمل",
+          doThis: "استخدم زر «إلغاء الطلب المعلّق» أو «إكمال وعكس المتداخل»",
+        }),
+      });
+    }
+
+    if (orphans.length === 0) {
+      return {
+        cancelledIds: [],
+        cancelledCount: 0,
+        affectedEmployeeIds: [],
+      };
+    }
+
+    const orphanIds = orphans.map((o) => Number(o.id));
+    await tx
+      .delete(employeeTerminations)
+      .where(inArray(employeeTerminations.id, orphanIds));
+
+    for (const orphan of orphans) {
+      const emp = empById.get(Number(orphan.employeeId));
+      await logAuditTx(
+        tx,
+        {
+          userId: actor.userId,
+          branchId: emp?.branchId ?? actor.branchId ?? null,
+        },
+        {
+          action: "hr.termination.cancelOrphanPending",
+          entityType: "employeeTermination",
+          entityId: Number(orphan.id),
+          oldValue: {
+            employeeId: Number(orphan.employeeId),
+            terminationType: orphan.terminationType,
+            lastDay: orphan.lastDay,
+            settlement: orphan.settlement,
+            status: orphan.status,
+          },
+          newValue: {
+            status: "cancelled",
+            cancelReason,
+            preservedEmploymentStatus: emp?.employmentStatus ?? null,
+          },
+        },
+      );
+    }
+
+    const affectedEmployeeIds = Array.from(
+      new Set(orphans.map((o) => Number(o.employeeId))),
+    ).sort((a, b) => a - b);
+
+    return {
+      cancelledIds: orphanIds,
+      cancelledCount: orphanIds.length,
+      affectedEmployeeIds,
     };
   });
 }

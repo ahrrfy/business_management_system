@@ -3,8 +3,8 @@ import { useDigitalGiftOperationAccess as useCommissionOperationAccess } from "@
  * شاشة «تشغيلات العمولة» — وحدة الأهداف والعمولات (S3). مرآة UX شاشة الرواتب.
  *
  * دورة الحياة: احتساب (مسوّدة) → اعتماد (SOD: المعتمِد ≠ المحتسِب) → يلتقطها مسيّر
- * الرواتب لنفس الشهر (S4). إعادة الاحتساب والحذف على المسوّدة فقط؛ إلغاء الاعتماد
- * ممنوع بعد الالتقاط أو وجود شهر أحدث (سلسلة الترحيل). كل الأرقام من الخادم (لقطات).
+ * الرواتب لنفس الشهر (S4) أو تُصرف مستقلة. إعادة الفتح وعكس الصرف وفك تعليق
+ * الكروت الرقمية محصورة بالمالك النشط مع تدقيق كامل. كل الأرقام من الخادم (لقطات).
  * ========================================================================== */
 import { Button } from "@/components/ui/button";
 import { AppSelect } from "@/components/ui/AppSelect";
@@ -14,25 +14,53 @@ import { ErrorState } from "@/components/PageState";
 import { DataTable } from "@/components/data-table/DataTable";
 import type { ColumnDef } from "@tanstack/react-table";
 import { CommissionDisburseDialog } from "@/components/commissions/CommissionDisburseDialog";
+import {
+  buildStatementData,
+  CommissionReverseDisburseDialog,
+  ComputeRunDialog,
+  DigitalPayoutHoldDialog,
+  exportCommissionRunExcel,
+  ReopenRunDialog,
+  RunLineDetailDialog,
+  STATUS_CLS,
+  STATUS_LABEL,
+  type LineDetailShape,
+  type RunLine,
+} from "@/components/commissions/CommissionRunLifecycleDialogs";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { MonthPicker, thisMonth } from "@/components/form/MonthPicker";
+import { thisMonth } from "@/components/form/MonthPicker";
 import { confirm, confirmDelete } from "@/lib/confirm";
 import { EmpAvatar, iqd } from "@/lib/hr/ui";
-import { exportRows } from "@/lib/export";
-import { fmtDate } from "@/lib/date";
 import { D, fmtAr, round2 } from "@/lib/money";
 import { notify } from "@/lib/notify";
-import { trpc, type RouterOutputs } from "@/lib/trpc";
+import { trpc } from "@/lib/trpc";
 import { moduleAccessAllowed, type PermissionMap, type RoleKey } from "@shared/permissions";
-import { printCommissionStatementV2 } from "@/lib/printing/printCommissionV2";
-import { Calculator, Check, FileDown, Link2, Printer, RotateCcw, ShieldCheck, Trash2, TrendingUp, Undo2, Wallet, XCircle } from "lucide-react";
+import {
+  printCommissionStatementThermal,
+  printCommissionStatementV2,
+} from "@/lib/printing/printCommissionV2";
+import { useSafeHrVoucherPrinter } from "@/lib/printing/triggerHrVoucherPrint";
+import {
+  AlertTriangle,
+  Ban,
+  Calculator,
+  Check,
+  FileDown,
+  Link2,
+  Printer,
+  Receipt,
+  RotateCcw,
+  ShieldAlert,
+  ShieldCheck,
+  Trash2,
+  TrendingUp,
+  Undo2,
+  Unlock,
+  Wallet,
+  XCircle,
+} from "lucide-react";
 import { Link } from "wouter";
 import { useMemo, useState } from "react";
-
-
-const STATUS_LABEL: Record<string, string> = { draft: "مسوّدة", approved: "معتمدة" };
-const STATUS_CLS: Record<string, string> = { draft: "badge-stock-low", approved: "badge-status-active" };
 
 function StatusBadge({ status }: { status: string }) {
   return (
@@ -61,23 +89,33 @@ function AchievementBar({ pct }: { pct: number }) {
   );
 }
 
-type RunDetail = NonNullable<RouterOutputs["commissions"]["runs"]["get"]>;
-type RunLine = RunDetail["lines"][number];
-
 export default function CommissionRuns() {
   const commissionAccess = useCommissionOperationAccess();
   const utils = trpc.useUtils();
   // FULL يفتح احتساب الفرع لمديره، لكنه لا يمنح اعتماد/إلغاء/حذف كشف الشركة.
   // سلطة الشركة = owner/admin أو مالية مركزية بلا فرع وممنوحة commissions=FULL.
   const me = trpc.auth.me.useQuery();
+  const isOwner = me.data?.isOwner === true;
+  const myUserId = Number(me.data?.id ?? 0);
   const hasFull = !!me.data?.role &&
     moduleAccessAllowed(me.data.role as RoleKey, (me.data.permissionsOverride ?? null) as PermissionMap | null, "commissions", "FULL", ["manager"]);
-  const isCompanyAuthority = me.data?.role === "admin" || me.data?.isOwner === true ||
+  const isCompanyAuthority = me.data?.role === "admin" || isOwner ||
     (me.data?.role === "accountant" && me.data?.branchId == null);
   const legacyCompute = hasFull && (isCompanyAuthority || (me.data?.role === "manager" && me.data?.branchId != null));
   const canCompute = commissionAccess.can("commissions.runs.compute", legacyCompute);
   const canRequestApproval = commissionAccess.can("commissions.runs.approve", legacyCompute);
   const canApproveCompany = hasFull && isCompanyAuthority;
+
+  const branchesQ = trpc.branches.list.useQuery();
+  const branchNameById = useMemo(
+    () => new Map((branchesQ.data ?? []).map((b) => [Number(b.id), b.name])),
+    [branchesQ.data],
+  );
+  const printVoucher = useSafeHrVoucherPrinter(
+    (op) => commissionAccess.can(op, true),
+    branchNameById,
+  );
+
   const runsQ = commissionAccess.query("commissions.runs.list", trpc.commissions.runs.list.useQuery(undefined, { enabled: commissionAccess.can("commissions.runs.list") }));
   const runs = runsQ.data ?? [];
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -85,8 +123,23 @@ export default function CommissionRuns() {
   const runQ = commissionAccess.query("commissions.runs.get", trpc.commissions.runs.get.useQuery({ id: effectiveId ?? 0 }, { enabled: commissionAccess.can("commissions.runs.get") && (effectiveId != null) }));
   const run = runQ.data ?? null;
 
+  // طلبات الاعتماد الخاصة بالتشغيلة المختارة لعرض شارات اعتماد الفروع وإلغاء الطلب المعلّق
+  const runRequestsQ = commissionAccess.query(
+    "commissions.runs.approvalRequests",
+    trpc.commissions.runs.approvalRequests.useQuery(
+      { runId: effectiveId ?? undefined },
+      { enabled: commissionAccess.can("commissions.runs.approvalRequests") && effectiveId != null },
+    ),
+  );
+  const runRequests = runRequestsQ.data ?? [];
+
   const [computeOpen, setComputeOpen] = useState(false);
   const [disburseOpen, setDisburseOpen] = useState(false);
+  const [reverseDisburseOpen, setReverseDisburseOpen] = useState(false);
+  const [reopenOpen, setReopenOpen] = useState(false);
+  const [reopenReason, setReopenReason] = useState("");
+  const [digitalHoldOpen, setDigitalHoldOpen] = useState(false);
+  const [digitalHoldNote, setDigitalHoldNote] = useState("");
   const [computePeriod, setComputePeriod] = useState(thisMonth());
   const [detailLine, setDetailLine] = useState<RunLine | null>(null);
   const [approvalReason, setApprovalReason] = useState("");
@@ -133,10 +186,104 @@ export default function CommissionRuns() {
     onSuccess: async () => { notify.ok("حُذفت المسوّدة"); setSelectedId(null); await refresh(); },
     onError: (e) => notify.err(e),
   });
+  const cancelPending = trpc.commissions.runs.cancelPendingRequest.useMutation({
+    onSuccess: async () => {
+      notify.ok("أُلغي طلب الاعتماد المعلّق");
+      await refresh();
+    },
+    onError: (e) => notify.err(e),
+  });
+  const reopenRun = trpc.commissions.runs.reopen.useMutation({
+    onSuccess: async (res) => {
+      notify.ok(
+        `أُعيد فتح تشغيلة عمولات ${res.period} للمراجعة (نسخة #${res.version})`,
+        res.requiresPayrollRegeneration
+          ? "فُك ربطها من مسودة مسيّر الرواتب — أعد توليد المسيّر بعد الاعتماد الجديد."
+          : res.cancelledClawbackAdvanceIds.length > 0
+            ? `أُلغيت ${res.cancelledClawbackAdvanceIds.length} ذمة استرداد عكسي غير مستقطعة ذرّياً.`
+            : undefined,
+      );
+      setReopenOpen(false);
+      setReopenReason("");
+      await refresh();
+    },
+    onError: (e) => notify.err(e),
+  });
+  const resolveDigitalHold = trpc.commissions.runs.resolveDigitalPayoutHold.useMutation({
+    onSuccess: async (res) => {
+      notify.ok(
+        `تم توثيق مراجعة فروقات الكروت الرقمية وفك التعليق عن تشغيلة ${res.period} (${res.resolvedLineCount} سطر)`,
+      );
+      setDigitalHoldOpen(false);
+      setDigitalHoldNote("");
+      await refresh();
+    },
+    onError: (e) => notify.err(e),
+  });
+  const reverseDisburse = trpc.commissions.runs.reverseDisbursement.useMutation({
+    onSuccess: async (res) => {
+      notify.ok(
+        `تم عكس صرف ${res.reversedCount} بند عمولة بإجمالي ${iqd(res.totalReversedAmount)} د.ع`,
+      );
+      setReverseDisburseOpen(false);
+      await refresh();
+    },
+    onError: (e) => notify.err(e),
+  });
+
+  const digitalReviewQ = trpc.commissions.runs.reviewDigitalDifferences.useQuery(
+    { period: run?.period ?? thisMonth() },
+    { enabled: digitalHoldOpen && run != null && run.status === "approved" },
+  );
 
   const lines = run?.lines ?? [];
   const isDraft = run?.status === "draft";
-  const busy = compute.isPending || approve.isPending || remove.isPending;
+  const busy =
+    compute.isPending ||
+    approve.isPending ||
+    remove.isPending ||
+    cancelPending.isPending ||
+    reopenRun.isPending ||
+    resolveDigitalHold.isPending ||
+    reverseDisburse.isPending;
+
+  // تجميع أحدث حالة اعتماد لكل فرع (scopeBranchId != null)
+  const branchApprovalBadges = useMemo(() => {
+    const map = new Map<
+      number,
+      {
+        branchId: number;
+        branchName: string;
+        status: "PENDING" | "APPROVED" | "REJECTED" | "STALE";
+        requestId: number;
+        requestedBy: number;
+      }
+    >();
+    // runRequests مرتّبة بالأحدث أولاً (DESC)
+    for (const req of runRequests) {
+      if (req.scopeBranchId == null) continue;
+      const bId = Number(req.scopeBranchId);
+      if (map.has(bId)) continue;
+      map.set(bId, {
+        branchId: bId,
+        branchName: branchNameById.get(bId) ?? `فرع #${bId}`,
+        status: req.status,
+        requestId: Number(req.id),
+        requestedBy: Number(req.requestedBy),
+      });
+    }
+    return Array.from(map.values()).sort((a, b) => a.branchId - b.branchId);
+  }, [runRequests, branchNameById]);
+
+  const myOrOwnerPendingRequests = useMemo(
+    () =>
+      runRequests.filter(
+        (r) =>
+          r.status === "PENDING" &&
+          (isOwner || Number(r.requestedBy) === myUserId),
+      ),
+    [runRequests, isOwner, myUserId],
+  );
 
   const stats = useMemo(() => {
     const netBase = run ? round2(D(run.totalBaseSales).minus(D(run.totalBaseReturns))).toFixed(2) : "0";
@@ -162,61 +309,21 @@ export default function CommissionRuns() {
     };
   }, [run, lines]);
 
-  function printStatement(l: RunLine) {
+  function printStatementA4(l: RunLine) {
     if (!run) return;
-    const d = (l.detail ?? {}) as { tierMode?: "TARGET_PCT" | "AMOUNT_SLAB"; tierThreshold?: string | null; planName?: string };
-    printCommissionStatementV2({
-      runId: Number(run.id),
-      period: run.period,
-      statusLabel: STATUS_LABEL[run.status] ?? run.status,
-      employeeName: l.employeeName,
-      position: l.position,
-      planName: l.planName ?? d.planName ?? "—",
-      tierMode: d.tierMode ?? "TARGET_PCT",
-      baseSales: l.baseSales,
-      baseReturns: l.baseReturns,
-      consignDeduction: l.baseConsignDeduction,
-      carryIn: l.carryIn,
-      effectiveBase: l.effectiveBase,
-      targetAmount: l.targetAmount,
-      achievementPct: l.achievementPct,
-      tierApplied: l.tierIndex != null,
-      tierThreshold: d.tierThreshold,
-      ratePct: l.ratePct,
-      fixedBonus: l.fixedBonus,
-      commissionAmount: l.commissionAmount,
-      carryOut: l.carryOut,
-      computedAt: fmtDate(run.computedAt),
-    });
+    printCommissionStatementV2(buildStatementData(run, l));
+  }
+
+  function printStatementThermal(l: RunLine) {
+    if (!run) return;
+    void printCommissionStatementThermal(buildStatementData(run, l));
   }
 
   function exportExcel() {
     if (!run) return;
-    exportRows(lines, {
-      filename: `عمولات-${run.period}`,
-      title: `كشف عمولات ${run.period} — ${STATUS_LABEL[run.status]}`,
-      columns: [
-        { key: "employeeName", header: "الموظف" },
-        { key: "planName", header: "الخطة" },
-        { key: "baseSales", header: "المبيعات", money: true },
-        { key: "baseReturns", header: "المرتجعات", money: true },
-        { key: "carryIn", header: "مرحَّل من السابق", money: true },
-        { key: "effectiveBase", header: "المبلغ المحتسَب عليه", money: true },
-        { key: "targetAmount", header: "الهدف", money: true },
-        { key: "achievementPct", header: "نسبة التحقيق ٪" },
-        { key: "ratePct", header: "النسبة ٪" },
-        { key: "fixedBonus", header: "مكافأة ثابتة", money: true },
-        { key: "commissionAmount", header: "العمولة", money: true },
-        { key: "carryOut", header: "يُرحَّل للقادم", money: true },
-      ],
-    });
+    exportCommissionRunExcel(run, lines);
   }
 
-  /*
-   * أعمدة كشف العمولات — تُبنى في العَرض لأنّها تُغلِق على `run`/`stats` (صفّ الإجماليات)
-   * وعلى `printStatement`/`setDetailLine`. صفُّ الإجماليات صار `footer` على الأعمدة
-   * فيُصيَّر في `<tfoot>` محاذياً لأعمدته بدل صفٍّ يدويّ داخل `<tbody>`.
-   */
   const columns: ColumnDef<RunLine, unknown>[] = [
     {
       id: "employee",
@@ -224,15 +331,15 @@ export default function CommissionRuns() {
       accessorFn: (l) => l.employeeName,
       cell: ({ row }) => {
         const l = row.original;
-        const detail = (l.detail ?? {}) as { planName?: string };
+        const detail = (l.detail ?? {}) as LineDetailShape;
         return (
           <div className="flex items-center gap-2.5">
             <EmpAvatar name={l.employeeName} color={l.colorTag} photoUrl={l.photoUrl} sizePx={32} />
             <div className="min-w-0">
               <div className="font-medium text-sm whitespace-nowrap">{l.employeeName}</div>
-              {/* اسم الخطة قد يطول — يُقصّ بدل توسيع العمود ودفع الجدول خارج الشاشة. */}
               <div className="max-w-[11rem] truncate text-2xs text-muted-foreground" title={l.planName ?? detail.planName ?? undefined}>
                 {l.planName ?? detail.planName ?? "—"}
+                {l.branchName ? ` · ${l.branchName}` : ""}
               </div>
             </div>
           </div>
@@ -270,7 +377,6 @@ export default function CommissionRuns() {
       ),
     },
     {
-      // بلا اختصارٍ غامض: تسميةٌ مفهومة تُلَفّ خيرٌ من ترويسةٍ مبتورة.
       id: "carryIn",
       header: "مرحَّل من السابق",
       accessorFn: (l) => (D(l.carryIn).isZero() ? "—" : iqd(l.carryIn)),
@@ -296,14 +402,14 @@ export default function CommissionRuns() {
       id: "achievementPct",
       header: "نسبة التحقيق",
       accessorFn: (l) => {
-        const detail = (l.detail ?? {}) as { noTarget?: boolean };
+        const detail = (l.detail ?? {}) as LineDetailShape;
         if (l.achievementPct != null) return `${fmtAr(l.achievementPct)}%`;
         return detail.noTarget ? "بلا هدف" : "—";
       },
       meta: { align: "center" },
       cell: ({ row }) => {
         const l = row.original;
-        const detail = (l.detail ?? {}) as { noTarget?: boolean };
+        const detail = (l.detail ?? {}) as LineDetailShape;
         return l.achievementPct != null ? (
           <AchievementBar pct={Number(l.achievementPct)} />
         ) : detail.noTarget ? (
@@ -329,29 +435,40 @@ export default function CommissionRuns() {
     },
     {
       id: "perInvoice",
-      header: "عمولة الفواتير",
+      header: "عمولة الفواتير / الحوافز",
       accessorFn: (l) => {
-        const d = (l.detail ?? {}) as { perInvoiceCommission?: string; eligibleInvoiceShareCount?: string };
-        return D(d.perInvoiceCommission ?? "0").gt(0) ? iqd(d.perInvoiceCommission) : "—";
+        const d = (l.detail ?? {}) as LineDetailShape;
+        const sum = D(d.perInvoiceCommission ?? "0")
+          .plus(D(d.activityBounties?.totalBounties ?? "0"))
+          .plus(D(d.cashierBonus?.bonusAmount ?? "0"));
+        return sum.gt(0) ? iqd(sum.toFixed(2)) : "—";
       },
       meta: { kind: "money" },
       cell: ({ row }) => {
-        const d = (row.original.detail ?? {}) as {
-          perInvoiceCommission?: string;
-          eligibleInvoiceShareCount?: string;
-          splitSuspectCount?: number;
-        };
+        const d = (row.original.detail ?? {}) as LineDetailShape;
         const hasPerInv = D(d.perInvoiceCommission ?? "0").gt(0);
+        const hasBounties = D(d.activityBounties?.totalBounties ?? "0").gt(0);
+        const hasCashier = D(d.cashierBonus?.bonusAmount ?? "0").gt(0);
         const suspects = Number(d.splitSuspectCount ?? 0);
         return (
           <div className="space-y-0.5 text-xs">
-            <span>{hasPerInv ? iqd(d.perInvoiceCommission) : "—"}</span>
+            <span>{hasPerInv ? iqd(d.perInvoiceCommission) : hasBounties || hasCashier ? "—" : "—"}</span>
             {hasPerInv && d.eligibleInvoiceShareCount && (
               <div className="text-2xs text-muted-foreground tabular-nums">
                 حصة: {Number(d.eligibleInvoiceShareCount).toFixed(2)}
               </div>
             )}
-            {me.data?.isOwner && suspects > 0 && (
+            {hasBounties && (
+              <div className="text-2xs text-money-positive tabular-nums">
+                حوافز: +{iqd(d.activityBounties!.totalBounties)}
+              </div>
+            )}
+            {hasCashier && (
+              <div className="text-2xs text-money-positive tabular-nums">
+                درج: +{iqd(d.cashierBonus!.bonusAmount)}
+              </div>
+            )}
+            {isOwner && suspects > 0 && (
               <div className="text-2xs font-semibold text-[var(--sem-warn)]">
                 تجزئة مشتبهة: {suspects}
               </div>
@@ -364,12 +481,12 @@ export default function CommissionRuns() {
       id: "historicalClawback",
       header: "استرداد عكسي",
       accessorFn: (l) => {
-        const d = (l.detail ?? {}) as { historicalClawback?: string };
+        const d = (l.detail ?? {}) as LineDetailShape;
         return D(d.historicalClawback ?? "0").gt(0) ? `−${iqd(d.historicalClawback)}` : "—";
       },
       meta: { kind: "money" },
       cell: ({ row }) => {
-        const d = (row.original.detail ?? {}) as { historicalClawback?: string };
+        const d = (row.original.detail ?? {}) as LineDetailShape;
         return (
           <span className="text-money-negative font-semibold">
             {D(d.historicalClawback ?? "0").gt(0) ? `−${iqd(d.historicalClawback)}` : "—"}
@@ -382,7 +499,11 @@ export default function CommissionRuns() {
       header: "عمولته",
       accessorFn: (l) => iqd(l.commissionAmount),
       meta: { kind: "money" },
-      cell: ({ row }) => <span className="font-bold">{iqd(row.original.commissionAmount)}</span>,
+      cell: ({ row }) => (
+        <span className={`font-bold ${D(row.original.commissionAmount).lt(0) ? "text-money-negative" : ""}`}>
+          {iqd(row.original.commissionAmount)}
+        </span>
+      ),
       footer: () => (run ? iqd(run.totalCommission) : null),
     },
     {
@@ -394,18 +515,77 @@ export default function CommissionRuns() {
       footer: () => (run ? <span className="text-money-negative">{iqd(stats.carryNeg)}</span> : null),
     },
     {
-      /* ترويسةٌ مسمّاة لا فارغة: الجدول أحدَ عشرَ عموداً ⇒ يظهر منتقي أعمدة DataTable،
-         وعمودٌ بترويسةٍ فارغة يُصيَّر فيه بنداً بلا اسم يُخفي «كشف/تفاصيل» بلا دليلٍ لإعادته. */
+      id: "payoutVoucher",
+      header: "سند الصرف المستقل",
+      accessorFn: (l) => l.standaloneReceipt?.voucherNumber ?? (run?.payrollRunId ? `مسيّر #${run.payrollRunId}` : "—"),
+      cell: ({ row }) => {
+        const rec = row.original.standaloneReceipt;
+        if (!rec) {
+          return (
+            <span className="text-2xs text-muted-foreground whitespace-nowrap">
+              {run?.payrollRunId != null
+                ? `مسيّر #${run.payrollRunId}`
+                : run?.status === "approved" && D(row.original.commissionAmount).gt(0)
+                  ? "غير مصروف"
+                  : "—"}
+            </span>
+          );
+        }
+        return (
+          <div className="flex flex-col gap-0.5 text-2xs whitespace-nowrap">
+            <span className="font-mono font-semibold text-money-positive" dir="ltr">
+              {rec.voucherNumber ?? `#${rec.receiptId}`}
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void printVoucher(rec.receiptId, null, "thermal")}
+                className="text-primary hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                title="طباعة سند الصرف حراري 80مم"
+              >
+                <Receipt className="size-3" aria-hidden /> 80مم
+              </button>
+              <button
+                type="button"
+                onClick={() => void printVoucher(rec.receiptId, null, "a4")}
+                className="text-muted-foreground hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                title="طباعة سند الصرف A4"
+              >
+                <Printer className="size-3" aria-hidden /> A4
+              </button>
+            </span>
+          </div>
+        );
+      },
+    },
+    {
       id: "actions",
       header: "إجراء",
       enableSorting: false,
       meta: { kind: "actions", stickyActions: false },
       cell: ({ row }) => (
-        <span className="whitespace-nowrap">
-          <button onClick={() => printStatement(row.original)} className="text-xs text-primary font-medium hover:underline inline-flex items-center gap-1">
-            <Printer className="size-3.5" aria-hidden /> كشف
+        <span className="whitespace-nowrap inline-flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => printStatementThermal(row.original)}
+            className="text-xs text-primary font-medium hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+            title="طباعة كشف العمولة حراري 80مم"
+          >
+            <Receipt className="size-3.5" aria-hidden /> حراري 80مم
           </button>
-          <button onClick={() => setDetailLine(row.original)} className="text-xs text-muted-foreground font-medium hover:underline ms-3">
+          <button
+            type="button"
+            onClick={() => printStatementA4(row.original)}
+            className="text-xs text-primary font-medium hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+            title="طباعة كشف العمولة A4"
+          >
+            <Printer className="size-3.5" aria-hidden /> A4
+          </button>
+          <button
+            type="button"
+            onClick={() => setDetailLine(row.original)}
+            className="text-xs text-muted-foreground font-medium hover:underline cursor-pointer"
+          >
             تفاصيل
           </button>
         </span>
@@ -413,11 +593,19 @@ export default function CommissionRuns() {
     },
   ];
 
+  const canOwnerReopen =
+    isOwner &&
+    run != null &&
+    run.status === "approved" &&
+    run.linkedPayrollStatus !== "approved" &&
+    run.linkedPayrollStatus !== "paid";
+  const hasActiveStandaloneReceipts = (run?.standaloneDisbursedCount ?? 0) > 0;
+
   return (
     <div className="space-y-2.5">
       <PageHeader
         title="احتساب العمولات الشهري"
-        description="احتساب صافي مبيعات الشهر وتطبيق خطط العمولة تمهيداً لاعتمادها وصرفها في مسيّر الرواتب."
+        description="احتساب صافي مبيعات الشهر وتطبيق خطط العمولة تمهيداً لاعتمادها وصرفها في مسيّر الرواتب أو مستقلة."
         actions={
           <div className="flex items-center gap-2 flex-wrap">
             <div className="w-60 shrink-0">
@@ -446,10 +634,63 @@ export default function CommissionRuns() {
 
       {canApproveCompany && (
         <CommissionApprovalQueue
-          userId={Number(me.data?.id ?? 0)}
-          isOwner={me.data?.isOwner === true}
+          userId={myUserId}
+          isOwner={isOwner}
+          branchNameById={branchNameById}
           onChanged={refresh}
         />
+      )}
+
+      {/* تنبيه تعليق الكروت الرقمية (digitalPayoutHold) + زر المراجعة والفك للمالك */}
+      {run?.digitalPayoutHold && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-3.5 py-2.5 text-xs text-[var(--sem-warn)]">
+          <div className="flex items-start gap-2">
+            <ShieldAlert className="size-4 shrink-0 mt-0.5" aria-hidden />
+            <div>
+              <p className="font-bold">
+                تعليق كروت رقمية تاريخي (digitalPayoutHold) — {run.digitalPayoutHold.affectedEmployeeCount} موظف متأثر
+              </p>
+              <p className="text-2xs opacity-90">
+                توجد حركة كروت رقمية ضمن لقطة الاحتساب القديمة دون إثبات سياسة الاستبعاد؛ يمنع ذلك الاعتماد أو التقاط الرواتب أو الصرف المستقل وإقفال الشهر حتى مراجعة المالك وتوثيق فك التعليق.
+              </p>
+            </div>
+          </div>
+          {isOwner && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setDigitalHoldNote("");
+                setDigitalHoldOpen(true);
+              }}
+              disabled={busy}
+            >
+              <ShieldCheck className="size-4" aria-hidden /> مراجعة وفك التعليق
+            </Button>
+          )}
+        </div>
+      )}
+
+      {/* تنبيه تعديل خطة عمولات بعد احتساب المسودة */}
+      {run?.planUpdatedNeedsRecompute && isDraft && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-3.5 py-2 text-xs text-[var(--sem-warn)]">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="size-4 shrink-0" aria-hidden />
+            <span>
+              <b>تنبيه:</b> تم تعديل خطة عمولات أو إسناد مرتبط بهذه المسوّدة بعد احتسابها — يُنصح بإعادة الاحتساب قبل إرسالها للاعتماد.
+            </span>
+          </div>
+          {canCompute && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() => compute.mutate({ period: run.period })}
+            >
+              <RotateCcw className="size-3.5" aria-hidden /> إعادة الاحتساب الآن
+            </Button>
+          )}
+        </div>
       )}
 
       <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 rounded-xl border bg-muted/20 px-3.5 py-2 text-xs">
@@ -478,10 +719,68 @@ export default function CommissionRuns() {
         </div>
       </div>
 
+      {/* شارات تقدّم اعتماد الفروع (scopeBranchId != null) + إلغاء الطلب المعلّق */}
+      {run && (branchApprovalBadges.length > 0 || myOrOwnerPendingRequests.length > 0) && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/15 px-3 py-2 text-xs">
+          {branchApprovalBadges.length > 0 && (
+            <>
+              <span className="font-semibold text-muted-foreground">تقدّم اعتماد الفروع:</span>
+              {branchApprovalBadges.map((b) => {
+                const badgeCls =
+                  b.status === "APPROVED"
+                    ? "badge-status-active"
+                    : b.status === "PENDING"
+                      ? "badge-stock-low"
+                      : "badge-stock-out";
+                const statusAr =
+                  b.status === "APPROVED"
+                    ? "معتمد"
+                    : b.status === "PENDING"
+                      ? "بانتظار المراجعة"
+                      : b.status === "REJECTED"
+                        ? "مرفوض"
+                        : "ملغى/متقادم";
+                return (
+                  <span
+                    key={b.branchId}
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-2xs font-medium ${badgeCls}`}
+                  >
+                    {b.branchName}: {statusAr}
+                  </span>
+                );
+              })}
+            </>
+          )}
+          {myOrOwnerPendingRequests.map((req) => (
+            <Button
+              key={req.id}
+              size="sm"
+              variant="ghost"
+              className="h-6 px-2 text-2xs text-destructive"
+              disabled={busy}
+              onClick={async () => {
+                const ok = await confirm({
+                  variant: "warning",
+                  title: `إلغاء طلب الاعتماد المعلّق #${req.id}`,
+                  description: `هل تريد إلغاء طلب اعتماد ${req.scopeBranchId == null ? "الشركة" : branchNameById.get(Number(req.scopeBranchId)) ?? `الفرع #${req.scopeBranchId}`} المعلّق لعمولات ${run.period}؟`,
+                  confirmText: "إلغاء الطلب",
+                });
+                if (ok) cancelPending.mutate({ id: Number(req.id) });
+              }}
+            >
+              <Ban className="size-3 me-1" aria-hidden />
+              إلغاء الطلب المعلّق #{req.id}
+            </Button>
+          ))}
+        </div>
+      )}
+
       {run && (
         <div className="flex items-center gap-2 flex-wrap">
           <StatusBadge status={run.status} />
-          <span className="text-sm text-muted-foreground">عمولات {run.period} — {run.employeeCount} موظف</span>
+          <span className="text-sm text-muted-foreground">
+            عمولات {run.period} — {run.employeeCount} موظف (ن{run.version})
+          </span>
           {run.payrollRunId != null && (
             <Link href="/hr?tab=payroll" className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-xs text-primary hover:underline">
               <Link2 className="size-3" aria-hidden /> أُدرجت في مسيّر رواتب {run.period}
@@ -492,6 +791,14 @@ export default function CommissionRuns() {
               <Check className="size-3" aria-hidden /> صرفت مستقلة ({run.standaloneDisbursedCount} موظف)
             </span>
           )}
+          {run.status === "approved" &&
+            run.payrollRunId == null &&
+            !run.standaloneDisbursed &&
+            hasActiveStandaloneReceipts && (
+              <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium badge-stock-low">
+                صُرفت جزئياً ({run.standaloneDisbursedCount}/{run.positiveLineCount})
+              </span>
+            )}
           <div className="flex-1" />
           {run.status === "approved" &&
             run.payrollRunId == null &&
@@ -499,9 +806,38 @@ export default function CommissionRuns() {
             (run.positiveLineCount ?? 0) > (run.standaloneDisbursedCount ?? 0) &&
             canApproveCompany && (
               <Button size="sm" onClick={() => setDisburseOpen(true)} disabled={busy}>
-                <Wallet className="size-4" /> صرف العمولات مستقلا
+                <Wallet className="size-4" /> صرف العمولات مستقلاً
               </Button>
             )}
+          {isOwner && run.status === "approved" && hasActiveStandaloneReceipts && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="text-destructive"
+              onClick={() => setReverseDisburseOpen(true)}
+              disabled={busy}
+            >
+              <Undo2 className="size-4" /> عكس الصرف المستقل
+            </Button>
+          )}
+          {canOwnerReopen && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy || hasActiveStandaloneReceipts}
+              title={
+                hasActiveStandaloneReceipts
+                  ? "اعكس الصرف المستقل أولاً قبل إعادة فتح التشغيلة"
+                  : "إعادة فتح التشغيلة المعتمدة إلى مسوّدة للمراجعة"
+              }
+              onClick={() => {
+                setReopenReason("");
+                setReopenOpen(true);
+              }}
+            >
+              <Unlock className="size-4" /> إعادة فتح للمراجعة
+            </Button>
+          )}
           <Button variant="outline" size="sm" onClick={exportExcel} disabled={lines.length === 0}>
             <FileDown className="size-4" /> Excel
           </Button>
@@ -530,7 +866,7 @@ export default function CommissionRuns() {
                 disabled={!canRequestApproval || busy || approvalReason.trim().length < 3}
                 onClick={async () => {
                   const scopeLabel = canApproveCompany ? "الشركة" : "الفرع";
-                  const immediateOwnerCompanyApproval = canApproveCompany && me.data?.isOwner === true;
+                  const immediateOwnerCompanyApproval = canApproveCompany && isOwner;
                   if (!(await confirm({
                     variant: "warning",
                     title: immediateOwnerCompanyApproval
@@ -550,26 +886,24 @@ export default function CommissionRuns() {
               >
                 <ShieldCheck className="size-4" />{" "}
                 {canApproveCompany
-                  ? me.data?.isOwner
+                  ? isOwner
                     ? "اعتماد كشف الشركة"
                     : "طلب اعتماد الشركة"
                   : "طلب اعتماد الفرع"}
               </Button>
               {canApproveCompany && (
-                <>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="text-destructive"
-                    disabled={busy}
-                    onClick={async () => {
-                      if (!(await confirmDelete({ description: `حذف مسوّدة عمولات ${run.period} وكل أسطرها (${run.employeeCount} موظف)؟` }))) return;
-                      remove.mutate({ id: Number(run.id) });
-                    }}
-                  >
-                    <Trash2 className="size-4" /> حذف مسوّدة الشركة
-                  </Button>
-                </>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="text-destructive"
+                  disabled={busy}
+                  onClick={async () => {
+                    if (!(await confirmDelete({ description: `حذف مسوّدة عمولات ${run.period} وكل أسطرها (${run.employeeCount} موظف)؟` }))) return;
+                    remove.mutate({ id: Number(run.id) });
+                  }}
+                >
+                  <Trash2 className="size-4" /> حذف مسوّدة الشركة
+                </Button>
               )}
             </>
           )}
@@ -581,8 +915,6 @@ export default function CommissionRuns() {
           <CardTitle>{run ? `عمولات ${run.period} — ${lines.length} موظف` : "احتساب العمولات الشهري"}</CardTitle>
         </CardHeader>
         <CardContent className="p-0">
-          {/* كل الأسطر معروضةٌ دفعةً واحدة (pageSize=Infinity) كما كانت: صفُّ الإجماليات
-              يخصّ الكشف كلَّه، وترقيمُه إلى صفحاتٍ يجعل الإجماليّ يبدو إجماليَّ صفحة. */}
           <DataTable<RunLine>
             columns={columns}
             data={lines}
@@ -595,86 +927,87 @@ export default function CommissionRuns() {
         </CardContent>
       </Card>
 
-      {/* حوار احتساب شهر */}
-      <Dialog open={computeOpen} onOpenChange={(o) => !o && setComputeOpen(false)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>احتساب عمولات شهر</DialogTitle>
-            <DialogDescription>
-              لكل بائع: صافي فواتيره (بعد الخصم) ناقص مرتجعات الشهر — والمرتجع يُخصم من البائع الأصلي لا من غيره —
-              ثمّ يُضاف المرحَّل من الشهر السابق. فاتورة أمر الشغل تُحسب لمن أنشأ أمر الشغل لا لمن سلّمه.
-              وإن خرج المجموع سالباً رُحِّل إلى الشهر التالي.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="py-2 flex justify-center">
-            <MonthPicker value={computePeriod} onChange={setComputePeriod} max={thisMonth()} ariaLabel="شهر الاحتساب" />
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setComputeOpen(false)}>إلغاء</Button>
-            <Button onClick={() => compute.mutate({ period: computePeriod })} disabled={!canCompute || compute.isPending}>
-              {compute.isPending ? "جارٍ الاحتساب…" : "احتساب"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {/* حوارات دورة الحياة والتفاصيل المستخرجة */}
+      <ComputeRunDialog
+        open={computeOpen}
+        onOpenChange={setComputeOpen}
+        period={computePeriod}
+        onPeriodChange={setComputePeriod}
+        canCompute={canCompute}
+        isPending={compute.isPending}
+        onSubmit={() => compute.mutate({ period: computePeriod })}
+      />
 
       <CommissionDisburseDialog
         open={disburseOpen}
         onOpenChange={setDisburseOpen}
         run={run}
-        isOwner={me.data?.isOwner === true}
+        isOwner={isOwner}
         defaultBranchId={me.data?.branchId ?? null}
         onDisbursed={refresh}
       />
 
-      {/* حوار تفاصيل سطر */}
-      <Dialog open={!!detailLine} onOpenChange={(o) => !o && setDetailLine(null)}>
-        <DialogContent>
-          <DialogHeader><DialogTitle>تفاصيل الاحتساب — {detailLine?.employeeName}</DialogTitle></DialogHeader>
-          {detailLine && (() => {
-            const d = (detailLine.detail ?? {}) as {
-              planName?: string; tierMode?: string; tierThreshold?: string | null;
-              saleEntryCount?: number; returnEntryCount?: number; noTarget?: boolean;
-            };
-            const row = (label: string, value: React.ReactNode, cls = "") => (
-              <div className="flex justify-between text-sm">
-                <span className="text-muted-foreground">{label}</span>
-                <span className={`tabular-nums ${cls}`} dir="ltr">{value}</span>
-              </div>
-            );
-            return (
-              <div className="space-y-2 py-1">
-                {row("الخطة", d.planName ?? detailLine.planName ?? "—")}
-                {row("عدد فواتير البيع / المرتجع", `${d.saleEntryCount ?? 0} / ${d.returnEntryCount ?? 0}`)}
-                {row("المبيعات", iqd(detailLine.baseSales))}
-                {row("المرتجعات", `−${iqd(detailLine.baseReturns)}`, "text-money-negative")}
-                {row("مرحَّل من الشهر السابق", iqd(detailLine.carryIn))}
-                <div className="border-t pt-2">{row("المبلغ المحتسَب عليه", iqd(detailLine.effectiveBase), "font-bold")}</div>
-                {detailLine.targetAmount != null && row("هدفه الشهري", iqd(detailLine.targetAmount))}
-                {detailLine.achievementPct != null && row("نسبة تحقيق الهدف", `${fmtAr(detailLine.achievementPct)}%`)}
-                {d.noTarget && (
-                  <p className="text-xs text-destructive">لا هدف محدَّداً لهذا الشهر — وخطة «حسب نسبة تحقيق الهدف» بلا هدف تعطي صفراً. حدّد هدفه من تبويب «الأهداف الشهرية» ثم أعد الاحتساب.</p>
-                )}
-                {row(
-                  "المستوى المطبَّق",
-                  detailLine.tierIndex != null ? `من ${d.tierThreshold ?? "?"} ← ${fmtAr(detailLine.ratePct)}%` : "لم يبلغ أي مستوى",
-                )}
-                {D(detailLine.fixedBonus).gt(0) && row("مكافأة ثابتة", `+${iqd(detailLine.fixedBonus)}`, "text-money-positive")}
-                <div className="border-t pt-2">{row("العمولة المستحقّة", iqd(detailLine.commissionAmount), "font-bold text-money-positive")}</div>
-                {!D(detailLine.carryOut).isZero() && row("يُرحَّل للشهر القادم", iqd(detailLine.carryOut), "text-money-negative")}
-              </div>
-            );
-          })()}
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setDetailLine(null)}>إغلاق</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <CommissionReverseDisburseDialog
+        open={reverseDisburseOpen}
+        onOpenChange={setReverseDisburseOpen}
+        run={run}
+        isOwner={isOwner}
+        defaultBranchId={me.data?.branchId ?? null}
+        isPending={reverseDisburse.isPending}
+        onSubmit={(payload) => reverseDisburse.mutate(payload)}
+      />
+
+      <ReopenRunDialog
+        open={reopenOpen}
+        onOpenChange={setReopenOpen}
+        run={run}
+        reason={reopenReason}
+        onReasonChange={setReopenReason}
+        isPending={reopenRun.isPending}
+        onSubmit={() => {
+          if (!run) return;
+          reopenRun.mutate({ id: Number(run.id), reason: reopenReason.trim() });
+        }}
+      />
+
+      <DigitalPayoutHoldDialog
+        open={digitalHoldOpen}
+        onOpenChange={setDigitalHoldOpen}
+        run={run}
+        note={digitalHoldNote}
+        onNoteChange={setDigitalHoldNote}
+        isPending={resolveDigitalHold.isPending}
+        reviewData={digitalReviewQ.data}
+        reviewLoading={digitalReviewQ.isLoading}
+        reviewErrorMessage={digitalReviewQ.isError ? digitalReviewQ.error.message : null}
+        onSubmit={() => {
+          if (!run) return;
+          resolveDigitalHold.mutate({ runId: Number(run.id), note: digitalHoldNote.trim() });
+        }}
+      />
+
+      <RunLineDetailDialog
+        run={run}
+        detailLine={detailLine}
+        onClose={() => setDetailLine(null)}
+        onPrintThermal={printStatementThermal}
+        onPrintA4={printStatementA4}
+      />
     </div>
   );
 }
 
-function CommissionApprovalQueue({ userId, isOwner, onChanged }: { userId: number; isOwner: boolean; onChanged: () => Promise<void> }) {
+function CommissionApprovalQueue({
+  userId,
+  isOwner,
+  branchNameById,
+  onChanged,
+}: {
+  userId: number;
+  isOwner: boolean;
+  branchNameById: Map<number, string>;
+  onChanged: () => Promise<void>;
+}) {
   const commissionAccess = useCommissionOperationAccess();
   const pending = commissionAccess.query("commissions.runs.approvalRequests", trpc.commissions.runs.approvalRequests.useQuery({ status: "PENDING" }, { enabled: commissionAccess.can("commissions.runs.approvalRequests") }));
   const [rejectReasons, setRejectReasons] = useState<Record<number, string>>({});
@@ -693,6 +1026,10 @@ function CommissionApprovalQueue({ userId, isOwner, onChanged }: { userId: numbe
   });
   const reject = trpc.commissions.runs.rejectRequest.useMutation({
     onSuccess: async () => { notify.ok("رُفض طلب الاعتماد بلا تغيير للتشغيلة"); await onChanged(); },
+    onError: (e) => notify.err(e),
+  });
+  const cancelReq = trpc.commissions.runs.cancelPendingRequest.useMutation({
+    onSuccess: async () => { notify.ok("أُلغي طلب الاعتماد المعلّق"); await onChanged(); },
     onError: (e) => notify.err(e),
   });
   const rows = pending.data ?? [];
@@ -718,17 +1055,43 @@ function CommissionApprovalQueue({ userId, isOwner, onChanged }: { userId: numbe
           <div className="space-y-3">
             {rows.map((row) => {
               const own = !isOwner && Number(row.requestedBy) === userId;
+              const canCancel = isOwner || Number(row.requestedBy) === userId;
               const reason = rejectReasons[Number(row.id)] ?? "";
               const payload = (row.payload ?? {}) as { totalCommission?: string; employeeCount?: number };
+              const scopeLabel =
+                row.scopeBranchId == null
+                  ? "الشركة"
+                  : branchNameById.get(Number(row.scopeBranchId)) ?? `الفرع #${row.scopeBranchId}`;
               return (
                 <article key={row.id} className="rounded-lg border p-3">
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
-                      <p className="font-bold">#{row.id} — عمولات {row.period} — {row.scopeBranchId == null ? "الشركة" : `الفرع #${row.scopeBranchId}`}</p>
+                      <p className="font-bold">#{row.id} — عمولات {row.period} — {scopeLabel}</p>
                       <p className="text-xs text-muted-foreground">{payload.employeeCount ?? 0} موظف · {iqd(payload.totalCommission ?? "0")} د.ع · الطالب: {row.requesterName}</p>
                       <p className="mt-1 text-sm">{row.reason}</p>
                     </div>
-                    {own && <span className="rounded-full border px-2 py-0.5 text-xs">طلبك — يلزم مراجع آخر</span>}
+                    <div className="flex items-center gap-1.5">
+                      {own && <span className="rounded-full border px-2 py-0.5 text-xs">طلبك — يلزم مراجع آخر</span>}
+                      {canCancel && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-7 text-xs text-destructive"
+                          disabled={cancelReq.isPending || approve.isPending || reject.isPending}
+                          onClick={async () => {
+                            const ok = await confirm({
+                              variant: "warning",
+                              title: `إلغاء الطلب المعلّق #${row.id}`,
+                              description: "سيُغلق الطلب المعلّق ويُفكّ القفل عن المسوّدة لتعديلها أو إعادة إرسالها.",
+                              confirmText: "إلغاء الطلب",
+                            });
+                            if (ok) cancelReq.mutate({ id: Number(row.id) });
+                          }}
+                        >
+                          <Ban className="size-3.5" aria-hidden /> إلغاء الطلب
+                        </Button>
+                      )}
+                    </div>
                   </div>
                   <div className="mt-3 grid gap-2 md:grid-cols-[1fr_auto_auto]">
                     <Input

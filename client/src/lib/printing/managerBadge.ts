@@ -7,7 +7,8 @@
 
 import { code128Svg } from "./barcode";
 import { qrCodeSvgSync } from "./qr";
-import { CAIRO_FONT, FONT_ORIGIN, logoUrl, openPrintWindow, esc } from "./brand";
+import { CAIRO_FONT, FONT_ORIGIN, logoUrl, openPrintWindow, esc, type PrintWindowOptions } from "./brand";
+import { printDoc, type PrintDoc } from "./print";
 
 export interface ManagerBadgeData {
   userName: string;
@@ -345,17 +346,35 @@ export function buildManagerBadgeThermalHtml(
 
 export type ManagerBadgePrintFormat = "card" | "thermal" | "thermal-58" | "thermal-80";
 
-export function printManagerBadge(
+export function buildManagerBadgeThermalDoc(data: ManagerBadgeData): PrintDoc {
+  const meta: string[] = [
+    `الاسم: ${data.userName}`,
+    `الدور: ${data.userRole}`,
+    `الفرع: ${data.branchName ?? "الفرع الرئيسي"}`,
+    ...(data.userIdentifier ? [`المعرّف: ${data.userIdentifier}`] : []),
+  ];
+  return {
+    kind: "opening",
+    title: "شارة اعتماد المدير",
+    subtitle: "نقطة البيع / الاستقبال",
+    meta,
+    barcodeSet: {
+      qrPayload: data.badgeBarcode,
+      barcode128: data.badgeBarcode,
+      displayLabel: `شارة المدير: ${data.badgeBarcode}`,
+    },
+    footer: "امسح الباركود مباشرة في نقاط البيع لتجاوز سقف الائتمان والعمليات الخاصة",
+  };
+}
+
+export async function printManagerBadge(
   data: ManagerBadgeData,
   format: ManagerBadgePrintFormat = "card",
-): boolean {
-  let html: string;
-  if (format === "thermal-58") {
-    html = buildManagerBadgeThermalHtml(data, { paperWidth: "58mm" });
-  } else if (format === "thermal" || format === "thermal-80") {
-    html = buildManagerBadgeThermalHtml(data, { paperWidth: "80mm" });
-  } else {
-    html = buildManagerBadgeCardHtml(data);
+  options?: PrintWindowOptions,
+): Promise<boolean> {
+  if (format === "thermal-58" || format === "thermal" || format === "thermal-80") {
+    const res = await printDoc(buildManagerBadgeThermalDoc(data), options);
+    return res.ok;
   }
-  return openPrintWindow(html, "width=420,height=560");
+  return openPrintWindow(buildManagerBadgeCardHtml(data), "width=420,height=560", options);
 }

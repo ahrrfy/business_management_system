@@ -289,11 +289,16 @@ export default function PayrollReport() {
   function onPrint() {
     printReportDoc({
       title: "تقرير الرواتب الاستحقاقي",
+      orientation: "landscape",
       headerExtra: [{ label: "الشهر", value: period || "كل الأشهر" }],
       columns: [
         { key: "period", label: "الشهر" }, { key: "status", label: "الحالة" },
         { key: "revision", label: "المراجعة" }, { key: "employees", label: "الموظفون", align: "left" },
-        { key: "gross", label: "الأساسي والمخصصات", align: "left" }, { key: "advanceDeduction", label: "استقطاع السلف", align: "left" },
+        { key: "gross", label: "الأساسي والمخصصات", align: "left" },
+        { key: "overtime", label: "الإضافي", align: "left" },
+        { key: "commission", label: "العمولة", align: "left" },
+        { key: "deductions", label: "الاستقطاعات", align: "left" },
+        { key: "advanceDeduction", label: "منها استقطاع السلف", align: "left" },
         { key: "net", label: "الصافي", align: "left" },
         { key: "netPaid", label: "المدفوع فعلاً", align: "left" },
         { key: "tax", label: "الضريبة", align: "left" }, { key: "ss", label: "ضمان الشركة", align: "left" },
@@ -301,8 +306,13 @@ export default function PayrollReport() {
       ],
       rows: rows.map((row) => ({
         period: row.period, status: payrollStatusLabel(row.status), revision: `R${row.revisionNo}`,
-        employees: String(row.activeEmployeeCount ?? row.employeeCount), gross: fmtAr(row.activeTotalGross ?? row.totalGross), net: fmtAr(row.activeTotalNet ?? row.totalNet),
+        employees: String(row.activeEmployeeCount ?? row.employeeCount),
+        gross: fmtAr(row.activeTotalGross ?? row.totalGross),
+        overtime: fmtAr(row.activeTotalOvertime ?? row.totalOvertime),
+        commission: fmtAr(row.activeTotalCommission ?? row.totalCommission),
+        deductions: fmtAr(row.activeTotalDeductions ?? row.totalDeductions),
         advanceDeduction: fmtAr(advanceDeductionByRun.get(Number(row.id)) ?? row.activeTotalAdvanceDeduction ?? "0.00"),
+        net: fmtAr(row.activeTotalNet ?? row.totalNet),
         netPaid: fmtAr(netPaidByRun.get(Number(row.id)) ?? "0"),
         tax: fmtAr(row.activeTotalIncomeTax ?? row.totalIncomeTax), ss: fmtAr(row.activeTotalSocialSecurityEmployer ?? row.totalSocialSecurityEmployer), eos: fmtAr(row.activeTotalEndOfServiceAccrual ?? row.totalEndOfServiceAccrual), accrual: row.accrualDate ?? "—",
       })),

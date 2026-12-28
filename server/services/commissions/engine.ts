@@ -47,7 +47,7 @@ import {
   type EligibleWithClawbackFlag,
 } from "./clawbackPosting";
 import { assertPeriod, periodDateRange } from "./period";
-import type { PlanBasis } from "./plans";
+import { PLAN_UPDATED_NEEDS_RECOMPUTE_MARKER, type PlanBasis } from "./plans";
 import { DIGITAL_COMMISSION_POLICY } from "./digitalReconciliation";
 
 export interface EligibleRow {
@@ -100,10 +100,7 @@ export async function loadEligible(
     .innerJoin(employees, eq(employees.id, commissionAssignments.employeeId))
     .innerJoin(
       commissionPlans,
-      and(
-        eq(commissionPlans.id, commissionAssignments.planId),
-        eq(commissionPlans.isActive, true),
-      ),
+      eq(commissionPlans.id, commissionAssignments.planId),
     )
     .where(
       and(
@@ -872,6 +869,12 @@ export async function computeCommissionRun(
       })
       .from(commissionRunLines)
       .where(eq(commissionRunLines.runId, runId));
+    const cleanedNotes = existing?.notes
+      ? existing.notes
+          .split(/\s*\|\s*/)
+          .filter((part) => part.trim() && !part.includes(PLAN_UPDATED_NEEDS_RECOMPUTE_MARKER))
+          .join(" | ") || null
+      : existing?.notes ?? null;
     await tx
       .update(commissionRuns)
       .set({
@@ -879,6 +882,7 @@ export async function computeCommissionRun(
         totalBaseSales: toDbMoney(runTotals?.totalBaseSales ?? "0"),
         totalBaseReturns: toDbMoney(runTotals?.totalBaseReturns ?? "0"),
         totalCommission: toDbMoney(runTotals?.totalCommission ?? "0"),
+        ...(existing ? { notes: cleanedNotes } : {}),
         version: sql`${commissionRuns.version} + 1`,
         createdBy:
           scopedBranchId != null && existing?.createdBy != null

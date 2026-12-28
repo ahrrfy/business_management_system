@@ -12,6 +12,9 @@ import { assertPeriodOpen } from "../periodLockService";
 
 export const PERIOD_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
+/** وسم محفوظ في ملاحظات مسيّر الرواتب يثبت قرار المالك الصريح بتأجيل العمولات وصرف الرواتب الأساسية منفصلة. */
+export const OWNER_DEFERRED_COMMISSIONS_MARKER = "[COMMISSIONS_DEFERRED_BY_OWNER]";
+
 export function assertPeriod(period: string): string {
   const p = period?.trim();
   if (!p || !PERIOD_RE.test(p)) {
@@ -73,16 +76,22 @@ export async function assertCommissionPeriodMutableTx(
     });
   }
 
-  const [lockedPayroll] = await tx
-    .select({ period: payrollRuns.period, status: payrollRuns.status })
+  const payrollRows = await tx
+    .select({
+      period: payrollRuns.period,
+      status: payrollRuns.status,
+      notes: payrollRuns.notes,
+    })
     .from(payrollRuns)
     .where(
       and(
         inArray(payrollRuns.status, ["approved", "paid"]),
         onOrAfter ? gte(payrollRuns.period, p) : eq(payrollRuns.period, p),
       ),
-    )
-    .limit(1);
+    );
+  const lockedPayroll = payrollRows.find(
+    (row) => !String(row.notes ?? "").includes(OWNER_DEFERRED_COMMISSIONS_MARKER),
+  );
   if (lockedPayroll) {
     throw new TRPCError({
       code: "PRECONDITION_FAILED",

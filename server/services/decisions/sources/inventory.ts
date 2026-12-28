@@ -41,6 +41,18 @@ import type { DecisionSource } from "../types";
 import { branchNames, freshnessFrom, ids, scopeBranch, sodHidden, variantLabels } from "./common";
 import { variantDescriptor } from "@shared/variantDisplay";
 
+const STOCK_ADJUSTMENT_REASON_LABELS: Readonly<Record<string, string>> = {
+  STOCK_TAKE: "جرد",
+  DAMAGE: "تالف",
+  LOSS: "فقد",
+  THEFT: "سرقة",
+  SAMPLE: "عينة",
+  INTERNAL_USE: "استخدام داخلي",
+  GIFT: "إهداء",
+  CORRECTION: "تصحيح",
+  OTHER: "أخرى",
+};
+
 /**
  * [`inventoryRouter.ts:430`](../../../routers/inventoryRouter.ts) ⇐ `approveStockAdjustment`.
  * فصلُ المهام في الخدمة: الطالب لا يعتمد طلبه إلّا إن كان admin (`assertIndependentInventoryReviewer`).
@@ -77,7 +89,7 @@ export const stockAdjustmentSource: DecisionSource = {
             kind: "inventory.adjustment.approve",
             id: Number(r.id),
             title: `تسوية مخزون · ${itemLabel([r.productName, variantText, r.sku])}`,
-            subkind: r.reason ? String(r.reason) : null,
+            subkind: r.reason ? (STOCK_ADJUSTMENT_REASON_LABELS[String(r.reason)] ?? String(r.reason)) : null,
             branchId: Number(r.branchId),
             branchName: names.get(Number(r.branchId)) ?? null,
             requestedBy: r.createdBy == null ? null : Number(r.createdBy),

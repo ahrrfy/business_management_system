@@ -54,19 +54,20 @@ export function RetailPosHeaderActions({
   return (
     <>
       {shift && (
-        <span className="inline-flex h-[var(--ui-control)] shrink-0 items-center rounded-lg border bg-muted/40 px-2.5 text-xs font-bold text-muted-foreground">
+        <span className="inline-flex h-[var(--ui-control)] shrink-0 items-center rounded-lg border bg-muted/40 px-2 text-xs font-bold text-muted-foreground">
           <span aria-hidden className="me-1.5 size-2 rounded-full bg-[var(--sem-pos)]" />
-          وردية #{shift.id}
+          <span className="hidden 2xl:inline">وردية </span>#{shift.id}
         </span>
       )}
       {shift && (
         <Link
           href="/expenses/new"
           title="تسجيل مصروف نثري سريع"
-          className="inline-flex h-[var(--ui-control)] shrink-0 items-center gap-1.5 rounded-lg border bg-muted/40 px-2.5 text-xs font-bold text-foreground hover:bg-muted"
+          aria-label="تسجيل مصروف نثري سريع"
+          className="inline-flex h-[var(--ui-control)] shrink-0 items-center gap-1 rounded-lg border bg-muted/40 px-2 text-xs font-bold text-foreground hover:bg-muted"
         >
           <Receipt aria-hidden size={15} />
-          <span className="hidden lg:inline whitespace-nowrap">مصروف نثري</span>
+          <span className="hidden 2xl:inline whitespace-nowrap">مصروف نثري</span>
         </Link>
       )}
       <button
@@ -107,10 +108,10 @@ export function RetailPosHeaderActions({
           onClick={onCashDrop}
           aria-label="سحب نقدي من الدرج إلى الخزينة"
           title="سحب نقدي من الدرج إلى الخزينة"
-          className="inline-flex h-[var(--ui-control)] shrink-0 items-center gap-1.5 rounded-lg border bg-muted/40 px-2.5 text-xs font-bold"
+          className="inline-flex h-[var(--ui-control)] shrink-0 items-center gap-1 rounded-lg border bg-muted/40 px-2 text-xs font-bold"
         >
           <Banknote aria-hidden size={16} />
-          <span className="hidden lg:inline whitespace-nowrap">سحب نقدي</span>
+          <span className="hidden 2xl:inline whitespace-nowrap">سحب نقدي</span>
         </button>
       )}
       {shift && (
@@ -124,10 +125,10 @@ export function RetailPosHeaderActions({
           }}
           aria-label="فتح درج النقود"
           title="فتح درج النقود يدوياً (F10)"
-          className="inline-flex h-[var(--ui-control)] shrink-0 items-center gap-1.5 rounded-lg border bg-muted/40 px-2.5 text-xs font-bold active:scale-[0.98] transition-transform"
+          className="inline-flex h-[var(--ui-control)] shrink-0 items-center gap-1 rounded-lg border bg-muted/40 px-2 text-xs font-bold active:scale-[0.98] transition-transform"
         >
           <Vault aria-hidden size={16} />
-          <span className="hidden lg:inline whitespace-nowrap">فتح الدرج</span>
+          <span className="hidden 2xl:inline whitespace-nowrap">فتح الدرج</span>
         </button>
       )}
       <button
@@ -135,10 +136,10 @@ export function RetailPosHeaderActions({
         onClick={onCloseShift}
         aria-label="إغلاق الوردية"
         title="إغلاق الوردية"
-        className="inline-flex h-[var(--ui-control)] shrink-0 items-center gap-1.5 rounded-lg border bg-muted/40 px-2.5 text-xs font-bold"
+        className="inline-flex h-[var(--ui-control)] shrink-0 items-center gap-1 rounded-lg border bg-muted/40 px-2 text-xs font-bold"
       >
         <Power aria-hidden size={16} />
-        <span className="hidden lg:inline whitespace-nowrap">إغلاق الوردية</span>
+        <span className="hidden xl:inline whitespace-nowrap">إغلاق الوردية</span>
       </button>
       <OfflineSyncChip userRole={userRole} placement="inline" />
     </>

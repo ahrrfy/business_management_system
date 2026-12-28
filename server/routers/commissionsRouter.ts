@@ -13,8 +13,15 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { isDupEntry } from "@shared/errorMap.ar";
 import { logAudit } from "../services/auditService";
+import {
+  disburseCommissionRun,
+  reverseCommissionDisbursement,
+} from "../services/commissions/disbursement";
+import {
+  resolveDigitalPayoutHold,
+  reviewDigitalCommissionDifferencesForRun,
+} from "../services/commissions/digitalReconciliation";
 import { computeCommissionRun } from "../services/commissions/engine";
-import { disburseCommissionRun } from "../services/commissions/disbursement";
 import * as perfSvc from "../services/commissions/performance";
 import * as plansSvc from "../services/commissions/plans";
 import * as policiesSvc from "../services/commissions/policies";
@@ -191,6 +198,46 @@ const plansRouter = router({
       });
       return { ok: true };
     }),
+
+  /** تصحيح إسناد خاطئ في شهر بدايته حين لا توجد تشغيلة عمولات معتمدة لذلك الشهر أو ما بعده. */
+  replaceAssignment: commissionsWriteProcedure
+    .input(
+      z.object({
+        assignmentId: z.number().int().positive(),
+        planId: z.number().int().positive(),
+        reason: z.string().trim().max(255).nullish(),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      return plansSvc.replaceAssignment(
+        {
+          assignmentId: input.assignmentId,
+          planId: input.planId,
+          reason: input.reason ?? null,
+        },
+        actorOf(ctx),
+        commissionWriteScope(ctx.user, "commissions.plans.assign"),
+      );
+    }),
+
+  /** إلغاء إسناد خاطئ بالكامل من شهر بدايته حين لا توجد تشغيلة عمولات معتمدة لذلك الشهر أو ما بعده. */
+  cancelAssignment: commissionsWriteProcedure
+    .input(
+      z.object({
+        assignmentId: z.number().int().positive(),
+        reason: z.string().trim().max(255).nullish(),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      return plansSvc.cancelAssignment(
+        {
+          assignmentId: input.assignmentId,
+          reason: input.reason ?? null,
+        },
+        actorOf(ctx),
+        commissionWriteScope(ctx.user, "commissions.plans.endAssignment"),
+      );
+    }),
 });
 
 const targetsRouter = router({
@@ -227,6 +274,56 @@ const targetsRouter = router({
       await logAudit(ctx, {
         action: "commissions.targetsCopy",
         entityType: "salesTarget",
+        entityId: input.period,
+        newValue: { period: input.period, overwrite: input.overwrite, copied: res.copied },
+      });
+      return res;
+    }),
+
+  /** شبكة أهداف الفروع الشهرية الاختيارية ومقارنتها بمبيعات كل فرع الفعلية. */
+  branchGrid: commissionsReadProcedure
+    .input(z.object({ period }))
+    .query(({ input, ctx }) =>
+      targetsSvc.getBranchTargetsGrid(input.period, commissionReadScope(ctx.user)),
+    ),
+
+  /** حفظ أهداف الفروع الشهرية الاختيارية دفعة واحدة. */
+  saveBranchAll: commissionsWriteProcedure
+    .input(
+      z.object({
+        period,
+        rows: z
+          .array(
+            z.object({
+              branchId: z.number().int().positive(),
+              target: moneyStr.nullable(),
+              notes: z.string().trim().max(255).nullish(),
+            }),
+          )
+          .min(1)
+          .max(100),
+      }),
+    )
+    .mutation(async ({ input, ctx }) =>
+      targetsSvc.saveBranchTargets(
+        input,
+        actorOf(ctx),
+        commissionWriteScope(ctx.user, "commissions.targets.saveAll"),
+      ),
+    ),
+
+  /** نسخ أهداف الفروع من الشهر السابق. */
+  copyBranchFromPrevious: commissionsWriteProcedure
+    .input(z.object({ period, overwrite: z.boolean().default(false) }))
+    .mutation(async ({ input, ctx }) => {
+      const res = await targetsSvc.copyBranchTargetsFromPrevious(
+        input,
+        actorOf(ctx),
+        commissionWriteScope(ctx.user, "commissions.targets.copyFromPrevious"),
+      );
+      await logAudit(ctx, {
+        action: "commissions.branchTargetsCopy",
+        entityType: "branchSalesTarget",
         entityId: input.period,
         newValue: { period: input.period, overwrite: input.overwrite, copied: res.copied },
       });
@@ -335,9 +432,71 @@ const runsRouter = router({
     .input(z.object({ id: z.number().int().positive() }))
     .mutation(async ({ input, ctx }) => {
       assertCompanyCommissionAuthority(ctx.user);
-      const res = await runsSvc.deleteDraft(input.id, null);
-      await logAudit(ctx, { action: "commissions.runDelete", entityType: "commissionRun", entityId: input.id, newValue: { period: res.period } });
+      const res = await runsSvc.deleteDraft(input.id, null, actorOf(ctx));
+      await logAudit(ctx, { action: "commissions.runDelete", entityType: "commissionRun", entityId: input.id, newValue: { period: res.period, clearedHistoricalRequestCount: res.clearedHistoricalRequestCount } });
       return res;
+    }),
+
+  /** إلغاء طلب اعتماد معلّق بواسطة مقدّم الطلب نفسه أو مالك النظام النشط. */
+  cancelPendingRequest: commissionsWriteProcedure
+    .input(
+      z.object({
+        id: z.number().int().positive(),
+        reason: z.string().trim().max(500).nullish(),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const scopeBranchId = commissionWriteScope(ctx.user, "commissions.runs.approve");
+      return runApprovalsSvc.cancelPendingCommissionRunRequest(
+        { id: input.id, reason: input.reason ?? null },
+        actorOf(ctx),
+        scopeBranchId,
+      );
+    }),
+
+  /** إعادة فتح تشغيلة عمولات معتمدة إلى مسودة — حصري للمالك النشط وبحراسة كاملة وتدقيق. */
+  reopen: commissionsWriteProcedure
+    .input(
+      z.object({
+        id: z.number().int().positive(),
+        reason: z.string().trim().min(3, "سبب إعادة الفتح مطلوب").max(500),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      assertCompanyCommissionAuthority(ctx.user);
+      return runsSvc.reopenOrReverseRun(input.id, actorOf(ctx), input.reason, null);
+    }),
+
+  /** مراجعة فروقات الكروت الرقمية لتشغيلة عمولات معتمدة تاريخياً (قراءة فقط). */
+  reviewDigitalDifferences: commissionsReadProcedure
+    .input(
+      z.object({
+        period,
+        branchId: z.number().int().positive().optional(),
+        userId: z.number().int().positive().optional(),
+      }),
+    )
+    .query(({ input, ctx }) => {
+      const scoped = commissionReadScope(ctx.user);
+      return reviewDigitalCommissionDifferencesForRun({
+        period: input.period,
+        actorUserId: ctx.user.id,
+        branchId: scoped ?? input.branchId,
+        userId: input.userId,
+      });
+    }),
+
+  /** تصديق المالك النشط على مراجعة فروقات الكروت الرقمية وفك تعليق digitalPayoutHold عن التشغيلة. */
+  resolveDigitalPayoutHold: commissionsWriteProcedure
+    .input(
+      z.object({
+        runId: z.number().int().positive(),
+        note: z.string().trim().min(5, "ملاحظة المراجعة مطلوبة (5 أحرف على الأقل)").max(500),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      assertCompanyCommissionAuthority(ctx.user);
+      return resolveDigitalPayoutHold(input.runId, actorOf(ctx), input.note);
     }),
 
   /** صرف تشغيلة عمولات معتمدة عبر المسار المستقل دون التداخل مع مسيّر الرواتب. */
@@ -359,6 +518,31 @@ const runsRouter = router({
     .mutation(async ({ input, ctx }) => {
       assertCompanyCommissionAuthority(ctx.user);
       return disburseCommissionRun(input, {
+        ...actorOf(ctx),
+        role: ctx.user.role,
+        isOwner: ctx.user.isOwner === true,
+      });
+    }),
+
+  /** عكس صرف العمولات المستقل (حصري للمالك النشط) بإنشاء سند استرداد تعويضي وقيد GL متوازن. */
+  reverseDisbursement: commissionsWriteProcedure
+    .input(
+      z.object({
+        runId: z.number().int().positive(),
+        lineIds: z.array(z.number().int().positive()).max(500).optional(),
+        branchId: z.number().int().positive().nullable().optional(),
+        paymentMethod: z.enum(["CASH", "CARD", "TRANSFER", "WALLET"]).default("CASH"),
+        cashBucket: z.enum(["TREASURY", "DRAWER"]).nullable().optional(),
+        shiftId: z.number().int().positive().nullable().optional(),
+        referenceNumber: z.string().trim().max(120).nullable().optional(),
+        cardLastFour: z.string().trim().max(4).nullable().optional(),
+        reason: z.string().trim().min(3, "سبب عكس الصرف مطلوب").max(255),
+        clientRequestId: z.string().trim().min(6).max(120),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      assertCompanyCommissionAuthority(ctx.user);
+      return reverseCommissionDisbursement(input, {
         ...actorOf(ctx),
         role: ctx.user.role,
         isOwner: ctx.user.isOwner === true,
@@ -437,4 +621,10 @@ export const commissionsRouter = router({
   targets: targetsRouter,
   runs: runsRouter,
   performance: performanceRouter,
+  /** ملخص عمولات موظف واحد (للعرض في بطاقة التعويضات داخل ملف الموظف) — يتطلب قراءة وحدة العمولات. */
+  employeeSummary: commissionsReadProcedure
+    .input(z.object({ employeeId: z.number().int().positive() }))
+    .query(({ input, ctx }) =>
+      perfSvc.getEmployeeCommissionSummary(input.employeeId, commissionReadScope(ctx.user)),
+    ),
 });

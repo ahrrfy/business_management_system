@@ -18,6 +18,8 @@ const mocks = vi.hoisted(() => ({
   loanDisburseMutate: vi.fn(),
   reverseItemMutate: vi.fn(),
   remediateRetroMutate: vi.fn(),
+  cancelOrphanMutate: vi.fn(),
+  cancelTermMutate: vi.fn(),
   openShifts: [
     { shiftId: 44, userName: "أمين الصندوق", branchId: 1, status: "OPEN" },
   ],
@@ -153,6 +155,7 @@ vi.mock("@/lib/trpc", () => ({
   trpc: {
     useUtils: () => ({
       hrEnterprise: { loans: { listExpired: { invalidate: vi.fn() } } },
+      payroll: { preflightReadiness: { invalidate: vi.fn() } },
     }),
     auth: {
       me: {
@@ -223,6 +226,20 @@ vi.mock("@/lib/trpc", () => ({
       remediateRetroactiveTermination: {
         useMutation: () => ({
           mutate: mocks.remediateRetroMutate,
+          isPending: false,
+        }),
+      },
+      cancelOrphanPendingTerminations: {
+        useMutation: () => ({
+          mutate: mocks.cancelOrphanMutate,
+          isPending: false,
+        }),
+      },
+    },
+    promotions: {
+      cancelTermination: {
+        useMutation: () => ({
+          mutate: mocks.cancelTermMutate,
           isPending: false,
         }),
       },
@@ -393,7 +410,8 @@ describe("M3 HR Remediation UI", () => {
     expect(container.textContent).toContain("معاينة تجريبية بلا حفظ");
     expect(container.textContent).toContain("موظف اختبار 1");
     expect(container.textContent).toContain("موظف اختبار 2");
-    expect(container.querySelectorAll('[data-testid="mock-datatable"]')).toHaveLength(4);
+    // Decision A2: Section 3 (zero-attendance exempt) is hidden; 3 remediation tables render
+    expect(container.querySelectorAll('[data-testid="mock-datatable"]')).toHaveLength(3);
   });
 
   it("submits PayrollItemRemediationDialog with DRAWER open shift selection and CONVERT_TO_RECEIVABLE", async () => {
@@ -515,11 +533,12 @@ describe("M3 HR Remediation UI", () => {
     expect(onDismiss).toHaveBeenCalledTimes(1);
   });
 
-  it("Bug 4 regression: HrRemediation forwards paymentMethod=TRANSFER and cashBucket=DRAWER from zeroAttendanceExemptItems to PayrollItemRemediationDialog", () => {
+  it("Bug 4 regression: HrRemediation forwards paymentMethod=TRANSFER and cashBucket=DRAWER from postTerminationPayrollItems to PayrollItemRemediationDialog", () => {
     mocks.auditData = {
       ...(mocks.auditData ?? {}),
-      postTerminationPayrollItems: [],
-      zeroAttendanceExemptItems: [
+      pendingTerminations: [],
+      zeroAttendanceExemptItems: [],
+      postTerminationPayrollItems: [
         {
           employeeId: 137,
           employeeName: "موظف تحويل بنكي",
@@ -527,12 +546,17 @@ describe("M3 HR Remediation UI", () => {
           branchName: "الفرع الرئيسي",
           runId: 301,
           runStatus: "paid",
+          period: "2026-11",
           itemId: 401,
+          employmentStatus: "terminated",
+          effectiveTerminationDay: "2026-10-31",
+          terminationId: 901,
+          terminationStatus: "completed",
           gross: "540000.00",
           overtime: "0.00",
+          commission: "0.00",
+          deductions: "0.00",
           net: "540000.00",
-          scheduledHours: "208",
-          absentDays: 26,
           alreadyReversed: false,
           activePaymentEventId: 701,
           paymentMethod: "TRANSFER",
@@ -556,7 +580,7 @@ describe("M3 HR Remediation UI", () => {
     // Also verify DRAWER cashBucket defaults the bucket selector to DRAWER
     mocks.auditData = {
       ...(mocks.auditData ?? {}),
-      zeroAttendanceExemptItems: [
+      postTerminationPayrollItems: [
         {
           employeeId: 138,
           employeeName: "موظف درج نقطة بيع",
@@ -564,12 +588,17 @@ describe("M3 HR Remediation UI", () => {
           branchName: "الفرع الرئيسي",
           runId: 302,
           runStatus: "paid",
+          period: "2026-11",
           itemId: 402,
+          employmentStatus: "terminated",
+          effectiveTerminationDay: "2026-10-31",
+          terminationId: 902,
+          terminationStatus: "completed",
           gross: "300000.00",
           overtime: "0.00",
+          commission: "0.00",
+          deductions: "0.00",
           net: "300000.00",
-          scheduledHours: "208",
-          absentDays: 26,
           alreadyReversed: false,
           activePaymentEventId: 702,
           paymentMethod: "CASH",

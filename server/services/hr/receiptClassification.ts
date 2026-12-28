@@ -17,6 +17,8 @@ export type HrReceiptMovementKind =
   | "ADVANCE_REPAYMENT_RETURN"
   | "SPOT_BONUS"
   | "SPOT_BONUS_RETURN"
+  | "COMMISSION_STANDALONE_PAYOUT"
+  | "COMMISSION_STANDALONE_PAYOUT_RETURN"
   | "LEAVE_ENCASHMENT"
   | "TERMINATION_SETTLEMENT"
   | "SHIFT_VARIANCE";
@@ -102,6 +104,33 @@ export function classifyHrReceipt(
       shortCategory: "إعادة سداد سلف موظفين",
       partyKind: "employee",
       isBalanceSheetSettlement: true,
+    };
+  }
+
+  if (
+    ref.startsWith("COMM-RUN-REV-") ||
+    (ref.startsWith("COMM-RUN-") && dir === "IN") ||
+    noteKind === "COMMISSION_STANDALONE_PAYOUT_RETURN"
+  ) {
+    return {
+      kind: "COMMISSION_STANDALONE_PAYOUT_RETURN",
+      label: "استرداد / عكس صرف عمولات مستقلة",
+      shortCategory: "الرواتب والأجور — عكس عمولات مستقلة",
+      partyKind: "employee",
+      isBalanceSheetSettlement: false,
+    };
+  }
+
+  if (
+    ref.startsWith("COMM-RUN-") ||
+    noteKind === "COMMISSION_STANDALONE_PAYOUT"
+  ) {
+    return {
+      kind: "COMMISSION_STANDALONE_PAYOUT",
+      label: "صرف عمولات مستقلة",
+      shortCategory: "الرواتب والأجور — عمولات مستقلة",
+      partyKind: "employee",
+      isBalanceSheetSettlement: false,
     };
   }
 
@@ -255,11 +284,24 @@ export async function detectNonCancellableHrSubledgerReceiptTx(
     referenceNumber?: string | null;
     internalNote?: string | null;
   },
-): Promise<"ADVANCE_REPAYMENT" | "SPOT_BONUS" | "PAYROLL_EVENT" | null> {
+): Promise<
+  | "ADVANCE_REPAYMENT"
+  | "SPOT_BONUS"
+  | "PAYROLL_EVENT"
+  | "COMMISSION_STANDALONE_PAYOUT"
+  | null
+> {
   const vNum = (receipt.voucherNumber ?? "").trim().toUpperCase();
   const ref = (receipt.referenceNumber ?? "").trim().toUpperCase();
   const noteKind = readInternalNoteKind(receipt.internalNote);
 
+  if (
+    ref.startsWith("COMM-RUN-") ||
+    noteKind === "COMMISSION_STANDALONE_PAYOUT" ||
+    noteKind === "COMMISSION_STANDALONE_PAYOUT_RETURN"
+  ) {
+    return "COMMISSION_STANDALONE_PAYOUT";
+  }
   if (
     vNum.startsWith("ADVREP-") ||
     ref.startsWith("ADVREP-") ||

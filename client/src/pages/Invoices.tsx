@@ -610,6 +610,7 @@ export default function Invoices() {
         id: "action",
         header: "إجراء",
         enableSorting: false,
+        meta: { kind: "actions", stickyActions: true },
         cell: (c) => {
           const r = c.row.original;
           const { settled } = resolveInvoiceListPayState(r);

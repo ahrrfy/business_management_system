@@ -57,9 +57,13 @@ import {
 } from "./leaveEncashmentEnvelope";
 import { lockHrEmployeeTx, resolveHrActorTx } from "./resourceScope";
 import {
+  assertMakerCheckerOrOwner,
   assertNotSelfBeneficiary,
   resolveSelfDealingActorTx,
 } from "./selfDealingGuard";
+
+export const LEAVE_ENCASHMENT_RETURN_REFERENCE_PREFIX =
+  "EMP-LEAVE-ENC-RETURN:" as const;
 
 export interface ExecuteLeaveEncashmentInput {
   employeeId: number;
@@ -839,6 +843,422 @@ export async function executeLeaveEncashment(
       dailyWage: toDbMoney(lockedCalc.dailyWage),
       amount: rail.amountDb,
       receiptId,
+    };
+  });
+}
+
+export interface ReturnLeaveEncashmentCashInput {
+  id: number;
+  paymentMethod?: EmployeeMoneyPaymentMethod;
+  cashBucket?: "TREASURY" | "DRAWER" | null;
+  shiftId?: number | null;
+  referenceNumber?: string | null;
+  cardLastFour?: string | null;
+  reason: string;
+  clientRequestId?: string | null;
+}
+
+/**
+ * استرداد محكوم لتعويض إجازات مصروف مباشرةً (`DIRECT_PAYOUT`):
+ * - يُنشئ سند قبض (IN) بقيد محاسبي معاكس (من وعاء القبض إلى حـ/ الرواتب)،
+ * - يعيد أيام الإجازة المخصومة إلى `employees.annualLeaveBalance`،
+ * - يختم سجل التعويض بحالة `rejected` (CANCELLED) مع حفظ مرجع الاسترداد وسجل التدقيق.
+ * يلتزم بترتيب الأقفال الكلي: monthCloseGate -> CashSource -> users -> employees -> leaveRequests -> receipts.
+ */
+export async function returnLeaveEncashmentCash(
+  actor: MaybeScopedActor,
+  input: ReturnLeaveEncashmentCashInput,
+) {
+  const reason = input.reason?.trim() ?? "";
+  if (reason.length < 3) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تعذّر استرداد تعويض الإجازات",
+        why: "سبب الاسترداد إلزامي ويجب ألا يقل عن 3 أحرف",
+        doThis: "اكتب سبب استرداد واضحاً ثم أعد المحاولة",
+      }),
+    });
+  }
+
+  return withTx(async (tx) => {
+    const [preview] = await tx
+      .select({
+        id: leaveRequests.id,
+        employeeId: leaveRequests.employeeId,
+        leaveType: leaveRequests.leaveType,
+        days: leaveRequests.days,
+        status: leaveRequests.status,
+        reason: leaveRequests.reason,
+        branchId: employees.branchId,
+      })
+      .from(leaveRequests)
+      .innerJoin(employees, eq(leaveRequests.employeeId, employees.id))
+      .where(eq(leaveRequests.id, input.id))
+      .limit(1);
+
+    if (!preview || preview.leaveType !== LEAVE_ENCASHMENT_TYPE) {
+      await resolveHrActorTx(tx, actor, "hrEnterprise.leaveEncashment.cancel");
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر استرداد تعويض الإجازات",
+          why: "سجل تعويض الإجازة المطلوب غير موجود",
+          doThis: "حدّث الصفحة وتحقّق من السجل قبل إعادة المحاولة",
+        }),
+      });
+    }
+
+    const previewEnv = parseLeaveEncashmentEnvelope(preview.reason);
+    if (
+      !previewEnv ||
+      previewEnv.disbursementType !== "DIRECT_PAYOUT" ||
+      previewEnv.receiptId == null
+    ) {
+      await resolveHrActorTx(tx, actor, "hrEnterprise.leaveEncashment.cancel");
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن الاسترداد النقدي لهذا السجل",
+          why: "هذا التعويض ليس صرفاً نقدياً مباشراً بسند منفّذ",
+          doThis: "استخدم الإلغاء الإداري لتعويض الإجازة المضاف لمسودة الرواتب",
+        }),
+      });
+    }
+
+    const branchId = Number(preview.branchId ?? actor.branchId ?? 0);
+    if (!Number.isInteger(branchId) || branchId <= 0) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذّر استرداد تعويض الإجازات",
+          why: "الموظف غير مرتبط بفرع عمل صالح",
+          doThis: "تحقّق من فرع الموظف أولاً",
+        }),
+      });
+    }
+
+    const previewAuthority = await loadCurrentOperationalAuthorityTx(
+      tx,
+      actor.userId,
+    );
+    const normalizedRail = normalizeEncashmentOutRailInput(
+      input,
+      previewAuthority.isOwner ? "TREASURY" : "DRAWER",
+    );
+    const encAmount = round2(money(previewEnv.amount));
+
+    // Step 1: monthCloseGate + period open
+    await lockBranchMonthCloseGate(tx, branchId);
+    await assertPeriodOpen(tx, new Date());
+
+    // Step 2 & 3: CashSource FOR UPDATE + users FOR SHARE
+    const rail = await resolveEmployeeMoneyRailTx(
+      tx,
+      {
+        userId: actor.userId,
+        branchId: actor.branchId,
+        role: actor.role,
+        isOwner: actor.isOwner,
+      },
+      {
+        direction: "IN",
+        branchId,
+        amount: encAmount,
+        paymentMethod: normalizedRail.paymentMethod,
+        cashBucket: normalizedRail.cashBucket,
+        shiftId: normalizedRail.shiftId,
+        referenceNumber: normalizedRail.referenceNumber,
+        cardLastFour: normalizedRail.cardLastFour,
+        allowAnyOpenBranchShiftForOwner: true,
+        makerUserIds: [previewEnv.createdBy],
+        operation: "استرداد تعويض إجازات مصروف مباشرةً",
+        deferLiveCashCheck: true,
+      },
+    );
+
+    const currentActor = await resolveHrActorTx(
+      tx,
+      actor,
+      "hrEnterprise.leaveEncashment.cancel",
+    );
+    const verifiedSelf = await resolveSelfDealingActorTx(tx, actor);
+
+    // Step 4: employees FOR UPDATE
+    const emp = await lockHrEmployeeTx(
+      tx,
+      currentActor,
+      Number(preview.employeeId),
+      branchId,
+    );
+    assertNotSelfBeneficiary(verifiedSelf, emp.userId, {
+      what: "غير مصرّح باسترداد تعويض إجازتك ذاتياً",
+      why: "منع تعارض المصالح يحظر على المستفيد تنفيذ استرداد تعويض إجازته بنفسه لغير المالك",
+      doThis: "اطلب من مدير مفوّض آخر أو المالك تنفيذ الاسترداد",
+    });
+
+    // Step 7: leaveRequests FOR UPDATE
+    const [lockedRow] = await tx
+      .select()
+      .from(leaveRequests)
+      .where(eq(leaveRequests.id, input.id))
+      .for("update")
+      .limit(1);
+    if (!lockedRow || lockedRow.leaveType !== LEAVE_ENCASHMENT_TYPE) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر استرداد تعويض الإجازات",
+          why: "سجل تعويض الإجازة غير موجود",
+          doThis: "حدّث الصفحة وأعد المحاولة",
+        }),
+      });
+    }
+
+    const env = parseLeaveEncashmentEnvelope(lockedRow.reason);
+    if (
+      !env ||
+      env.disbursementType !== "DIRECT_PAYOUT" ||
+      env.receiptId == null
+    ) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن الاسترداد النقدي لهذا السجل",
+          why: "سجل التعويض ليس صرفاً مباشراً مقترناً بسند صرف",
+          doThis: "حدّث الصفحة للتحقّق من نوع التعويض",
+        }),
+      });
+    }
+
+    const clientRequestId = input.clientRequestId?.trim() || null;
+    const payloadHash = idempotencyHash({
+      id: Number(lockedRow.id),
+      paymentMethod: rail.paymentMethod,
+      cashBucket: rail.cashBucket,
+      shiftId: rail.shiftId,
+      referenceNumber: rail.referenceNumber,
+      cardLastFour: rail.cardLastFour,
+      reason,
+    });
+    if (clientRequestId) {
+      const existingReturnReceiptId = await checkIdempotency(
+        tx,
+        "leaves.returnEncashmentCash",
+        clientRequestId,
+        payloadHash,
+      );
+      if (existingReturnReceiptId != null) {
+        return {
+          id: Number(lockedRow.id),
+          status: "CANCELLED" as const,
+          restoredDays: Number(lockedRow.days),
+          returnReceiptId: existingReturnReceiptId,
+          idempotentReplay: true as const,
+        };
+      }
+    }
+
+    if (lockedRow.status !== "approved") {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذّر استرداد تعويض الإجازات",
+          why: "هذا التعويض مستردّ أو ملغى مسبقاً",
+          doThis: "حدّث بطاقة الموظف لمراجعة سند الاسترداد المسجّل",
+        }),
+      });
+    }
+
+    assertMakerCheckerOrOwner(verifiedSelf, [env.createdBy], {
+      what: "غير مصرّح باسترداد تعويض الإجازة",
+      why: "مبدأ فصل المهام (Maker-Checker) يمنع منشئ الصرف من تنفيذ عكسه المالي دون المالك",
+      doThis: "اطلب من مدير مفوّض آخر أو المالك تنفيذ الاسترداد",
+    });
+
+    const [payoutReceipt] = await tx
+      .select({ id: receipts.id, status: receipts.status })
+      .from(receipts)
+      .where(eq(receipts.id, Number(env.receiptId)))
+      .for("update")
+      .limit(1);
+    if (!payoutReceipt || payoutReceipt.status !== "COMPLETED") {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذّر استرداد تعويض الإجازات",
+          why: "سند الصرف الأصلي المرتبط بالتعويض ليس منفّذاً بحالة مكتملة",
+          doThis: "راجع حالة سند الصرف الأصلي في شاشة الخزينة أولاً",
+        }),
+      });
+    }
+
+    const empName = fullEmployeeName(emp);
+    const returnSysRef = `${LEAVE_ENCASHMENT_RETURN_REFERENCE_PREFIX}${lockedRow.id}`;
+    const voucherNumber = await nextVoucherNumber(tx, "RECEIPT", branchId);
+    const voucherDateYmd = todayUtcDate();
+    const voucherDate = new Date(`${voucherDateYmd}T00:00:00.000Z`);
+    const returnedAt = new Date();
+    const refSuffix = rail.referenceNumber
+      ? ` · مرجع: ${rail.referenceNumber}`
+      : rail.cardLastFour
+        ? ` · بطاقة: *${rail.cardLastFour}`
+        : "";
+
+    const [retRes] = await tx.insert(receipts).values({
+      branchId,
+      shiftId: rail.cashBucket === "DRAWER" ? rail.shiftId : null,
+      cashBucket: rail.cashBucket,
+      direction: "IN",
+      amount: rail.amountDb,
+      paymentMethod: rail.paymentMethod,
+      referenceNumber: returnSysRef,
+      cardLastFour: rail.cardLastFour,
+      voucherNumber,
+      voucherDate,
+      status: "COMPLETED",
+      approvalStatus: "APPROVED",
+      approvedBy: currentActor.userId,
+      approvedAt: returnedAt,
+      executedBy: currentActor.userId,
+      executedAt: returnedAt,
+      createdBy: currentActor.userId,
+      partyType: "OTHER",
+      counterpartyName: empName,
+      description:
+        `استرداد تعويض إجازات (${lockedRow.days} يوم) #${lockedRow.id} — ${empName} (${reason})${refSuffix}`.slice(
+          0,
+          255,
+        ),
+      internalNote: JSON.stringify({
+        kind: "EMPLOYEE_LEAVE_ENCASHMENT_RETURN",
+        encashmentId: Number(lockedRow.id),
+        payoutReceiptId: Number(env.receiptId),
+        days: Number(lockedRow.days),
+        externalReference: rail.referenceNumber,
+        cardLastFour: rail.cardLastFour,
+      }),
+    });
+    const returnReceiptId = extractInsertId(retRes);
+    const signatureHash = computeSignature({
+      id: returnReceiptId,
+      amount: rail.amountDb,
+      partyType: "OTHER",
+      partyId: null,
+      paymentMethod: rail.paymentMethod,
+      voucherDate: voucherDateYmd,
+      voucherNumber,
+      createdBy: currentActor.userId,
+      approvedBy: currentActor.userId,
+      branchId,
+    });
+    await tx
+      .update(receipts)
+      .set({ signatureHash })
+      .where(eq(receipts.id, returnReceiptId));
+
+    const sourceComponents: PostingSourceComponents = {
+      roleDebits: { [rail.assetRole]: rail.amount },
+      roleCredits: { SALARIES: rail.amount },
+    };
+    const postingIntent = createPostingIntent(
+      "PAYMENT_IN_SPOT_BONUS_RETURN",
+      "PAYMENT_IN",
+      signedPostingLines(rail.assetRole, "SALARIES", rail.amount),
+      sourceComponents,
+    );
+
+    await postEntry(tx, {
+      entryType: "PAYMENT_IN",
+      branchId,
+      receiptId: returnReceiptId,
+      amount: rail.amount,
+      paymentMethod: rail.paymentMethod,
+      postingIntent,
+      postingSourceComponents: sourceComponents,
+      createdBy: currentActor.userId,
+      notes:
+        `EMPLOYEE_LEAVE_ENCASHMENT_RETURN: استرداد تعويض إجازات #${lockedRow.id} — ${reason}`.slice(
+          0,
+          255,
+        ),
+      dedupeKey: `EMPLOYEE_LEAVE_ENCASHMENT_RETURN:${lockedRow.id}`,
+    });
+
+    await tx
+      .update(employees)
+      .set({
+        annualLeaveBalance: sql`${employees.annualLeaveBalance} + ${lockedRow.days}`,
+      })
+      .where(eq(employees.id, emp.id));
+
+    const updatedEnvelope = encodeLeaveEncashmentEnvelope({
+      ...env,
+      cancelledBy: currentActor.userId,
+      cancelledAt: returnedAt.toISOString(),
+      cancelReason: `[استرداد نقدي #${returnReceiptId}] ${reason}`.slice(
+        0,
+        240,
+      ),
+    });
+
+    await tx
+      .update(leaveRequests)
+      .set({
+        status: "rejected",
+        reason: updatedEnvelope,
+      })
+      .where(eq(leaveRequests.id, lockedRow.id));
+
+    await notifyForeignShiftOwnerIfApplicableTx(tx, rail, {
+      actorUserId: currentActor.userId,
+      summary: `استرداد تعويض إجازات بقيمة ${rail.amountDb} د.ع للموظف ${empName}`,
+      eventKey: `foreign-shift-leave-enc-return:${lockedRow.id}`,
+      entityType: "leaveEncashment",
+      entityId: Number(lockedRow.id),
+    });
+
+    if (clientRequestId) {
+      await recordIdempotencyKey(
+        tx,
+        "leaves.returnEncashmentCash",
+        clientRequestId,
+        returnReceiptId,
+        payloadHash,
+      );
+    }
+
+    await logAuditTx(
+      tx,
+      { userId: currentActor.userId, branchId },
+      {
+        action: "leaves.returnEncashmentCash",
+        entityType: "leaveEncashment",
+        entityId: Number(lockedRow.id),
+        oldValue: {
+          status: lockedRow.status,
+          receiptId: env.receiptId,
+          amount: env.amount,
+          days: Number(lockedRow.days),
+        },
+        newValue: {
+          status: "CANCELLED",
+          restoredDays: Number(lockedRow.days),
+          returnReceiptId,
+          paymentMethod: rail.paymentMethod,
+          cashBucket: rail.cashBucket,
+          shiftId: rail.shiftId,
+          reason,
+        },
+      },
+    );
+
+    return {
+      id: Number(lockedRow.id),
+      status: "CANCELLED" as const,
+      restoredDays: Number(lockedRow.days),
+      returnReceiptId,
+      idempotentReplay: false as const,
     };
   });
 }

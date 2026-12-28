@@ -233,7 +233,33 @@ export function workOrderContactMessage(o: {
 
 export function printWoFromCard(o: WO | Detail, opts?: { hideFinancials?: boolean; hidePrices?: boolean }) {
   const effectiveTotal = effectiveWoTotal(o);
+  const effectivePaid = effectiveWoDeposit(o);
+  const remainingDue = computeWorkOrderRemainingDue(o).toFixed(2);
   const specs = (o as { customizationText?: string | null }).customizationText ?? undefined;
+  const extraTotal = (o as { extraTotal?: string | null }).extraTotal ?? null;
+  const extraCharges =
+    (o as { extraCharges?: { lines?: Array<{ description: string; amount: string | number }> } | null })
+      .extraCharges?.lines ?? [];
+  const basePrice =
+    extraTotal && D(extraTotal).gt(0)
+      ? round2(D(effectiveTotal).minus(D(extraTotal)).clamp(0, Infinity)).toFixed(2)
+      : effectiveTotal;
+  const items = [
+    {
+      name: `${o.title} (${formatQuantity(o.quantity)} نسخة)`,
+      unit: "مهمة",
+      quantity: 1,
+      unitPrice: basePrice,
+      total: basePrice,
+    },
+    ...extraCharges.map((ec) => ({
+      name: `أجر إضافي: ${ec.description}`,
+      unit: "خدمة",
+      quantity: 1,
+      unitPrice: String(ec.amount),
+      total: String(ec.amount),
+    })),
+  ];
   printWorkOrder({
     woNumber: o.orderNumber,
     woDate: o.createdAt ? String(o.createdAt).slice(0, 10) : undefined,
@@ -244,9 +270,16 @@ export function printWoFromCard(o: WO | Detail, opts?: { hideFinancials?: boolea
     customerPhone: o.customerPhone,
     jobType: o.title,
     specs,
-    items: [{ name: `${o.title} (${formatQuantity(o.quantity)} نسخة)`, unit: "مهمة", quantity: 1, unitPrice: effectiveTotal, total: effectiveTotal }],
+    items,
     subtotal: effectiveTotal,
     total: effectiveTotal,
+    deposit: D(effectivePaid ?? 0).gt(0) ? effectivePaid : null,
+    remainingDue,
+    extraTotal: extraTotal && D(extraTotal).gt(0) ? extraTotal : null,
+    extraCharges: extraCharges.map((ec) => ({ label: ec.description, amount: ec.amount })),
+    hasDelivery: Boolean(o.hasDelivery),
+    deliveryFee: o.deliveryCost ?? null,
+    deliveryFeeCollection: (o.deliveryFeeCollection as "COURIER" | "COUNTER" | "SHOP" | null) ?? null,
     hideFinancials: Boolean(opts?.hideFinancials || opts?.hidePrices),
   });
 }
@@ -293,6 +326,17 @@ export function printWoThermalFromCard(o: WO | Detail, opts?: { hideFinancials?:
   const effectivePaid = effectiveWoDeposit(o);
   const effectiveBalance = positiveDiff(effectiveTotal, effectivePaid).toFixed(2);
   const specs = (o as { customizationText?: string | null }).customizationText ?? undefined;
+  const extraLines =
+    (o as { extraCharges?: { lines?: Array<{ description: string; amount: string | number }> } | null })
+      .extraCharges?.lines ?? [];
+  const extraTotal = (o as { extraTotal?: string | null }).extraTotal ?? null;
+  const hideFin = Boolean(opts?.hideFinancials || opts?.hidePrices);
+  const extraNote =
+    !hideFin && extraLines.length > 0
+      ? `أجور إضافية: ${extraLines.map((l) => `${l.description} (${fmtAr(l.amount)} د.ع)`).join("، ")}`
+      : !hideFin && extraTotal && D(extraTotal).gt(0)
+        ? `أجور إضافية: ${fmtAr(extraTotal)} د.ع`
+        : null;
   void printWorkOrderReceipt({
     orderNumber: o.orderNumber,
     orderDate: o.createdAt ? String(o.createdAt).slice(0, 10) : undefined,
@@ -310,6 +354,8 @@ export function printWoThermalFromCard(o: WO | Detail, opts?: { hideFinancials?:
     hasDelivery: Boolean(o.hasDelivery),
     deliveryFee: o.deliveryCost ?? null,
     deliveryFeeCollection: o.deliveryFeeCollection ?? null,
-    hideFinancials: Boolean(opts?.hideFinancials || opts?.hidePrices),
+    deliveryAddress: (o as { deliveryAddress?: string | null }).deliveryAddress ?? null,
+    notes: extraNote,
+    hideFinancials: hideFin,
   });
 }

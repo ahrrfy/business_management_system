@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { Banknote, RotateCcw } from "lucide-react";
+import { Banknote, Printer, Receipt, RotateCcw } from "lucide-react";
 import { ACTION_LABELS } from "@shared/actionLabels";
+import { formatArabicMoneyWords } from "@shared/tafqit";
 import { paymentMethodProse } from "@shared/terms";
 import { ScrollTableShell } from "@/components/table/ScrollTableShell";
 import { Button } from "@/components/ui/button";
@@ -13,11 +14,16 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { confirm } from "@/lib/confirm";
+import { fmtDate } from "@/lib/date";
 import { iqd } from "@/lib/hr/ui";
 import { D } from "@/lib/money";
 import { notify } from "@/lib/notify";
+import { printDoc } from "@/lib/printing/print";
+import { printReportDoc } from "@/lib/printing/reportDoc";
+import { useSafeHrVoucherPrinter } from "@/lib/printing/triggerHrVoucherPrint";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { LeaveEncashmentExecuteDialog } from "./LeaveEncashmentExecuteDialog";
+import { LeaveEncashmentReturnDialog } from "./LeaveEncashmentReturnDialog";
 
 type LeaveEncashmentRow =
   RouterOutputs["hrEnterprise"]["leaveEncashment"]["list"][number];
@@ -63,7 +69,74 @@ export function EmployeeLeaveEncashmentPanel({
   can: (path: string) => boolean;
 }) {
   const utils = trpc.useUtils();
+  const printVoucher = useSafeHrVoucherPrinter(can);
   const [openExecute, setOpenExecute] = useState(false);
+  const [returnTarget, setReturnTarget] = useState<LeaveEncashmentRow | null>(
+    null,
+  );
+
+  const printEncashment = (row: LeaveEncashmentRow, mode: "thermal" | "a4") => {
+    const rid = (row as { receiptId?: number | null }).receiptId;
+    if (row.status === "PAID" && rid) {
+      void printVoucher(rid, undefined, mode);
+      return;
+    }
+    if (mode === "thermal") {
+      void printDoc({
+        kind: "opening",
+        title: "إيصال تعويض رصيد إجازات",
+        subtitle: `ENC-${row.id}`,
+        meta: [
+          `الموظف: EMP-${employeeId}`,
+          `عدد الأيام: ${row.days} يوم`,
+          `معدل اليوم: ${iqd(row.dailyWage)} د.ع`,
+          `قناة التنفيذ: ${encashmentChannelText(row)}`,
+          `الحالة: ${encashmentStatusText(row.status)}`,
+          ...(row.userReason ? [`السبب: ${row.userReason}`] : []),
+        ],
+        totals: [
+          { label: "مبلغ التعويض", value: `${iqd(row.amount)} د.ع`, emphasize: true },
+          { label: "تفقيط المبلغ", value: formatArabicMoneyWords(row.amount) },
+        ],
+        barcodeSet: {
+          qrPayload: `ENC:${row.id}`,
+          barcode128: `ENC-${row.id}`,
+          displayLabel: `تعويض إجازات #${row.id}`,
+        },
+        footer: "توقيع الموظف بالاستلام / الاطّلاع: ____________________",
+      });
+      return;
+    }
+    printReportDoc({
+      title: "مستند تعويض رصيد الإجازات السنوية (المادة 77)",
+      docNum: `ENC-${row.id}`,
+      barcode: `ENC-${row.id}`,
+      docDate: fmtDate((row as { createdAt?: string | Date }).createdAt ?? new Date()),
+      headerExtra: [
+        { label: "الموظف", value: `EMP-${employeeId}` },
+        { label: "الحالة", value: encashmentStatusText(row.status) },
+        { label: "قناة التنفيذ", value: encashmentChannelText(row) },
+      ],
+      columns: [
+        { key: "days", label: "الأيام المعوّضة" },
+        { key: "rate", label: "معدل الأجر اليومي", align: "left" },
+        { key: "reason", label: "السبب" },
+        { key: "amount", label: "المبلغ المستحق", align: "left" },
+      ],
+      rows: [
+        {
+          days: `${row.days} يوم`,
+          rate: `${iqd(row.dailyWage)} د.ع`,
+          reason: row.userReason || "—",
+          amount: `${iqd(row.amount)} د.ع`,
+        },
+      ],
+      showIndex: false,
+      summary: [{ label: "إجمالي مبلغ التعويض", value: `${iqd(row.amount)} د.ع`, bold: true, large: true }],
+      tafqit: formatArabicMoneyWords(row.amount),
+      signatures: [{ label: "إدارة الموارد البشرية / المحاسب" }, { label: "توقيع الموظف" }],
+    });
+  };
 
   const previewQ = trpc.hrEnterprise.leaveEncashment.preview.useQuery(
     { employeeId },
@@ -193,7 +266,7 @@ export function EmployeeLeaveEncashmentPanel({
                 <TableHead>قناة التنفيذ</TableHead>
                 <TableHead>السبب</TableHead>
                 <TableHead>الحالة</TableHead>
-                <TableHead className="w-28">إجراء</TableHead>
+                <TableHead className="w-44">إجراء</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -221,33 +294,72 @@ export function EmployeeLeaveEncashmentPanel({
                     {encashmentStatusText(row.status)}
                   </TableCell>
                   <TableCell>
-                    {row.canCancel && (
+                    <div className="flex flex-wrap items-center gap-1">
                       <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 px-2 text-xs gap-1"
+                        title="طباعة حرارية 80مم"
+                        onClick={() => printEncashment(row, "thermal")}
+                      >
+                        <Receipt aria-hidden className="size-3" /> 80مم
+                      </Button>
+                      <Button
+                        type="button"
                         variant="ghost"
                         size="sm"
-                        className="h-7 gap-1 text-xs text-destructive"
-                        disabled={
-                          !can("hrEnterprise.leaveEncashment.cancel") ||
-                          cancelMut.isPending
-                        }
-                        onClick={async () => {
-                          const ok = await confirm({
-                            variant: "danger",
-                            title: "إلغاء تعويض الإجازات",
-                            description: `سيُلغى تعويض (${row.days} يوم) غير المسوّى ويُعاد الرصيد إلى بطاقة الموظف.`,
-                            confirmText: "إلغاء واستعادة الرصيد",
-                          });
-                          if (!ok) return;
-                          cancelMut.mutate({
-                            id: row.id,
-                            reason: "أُلغي قبل اعتماد مسيّر الرواتب",
-                          });
-                        }}
+                        className="h-7 px-2 text-xs"
+                        aria-label="طباعة A4"
+                        title="طباعة A4"
+                        onClick={() => printEncashment(row, "a4")}
                       >
-                        <RotateCcw aria-hidden className="h-3 w-3" />
-                        إلغاء
+                        <Printer aria-hidden className="size-3.5" />
                       </Button>
-                    )}
+                      {isOwner &&
+                        row.status === "PAID" &&
+                        row.disbursementType === "DIRECT_PAYOUT" &&
+                        row.receiptId != null && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="h-7 gap-1 text-xs text-destructive"
+                            disabled={!can("leaves.returnEncashmentCash")}
+                            onClick={() => setReturnTarget(row)}
+                          >
+                            <RotateCcw aria-hidden className="h-3 w-3" />
+                            استرداد النقد
+                          </Button>
+                        )}
+                      {row.canCancel && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 gap-1 text-xs text-destructive"
+                          disabled={
+                            !can("hrEnterprise.leaveEncashment.cancel") ||
+                            cancelMut.isPending
+                          }
+                          onClick={async () => {
+                            const ok = await confirm({
+                              variant: "danger",
+                              title: "إلغاء تعويض الإجازات",
+                              description: `سيُلغى تعويض (${row.days} يوم) غير المسوّى ويُعاد الرصيد إلى بطاقة الموظف.`,
+                              confirmText: "إلغاء واستعادة الرصيد",
+                            });
+                            if (!ok) return;
+                            cancelMut.mutate({
+                              id: row.id,
+                              reason: "أُلغي قبل اعتماد مسيّر الرواتب",
+                            });
+                          }}
+                        >
+                          <RotateCcw aria-hidden className="h-3 w-3" />
+                          إلغاء
+                        </Button>
+                      )}
+                    </div>
                   </TableCell>
                 </TableRow>
               ))}
@@ -267,6 +379,17 @@ export function EmployeeLeaveEncashmentPanel({
         onClose={() => setOpenExecute(false)}
         onCompleted={refreshAll}
       />
+
+      {returnTarget && (
+        <LeaveEncashmentReturnDialog
+          row={returnTarget}
+          branchId={branchId}
+          isOwner={isOwner}
+          can={can}
+          onClose={() => setReturnTarget(null)}
+          onCompleted={refreshAll}
+        />
+      )}
     </div>
   );
 }

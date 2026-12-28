@@ -9,12 +9,14 @@ import { ListToolbar } from "@/components/list";
 import { LoadingState, ErrorState } from "@/components/PageState";
 import { CategoryIcon, StatCard, iqd } from "@/lib/assets/ui";
 import { D } from "@/lib/money";
+import { fmtDate } from "@/lib/date";
 import { printCustodyAck } from "@/lib/assets/print";
 import { printReportDoc } from "@/lib/printing/reportDoc";
+import { printCustodyHandoverThermal } from "@/lib/printing/thermalAdminReceipts";
 import { errMsg, notify } from "@/lib/notify";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { assetCategoryLabel } from "@shared/assets";
-import { ChevronDown, ChevronLeft, Package, ShieldCheck, Users, Wallet } from "lucide-react";
+import { ChevronDown, ChevronLeft, Package, Printer, Receipt, ShieldCheck, Users, Wallet } from "lucide-react";
 import { Fragment, useMemo, useState } from "react";
 import { Link } from "wouter";
 
@@ -215,7 +217,45 @@ export default function AssetCustodyReport() {
                     <td className="p-2 text-center tabular-nums">{e.count}</td>
                     <td className="p-2 text-right tabular-nums font-medium" dir="ltr">{iqd(e.value)}</td>
                     <td className="p-2 text-center">
-                      <Button variant="outline" size="sm" onClick={(ev) => { ev.stopPropagation(); printCustodyAck({ employeeName: e.employeeName ?? "موظف", items: e.items.map((i) => ({ code: i.code, name: i.name, serial: i.serial, bookValue: i.bookValue })) }); }}>إقرار عهدة</Button>
+                      <div className="inline-flex items-center gap-1">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={(ev) => {
+                            ev.stopPropagation();
+                            printCustodyAck({
+                              employeeName: e.employeeName ?? "موظف",
+                              items: e.items.map((i) => ({ code: i.code, name: i.name, serial: i.serial, bookValue: i.bookValue })),
+                            });
+                          }}
+                        >
+                          <Printer aria-hidden className="size-3.5" /> A4
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={async (ev) => {
+                            ev.stopPropagation();
+                            const res = await printCustodyHandoverThermal({
+                              reference: `EMP-${e.employeeId}`,
+                              employeeName: e.employeeName ?? "موظف",
+                              branchName: branchId
+                                ? (branchOptions.find((b) => b.id === Number(branchId))?.name ?? null)
+                                : null,
+                              date: fmtDate(new Date()),
+                              items: e.items.map((i) => ({
+                                name: i.name,
+                                code: i.code,
+                                serial: i.serial,
+                                value: i.bookValue,
+                              })),
+                            });
+                            if (!res.ok) notify.err("تعذّر الطباعة الحرارية — تحقّق من الطابعة أو مانع النوافذ المنبثقة");
+                          }}
+                        >
+                          <Receipt aria-hidden className="size-3.5" /> 80مم
+                        </Button>
+                      </div>
                     </td>
                   </tr>
                   {open.has(e.employeeId) && (

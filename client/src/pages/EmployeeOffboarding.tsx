@@ -5,11 +5,14 @@ import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAcc
 // «أغلق الوردية من هنا» تخلق باباً ثانياً بلا الحوكمة نفسها — وهذا ما تتجنّبه الشاشة.
 import { useEffect, useState } from "react";
 import { Link, useSearch } from "wouter";
-import { AlertTriangle, CheckCircle2, ExternalLink, ShieldAlert } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ExternalLink, Printer, Receipt, ShieldAlert } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { fmt } from "@/lib/money";
+import { printDoc } from "@/lib/printing/print";
+import { printReportDoc } from "@/lib/printing/reportDoc";
 import { PageHeader } from "@/components/PageHeader";
 import { LoadingState, ErrorState } from "@/components/PageState";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { AppSelect } from "@/components/ui/AppSelect";
@@ -43,6 +46,87 @@ export default function EmployeeOffboarding() {
       <PageHeader
         title="تصفية خروج الموظف"
         description="فحص ذمّة الموظّف عبر الورديات والعُهد والسلف والعمولات والتوصيل والجلسات قبل إنهاء خدمته — يُعالَج كل بند من شاشته المخوَّلة."
+        actions={
+          clearance.data ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  const cd = clearance.data!;
+                  void printDoc({
+                    kind: "opening",
+                    title: "ملخص براءة ذمة وإخلاء طرف",
+                    subtitle: cd.employeeName,
+                    meta: [
+                      `الرقم الوظيفي: EMP-${employeeId}`,
+                      `الحالة: ${cd.clearedToExit ? "مبرأ الذمة للخروج" : cd.clearedForTerminationSettlement ? "جاهز للمقاصة في المخالصة" : `${cd.hardBlockingCount} حواجز صلبة`}`,
+                    ],
+                    ...(cd.items.length > 0
+                      ? {
+                          columns: ["البند", "العدد / المبلغ"],
+                          rows: cd.items.map((it) => [
+                            it.label,
+                            it.amount != null ? `${it.count} · ${fmt(it.amount)} د.ع` : String(it.count),
+                          ]),
+                        }
+                      : {}),
+                    footer: "توقيع الموظف / الموارد البشرية: ____________________",
+                  });
+                }}
+              >
+                <Receipt aria-hidden className="size-3.5" /> طباعة حرارية 80مم
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  const cd = clearance.data!;
+                  printReportDoc({
+                    title: "وثيقة فحص إخلاء الطرف وبراءة الذمة",
+                    docNum: `CLR-${employeeId}`,
+                    barcode: `CLR-${employeeId}`,
+                    headerExtra: [
+                      { label: "الموظف", value: `${cd.employeeName} (EMP-${employeeId})` },
+                      {
+                        label: "النتيجة",
+                        value: cd.clearedToExit
+                          ? "مبرأ الذمة — لا موانع للخروج"
+                          : cd.clearedForTerminationSettlement
+                            ? "جاهز للمقاصة الذرّية في المخالصة"
+                            : `توجد ${cd.hardBlockingCount} حواجز صلبة`,
+                      },
+                    ],
+                    columns: [
+                      { key: "label", label: "البند" },
+                      { key: "cls", label: "التصنيف" },
+                      { key: "count", label: "العدد" },
+                      { key: "amount", label: "المبلغ", align: "left" },
+                      { key: "details", label: "التفاصيل" },
+                    ],
+                    rows: cd.items.map((it) => ({
+                      label: it.label,
+                      cls: it.classification === "BLOCKER" ? "يمنع الخروج" : it.classification === "SETTLED_IN_TERMINATION" ? "يُقاصّ في المخالصة" : "تنبيه",
+                      count: String(it.count),
+                      amount: it.amount != null ? `${fmt(it.amount)} د.ع` : "—",
+                      details: it.details.join(" · ") || it.resolveHint,
+                    })),
+                    emptyText: "لا توجد أي ذمم أو عُهد مفتوحة على الموظف.",
+                    signatures: [
+                      { label: "إدارة الموارد البشرية" },
+                      { label: "الحسابات / أمين المخزن" },
+                      { label: "توقيع الموظف" },
+                    ],
+                  });
+                }}
+              >
+                <Printer aria-hidden className="size-3.5" /> طباعة A4
+              </Button>
+            </div>
+          ) : undefined
+        }
       />
 
       <Card>

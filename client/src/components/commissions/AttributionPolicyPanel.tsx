@@ -1,10 +1,11 @@
+import { AppSelect } from "@/components/ui/AppSelect";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { iqd } from "@/lib/hr/ui";
 import { notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
-import { AlertTriangle, Save, SlidersHorizontal } from "lucide-react";
+import { AlertTriangle, Building2, Save, SlidersHorizontal } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 interface AttributionPolicyPanelProps {
@@ -17,7 +18,13 @@ export function AttributionPolicyPanel({
   hasWorkOrderBountyPlan,
 }: AttributionPolicyPanelProps) {
   const utils = trpc.useUtils();
-  const policyQ = trpc.commissions.policies.get.useQuery({ branchId: null });
+  const branchesQ = trpc.branches.list.useQuery();
+  const [selectedBranchVal, setSelectedBranchVal] = useState<string>("");
+  const selectedBranchId = selectedBranchVal ? Number(selectedBranchVal) : null;
+
+  const policyQ = trpc.commissions.policies.get.useQuery({
+    branchId: selectedBranchId,
+  });
   const [techPct, setTechPct] = useState("0");
   const [draftPct, setDraftPct] = useState("50");
 
@@ -29,7 +36,11 @@ export function AttributionPolicyPanel({
 
   const saveMut = trpc.commissions.policies.upsert.useMutation({
     onSuccess: async () => {
-      notify.ok("حُفظت سياسة توزيع نسب أوامر الشغل والاستقبال");
+      notify.ok(
+        selectedBranchId == null
+          ? "حُفظت السياسة العامة لتوزيع نسب أوامر الشغل والاستقبال"
+          : "حُفظت سياسة الفرع لتوزيع نسب أوامر الشغل والاستقبال",
+      );
       await utils.commissions.policies.get.invalidate();
     },
     onError: (e) => notify.err(e),
@@ -61,7 +72,7 @@ export function AttributionPolicyPanel({
       return notify.err("نسبة موظف المسودة يجب أن تكون بين 0 و 100");
     }
     saveMut.mutate({
-      branchId: null,
+      branchId: selectedBranchId,
       workOrderTechnicianPct: t.toFixed(2),
       receptionDraftSplitPct: d.toFixed(2),
     });
@@ -70,12 +81,35 @@ export function AttributionPolicyPanel({
   return (
     <Card>
       <CardHeader className="py-2.5 px-3.5">
-        <CardTitle className="text-sm font-bold flex items-center gap-1.5">
-          <SlidersHorizontal className="size-4 text-primary" aria-hidden />
-          سياسة توزيع نسب أوامر الشغل ومسودات الاستقبال
-        </CardTitle>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <CardTitle className="text-sm font-bold flex items-center gap-1.5">
+            <SlidersHorizontal className="size-4 text-primary" aria-hidden />
+            سياسة توزيع نسب أوامر الشغل ومسودات الاستقبال
+          </CardTitle>
+          <div className="flex items-center gap-1.5">
+            <Building2 className="size-3.5 text-muted-foreground" aria-hidden />
+            <AppSelect
+              value={selectedBranchVal}
+              onValueChange={setSelectedBranchVal}
+              aria-label="نطاق سياسة الإسناد"
+              className="h-8 w-48 text-xs"
+            >
+              <option value="">الكل (عام)</option>
+              {(branchesQ.data ?? []).map((b) => (
+                <option key={b.id} value={String(b.id)}>
+                  {b.name}
+                </option>
+              ))}
+            </AppSelect>
+          </div>
+        </div>
       </CardHeader>
       <CardContent className="p-3.5 pt-0 space-y-3 text-xs">
+        {selectedBranchId != null && policyQ.data?.inheritedFromGlobal && (
+          <div className="rounded-md border bg-muted/20 px-2.5 py-1.5 text-2xs text-muted-foreground">
+            هذا الفرع يرث حالياً القيم من السياسة العامة للشركة — عند الحفظ سيتم إنشاء سياسة مخصّصة لهذا الفرع.
+          </div>
+        )}
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="space-y-1">
             <label htmlFor="attr-tech-pct" className="font-medium text-foreground">

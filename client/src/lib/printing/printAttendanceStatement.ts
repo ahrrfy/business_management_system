@@ -21,9 +21,32 @@ import {
   wrapA4Doc,
   type CompanySettings,
 } from "./docHtml";
-import { esc, fmt, openPrintWindow } from "./brand";
+import { esc, fmt, openPrintWindow, type PrintWindowOptions } from "./brand";
+import { printDoc, type PrintDoc, type PrintResult } from "./print";
 import { formatArabicMoneyWords } from "./tafqit";
+import { D, round2 } from "@/lib/money";
 import { formatDurationArabic, type AttendanceSession } from "@shared/attendanceHours";
+
+export interface StatementAdvanceLine {
+  id?: number;
+  voucherNumber?: string | null;
+  amount?: string;
+  remaining?: string;
+  deductedInRun?: string;
+  deducted?: string;
+  dueAmount?: string;
+  sourceType?: string | null;
+  payrollPeriod?: string | null;
+  grantedAt?: string | null;
+  status?: string | null;
+  note?: string | null;
+}
+
+export interface StatementAdvancesSummary {
+  totalDue: string;
+  totalDeducted: string;
+  lines: StatementAdvanceLine[];
+}
 
 export interface StatementDay {
   date: string;
@@ -96,6 +119,7 @@ export interface AttendanceStatementData {
     deductions: string;
     net: string;
   } | null;
+  advances?: StatementAdvancesSummary | null;
   settings?: CompanySettings;
 }
 
@@ -210,6 +234,50 @@ export function printAttendanceStatement(d: AttendanceStatementData, days: State
    * قُرئ الفرقُ بين الإجماليّ وما قبضه بيده خطأً في النظام أو نقصاً في حقّه.
    */
   const snap = d.payrollSnapshot;
+  const adv = d.advances;
+  const hasAdvances =
+    !!adv &&
+    (adv.lines.length > 0 ||
+      D(adv.totalDue || 0).gt(0) ||
+      D(adv.totalDeducted || 0).gt(0));
+  const advDeductionAmt = hasAdvances
+    ? round2(D(snap ? (adv!.totalDeducted || adv!.totalDue || 0) : (adv!.totalDue || adv!.totalDeducted || 0)))
+    : D(0);
+
+  const advancesHtml = hasAdvances
+    ? `<div style="margin-top:8px">
+        <div style="font-size:11px;font-weight:800;margin-bottom:4px;color:#8A1F11">السلف والاستقطاعات لشهر ${esc(d.period)}:</div>
+        ${
+          adv!.lines.length > 0
+            ? docTableV2(
+                [
+                  { key: "voucher", label: "رقم السند / السلفة", width: 130 },
+                  { key: "desc", label: "البيان / التصنيف", width: 220 },
+                  { key: "deducted", label: snap ? "المستقطع فعلياً" : "المستحق للاستقطاع", width: 120, color: "#B42318" },
+                  { key: "rem", label: "المتبقي", width: 110 },
+                ],
+                adv!.lines.map((l) => ({
+                  voucher: l.voucherNumber || (l.id != null ? `ADV-${l.id}` : "—"),
+                  desc: [
+                    l.sourceType === "INSTALLMENT_LOAN"
+                      ? "قسط قرض"
+                      : l.sourceType === "OTHER_DEDUCTION"
+                        ? "ذمة أخرى"
+                        : "سلفة راتبية",
+                    l.note || "",
+                  ]
+                    .filter(Boolean)
+                    .join(" — "),
+                  deducted: `−${fmt(l.deductedInRun ?? l.deducted ?? l.dueAmount ?? l.amount ?? "0")}`,
+                  rem: l.remaining != null ? fmt(l.remaining) : "—",
+                })),
+                { hideIndex: true },
+              )
+            : `<div style="padding:6px 12px;border:1px solid #FECACA;border-radius:4px;background:#FEF2F2;font-size:10.5px;font-weight:700;color:#991B1B">إجمالي السلف المستقطعة / المستحقة: −${esc(fmt(advDeductionAmt.toFixed(2)))} د.ع</div>`
+        }
+      </div>`
+    : "";
+
   const frozenNote = snap
     ? `<div style="margin-top:8px;padding:6px 14px;border:1px dashed #1D4ED8;border-radius:4px;background:#EFF6FF">
           <span style="font-size:10.75px;font-weight:800;color:#1D4ED8">الشهر ${snap.status === "paid" ? "مدفوع" : "معتمد"} — الأرقام من المسيّر: </span>
@@ -228,11 +296,18 @@ export function printAttendanceStatement(d: AttendanceStatementData, days: State
   /*
    * المستحقّ من الخادم بأساسه — لا مجموعَ حساب الحضور دائماً: المُعفى (راتبٌ ثابت) يُطبَع
    * له راتبُه لا صفرُ بصماته، ومن كان الأجر بالحضور معطَّلاً عنه يُطبَع له ما سيُصرف فعلاً.
+   * وفي الشهر المجمّد نعرض الصافي الحقيقي `snap.net` بعد السلف والاستقطاعات.
    */
-  const dueAmount = d.amountDue ?? String(Number(d.totals.basePay) + Number(d.totals.overtimePay));
-  const dueLabel =
-    d.dueBasis === "payrollSnapshot"
-      ? `الأجر المستحقّ عن الشهر (من مسيّر ${d.payrollSnapshot?.status === "paid" ? "مدفوع" : "معتمد"})`
+  const grossDueAmount = d.amountDue ?? String(Number(d.totals.basePay) + Number(d.totals.overtimePay));
+  const netFinalAmount = snap
+    ? snap.net
+    : advDeductionAmt.gt(0)
+      ? round2(D(grossDueAmount).minus(advDeductionAmt)).toFixed(2)
+      : grossDueAmount;
+  const dueLabel = snap
+    ? `الصافي المستحقّ / المصروف (من مسيّر ${snap.status === "paid" ? "مدفوع" : "معتمد"})`
+    : advDeductionAmt.gt(0)
+      ? "صافي المستحقّ المتوقع بعد السلف والاستقطاعات"
       : d.dueBasis === "exempt"
         ? "الراتب الثابت المستحقّ عن الشهر (لا يخضع للحضور)"
         : d.dueBasis === "fixedSalary"
@@ -240,8 +315,8 @@ export function printAttendanceStatement(d: AttendanceStatementData, days: State
           : d.dueBasis === "hourly"
             ? "الأجر المستحقّ عن الشهر (بالساعة من سجلّ الحضور)"
             : "الأجر المستحقّ عن الشهر (أساس + أوفر تايم)";
-  const grand = grandTotalBar(dueLabel, fmt(dueAmount), { big: true });
-  const tafqit = tafqitLine(formatArabicMoneyWords(dueAmount));
+  const grand = grandTotalBar(dueLabel, fmt(netFinalAmount), { big: true });
+  const tafqit = tafqitLine(formatArabicMoneyWords(D(netFinalAmount).abs().toFixed(2)));
 
   const signatures = `<div style="margin-top:26px;display:flex;justify-content:space-between;gap:24px">
     ${["الموظف", "مسؤول الموارد البشرية", "المدير المفوَّض"]
@@ -255,9 +330,81 @@ export function printAttendanceStatement(d: AttendanceStatementData, days: State
   </div>
   <div style="margin-top:10px;font-size:9.75px;color:#8B8E89">كشفُ احتسابٍ من سجلّ البصمات — الصرف عبر مسيّر الرواتب الشهري باعتماده المزدوج.</div>`;
 
-  const body = `${pageBodyOpen()}${header}${cards}${table}${otNote}${exemptNote}${frozenNote}${reviewNote}${grand}${tafqit}${signatures}${pageBodyClose()}${pageFooter(
+  const body = `${pageBodyOpen()}${header}${cards}${table}${otNote}${exemptNote}${frozenNote}${advancesHtml}${reviewNote}${grand}${tafqit}${signatures}${pageBodyClose()}${pageFooter(
     d.settings,
     { rightText: `REF ATT/${d.period}/EMP-${d.employeeId}` },
   )}`;
   return openPrintWindow(wrapA4Doc(`كشف حضور ${d.employeeName} — ${d.period}`, body));
+}
+
+export function buildAttendanceStatementThermalDoc(
+  d: AttendanceStatementData,
+  _days?: StatementDay[],
+): PrintDoc {
+  const snap = d.payrollSnapshot;
+  const adv = d.advances;
+  const grossDue = d.amountDue ?? String(Number(d.totals.basePay) + Number(d.totals.overtimePay));
+  const advAmt = adv
+    ? round2(D(snap ? (adv.totalDeducted || adv.totalDue || 0) : (adv.totalDue || adv.totalDeducted || 0)))
+    : D(0);
+  const netFinal = snap
+    ? snap.net
+    : advAmt.gt(0)
+      ? round2(D(grossDue).minus(advAmt)).toFixed(2)
+      : grossDue;
+
+  const meta: string[] = [
+    `الموظف: ${d.employeeName} (EMP-${d.employeeId})`,
+    `الشهر: ${d.period} (${d.from} ← ${d.to})`,
+    ...(d.branchName ? [`الفرع: ${d.branchName}`] : []),
+    ...(d.position ? [`الوظيفة: ${d.position}`] : []),
+    `ساعات الدوام المطلوبة: ${fmt(d.totals.scheduledHours)} س`,
+    `الساعات المدفوعة: ${fmt(d.totals.payableHours)} س`,
+    ...(Number(d.totals.overtimeHours) > 0 ? [`العمل الإضافي: ${fmt(d.totals.overtimeHours)} س`] : []),
+    ...(d.totals.absentDays > 0 ? [`أيام الغياب: ${d.totals.absentDays} يوم`] : []),
+    ...(snap ? [`الحالة: مسيّر ${snap.status === "paid" ? "مدفوع" : "معتمد"} (مجمّد)`] : []),
+  ];
+
+  const rows: string[][] = [
+    ["إجمالي الأجر المستحق", `${fmt(snap ? snap.gross : grossDue)} د.ع`],
+    ...(snap && D(snap.overtime).gt(0) ? [["العمل الإضافي", `+${fmt(snap.overtime)} د.ع`]] : []),
+    ...(snap && D(snap.commission).gt(0) ? [["العمولة", `+${fmt(snap.commission)} د.ع`]] : []),
+    ...(snap && D(snap.deductions).gt(0) ? [["استقطاعات المسيّر", `−${fmt(snap.deductions)} د.ع`]] : []),
+    ...(adv?.lines ?? []).map((l) => [
+      `سلفة ${l.voucherNumber || (l.id != null ? `#${l.id}` : "")}`,
+      `−${fmt(l.deductedInRun ?? l.deducted ?? l.dueAmount ?? l.amount ?? "0")} د.ع`,
+    ]),
+  ];
+
+  return {
+    kind: "opening",
+    title: "ملخص كشف الحضور والراتب",
+    subtitle: `شهر ${d.period}`,
+    meta,
+    columns: ["البند", "القيمة"],
+    rows,
+    totals: [
+      ...(advAmt.gt(0) ? [{ label: "إجمالي السلف والاستقطاعات", value: `−${fmt(advAmt.toFixed(2))} د.ع` }] : []),
+      {
+        label: snap ? "الصافي المصروف / المعتمد" : advAmt.gt(0) ? "الصافي المتوقع بعد السلف" : "الأجر المستحق",
+        value: `${fmt(netFinal)} د.ع`,
+        emphasize: true,
+      },
+      { label: "تفقيط المبلغ", value: formatArabicMoneyWords(D(netFinal).abs().toFixed(2)) },
+    ],
+    barcodeSet: {
+      qrPayload: `ATT:${d.period}:EMP-${d.employeeId}`,
+      barcode128: `ATT-${d.period.replace("-", "")}-E${d.employeeId}`,
+      displayLabel: `كشف حضور ${d.period} — ${d.employeeName}`,
+    },
+    footer: "توقيع الموظف بالاطّلاع: ____________________",
+  };
+}
+
+export async function printAttendanceStatementThermal(
+  d: AttendanceStatementData,
+  days?: StatementDay[],
+  options?: PrintWindowOptions,
+): Promise<PrintResult> {
+  return printDoc(buildAttendanceStatementThermalDoc(d, days), options);
 }

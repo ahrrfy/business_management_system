@@ -14,8 +14,8 @@ import {
 } from "./digitalReconciliation";
 import {
   getStandaloneDisbursedLinesMap,
-  STANDALONE_COMMISSION_DISBURSED_MARKER,
 } from "./disbursement";
+import { OWNER_DEFERRED_COMMISSIONS_MARKER } from "./period";
 
 export interface CommissionPayrollReadiness {
   digitalPayoutHold?: DigitalCommissionPayoutHold | null;
@@ -101,9 +101,8 @@ async function commissionPayrollReadiness(
       paidMap.has(Number(l.id)),
     ).length;
     standaloneDisbursed =
-      String(run.notes ?? "").includes(STANDALONE_COMMISSION_DISBURSED_MARKER) ||
-      (positiveLineCount > 0 &&
-        standaloneDisbursedLineCount >= positiveLineCount);
+      positiveLineCount > 0 &&
+      standaloneDisbursedLineCount >= positiveLineCount;
   }
 
   const required = activeEligibleCount > 0;
@@ -131,8 +130,7 @@ async function commissionPayrollReadiness(
   };
 }
 
-/** وسم محفوظ في ملاحظات مسيّر الرواتب يثبت قرار المالك الصريح بتأجيل العمولات وصرف الرواتب الأساسية منفصلة. */
-export const OWNER_DEFERRED_COMMISSIONS_MARKER = "[COMMISSIONS_DEFERRED_BY_OWNER]";
+export { OWNER_DEFERRED_COMMISSIONS_MARKER };
 
 /** قراءة بلا قفل لتقرير جاهزية إقفال الشهر. */
 export function getCommissionPayrollReadiness(runner: DB | Tx, period: string) {

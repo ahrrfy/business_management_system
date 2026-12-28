@@ -49,6 +49,7 @@ export function AdvanceGrantDialog({
   const [execMode, setExecMode] = useState<
     "REQUEST_AND_DISBURSE" | "REQUEST_ONLY"
   >("REQUEST_AND_DISBURSE");
+  const [printMode, setPrintMode] = useState<"thermal" | "a4">("thermal");
   const [rail, setRail] = useState<EmployeePaymentRailValue>(() =>
     createInitialEmployeePaymentRailValue(isOwner),
   );
@@ -136,7 +137,7 @@ export function AdvanceGrantDialog({
       onClose();
       onDone();
       const rid = (res as { receiptId?: number | null })?.receiptId;
-      if (res.status === "DISBURSED" && rid) await printVoucher(rid);
+      if (res.status === "DISBURSED" && rid) await printVoucher(rid, undefined, printMode);
     },
     onError: (err) => notify.err(err),
   });
@@ -334,6 +335,20 @@ export function AdvanceGrantDialog({
               maxLength={200}
             />
           </div>
+          {execMode === "REQUEST_AND_DISBURSE" && !nonOwnerFallbackToPending && (
+            <div>
+              <Label htmlFor="adv-print-mode">صيغة طباعة سند الصرف بعد الاعتماد</Label>
+              <AppSelect
+                id="adv-print-mode"
+                className={`${selectClsSm} w-full h-9 mt-1`}
+                value={printMode}
+                onValueChange={(v) => setPrintMode(v as "thermal" | "a4")}
+              >
+                <option value="thermal">إيصال حراري 80مم (الافتراضي للمنفذ)</option>
+                <option value="a4">مستند رسمي A4</option>
+              </AppSelect>
+            </div>
+          )}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>

@@ -24,9 +24,9 @@ import { toExcelMoney } from "@/lib/payrollAccrual";
 import { monthlyAttendanceExportRows } from "@/lib/reportFinancialPresentation";
 import { iqd } from "@/lib/hr/ui";
 import { D } from "@/lib/money";
-import { printMonthlyAttendance } from "@/lib/printing/printMonthlyAttendance";
+import { printMonthlyAttendance, printMonthlyAttendanceThermal } from "@/lib/printing/printMonthlyAttendance";
 import { trpc } from "@/lib/trpc";
-import { CalendarDays, FileSpreadsheet, Printer, TriangleAlert } from "lucide-react";
+import { CalendarDays, FileSpreadsheet, Printer, Receipt, TriangleAlert } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "wouter";
 
@@ -67,13 +67,33 @@ export default function MonthlyAttendanceReport() {
     );
   }, [d?.rows, search]);
 
+  const rowAdvanceAmount = (r: (typeof filteredRows)[number]): string => {
+    const ext = r as {
+      advances?: { totalDue?: string; totalDeducted?: string };
+      advancesDue?: string;
+      advancesDeducted?: string;
+      advanceDeduction?: string;
+    };
+    return ext.advancesDeducted ?? ext.advances?.totalDeducted ?? ext.advancesDue ?? ext.advances?.totalDue ?? ext.advanceDeduction ?? "0";
+  };
+
+  const rowNetAmount = (r: (typeof filteredRows)[number]): string => {
+    const ext = r as { netPayable?: string; netDue?: string; payrollNet?: string };
+    if (ext.netPayable != null) return ext.netPayable;
+    if (ext.netDue != null) return ext.netDue;
+    if (ext.payrollNet != null) return ext.payrollNet;
+    const adv = D(rowAdvanceAmount(r));
+    return adv.gt(0) ? D(r.totalDue || 0).minus(adv).toFixed(2) : String(r.totalDue || "0");
+  };
+
   const filteredTotals = useMemo(() => {
     if (!d) return null;
-    if (!search.trim()) return d.totals;
     let payableHours = D(0);
     let overtimeHours = D(0);
     let restWorkedHours = D(0);
     let totalDue = D(0);
+    let advancesDue = D(0);
+    let netPayable = D(0);
     let absentDays = 0;
     let reviewDays = 0;
     let exempt = 0;
@@ -83,6 +103,8 @@ export default function MonthlyAttendanceReport() {
       overtimeHours = overtimeHours.plus(D(r.overtimeHours || 0));
       restWorkedHours = restWorkedHours.plus(D(r.restWorkedHours || 0));
       totalDue = totalDue.plus(D(r.totalDue || 0));
+      advancesDue = advancesDue.plus(D(rowAdvanceAmount(r)));
+      netPayable = netPayable.plus(D(rowNetAmount(r)));
       absentDays += Number(r.absentDays || 0);
       reviewDays += Number(r.reviewDays || 0);
       if (r.dueBasis === "exempt") exempt += 1;
@@ -95,12 +117,15 @@ export default function MonthlyAttendanceReport() {
       overtimeHours: overtimeHours.toFixed(2),
       restWorkedHours: restWorkedHours.toFixed(2),
       totalDue: totalDue.toFixed(2),
+      advancesDue: advancesDue.toFixed(2),
+      netPayable: netPayable.toFixed(2),
       absentDays,
       reviewDays,
       exempt,
       withoutSchedule,
     };
-  }, [d, filteredRows, search]);
+  }, [d, filteredRows]);
+  const hasAnyAdvances = D(filteredTotals?.advancesDue ?? 0).gt(0);
   /**
    * أعمدة الحضور الشهريّ + ذيل المجاميع.
    * ⚠️ «المجموع (N موظفاً)» كان خليّةً مدموجة بـ`colSpan={3}`؛ الذيل هنا لكل عمود،
@@ -176,6 +201,37 @@ export default function MonthlyAttendanceReport() {
       footer: () => (filteredTotals ? <span className="font-bold">{iqd(filteredTotals.totalDue)}</span> : null),
       meta: { kind: "money" },
     },
+    ...(hasAnyAdvances
+      ? ([
+          {
+            id: "advances",
+            header: "السلف والاستقطاعات",
+            accessorFn: (r) => Number(rowAdvanceAmount(r)),
+            cell: ({ row }) => {
+              const v = D(rowAdvanceAmount(row.original));
+              return v.gt(0) ? (
+                <span className="text-money-negative font-medium">−{iqd(v.toFixed(2))}</span>
+              ) : (
+                "—"
+              );
+            },
+            footer: () =>
+              filteredTotals ? (
+                <span className="text-money-negative font-bold">−{iqd(filteredTotals.advancesDue)}</span>
+              ) : null,
+            meta: { kind: "money" },
+          },
+          {
+            id: "netPayable",
+            header: "الصافي بعد السلف",
+            accessorFn: (r) => Number(rowNetAmount(r)),
+            cell: ({ row }) => <span className="font-bold">{iqd(rowNetAmount(row.original))}</span>,
+            footer: () =>
+              filteredTotals ? <span className="font-bold">{iqd(filteredTotals.netPayable)}</span> : null,
+            meta: { kind: "money" },
+          },
+        ] as ColumnDef<(typeof filteredRows)[number], unknown>[])
+      : []),
     {
       id: "reviewDays", header: "بانتظار مراجعة",
       accessorFn: (r) => Number(r.reviewDays),
@@ -185,7 +241,7 @@ export default function MonthlyAttendanceReport() {
       footer: () => (filteredTotals ? (filteredTotals.reviewDays || "—") : null),
       meta: { kind: "number" },
     },
-  ], [filteredTotals]);
+  ], [filteredTotals, hasAnyAdvances]);
 
   return (
     <div className="space-y-4">
@@ -235,15 +291,51 @@ export default function MonthlyAttendanceReport() {
               variant="outline"
               size="sm"
               disabled={!d || filteredRows.length === 0 || !filteredTotals}
-              onClick={() => d && filteredTotals && printMonthlyAttendance({ period: d.period, rows: filteredRows as never, totals: filteredTotals })}
+              onClick={() =>
+                d &&
+                filteredTotals &&
+                void printMonthlyAttendanceThermal({
+                  period: d.period,
+                  rows: filteredRows.map((r) => ({
+                    ...r,
+                    advancesDue: rowAdvanceAmount(r),
+                    netPayable: rowNetAmount(r),
+                  })) as never,
+                  totals: filteredTotals,
+                })
+              }
             >
-              <Printer aria-hidden className="size-3.5" /> طباعة
+              <Receipt aria-hidden className="size-3.5" /> حراري 80مم
             </Button>
             <Button
               variant="outline"
               size="sm"
               disabled={!d || filteredRows.length === 0 || !filteredTotals}
-              onClick={() => d && filteredTotals && exportRows(monthlyAttendanceExportRows(filteredRows), {
+              onClick={() =>
+                d &&
+                filteredTotals &&
+                printMonthlyAttendance({
+                  period: d.period,
+                  rows: filteredRows.map((r) => ({
+                    ...r,
+                    advancesDue: rowAdvanceAmount(r),
+                    netPayable: rowNetAmount(r),
+                  })) as never,
+                  totals: filteredTotals,
+                })
+              }
+            >
+              <Printer aria-hidden className="size-3.5" /> طباعة A4
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!d || filteredRows.length === 0 || !filteredTotals}
+              onClick={() => d && filteredTotals && exportRows(monthlyAttendanceExportRows(filteredRows).map((row, idx) => ({
+                ...row,
+                advancesDue: toExcelMoney(rowAdvanceAmount(filteredRows[idx]!)),
+                netPayable: toExcelMoney(rowNetAmount(filteredRows[idx]!)),
+              })), {
                 filename: `تقرير الحضور الشهري ${d.period}`,
                 title: `تقرير الحضور الشهري — ${monthLabel(d.period)}`,
                 meta: [
@@ -252,6 +344,12 @@ export default function MonthlyAttendanceReport() {
                   { label: "صافي الساعات المحتسبة", value: filteredTotals.payableHours },
                   { label: "العمل الاضافي", value: filteredTotals.overtimeHours },
                   { label: "ايام غياب", value: String(filteredTotals.absentDays) },
+                  ...(hasAnyAdvances
+                    ? [
+                        { label: "السلف والاستقطاعات", value: iqd(filteredTotals.advancesDue) },
+                        { label: "الصافي بعد السلف", value: iqd(filteredTotals.netPayable) },
+                      ]
+                    : []),
                 ],
                 columns: [
                   { key: "employeeName", header: "الموظف" },
@@ -269,6 +367,12 @@ export default function MonthlyAttendanceReport() {
                   { key: "basePay", header: "الأجر الأساس", money: true },
                   { key: "overtimePay", header: "أجر الإضافيّ", money: true },
                   { key: "totalDue", header: "إجمالي الأجر المستحقّ", money: true },
+                  ...(hasAnyAdvances
+                    ? [
+                        { key: "advancesDue", header: "السلف والاستقطاعات", money: true },
+                        { key: "netPayable", header: "الصافي بعد السلف", money: true },
+                      ]
+                    : []),
                   // مصدرُ الرقم يرافقه في الملف: جدولٌ يخلط أرقاماً مجمَّدة بأخرى حيّة بلا
                   // تمييز يُقرأ كأنه صفٌّ واحد، وفرقُ شهرٍ مصروفٍ عن مسيّره يُقرأ خطأً.
                   {
@@ -287,7 +391,17 @@ export default function MonthlyAttendanceReport() {
                   },
                   { key: "reviewDays", header: "أيام بانتظار مراجعة" },
                 ],
-                totalsRow: { totalDue: toExcelMoney(filteredTotals.totalDue), overtimeHours: Number(filteredTotals.overtimeHours), absentDays: filteredTotals.absentDays },
+                totalsRow: {
+                  totalDue: toExcelMoney(filteredTotals.totalDue),
+                  ...(hasAnyAdvances
+                    ? {
+                        advancesDue: toExcelMoney(filteredTotals.advancesDue),
+                        netPayable: toExcelMoney(filteredTotals.netPayable),
+                      }
+                    : {}),
+                  overtimeHours: Number(filteredTotals.overtimeHours),
+                  absentDays: filteredTotals.absentDays,
+                },
               })}
             >
               <FileSpreadsheet aria-hidden className="size-3.5" /> تصدير Excel

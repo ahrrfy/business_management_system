@@ -262,7 +262,7 @@ export function OrderQuickViewDrawer({
                 </div>
 
                 <div className="flex justify-between items-center text-muted-foreground">
-                  <span>أجرة التوصيل ({order.governorate ?? "—"}):</span>
+                  <span>أجرة التوصيل ({formatOrderGovernorate(order.governorate) ?? "—"}):</span>
                   {order.deliveryFree ? (
                     <span className="text-[var(--sem-pos)] font-bold">
                       مجاني (تحمل المتجر {money(order.deliveryWaivedAmount)} د.ع)

@@ -950,6 +950,34 @@ export type SalesTarget = typeof salesTargets.$inferSelect;
 
 export type InsertSalesTarget = typeof salesTargets.$inferInsert;
 
+/** هدف مبيعات شهري اختياري على مستوى الفرع (دينار، صافي مبيعات). هدف واحد لكل (فرع × شهر). */
+export const branchSalesTargets = mysqlTable(
+  "branchSalesTargets",
+  {
+    id: bigint("id", { mode: "number" }).autoincrement().primaryKey(),
+    branchId: bigint("branchId", { mode: "number" })
+      .notNull()
+      .references(() => branches.id),
+    period: varchar("period", { length: 7 }).notNull(), // YYYY-MM
+    targetAmount: decimal("targetAmount", {
+      precision: 15,
+      scale: 2,
+    }).notNull(),
+    notes: varchar("notes", { length: 255 }),
+    createdBy: int("createdBy").references(() => users.id),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  },
+  (t) => ({
+    branchPeriodUq: unique("uq_branch_target_period").on(t.branchId, t.period),
+    periodIdx: index("idx_branch_target_period").on(t.period),
+  }),
+);
+
+export type BranchSalesTarget = typeof branchSalesTargets.$inferSelect;
+
+export type InsertBranchSalesTarget = typeof branchSalesTargets.$inferInsert;
+
 /**
  * تشغيلة عمولات شهرية (مسودة → معتمدة) — مرآة مسيّر الرواتب: UNIQUE(period) شركةً كاملةً
  * (يطابق uq_payroll_period كي يلتقطها مسيّر الشهر نفسه)، SOD (المعتمِد ≠ المحتسِب)،

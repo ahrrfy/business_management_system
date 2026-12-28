@@ -11,10 +11,11 @@
 //
 // العنوان: الـ hub لا يَرسم h1 خاصّاً به — كل صفحة مُضمَّنة تَحتفظ بـ PageHeader خاصّها،
 // فلا ازدواج عناوين (شريط تبويبات + PageHeader واحد).
-import React, { Suspense, useEffect, useId, useRef } from "react";
+import React, { Suspense, useCallback, useEffect, useId, useRef, useState } from "react";
 import { useLocation, useSearch } from "wouter";
 import * as TabsPrimitive from "@radix-ui/react-tabs";
 import { motion, useReducedMotion } from "framer-motion";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { trpc } from "@/lib/trpc";
 import { resolveModuleIconSrc } from "@/lib/moduleRegistry";
@@ -123,6 +124,53 @@ export function PageTabs({
     ?? (requested ? visible.find((t) => t.value === tabAliases?.[requested]) : undefined)
     ?? effectiveDefault;
   const activeTriggerRef = useRef<HTMLButtonElement>(null);
+  const tabListRef = useRef<HTMLDivElement>(null);
+  const [scrollState, setScrollState] = useState({ canStart: false, canEnd: false });
+
+  const updateScrollIndicators = useCallback(() => {
+    const el = tabListRef.current;
+    if (!el) return;
+    const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
+    if (maxScroll <= 2) {
+      setScrollState((prev) => (prev.canStart || prev.canEnd ? { canStart: false, canEnd: false } : prev));
+      return;
+    }
+    const offset = Math.abs(el.scrollLeft);
+    const canStart = offset > 2;
+    const canEnd = offset < maxScroll - 2;
+    setScrollState((prev) =>
+      prev.canStart === canStart && prev.canEnd === canEnd ? prev : { canStart, canEnd },
+    );
+  }, []);
+
+  const scrollTabs = useCallback((direction: "start" | "end") => {
+    const el = tabListRef.current;
+    if (!el) return;
+    const step = Math.max(160, Math.round(el.clientWidth * 0.55));
+    // In RTL (dir="rtl"), scrolling toward visual end (left) uses negative delta.
+    const delta = direction === "end" ? -step : step;
+    el.scrollBy({ left: delta, behavior: "smooth" });
+  }, []);
+
+  useEffect(() => {
+    const el = tabListRef.current;
+    if (!el) return;
+    updateScrollIndicators();
+    const onScroll = () => updateScrollIndicators();
+    el.addEventListener("scroll", onScroll, { passive: true });
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(() => updateScrollIndicators());
+      ro.observe(el);
+    } else {
+      window.addEventListener("resize", onScroll);
+    }
+    return () => {
+      el.removeEventListener("scroll", onScroll);
+      ro?.disconnect();
+      window.removeEventListener("resize", onScroll);
+    };
+  }, [updateScrollIndicators, visible.length]);
 
   // On narrow screens the tabs stay on one scrollable row. Deep links can open
   // a tab that starts outside the visible portion, so keep the active trigger
@@ -130,9 +178,10 @@ export function PageTabs({
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
       activeTriggerRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      updateScrollIndicators();
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [active?.value]);
+  }, [active?.value, updateScrollIndicators]);
 
   /*
    * ⚠️ **بعد الخطّافات** (٢/٩/٢٦): كان هذا الحارس فوق `useRef` و`useEffect`. و`visible`
@@ -178,7 +227,7 @@ export function PageTabs({
     ) : null);
 
   return (
-    <TabsPrimitive.Root value={active.value} onValueChange={selectTab} dir="rtl" className="min-w-0 max-w-full space-y-2.5 overflow-x-hidden">
+    <TabsPrimitive.Root value={active.value} onValueChange={selectTab} dir="rtl" className="min-w-0 max-w-full space-y-2.5 overflow-x-clip">
       <div
         data-slot="page-tabs-bar"
         className="flex flex-nowrap items-center gap-1.5 rounded-2xl border border-border/80 bg-muted/65 p-1 backdrop-blur-xl shadow-[inset_0_1px_2px_rgba(15,23,42,0.05),0_1px_2px_rgba(15,23,42,0.03)] dark:bg-[#0e141f]/88 dark:shadow-[inset_0_1px_3px_rgba(0,0,0,0.48),0_1px_0_rgba(255,255,255,0.05)]"
@@ -189,7 +238,19 @@ export function PageTabs({
             <div className="hidden h-4 w-px bg-border/80 sm:block" aria-hidden />
           </>
         )}
+        {scrollState.canStart && (
+          <button
+            type="button"
+            aria-label="تمرير التبويبات للبداية"
+            title="تمرير للبداية"
+            onClick={() => scrollTabs("start")}
+            className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-card/90 text-foreground shadow-xs hover:bg-accent transition-colors"
+          >
+            <ChevronRight className="size-4" aria-hidden />
+          </button>
+        )}
         <TabsPrimitive.List
+          ref={tabListRef}
           aria-label={ariaLabel}
           className="flex min-w-0 flex-1 flex-nowrap items-center gap-1 overflow-x-auto scroll-px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
@@ -215,6 +276,17 @@ export function PageTabs({
             );
           })}
         </TabsPrimitive.List>
+        {scrollState.canEnd && (
+          <button
+            type="button"
+            aria-label="تمرير التبويبات للمزيد"
+            title="المزيد من التبويبات"
+            onClick={() => scrollTabs("end")}
+            className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-card/90 text-foreground shadow-xs hover:bg-accent transition-colors"
+          >
+            <ChevronLeft className="size-4" aria-hidden />
+          </button>
+        )}
         {actions && <div className="shrink-0 ms-auto flex items-center gap-1.5 pe-1">{actions}</div>}
       </div>
       {visible.map((t) => {

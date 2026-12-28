@@ -180,7 +180,7 @@ function SupplierDossierSession({
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
                 <Card className="p-2.5 space-y-0.5">
                   <div className="text-muted-foreground">الرصيد الحالي (د.ع)</div>
-                  <div className={`text-sm font-bold tabular-nums ${iqdBal.gt(0) ? "text-money-negative" : iqdBal.lt(0) ? "text-money-positive" : ""}`} dir="ltr">
+                  <div className={`text-sm font-bold tabular-nums text-right ${iqdBal.gt(0) ? "text-money-negative" : iqdBal.lt(0) ? "text-money-positive" : ""}`} dir="ltr">
                     {fmt(iqdBal.abs().toFixed(2))}
                   </div>
                   <div className="font-semibold text-2xs">{balanceDirectionLabel("SUPPLIER", iqdBal)}</div>
@@ -188,7 +188,7 @@ function SupplierDossierSession({
 
                 <Card className="p-2.5 space-y-0.5">
                   <div className="text-muted-foreground">مرجع الفواتير الدولارية</div>
-                  <div className="text-sm font-bold tabular-nums" dir="ltr">
+                  <div className="text-sm font-bold tabular-nums text-right" dir="ltr">
                     {usdBal.isZero() ? "$0" : `$${fmt(usdBal.abs().toFixed(2))}`}
                   </div>
                   <div className="text-2xs text-muted-foreground">
@@ -198,7 +198,7 @@ function SupplierDossierSession({
 
                 <Card className="p-2.5 space-y-0.5">
                   <div className="text-muted-foreground">دفعات غير مخصصة</div>
-                  <div className="text-sm font-bold tabular-nums" dir="ltr">
+                  <div className="text-sm font-bold tabular-nums text-right" dir="ltr">
                     {fmt(summary?.unallocatedPayments ?? 0)}
                   </div>
                   <div className="text-2xs text-muted-foreground">متاح للتسوية</div>
@@ -206,7 +206,7 @@ function SupplierDossierSession({
 
                 <Card className="p-2.5 space-y-0.5">
                   <div className="text-muted-foreground">غير مدفوع بالأوامر</div>
-                  <div className="text-sm font-bold tabular-nums" dir="ltr">
+                  <div className="text-sm font-bold tabular-nums text-right" dir="ltr">
                     {fmt(summary?.unpaid ?? 0)}
                   </div>
                   <div className="text-2xs text-muted-foreground">{s.city ?? "—"}</div>

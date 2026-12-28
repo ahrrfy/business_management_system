@@ -57,6 +57,8 @@ const uiState = vi.hoisted(() => ({
   resolveExpiredMutateAsync: vi.fn(async () => ({ action: "CANCEL" })),
   reverseItemMutate: vi.fn(),
   remediateRetroMutate: vi.fn(),
+  cancelOrphanMutate: vi.fn(),
+  cancelTermMutate: vi.fn(),
   auditRefetch: vi.fn(async () => ({})),
   notifyOk: vi.fn(),
   notifyErr: vi.fn(),
@@ -512,6 +514,20 @@ vi.mock("@/lib/trpc", () => ({
       remediateRetroactiveTermination: {
         useMutation: () => ({
           mutate: uiState.remediateRetroMutate,
+          isPending: false,
+        }),
+      },
+      cancelOrphanPendingTerminations: {
+        useMutation: () => ({
+          mutate: uiState.cancelOrphanMutate,
+          isPending: false,
+        }),
+      },
+    },
+    promotions: {
+      cancelTermination: {
+        useMutation: () => ({
+          mutate: uiState.cancelTermMutate,
           isPending: false,
         }),
       },
@@ -1016,11 +1032,11 @@ describe("HR Advances, Payroll, Termination & Remediation UI E2E (Layer 1)", () 
     expect(text).toContain("معاينة تجريبية بلا حفظ");
     expect(text).toContain("1. السلف غير المصروفة والمنتهية");
     expect(text).toContain("2. بنود رواتب بعد الإنهاء");
-    expect(text).toContain("3. معفى حضور دون دوام");
-    expect(text).toContain("4. طلبات إنهاء الخدمة المعلقة / بأثر رجعي");
+    expect(text).not.toMatch(/معفى حضور دون دوام/);
+    expect(text).toContain("3. طلبات إنهاء الخدمة المعلقة / بأثر رجعي");
     expect(text).toContain("114,000");
     expect(text).toContain("540,000");
-    expect(host.querySelectorAll('[data-testid="ui-datatable"]')).toHaveLength(4);
+    expect(host.querySelectorAll('[data-testid="ui-datatable"]')).toHaveLength(3);
 
     // Open PayrollItemRemediationDialog and submit -> confirm() called
     const reverseBtn = Array.from(host.querySelectorAll("button")).find((b) =>

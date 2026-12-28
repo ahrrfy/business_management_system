@@ -566,6 +566,32 @@ export async function requestEmployeeLoan(
           terms.installmentsCount,
         );
       }
+      const [existingPendingInstallment] = await tx
+        .select({
+          id: employeeLoanRequests.id,
+          status: employeeLoanRequests.status,
+          amount: employeeLoanRequests.amount,
+        })
+        .from(employeeLoanRequests)
+        .where(
+          and(
+            eq(employeeLoanRequests.employeeId, input.employeeId),
+            inArray(employeeLoanRequests.status, ["PENDING", "APPROVED"]),
+            gt(employeeLoanRequests.installmentsCount, 1),
+          ),
+        )
+        .for("update")
+        .limit(1);
+      if (existingPendingInstallment) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "يوجد طلب قرض مقسّط معلّق بالفعل لهذا الموظف",
+            why: `طلب القرض #${existingPendingInstallment.id} (${existingPendingInstallment.status === "APPROVED" ? "معتمد بانتظار الصرف" : "قيد المراجعة"}) بمبلغ ${existingPendingInstallment.amount} د.ع لم يُحسم بعد`,
+            doThis: "اصرف طلب القرض المعلّق الحالي أو ألغِه قبل تقديم طلب قرض مقسّط جديد",
+          }),
+        });
+      }
       branchId = Number(emp.branchId);
     }
     assertLegacyBranchMatchesEmployee(input.branchId, branchId);

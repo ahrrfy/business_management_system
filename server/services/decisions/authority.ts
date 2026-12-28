@@ -118,7 +118,10 @@ export const DECISION_OPERATION_PATHS: Readonly<
     APPROVE: ["yearEnd.approveReopen"],
     REJECT: ["yearEnd.rejectReopen"],
   },
-  "gifts.request": { APPROVE: ["gifts.approveGift"] },
+  "gifts.request": {
+    APPROVE: ["gifts.approveGift"],
+    REJECT: ["gifts.cancelGift"],
+  },
   "delivery.fulfillment.review": {
     OPEN: ["delivery.fulfillment.aftercare.approve"],
   },
@@ -144,13 +147,20 @@ export const DECISION_OPERATION_PATHS: Readonly<
     OPEN: ["stocktakes.approve"],
   },
   "digitalCards.lossRefund": {
-    OPEN: ["digitalCards.reversal.lossRefund", "digitalCards.reversal.rejectLossRefund"],
+    OPEN: ["digitalCards.reversal.lossRefund"],
+    REJECT: ["digitalCards.reversal.rejectLossRefund"],
   },
   "hrEnterprise.penalty": {
-    OPEN: ["hrEnterprise.penalties.approve"],
+    APPROVE: ["hrEnterprise.penalties.approve"],
+    REJECT: ["hrEnterprise.penalties.cancel"],
   },
   "hrEnterprise.contract": {
-    OPEN: ["hrEnterprise.contracts.approve"],
+    APPROVE: ["hrEnterprise.contracts.approve"],
+    REJECT: [
+      getOperationPermission("hrEnterprise.contracts.cancel")
+        ? "hrEnterprise.contracts.cancel"
+        : "hrEnterprise.contracts.terminate",
+    ],
   },
 };
 

@@ -540,6 +540,7 @@ export default function AnomalyWatch() {
   }
 
   return (
+    <div className="[&_.workspace-status-bar]:flex-wrap [&_.workspace-status-bar]:gap-y-1 [&_.workspace-status-bar]:py-1.5">
     <ReportShell
       title="رقيب الشذوذ"
       description="كواشف رقابية حتمية لرصد البيع دون الكلفة والخصومات والمرتجعات والعجوزات وفجوات الترقيم."
@@ -1009,5 +1010,6 @@ export default function AnomalyWatch() {
         />
       )}
     </ReportShell>
+    </div>
   );
 }

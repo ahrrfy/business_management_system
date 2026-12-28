@@ -342,8 +342,8 @@ describe("PR #9: HR, Payroll <-> Commissions Non-Interference, Clawback Math & D
         "utf8",
       );
 
-      // Inactive commissionPlans (isActive = false) excluded in loadEligible
-      expect(engineSrc).toContain("eq(commissionPlans.isActive, true)");
+      // Inactive commissionPlans (isActive = false) remain eligible for already-assigned employees (deactivation only stops new assignments)
+      expect(engineSrc).not.toContain("eq(commissionPlans.isActive, true)");
 
       // Digital cards & subscriptions excluded via both digitalSaleDetails AND products.productType IN ('DIGITAL_CARD', 'DIGITAL')
       expect(baseSrc).toContain("IN ('DIGITAL_CARD', 'DIGITAL')");
@@ -478,7 +478,8 @@ describe("PR #9: HR, Payroll <-> Commissions Non-Interference, Clawback Math & D
       expect(promoSrc).toContain("export async function updatePendingTermination");
       expect(promoSrc).toContain("export async function cancelPendingTermination");
       expect(promoSrc).toContain("export async function reverseApprovedPromotion");
-      expect(promoSrc).toContain('employmentStatus: "active"');
+      // Wave 1.2: cancelPendingTermination must NOT mutate employees.employmentStatus back to "active"
+      expect(promoSrc).not.toContain('employmentStatus: "active"');
       expect(promoSrc).toContain("!recognizer.isOwner");
     });
   });

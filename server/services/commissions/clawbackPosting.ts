@@ -1046,6 +1046,7 @@ export async function materializeCommissionClawbacksTx(
     }>;
     empBranchById: ReadonlyMap<number, number | null>;
     actorUserId: number;
+    runVersion?: number;
   },
 ): Promise<number[]> {
   const createdAdvanceIds: number[] = [];
@@ -1057,7 +1058,11 @@ export async function materializeCommissionClawbacksTx(
     const branchId = Number(
       line.branchId ?? params.empBranchById.get(empId) ?? 1,
     );
-    const dedupeKey = `COMMISSION_CLAWBACK:${params.runId}:${line.id}`;
+    const versionSuffix =
+      params.runVersion != null && params.runVersion > 1
+        ? `:V${params.runVersion}`
+        : "";
+    const dedupeKey = `COMMISSION_CLAWBACK:${params.runId}:${line.id}${versionSuffix}`;
 
     const postingSourceComponents: PostingSourceComponents = {
       roleDebits: { EMPLOYEE_ADVANCES: clawbackAmount },

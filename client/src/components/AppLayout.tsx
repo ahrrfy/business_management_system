@@ -686,10 +686,12 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
         </SheetContent>
       </Sheet>
 
-      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-        <BroadcastTicker />
-        <div className="px-2.5 pt-1.5 md:px-3.5 md:pt-2 empty:hidden">
-          <PushNotificationPrompt />
+      <div className="flex-1 flex flex-col min-w-0 xl:overflow-hidden overflow-x-clip">
+        <div className="shrink-0 relative z-30">
+          <BroadcastTicker />
+          <div className="px-2.5 pt-1.5 md:px-3.5 md:pt-2 empty:hidden">
+            <PushNotificationPrompt />
+          </div>
         </div>
         <main ref={mainRef} tabIndex={-1} className={cn("app-main flex-1 p-2.5 md:p-3.5 pb-24 lg:pb-6 overflow-auto outline-none", loc === "/" && "lg:p-0 lg:pb-0 lg:overflow-hidden")}>
           {loc === "/" ? (

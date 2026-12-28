@@ -158,6 +158,18 @@ export const hrEnterpriseRouter = router({
       .mutation(({ input, ctx }) =>
         penaltySvc.waiveRemainingPenalty(toActor(ctx), input),
       ),
+
+    resolveHistoricalAttestation: ownerHrWrite
+      .input(
+        z.object({
+          id: z.number().int().positive(),
+          resolution: z.enum(["MARK_APPLIED_HISTORICAL", "CANCEL_DRAFT"]),
+          note: z.string().trim().min(5).max(500),
+        }),
+      )
+      .mutation(({ input, ctx }) =>
+        penaltySvc.resolveHistoricalPenaltyAttestation(toActor(ctx), input),
+      ),
   }),
 
   // —— عقود العمل ومتابعة فترة التجربة ——
@@ -209,6 +221,10 @@ export const hrEnterpriseRouter = router({
     terminate: hrWrite
       .input(z.object({ id: z.number().int().positive(), reason: z.string().nullish(), cancelScheduledOnly: z.boolean().optional() }))
       .mutation(({ input, ctx }) => contractSvc.terminateEmployeeContract(toActor(ctx), input.id, input.reason, input.cancelScheduledOnly)),
+
+    cancel: hrWrite
+      .input(z.object({ id: z.number().int().positive(), reason: z.string().trim().min(3).max(500) }))
+      .mutation(({ input, ctx }) => contractSvc.cancelDraftEmployeeContract(toActor(ctx), input.id, input.reason)),
 
     probationAlerts: hrRead
       .input(z.object({ withinDays: z.number().int().min(1).max(90).optional() }).optional())

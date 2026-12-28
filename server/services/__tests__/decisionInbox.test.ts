@@ -176,13 +176,13 @@ describe("التغطية مقابل السجل", () => {
 });
 
 describe("decisions.decide — الافعال غير المدعومة ترفض قبل بلوغ الخدمة (P1)", () => {
-  it("رفض هدية (تعتمد فقط) يرفض بالبوابة لا ينفذ الاعتماد، والهدية تبقى معلقة", async () => {
+  it("رفض هدية معلّقة من صندوق القرارات يُلغيها ولا يصرف مخزوناً", async () => {
     const giftId = await pendingGift(true);
     const manager = await caller(MANAGER);
-    await expect(manager.decisions.decide({ kind: "gifts.request.approve", id: giftId, action: "REJECT", clientRequestId: randomUUID(), reason: "لا نهدي هذا الصنف" }))
-      .rejects.toThrow(/لا يدعم فعل «رفض»/);
+    const res = await manager.decisions.decide({ kind: "gifts.request.approve", id: giftId, action: "REJECT", clientRequestId: randomUUID(), reason: "لا نهدي هذا الصنف" });
+    expect(res.outcome).toBe("DECIDED");
     const [gift] = await db().select({ status: s.giftVouchers.status }).from(s.giftVouchers).where(eq(s.giftVouchers.id, giftId));
-    expect(gift!.status).toBe("PENDING_APPROVAL");
+    expect(gift!.status).toBe("CANCELLED");
     const [stock] = await db().select({ q: s.branchStock.quantity }).from(s.branchStock).where(and(eq(s.branchStock.variantId, 1), eq(s.branchStock.branchId, 1)));
     expect(Number(stock!.q)).toBe(10);
   });
@@ -546,7 +546,7 @@ describe("decisions.inbox — الصف يعرض ما يقرر عليه", () => {
 
     const row2 = (await owner.decisions.inbox()).rows.find((r) => r.kind === "expense.approve" && r.id === expense2.id);
     expect(row2).toBeDefined();
-    expect(row2!.title).toBe("مصروف مواصلات/شحن · CASH");
+    expect(row2!.title).toBe("مصروف مواصلات/شحن · نقدي");
     expect(row2!.subkind).toBe("مواصلات/شحن");
     expect(row2!.summaryItems.some((item) => item.label.startsWith("مركز التكلفة:"))).toBe(false);
 
@@ -565,7 +565,7 @@ describe("decisions.inbox — الصف يعرض ما يقرر عليه", () => {
 
     const row3 = (await owner.decisions.inbox()).rows.find((r) => r.kind === "expense.approve" && r.id === expense3.id);
     expect(row3).toBeDefined();
-    expect(row3!.title).toBe("مصروف مواصلات/شحن · سيارة النقل · CASH");
+    expect(row3!.title).toBe("مصروف مواصلات/شحن · سيارة النقل · نقدي");
     expect(row3!.subkind).toBe("مواصلات/شحن");
     expect(row3!.summaryItems.some((item) => item.label === "مركز التكلفة: سيارة النقل")).toBe(true);
 
@@ -584,7 +584,7 @@ describe("decisions.inbox — الصف يعرض ما يقرر عليه", () => {
 
     const row4 = (await owner.decisions.inbox()).rows.find((r) => r.kind === "expense.approve" && r.id === expense4.id);
     expect(row4).toBeDefined();
-    expect(row4!.title).toBe("مصروف مواصلات/شحن · CASH");
+    expect(row4!.title).toBe("مصروف مواصلات/شحن · نقدي");
     expect(row4!.summaryItems.some((item) => item.label.startsWith("مركز التكلفة:"))).toBe(false);
     expect(row4!.summaryItems.some((item) => item.label === "بلا وصف")).toBe(true);
     expect(row4!.summaryItems.some((item) => item.label === "المرجع: REF-99")).toBe(true);

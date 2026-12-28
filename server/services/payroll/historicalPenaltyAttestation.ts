@@ -17,6 +17,7 @@ import { assertSalaryReceiptEvidence, readSalarySettlementEvidence } from "./set
 
 /** This is evidence of an external statement, not a payroll or cash correction. */
 export const HISTORICAL_PENALTY_ATTESTATION = "payroll.historicalPenalty.attest";
+export const HISTORICAL_PENALTY_RESOLUTION = "payroll.historicalPenalty.resolved";
 const ENTITY = "payrollHistoricalPenalty";
 const VERSION = "payroll-historical-penalty-attestation.v1";
 const RECORDER = "External owner confirmation recorded by operator";

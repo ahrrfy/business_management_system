@@ -225,6 +225,7 @@ export function PenaltyCancelDialog({
       await Promise.all([
         utils.hrEnterprise.penalties.list.invalidate({ employeeId }),
         utils.payroll.list.invalidate(),
+        utils.decisions?.inbox?.invalidate?.(),
       ]);
     },
     onError: (err) => notify.err(err),
@@ -276,6 +277,157 @@ export function PenaltyCancelDialog({
             }}
           >
             {cancelMut.isPending ? ACTION_LABELS.saving : "تأكيد إلغاء القرار"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function PenaltyResolveHistoricalDialog({
+  target,
+  onClose,
+  employeeId,
+}: {
+  target: {
+    id: number;
+    decisionNumber: string;
+    period: string;
+    deductionAmount: string;
+  } | null;
+  onClose: () => void;
+  employeeId: number;
+}) {
+  const utils = trpc.useUtils();
+  const [resolution, setResolution] = useState<"MARK_APPLIED_HISTORICAL" | "CANCEL_DRAFT">(
+    "MARK_APPLIED_HISTORICAL",
+  );
+  const [note, setNote] = useState("");
+  const resolveMut = trpc.hrEnterprise.penalties.resolveHistoricalAttestation.useMutation({
+    onSuccess: async (_result, variables) => {
+      notify.ok(
+        variables.resolution === "MARK_APPLIED_HISTORICAL"
+          ? "تم تثبيت المطابقة التاريخية وإغلاق القرار دون خصم مكرر"
+          : "تم إلغاء المسودة التاريخية بنجاح",
+      );
+      setNote("");
+      onClose();
+      await Promise.all([
+        utils.hrEnterprise.penalties.list.invalidate({ employeeId }),
+        utils.payroll.list.invalidate(),
+        utils.decisions?.inbox?.invalidate?.(),
+      ]);
+    },
+    onError: (err) => notify.err(err),
+  });
+
+  const canSubmit = target != null && note.trim().length >= 5 && !resolveMut.isPending;
+
+  return (
+    <Dialog
+      open={target != null}
+      onOpenChange={(next) => {
+        if (!next && !resolveMut.isPending) {
+          setNote("");
+          onClose();
+        }
+      }}
+    >
+      <DialogContent className="sm:max-w-lg" dir="rtl">
+        <DialogHeader>
+          <DialogTitle>حسم المطابقة التاريخية — قرار {target?.decisionNumber}</DialogTitle>
+        </DialogHeader>
+        <div className="space-y-3 py-2 text-sm">
+          {target && (
+            <div className="rounded border p-3 space-y-1 text-xs">
+              <div>
+                فترة الإقرار التاريخي: <span dir="ltr">{target.period}</span>
+              </div>
+              <div>
+                مبلغ القرار: <span dir="ltr">{iqd(target.deductionAmount)}</span>
+              </div>
+              <p className="text-muted-foreground pt-1">
+                يُنهي هذا الإجراء حالة المسودة المعلقة للإقرار التاريخي دون إنشاء خصم مكرر في مسير الرواتب أو تعديل القيود السابقة.
+              </p>
+            </div>
+          )}
+
+          <div className="space-y-2" role="radiogroup" aria-label="إجراء حسم المطابقة التاريخية">
+            <label className="flex items-start gap-2 rounded border p-2.5 cursor-pointer text-xs">
+              <input
+                type="radio"
+                name="historical-resolution"
+                className="mt-0.5"
+                checked={resolution === "MARK_APPLIED_HISTORICAL"}
+                onChange={() => setResolution("MARK_APPLIED_HISTORICAL")}
+              />
+              <span>
+                <strong className="block text-foreground">تثبيت وإغلاق كمطابقة تاريخية</strong>
+                <span className="text-muted-foreground">
+                  إغلاق القرار كحسم تاريخي مطابق دون خصم إضافي من الرواتب القادمة.
+                </span>
+              </span>
+            </label>
+
+            <label className="flex items-start gap-2 rounded border p-2.5 cursor-pointer text-xs">
+              <input
+                type="radio"
+                name="historical-resolution"
+                className="mt-0.5"
+                checked={resolution === "CANCEL_DRAFT"}
+                onChange={() => setResolution("CANCEL_DRAFT")}
+              />
+              <span>
+                <strong className="block text-foreground">إلغاء المسودة التاريخية</strong>
+                <span className="text-muted-foreground">
+                  تحويل مسودة القرار التاريخي إلى ملغاة مع توثيق السبب في سجل التدقيق.
+                </span>
+              </span>
+            </label>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="historical-resolve-note">ملاحظة الحسم والتدقيق</Label>
+            <Textarea
+              id="historical-resolve-note"
+              rows={3}
+              maxLength={500}
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="اكتب نتيجة مراجعة السند والخزينة وسبب الحسم (5 أحرف على الأقل)"
+            />
+          </div>
+        </div>
+        <DialogFooter>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={resolveMut.isPending}
+            onClick={() => {
+              setNote("");
+              onClose();
+            }}
+          >
+            تراجع
+          </Button>
+          <Button
+            type="button"
+            variant={resolution === "CANCEL_DRAFT" ? "destructive" : "default"}
+            disabled={!canSubmit}
+            onClick={() => {
+              if (!canSubmit || !target) return;
+              resolveMut.mutate({
+                id: target.id,
+                resolution,
+                note: note.trim(),
+              });
+            }}
+          >
+            {resolveMut.isPending
+              ? ACTION_LABELS.saving
+              : resolution === "MARK_APPLIED_HISTORICAL"
+                ? "تثبيت وإغلاق كمطابقة تاريخية"
+                : "إلغاء المسودة التاريخية"}
           </Button>
         </DialogFooter>
       </DialogContent>

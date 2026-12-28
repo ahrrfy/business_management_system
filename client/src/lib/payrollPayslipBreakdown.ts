@@ -156,6 +156,7 @@ export interface PayslipVisibleSections {
   earningRows: PayslipVisibleRow[];
   deductionRows: PayslipVisibleRow[];
   advanceRows: PayslipAdvanceLine[];
+  deferredAdvanceRows: PayslipAdvanceLine[];
   showAdvanceTable: boolean;
   showRoundingRow: boolean;
   showZeroNetGreenBadge: boolean;
@@ -297,13 +298,15 @@ export function buildVisiblePayslipSections(
     });
   }
 
+  const visibleAdvanceLines = dto.advanceLines.filter(
+    (a) =>
+      D(a.deductedNow).gt(0) ||
+      D(a.carryoverAmount).gt(0) ||
+      Boolean(a.carryoverNote),
+  );
   const advanceRows: PayslipAdvanceLine[] =
-    dto.advanceLines.filter(
-      (a) => D(a.deductedNow).gt(0) || D(a.carryoverAmount).gt(0),
-    ).length > 0
-      ? dto.advanceLines.filter(
-          (a) => D(a.deductedNow).gt(0) || D(a.carryoverAmount).gt(0),
-        )
+    visibleAdvanceLines.length > 0
+      ? visibleAdvanceLines
       : D(dto.advanceDeductionAmount).gt(0)
         ? [
             {
@@ -321,6 +324,11 @@ export function buildVisiblePayslipSections(
             },
           ]
         : [];
+  const deferredAdvanceRows = advanceRows.filter(
+    (a) =>
+      D(a.deductedNow).isZero() &&
+      (D(a.carryoverAmount).gt(0) || Boolean(a.carryoverNote)),
+  );
 
   const showZeroNetGreenBadge =
     dto.settledZeroNetAt != null && D(dto.accountingNet).isZero();
@@ -332,6 +340,7 @@ export function buildVisiblePayslipSections(
     earningRows,
     deductionRows,
     advanceRows,
+    deferredAdvanceRows,
     showAdvanceTable: advanceRows.length > 0,
     showRoundingRow: !D(dto.cashRoundingDiff).isZero(),
     showZeroNetGreenBadge,

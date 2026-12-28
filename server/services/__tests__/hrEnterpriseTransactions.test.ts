@@ -246,11 +246,14 @@ describe("HR Enterprise Transactions — Atomic Logic & Legal Compliance", () =>
       const actor = { userId: 1, role: "admin", branchId: 101 } as any;
 
       const types = ["FIXED_TERM", "INDEFINITE", "PROBATION", "SEASONAL"] as const;
-      for (const t of types) {
+      for (let i = 0; i < types.length; i++) {
+        const t = types[i];
+        const empId = 9101 + i;
+        if (i > 0) await seedEmp({ employeeId: empId, branchId: 101 });
         const res = await createEmployeeContract(actor, {
-          employeeId: 9101,
+          employeeId: empId,
           contractType: t,
-          contractNumber: `CNT-9101-${t}`,
+          contractNumber: `CNT-${empId}-${t}`,
           startDate: "2026-01-01",
           endDate: t === "INDEFINITE" ? null : "2026-12-31",
           basicSalary: "850000.00",

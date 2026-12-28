@@ -11,8 +11,9 @@ import {
   summarizeTenderLegs,
   type TenderBreakdownLeg,
 } from "@shared/tenderBreakdown";
-import { printDoc, type PrintDoc } from "./print";
-import { BRAND, CO, fmt } from "./brand";
+import { formatArabicMoneyWords } from "@shared/tafqit";
+import { printDoc, type PrintDoc, type PrintResult } from "./print";
+import { BRAND, CO, fmt, type PrintWindowOptions } from "./brand";
 import { printVoucherV2, type VoucherV2Data } from "./printTemplatesV2";
 import { qrCodeSvg } from "./qr";
 import type { DocHeaderBarcode } from "./docHtml";
@@ -146,7 +147,20 @@ function buildVoucherSplitLegRows(
 
 export function buildVoucherReceiptDoc(d: VoucherPrintData): PrintDoc {
   const title = d.direction === "IN" ? "سند قبض" : "سند صرف";
-  const subtitle = d.approvalStatus === "PENDING_APPROVAL" ? "بانتظار اعتماد مدير ثان" : undefined;
+  const isReversed = d.status === "REVERSED";
+  const isIncomplete = Boolean(d.status && d.status !== "COMPLETED" && !isReversed);
+  const statusLabel = isReversed
+    ? "ملغى / معكوس"
+    : isIncomplete
+      ? "غير مكتمل"
+      : STATUS_LABEL[d.approvalStatus];
+  const subtitle = isReversed
+    ? "ملغى / معكوس — نسخة للمراجعة فقط"
+    : d.approvalStatus === "PENDING_APPROVAL"
+      ? "بانتظار اعتماد مدير ثان"
+      : d.approvalStatus === "REJECTED"
+        ? "سند مرفوض"
+        : undefined;
   const activeLegs = (d.payments ?? []).filter((leg) => D(leg.amount ?? 0).gt(0));
   const legSummary = activeLegs.length > 0 ? summarizeTenderLegs(activeLegs) : null;
   const splitRows = buildVoucherSplitLegRows(d);
@@ -154,6 +168,8 @@ export function buildVoucherReceiptDoc(d: VoucherPrintData): PrintDoc {
     legSummary && legSummary.isSplit
       ? formatPaymentMethodLabelAr(legSummary.effectiveMethod)
       : d.paymentMethodLabel;
+  const printRequestedAt = printRequestedAtLabel(d.printRequestedAt);
+  const amountClean = D(String(d.amount).replace(/[^\d.-]/g, "") || "0").toFixed(2);
 
   const meta: string[] = [
     `رقم السند: ${d.voucherNumber}`,
@@ -177,22 +193,45 @@ export function buildVoucherReceiptDoc(d: VoucherPrintData): PrintDoc {
   }
   if (d.createdByName) meta.push(`المنشئ: ${d.createdByName}`);
   if (d.approvedByName) meta.push(`المعتمد: ${d.approvedByName}`);
-  meta.push(`الحالة: ${STATUS_LABEL[d.approvalStatus]}`);
+  if (d.printedByName) meta.push(`طُبع بواسطة: ${d.printedByName}`);
+  if (printRequestedAt) meta.push(`وقت الطباعة: ${printRequestedAt}`);
+  meta.push(`الحالة: ${statusLabel}`);
 
   const totals: { label: string; value: string; emphasize?: boolean }[] = [
     { label: "المبلغ (IQD)", value: d.amount, emphasize: true },
+    { label: "تفقيط المبلغ", value: formatArabicMoneyWords(amountClean) },
     { label: "طريقة الدفع", value: resolvedMethodLabel },
-    ...splitRows,
   ];
   if (d.referenceNumber) totals.push({ label: "الرقم المرجعي", value: d.referenceNumber });
   if (d.checkNumber) totals.push({ label: "رقم الصك", value: d.checkNumber });
   if (d.cardLastFour) totals.push({ label: "البطاقة xxxx", value: d.cardLastFour });
   if (d.signatureHash) totals.push({ label: "بصمة #", value: shortHash(d.signatureHash) });
 
+  const explicitBarcode =
+    d.barcode === false
+      ? null
+      : typeof d.barcode === "string"
+        ? d.barcode.trim()
+        : d.barcode && typeof d.barcode === "object"
+          ? d.barcode.value.trim()
+          : d.voucherNumber.trim();
+  const barcodeSet =
+    explicitBarcode && d.barcode !== false
+      ? {
+          qrPayload: d.signatureHash
+            ? `VCH:${d.voucherNumber}|H:${shortHash(d.signatureHash)}`
+            : `VCH:${d.voucherNumber}`,
+          barcode128: /^[\x20-\x7E]+$/.test(explicitBarcode)
+            ? explicitBarcode
+            : `VCH-${d.voucherNumber.replace(/[^\x20-\x7E]/g, "") || "0"}`,
+          displayLabel: `${title}: ${d.voucherNumber}`,
+        }
+      : undefined;
+
   return {
     kind: "opening",
     title,
-    subtitle: subtitle,
+    subtitle,
     meta,
     ...(splitRows.length > 1
       ? {
@@ -201,13 +240,17 @@ export function buildVoucherReceiptDoc(d: VoucherPrintData): PrintDoc {
         }
       : {}),
     totals,
+    ...(barcodeSet ? { barcodeSet } : {}),
     footer: "توقيع المحاسب / المستلم: ____________________",
   };
 }
 
 /** طباعة السند الحرارية (٨٠مم) — تَمُرّ بـprintDoc لتَستفيد من السَلسلة الكاملة. */
-export async function printVoucherReceipt(d: VoucherPrintData): Promise<{ via: "server" | "thermal" | "browser" }> {
-  return printDoc(buildVoucherReceiptDoc(d));
+export async function printVoucherReceipt(
+  d: VoucherPrintData,
+  options?: PrintWindowOptions,
+): Promise<PrintResult> {
+  return printDoc(buildVoucherReceiptDoc(d), options);
 }
 
 export async function voucherPrintToV2Data(d: VoucherPrintData): Promise<VoucherV2Data> {

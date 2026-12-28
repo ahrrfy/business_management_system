@@ -1,6 +1,7 @@
 import { formatArabicMoneyWords } from "@shared/tafqit";
 import { D, round2 } from "@/lib/money";
-import { fmt } from "./brand";
+import { fmt, type PrintWindowOptions } from "./brand";
+import { printDoc, type PrintDoc, type PrintResult } from "./print";
 import { printReportDoc } from "./reportDoc";
 
 export interface HrDecisionNoticePrintInput {
@@ -98,6 +99,66 @@ export function printHrDecisionNotice(input: HrDecisionNoticePrintInput): boolea
       { label: "توقيع الموظف بالتبلّغ والاستلام", subtext: "الاسم والتوقيع والتاريخ: ____________________" },
     ],
   });
+}
+
+export function buildHrDecisionThermalDoc(input: HrDecisionNoticePrintInput): PrintDoc {
+  const title =
+    input.kind === "SPOT_BONUS"
+      ? "إشعار مكافأة استثنائية"
+      : input.kind === "SUSPENSION"
+        ? "إشعار إيقاف مؤقت عن العمل"
+        : "إشعار جزاء / استقطاع راتب";
+  const amt = round2(D(input.amount ?? 0));
+  const bc = resolveDecisionBarcode(input);
+  const meta: string[] = [
+    `رقم القرار: ${input.decisionNumber}`,
+    `التاريخ: ${input.decisionDate}`,
+    `الموظف: ${input.employeeName} (EMP-${input.employeeId})`,
+    ...(input.branchName ? [`الفرع: ${input.branchName}`] : []),
+    ...(input.jobTitle ? [`الوظيفة: ${input.jobTitle}`] : []),
+    ...(input.payrollPeriod ? [`شهر الأثر: ${input.payrollPeriod}`] : []),
+    ...(input.penaltyTypeLabel ? [`التصنيف: ${input.penaltyTypeLabel}`] : []),
+    ...(input.disbursementLabel ? [`آلية الصرف: ${input.disbursementLabel}`] : []),
+    ...(input.kind === "SUSPENSION"
+      ? [`مدة الإيقاف: من ${input.suspensionFrom ?? "—"} إلى ${input.suspensionTo ?? "—"}`]
+      : []),
+    `السبب: ${input.reason}`,
+  ];
+  const totals: { label: string; value: string; emphasize?: boolean }[] = amt.gt(0)
+    ? [
+        {
+          label: input.kind === "SPOT_BONUS" ? "صافي المكافأة" : "مبلغ الاستقطاع",
+          value: `${fmt(amt.toFixed(2))} د.ع`,
+          emphasize: true,
+        },
+        { label: "تفقيط المبلغ", value: formatArabicMoneyWords(amt.toFixed(2)) },
+      ]
+    : [];
+
+  return {
+    kind: "opening",
+    title,
+    subtitle: input.decisionNumber,
+    meta,
+    ...(totals.length ? { totals } : {}),
+    ...(bc
+      ? {
+          barcodeSet: {
+            qrPayload: `HRDEC:${bc}`,
+            barcode128: bc,
+            displayLabel: `${title} — ${input.decisionNumber}`,
+          },
+        }
+      : {}),
+    footer: "توقيع الموظف بالتبلّغ: ____________________",
+  };
+}
+
+export async function printHrDecisionThermal(
+  input: HrDecisionNoticePrintInput,
+  options?: PrintWindowOptions,
+): Promise<PrintResult> {
+  return printDoc(buildHrDecisionThermalDoc(input), options);
 }
 
 export interface PayrollSignatureSheetItem {

@@ -17,6 +17,7 @@ import {
   users,
 } from "../../../drizzle/schema";
 import { requireDb } from "../tx";
+import { filterDisbursedActiveAdvancesTx } from "../advances";
 import { money, round2, toDateStr, toDbMoney } from "../money";
 import { readLockedPenaltyBreakdownsTx } from "./penaltyRead";
 import {
@@ -362,6 +363,7 @@ export async function getRun(id: number) {
         paymentMethod: receipts.paymentMethod,
         referenceNumber: receipts.referenceNumber,
         receiptStatus: receipts.status,
+        createdByName: users.name,
       })
       .from(payrollAccountingEvents)
       .innerJoin(
@@ -369,6 +371,7 @@ export async function getRun(id: number) {
         eq(payrollAccountingEvents.obligationId, payrollObligations.id),
       )
       .leftJoin(receipts, eq(payrollAccountingEvents.receiptId, receipts.id))
+      .leftJoin(users, eq(payrollAccountingEvents.createdBy, users.id))
       .where(
         and(
           eq(payrollAccountingEvents.runId, id),
@@ -425,11 +428,15 @@ export async function getRun(id: number) {
       };
     });
     const activeItems = mappedItems.filter((it) => !it.isReversed);
-    const activeMonthlyAdvances =
-      run.status === "draft"
+    const activeEmployeeIds = Array.from(
+      new Set(activeItems.map((it) => Number(it.employeeId))),
+    );
+    const rawActiveMonthlyAdvances =
+      run.status === "draft" && activeEmployeeIds.length > 0
         ? await tx
             .select({
               id: employeeAdvances.id,
+              receiptId: employeeAdvances.receiptId,
               employeeId: employeeAdvances.employeeId,
               amount: employeeAdvances.amount,
               remaining: employeeAdvances.remaining,
@@ -442,12 +449,17 @@ export async function getRun(id: number) {
             .leftJoin(employees, eq(employeeAdvances.employeeId, employees.id))
             .where(
               and(
+                inArray(employeeAdvances.employeeId, activeEmployeeIds),
                 eq(employeeAdvances.sourceType, "SALARY_ADVANCE"),
                 eq(employeeAdvances.payrollPeriod, run.period),
                 eq(employeeAdvances.status, "ACTIVE"),
               ),
             )
             .orderBy(employeeAdvances.id)
+        : [];
+    const activeMonthlyAdvances =
+      rawActiveMonthlyAdvances.length > 0
+        ? await filterDisbursedActiveAdvancesTx(tx, rawActiveMonthlyAdvances)
         : [];
     const poolByEmp = new Map<number, Decimal>();
     for (const it of activeItems) {
@@ -563,6 +575,7 @@ export async function getRun(id: number) {
             ? evidence.referenceNumber
             : payment.referenceNumber,
           receiptId: payment.receiptId == null ? null : Number(payment.receiptId),
+          createdByName: payment.createdByName ?? null,
         };
       }),
     };

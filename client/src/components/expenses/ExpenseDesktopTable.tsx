@@ -27,6 +27,13 @@ export type ExpenseViewEntry = {
   warnings: string[];
   funding: ReturnType<typeof fundingKindOf>;
 };
+const RECEIPT_STATUS_AR: Record<string, string> = {
+  COMPLETED: "مكتمل",
+  REVERSED: "معكوس",
+  PENDING: "معلّق",
+  CANCELLED: "ملغى",
+};
+
 export interface ExpenseDesktopTableProps {
   groupedRows: {
     kind: ExpenseViewEntry["funding"];
@@ -103,7 +110,7 @@ export function ExpenseDesktopTable({
               <th scope="col" className="p-2 text-start">
                 التدقيق
               </th>
-              <th scope="col" className="p-2 text-center">
+              <th scope="col" className="p-2 text-center sticky end-0 z-30 bg-muted border-s border-border/70">
                 إجراء
               </th>
             </tr>
@@ -292,7 +299,7 @@ export function ExpenseDesktopTable({
                                 r.approvalStatus)
                               : "—"}
                             {r.receiptStatus
-                              ? ` · إيصال ${r.receiptStatus}`
+                              ? ` · إيصال ${RECEIPT_STATUS_AR[r.receiptStatus] ?? r.receiptStatus}`
                               : ""}
                           </div>
                         </td>
@@ -338,7 +345,7 @@ export function ExpenseDesktopTable({
                             </span>
                           )}
                         </td>
-                        <td className="p-2 text-center">
+                        <td className="p-2 text-center sticky end-0 z-10 bg-card/95 backdrop-blur-xs border-s border-border/70">
                           <div className="flex items-center justify-center gap-1">
                             <Button
                               type="button"

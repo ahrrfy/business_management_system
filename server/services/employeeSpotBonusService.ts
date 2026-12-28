@@ -1078,7 +1078,7 @@ export async function approveSpotBonus(
 
     const period = baghdadToday().slice(0, 7);
     if (preview.disbursementType === "PAYROLL_ADDITION") {
-      await prelockDraftPayrollRunsForEmployeeTx(tx, emp.id, period);
+      await prelockDraftPayrollRunsForEmployeeTx(tx, emp.id);
       const [existingRun] = await currentSpotBonusSourceLock(
         tx
           .select({
@@ -1091,33 +1091,23 @@ export async function approveSpotBonus(
           .for("update", { noWait: true })
           .limit(1),
       );
-      if (existingRun) {
-        if (
-          existingRun.status === "draft" &&
-          Number(existingRun.snapshotVersion ?? 2) < 3
-        ) {
-          throw new TRPCError({
-            code: "PRECONDITION_FAILED",
-            message: appErrorMessage({
-              what: "لا يمكن اعتماد إضافة راتب بعد إنشاء مسيّر الشهر",
-              why: `مسودة مسيّر ${period} على الإصدار القديم ولا تفصل عمود المكافأة الفورية`,
-              doThis:
-                "احذف المسودة غير المعتمدة، اعتمد المكافأة، ثم ولّد المسيّر من جديد",
-            }),
-          });
-        }
-        if (existingRun.status !== "draft") {
-          throw new TRPCError({
-            code: "PRECONDITION_FAILED",
-            message: appErrorMessage({
-              what: "لا يمكن اعتماد إضافة راتب بعد إنشاء مسيّر الشهر",
-              why: `يوجد مسيّر ${existingRun.status} لشهر ${period} ولن يلتقط المكافأة في لقطته الحالية`,
-              doThis:
-                "استخدم مسار تصحيح الرواتب الموثق ولا تغيّر لقطة معتمدة بصمت",
-            }),
-          });
-        }
+      if (
+        existingRun &&
+        existingRun.status === "draft" &&
+        Number(existingRun.snapshotVersion ?? 2) < 3
+      ) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "لا يمكن اعتماد إضافة راتب بعد إنشاء مسيّر الشهر",
+            why: `مسودة مسيّر ${period} على الإصدار القديم ولا تفصل عمود المكافأة الفورية`,
+            doThis:
+              "احذف المسودة غير المعتمدة، اعتمد المكافأة، ثم ولّد المسيّر من جديد",
+          }),
+        });
       }
+      // عندما يكون مسيّر الشهر الحالي معتمَداً أو مدفوعاً، نُتمّ اعتماد المكافأة دون حظر
+      // فتترحّل تلقائياً إلى أول مسيّر مفتوح/قادم (مطابقاً لمسار الخطوة الواحدة).
     }
 
     const [b] = await currentSpotBonusSourceLock(
@@ -1159,7 +1149,6 @@ export async function approveSpotBonus(
       if (b.disbursementType === "PAYROLL_ADDITION") {
         await recomputeDraftPayrollItemTx(tx, {
           employeeId: emp.id,
-          period,
         });
       }
       return { id, status: "APPROVED" as const };
@@ -1188,7 +1177,6 @@ export async function approveSpotBonus(
     if (b.disbursementType === "PAYROLL_ADDITION") {
       await recomputeDraftPayrollItemTx(tx, {
         employeeId: emp.id,
-        period,
       });
     }
 
@@ -1340,18 +1328,17 @@ export async function cancelSpotBonus(
       })
       .where(eq(employeeSpotBonuses.id, b.id));
 
-    if (
-      b.disbursementType === "PAYROLL_ADDITION" &&
-      linkedDraftRunId != null
-    ) {
+    if (b.disbursementType === "PAYROLL_ADDITION") {
       await recomputeDraftPayrollItemTx(tx, {
         employeeId: emp.id,
-        runId: linkedDraftRunId,
+        runId: linkedDraftRunId ?? undefined,
       });
-      await tx
-        .update(employeeSpotBonuses)
-        .set({ payrollRunId: null })
-        .where(eq(employeeSpotBonuses.id, b.id));
+      if (linkedDraftRunId != null) {
+        await tx
+          .update(employeeSpotBonuses)
+          .set({ payrollRunId: null })
+          .where(eq(employeeSpotBonuses.id, b.id));
+      }
     }
 
     return { id: b.id, status: "CANCELLED" as const };

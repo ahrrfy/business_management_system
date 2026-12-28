@@ -17,7 +17,8 @@ import {
   wrapMultiA4Doc,
   type CompanySettings,
 } from "./docHtml";
-import { esc, fmt, openPrintWindow } from "./brand";
+import { esc, fmt, openPrintWindow, type PrintWindowOptions } from "./brand";
+import { printDoc, type PrintDoc, type PrintResult } from "./print";
 import { D, round2 } from "@/lib/money";
 import {
   buildPayrollPayslipBreakdown,
@@ -418,6 +419,146 @@ function renderLegacyPayslipDataHtml(d: PayslipData): string {
 
 export function renderPayslipHtml(d: PrintablePayslipInput): string {
   return isPayslipDto(d) ? renderPayslipDtoHtml(d) : renderLegacyPayslipDataHtml(d);
+}
+
+export function buildPayslipThermalDoc(d: PrintablePayslipInput): PrintDoc {
+  if (isPayslipDto(d)) {
+    const vm = buildVisiblePayslipSections(d);
+    const railLabel = formatDtoRailLabel(d);
+    const meta: string[] = [
+      `الموظف: ${d.employeeName}`,
+      `الشهر: ${d.period} · مسيّر PR-${d.runId}`,
+      `الحالة: ${d.statusLabel}`,
+      ...(d.branchName ? [`الفرع: ${d.branchName}`] : []),
+      ...(d.jobTitle ? [`الوظيفة: ${d.jobTitle}`] : []),
+      ...(d.workedDays != null && d.scheduledDays != null
+        ? [`الدوام: ${d.workedDays}/${d.scheduledDays} يوم`]
+        : []),
+      ...(railLabel ? [`طريقة الصرف: ${railLabel}`] : []),
+      ...(d.paidAt ? [`تاريخ الصرف: ${d.paidAt}`] : []),
+      ...(d.paymentReference ? [`المرجع: ${d.paymentReference}`] : []),
+    ];
+    const rows: string[][] = [
+      ...vm.earningRows.map((r) => [`+ ${r.label}`, fmt(r.amount)]),
+      ...vm.deductionRows.map((r) => [
+        `− ${r.subNote ? `${r.label} (${r.subNote})` : r.label}`,
+        `−${fmt(r.amount)}`,
+      ]),
+      ...vm.advanceRows.map((a) => [
+        `− ${a.voucherNumber ? `${a.label} (${a.voucherNumber})` : a.label}${D(a.remainingBalance).gt(0) ? ` [متبقي ${fmt(a.remainingBalance)}]` : ""}`,
+        `−${fmt(a.deductedNow)}`,
+      ]),
+    ];
+    const totals: { label: string; value: string; emphasize?: boolean }[] = [
+      { label: "إجمالي الاستحقاقات", value: `${fmt(d.grossEarnedTotal)} د.ع` },
+      ...(D(d.totalDeductionsAndAdvances).gt(0)
+        ? [{ label: "إجمالي الاستقطاعات والسلف", value: `−${fmt(d.totalDeductionsAndAdvances)} د.ع` }]
+        : []),
+      ...(vm.showRoundingRow
+        ? [
+            { label: "صافي الاستحقاق الحسابي", value: `${fmt(d.accountingNet)} د.ع` },
+            {
+              label: "تدوير الفئة (250)",
+              value: `${D(d.cashRoundingDiff).gt(0) ? "+" : ""}${fmt(d.cashRoundingDiff)} د.ع`,
+            },
+          ]
+        : []),
+      {
+        label: d.paidAt ? "المبلغ الصافي المسلّم" : "صافي المستحقّ",
+        value: `${fmt(d.netPaidAmount)} د.ع`,
+        emphasize: true,
+      },
+      {
+        label: "تفقيط المبلغ",
+        value: d.tafqitWords || formatArabicMoneyWords(d.netPaidAmount),
+      },
+    ];
+    return {
+      kind: "receipt",
+      title: "إيصال راتب موظف",
+      subtitle: `شهر ${d.period} · PR-${d.runId}`,
+      meta,
+      columns: ["البند", "المبلغ (د.ع)"],
+      rows,
+      totals,
+      barcodeSet: {
+        qrPayload: `PAYSLIP:PR-${d.runId}-EMP-${d.employeeId}-${d.period}`,
+        barcode128: `PR-${d.runId}-E${d.employeeId}`,
+        displayLabel: `PR-${d.runId} / ${d.period} — ${d.employeeName}`,
+      },
+      footer: `${vm.legalReceiptClause}\nتوقيع المستلم: ____________________`,
+    };
+  }
+
+  const breakdown = buildPayrollPayslipBreakdown({
+    gross: d.gross,
+    allowances: d.allowances,
+    baseSalary: d.baseSalary,
+    overtime: d.overtime,
+    commission: d.commission,
+    deductions: d.deductions,
+    advanceDeduction: d.advanceDeduction,
+    penaltyDeduction: d.penaltyDeduction,
+    socialSecurityEmployee: d.socialSecurityEmployee,
+    incomeTax: d.incomeTax,
+    net: d.net,
+  });
+  const rows: string[][] = [];
+  const addLine = (lbl: string, val: string | null | undefined, neg = false) => {
+    const n = D(val ?? 0);
+    if (n.isZero()) return;
+    const absVal = fmt(round2(n.abs()).toFixed(2));
+    rows.push([neg ? `− ${lbl}` : `+ ${lbl}`, neg ? `−${absVal}` : absVal]);
+  };
+  addLine("الأجر الإجمالي", breakdown.gross);
+  addLine("عمل إضافي", breakdown.overtime);
+  addLine("عمولة مبيعات", breakdown.commission);
+  addLine("استقطاع سلفة", breakdown.advanceDeduction, true);
+  addLine("استقطاع العقوبات", breakdown.penaltyDeduction, true);
+  addLine("ضمان اجتماعي (الموظف)", breakdown.socialSecurityEmployee, true);
+  addLine("ضريبة الدخل", breakdown.incomeTax, true);
+  addLine("خصومات أخرى", breakdown.otherDeductions, true);
+
+  return {
+    kind: "receipt",
+    title: "إيصال راتب موظف",
+    subtitle: `شهر ${d.period} · PR-${d.runId}`,
+    meta: [
+      `الموظف: ${d.employeeName}`,
+      `الحالة: ${d.statusLabel}`,
+      ...(d.branchName ? [`الفرع: ${d.branchName}`] : []),
+      ...(d.position ? [`الوظيفة: ${d.position}`] : []),
+      ...(d.paymentMethod ? [`طريقة الصرف: ${d.paymentMethod}`] : []),
+      ...(d.paidAt ? [`تاريخ الصرف: ${d.paidAt}`] : []),
+    ],
+    columns: ["البند", "المبلغ (د.ع)"],
+    rows,
+    totals: [
+      { label: "إجمالي الاستحقاق", value: `${fmt(breakdown.totalEarnings)} د.ع` },
+      ...(D(breakdown.totalDeductions).gt(0)
+        ? [{ label: "إجمالي الاستقطاعات", value: `−${fmt(breakdown.totalDeductions)} د.ع` }]
+        : []),
+      {
+        label: d.paidAmount != null ? "المدفوع فعلياً" : "صافي المستحقّ",
+        value: `${fmt(d.paidAmount ?? breakdown.net)} د.ع`,
+        emphasize: true,
+      },
+      { label: "تفقيط المبلغ", value: formatArabicMoneyWords(d.paidAmount ?? breakdown.net) },
+    ],
+    barcodeSet: {
+      qrPayload: `PAYSLIP:PR-${d.runId}-EMP-${d.employeeId}-${d.period}`,
+      barcode128: `PR-${d.runId}-E${d.employeeId}`,
+      displayLabel: `PR-${d.runId} / ${d.period}`,
+    },
+    footer: "توقيع الموظف بالاستلام: ____________________",
+  };
+}
+
+export async function printPayslipThermal(
+  d: PrintablePayslipInput,
+  options?: PrintWindowOptions,
+): Promise<PrintResult> {
+  return printDoc(buildPayslipThermalDoc(d), options);
 }
 
 export function printPayslip(d: PrintablePayslipInput): boolean {

@@ -14,11 +14,12 @@ import { confirm } from "@/lib/confirm";
 import { D, fmtAr as fmt, formatQuantity } from "@/lib/money";
 import { fmtDate } from "@/lib/date";
 import { notify } from "@/lib/notify";
-import { esc } from "@/lib/printing/brand";
+import { printReportDoc } from "@/lib/printing/reportDoc";
+import { printConsignmentThermal } from "@/lib/printing/thermalAdminReceipts";
 import { paymentMethodLabel } from "@/lib/paymentMethod";
 import { trpc } from "@/lib/trpc";
 import { ACTION_LABELS } from "@shared/actionLabels";
-import { Printer } from "lucide-react";
+import { Printer, Receipt } from "lucide-react";
 import { useState } from "react";
 import { Link } from "wouter";
 import { RowActions } from "@/components/list";
@@ -123,61 +124,73 @@ export default function ConsignmentSettlements() {
     });
   }
 
-  /** طباعة/تصدير كشف تسوية المودِع — مستند مرافق لسند الصرف (لا مخرج له حتى الآن، المعاينة
-   * تظهر بالحوار فقط بلا وسيلة طباعة/حفظ). يفتح نافذة طباعة A4 بسيطة. */
+  /** طباعة كشف تسوية المودِع — A4 موحّد عبر printReportDoc. */
   function printStatement() {
     const s = statement.data;
     if (!s) return;
-    const w = window.open("", "_blank", "width=900,height=1000");
-    if (!w) { notify.err("حجب المتصفح نافذة الطباعة. اسمح بالنوافذ المنبثقة ثم أعد المحاولة."); return; }
-    const lineRows = s.lines
-      .map(
-        (l) => `<tr><td>${esc(l.productName)} <span class="muted">${esc(l.sku)}</span></td><td class="num">${esc(formatQuantity(l.soldQty))}</td><td class="num">${esc(fmt(l.soldValue))}</td><td class="num">${esc(fmt(l.share))}</td><td class="num">${esc(fmt(l.margin))}</td></tr>`,
-      )
-      .join("");
-    w.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>كشف تسوية مودِع</title>
-      <style>
-        body{font-family:Cairo,sans-serif;padding:28px;color:#222}
-        h1{margin:0 0 4px;font-size:20px}
-        .muted{color:#666;font-size:12px}
-        .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:16px 0}
-        .kpi{border:1px solid #ddd;border-radius:8px;padding:8px}
-        .kpi .l{font-size:11px;color:#666}
-        .kpi .v{font-weight:700;font-size:15px}
-        table{width:100%;border-collapse:collapse;margin:12px 0;font-size:12.5px}
-        th,td{border:1px solid #ccc;padding:6px 8px;text-align:right}
-        thead{background:#f4f4f5}
-        td.num{text-align:left;direction:ltr;font-weight:600}
-      </style>
-      </head><body>
-      <h1>كشف تسوية مودِع — ${esc(s.consignorName)}</h1>
-      <p class="muted">الفترة من ${esc(s.period.startDate)} إلى ${esc(s.period.endDate)} · طُبع بتاريخ ${esc(fmtDate(new Date()))}</p>
-      <div class="kpis">
-        <div class="kpi"><div class="l">المستحقّ الحاليّ</div><div class="v">${esc(fmt(s.currentOwed))}</div></div>
-        <div class="kpi"><div class="l">مبيعات الفترة</div><div class="v">${esc(fmt(s.period.soldValue))}</div></div>
-        <div class="kpi"><div class="l">حصّة المودِع</div><div class="v">${esc(fmt(s.period.share))}</div></div>
-        <div class="kpi"><div class="l">هامش المكتبة (${esc(String(s.period.marginPct))}٪)</div><div class="v">${esc(fmt(s.period.margin))}</div></div>
-      </div>
-      <table><thead><tr><th>المنتج</th><th>كمية</th><th>مُباع</th><th>حصّة</th><th>هامش</th></tr></thead>
-      <tbody>${lineRows || `<tr><td colspan="5" class="muted">لا مبيعات في هذه الفترة.</td></tr>`}</tbody></table>
-      <p class="muted">البضاعة المتبقية لدى المكتبة: ${esc(formatQuantity(s.remaining.qty))} قطعة — قيمتها بالحصّة ${esc(fmt(s.remaining.valueByShare))} د.ع.</p>
-      </body></html>`);
-    w.document.close();
-    let printed = false;
-    const triggerPrint = () => {
-      if (printed || w.closed) return;
-      printed = true;
-      try {
-        w.focus();
-        w.print();
-      } catch {
-        // تجاهل إغلاق النافذة المبكر قبل فتح حوار الطباعة
+    const opened = printReportDoc({
+      title: `كشف تسوية مودِع — ${s.consignorName}`,
+      headerExtra: [
+        { label: "الفترة", value: `${s.period.startDate} — ${s.period.endDate}` },
+        { label: "الفرع", value: branchName },
+        { label: "تاريخ الطباعة", value: fmtDate(new Date()) },
+      ],
+      columns: [
+        { key: "product", label: "المنتج" },
+        { key: "qty", label: "الكمية", align: "center" },
+        { key: "sold", label: "المُباع", align: "left" },
+        { key: "share", label: "حصّة المودِع", align: "left" },
+        { key: "margin", label: "هامش المكتبة", align: "left" },
+      ],
+      rows: s.lines.map((l) => ({
+        product: l.sku ? `${l.productName} (${l.sku})` : l.productName,
+        qty: formatQuantity(l.soldQty),
+        sold: `${fmt(l.soldValue)} د.ع`,
+        share: `${fmt(l.share)} د.ع`,
+        margin: `${fmt(l.margin)} د.ع`,
+      })),
+      summary: [
+        { label: "مبيعات الفترة", value: `${fmt(s.period.soldValue)} د.ع` },
+        { label: "حصّة المودِع", value: `${fmt(s.period.share)} د.ع` },
+        { label: `هامش المكتبة (${s.period.marginPct}٪)`, value: `${fmt(s.period.margin)} د.ع` },
+        {
+          label: "البضاعة المتبقية (بالحصّة)",
+          value: `${formatQuantity(s.remaining.qty)} قطعة — ${fmt(s.remaining.valueByShare)} د.ع`,
+        },
+        { label: "المستحقّ الحاليّ للمودِع", value: `${fmt(s.currentOwed)} د.ع`, bold: true, large: true },
+      ],
+      emptyText: "لا مبيعات أمانة في هذه الفترة.",
+    });
+    if (!opened) {
+      notify.err("حجب المتصفح نافذة الطباعة. اسمح بالنوافذ المنبثقة ثم أعد المحاولة.");
+    }
+  }
+
+  async function printStatementThermal() {
+    const s = statement.data;
+    if (!s) return;
+    try {
+      const res = await printConsignmentThermal({
+        kind: "SETTLEMENT",
+        number: `CS-${s.consignorId}-${s.period.endDate}`,
+        date: fmtDate(new Date()),
+        statusLabel: `${s.period.startDate} — ${s.period.endDate}`,
+        supplierName: s.consignorName,
+        branchName,
+        items: s.lines.map((l) => ({
+          name: l.productName,
+          quantity: l.soldQty,
+          total: l.share,
+        })),
+        totalAmount: s.currentOwed,
+        notes: `المتبقي لدى المكتبة: ${formatQuantity(s.remaining.qty)} قطعة (${fmt(s.remaining.valueByShare)} د.ع)`,
+      });
+      if (!res.ok) {
+        notify.err("تعذّر الطباعة الحرارية — تحقّق من الطابعة أو مانع النوافذ المنبثقة");
       }
-    };
-    w.addEventListener("load", () => {
-      window.setTimeout(triggerPrint, 150);
-    }, { once: true });
-    window.setTimeout(triggerPrint, 300);
+    } catch (e) {
+      notify.err(e);
+    }
   }
 
   const rows = balances.data ?? [];
@@ -459,11 +472,16 @@ export default function ConsignmentSettlements() {
           {statement.isLoading && <p className="text-sm text-muted-foreground py-6 text-center">{ACTION_LABELS.loading}</p>}
           {statement.data && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs text-muted-foreground">الفترة: {statement.data.period.startDate} — {statement.data.period.endDate}</p>
-                <Button variant="outline" size="sm" onClick={printStatement} className="shrink-0 gap-1">
-                  <Printer aria-hidden className="size-3.5" /> طباعة الكشف
-                </Button>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button variant="outline" size="sm" onClick={printStatement} className="shrink-0 gap-1">
+                    <Printer aria-hidden className="size-3.5" /> طباعة الكشف (A4)
+                  </Button>
+                  <Button variant="outline" size="sm" onClick={() => void printStatementThermal()} className="shrink-0 gap-1">
+                    <Receipt aria-hidden className="size-3.5" /> إيصال 80مم
+                  </Button>
+                </div>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <Kpi label="المستحقّ الحاليّ" value={fmt(statement.data.currentOwed)} strong />
@@ -513,7 +531,7 @@ function Kpi({ label, value, strong }: { label: string; value: string; strong?: 
   return (
     <div className="rounded-md border p-2">
       <div className="text-xs text-muted-foreground">{label}</div>
-      <div className={`tabular-nums ${strong ? "text-base font-semibold" : "text-sm"}`} dir="ltr">{value}</div>
+      <div className={`tabular-nums text-right ${strong ? "text-base font-semibold" : "text-sm"}`} dir="ltr">{value}</div>
     </div>
   );
 }

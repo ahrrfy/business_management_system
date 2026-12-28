@@ -21,6 +21,7 @@ import { fmtAr, formatIqd, D } from "@/lib/money";
 import { exportRows } from "@/lib/export";
 import { fetchAllPaged } from "@/lib/fetchAllRows";
 import { printReportDoc } from "@/lib/printing/reportDoc";
+import { printDayCloseThermal } from "@/lib/printing/thermalAdminReceipts";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useOperationPermission } from "@/hooks/useOperationPermission";
 import { selectCls } from "@/lib/ui/formStyles";
@@ -31,6 +32,7 @@ import {
   ArrowUpCircle,
   Download,
   Printer,
+  Receipt,
   ScrollText,
   Scale,
   Smartphone,
@@ -564,6 +566,32 @@ export default function CardAccount() {
                 <option value="DRAFT_DEPOSIT">عربون طلب محفوظ</option>
                 <option value="OTHER">أخرى</option>
               </AppSelect>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  if (!mv) return;
+                  const bLabel =
+                    mv.branchId != null
+                      ? (branches.data?.find((b) => b.id === mv.branchId)?.name ?? String(mv.branchId))
+                      : "كل الفروع";
+                  void printDayCloseThermal({
+                    title: `ملخص حساب ${acctLabel}`,
+                    periodLabel: from || to ? `${from || "البداية"} ← ${to || "اليوم"}` : "كل الفترات",
+                    branchLabel: bLabel,
+                    totalIn: mv.totalIn,
+                    totalOut: mv.totalOut,
+                    net: mv.net,
+                    closingBalance: s?.balance ?? null,
+                    extraTotals: [{ label: "عدد الحركات", value: String(mv.count) }],
+                    printedBy: me.data?.name ?? null,
+                  });
+                }}
+                disabled={!mv || mv.count === 0}
+              >
+                <Receipt aria-hidden className="size-4" />
+                حراري 80مم
+              </Button>
               <Button variant="outline" size="sm" onClick={() => void onPrint()} disabled={printing || !mv || mv.count === 0}>
                 <Printer aria-hidden className="size-4" />
                 {printing ? "جارٍ التحضير…" : "طباعة A4"}

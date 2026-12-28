@@ -382,8 +382,8 @@ describe("PayrollAccrual UI Components & Logic", () => {
     act(() => root.render(<EmployeePenaltiesTab employeeId={42} />));
     expect(host.textContent).toContain("إقرار بحسم يدوي لشهر 2026-10 يحتاج مطابقة السند والخزينة؛ لم يُسجّل خصماً في المسير");
     expect(host.textContent).not.toContain("إقرار حسم تاريخي");
-    expect(host.textContent).toContain("لا تتاح الإجراءات قبل المطابقة");
-    expect(host.querySelector("tbody tr")?.querySelectorAll("button")).toHaveLength(0);
+    expect(host.textContent).toContain("حسم المطابقة التاريخية");
+    expect(host.querySelector("tbody tr")?.querySelectorAll("button")).toHaveLength(1);
   });
 
   it("requires reviewed source, matching amounts and explicit owner consent before historical attestation", () => {

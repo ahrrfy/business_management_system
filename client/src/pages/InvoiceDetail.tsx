@@ -732,7 +732,7 @@ export default function InvoiceDetail() {
         }
         backHref="/invoices"
         backLabel="رجوع للمبيعات"
-        actionsClassName="sm:w-full sm:shrink"
+        actionsClassName="sm:w-full sm:shrink flex flex-wrap items-center gap-1.5"
         actions={<>
           <FulfillmentSourceActions invoiceId={invoiceId} branchId={data.branchId} prepare={!["CANCELLED", "RETURNED", "SUPERSEDED"].includes(data.status)} aftercare={!["CANCELLED", "RETURNED", "SUPERSEDED"].includes(data.status)} />
           <DocumentWhatsAppDialog
@@ -1060,7 +1060,7 @@ export default function InvoiceDetail() {
                 ))}
               </AppSelect>
             </div>
-            <div className="md:col-span-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <SplitTenderButton draft={splitTender} due={remaining.toFixed(2)} disabled={pay.isPending} />
               {splitTender.active && <span className="text-xs font-bold text-primary">{summarizeTenderLegs(splitTender.parts).compactSummaryAr}</span>}
             </div>
@@ -1074,7 +1074,7 @@ export default function InvoiceDetail() {
               onToggleInTransitCounter={setConfirmInTransitCounter}
             />
             {!splitTender.active && payMethod !== "CASH" && canInitiatePayment && canConfirmPayment && (
-              <div className="md:col-span-3 rounded-xl border bg-card p-3">
+              <div className="rounded-xl border bg-card p-3">
                 <PaymentReferenceField
                   value={payReference} onChange={(value) => { setPayReference(value); setExternalAttempt(null); }} method={payMethod} confirmed={externalConfirmed} confirming={initiateExternal.isPending || confirmExternal.isPending} onConfirm={confirmInvoiceExternalPayment} inputId="invoice-pay-reference"
                   colors={{ border: "var(--border)", muted: "var(--muted)", mutedFg: "var(--muted-foreground)", fg: "var(--foreground)", amber: "var(--sem-warn)", success: "var(--sem-pos)" }}

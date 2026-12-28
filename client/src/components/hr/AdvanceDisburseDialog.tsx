@@ -13,6 +13,8 @@ import {
 import { Label } from "@/components/ui/label";
 import { iqd } from "@/lib/hr/ui";
 import { notify } from "@/lib/notify";
+import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAccess";
+import { useSafeHrVoucherPrinter } from "@/lib/printing/triggerHrVoucherPrint";
 import { trpc } from "@/lib/trpc";
 import { AlertTriangle, RefreshCcw } from "lucide-react";
 
@@ -36,7 +38,10 @@ export function AdvanceDisburseDialog({
   onClose: () => void;
   onDisbursed: () => Promise<void> | void;
 }) {
+  const { can } = useCatalogPeopleOperationAccess();
+  const printVoucher = useSafeHrVoucherPrinter(can);
   const [cashBucket, setCashBucket] = useState<LoanCashBucket>("DRAWER");
+  const [printMode, setPrintMode] = useState<"thermal" | "a4">("thermal");
 
   useEffect(() => {
     if (open) {
@@ -66,6 +71,10 @@ export function AdvanceDisburseDialog({
       }
       onClose();
       await onDisbursed();
+      const rid = (res as { receiptId?: number | null })?.receiptId;
+      if ((res as { status?: string }).status !== "PENDING_APPROVAL" && rid) {
+        await printVoucher(rid, undefined, printMode);
+      }
     },
     onError: (err) => notify.err(err),
   });
@@ -119,6 +128,18 @@ export function AdvanceDisburseDialog({
                     {CASH_BUCKET_LABELS.TREASURY}
                   </option>
                 )}
+              </AppSelect>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="adv-disburse-print">صيغة طباعة سند الصرف</Label>
+              <AppSelect
+                id="adv-disburse-print"
+                value={printMode}
+                onValueChange={(v) => setPrintMode(v as "thermal" | "a4")}
+                className="w-full"
+              >
+                <option value="thermal">إيصال حراري 80مم</option>
+                <option value="a4">سند رسمي A4</option>
               </AppSelect>
             </div>
 

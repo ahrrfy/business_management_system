@@ -1,6 +1,17 @@
 import { formatArabicMoneyWords } from "@shared/tafqit";
-import { BRAND, CAIRO_FONT, CO, FONT_ORIGIN, esc, logoUrl, openPrintWindow } from "./brand";
+import { BRAND, CAIRO_FONT, CO, FONT_ORIGIN, esc, fmt, logoUrl, openPrintWindow, type PrintWindowOptions } from "./brand";
+import { printDoc, type PrintDoc, type PrintResult } from "./print";
 import { D, round2 } from "@/lib/money";
+
+export interface TerminationAdvanceVoucherLine {
+  id?: number;
+  voucherNumber?: string | null;
+  deductionMonth?: string | null;
+  amount?: string;
+  remainingAmount?: string;
+  deductedAmount?: string;
+  note?: string | null;
+}
 
 export interface TerminationSettlementPrintInput {
   id: number;
@@ -10,6 +21,7 @@ export interface TerminationSettlementPrintInput {
   earnedGrossWages: string;
   wageReductions: string;
   advanceRecovery: string;
+  advanceVouchers?: TerminationAdvanceVoucherLine[];
   penaltyRecovery?: string;
   commissionClawbackRecovery?: string;
   incomeTax: string;
@@ -78,6 +90,37 @@ export function terminationSettlementHtml(
         `<tr><td>${esc(label)}</td><td class="num">${esc(amount(value))}</td></tr>`,
     )
     .join("");
+  const advanceVouchersHtml =
+    input.advanceVouchers && input.advanceVouchers.length > 0
+      ? `<div style="margin-top:10px">
+          <div style="font-weight:800;color:${BRAND.green};margin-bottom:4px">تفصيل سندات السلف والقروض المشمولة بالتسوية:</div>
+          <table>
+            <thead>
+              <tr>
+                <th>رقم السند / السلفة</th>
+                <th>شهر الاستقطاع</th>
+                <th>قيمة السلفة</th>
+                <th>المتبقي / المستقطع</th>
+                <th>البيان</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${input.advanceVouchers
+                .map(
+                  (a) =>
+                    `<tr>
+                      <td class="num">${esc(a.voucherNumber || (a.id != null ? `ADV-${a.id}` : "—"))}</td>
+                      <td>${esc(a.deductionMonth || "—")}</td>
+                      <td class="num">${esc(amount(a.amount || "0"))}</td>
+                      <td class="num">${esc(amount(a.deductedAmount ?? a.remainingAmount ?? a.amount ?? "0"))}</td>
+                      <td>${esc(a.note || "—")}</td>
+                    </tr>`,
+                )
+                .join("")}
+            </tbody>
+          </table>
+        </div>`
+      : "";
   const totalWords = formatArabicMoneyWords(round2(D(input.total || "0")).toFixed(2));
   const excessDecisionNote =
     input.excessDebtHandling === "WRITE_OFF_WITH_WAIVER"
@@ -98,6 +141,7 @@ export function terminationSettlementHtml(
 <h1>بيان تفكيك ومخالصة تسوية نهاية الخدمة</h1>${documentState}
 <div class="meta"><div><b>رقم الإجراء:</b> ${input.id}</div><div><b>الموظف:</b> ${esc(input.employeeName)}</div><div><b>نوع الإنهاء:</b> ${esc(input.terminationType)}</div><div><b>آخر يوم عمل:</b> ${esc(input.lastDay)}</div><div><b>طريقة الدفع:</b> ${esc(input.paymentMethod)}</div><div><b>الحالة:</b> ${esc(input.status)}</div></div>
 <table><thead><tr><th>${draft ? "التصنيف المُدخل بانتظار الاعتماد" : "التصنيف المعتمد يدوياً"}</th><th>المبلغ</th></tr></thead><tbody>${rowsHtml}<tr class="total"><td>إجمالي التسوية الصافي للمخالصة</td><td class="num">${esc(amount(input.total))}</td></tr></tbody></table>
+${advanceVouchersHtml}
 <div class="tafqit">المبلغ كتابةً: ${esc(totalWords)}.</div>
 <div class="disclosure">بيان تسوية مُعتمد بإدخال ومراجعة بشرية؛ رصيد السلفة الظاهر لقطة ثابتة وقت الاعتماد لا يتغيّر بسدادٍ لاحق، ويُصرف المبلغ باعتماد مستقل.</div>
 ${excessDecisionNote}
@@ -112,4 +156,71 @@ export function printTerminationSettlement(
   input: TerminationSettlementPrintInput,
 ): boolean {
   return openPrintWindow(terminationSettlementHtml(input));
+}
+
+export function buildTerminationSettlementThermalDoc(
+  input: TerminationSettlementPrintInput,
+): PrintDoc {
+  const draft = !input.snapshotHash;
+  const rows: string[][] = [
+    ["إجمالي الأجور المكتسبة", fmt(input.earnedGrossWages)],
+    ...(D(input.wageReductions).gt(0) ? [["تخفيضات الأجر", `−${fmt(input.wageReductions)}`]] : []),
+    ...(D(input.advanceRecovery).gt(0) ? [["استرداد السلف", `−${fmt(input.advanceRecovery)}`]] : []),
+    ...(input.advanceVouchers ?? []).map((a) => [
+      `• سلفة ${a.voucherNumber || (a.id != null ? `#${a.id}` : "")}`,
+      fmt(a.deductedAmount ?? a.remainingAmount ?? a.amount ?? "0"),
+    ]),
+    ...(D(input.penaltyRecovery || "0").gt(0)
+      ? [["استرداد العقوبات", `−${fmt(input.penaltyRecovery ?? "0")}`]]
+      : []),
+    ...(D(input.commissionClawbackRecovery || "0").gt(0)
+      ? [["استرداد العمولات", `−${fmt(input.commissionClawbackRecovery ?? "0")}`]]
+      : []),
+    ...(D(input.incomeTax).gt(0) ? [["ضريبة الدخل", `−${fmt(input.incomeTax)}`]] : []),
+    ...(D(input.employeeSocialSecurity).gt(0)
+      ? [["ضمان الموظف", `−${fmt(input.employeeSocialSecurity)}`]]
+      : []),
+    ...(D(input.leaveCompensation).gt(0) ? [["تعويض الإجازات", fmt(input.leaveCompensation)]] : []),
+    ...(D(input.noticeCompensation).gt(0) ? [["بدل الإشعار", fmt(input.noticeCompensation)]] : []),
+    ...(D(input.eosBenefit).gt(0) ? [["مكافأة نهاية الخدمة", fmt(input.eosBenefit)]] : []),
+    ...(D(input.otherSettlement).gt(0)
+      ? [[input.otherSettlementLabel?.trim() || "مستحق آخر", fmt(input.otherSettlement)]]
+      : []),
+  ];
+
+  const totalFixed = round2(D(input.total || "0")).toFixed(2);
+  return {
+    kind: "receipt",
+    title: "إيصال مخالصة نهاية خدمة",
+    subtitle: draft ? `مسودة #${input.id} — غير معتمدة` : `مخالصة معتمدة #${input.id}`,
+    meta: [
+      `الموظف: ${input.employeeName}`,
+      `نوع الإنهاء: ${input.terminationType}`,
+      `آخر يوم عمل: ${input.lastDay}`,
+      `طريقة الدفع: ${input.paymentMethod}`,
+      `الحالة: ${input.status}`,
+      `رصيد السلفة بعد التسوية: ${fmt(input.remainingAdvanceAtRecognition)} د.ع`,
+    ],
+    columns: ["البند", "المبلغ (د.ع)"],
+    rows,
+    totals: [
+      { label: "صافي المخالصة النهائي", value: `${fmt(totalFixed)} د.ع`, emphasize: true },
+      { label: "تفقيط المبلغ", value: formatArabicMoneyWords(totalFixed) },
+    ],
+    barcodeSet: {
+      qrPayload: `TERM:${input.id}`,
+      barcode128: `TERM-${input.id}`,
+      displayLabel: `تسوية نهاية خدمة #${input.id}`,
+    },
+    footer: draft
+      ? "مسودة للمراجعة — لا تصلح سنداً للصرف"
+      : "توقيع وبصمة الموظف بالمخالصة وإبراء الذمة: ____________________",
+  };
+}
+
+export async function printTerminationSettlementThermal(
+  input: TerminationSettlementPrintInput,
+  options?: PrintWindowOptions,
+): Promise<PrintResult> {
+  return printDoc(buildTerminationSettlementThermalDoc(input), options);
 }

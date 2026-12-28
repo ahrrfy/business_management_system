@@ -6,11 +6,20 @@ import { docFooter, docHeader, docMeta, docTable, wrapA4Doc } from "../docHtml";
 export interface ProductionDocData {
   docNumber?: string | null;
   date?: string | null;
+  statusLabel?: string | null;
   branchName?: string | null;
   workOrder?: string | null;
   recipeName?: string | null;
   outputName: string;
   outputUnit?: string | null;
+  outputs?: Array<{
+    name: string;
+    unit?: string | null;
+    planned?: number | string | null;
+    good?: number | string | null;
+    scrap?: number | string | null;
+    unitCost?: string | number | null;
+  }>;
   /** العدد المخطّط تشغيله (الدفعة). */
   planned: number;
   good?: number | null;
@@ -30,18 +39,22 @@ export interface ProductionDocData {
   }[];
   materialsCost: string | number;
   laborCost: string | number;
+  extraCosts?: string | number | null;
   totalCost: string | number;
   abnormalLoss?: string | number | null;
   unitCost: string | number;
   /** كلفة المنتج بعد WAVG (مستند الإنتاج بعد الترحيل). */
   newCost?: string | number | null;
+  notes?: string | null;
+  printedByName?: string | null;
+  printRequestedAt?: string | null;
 }
 
 const pctStr = (frac: number) =>
   `${D(frac ?? 0).times(100).toDecimalPlaces(1).toString()}`.replace(/\.0$/, "") + "%";
 
 /** أمر تشغيل (قبل الترحيل: مخطّط + فراغات) أو مستند إنتاج (بعده: أرقام فعلية + WAVG + الهدر). */
-export function printProductionDoc(d: ProductionDocData, mode: "order" | "document"): void {
+export function printProductionDoc(d: ProductionDocData, mode: "order" | "document"): boolean {
   const isOrder = mode === "order";
   const title = isOrder ? "أمر تشغيل" : "مستند إنتاج";
   const blank = "__________";
@@ -60,9 +73,12 @@ export function printProductionDoc(d: ProductionDocData, mode: "order" | "docume
   ];
   const docFields = [
     { label: "نوع المستند", value: title },
+    ...(d.statusLabel ? [{ label: "الحالة", value: d.statusLabel }] : []),
     { label: "الفرع", value: d.branchName ?? "—" },
     { label: "التاريخ", value: date },
     ...(d.workOrder ? [{ label: "طلب خدمة", value: d.workOrder }] : []),
+    ...(d.printedByName ? [{ label: "طالب الطباعة", value: d.printedByName }] : []),
+    ...(d.printRequestedAt ? [{ label: "وقت الطباعة", value: d.printRequestedAt }] : []),
   ];
 
   const cols = [
@@ -112,6 +128,9 @@ export function printProductionDoc(d: ProductionDocData, mode: "order" | "docume
   const costKv = kv([
     { l: "كلفة المواد", v: fmtC(d.materialsCost) },
     { l: "العمالة", v: fmtC(d.laborCost) },
+    ...(d.extraCosts != null && moneyInput(d.extraCosts).gt(0)
+      ? [{ l: "تكاليف تشغيلية إضافية", v: fmtC(d.extraCosts) }]
+      : []),
     { l: "الكلفة الكلية للتشغيل", v: fmtC(d.totalCost) },
     ...(!isOrder && moneyInput(d.abnormalLoss).gt(0)
       ? [{ l: "خسارة هدر غير طبيعي", v: `− ${fmtC(d.abnormalLoss ?? 0)}`, bad: true }]
@@ -125,12 +144,33 @@ export function printProductionDoc(d: ProductionDocData, mode: "order" | "docume
       : []),
   ]);
 
+  const multiOutputsSection =
+    d.outputs && d.outputs.length > 1
+      ? `${h2("المخرجات المتعددة")}${docTable(
+          [
+            { key: "name", label: "المنتج الناتج" },
+            { key: "planned", label: "المخطط", width: "22mm", align: "center" as const },
+            { key: "good", label: "السليم", width: "22mm", align: "center" as const },
+            { key: "scrap", label: "التالف", width: "20mm", align: "center" as const },
+            { key: "unitCost", label: "كلفة الوحدة", width: "28mm", align: "left" as const },
+          ],
+          d.outputs.map((o) => ({
+            name: o.unit ? `${o.name} (${o.unit})` : o.name,
+            planned: o.planned != null ? fmt(o.planned) : "—",
+            good: o.good != null ? fmt(o.good) : "—",
+            scrap: o.scrap != null ? fmt(o.scrap) : "—",
+            unitCost: o.unitCost != null ? fmtC(o.unitCost) : "—",
+          })),
+          false,
+        )}`
+      : "";
+
   const cols2 = `<div style="display:grid;grid-template-columns:1fr 1fr;gap:7mm;margin-bottom:4mm;">
     <div>${h2("الإنتاجية")}${yieldKv}</div>
     <div>${h2("ملخّص الكلفة")}${costKv}</div>
   </div>`;
 
-  const notesBox = `${h2("ملاحظات التشغيل")}<div style="height:18mm;border:1px solid ${B.border};border-radius:4px;margin-bottom:4mm;"></div>`;
+  const notesBox = `${h2("ملاحظات التشغيل")}<div style="min-height:18mm;border:1px solid ${B.border};border-radius:4px;margin-bottom:4mm;padding:2.5mm 3mm;font-size:10px;white-space:pre-wrap;">${esc(d.notes?.trim() ?? "")}</div>`;
 
   const signatures = `<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10mm;margin-top:8mm;">
     ${["المشغّل / المنفّذ", "المشرف", "التاريخ والتوقيع"]
@@ -152,6 +192,7 @@ export function printProductionDoc(d: ProductionDocData, mode: "order" | "docume
       { title: "المنتج المطلوب إنتاجه", fields: prodFields },
       { title: "بيانات المستند", fields: docFields },
     ]),
+    multiOutputsSection,
     h2("المتطلبات — المواد المُستهلَكة"),
     docTable(cols, rows, false),
     materialsTotalRow,
@@ -162,5 +203,5 @@ export function printProductionDoc(d: ProductionDocData, mode: "order" | "docume
     docFooter(),
   ].join("");
 
-  openPrintWindow(wrapA4Doc(`${title} ${d.docNumber ?? ""}`.trim(), body));
+  return openPrintWindow(wrapA4Doc(`${title} ${d.docNumber ?? ""}`.trim(), body));
 }

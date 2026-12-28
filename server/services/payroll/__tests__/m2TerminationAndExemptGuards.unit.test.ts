@@ -431,7 +431,7 @@ describe("M2 termination, zero-attendance exempt, statement & retroactive payrol
     vi.useRealTimers();
   });
 
-  it("flags attendanceExempt monthly employees with 0 hours only when attendancePayEnabled is true", async () => {
+  it("hides attendanceExempt monthly employees completely from zero-attendance flags (Decision A2)", async () => {
     state.employees = [
       {
         id: 37,
@@ -454,14 +454,7 @@ describe("M2 termination, zero-attendance exempt, statement & retroactive payrol
       "2026-11",
       state.employees as never[],
     );
-    expect(flagged).toEqual([
-      {
-        employeeId: 37,
-        employeeName: "علي الباكستاني",
-        scheduledHours: "208.00",
-        absentDays: 26,
-      },
-    ]);
+    expect(flagged).toEqual([]);
 
     state.attendancePayEnabled = false;
     const disabled = await findZeroAttendanceExemptEmployeesTx(
@@ -472,7 +465,7 @@ describe("M2 termination, zero-attendance exempt, statement & retroactive payrol
     expect(disabled).toEqual([]);
   });
 
-  it("populates preflightReadiness and gates approveRun on pendingTerminations & zeroAttendanceExempt confirmation", async () => {
+  it("populates preflightReadiness and gates approveRun on pendingTerminations while never blocking on attendanceExempt (Decision A2)", async () => {
     state.employees = [
       {
         id: 37,
@@ -501,31 +494,22 @@ describe("M2 termination, zero-attendance exempt, statement & retroactive payrol
 
     const preflightWithPending = await getPayrollPreflightReadiness("2026-11", ownerActor);
     expect(preflightWithPending.pendingTerminations).toHaveLength(1);
-    expect(preflightWithPending.zeroAttendanceExemptEmployees).toHaveLength(1);
+    expect(preflightWithPending.zeroAttendanceExemptEmployees).toEqual([]);
     expect(preflightWithPending.hasBlockers).toBe(true);
 
-    // approveRun blocks on pending termination first
+    // approveRun still blocks on pending termination
     await expect(approveRun(10, ownerActor)).rejects.toMatchObject({
       code: "PRECONDITION_FAILED",
     });
 
-    // Clear pending termination -> approveRun blocks until zeroAttendanceExempt employee 37 is confirmed
+    // Clear pending termination -> approveRun succeeds directly without requiring exempt confirmation
     state.employeeTerminations = [];
-    await expect(approveRun(10, ownerActor)).rejects.toMatchObject({
-      code: "PRECONDITION_FAILED",
-    });
-    expect(state.approvePayrollAccrualCalled).toBe(false);
+    const preflightClear = await getPayrollPreflightReadiness("2026-11", ownerActor);
+    expect(preflightClear.zeroAttendanceExemptEmployees).toEqual([]);
+    expect(preflightClear.hasBlockers).toBe(false);
 
-    // Passing confirmedZeroAttendanceEmployeeIds: [37] succeeds and writes auditLog
-    await approveRun(10, ownerActor, { confirmedZeroAttendanceEmployeeIds: [37] });
+    await approveRun(10, ownerActor);
     expect(state.approvePayrollAccrualCalled).toBe(true);
-    expect(state.auditLogs).toEqual([
-      expect.objectContaining({
-        action: "payroll.zeroAttendanceExempt.confirmed",
-        entityType: "payrollRun",
-        entityId: 10,
-      }),
-    ]);
 
     // listPendingTerminationsForPeriodTx filters by employeeIds and skips future lastDay
     state.employeeTerminations = [

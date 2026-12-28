@@ -1,5 +1,6 @@
 import { iqd } from "@/lib/hr/ui";
-import { Info, Lock, TriangleAlert } from "lucide-react";
+import { D } from "@/lib/money";
+import { HandCoins, Info, Lock, TriangleAlert } from "lucide-react";
 import type { EmployeeStatementModel } from "./useEmployeeStatement";
 
 export function AttendanceStatementSummary({
@@ -7,8 +8,11 @@ export function AttendanceStatementSummary({
 }: {
   model: EmployeeStatementModel;
 }) {
-  const { totalDue, snap } = model;
+  const { totalDue, snap, advances, advancesTotal, estimatedNetAfterAdvances } = model;
   const d = model.d!;
+  const showAdvances =
+    !!advances &&
+    (advances.lines.length > 0 || D(advances.totalDue || 0).gt(0) || D(advances.totalDeducted || 0).gt(0));
   return (
     <>
       {/*
@@ -56,6 +60,52 @@ export function AttendanceStatementSummary({
               </bdi>{" "}
               د.ع — الفرق أثرُ ما تغيّر بعد الاعتماد (ترقيةٌ أو تصحيحُ بصمة أو
               تبديلُ جدول)، <b>ولا يُصرف</b>.
+            </div>
+          )}
+        </div>
+      )}
+      {showAdvances && (
+        <div className="rounded-md border border-[var(--sem-neg)]/35 bg-[var(--sem-neg-bg)]/50 p-2.5 space-y-2 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 font-bold text-[var(--sem-neg)]">
+              <HandCoins aria-hidden className="size-4 shrink-0" />
+              السلف والاستقطاعات للشهر ({d.period})
+            </span>
+            <div className="flex flex-wrap items-center gap-3">
+              <span>
+                الإجمالي:{" "}
+                <bdi dir="ltr" className="font-bold tabular-nums text-[var(--sem-neg)]">
+                  −{iqd(advancesTotal)} د.ع
+                </bdi>
+              </span>
+              <span>
+                {snap ? "الصافي المصروف:" : "الصافي المتوقع بعد السلف:"}{" "}
+                <bdi dir="ltr" className="font-extrabold tabular-nums text-foreground">
+                  {iqd(estimatedNetAfterAdvances)} د.ع
+                </bdi>
+              </span>
+            </div>
+          </div>
+          {advances!.lines.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              {advances!.lines.map((line, idx) => (
+                <div
+                  key={line.id ?? line.voucherNumber ?? idx}
+                  className="flex items-center justify-between gap-2 rounded border bg-background px-2 py-1 text-2xs"
+                >
+                  <div className="min-w-0 truncate">
+                    <span className="font-mono font-semibold" dir="ltr">
+                      {line.voucherNumber || (line.id != null ? `ADV-${line.id}` : "سلفة")}
+                    </span>
+                    {line.note && (
+                      <span className="ms-1.5 text-muted-foreground">— {line.note}</span>
+                    )}
+                  </div>
+                  <bdi dir="ltr" className="tabular-nums font-bold text-[var(--sem-neg)] shrink-0">
+                    −{iqd(line.deductedInRun ?? line.deducted ?? line.dueAmount ?? line.amount ?? 0)} د.ع
+                  </bdi>
+                </div>
+              ))}
             </div>
           )}
         </div>

@@ -27,7 +27,7 @@ export interface PrintDoc {
   footer?: string;
   /** مجموعة باركود/QR اختيارية — تُضمَّن في نهاية الإيصال */
   barcodeSet?: BarcodeSet;
-  /** تضمين ترويسة الهوية المؤسسية الكاملة للمكتبة العربية (شعار + اسم الشركة + الفروع) */
+  /** تضمين ترويسة الهوية المؤسسية الكاملة للمكتبة العربية (شعار + اسم الشركة + الفروع) — مفعّل افتراضياً (مرّر false للإلغاء) */
   includeBrandHeader?: boolean;
 }
 
@@ -168,7 +168,8 @@ function drawImage(
  * async: تحتاج لتوليد QR SVG قبل بناء HTML.
  */
 export async function docToHtml(doc: PrintDoc): Promise<string> {
-  const brandHeaderHtml = doc.includeBrandHeader
+  const showBrandHeader = doc.includeBrandHeader !== false;
+  const brandHeaderHtml = showBrandHeader
     ? `<header style="text-align:center;padding:2px 0 6px;border-bottom:2px solid #000;margin-bottom:6px">
         <img src="${esc(logoUrl())}" style="width:44px;height:44px;object-fit:contain;margin-bottom:2px;filter:grayscale(100%) contrast(1000%)" alt="" onerror="this.style.display='none'">
         <div style="font-size:17px;font-weight:900;line-height:1.15;color:#000">${esc(CO.short)}</div>
@@ -399,15 +400,16 @@ export async function docToRaster(doc: PrintDoc, widthPx = 576): Promise<Raster 
     return wrapMeasuredText(ctx!, text, maxWidth, maxLines);
   };
   const BRAND_LOGO_SIZE = 72;
-  const brandShortLines = doc.includeBrandHeader ? measured("900 34px Cairo, sans-serif", CO.short, contentWidth, 1) : [];
-  const brandSubLines = doc.includeBrandHeader ? measured("800 24px Cairo, sans-serif", CO.subtitle, contentWidth, 2) : [];
-  const brandInfoLines = doc.includeBrandHeader
+  const showBrandHeader = doc.includeBrandHeader !== false;
+  const brandShortLines = showBrandHeader ? measured("900 34px Cairo, sans-serif", CO.short, contentWidth, 1) : [];
+  const brandSubLines = showBrandHeader ? measured("800 24px Cairo, sans-serif", CO.subtitle, contentWidth, 2) : [];
+  const brandInfoLines = showBrandHeader
     ? [
         ...measured("700 20px Cairo, sans-serif", CO.name, contentWidth, 2),
         ...measured("700 20px Cairo, sans-serif", CO.address, contentWidth, 2),
       ]
     : [];
-  const brandHeaderHeight = doc.includeBrandHeader
+  const brandHeaderHeight = showBrandHeader
     ? BRAND_LOGO_SIZE + 8 + brandShortLines.length * 40 + brandSubLines.length * 30 + brandInfoLines.length * 26 + 14
     : 0;
   const titleLines = measured(TITLE_FONT, doc.title, contentWidth, 2);
@@ -590,7 +592,7 @@ export async function docToRaster(doc: PrintDoc, widthPx = 576): Promise<Raster 
     y += 6;
   };
 
-  if (doc.includeBrandHeader) {
+  if (showBrandHeader) {
     try {
       await drawImage(ctx, logoUrl(), (widthPx - BRAND_LOGO_SIZE) / 2, y, BRAND_LOGO_SIZE, BRAND_LOGO_SIZE);
     } catch { /* تدهور سلس */ }

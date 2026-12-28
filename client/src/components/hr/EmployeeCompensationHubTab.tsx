@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Award, FileText, Minus, Plus, Printer } from "lucide-react";
+import { Award, FileText, Minus, Plus, Printer, Receipt } from "lucide-react";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { payTypeLabel, WEEK_DAYS, type PayslipDto } from "@shared/hr";
 import { PayslipDocument } from "@/components/payroll/PayslipDocument";
@@ -12,9 +12,11 @@ import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAcc
 import { fmtDate } from "@/lib/date";
 import { iqd } from "@/lib/hr/ui";
 import { D } from "@/lib/money";
-import { printPayslip } from "@/lib/printing/printPayslip";
+import { printPayslip, printPayslipThermal } from "@/lib/printing/printPayslip";
 import { trpc } from "@/lib/trpc";
 import { AdvanceGrantDialog } from "./AdvanceGrantDialog";
+import { EmployeeCommissionsCard } from "@/components/commissions/EmployeeCommissionsCard";
+import { EmployeeAdvancesPanel } from "./EmployeeAdvancesPanel";
 import { EmployeeAdvanceRepaymentPanel } from "./EmployeeAdvanceRepaymentPanel";
 import { EmployeeLeaveEncashmentPanel } from "./EmployeeLeaveEncashmentPanel";
 import { EmployeePenaltiesTab } from "./EmployeePenaltiesTab";
@@ -59,9 +61,10 @@ export function EmployeeCompensationHubTab({
   const [issuePenaltyOpen, setIssuePenaltyOpen] = useState(false);
   const [previewSlip, setPreviewSlip] = useState<PayslipDto | null>(null);
 
+  const canViewPayslips = can("payroll.employeePayslips", isOwner);
   const payslipsQ = trpc.payroll.employeePayslips.useQuery(
     { employeeId },
-    { enabled: isOwner && can("payroll.employeePayslips") && Number.isFinite(employeeId) },
+    { enabled: canViewPayslips && Number.isFinite(employeeId), retry: false },
   );
 
   const grossMonthly = D(basicSalary ?? 0).plus(D(allowances ?? 0)).toFixed(2);
@@ -98,10 +101,10 @@ export function EmployeeCompensationHubTab({
 
             <div className="flex flex-wrap items-center gap-2">
               <Button size="sm" className="gap-1.5" disabled={!can("payroll.advanceGrant")} onClick={() => setGrantAdvanceOpen(true)}>
-                <Plus aria-hidden className="size-3.5" />+ صرف سلفة / قرض
+                <Plus aria-hidden className="size-3.5" />صرف سلفة / قرض
               </Button>
               <Button size="sm" variant="outline" className="gap-1.5" disabled={!can("hrEnterprise.spotBonuses.create")} onClick={() => setGrantBonusOpen(true)}>
-                <Award aria-hidden className="size-3.5" />+ منح مكافأة
+                <Award aria-hidden className="size-3.5" />منح مكافأة
               </Button>
               <Button
                 size="sm"
@@ -110,7 +113,7 @@ export function EmployeeCompensationHubTab({
                 disabled={!can("hrEnterprise.penalties.create")}
                 onClick={() => setIssuePenaltyOpen(true)}
               >
-                <Minus aria-hidden className="size-3.5" />− تسجيل خصم / جزاء
+                <Minus aria-hidden className="size-3.5" />تسجيل خصم / جزاء
               </Button>
             </div>
           </div>
@@ -148,7 +151,7 @@ export function EmployeeCompensationHubTab({
         </CardContent>
       </Card>
 
-      {isOwner && can("payroll.employeePayslips") && (
+      {canViewPayslips && !payslipsQ.isError && (
       <Card>
         <CardHeader className="py-3">
           <CardTitle className="text-sm font-bold flex items-center gap-1.5">
@@ -173,7 +176,7 @@ export function EmployeeCompensationHubTab({
                     <TableHead className="text-end">الاستقطاعات والسلف</TableHead>
                     <TableHead className="text-end">الصافي</TableHead>
                     <TableHead>الحالة</TableHead>
-                    <TableHead className="w-36">إجراء</TableHead>
+                    <TableHead className="w-48">إجراء</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -202,11 +205,14 @@ export function EmployeeCompensationHubTab({
                         )}
                       </TableCell>
                       <TableCell>
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1">
                           <Button variant="outline" size="sm" className="h-7 text-xs gap-1" onClick={() => setPreviewSlip(slip)}>
                             <FileText aria-hidden className="size-3" />القسيمة
                           </Button>
-                          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" aria-label="طباعة القسيمة" title="طباعة القسيمة" onClick={() => handlePrintSlip(slip)}>
+                          <Button variant="outline" size="sm" className="h-7 px-2 text-xs gap-1" aria-label="طباعة القسيمة حرارياً 80مم" title="طباعة حرارية 80مم" onClick={() => void printPayslipThermal(slip)}>
+                            <Receipt aria-hidden className="size-3" />80مم
+                          </Button>
+                          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" aria-label="طباعة القسيمة A4" title="طباعة A4" onClick={() => handlePrintSlip(slip)}>
                             <Printer aria-hidden className="size-3.5" />
                           </Button>
                         </div>
@@ -221,7 +227,17 @@ export function EmployeeCompensationHubTab({
       </Card>
       )}
 
+      <EmployeeAdvancesPanel
+        employeeId={employeeId}
+        employeeName={employeeName}
+        branchId={branchId}
+        isOwner={isOwner}
+        onChanged={refreshFinancialHub}
+      />
+
       <EmployeeAdvanceRepaymentPanel employeeId={employeeId} />
+
+      <EmployeeCommissionsCard employeeId={employeeId} />
 
       <Card>
         <CardHeader className="py-3">
@@ -307,9 +323,14 @@ export function EmployeeCompensationHubTab({
           <DialogFooter>
             <Button variant="outline" onClick={() => setPreviewSlip(null)}>إغلاق</Button>
             {previewSlip && (
-              <Button className="gap-1.5" onClick={() => handlePrintSlip(previewSlip)}>
-                <Printer aria-hidden className="size-4" />طباعة كشف الراتب
-              </Button>
+              <>
+                <Button variant="outline" className="gap-1.5" onClick={() => void printPayslipThermal(previewSlip)}>
+                  <Receipt aria-hidden className="size-4" />طباعة حرارية 80مم
+                </Button>
+                <Button className="gap-1.5" onClick={() => handlePrintSlip(previewSlip)}>
+                  <Printer aria-hidden className="size-4" />طباعة كشف الراتب (A4)
+                </Button>
+              </>
             )}
           </DialogFooter>
         </DialogContent>

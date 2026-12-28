@@ -612,6 +612,12 @@ export interface PurchaseInvoiceV2Data {
   agreedCurrency?: string | null;
   agreedRate?: string | number | null;
   usdTotal?: string | number | null;
+  notes?: string | null;
+  shippingCost?: string | number | null;
+  customsCost?: string | number | null;
+  paymentEvidenceText?: string | null;
+  printedByName?: string | null;
+  printRequestedAt?: string | null;
 
   qrSvg?: string | null;
   qrCaption?: string | null;
@@ -656,6 +662,8 @@ export function buildPurchaseInvoiceV2Body(d: PurchaseInvoiceV2Data): string {
         ...(d.linkedPO ? [{ label: 'رقم أمر الشراء المرتبط', value: d.linkedPO }] : []),
         ...(d.warehouseName ? [{ label: 'المخزن المستلم', value: d.warehouseName }] : []),
         ...(isUsd && d.agreedRate ? [{ label: 'العملة المثبتة', value: `USD (${fmtIQD(d.agreedRate)} د.ع/$)` }] : []),
+        ...(d.printedByName ? [{ label: 'طالب الطباعة', value: d.printedByName }] : []),
+        ...(d.printRequestedAt ? [{ label: 'وقت الطباعة', value: d.printRequestedAt }] : []),
       ],
     },
   ]);
@@ -819,12 +827,28 @@ export function buildPurchaseInvoiceV2Body(d: PurchaseInvoiceV2Data): string {
     ? `<p style="font-size:11px;color:${B.ink};margin:4px 0 0">تخفيض الذمة بعد الشراء: ${esc(fmtIQD(d.returnedAmount))}</p>` : '';
   const recognition = d.recognizedAmount != null && !dMoney(d.recognizedAmount).eq(dMoney(d.total))
     ? `<p style="font-size:11px;color:${B.ink};margin:4px 0 0">المفوتر بذمة المورد: ${esc(fmtIQD(d.recognizedAmount))}</p>` : '';
+  const shippingAndCustomsHtml =
+    dMoney(d.shippingCost).gt(0) || dMoney(d.customsCost).gt(0)
+      ? `<p style="font-size:10.5px;color:${B.ink};margin:4px 0 0">مصروفات نقل وكمرك منفصلة عن تكلفة المخزون: ${[
+          dMoney(d.shippingCost).gt(0) ? `شحن ${esc(fmtIQD(d.shippingCost))}` : '',
+          dMoney(d.customsCost).gt(0) ? `كمرك ${esc(fmtIQD(d.customsCost))}` : '',
+        ].filter(Boolean).join(' · ')}</p>`
+      : '';
+  const paymentEvidenceHtml = d.paymentEvidenceText?.trim()
+    ? `<p style="font-size:10px;color:${B.textMuted};margin:4px 0 0;line-height:1.6"><b>دليل السداد:</b> ${esc(d.paymentEvidenceText.trim())}</p>`
+    : '';
+  const notesHtml = d.notes?.trim()
+    ? `<p style="font-size:10.5px;color:${B.ink};margin:4px 0 0;white-space:pre-wrap"><b>ملاحظات:</b> ${esc(d.notes.trim())}</p>`
+    : '';
   const purchaseFooterGrid = `<div data-a4-footer-grid style="display:grid;grid-template-columns:minmax(0,1fr) 294px;gap:14px;align-items:start;margin-top:10px;page-break-inside:avoid;break-inside:avoid">
     <div data-a4-footer-meta style="display:flex;flex-direction:column;gap:8px;min-width:0">
       ${tafqit}
       ${balanceStrip}
       ${reduction}
       ${recognition}
+      ${shippingAndCustomsHtml}
+      ${paymentEvidenceHtml}
+      ${notesHtml}
       ${sig}
     </div>
     <div data-a4-footer-totals style="min-width:0">
@@ -1174,6 +1198,13 @@ export interface WorkOrderV2Data {
   }[];
 
   total: string | number;
+  deposit?: string | number | null;
+  remainingDue?: string | number | null;
+  extraTotal?: string | number | null;
+  extraCharges?: Array<{ label: string; amount: string | number }> | null;
+  hasDelivery?: boolean | null;
+  deliveryFee?: string | number | null;
+  deliveryFeeCollection?: "COURIER" | "COUNTER" | "SHOP" | null;
 
   operationNotes?: string | null;
   hideFinancials?: boolean;
@@ -1234,11 +1265,48 @@ export function printWorkOrderV2(d: WorkOrderV2Data): boolean {
   }));
   const woTable = docTableV2(cols, rows);
 
-  const totalBar = d.hideFinancials
-    ? ''
-    : `<div style="display:flex;justify-content:flex-end;margin-top:10px">
-    <div style="width:290px">${grandTotalBar('الإجمالي', fmtIQD(d.total)).replace('margin-top:16px;', 'margin-top:0;')}</div>
-  </div>`;
+  const totalBar = (() => {
+    if (d.hideFinancials) return '';
+    const depD = dMoney(d.deposit);
+    const feeD = d.hasDelivery ? dMoney(d.deliveryFee) : dMoney(0);
+    const remD = d.remainingDue != null ? dMoney(d.remainingDue) : dMoney(d.total).minus(depD);
+    const extraD = dMoney(d.extraTotal);
+    const summaryRows: Array<{ label: string; value: string; color?: string }> = [];
+    if (extraD.gt(0)) {
+      summaryRows.push({ label: 'إجمالي الأجور الإضافية', value: `${fmtIQD(extraD.toFixed(2))} د.ع` });
+    }
+    summaryRows.push({ label: 'إجمالي الطلب', value: `${fmtIQD(d.total)} د.ع` });
+    if (depD.gt(0)) {
+      summaryRows.push({ label: 'العربون / المدفوع مقدماً', value: `−${fmtIQD(depD.toFixed(2))} د.ع`, color: B.green });
+    }
+    if (feeD.gt(0)) {
+      const feeLbl =
+        d.deliveryFeeCollection === 'COURIER'
+          ? 'أجرة التوصيل (يقبضها المندوب)'
+          : d.deliveryFeeCollection === 'COUNTER'
+            ? 'أجرة التوصيل (مقبوضة أمانة)'
+            : 'أجرة التوصيل (على المكتبة)';
+      summaryRows.push({ label: feeLbl, value: `${fmtIQD(feeD.toFixed(2))} د.ع` });
+    }
+    const customerCollect =
+      d.hasDelivery && feeD.gt(0) && d.deliveryFeeCollection === 'COURIER'
+        ? remD.plus(feeD)
+        : remD;
+    const rowsHtml = summaryRows
+      .map(
+        (r) => `<div style="display:flex;justify-content:space-between;padding:4px 8px;border-bottom:1px dashed ${B.borderLight};font-size:10.5px">
+          <span style="color:${B.ink};font-weight:700">${esc(r.label)}</span>
+          <span dir="ltr" style="font-weight:800;color:${r.color ?? B.ink}">${esc(r.value)}</span>
+        </div>`,
+      )
+      .join('');
+    return `<div style="display:flex;justify-content:flex-end;margin-top:10px">
+      <div style="width:320px;border:1px solid ${B.border};border-radius:6px;overflow:hidden">
+        ${rowsHtml}
+        ${grandTotalBar(depD.gt(0) || feeD.gt(0) ? 'المتبقّي عند الاستلام' : 'الإجمالي', fmtIQD((customerCollect.gt(0) ? customerCollect : dMoney(0)).toFixed(2))).replace('margin-top:16px;', 'margin-top:0;')}
+      </div>
+    </div>`;
+  })();
 
   const notes = `<div style="margin-top:14px">
     <div style="font-size:10.25px;font-weight:800;color:${B.ink};margin-bottom:5px">ملاحظات التشغيل</div>
@@ -1279,6 +1347,8 @@ export interface StatementV2Data {
   currentBalance?: string | number | null;
   usdReference?: string | number | null;
   heldDepositsTotal?: string | number | null;
+  creditLimit?: string | number | null;
+  pendingCodTotal?: string | number | null;
   transactionsCount: number;
 
   transactions: {
@@ -1355,6 +1425,8 @@ export function buildStatementV2Html(d: StatementV2Data): string {
 
   const usdD = dMoney(d.usdReference);
   const heldD = dMoney(d.heldDepositsTotal);
+  const creditLimitD = dMoney(d.creditLimit);
+  const pendingCodD = dMoney(d.pendingCodTotal);
   const cards = infoCards([
     {
       title: isCustomer ? 'معلومات العميل' : 'معلومات المورّد',
@@ -1362,6 +1434,7 @@ export function buildStatementV2Html(d: StatementV2Data): string {
       fields: [
         { label: 'الاسم', value: d.partyName },
         ...(d.partyPhone ? [{ label: 'الهاتف', value: d.partyPhone }] : []),
+        ...(isCustomer && creditLimitD.gt(0) ? [{ label: 'السقف الائتماني', value: `${fmtIQD(creditLimitD.toFixed(2))} د.ع` }] : []),
       ],
     },
     {
@@ -1371,6 +1444,7 @@ export function buildStatementV2Html(d: StatementV2Data): string {
         { label: 'الرصيد السابق', value: fmtIQD(d.openingBalance) },
         ...(d.companyCurrentBalance != null ? [{ label: 'رصيد الشركة الحالي (كل الفروع)', value: fmtIQD(d.companyCurrentBalance) }] : []),
         ...(d.currentBalance != null ? [{ label: 'الرصيد الحالي', value: fmtIQD(d.currentBalance) }] : []),
+        ...(isCustomer && pendingCodD.gt(0) ? [{ label: 'مبالغ COD قيد التحصيل', value: `${fmtIQD(pendingCodD.toFixed(2))} د.ع` }] : []),
         { label: 'عدد الحركات', value: String(d.transactionsCount) },
       ],
     },

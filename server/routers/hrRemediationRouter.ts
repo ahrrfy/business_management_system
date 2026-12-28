@@ -4,6 +4,7 @@ import { appErrorMessage } from "@shared/errors";
 import { EXPIRED_LOAN_REMEDIATION_ACTIONS } from "@shared/hr";
 import { ownerProcedure, requireModule, router } from "../trpc";
 import {
+  cancelOrphanPendingTerminations,
   dryRunAudit,
   remediateRetroactiveTerminationAndPayroll,
   resolveExpiredAdvance,
@@ -180,5 +181,24 @@ export const hrRemediationRouter = router({
     .mutation(async ({ ctx, input }) => {
       const actor = requireUserActor(ctx);
       return remediateRetroactiveTerminationAndPayroll(actor, input);
+    }),
+
+  cancelOrphanPendingTerminations: ownerHrWrite
+    .input(
+      z
+        .object({
+          terminationIds: z
+            .array(z.number().int().positive())
+            .max(200)
+            .optional(),
+          employeeId: z.number().int().positive().optional(),
+          branchId: z.number().int().positive().optional(),
+          reason: z.string().trim().max(255).optional(),
+        })
+        .optional(),
+    )
+    .mutation(async ({ ctx, input }) => {
+      const actor = requireUserActor(ctx);
+      return cancelOrphanPendingTerminations(actor, input);
     }),
 });

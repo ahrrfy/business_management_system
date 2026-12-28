@@ -146,7 +146,21 @@ export default function CommissionPlans() {
     onError: (e) => notify.err(e),
   });
   const updateMut = trpc.commissions.plans.update.useMutation({
-    onSuccess: () => { invalidate(); setFormOpen(false); notify.ok("حُفظت التعديلات"); },
+    onSuccess: (res) => {
+      invalidate();
+      void utils.commissions.runs.list.invalidate();
+      void utils.commissions.runs.get.invalidate();
+      setFormOpen(false);
+      if (res.affectedDraftRuns && res.affectedDraftRuns.length > 0) {
+        const periods = res.affectedDraftRuns.map((r) => r.period).join("، ");
+        notify.ok(
+          "حُفظت تعديلات الخطة",
+          `تنبيه: توجد مسوّدة عمولات مفتوحة لشهر (${periods}) تستخدم هذه الخطة — أعد احتسابها من «احتساب العمولات» لتطبيق التعديلات.`,
+        );
+      } else {
+        notify.ok("حُفظت التعديلات");
+      }
+    },
     onError: (e) => notify.err(e),
   });
   const setActiveMut = trpc.commissions.plans.setActive.useMutation({
@@ -162,6 +176,34 @@ export default function CommissionPlans() {
   });
   const endMut = trpc.commissions.plans.endAssignment.useMutation({
     onSuccess: () => { invalidate(); notify.ok("فُكّ ربط الموظف بالخطة"); },
+    onError: (e) => notify.err(e),
+  });
+  const replaceMut = trpc.commissions.plans.replaceAssignment.useMutation({
+    onSuccess: (res) => {
+      invalidate();
+      void utils.commissions.runs.list.invalidate();
+      void utils.commissions.runs.get.invalidate();
+      notify.ok(
+        "تم تصحيح خطة الموظف اعتباراً من شهر بدايتها",
+        res.affectedDraftPeriods.length > 0
+          ? `أعد احتساب مسوّدة شهر (${res.affectedDraftPeriods.join("، ")}) لتطبيق الخطة المصحّحة.`
+          : undefined,
+      );
+    },
+    onError: (e) => notify.err(e),
+  });
+  const cancelAssignMut = trpc.commissions.plans.cancelAssignment.useMutation({
+    onSuccess: (res) => {
+      invalidate();
+      void utils.commissions.runs.list.invalidate();
+      void utils.commissions.runs.get.invalidate();
+      notify.ok(
+        "أُلغي إسناد الخطة بالكامل من شهر بدايته",
+        res.affectedDraftPeriods.length > 0
+          ? `أعد احتساب مسوّدة شهر (${res.affectedDraftPeriods.join("، ")}) لتحديث الكشف.`
+          : undefined,
+      );
+    },
     onError: (e) => notify.err(e),
   });
 
@@ -287,6 +329,33 @@ export default function CommissionPlans() {
     });
     if (!ok) return;
     endMut.mutate({ assignmentId: r.assignment.id, effectiveTo: thisMonth() });
+  }
+
+  async function replaceRow(r: BoardRow) {
+    if (!canAssign || !r.assignment) return;
+    const planId = Number(draftPlan[r.employeeId] ?? "");
+    if (!planId) return notify.err("اختر الخطة البديلة من القائمة أولاً ثم اضغط «تصحيح»");
+    const targetPlan = activePlans.find((p) => p.id === planId);
+    const ok = await confirm({
+      variant: "warning",
+      title: "تصحيح إسناد الخطة",
+      description: `سيتم استبدال خطة «${cleanPlanText(r.assignment.planName)}» بخطة «${cleanPlanText(targetPlan?.name ?? "")}» للموظف ${r.employeeName} اعتباراً من شهر بدايتها (${r.assignment.effectiveFrom}) بشرط عدم وجود تشغيلة معتمدة لذلك الشهر. متابعة؟`,
+      confirmText: "تصحيح الخطة",
+    });
+    if (!ok) return;
+    replaceMut.mutate({ assignmentId: r.assignment.id, planId });
+  }
+
+  async function cancelRow(r: BoardRow) {
+    if (!canEndAssignment || !r.assignment) return;
+    const ok = await confirm({
+      variant: "danger",
+      title: "إلغاء الإسناد من شهر بدايته",
+      description: `سيُلغى ربط الموظف ${r.employeeName} بخطة «${cleanPlanText(r.assignment.planName)}» بالكامل منذ شهر ${r.assignment.effectiveFrom} (مسموح فقط إذا لم تُعتمد تشغيلة عمولات لذلك الشهر). متابعة؟`,
+      confirmText: "إلغاء الإسناد",
+    });
+    if (!ok) return;
+    cancelAssignMut.mutate({ assignmentId: r.assignment.id });
   }
 
   const activePlans = rows.filter((p) => p.isActive);
@@ -716,7 +785,14 @@ export default function CommissionPlans() {
                     <td className="p-2">
                       {r.assignment ? (
                         <div>
-                          <div className="whitespace-nowrap">{cleanPlanText(r.assignment.planName)}</div>
+                          <div className="flex items-center gap-1.5 whitespace-nowrap">
+                            <span>{cleanPlanText(r.assignment.planName)}</span>
+                            {!r.assignment.planIsActive && (
+                              <span className="inline-block rounded-full px-1.5 py-0.5 text-2xs badge-stock-out">
+                                معطّلة
+                              </span>
+                            )}
+                          </div>
                           <div className="text-xs text-muted-foreground whitespace-nowrap">
                             منذ <span dir="ltr" className="tabular-nums">{r.assignment.effectiveFrom}</span>
                           </div>
@@ -763,9 +839,30 @@ export default function CommissionPlans() {
                             ربط
                           </Button>
                           {r.assignment && (
-                            <Button size="sm" variant="ghost" className="text-destructive" disabled={!canEndAssignment || endMut.isPending} onClick={() => void endRow(r)}>
-                              فكّ الربط
-                            </Button>
+                            <>
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                disabled={!canAssign || replaceMut.isPending}
+                                onClick={() => void replaceRow(r)}
+                                title={`استبدال الخطة الحالية من ${r.assignment.effectiveFrom} إذا لم يُعتمد الشهر`}
+                              >
+                                تصحيح
+                              </Button>
+                              <Button size="sm" variant="ghost" className="text-muted-foreground" disabled={!canEndAssignment || endMut.isPending} onClick={() => void endRow(r)}>
+                                إنهاء بنهاية الشهر
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="text-destructive"
+                                disabled={!canEndAssignment || cancelAssignMut.isPending}
+                                onClick={() => void cancelRow(r)}
+                                title={`إلغاء الإسناد بالكامل منذ ${r.assignment.effectiveFrom}`}
+                              >
+                                إلغاء
+                              </Button>
+                            </>
                           )}
                         </div>
                       )}

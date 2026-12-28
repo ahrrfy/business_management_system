@@ -14,6 +14,7 @@ import { baghdadTodayYmd } from "@shared/hr";
 import { iqd } from "@/lib/hr/ui";
 import { notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
+import { ACTION_LABELS } from "@shared/actionLabels";
 import { Briefcase, Plus } from "lucide-react";
 
 const CONTRACT_TYPE_LABELS: Record<string, string> = {
@@ -21,6 +22,8 @@ const CONTRACT_TYPE_LABELS: Record<string, string> = {
   INDEFINITE: "غير محدد المدة",
   PROBATION: "فترة تجربة",
   SEASONAL: "عمل موسمي",
+  FULL_TIME: "دوام كامل",
+  PART_TIME: "دوام جزئي",
 };
 
 export function EmployeeContractsTab({
@@ -47,12 +50,14 @@ export function EmployeeContractsTab({
   const [open, setOpen] = useState(false);
   const [renewOpen, setRenewOpen] = useState(false);
   const [terminateOpen, setTerminateOpen] = useState(false);
+  const [cancelDraftOpen, setCancelDraftOpen] = useState(false);
   const [selectedContract, setSelectedContract] = useState<any>(null);
   const [renewEndDate, setRenewEndDate] = useState("");
   const [renewStartDate, setRenewStartDate] = useState("");
   const [renewBasicSalary, setRenewBasicSalary] = useState("");
   const [renewJobTitle, setRenewJobTitle] = useState("");
   const [terminateReason, setTerminateReason] = useState("");
+  const [cancelDraftReason, setCancelDraftReason] = useState("");
   const [contractType, setContractType] = useState<string>("FIXED_TERM");
   const [contractNumber, setContractNumber] = useState("");
   const [startDate, setStartDate] = useState(() => baghdadTodayYmd());
@@ -81,6 +86,21 @@ export function EmployeeContractsTab({
       await Promise.all([
         utils.hrEnterprise.contracts.list.invalidate({ employeeId }),
         utils.employees.get.invalidate({ id: employeeId }),
+        utils.decisions?.inbox?.invalidate?.(),
+      ]);
+    },
+    onError: (err) => notify.err(err),
+  });
+
+  const cancelDraftMut = trpc.hrEnterprise.contracts.cancel.useMutation({
+    onSuccess: async () => {
+      notify.ok("تم إلغاء مسودة العقد بنجاح");
+      setCancelDraftOpen(false);
+      setSelectedContract(null);
+      setCancelDraftReason("");
+      await Promise.all([
+        utils.hrEnterprise.contracts.list.invalidate({ employeeId }),
+        utils.decisions?.inbox?.invalidate?.(),
       ]);
     },
     onError: (err) => notify.err(err),
@@ -129,7 +149,7 @@ export function EmployeeContractsTab({
     });
   };
 
-  const getStatusBadge = (status: string) => {
+  const getStatusBadge = (status: string, approvedAt?: unknown) => {
     switch (status) {
       case "ACTIVE":
         return <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium badge-status-active">ساري</span>;
@@ -142,6 +162,11 @@ export function EmployeeContractsTab({
       case "RENEWED":
         return <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-primary/10 text-primary">مجدد</span>;
       case "TERMINATED":
+        return (
+          <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium badge-status-cancelled">
+            {approvedAt == null ? "مسودة ملغاة" : "منتهي"}
+          </span>
+        );
       case "EXPIRED":
         return <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium badge-status-cancelled">منتهي</span>;
       default:
@@ -218,19 +243,37 @@ export function EmployeeContractsTab({
                   <TableCell dir="ltr" className="text-start text-xs tabular-nums">
                     {c.basicSalary ? iqd(c.basicSalary) : "—"}
                   </TableCell>
-                  <TableCell>{getStatusBadge(c.displayStatus)}</TableCell>
+                  <TableCell>{getStatusBadge(c.displayStatus, c.approvedAt)}</TableCell>
                   <TableCell>
                     <div className="flex items-center gap-1">
                       {c.status === "DRAFT" && !c.approvedAt && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="h-7 text-xs"
-                          disabled={!can("hrEnterprise.contracts.approve") || (approveMut.isPending)}
-                          onClick={() => approveMut.mutate({ id: c.id })}
-                        >
-                          اعتماد
-                        </Button>
+                        <>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-7 text-xs"
+                            disabled={!can("hrEnterprise.contracts.approve") || (approveMut.isPending)}
+                            onClick={() => approveMut.mutate({ id: c.id })}
+                          >
+                            اعتماد
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 text-xs text-destructive hover:text-destructive"
+                            disabled={
+                              !(can("hrEnterprise.contracts.cancel") || can("hrEnterprise.contracts.terminate")) ||
+                              cancelDraftMut.isPending
+                            }
+                            onClick={() => {
+                              setSelectedContract(c);
+                              setCancelDraftReason("");
+                              setCancelDraftOpen(true);
+                            }}
+                          >
+                            إلغاء المسودة
+                          </Button>
+                        </>
                       )}
                       {(c.status === "ACTIVE" || c.status === "EXPIRED") && (
                         <Button
@@ -424,6 +467,74 @@ export function EmployeeContractsTab({
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setRenewOpen(false)}>إلغاء</Button>
               <Button type="submit" disabled={!can("hrEnterprise.contracts.renew") || (renewMut.isPending)}>{renewMut.isPending ? "جاري التجديد..." : "تأكيد التجديد"}</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={cancelDraftOpen}
+        onOpenChange={(next) => {
+          if (!next && !cancelDraftMut.isPending) {
+            setCancelDraftOpen(false);
+            setCancelDraftReason("");
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-md" dir="rtl">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!selectedContract || cancelDraftReason.trim().length < 3) return;
+              cancelDraftMut.mutate({
+                id: selectedContract.id,
+                reason: cancelDraftReason.trim(),
+              });
+            }}
+          >
+            <DialogHeader>
+              <DialogTitle>إلغاء مسودة العقد</DialogTitle>
+            </DialogHeader>
+            <div className="space-y-3 py-4 text-sm">
+              <p className="text-muted-foreground text-xs">
+                تُلغى مسودة العقد غير المعتمدة دون التأثير على العقد الساري أو بيانات الراتب الحالية للموظف.
+              </p>
+              <div className="space-y-1.5">
+                <Label htmlFor="cancel-draft-reason">سبب إلغاء المسودة</Label>
+                <Textarea
+                  id="cancel-draft-reason"
+                  placeholder="اكتب سبب إلغاء مسودة العقد (3 أحرف على الأقل)"
+                  value={cancelDraftReason}
+                  onChange={(e) => setCancelDraftReason(e.target.value)}
+                  rows={3}
+                  maxLength={500}
+                  required
+                />
+              </div>
+            </div>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={cancelDraftMut.isPending}
+                onClick={() => {
+                  setCancelDraftOpen(false);
+                  setCancelDraftReason("");
+                }}
+              >
+                تراجع
+              </Button>
+              <Button
+                type="submit"
+                variant="destructive"
+                disabled={
+                  !(can("hrEnterprise.contracts.cancel") || can("hrEnterprise.contracts.terminate")) ||
+                  cancelDraftMut.isPending ||
+                  cancelDraftReason.trim().length < 3
+                }
+              >
+                {cancelDraftMut.isPending ? ACTION_LABELS.saving : "تأكيد إلغاء المسودة"}
+              </Button>
             </DialogFooter>
           </form>
         </DialogContent>

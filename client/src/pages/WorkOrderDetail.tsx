@@ -690,18 +690,81 @@ export default function WorkOrderDetail() {
             </div>
 
             <div className="lg:col-span-5 min-w-[260px] rounded-lg border bg-muted/30 p-3 space-y-2 text-xs self-start">
-              <SummaryRow label="سعر البيع" value={data.salePrice} strong />
-              {/*
-                تنبيه: `SummaryRow` **يُنسّق بنفسه** (`fmtAr` ⇒ `D(value)`)، فتمريرُ نصٍّ منسَّقٍ سلفاً
-                يُسقط الشاشة كلَّها: القيمة كانت «ناقص + fmt(العربون)» = «−70,000» بإشارةِ ناقصٍ
-                يونيكوديّة (U+2212) وفاصلةِ آلاف ⇒ `DecimalError: Invalid argument` يبتلعه حدُّ
-                الخطأ فيُظهر «حدث خطأ غير متوقّع» مكانَ الصفحة بأكملها.
-                ⇒ أيُّ أمرِ شغلٍ بعربونٍ موجب كان **يتعذّر فتح تفاصيله إطلاقاً**.
-                وبقيّةُ النداءات تُمرّر القيمةَ خامّاً؛ فلتُمرَّر هذه خامّةً سالبةً كذلك.
-              */}
-              {D(data.deposit ?? 0).gt(0) && (
-                <SummaryRow label="العربون المقبوض" value={D(data.deposit ?? 0).neg().toFixed(2)} />
-              )}
+              {(() => {
+                const effTotal = effectiveWoTotal(data);
+                const effDeposit = effectiveWoDeposit(data);
+                const extraTotalVal = (data as { extraTotal?: string | null }).extraTotal ?? "0";
+                const extraSummary = (data as {
+                  extraCharges?: { lines?: Array<{ description: string; amount: string | number }> } | null;
+                }).extraCharges;
+                const extraLines = extraSummary?.lines ?? [];
+                const depositBreakdown =
+                  (data as {
+                    depositBreakdown?: Array<{ source: "DRAFT" | "DIRECT"; method: string; amount: string }> | null;
+                  }).depositBreakdown ?? [];
+                const hasExtra = D(extraTotalVal).gt(0) || extraLines.length > 0;
+                const showBaseSeparately =
+                  hasExtra || !D(effTotal).eq(D(data.salePrice ?? 0));
+                return (
+                  <>
+                    {showBaseSeparately && (
+                      <SummaryRow label="سعر البيع الأساسي" value={data.salePrice} />
+                    )}
+                    {extraLines.length > 0 ? (
+                      <div className="space-y-0.5 rounded border border-border/60 bg-background/60 px-2 py-1">
+                        <div className="text-2xs font-semibold text-muted-foreground">الأجور الإضافية</div>
+                        {extraLines.map((line, idx) => (
+                          <div key={`${line.description}-${idx}`} className="flex items-center justify-between gap-2 text-2xs">
+                            <span className="truncate text-muted-foreground">{line.description}</span>
+                            <span dir="ltr" className="tabular-nums font-medium shrink-0">+{fmt(line.amount)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : D(extraTotalVal).gt(0) ? (
+                      <SummaryRow label="الأجور الإضافية" value={extraTotalVal} />
+                    ) : null}
+                    <SummaryRow
+                      label={showBaseSeparately ? "إجمالي الطلب الفعلي" : "سعر البيع"}
+                      value={effTotal}
+                      strong
+                    />
+                    {D(effDeposit ?? 0).gt(0) && (
+                      <>
+                        <SummaryRow
+                          label="العربون / المدفوع مقدماً"
+                          value={D(effDeposit ?? 0).neg().toFixed(2)}
+                        />
+                        {depositBreakdown.length > 0 && (
+                          <div className="space-y-0.5 rounded border border-border/60 bg-background/60 px-2 py-1 text-2xs">
+                            {depositBreakdown.map((part, idx) => (
+                              <div key={`${part.source}-${part.method}-${idx}`} className="flex items-center justify-between gap-2 text-muted-foreground">
+                                <span>
+                                  {part.source === "DRAFT" ? "عربون مسوّدة" : "عربون مباشر"} ({part.method === "CASH" ? "نقدي" : part.method === "CARD" ? "بطاقة" : part.method})
+                                </span>
+                                <span dir="ltr" className="tabular-nums font-medium">{fmt(part.amount)}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </>
+                    )}
+                    {data.status !== "CANCELLED" && (
+                      <div className="flex items-center justify-between gap-3 border-t pt-1.5 text-sm font-bold">
+                        <span>المتبقّي على الطلب</span>
+                        <span
+                          dir="ltr"
+                          className={cn(
+                            "tabular-nums",
+                            remainingDue.gt(0) ? "text-money-negative" : "text-money-positive",
+                          )}
+                        >
+                          {remainingDue.gt(0) ? `${fmt(remainingDue.toFixed(2))} د.ع` : "مسدّد بالكامل"}
+                        </span>
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
               {/* Slice D (٢٩/٨/٢٦): إظهار «إجمالي ما سيدفعه العميل» شاملاً التوصيل في بطاقة الأمر —
                   بلاغ المالك: «يجب أن يعلم الزبون بالمبلغ الكلي النهائي شاملاً التوصيل». يظهر عند
                   التوصيل بأجرةٍ موجبة، ويُحسَب بحسب `feeCollection`: COURIER يجمع، COUNTER/SHOP لا. */}

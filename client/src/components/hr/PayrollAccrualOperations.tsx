@@ -3,11 +3,13 @@ import {
   Check,
   FilePlus2,
   Link2,
+  Printer,
   RotateCcw,
   ShieldCheck,
   Wallet,
   X,
 } from "lucide-react";
+import { paymentMethodProse } from "@shared/terms";
 import {
   CreateRemittanceDialog,
   PayrollFinancialActionDialog,
@@ -18,6 +20,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAccess";
 import { confirm } from "@/lib/confirm";
+import { fmtDate } from "@/lib/date";
 import { iqd } from "@/lib/hr/ui";
 import { D } from "@/lib/money";
 import { notify } from "@/lib/notify";
@@ -29,6 +32,7 @@ import {
   summarizeObligations,
   type PayrollObligationKind,
 } from "@/lib/payrollAccrual";
+import { useSafeHrVoucherPrinter } from "@/lib/printing/triggerHrVoucherPrint";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 
 type RunDetail = NonNullable<RouterOutputs["payroll"]["get"]>;
@@ -106,6 +110,7 @@ export function PayrollAccrualOperations({
     () => new Map((branchesQ.data ?? []).map((branch) => [Number(branch.id), branch.name])),
     [branchesQ.data],
   );
+  const printVoucher = useSafeHrVoucherPrinter(can, branchName);
   const employeeName = useMemo(
     () => new Map(run.items.map((item) => [Number(item.employeeId), item.employeeName])),
     [run.items],
@@ -210,15 +215,51 @@ export function PayrollAccrualOperations({
               </tr></thead><tbody>
                 {salaryPaymentLedger.map((payment) => {
                   const event = eventById.get(Number(payment.eventId));
+                  const actorName =
+                    (payment as { createdByName?: string | null }).createdByName ||
+                    (event?.createdBy != null &&
+                    me.data?.id != null &&
+                    Number(event.createdBy) === Number(me.data.id)
+                      ? me.data.name
+                      : null) ||
+                    (event?.createdBy != null ? `USER-${event.createdBy}` : "—");
                   return <tr key={payment.eventId} className="border-t">
-                    <td className="p-2"><div className="tabular-nums" dir="ltr">EV-{payment.eventId}</div><div className="text-muted-foreground tabular-nums" dir="ltr">REC-{payment.receiptId}</div></td>
+                    <td className="p-2"><div className="tabular-nums" dir="ltr">EV-{payment.eventId}</div><div className="text-muted-foreground tabular-nums" dir="ltr">{payment.receiptId != null ? `REC-${payment.receiptId}` : "—"}</div></td>
                     <td className="p-2">{payment.employeeId ? (employeeName.get(Number(payment.employeeId)) ?? `موظف #${payment.employeeId}`) : "—"}</td>
                     <td className="p-2 tabular-nums" dir="ltr">{iqd(payment.amount)} د.ع</td>
-                    <td className="p-2"><div>{payment.paymentMethod}</div><div className="text-muted-foreground" dir="ltr">{payment.referenceNumber || "—"}</div></td>
-                    <td className="p-2 tabular-nums" dir="ltr">{payment.paymentDate ? String(payment.paymentDate).slice(0, 10) : "—"}</td>
+                    <td className="p-2"><div>{paymentMethodProse(payment.paymentMethod)}</div><div className="text-muted-foreground" dir="ltr">{payment.referenceNumber || "—"}</div></td>
+                    <td className="p-2 tabular-nums" dir="ltr">{payment.paymentDate ? fmtDate(payment.paymentDate) : "—"}</td>
                     <td className="p-2 text-center"><Badge status={payment.active ? "SETTLED" : "REVERSED"} /></td>
-                    <td className="p-2 tabular-nums" dir="ltr">USER-{event?.createdBy ?? "—"}</td>
-                    <td className="p-2 text-left">{payment.active && event && <Button size="sm" variant="outline" disabled={!owner} onClick={() => setAction({ type: "RETURN_SALARY", event, payment })}><RotateCcw className="size-3.5" /> إعادة الدفعة</Button>}</td>
+                    <td className="p-2">{actorName}</td>
+                    <td className="p-2 text-left">
+                      <div className="flex flex-wrap items-center justify-end gap-1">
+                        {payment.receiptId != null && (
+                          <>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              type="button"
+                              onClick={() => void printVoucher(payment.receiptId, null, "thermal")}
+                            >
+                              <Printer className="size-3.5" /> طباعة حرارية 80مم
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              type="button"
+                              onClick={() => void printVoucher(payment.receiptId, null, "a4")}
+                            >
+                              <Printer className="size-3.5" /> A4
+                            </Button>
+                          </>
+                        )}
+                        {payment.active && event && (
+                          <Button size="sm" variant="outline" disabled={!owner} onClick={() => setAction({ type: "RETURN_SALARY", event, payment })}>
+                            <RotateCcw className="size-3.5" /> إعادة الدفعة
+                          </Button>
+                        )}
+                      </div>
+                    </td>
                   </tr>;
                 })}
               </tbody></table>
@@ -309,6 +350,7 @@ export function PayrollRemittanceRequestPanel() {
     () => new Map((branchesQ.data ?? []).map((branch) => [Number(branch.id), branch.name])),
     [branchesQ.data],
   );
+  const printVoucher = useSafeHrVoucherPrinter(can, branchName);
   const statutoryOpen = statutorySummaryQ.data ?? [];
   const selectableBranches = owner || me.data?.role === "admin"
     ? (branchesQ.data ?? [])

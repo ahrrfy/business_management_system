@@ -4,7 +4,15 @@ import { useDigitalGiftOperationAccess as useCommissionOperationAccess } from "@
 // شبكة قابلة للتحرير: هدف صافي مبيعات لكل موظف مؤهَّل (مرتبط بحساب، غير منتهي الخدمة) لشهر
 // مُنتقى، مع «فعليّ الشهر السابق» مرجعاً. الحفظ دفعة واحدة (upsert)، وتفريغ الحقل يحذف الهدف.
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { MoneyInput } from "@/components/form/MoneyInput";
@@ -22,7 +30,7 @@ import { trpc } from "@/lib/trpc";
 import { useUrlFilters } from "@/hooks/useUrlFilters";
 import { useUnsavedGuard } from "@/hooks/useUnsavedGuard";
 import { moduleAccessAllowed, type PermissionMap, type RoleKey } from "@shared/permissions";
-import { CopyPlus, Save, X } from "lucide-react";
+import { Building2, CopyPlus, Save, X } from "lucide-react";
 import { useMemo, useState } from "react";
 
 export default function CommissionTargets() {
@@ -42,13 +50,24 @@ export default function CommissionTargets() {
   const grid = commissionAccess.query("commissions.targets.grid", trpc.commissions.targets.grid.useQuery({ period }, { enabled: commissionAccess.can("commissions.targets.grid") }));
   const rows = grid.data ?? [];
 
+  const branchGrid = commissionAccess.query(
+    "commissions.targets.grid",
+    trpc.commissions.targets.branchGrid.useQuery(
+      { period },
+      { enabled: commissionAccess.can("commissions.targets.grid") },
+    ),
+  );
+  const branchRows = branchGrid.data ?? [];
+
   /** المسوّدة المحلية: القيم المعدَّلة فقط (مفتاحها employeeId). */
   const [draft, setDraft] = useState<Record<number, string>>({});
+  const [branchDraft, setBranchDraft] = useState<Record<number, string>>({});
 
   // تغيير الشهر يمسح المسوّدة (قيم شهر آخر لا تنتقل).
   function changePeriod(p: string) {
     setPeriod(p);
     setDraft({});
+    setBranchDraft({});
   }
 
   const dirtyRows = useMemo(() => {
@@ -63,8 +82,20 @@ export default function CommissionTargets() {
     return out;
   }, [rows, draft]);
 
+  const dirtyBranchRows = useMemo(() => {
+    const out: { branchId: number; target: string | null }[] = [];
+    for (const r of branchRows) {
+      const d = branchDraft[r.branchId];
+      if (d === undefined) continue;
+      const server = r.target != null ? String(Number(r.target)) : "";
+      if (d.trim() === server.trim()) continue;
+      out.push({ branchId: r.branchId, target: d.trim() === "" ? null : d.trim() });
+    }
+    return out;
+  }, [branchRows, branchDraft]);
+
   // حارس فقد بيانات: مسوّدة غير محفوظة (تعديل هدف واحد أو أكثر) يستحقّ تحذيراً قبل مغادرة الصفحة.
-  useUnsavedGuard(dirtyRows.length > 0);
+  useUnsavedGuard(dirtyRows.length > 0 || dirtyBranchRows.length > 0);
 
   // فلتر فرع + بحث موظف — عميليان بحتان فوق الشبكة المحمَّلة كاملةً؛ لا يمسّان draft (التعديلات
   // المخفيّة خلف الفلتر تبقى محفوظة في المسوّدة وتُرسَل مع «حفظ الكل»).
@@ -88,8 +119,41 @@ export default function CommissionTargets() {
       notify.ok(`حُفظت الأهداف (${res.saved} حفظاً${res.removed ? `، ${res.removed} حذفاً` : ""})`);
       setDraft({});
       void utils.commissions.targets.grid.invalidate({ period });
+      void utils.commissions.targets.branchGrid.invalidate({ period });
     },
     onError: (e) => notify.err(e),
+  });
+
+  const saveBranch = trpc.commissions.targets.saveBranchAll.useMutation({
+    onSuccess: (res) => {
+      notify.ok(
+        `حُفظت أهداف الفروع (${res.saved} حفظاً${res.removed ? `، ${res.removed} حذفاً` : ""})`,
+      );
+      setBranchDraft({});
+      void utils.commissions.targets.branchGrid.invalidate({ period });
+    },
+    onError: (e) => notify.err(e),
+  });
+
+  const copyBranchPrev = trpc.commissions.targets.copyBranchFromPrevious.useMutation({
+    onSuccess: (res) => {
+      notify.ok(`نُسخ ${res.copied} هدف فرع من الشهر السابق`);
+      setBranchDraft({});
+      void utils.commissions.targets.branchGrid.invalidate({ period });
+    },
+    onError: async (e) => {
+      if (e.data?.code === "CONFLICT") {
+        const ok = await confirm({
+          variant: "warning",
+          title: "كتابة فوق أهداف الفروع القائمة",
+          description: `${e.message} سيستبدل النسخُ أهدافَ الفروع المشتركة بين الشهرين.`,
+          confirmText: "اكتب فوقها",
+        });
+        if (ok) copyBranchPrev.mutate({ period, overwrite: true });
+        return;
+      }
+      notify.err(e);
+    },
   });
 
   const copyPrev = trpc.commissions.targets.copyFromPrevious.useMutation({
@@ -229,6 +293,135 @@ export default function CommissionTargets() {
                 )}
               </tbody>
             </table>
+          </ScrollTableShell>
+        </CardContent>
+      </Card>
+
+      {/* ── أهداف الفروع الشهرية الاختيارية ── */}
+      <Card>
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 py-3">
+          <div>
+            <CardTitle className="text-sm font-bold flex items-center gap-1.5">
+              <Building2 className="size-4 text-primary" aria-hidden />
+              أهداف الفروع (اختياري) — {period}
+            </CardTitle>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              تحديد هدف مبيعات إجمالي اختياري لكل فرع ومقارنته بمبيعات الفرع الفعلية ومجموع أهداف موظفيه.
+            </p>
+          </div>
+          {canWrite && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!canCopy || copyBranchPrev.isPending}
+                onClick={() => copyBranchPrev.mutate({ period, overwrite: false })}
+              >
+                <CopyPlus className="size-3.5" aria-hidden /> نسخ أهداف الفروع
+              </Button>
+              <Button
+                size="sm"
+                disabled={!canSave || dirtyBranchRows.length === 0 || saveBranch.isPending}
+                onClick={() => saveBranch.mutate({ period, rows: dirtyBranchRows })}
+              >
+                <Save className="size-3.5" aria-hidden />
+                {saveBranch.isPending
+                  ? ACTION_LABELS.saving
+                  : `حفظ أهداف الفروع${dirtyBranchRows.length ? ` (${dirtyBranchRows.length})` : ""}`}
+              </Button>
+            </div>
+          )}
+        </CardHeader>
+        <CardContent className="p-0">
+          <ScrollTableShell bordered={false}>
+            <Table>
+              <TableHeader className="bg-muted/50">
+                <TableRow>
+                  <TableHead>الفرع</TableHead>
+                  <TableHead>مبيعات الشهر الماضي</TableHead>
+                  <TableHead>مبيعات {period} الحالية</TableHead>
+                  <TableHead>مجموع أهداف الموظفين</TableHead>
+                  <TableHead>هدف الفرع (د.ع)</TableHead>
+                  <TableHead className="text-center">نسبة التحقيق</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {branchRows.map((b) => {
+                  const d = branchDraft[b.branchId];
+                  const value = d !== undefined ? d : b.target != null ? String(Number(b.target)) : "";
+                  const server = b.target != null ? String(Number(b.target)) : "";
+                  const isDirty = d !== undefined && d.trim() !== server.trim();
+                  const effectiveTargetNum = Number(value || 0);
+                  const livePct =
+                    effectiveTargetNum > 0
+                      ? (Number(b.currentMonthActual) / effectiveTargetNum) * 100
+                      : b.achievementPct != null
+                        ? Number(b.achievementPct)
+                        : null;
+                  const reached = livePct != null && livePct >= 100;
+                  const barPct = livePct == null ? 0 : Math.max(0, Math.min(livePct, 100));
+                  return (
+                    <TableRow key={b.branchId} className={isDirty ? "bg-accent/40" : undefined}>
+                      <TableCell className="font-medium whitespace-nowrap">
+                        {b.branchName}
+                      </TableCell>
+                      <TableCell className="tabular-nums text-muted-foreground" dir="ltr">
+                        {iqd(b.lastMonthActual)}
+                      </TableCell>
+                      <TableCell className="tabular-nums font-semibold" dir="ltr">
+                        {iqd(b.currentMonthActual)}
+                      </TableCell>
+                      <TableCell className="tabular-nums text-muted-foreground" dir="ltr">
+                        {Number(b.sumEmployeeTargets) > 0 ? iqd(b.sumEmployeeTargets) : "—"}
+                      </TableCell>
+                      <TableCell>
+                        {canSave ? (
+                          <MoneyInput
+                            value={value}
+                            onChange={(raw) =>
+                              setBranchDraft((prev) => ({ ...prev, [b.branchId]: raw }))
+                            }
+                            decimals={0}
+                            placeholder="اختياري (بلا هدف)"
+                            className="h-8 w-40"
+                            ariaLabel={`هدف فرع ${b.branchName}`}
+                          />
+                        ) : (
+                          <span className="tabular-nums" dir="ltr">
+                            {b.target != null ? iqd(b.target) : "—"}
+                          </span>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        {livePct != null ? (
+                          <div className="min-w-28">
+                            <div className="flex justify-end text-2xs font-bold tabular-nums" dir="ltr">
+                              <span className={reached ? "text-money-positive" : "text-foreground"}>
+                                {livePct.toFixed(1)}%
+                              </span>
+                            </div>
+                            <div className="h-2 w-full rounded-full bg-muted overflow-hidden">
+                              <div
+                                className={`h-full rounded-full ${reached ? "bg-[var(--money-positive)]" : "bg-primary"}`}
+                                style={{ width: `${barPct}%` }}
+                              />
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-xs text-muted-foreground text-center block">—</span>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+                {branchGrid.isLoading && (
+                  <TableRow><TableCell colSpan={6}><LoadingState /></TableCell></TableRow>
+                )}
+                {!branchGrid.isLoading && branchRows.length === 0 && (
+                  <TableEmptyRow colSpan={6} message="لا توجد فروع نشطة في نطاق صلاحيتك." />
+                )}
+              </TableBody>
+            </Table>
           </ScrollTableShell>
         </CardContent>
       </Card>

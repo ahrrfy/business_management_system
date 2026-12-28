@@ -423,7 +423,7 @@ export default function PointOfSale() {
               <span className="grid size-5 shrink-0 place-items-center rounded-full bg-[#0A6B53]/15 text-2xs font-black text-[#0A6B53] dark:text-[#34D399]">
                 {me.data.name[0] ?? "م"}
               </span>
-              <span className="hidden max-w-[96px] truncate text-xs font-extrabold text-foreground md:block xl:max-w-[140px]">
+              <span className="hidden max-w-[140px] truncate text-xs font-extrabold text-foreground 2xl:block">
                 {me.data.name}
               </span>
               {roleSummary && (
@@ -444,20 +444,22 @@ export default function PointOfSale() {
           {stationMeta.showInvoicesInHeader && visibleModes.some((mode) => mode.v === "RETAIL") && (
             <Link
               href="/invoices"
-              className="inline-flex h-[var(--ui-control)] shrink-0 items-center gap-1.5 rounded-lg border border-border/75 bg-muted/40 px-2.5 text-xs font-bold text-foreground transition-colors hover:bg-muted whitespace-nowrap"
+              className="inline-flex h-[var(--ui-control)] shrink-0 items-center gap-1.5 rounded-lg border border-border/75 bg-muted/40 px-2 text-xs font-bold text-foreground transition-colors hover:bg-muted whitespace-nowrap xl:px-2.5"
               title="عرض الفواتير المباعة وإعادة طباعتها"
+              aria-label="الفواتير"
             >
               <ReceiptText aria-hidden className="size-3.5 shrink-0" />
-              <span>الفواتير</span>
+              <span className="hidden xl:inline">الفواتير</span>
             </Link>
           )}
           <Link
             href="/"
-            className="inline-flex h-[var(--ui-control)] shrink-0 items-center gap-1.5 rounded-lg border border-border/75 bg-muted/40 px-2.5 text-xs font-bold text-foreground transition-colors hover:bg-muted whitespace-nowrap"
+            className="inline-flex h-[var(--ui-control)] shrink-0 items-center gap-1.5 rounded-lg border border-border/75 bg-muted/40 px-2 text-xs font-bold text-foreground transition-colors hover:bg-muted whitespace-nowrap xl:px-2.5"
             title="العودة إلى الرئيسية"
+            aria-label="الرئيسية"
           >
             <Home aria-hidden className="size-3.5 shrink-0" />
-            <span>الرئيسية</span>
+            <span className="hidden xl:inline">الرئيسية</span>
           </Link>
         </div>
       </div>

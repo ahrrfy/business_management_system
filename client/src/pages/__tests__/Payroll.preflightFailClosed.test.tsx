@@ -273,7 +273,7 @@ describe("Payroll preflight fail-closed button gating", () => {
     expect(findApproveButton(host)?.hasAttribute("disabled")).toBe(false);
   });
 
-  it("blocks approve when pendingTerminations exist and gates zeroAttendanceExempt behind confirmation checkbox", async () => {
+  it("blocks approve when pendingTerminations exist and never blocks on zeroAttendanceExempt (Decision A2)", async () => {
     mocks.approveMutate.mockReset();
     mocks.preflight = {
       data: {
@@ -298,6 +298,7 @@ describe("Payroll preflight fail-closed button gating", () => {
     await act(async () => root.render(<Payroll />));
     expect(findApproveButton(host)?.hasAttribute("disabled")).toBe(true);
 
+    // Decision A2: even if legacy payload carried zeroAttendanceExemptEmployees, approve is NOT blocked
     mocks.preflight = {
       data: {
         period: "2026-11",
@@ -312,20 +313,13 @@ describe("Payroll preflight fail-closed button gating", () => {
             absentDays: 26,
           },
         ],
-        hasBlockers: true,
+        hasBlockers: false,
       },
       isLoading: false,
       isError: false,
       refetch: vi.fn(),
     };
     await act(async () => root.render(<Payroll />));
-    expect(findApproveButton(host)?.hasAttribute("disabled")).toBe(true);
-
-    const toggleBtn = host.querySelector('[data-testid="toggle-exempt-37"]') as HTMLButtonElement | null;
-    expect(toggleBtn).not.toBeNull();
-    await act(async () => {
-      toggleBtn!.click();
-    });
     expect(findApproveButton(host)?.hasAttribute("disabled")).toBe(false);
 
     await act(async () => {
@@ -333,7 +327,7 @@ describe("Payroll preflight fail-closed button gating", () => {
     });
     expect(mocks.approveMutate).toHaveBeenCalledWith({
       id: 10,
-      confirmedZeroAttendanceEmployeeIds: [37],
+      confirmedZeroAttendanceEmployeeIds: undefined,
     });
   });
 

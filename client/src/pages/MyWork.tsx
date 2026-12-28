@@ -202,7 +202,7 @@ export default function MyWork() {
   const [decided, setDecided] = useState<DecidedRow[]>([]);
   const [allClearImgFallback, setAllClearImgFallback] = useState(false);
   function resetPages() { setPageCursor(undefined); setPageHistory([]); setPageNumber(1); }
-  useEffect(() => { resetPages(); setSourceCursor(undefined); }, [kind, branchId, minAge]);
+  useEffect(() => { resetPages(); setSourceCursor(undefined); }, [branchId, minAge]);
 
   const branches = trpc.branches.list.useQuery(undefined, {
     enabled: decisionsActive,
@@ -210,12 +210,11 @@ export default function MyWork() {
   const inbox = trpc.decisions.inbox.useQuery(
     {
       branchId: branchId ? Number(branchId) : undefined,
-      kind: kind || undefined,
       minAgeHours: Number(minAge) > 0 ? Number(minAge) : undefined,
       limit: 200,
-      pageCursor: pageCursor?.branchId === (branchId ? Number(branchId) : null) && pageCursor?.kind === (kind || null) &&
+      pageCursor: pageCursor?.branchId === (branchId ? Number(branchId) : null) && pageCursor?.kind === null &&
         pageCursor?.minAgeHours === (Number(minAge) > 0 ? Number(minAge) : null) ? pageCursor : undefined,
-      sourceCursor: sourceCursor?.branchId === (branchId ? Number(branchId) : null) && sourceCursor?.kind === (kind || null) &&
+      sourceCursor: sourceCursor?.branchId === (branchId ? Number(branchId) : null) && sourceCursor?.kind === null &&
         sourceCursor?.minAgeHours === (Number(minAge) > 0 ? Number(minAge) : null) ? sourceCursor : undefined,
     },
     { enabled: decisionsActive, staleTime: 15_000 },

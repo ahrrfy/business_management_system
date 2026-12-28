@@ -23,6 +23,7 @@ import { newClientRequestId } from "@/lib/countQueue";
 import { iqd } from "@/lib/hr/ui";
 import { D, round2 } from "@/lib/money";
 import { notify } from "@/lib/notify";
+import { useSafeHrVoucherPrinter } from "@/lib/printing/triggerHrVoucherPrint";
 import { trpc } from "@/lib/trpc";
 
 export function LeaveEncashmentExecuteDialog({
@@ -46,10 +47,12 @@ export function LeaveEncashmentExecuteDialog({
   onClose: () => void;
   onCompleted: () => Promise<void> | void;
 }) {
+  const printVoucher = useSafeHrVoucherPrinter(can);
   const [daysText, setDaysText] = useState("1");
   const [disbursementType, setDisbursementType] = useState<
     "PAYROLL_ADDITION" | "DIRECT_PAYOUT"
   >("PAYROLL_ADDITION");
+  const [printMode, setPrintMode] = useState<"thermal" | "a4">("thermal");
   const [payrollPeriod, setPayrollPeriod] = useState(() =>
     currentBaghdadMonth(),
   );
@@ -79,6 +82,10 @@ export function LeaveEncashmentExecuteDialog({
       );
       onClose();
       await onCompleted();
+      const rid = (res as { receiptId?: number | null })?.receiptId;
+      if (res.status === "PAID" && rid) {
+        await printVoucher(rid, undefined, printMode);
+      }
     },
     onError: (err) => notify.err(err),
   });
@@ -239,6 +246,19 @@ export function LeaveEncashmentExecuteDialog({
                     الصرف المباشر لغير المالك متاح نقداً من درج ورديتك المفتوحة
                     فقط؛ اختر درج الوردية أو حوّل القناة لإضافة مسيّر الرواتب.
                   </p>
+                )}
+                {!nonOwnerDisallowedDirectRail && (
+                  <div className="space-y-1.5">
+                    <Label htmlFor="encash-print-mode">صيغة طباعة سند الصرف</Label>
+                    <AppSelect
+                      id="encash-print-mode"
+                      value={printMode}
+                      onValueChange={(v) => setPrintMode(v as "thermal" | "a4")}
+                    >
+                      <option value="thermal">إيصال حراري 80مم</option>
+                      <option value="a4">سند رسمي A4</option>
+                    </AppSelect>
+                  </div>
                 )}
               </>
             )}

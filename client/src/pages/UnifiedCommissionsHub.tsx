@@ -10,6 +10,7 @@
 //   3. totalCommissionDue: إجمالي العمولات المستحقة
 //   4. runStatus: حالة الاعتماد وفصل المهام (SOD)
 //   + الترحيل السالب (Negative Carryover)
+import { useDigitalGiftOperationAccess as useCommissionOperationAccess } from "@/lib/digitalGiftOperationAccess";
 import { useMemo, useState, useEffect } from "react";
 import { useLocation, useSearch } from "wouter";
 import type { ColumnDef } from "@tanstack/react-table";
@@ -67,6 +68,7 @@ interface StaffRosterRow {
 }
 
 export default function UnifiedCommissionsHub() {
+  const commissionAccess = useCommissionOperationAccess();
   const [location] = useLocation();
   const search = useSearch();
   const utils = trpc.useUtils();
@@ -107,27 +109,49 @@ export default function UnifiedCommissionsHub() {
     window.history.replaceState(null, "", nextPath);
   };
 
-  // استعلامات البيانات الحية للوحة المؤشرات العليا
+  // استعلامات البيانات الحية للوحة المؤشرات العليا (مبوّبة بصلاحية كل عملية لمنع أخطاء 403)
   const me = trpc.auth.me.useQuery();
-  const runsQ = trpc.commissions.runs.list.useQuery();
+  const canReadRuns = commissionAccess.can("commissions.runs.list");
+  const canGetRun = commissionAccess.can("commissions.runs.get");
+  const canReadTargets = commissionAccess.can("commissions.targets.grid");
+  const canReadPlans = commissionAccess.can("commissions.plans.list");
+  const canReadBoard = commissionAccess.can("commissions.plans.assignmentBoard");
+
+  const runsQ = commissionAccess.query(
+    "commissions.runs.list",
+    trpc.commissions.runs.list.useQuery(undefined, { enabled: canReadRuns }),
+  );
   const runs = runsQ.data ?? [];
   const latestRunId = runs.length > 0 ? Number(runs[0].id) : null;
-  const runQ = trpc.commissions.runs.get.useQuery(
-    { id: latestRunId ?? 0 },
-    { enabled: latestRunId != null },
+  const runQ = commissionAccess.query(
+    "commissions.runs.get",
+    trpc.commissions.runs.get.useQuery(
+      { id: latestRunId ?? 0 },
+      { enabled: canGetRun && latestRunId != null },
+    ),
   );
   const run = runQ.data ?? null;
 
   const currentPeriod = run?.period ?? thisMonth();
-  const targetsQ = trpc.commissions.targets.grid.useQuery({
-    period: currentPeriod,
-  });
+  const targetsQ = commissionAccess.query(
+    "commissions.targets.grid",
+    trpc.commissions.targets.grid.useQuery(
+      { period: currentPeriod },
+      { enabled: canReadTargets },
+    ),
+  );
   const targetRows = targetsQ.data ?? [];
 
-  const plansQ = trpc.commissions.plans.list.useQuery();
+  const plansQ = commissionAccess.query(
+    "commissions.plans.list",
+    trpc.commissions.plans.list.useQuery(undefined, { enabled: canReadPlans }),
+  );
   const plans = plansQ.data ?? [];
 
-  const assignmentBoardQ = trpc.commissions.plans.assignmentBoard.useQuery();
+  const assignmentBoardQ = commissionAccess.query(
+    "commissions.plans.assignmentBoard",
+    trpc.commissions.plans.assignmentBoard.useQuery(undefined, { enabled: canReadBoard }),
+  );
   const assignmentRows = assignmentBoardQ.data ?? [];
 
   // حساب مؤشرات الأداء التنفيذية الحية (Executive KPI Cockpit)
@@ -188,6 +212,8 @@ export default function UnifiedCommissionsHub() {
         targetRows.length,
       canSelfApprove,
       payrollRunId: run?.payrollRunId ?? null,
+      standaloneDisbursed: Boolean(run?.standaloneDisbursed),
+      standaloneDisbursedCount: run?.standaloneDisbursedCount ?? 0,
     };
   }, [run, assignmentRows.length, targetRows.length, me.data]);
 
@@ -411,9 +437,11 @@ export default function UnifiedCommissionsHub() {
               {iqd(kpiData.totalCommissionDue)}
             </div>
             <div className="mt-0.5 text-2xs text-muted-foreground">
-              {kpiData.payrollRunId
-                ? "مدرجة في مسيّر الرواتب"
-                : "مستحقة للكادر البيعي"}
+              {kpiData.standaloneDisbursed
+                ? "صُرفت مستقلة"
+                : kpiData.payrollRunId
+                  ? "مدرجة في مسيّر الرواتب"
+                  : "مستحقة للكادر البيعي"}
             </div>
           </CardContent>
         </Card>

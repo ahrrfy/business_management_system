@@ -91,7 +91,7 @@ export function InvoiceCostProfitCard({
             </div>
           </div>
           <div className="rounded-lg border bg-muted/20 p-2.5">
-            <div className="text-muted-foreground">إجمالي التكلفة (COGS)</div>
+            <div className="text-muted-foreground">إجمالي التكلفة</div>
             <div className="font-bold text-sm tabular-nums mt-0.5" dir="ltr">
               {fmt(cs.costTotal)} د.ع
             </div>

@@ -365,7 +365,7 @@ const INVENTORY: Record<string, DecisionSpec> = {
     approver: "INDEPENDENT_REVIEWER",
     withdrawable: false,
     procedure: { router: "inventory", name: "approveAdjustment" },
-    href: () => "/inventory?tab=movements",
+    href: () => "/inventory?tab=stock",
   }),
 
   /**
@@ -387,7 +387,7 @@ const INVENTORY: Record<string, DecisionSpec> = {
     approver: "INDEPENDENT_REVIEWER",
     withdrawable: false,
     procedure: { router: "inventory", name: "rejectAdjustment" },
-    href: () => "/inventory?tab=movements",
+    href: () => "/inventory?tab=stock",
   }),
 
   /**
@@ -531,7 +531,7 @@ const INVENTORY: Record<string, DecisionSpec> = {
     withdrawable: false,
     procedure: { router: "stocktakes", name: "approve" },
     mode: "OPEN_ONLY",
-    href: (id) => `/stocktakes/${id}/report`,
+    href: (id) => `/stocktakes/${id}/review`,
   }),
 };
 
@@ -1190,7 +1190,6 @@ const HR: Record<string, DecisionSpec> = {
     approver: "INDEPENDENT_REVIEWER",
     withdrawable: false,
     procedure: { router: "hrEnterprise.penalties", name: "approve" },
-    mode: "OPEN_ONLY",
     href: (id) => `/hr/employees/${id}?tab=compensation`,
   }),
 
@@ -1209,7 +1208,6 @@ const HR: Record<string, DecisionSpec> = {
     approver: "INDEPENDENT_REVIEWER",
     withdrawable: false,
     procedure: { router: "hrEnterprise.contracts", name: "approve" },
-    mode: "OPEN_ONLY",
     href: (id) => `/hr/employees/${id}?tab=contracts`,
   }),
 
@@ -1229,7 +1227,7 @@ const HR: Record<string, DecisionSpec> = {
     withdrawable: false,
     procedure: { router: "hrEnterprise.spotBonuses", name: "approve" },
     mode: "OPEN_ONLY",
-    href: (id) => `/hr?tab=payroll&spotBonus=${id}`,
+    href: (id) => `/hr/employees/${id}?tab=compensation`,
   }),
 
   /** [`hrEnterpriseRouter.ts:323`](../server/routers/hrEnterpriseRouter.ts#L323) ⇐ `approveEmployeeTransfer`. */
@@ -1248,7 +1246,7 @@ const HR: Record<string, DecisionSpec> = {
     withdrawable: false,
     procedure: { router: "hrEnterprise.transfers", name: "approve" },
     mode: "OPEN_ONLY",
-    href: (id) => `/hr?tab=employees&transfer=${id}`,
+    href: (id) => `/hr/employees/${id}?tab=contracts`,
   }),
 
   /** [`hrEnterpriseRouter.ts:338`](../server/routers/hrEnterpriseRouter.ts#L338) ⇐ `rejectEmployeeTransfer`. */
@@ -1267,7 +1265,7 @@ const HR: Record<string, DecisionSpec> = {
     withdrawable: false,
     procedure: { router: "hrEnterprise.transfers", name: "reject" },
     mode: "OPEN_ONLY",
-    href: (id) => `/hr?tab=employees&transfer=${id}`,
+    href: (id) => `/hr/employees/${id}?tab=contracts`,
   }),
 
   /** [`hrEnterpriseRouter.ts:308`](../server/routers/hrEnterpriseRouter.ts#L308) ⇐ `reviewEmployeeLoanRequest`. */
@@ -1541,7 +1539,6 @@ const DIGITAL_CARDS: Record<string, DecisionSpec> = {
     approver: "MANAGER",
     withdrawable: false,
     procedure: { router: "digitalCards.reversal", name: "rejectLossRefund" },
-    mode: "OPEN_ONLY",
     href: (id) => `/invoices/${id}`,
   }),
 
@@ -2059,6 +2056,7 @@ export const DECISION_SUBKIND_LABEL_AR: Record<string, string> = {
   APPROVE_REVISION: "اعتماد المراجعة",
   CANCEL_ORDER: "الغاء الامر",
   EMERGENCY_ORDER: "امر طارئ",
+  SHORT_CLOSE: "إغلاق جزئي",
   // طلب الشراء الداخلي
   APPROVE: "اعتماد",
   CANCEL: "الغاء",

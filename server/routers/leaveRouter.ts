@@ -323,4 +323,46 @@ export const leaveRouter = router({
       };
       return leaveAccrualSvc.accrueMonthlyLeave(actor, input);
     }),
+
+  returnEncashmentCash: hrWrite
+    .input(
+      z.object({
+        id: z.number().int().positive(),
+        paymentMethod: z.enum(["CASH", "CARD", "TRANSFER", "WALLET"]).optional(),
+        cashBucket: z.enum(["TREASURY", "DRAWER"]).nullish(),
+        shiftId: z.number().int().positive().nullish(),
+        referenceNumber: z.string().trim().max(120).nullish(),
+        cardLastFour: z
+          .string()
+          .trim()
+          .regex(/^\d{4}$/, "أدخل آخر 4 أرقام للبطاقة")
+          .nullish(),
+        reason: z.string().trim().min(3).max(240),
+        clientRequestId: z.string().trim().min(8).max(80).optional(),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const res = await svc.returnLeaveEncashmentCash(
+        {
+          userId: ctx.user.id,
+          role: ctx.user.role,
+          branchId: ctx.user.branchId ?? null,
+          isOwner: ctx.user.isOwner === true,
+        },
+        input,
+      );
+      if (!res.idempotentReplay) {
+        await logAudit(ctx, {
+          action: "leave.encashment.returnCash",
+          entityType: "leaveEncashment",
+          entityId: res.id,
+          newValue: {
+            restoredDays: res.restoredDays,
+            returnReceiptId: res.returnReceiptId,
+            reason: input.reason,
+          },
+        });
+      }
+      return res;
+    }),
 });

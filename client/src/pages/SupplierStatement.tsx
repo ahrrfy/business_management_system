@@ -15,11 +15,13 @@ import { WhatsAppShare } from "@/components/WhatsAppShare";
 import { StatementReconcile } from "@/components/StatementReconcile";
 import { buildStatementMessage } from "@/lib/whatsapp";
 import { printSupplierStmt } from "@/lib/printing/printTemplates";
+import { printMiniStatementThermal } from "@/lib/printing/thermalAdminReceipts";
 import { exportRows } from "@/lib/export";
 import { fmtDate, fmtDateTime } from "@/lib/date";
 import { notify } from "@/lib/notify";
 import { reservePrintWindow, releaseReservedPrintWindow } from "@/lib/printing/brand";
 import { usePrintAudit } from "@/hooks/usePrintAudit";
+import { useUrlFilters } from "@/hooks/useUrlFilters";
 import { D, fmt } from "@/lib/money";
 import { canLifecycleOperation } from "@/lib/lifecycleOperationAccess";
 import { treasuryOperationAllowed } from "@/lib/treasuryOperationAccess";
@@ -37,7 +39,7 @@ import { classifyGrniApEntry } from "@shared/grniDedupe";
 import { getPurchaseSettlement } from "@shared/purchaseSettlement";
 import { fmtQty } from "@shared/quantityFormat";
 import { isUnifiedPaymentMethod } from "@shared/terms";
-import { AlertCircle, ExternalLink, FileText, Info, RefreshCw } from "lucide-react";
+import { AlertCircle, ExternalLink, FileText, Info, Receipt, RefreshCw } from "lucide-react";
 import { AccountLedgerDrilldownDialog, type DrilldownTarget } from "@/components/financial/AccountLedgerDrilldownDialog";
 import { splitDocumentNotes } from "@/components/invoice/TermsAndNotes";
 import { balanceStatementRows, statementClosingBalance, sumStatementMoneyCol, type StatementLineItem } from "@/lib/statementPeriodLedger";
@@ -238,10 +240,18 @@ export default function SupplierStatement() {
     const qs = p.toString();
     navigate(qs ? `${loc}?${qs}` : loc, { replace: true });
   };
-  const [from, setFrom] = useState(() => urlParams.get("from")?.trim() ?? "");
-  const [to, setTo] = useState(() => urlParams.get("to")?.trim() ?? "");
+  const [periodF, setPeriodF] = useUrlFilters({ from: "", to: "", ledgerFilter: "all" });
+  const from = periodF.from;
+  const to = periodF.to;
+  const ledgerFilter = (
+    (["all", "buy", "pay_alloc", "pay_unalloc", "other"] as const).includes(
+      periodF.ledgerFilter as "all" | LedgerFilterGroup,
+    )
+      ? periodF.ledgerFilter
+      : "all"
+  ) as "all" | LedgerFilterGroup;
+  const setLedgerFilter = (v: "all" | LedgerFilterGroup) => setPeriodF({ ledgerFilter: v });
   const [detailLevel, setDetailLevel] = useState<StatementDetailLevel>("normal");
-  const [ledgerFilter, setLedgerFilter] = useState<"all" | LedgerFilterGroup>("all");
   const [drilldownTarget, setDrilldownTarget] = useState<DrilldownTarget | null>(null);
   const [drawerPoId, setDrawerPoId] = useState<number | null>(null);
   const [drawerVoucherId, setDrawerVoucherId] = useState<number | null>(null);
@@ -540,14 +550,9 @@ export default function SupplierStatement() {
     if (!stmt.data || !ledger) return;
     if (!reservePrintWindow()) return notify.err("تعذر فتح نافذة الطباعة — تحقق من مانع النوافذ المنبثقة");
     const d = stmt.data;
-    const printedTotalDebit =
-      ledgerFilter === "all"
-        ? ledger.totalDebit
-        : filteredLedgerRows.reduce((acc, r) => acc.plus(D(r.debit ?? 0)), D(0)).toFixed(2);
-    const printedTotalCredit =
-      ledgerFilter === "all"
-        ? ledger.totalCredit
-        : filteredLedgerRows.reduce((acc, r) => acc.plus(D(r.credit ?? 0)), D(0)).toFixed(2);
+    if (ledgerFilter !== "all") {
+      notify.info("يُطبع كشف الحساب الرسمي كاملاً لضمان سلامة تسلسل الرصيد الافتتاحي والختامي.");
+    }
     try {
       await printAudit.run({
         documentType: "SUPPLIER_STATEMENT",
@@ -559,12 +564,12 @@ export default function SupplierStatement() {
           fromDate: from ? fmtDate(new Date(`${from}T00:00:00`)) : undefined,
           toDate: fmtDate(to ? new Date(`${to}T00:00:00`) : new Date()),
           usdReference: d.supplier.currentBalanceUsd,
-          transactions: filteredLedgerRows.map((r) => ({
+          transactions: ledger.rows.map((r) => ({
             ...r,
             items: detailLevel === "detailed" ? r.items : undefined,
           })),
-          totalDebit: printedTotalDebit,
-          totalCredit: printedTotalCredit,
+          totalDebit: ledger.totalDebit,
+          totalCredit: ledger.totalCredit,
           openingBalance: ledger.openingBeforeFrom,
           currentBalance: d.summary.currentBalance,
           closingBalance: ledger.closingBalance,
@@ -576,6 +581,29 @@ export default function SupplierStatement() {
       releaseReservedPrintWindow();
       notify.err(error instanceof Error ? error.message : "تعذر تسجيل طلب الطباعة");
     }
+  };
+
+  const printStatementThermal = () => {
+    if (!stmt.data || !ledger) return;
+    const d = stmt.data;
+    const periodLbl = [from || "البداية", to || "اليوم"].join(" ← ");
+    void printMiniStatementThermal({
+      partyKind: "SUPPLIER",
+      partyName: d.supplier.name,
+      partyPhone: d.supplier.phone,
+      periodLabel: periodLbl,
+      openingBalance: ledger.openingBeforeFrom,
+      totalDebit: ledger.totalDebit,
+      totalCredit: ledger.totalCredit,
+      closingBalance: ledger.closingBalance,
+      closingLabel: `الرصيد الختامي (${balanceDirectionLabel("SUPPLIER", D(ledger.closingBalance))})`,
+      movements: ledger.rows.map((r) => ({
+        date: r.date,
+        label: `${r.ref} ${r.description}`.trim(),
+        amount: r.credit ?? (r.debit ? `-${r.debit}` : "0"),
+        runningBalance: r.balance,
+      })),
+    });
   };
 
   const exportStatement = (format?: "csv") => {
@@ -618,6 +646,11 @@ export default function SupplierStatement() {
         actions={
           <>
             {stmt.data && (
+              <Button variant="outline" size="sm" onClick={printStatementThermal}>
+                <Receipt aria-hidden className="size-3.5 ms-1" />حراري 80مم
+              </Button>
+            )}
+            {stmt.data && (
               <Button variant="outline" size="sm" disabled={printAudit.pending} onClick={() => void printStatement()}>طباعة / PDF الكشف</Button>
             )}
             {stmt.data && (
@@ -656,7 +689,9 @@ export default function SupplierStatement() {
                 label="إرسال كشف الحساب"
               />
             )}
-            <Link href="/ap-aging"><Button variant="outline">أعمار الذمم الدائنة</Button></Link>
+            <Button asChild variant="outline" size="sm">
+              <Link href={supplierId > 0 ? `/ap-aging?supplierId=${supplierId}` : "/ap-aging"}>أعمار الذمم الدائنة</Link>
+            </Button>
           </>
         }
       />
@@ -674,7 +709,7 @@ export default function SupplierStatement() {
           <StatementPeriodDetailBar
             from={from}
             to={to}
-            onRangeChange={({ from: nextF, to: nextT }) => { setFrom(nextF); setTo(nextT); }}
+            onRangeChange={({ from: nextF, to: nextT }) => setPeriodF({ from: nextF, to: nextT })}
             detailLevel={detailLevel}
             onDetailLevelChange={setDetailLevel}
           />
@@ -932,7 +967,7 @@ function Stat({ label, value, sub, emphasis }: { label: string; value: string | 
   return (
     <div className={`rounded-md px-2.5 py-2 space-y-0.5 ${emphasis ? "bg-primary/5" : "bg-muted/40"}`}>
       <div className="text-2xs text-muted-foreground leading-tight">{label}</div>
-      <div className={`tabular-nums ${emphasis ? "text-base font-bold" : "text-sm font-semibold"}`} dir="ltr">{fmt(value)}</div>
+      <div className={`tabular-nums text-right ${emphasis ? "text-base font-bold" : "text-sm font-semibold"}`} dir="ltr">{fmt(value)}</div>
       {sub && <div className="text-2xs text-muted-foreground">{sub}</div>}
     </div>
   );
@@ -954,7 +989,7 @@ function StatBalance({
   return (
     <div className={`rounded-md px-2.5 py-2 ${hasIqd ? (weHaveClaimIqd ? "badge-status-active" : "badge-stock-out") : hasUsd ? (weHaveClaimUsd ? "badge-status-active" : "badge-stock-out") : "bg-muted/40"}`}>
       <div className="text-2xs text-muted-foreground leading-tight">{label}</div>
-      <div className={`tabular-nums text-base font-bold ${hasIqd ? (weHaveClaimIqd ? "text-money-positive" : "text-money-negative") : ""}`} dir="ltr">
+      <div className={`tabular-nums text-right text-base font-bold ${hasIqd ? (weHaveClaimIqd ? "text-money-positive" : "text-money-negative") : ""}`} dir="ltr">
         {fmt(numD.abs().toFixed(2))}
       </div>
       <div className={`text-xs font-semibold ${hasIqd ? (weHaveClaimIqd ? "text-money-positive" : "text-money-negative") : "text-muted-foreground"}`}>

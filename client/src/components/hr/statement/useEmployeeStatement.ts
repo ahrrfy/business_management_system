@@ -1,6 +1,8 @@
 import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAccess";
 import { iqd } from "@/lib/hr/ui";
+import { D, round2 } from "@/lib/money";
 import { notify } from "@/lib/notify";
+import type { StatementAdvancesSummary } from "@/lib/printing/printAttendanceStatement";
 import { trpc } from "@/lib/trpc";
 import { whatsappLink } from "@/lib/intlPhone";
 import { baghdadCurrentMonth } from "@shared/hr";
@@ -111,6 +113,17 @@ export function useEmployeeStatement({
   const totalDue = useMemo(() => (d ? Number(d.amountDue) : 0), [d]);
   /** لقطةُ الشهر المصروف — وجودُها يعني أن الرقم أعلاه مجمَّدٌ من المسيّر لا مشتقٌّ اليوم (ق٣). */
   const snap = d?.payrollSnapshot ?? null;
+  const advances = ((d as { advances?: StatementAdvancesSummary | null } | undefined)?.advances ?? null);
+  const advancesTotal = useMemo(() => {
+    if (!advances) return "0.00";
+    return round2(
+      D(snap ? (advances.totalDeducted || advances.totalDue || 0) : (advances.totalDue || advances.totalDeducted || 0)),
+    ).toFixed(2);
+  }, [advances, snap]);
+  const estimatedNetAfterAdvances = useMemo(() => {
+    if (snap) return snap.net;
+    return round2(D(totalDue).minus(D(advancesTotal))).toFixed(2);
+  }, [snap, totalDue, advancesTotal]);
   const dueLabel = snap
     ? `الأجر المستحقّ عن الشهر (من مسيّر ${snap.status === "paid" ? "مدفوع" : "معتمد"})`
     : d?.dueBasis === "exempt"
@@ -136,10 +149,15 @@ export function useEmployeeStatement({
           ? `الساعات الإضافية (أوفر تايم): ${d.totals.overtimeHours} ساعة`
           : null,
         `الأجر المستحقّ: ${iqd(String(totalDue))} د.ع`,
+        D(advancesTotal).gt(0)
+          ? `السلف والاستقطاعات: −${iqd(advancesTotal)} د.ع${advances?.lines?.length ? ` (${advances.lines.map((l) => l.voucherNumber || `سلفة`).join("، ")})` : ""}`
+          : null,
         // شهرٌ مصروف: الرسالة تذهب للموظف على واتساب، فيلزمها الصافي الذي قبضه لا الإجماليّ وحده.
         snap
           ? `الصافي المصروف: ${iqd(snap.net)} د.ع (من مسيّر ${snap.status === "paid" ? "مدفوع" : "معتمد"})`
-          : null,
+          : D(advancesTotal).gt(0)
+            ? `الصافي المتوقع بعد السلف: ${iqd(estimatedNetAfterAdvances)} د.ع`
+            : null,
       ]
         .filter(Boolean)
         .join("\n")
@@ -169,6 +187,9 @@ export function useEmployeeStatement({
     recompute,
     totalDue,
     snap,
+    advances,
+    advancesTotal,
+    estimatedNetAfterAdvances,
     dueLabel,
     shareText,
     wa,

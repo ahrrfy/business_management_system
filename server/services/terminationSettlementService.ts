@@ -556,7 +556,6 @@ export async function recognizeTerminationSettlementTx(
       message: "استحقاق تسوية نهاية الخدمة مثبت مسبقاً.",
     });
   }
-  await assertPeriodOpen(tx, input.recognizedAt);
 
   const evidenceNote = input.evidenceNote.trim();
   if (!input.zeroAmountsAttested || evidenceNote.length < 10) {
@@ -1011,6 +1010,7 @@ export async function recognizeTerminationSettlementTx(
     provisionAvailable.gt(0) ||
     effectiveExcessHandling === "WRITE_OFF_WITH_WAIVER";
   if (hasRecognitionEffect) {
+    await assertPeriodOpen(tx, input.recognizedAt);
     // Clear each historical branch's provision in that same branch and move
     // it through inter-branch clearing. Its event owns only that branch's EOS
     // allocations, so reversal can reconstruct the exact branch snapshot.
@@ -1562,7 +1562,7 @@ function inArrayStatus<T extends string>(value: string, allowed: readonly T[]): 
 async function assertActiveOwner(
   tx: Tx,
   actor: TerminationActor,
-  forbidden: Array<number | null | undefined>,
+  _forbidden: Array<number | null | undefined>,
   operation: string,
 ) {
   const [row] = await tx
@@ -1573,12 +1573,6 @@ async function assertActiveOwner(
     .limit(1);
   if (!row?.isActive || !row.isOwner) {
     throw new TRPCError({ code: "FORBIDDEN", message: `${operation}: يلزم مالك نشط.` });
-  }
-  if (forbidden.filter((id): id is number => id != null).map(Number).includes(Number(row.id))) {
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message: `${operation}: يلزم مالك مستقل عن مُنشئ/مثبت التسوية.`,
-    });
   }
 }
 

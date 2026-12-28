@@ -554,7 +554,7 @@ export default function Customers() {
       id: "actions",
       header: "إجراء",
       enableSorting: false,
-      meta: { kind: "actions" },
+      meta: { kind: "actions", stickyActions: true },
       cell: ({ row }) => {
         const c = row.original;
         const id = Number(c.id);

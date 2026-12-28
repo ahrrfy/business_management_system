@@ -259,7 +259,7 @@ export default function Suppliers() {
       id: "actions",
       header: "إجراء",
       enableSorting: false,
-      meta: { kind: "actions" },
+      meta: { kind: "actions", stickyActions: true },
       cell: ({ row }) => {
         const s = row.original;
         const id = Number(s.id);

@@ -6,7 +6,7 @@
  * فالمصدر يعلن `OWNER` — إظهارُ صفٍّ يرفضه الخادم حتماً أسوأ من إخفائه.
  */
 import { reportScan, scanAfter, scanPosition } from "../scan";
-import { and, eq, inArray, isNotNull, isNull, notExists, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, ne, notExists, sql } from "drizzle-orm";
 import { cashVarianceApprovalTrigger, voucherApprovalTrigger } from "@shared/approvalTriggers";
 import { CASH_VARIANCE_REASON_LABELS } from "@shared/cashVariance";
 import {
@@ -15,9 +15,11 @@ import {
   type DecisionSummaryItem,
 } from "@shared/decisionRegistry";
 import { expenseBucketLabel } from "@shared/expenseCategories";
+import { paymentMethodCompact } from "@shared/terms";
 import {
   accrualCorrectionRequests,
   accrualObligations,
+  cashVarianceCaseEvents,
   cashVarianceCases,
   customers,
   employees,
@@ -61,6 +63,24 @@ import {
 } from "./common";
 
 const TREASURY_GATE = { type: "MODULE", moduleKey: "treasury", roles: ["manager", "accountant"] } as const;
+
+const ACCRUAL_OBLIGATION_KIND_LABELS: Readonly<Record<string, string>> = {
+  PURCHASE_SHIPPING: "شحن وتخليص مشتريات",
+  ASSET_MAINTENANCE: "صيانة أصل ثابت",
+  ASSET_ACQUISITION_CASH: "شراء أصل ثابت نقداً",
+  ASSET_ACQUISITION_SUPPLIER: "شراء أصل ثابت بذمة مورد",
+};
+
+const ACCRUAL_OBLIGATION_STATUS_LABELS: Readonly<Record<string, string>> = {
+  ACCRUED_UNPAID: "مستحق غير مدفوع",
+  PAYMENT_PENDING: "بانتظار الدفع",
+  PAYABLE_UNSETTLED: "ذمة غير مسددة",
+  PAID: "مدفوع",
+  CORRECTION_PENDING: "قيد التصحيح",
+  REFUND_PENDING: "بانتظار الاسترداد",
+  REFUNDED: "مسترد",
+  RECOGNITION_REVERSED: "معكوس الاعتراف",
+};
 
 async function employeeDisplayNames(db: Db, employeeIds: number[]): Promise<Map<number, string>> {
   if (!employeeIds.length) return new Map();
@@ -250,8 +270,9 @@ export const voucherSource: DecisionSource = {
     // قرار المالك (٣/٩/٢٦): المالك يعتمد سنده — لا إخفاء لصانع الطلب هنا.
     return rows.map((r, idx) => {
       const sysReq = sysRequests[idx];
+      const paymentMethodLabel = paymentMethodCompact(r.paymentMethod);
       let subkind = decisionSubkindLabel(r.direction);
-      let title = `${subkind} ${r.voucherNumber ?? ""} · ${r.paymentMethod}`;
+      let title = `${subkind} ${r.voucherNumber ?? ""} · ${paymentMethodLabel}`;
       let party = r.counterpartyName?.trim() || null;
       let reason = r.description?.trim() || null;
       let operationalContext: DecisionOperationalContext | null = null;
@@ -269,7 +290,7 @@ export const voucherSource: DecisionSource = {
 
         const isCarrierGeneric = !r.counterpartyName || r.counterpartyName.trim() === "ناقل غير محدّد";
         subkind = "تسوية شحن وتخليص مشتريات";
-        title = `سند صرف ${r.paymentMethod === "CASH" ? "نقدي" : r.paymentMethod} · تسوية شحن وتخليص مشتريات (${r.voucherNumber ?? ""})`;
+        title = `سند صرف ${paymentMethodLabel} · تسوية شحن وتخليص مشتريات (${r.voucherNumber ?? ""})`;
         party = isCarrierGeneric
           ? (supName ? `ناقل غير محدّد (أمر شراء ${po?.poNumber ?? ""} — المورد: ${supName})` : "ناقل غير محدّد (تسوية شحن أمر شراء)")
           : `${r.counterpartyName}${supName ? ` (مورد البضاعة: ${supName})` : ""}`;
@@ -374,7 +395,7 @@ export const voucherSource: DecisionSource = {
           facts: [
             ...(po ? [{ label: "أمر الشراء", value: po.poNumber }] : []),
             ...(supName ? [{ label: "المورد", value: supName }] : []),
-            { label: "طريقة السداد", value: r.paymentMethod },
+            { label: "طريقة السداد", value: paymentMethodLabel },
           ],
           smartNotice: {
             tone: "info",
@@ -423,17 +444,18 @@ export const voucherSource: DecisionSource = {
           },
         };
       } else if (sysReq?.kind === "VOUCHER_CANCELLATION") {
+        const origMethodLabel = paymentMethodCompact(sysReq.originalPaymentMethod);
         subkind = "إلغاء سند مالي";
         title = `سند عكس وإلغاء · سند سابق #${sysReq.originalReceiptId} (${r.voucherNumber ?? ""})`;
         summaryItems.push({
-          label: `إلغاء السند الأصلي #${sysReq.originalReceiptId} (${sysReq.originalPaymentMethod})`,
+          label: `إلغاء السند الأصلي #${sysReq.originalReceiptId} (${origMethodLabel})`,
           unitPrice: r.amount,
         });
         operationalContext = {
           badgeLabel: "إلغاء وعكس سند مالي",
           facts: [
             { label: "السند الأصلي", value: `#${sysReq.originalReceiptId}` },
-            { label: "طريقة الدفع الأصلية", value: sysReq.originalPaymentMethod },
+            { label: "طريقة الدفع الأصلية", value: origMethodLabel },
             ...(sysReq.reissueReason ? [{ label: "سبب الإلغاء", value: sysReq.reissueReason }] : []),
           ],
           smartNotice: {
@@ -474,7 +496,7 @@ export const voucherSource: DecisionSource = {
           facts: [
             ...(party ? [{ label: "الطرف", value: party }] : []),
             ...(catName ? [{ label: "التصنيف", value: catName }] : []),
-            { label: "طريقة الدفع", value: r.paymentMethod },
+            { label: "طريقة الدفع", value: paymentMethodLabel },
             ...(r.referenceNumber ? [{ label: "المرجع", value: r.referenceNumber }] : []),
             { label: "مصدر النقد", value: fundingLabel },
           ],
@@ -502,7 +524,7 @@ export const voucherSource: DecisionSource = {
           requestedAt: r.createdAt,
           summaryItems: summaryItems.length ? summaryItems : [{ label: r.description ?? "بلا وصف", unitPrice: r.amount }],
           reason,
-          trigger: voucherApprovalTrigger(r.direction, r.internalNote?.startsWith("VOUCHER_CANCELLATION") ? "VOUCHER_CANCELLATION" : null),
+          trigger: voucherApprovalTrigger(r.direction, sysReq?.kind === "VOUCHER_CANCELLATION" ? "VOUCHER_CANCELLATION" : null),
           operationalContext,
         },
         scope.now,
@@ -599,6 +621,7 @@ export const expenseSource: DecisionSource = {
     return rows.map((r) => {
       const categoryLabel = r.expenseCategoryName?.trim() || expenseBucketLabel(r.category);
       const costCenterPart = r.costCenter?.trim() ? ` · ${r.costCenter.trim()}` : "";
+      const paymentMethodLabel = paymentMethodCompact(r.paymentMethod);
       const operationalContext: DecisionOperationalContext = {
         badgeLabel: `مصروف تشغيلي (${categoryLabel})`,
         underlyingParty: r.payee?.trim()
@@ -616,7 +639,7 @@ export const expenseSource: DecisionSource = {
           { label: "التصنيف", value: categoryLabel },
           ...(r.costCenter?.trim() ? [{ label: "مركز التكلفة", value: r.costCenter.trim() }] : []),
           ...(r.payee?.trim() ? [{ label: "المدفوع له", value: r.payee.trim() }] : []),
-          { label: "طريقة الدفع المقترحة", value: r.paymentMethod },
+          { label: "طريقة الدفع المقترحة", value: paymentMethodLabel },
           ...(r.referenceNumber?.trim() ? [{ label: "رقم المرجع", value: r.referenceNumber.trim() }] : []),
           ...(r.expenseDate ? [{ label: "تاريخ المصروف", value: String(r.expenseDate) }] : []),
         ],
@@ -630,7 +653,7 @@ export const expenseSource: DecisionSource = {
         {
           kind: "expense.approve",
           id: Number(r.id),
-          title: `مصروف ${categoryLabel}${costCenterPart} · ${r.paymentMethod}`,
+          title: `مصروف ${categoryLabel}${costCenterPart} · ${paymentMethodLabel}`,
           subkind: categoryLabel,
           party: r.payee,
           amount: r.amount,
@@ -703,15 +726,22 @@ export const accrualCorrectionSource: DecisionSource = {
       })
       .from(accrualCorrectionRequests)
       .innerJoin(accrualObligations, eq(accrualObligations.id, accrualCorrectionRequests.obligationId))
-      .where(and(eq(accrualCorrectionRequests.status, "PENDING"), branchId == null ? undefined : eq(accrualObligations.branchId, branchId),
-        scanAfter(accrualCorrectionRequests.id, scanPosition(scope), accrualCorrectionRequests.requestedAt)))
+      .where(and(
+        eq(accrualCorrectionRequests.status, "PENDING"),
+        ne(accrualCorrectionRequests.previousObligationStatus, "PAID"),
+        branchId == null ? undefined : eq(accrualObligations.branchId, branchId),
+        scanAfter(accrualCorrectionRequests.id, scanPosition(scope), accrualCorrectionRequests.requestedAt),
+      ))
       .orderBy(sql`${accrualCorrectionRequests.requestedAt} ASC`, sql`${accrualCorrectionRequests.id} ASC`)
       .limit(200);
     reportScan(scope, rows, 200, { time: row => row.requestedAt });
     const [names, people] = await Promise.all([branchNames(db, ids(rows.map((r) => r.branchId))), userNames(db, ids(rows.map((r) => r.requestedBy)))]);
     return rows.map((r) => {
+      const kindLabel = ACCRUAL_OBLIGATION_KIND_LABELS[r.obligationKind] ?? r.obligationKind;
+      const previousStatusLabel = ACCRUAL_OBLIGATION_STATUS_LABELS[r.previousStatus] ?? r.previousStatus;
+      const refundMethodLabel = r.refundPaymentMethod ? paymentMethodCompact(r.refundPaymentMethod) : null;
       const operationalContext: DecisionOperationalContext = {
-        badgeLabel: `تصحيح استحقاق (${r.obligationKind})`,
+        badgeLabel: `تصحيح استحقاق (${kindLabel})`,
         underlyingParty: r.beneficiaryName
           ? {
               type: "OTHER",
@@ -720,9 +750,9 @@ export const accrualCorrectionSource: DecisionSource = {
             }
           : null,
         facts: [
-          { label: "نوع الالتزام", value: r.obligationKind },
-          { label: "الحالة السابقة", value: r.previousStatus },
-          ...(r.refundPaymentMethod ? [{ label: "طريقة الاسترداد", value: r.refundPaymentMethod }] : []),
+          { label: "نوع الالتزام", value: kindLabel },
+          { label: "الحالة السابقة", value: previousStatusLabel },
+          ...(refundMethodLabel ? [{ label: "طريقة الاسترداد", value: refundMethodLabel }] : []),
           ...(r.evidence ? [{ label: "الدليل الخارجي", value: r.evidence }] : []),
         ],
         smartNotice: {
@@ -735,8 +765,8 @@ export const accrualCorrectionSource: DecisionSource = {
         {
           kind: "expense.accrualCorrection.approve",
           id: Number(r.id),
-          title: `تصحيح استحقاق ${r.obligationKind} · كان ${r.previousStatus}`,
-          subkind: r.refundPaymentMethod ? `استرداد ${r.refundPaymentMethod}` : "عكس اعتراف",
+          title: `تصحيح استحقاق ${kindLabel} · كان ${previousStatusLabel}`,
+          subkind: refundMethodLabel ? `استرداد ${refundMethodLabel}` : "عكس اعتراف",
           party: r.beneficiaryName,
           amount: r.amount,
           branchId: Number(r.branchId),
@@ -755,7 +785,18 @@ export const accrualCorrectionSource: DecisionSource = {
   },
   freshness: (id) =>
     freshnessFrom(
-      async () => (await requireDb().select({ status: accrualCorrectionRequests.status }).from(accrualCorrectionRequests).where(eq(accrualCorrectionRequests.id, id)).limit(1))[0]?.status,
+      async () => {
+        const [row] = await requireDb()
+          .select({
+            status: accrualCorrectionRequests.status,
+            previousStatus: accrualCorrectionRequests.previousObligationStatus,
+          })
+          .from(accrualCorrectionRequests)
+          .where(eq(accrualCorrectionRequests.id, id))
+          .limit(1);
+        if (!row) return undefined;
+        return row.previousStatus === "PAID" ? "HANDLED_BY_VOUCHER" : row.status;
+      },
       ["PENDING"],
     ),
   async decide(input, actor) {
@@ -807,7 +848,7 @@ export const cashVarianceSource: DecisionSource = {
       userNames(db, ids(rows.map((r) => r.proposedByUserId))),
     ]);
     return rows
-      .filter((r) => !sodHidden({ blocked: [r.proposedByUserId], actor, trigger: "ERASE_EFFECT" }))
+      .filter((r) => !sodHidden({ blocked: [r.proposedByUserId, r.countedByUserId, r.responsibleUserId], actor, trigger: "ERASE_EFFECT" }))
       .map((r) => {
         const shortage = Number(r.variance) < 0;
         const evDoc = r.evidenceDocument;
@@ -844,7 +885,7 @@ export const cashVarianceSource: DecisionSource = {
             tone: shortage ? "warn" : "info",
             text: shortage
               ? "اعتماد عجز النقد يسجل فارقا سالبا ويحمل المسؤولية المالية للموظف او حساب تسوية العجز."
-              : "اعتماد زيادة النقد يقيد الفائض في حساب التزام معلق (OTHER_LIABILITY) ولا يسجله ايرادا او ربحا حتى تثبت تسويته.",
+              : "اعتماد زيادة النقد يقيد الفائض في حساب التزام معلق ولا يسجله ايرادا او ربحا حتى تثبت تسويته.",
           },
         };
 
@@ -878,10 +919,16 @@ export const cashVarianceSource: DecisionSource = {
       });
   },
   async freshness(id) {
-    const [row] = await requireDb().select({ id: cashVarianceCases.id }).from(cashVarianceCases).where(eq(cashVarianceCases.id, id)).limit(1);
+    const db = requireDb();
+    const [row] = await db.select({ id: cashVarianceCases.id }).from(cashVarianceCases).where(eq(cashVarianceCases.id, id)).limit(1);
     if (!row) return "GONE";
-    // الحالةُ هي آخرُ حدث؛ الخدمة تقرؤها بالقفل التفاؤليّ — الطزاجةُ هنا وجودُ الحالة وحسب.
-    return "PENDING";
+    const [latest] = await db
+      .select({ eventType: cashVarianceCaseEvents.eventType })
+      .from(cashVarianceCaseEvents)
+      .where(eq(cashVarianceCaseEvents.caseId, id))
+      .orderBy(desc(cashVarianceCaseEvents.version))
+      .limit(1);
+    return latest?.eventType === "PROPOSED" ? "PENDING" : "DECIDED";
   },
   async decide(input, actor) {
     const subject = `فرق النقد رقم ${input.id}`;

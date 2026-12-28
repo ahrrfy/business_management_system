@@ -14,8 +14,10 @@ import { moneyInput, round2 } from "@/lib/money";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { baghdadTodayYmd } from "@shared/hr";
 import { notify } from "@/lib/notify";
+import { printReportDoc } from "@/lib/printing/reportDoc";
+import { printCustodyHandoverThermal } from "@/lib/printing/thermalAdminReceipts";
 import { trpc } from "@/lib/trpc";
-import { Package, Plus, RotateCcw, ShieldAlert } from "lucide-react";
+import { Package, Plus, Printer, Receipt, RotateCcw, ShieldAlert } from "lucide-react";
 
 const CUSTODY_TYPE_LABELS: Record<string, string> = {
   TOOL: "أداة / عدد",
@@ -186,7 +188,7 @@ export function EmployeeCustodyTab({ employeeId, branchId }: { employeeId: numbe
                 <TableHead>العدد</TableHead>
                 <TableHead>تاريخ التسليم</TableHead>
                 <TableHead>الحالة</TableHead>
-                <TableHead className="w-24">إجراء</TableHead>
+                <TableHead className="w-44">إجراء</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -205,17 +207,88 @@ export function EmployeeCustodyTab({ employeeId, branchId }: { employeeId: numbe
                   </TableCell>
                   <TableCell>{getStatusBadge(item.status)}</TableCell>
                   <TableCell>
-                    {item.status === "HELD" && (
+                    <div className="flex flex-wrap items-center gap-1">
                       <Button
+                        type="button"
                         variant="outline"
                         size="sm"
-                        className="h-7 text-xs gap-1"
-                        onClick={() => setReturnItem({ id: item.id, name: item.itemName })} disabled={!can("hrEnterprise.custody.return")}
+                        className="h-7 px-2 text-xs gap-1"
+                        title="طباعة إيصال عهدة حراري 80مم"
+                        onClick={() =>
+                          void printCustodyHandoverThermal({
+                            reference: `CUST-${item.id}`,
+                            actionLabel: item.status === "HELD" ? "إيصال تسليم عهدة موظف" : "إيصال إرجاع / تصفية عهدة",
+                            employeeName: `موظف #${employeeId}`,
+                            date: fmtDate(item.handoverDate),
+                            items: [
+                              {
+                                name: item.itemName,
+                                code: item.itemCode,
+                                serial: item.serialNumber,
+                                condition: item.conditionAtHandover ?? (CUSTODY_TYPE_LABELS[item.itemType] ?? item.itemType),
+                              },
+                            ],
+                            notes: item.notes,
+                          })
+                        }
                       >
-                        <RotateCcw className="h-3 w-3" />
-                        استرجاع
+                        <Receipt className="h-3 w-3" aria-hidden /> 80مم
                       </Button>
-                    )}
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 px-2 text-xs"
+                        aria-label="طباعة إقرار عهدة A4"
+                        title="طباعة إقرار عهدة A4"
+                        onClick={() =>
+                          printReportDoc({
+                            title: "إقرار تسليم / استرجاع عهدة موظف",
+                            docNum: `CUST-${item.id}`,
+                            barcode: `CUST-${item.id}`,
+                            docDate: fmtDate(item.handoverDate),
+                            headerExtra: [
+                              { label: "الرقم الوظيفي", value: `EMP-${employeeId}` },
+                              { label: "نوع العهدة", value: CUSTODY_TYPE_LABELS[item.itemType] ?? item.itemType },
+                              { label: "الحالة", value: item.status === "HELD" ? "في ذمة الموظف" : item.status === "RETURNED" ? "مسترجعة" : item.status },
+                            ],
+                            columns: [
+                              { key: "name", label: "المادة / المعدة" },
+                              { key: "serial", label: "الكود / التسلسلي" },
+                              { key: "qty", label: "العدد" },
+                              { key: "cond", label: "الحالة عند التسليم" },
+                            ],
+                            rows: [
+                              {
+                                name: item.itemName,
+                                serial: item.serialNumber || item.itemCode || "—",
+                                qty: String(item.quantity),
+                                cond: item.conditionAtHandover || "—",
+                              },
+                            ],
+                            showIndex: false,
+                            note: item.notes || "أقرّ باستلام العهدة المبيّنة أعلاه بحالة سليمة وأتحمّل مسؤولية حفظها وإعادتها عند الطلب أو إنهاء الخدمة.",
+                            signatures: [
+                              { label: "المسؤول المسلّم / الموارد البشرية" },
+                              { label: "توقيع الموظف المستلم" },
+                            ],
+                          })
+                        }
+                      >
+                        <Printer className="h-3.5 w-3.5" aria-hidden />
+                      </Button>
+                      {item.status === "HELD" && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-7 text-xs gap-1"
+                          onClick={() => setReturnItem({ id: item.id, name: item.itemName })} disabled={!can("hrEnterprise.custody.return")}
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          استرجاع
+                        </Button>
+                      )}
+                    </div>
                   </TableCell>
                 </TableRow>
               ))}

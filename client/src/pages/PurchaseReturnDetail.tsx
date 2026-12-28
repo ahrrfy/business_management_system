@@ -6,6 +6,8 @@ import { fmtDateTime } from "@/lib/date";
 import { fmt, formatQuantity } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { printReportDoc } from "@/lib/printing/reportDoc";
+import { printPurchaseReturnVoucher } from "@/components/returns/printThermalReturnReceipt";
+import { isPaired } from "@/lib/printing/print";
 import {
   releaseReservedPrintWindow,
   reservePrintWindow,
@@ -15,7 +17,7 @@ import { usePrintAudit } from "@/hooks/usePrintAudit";
 import { DataTable } from "@/components/data-table/DataTable";
 import type { ColumnDef } from "@tanstack/react-table";
 import { variantDescriptor, variantDisplayName } from "@shared/variantDisplay";
-import { ArrowRight, Printer } from "lucide-react";
+import { ArrowRight, Printer, Receipt } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { Link, useParams } from "wouter";
 
@@ -188,6 +190,53 @@ export default function PurchaseReturnDetail() {
     }
   }
 
+  async function printThermalDocument() {
+    const data = query.data;
+    if (!data) return;
+    const needsWindow = !isPaired();
+    if (needsWindow && !reservePrintWindow("width=420,height=760")) {
+      notify.err("تعذّر فتح نافذة الطباعة — تحقّق من مانع النوافذ المنبثقة");
+      return;
+    }
+    try {
+      const res = await printAudit.run({
+        documentType: "PURCHASE_RETURN",
+        documentId: data.id,
+        branchId: data.branchId,
+        channel: "THERMAL",
+        open: () =>
+          printPurchaseReturnVoucher({
+            returnNumber: data.returnNumber,
+            supplierName: data.supplierName,
+            reference: data.evidenceReference || data.purchaseOrderNumber || null,
+            origin: data.origin,
+            approvedBy: data.createdByName,
+            postedAt: data.createdAt,
+            method: data.settlement === "CASH" ? "CASH_IN" : "CREDIT_OFFSET",
+            totalAmount: String(data.totalAmount),
+            items: data.items.map((item) => ({
+              name: variantDisplayName({
+                productName: item.productNameSnapshot ?? "—",
+                variantName: item.variantNameSnapshot,
+              }),
+              quantity: Number(item.quantity),
+              unitCost: String(item.unitPrice),
+              lineTotal: String(item.lineTotal),
+            })),
+          }),
+      });
+      if (!res.ok) {
+        notify.err("تعذّر الطباعة الحرارية — تحقّق من الطابعة أو مانع النوافذ المنبثقة");
+      }
+    } catch (error) {
+      notify.err(
+        error instanceof Error ? error.message : "تعذّر الطباعة الحرارية لمرتجع الشراء",
+      );
+    } finally {
+      if (needsWindow) releaseReservedPrintWindow();
+    }
+  }
+
   useEffect(() => {
     if (
       !query.data ||
@@ -214,18 +263,27 @@ export default function PurchaseReturnDetail() {
       <PageHeader
         title={`مرتجع شراء ${data.returnNumber}`}
         actions={
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button
+              size="sm"
               disabled={printAudit.pending}
               onClick={() => void printDocument()}
             >
-              <Printer className="size-4" /> طباعة
+              <Printer aria-hidden className="size-4" /> طباعة A4
             </Button>
-            <Link href="/purchases?tab=returns">
-              <Button variant="outline">
-                <ArrowRight className="size-4" /> السجل
-              </Button>
-            </Link>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={printAudit.pending}
+              onClick={() => void printThermalDocument()}
+            >
+              <Receipt aria-hidden className="size-4" /> حرارية 80مم
+            </Button>
+            <Button asChild size="sm" variant="outline">
+              <Link href="/returns?tab=purchases">
+                <ArrowRight aria-hidden className="size-4" /> السجل
+              </Link>
+            </Button>
           </div>
         }
       />
@@ -256,7 +314,7 @@ export default function PurchaseReturnDetail() {
           </div>
           <div>
             <span className="text-muted-foreground">وقت التنظيم</span>
-            <div dir="ltr" className="font-semibold">
+            <div dir="ltr" className="font-semibold text-right tabular-nums">
               {fmtDateTime(data.createdAt)}
             </div>
           </div>
