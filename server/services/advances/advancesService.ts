@@ -941,6 +941,20 @@ export async function cancelAdvance(input: { advanceId: number; reason?: string 
           eq(employeeAdvances.id, input.advanceId),
           eq(employeeAdvances.branchId, actor.branchId),
         );
+    const [advPreview] = await tx
+      .select({ employeeId: employeeAdvances.employeeId })
+      .from(employeeAdvances)
+      .where(scopedCondition)
+      .limit(1);
+    if (!advPreview)
+      throw new TRPCError({ code: "NOT_FOUND", message: "السلفة غير موجودة" });
+    const [advEmployee] = await tx
+      .select({ userId: employees.userId })
+      .from(employees)
+      .where(eq(employees.id, Number(advPreview.employeeId)))
+      .for("update")
+      .limit(1);
+    await prelockDraftPayrollRunsForEmployeeTx(tx, Number(advPreview.employeeId));
     const [adv] = await tx
       .select()
       .from(employeeAdvances)
@@ -949,11 +963,6 @@ export async function cancelAdvance(input: { advanceId: number; reason?: string 
       .limit(1);
     if (!adv)
       throw new TRPCError({ code: "NOT_FOUND", message: "السلفة غير موجودة" });
-    const [advEmployee] = await tx
-      .select({ userId: employees.userId })
-      .from(employees)
-      .where(eq(employees.id, Number(adv.employeeId)))
-      .limit(1);
     assertNotSelfBeneficiary(verifiedActor, advEmployee?.userId, {
       what: "غير مصرّح بإلغاء أو إعفاء سلفتك بنفسك",
       why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر إسقاط ذمة أو سلفة مسجّلة على حسابك الشخصي لغير المالك النشط",
@@ -1381,7 +1390,12 @@ export async function cancelAdvance(input: { advanceId: number; reason?: string 
       .slice(0, 255);
     const [cancelled] = await tx
       .update(employeeAdvances)
-      .set({ status: "CANCELLED", cancelledAt: new Date(), note })
+      .set({
+        status: "CANCELLED",
+        remaining: "0.00",
+        cancelledAt: new Date(),
+        note,
+      })
       .where(
         and(
           scopedCondition,
@@ -1399,6 +1413,10 @@ export async function cancelAdvance(input: { advanceId: number; reason?: string 
         }),
       });
     }
+    await recomputeDraftPayrollItemTx(tx, {
+      employeeId: Number(adv.employeeId),
+      employeeAlreadyLocked: true,
+    });
     return {
       id: input.advanceId,
       status: "CANCELLED" as const,
@@ -1444,6 +1462,32 @@ export async function waiveSystemShortageAdvance(
       why: "تحويل ذمة عجز نقدي من الموظف إلى خسائر المنشأة قرار مالي سيادي يتطلب صلاحية المالك النشط حصراً",
       doThis: "اطلب من مالك النظام النشط مراجعة الحالة وتنفيذ الإعفاء",
     });
+
+    const [advPreview] = await tx
+      .select({ employeeId: employeeAdvances.employeeId })
+      .from(employeeAdvances)
+      .where(eq(employeeAdvances.id, input.advanceId))
+      .limit(1);
+    if (!advPreview) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "سجل ذمة العجز غير موجود",
+          why: `لم يُعثر على سجل الاستقطاع #${input.advanceId}`,
+          doThis: "حدّث جدول السلف وتحقق من السجل المطلوب",
+        }),
+      });
+    }
+    await tx
+      .select({ id: employees.id })
+      .from(employees)
+      .where(eq(employees.id, Number(advPreview.employeeId)))
+      .for("update")
+      .limit(1);
+    await prelockDraftPayrollRunsForEmployeeTx(
+      tx,
+      Number(advPreview.employeeId),
+    );
 
     const [adv] = await tx
       .select()
@@ -1530,6 +1574,7 @@ export async function waiveSystemShortageAdvance(
           eq(employeeAdvanceRepaymentRequests.status, "PENDING"),
         ),
       )
+      .for("update")
       .limit(1);
     if (pendingRepayment) {
       throw new TRPCError({
@@ -1543,6 +1588,16 @@ export async function waiveSystemShortageAdvance(
     }
 
     await assertPeriodOpen(tx, new Date());
+
+    const baseDedupeKey = `SHORTAGE_ADVANCE_WAIVER:${adv.id}`;
+    const existingWaivers = await tx
+      .select({ id: accountingEntries.id })
+      .from(accountingEntries)
+      .where(like(accountingEntries.dedupeKey, `${baseDedupeKey}%`));
+    const waiverDedupeKey =
+      existingWaivers.length === 0
+        ? baseDedupeKey
+        : `${baseDedupeKey}:${existingWaivers.length + 1}`;
 
     const postingSourceComponents = {
       roleDebits: { LOSSES: waiverAmount },
@@ -1560,7 +1615,7 @@ export async function waiveSystemShortageAdvance(
     await postEntry(tx, {
       entryType: "ADJUST",
       branchId: Number(adv.branchId),
-      dedupeKey: `SHORTAGE_ADVANCE_WAIVER:${adv.id}`,
+      dedupeKey: waiverDedupeKey,
       amount: waiverAmount,
       cost: waiverAmount,
       profit: waiverAmount.negated(),
@@ -1581,6 +1636,7 @@ export async function waiveSystemShortageAdvance(
       .update(employeeAdvances)
       .set({
         status: "CANCELLED",
+        remaining: "0.00",
         cancelledAt: new Date(),
         note: waiverNote,
       })
@@ -1601,6 +1657,11 @@ export async function waiveSystemShortageAdvance(
         }),
       });
     }
+
+    await recomputeDraftPayrollItemTx(tx, {
+      employeeId: Number(adv.employeeId),
+      employeeAlreadyLocked: true,
+    });
 
     await logAuditTx(
       tx,

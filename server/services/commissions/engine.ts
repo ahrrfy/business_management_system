@@ -910,10 +910,10 @@ export async function computeCommissionRun(
           .filter(
             (part) =>
               part.trim() &&
-              !part.includes(PLAN_UPDATED_NEEDS_RECOMPUTE_MARKER) &&
               !(
                 scopedBranchId == null &&
-                part.includes(UPSTREAM_REOPENED_NEEDS_RECOMPUTE_MARKER)
+                (part.includes(PLAN_UPDATED_NEEDS_RECOMPUTE_MARKER) ||
+                  part.includes(UPSTREAM_REOPENED_NEEDS_RECOMPUTE_MARKER))
               ),
           )
           .join(" | ") || null

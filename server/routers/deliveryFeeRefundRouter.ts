@@ -124,6 +124,7 @@ export const deliveryFeeRefundRouter = router({
         branchId: id,
         receiptId: id,
         reason: z.string().trim().min(3).max(500),
+        dismiss: z.boolean().optional(),
         clientRequestId: key,
       }),
     )

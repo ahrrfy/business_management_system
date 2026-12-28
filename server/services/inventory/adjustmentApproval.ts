@@ -261,6 +261,8 @@ export async function requestStockAdjustment(
     // حارس منع تكرار طلب تسوية معلّق لنفس الصنف والفرع: طلبان معلّقان يلتقطان نفس الرصيد،
     // فاعتماد الأول يحرّك المخزون ويترك الثاني عالقاً في تعارض CONFLICT داخل /my-work.
     if (input.rejectDuplicatePending) {
+      // نقفل صف المتغيّر الأم أولاً (مطابقاً لترتيب approveStockAdjustment: productVariants -> stockAdjustmentRequests -> branchStock) لمنع أي انعكاس أقفال أو تعارض فجوات.
+      await lockInventoryVariants(tx, [input.variantId]);
       const existingPending = (
         await tx
           .select({ id: stockAdjustmentRequests.id })
@@ -351,6 +353,24 @@ export async function approveStockAdjustment(
   actor: Actor,
 ): Promise<{ movementId: number; newQuantity: number; delta: number }> {
   return withTx(async (tx) => {
+    const preview = (
+      await tx
+        .select({ variantId: stockAdjustmentRequests.variantId })
+        .from(stockAdjustmentRequests)
+        .where(eq(stockAdjustmentRequests.id, id))
+        .limit(1)
+    )[0];
+    if (!preview) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر اعتماد تسوية المخزون",
+          why: `طلب التسوية رقم ${id} غير موجود أو أُزيل`,
+          doThis: "افتح شاشة «طلبات تسوية المخزون» واختر طلباً قائماً من القائمة الحاليّة",
+        }),
+      });
+    }
+    await lockInventoryVariants(tx, [Number(preview.variantId)]);
     const r = (
       await tx.select().from(stockAdjustmentRequests).where(eq(stockAdjustmentRequests.id, id)).for("update").limit(1)
     )[0];
@@ -387,7 +407,6 @@ export async function approveStockAdjustment(
     });
 
     const branchId = Number(r.branchId);
-    await lockInventoryVariants(tx, [Number(r.variantId)]);
     // C1 (مراجعة عدائية): تفاؤليّ — الهدف مطلق، فلو تغيّر الرصيد بين الطلب والاعتماد (بيع/شراء/تحويل)
     // لكان الاعتماد يمحو تلك الحركات ويُرحّل ربحاً/خسارةً وهميّة. نرفض إن انحرف الرصيد الحيّ عن لقطة الطلب.
     const cur = (
