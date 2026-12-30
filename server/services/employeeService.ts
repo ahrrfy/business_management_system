@@ -964,27 +964,6 @@ export async function setEmploymentStatus(
         }
       }
 
-      const [completedTerm] = await tx
-        .select({ id: employeeTerminations.id })
-        .from(employeeTerminations)
-        .where(
-          and(
-            eq(employeeTerminations.employeeId, id),
-            eq(employeeTerminations.status, "completed"),
-          ),
-        )
-        .limit(1);
-      if (completedTerm) {
-        throw new TRPCError({
-          code: "PRECONDITION_FAILED",
-          message: appErrorMessage({
-            what: "لا يمكن إعادة تفعيل موظف يحمل سجل إنهاء خدمة مكتمل بهذه الطريقة",
-            why: `يوجد سجل إنهاء خدمة مكتمل (#${completedTerm.id}) يحدّ تاريخ نهاية الخدمة وربط البصمة تاريخياً`,
-            doThis: "استخدم مسار عكس إنهاء الخدمة الموثق أو أنشئ سجل توظيف جديد للحفاظ على سلامة الحضور والرواتب التاريخية",
-          }),
-        });
-      }
-
       const cappedLinks = await tx
         .select({
           id: hrDeviceUsers.id,

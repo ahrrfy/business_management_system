@@ -257,7 +257,10 @@ async function prepareStatementBatchTx(tx: Tx, input: CompanyStatementInput, sta
       createdBy: actor.userId,
     }));
     header = (await tx.select().from(deliveryCompanyStatements).where(eq(deliveryCompanyStatements.id, id)).limit(1))[0];
-    if (legacy) await tx.insert(deliveryCompanyStatementBatches).values({ statementId: id, remittanceId: Number(legacy.id) });
+    if (legacy) {
+      await tx.insert(deliveryCompanyStatementBatches).values({ statementId: id, remittanceId: Number(legacy.id) });
+      prior.push({ id: Number(legacy.id) });
+    }
   }
   if (!header) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "تعذر إنشاء سجل الكشف" });
   const originalDate = header.statementDate ? new Date(header.statementDate).toISOString().slice(0, 10) : null;

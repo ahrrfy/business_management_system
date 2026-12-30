@@ -641,7 +641,7 @@ export async function executeSalesReturnCartOperation(
     }
     if (resolvedActorBranchId == null) {
       throw new TRPCError({
-        code: "BAD_REQUEST",
+        code: "FORBIDDEN",
         message: appErrorMessage({
           what: "تعذر تحديد فرع تنفيذ المرتجع",
           why: "حساب الإدارة غير مقيد بفرع محدد ولم تتضمن السلة فاتورة مرجعية لتحديد الفرع",

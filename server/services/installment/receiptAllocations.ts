@@ -187,11 +187,14 @@ export async function readInstallmentChainTx(
   const paid = rows.reduce((sum, row) => sum.plus(row.amount), money(0));
   if (paid.lt(0) || paid.gt(line.amount))
     installmentConflict("مجموع تخصيص القسط خارج قيمة الجدولة");
+  if (line.status === "CANCELLED" && !paid.eq(0))
+    installmentConflict("سطر القسط الملغى يحتوي على تحصيل غير معكوس");
   return {
     ...line,
     allocations: rows,
     paid,
-    remaining: money(line.amount).minus(paid),
+    remaining:
+      line.status === "CANCELLED" ? money(0) : money(line.amount).minus(paid),
   };
 }
 
@@ -556,11 +559,12 @@ export async function applyInstallmentReceiptEffectTx(
         continue;
       let left = amount;
       const ordered = [...state.lines]
-        .sort((a, b) => a.seq - b.seq || a.id - b.id)
         .filter(
           (line) =>
-            input.selectedLineId == null || line.id === input.selectedLineId,
-        );
+            line.status !== "CANCELLED" &&
+            (input.selectedLineId == null || line.id === input.selectedLineId),
+        )
+        .sort((a, b) => a.seq - b.seq || a.id - b.id);
       for (const line of ordered) {
         const part = Decimal.min(left, line.remaining);
         if (part.lte(0)) continue;
@@ -615,9 +619,14 @@ export async function installmentLineViews(
     );
     return {
       paidAmount: toDbMoney(paid),
-      remainingAmount: toDbMoney(money(line.amount).minus(paid)),
+      remainingAmount: toDbMoney(
+        line.status === "CANCELLED" ? money(0) : money(line.amount).minus(paid),
+      ),
       reconciliationRequired:
-        !line.allocationHistoryReady || paid.lt(0) || paid.gt(line.amount),
+        !line.allocationHistoryReady ||
+        paid.lt(0) ||
+        paid.gt(line.amount) ||
+        (line.status === "CANCELLED" && !paid.eq(0)),
       pendingApproval: line.pendingAllocationClaimId != null,
       paymentHistory: actual.map((row) => ({
         id: row.allocation.id,

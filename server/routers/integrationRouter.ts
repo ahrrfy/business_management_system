@@ -21,6 +21,8 @@ import {
 } from "../services/whatsapp";
 import { withTx } from "../services/tx";
 
+const channelsRead = branchScopedProcedure.use(requireModule("channels", "READ"));
+
 const channelEnum = z.enum(["WHATSAPP", "INSTAGRAM", "STORE"]);
 const templateCategoryEnum = z.enum(["MARKETING", "UTILITY", "AUTHENTICATION"]);
 const templateStatusEnum = z.enum(["PENDING", "APPROVED", "REJECTED", "PAUSED", "DISABLED"]);
@@ -230,8 +232,7 @@ export const integrationRouter = router({
   templates: router({
     /** قراءة القوالب — متاحة لكل موظف لديه صلاحية قراءة القنوات (channels: READ) ليتمكن
      *  الكاشير والاستقبال ومندوب المبيعات من استخدام منتقي القوالب عند إغلاق نافذة الـ٢٤ ساعة. */
-    list: branchScopedProcedure
-      .use(requireModule("channels", "READ"))
+    list: channelsRead
       .input(
         z
           .object({

@@ -155,25 +155,21 @@ export async function consumePasswordResetToken(
         .limit(1)
     )[0];
     if (!candidate) {
-      if (isSixDigitResume) {
+      if (isSixDigitResume && normalizedIdentifier) {
         const now = new Date();
-        let scopedUserId: number | null = null;
-        if (normalizedIdentifier) {
-          const matchedUser = (
-            await tx
-              .select({ id: users.id })
-              .from(users)
-              .where(
-                or(
-                  eq(users.email, normalizedIdentifier),
-                  eq(users.username, normalizedIdentifier),
-                ),
-              )
-              .limit(1)
-          )[0];
-          scopedUserId = matchedUser ? Number(matchedUser.id) : null;
-        }
-        if (!normalizedIdentifier || scopedUserId != null) {
+        const matchedUser = (
+          await tx
+            .select({ id: users.id })
+            .from(users)
+            .where(
+              or(
+                eq(users.email, normalizedIdentifier),
+                eq(users.username, normalizedIdentifier),
+              ),
+            )
+            .limit(1)
+        )[0];
+        if (matchedUser) {
           await tx
             .update(passwordResetTokens)
             .set({
@@ -182,13 +178,11 @@ export async function consumePasswordResetToken(
             })
             .where(
               and(
+                eq(passwordResetTokens.userId, Number(matchedUser.id)),
                 like(passwordResetTokens.lookupId, `${IN_PERSON_LOOKUP_PREFIX}%`),
                 isNull(passwordResetTokens.consumedAt),
                 isNull(passwordResetTokens.invalidatedAt),
                 gt(passwordResetTokens.expiresAt, now),
-                ...(scopedUserId != null
-                  ? [eq(passwordResetTokens.userId, scopedUserId)]
-                  : []),
               ),
             );
         }

@@ -1038,12 +1038,6 @@ export async function dispatchInvoiceInTx(
         .set({ deliveryWaivedAmount: toDbMoney(fee) })
         .where(eq(invoices.id, Number(inv.id)));
     }
-    if (resolvedGovernorate && !inv.deliveryGovernorate) {
-      await tx
-        .update(invoices)
-        .set({ deliveryGovernorate: resolvedGovernorate })
-        .where(eq(invoices.id, Number(inv.id)));
-    }
     await assertExternalTrackingRefAvailable(
       tx,
       Number(input.partyId),
@@ -1555,7 +1549,7 @@ export async function dispatchInvoiceInTx(
       inv.contactPhone ||
       null;
     const effectiveGovernorate =
-      input.governorate?.trim() || inv.deliveryGovernorate || null;
+      resolvedGovernorate || input.governorate?.trim() || inv.deliveryGovernorate || null;
     const shouldPersistInvoiceDeliveryPlan =
       shipment?.preserveInvoiceDeliveryPlan !== true &&
       (inv.hasDelivery === true || linkedOrder?.status === "DELIVERED");

@@ -1363,7 +1363,6 @@ export async function updateOnlineOrder(
                 const insertedName = trimmedNewName || existingCustomer?.name || "عميل متجر";
                 const [inserted] = await tx.insert(customers).values({
                   name: insertedName,
-                  searchNorm: normalizeSearchText(insertedName) || null,
                   phone: normalizedPhone,
                   customerType: "فرد",
                   defaultPriceTier: "RETAIL",
@@ -1395,7 +1394,6 @@ export async function updateOnlineOrder(
             .update(customers)
             .set({
               name: trimmedNewName,
-              searchNorm: normalizeSearchText(trimmedNewName) || null,
             })
             .where(eq(customers.id, currentCustomerId));
         } else {
@@ -2858,7 +2856,13 @@ export async function autoAssignRoundRobinOnlineOrders(
         rolePerms || userOverride
           ? ({ ...(rolePerms ?? {}), ...(userOverride ?? {}) } as Record<string, AccessLevel>)
           : null;
-      if (!hasModuleAccess(candidate.role, mergedOverride, "store", "FULL")) continue;
+      const explicitStoreAccess = mergedOverride?.store;
+      const canFulfillStoreOrders =
+        hasModuleAccess(candidate.role, mergedOverride, "store", "FULL") ||
+        (candidate.role === "user" &&
+          explicitStoreAccess !== "NONE" &&
+          explicitStoreAccess !== "READ");
+      if (!canFulfillStoreOrders) continue;
       const dedupeKey = `${Number(candidate.id)}:${bId}`;
       if (seenStaffBranch.has(dedupeKey)) continue;
       seenStaffBranch.add(dedupeKey);
@@ -2935,9 +2939,7 @@ export async function autoAssignRoundRobinOnlineOrders(
 
       staffLoads.set(selectedStaff.id, minLoad + 1);
 
-      const shouldConfirmOrder =
-        order.status === "PENDING" && order.contactStatus === "CALLED_CONFIRMED";
-      if (shouldConfirmOrder) {
+      if (order.status === "PENDING") {
         await confirmCouponReservationForOnlineOrder(tx, order.id);
       }
 
@@ -2946,7 +2948,7 @@ export async function autoAssignRoundRobinOnlineOrders(
         .set({
           claimedByUserId: selectedStaff.id,
           claimedAt: assignTime,
-          status: shouldConfirmOrder ? "CONFIRMED" : order.status,
+          status: order.status === "PENDING" ? "CONFIRMED" : order.status,
         })
         .where(eq(onlineOrders.id, order.id));
 

@@ -10,11 +10,12 @@ import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
 import { and, desc, eq, isNull, or } from "drizzle-orm";
 import { z } from "zod";
-import { crmCampaigns, promotions } from "../../drizzle/schema";
+import { crmCampaigns, promotions, promotionTargets, promotionTiers } from "../../drizzle/schema";
 import { MAX_PROMOTION_TARGETS } from "../../shared/promotionEngine";
 import { todayYmdBaghdad } from "../../shared/promotionScheduling";
 import { logAudit } from "../services/auditService";
 import {
+  assertBelowCostTargets,
   createPromotion,
   deactivatePromotion,
   duplicatePromotion,
@@ -22,7 +23,10 @@ import {
   loadPromotionPerformance,
   searchPromotionProducts,
   updatePromotion,
+  type SalesPromotionScope,
+  type SalesPromotionType,
 } from "../services/salesPromotionService";
+import type { PriceTier } from "../services/pricing";
 import { getDb } from "../db";
 import { canCrossBranches } from "../lib/branchAuthority";
 import { withTx } from "../services/tx";
@@ -495,6 +499,44 @@ export const promotionsV2Router = router({
           });
         }
         assertAllowBelowCostAuthorized(ctx.user, Boolean(promotion.allowBelowCost));
+        const existingTargets = await tx
+          .select()
+          .from(promotionTargets)
+          .where(eq(promotionTargets.promotionId, input.promotionId));
+        const existingTiers = await tx
+          .select()
+          .from(promotionTiers)
+          .where(eq(promotionTiers.promotionId, input.promotionId));
+        await assertBelowCostTargets(tx, {
+          scope: promotion.scope as SalesPromotionScope,
+          type: promotion.type as SalesPromotionType,
+          allowBelowCost: Boolean(promotion.allowBelowCost),
+          applyToBaseUnitOnly: Boolean(promotion.applyToBaseUnitOnly),
+          customerTier: (promotion.customerTier as PriceTier | null) ?? null,
+          discountPercent: promotion.discountPercent != null ? String(promotion.discountPercent) : undefined,
+          discountAmount: promotion.discountAmount != null ? String(promotion.discountAmount) : undefined,
+          maxDiscountAmount: promotion.maxDiscountAmount != null ? String(promotion.maxDiscountAmount) : null,
+          fixedPrice: promotion.fixedPrice != null ? String(promotion.fixedPrice) : undefined,
+          bundlePrice: promotion.bundlePrice != null ? String(promotion.bundlePrice) : undefined,
+          bundleMode: (promotion.bundleMode as "ALL_REQUIRED" | "PICK_ANY_N" | null) ?? undefined,
+          bundleQuantity: promotion.bundleQuantity ?? undefined,
+          bogoBuyQuantity: promotion.bogoBuyQuantity ?? undefined,
+          bogoGetQuantity: promotion.bogoGetQuantity ?? undefined,
+          bogoGetDiscountPercent: promotion.bogoGetDiscountPercent != null ? String(promotion.bogoGetDiscountPercent) : undefined,
+          tiers: existingTiers.map((t) => ({
+            minQuantity: String(t.minQuantity),
+            tierType: t.tierType as "PERCENT" | "AMOUNT" | "FIXED_PRICE",
+            discountPercent: t.discountPercent != null ? String(t.discountPercent) : undefined,
+            discountAmount: t.discountAmount != null ? String(t.discountAmount) : undefined,
+            fixedPrice: t.fixedPrice != null ? String(t.fixedPrice) : undefined,
+          })),
+          targets: existingTargets.map((t) => ({
+            categoryId: t.categoryId,
+            productId: t.productId,
+            variantId: t.variantId,
+            productUnitId: t.productUnitId,
+          })),
+        });
         await tx.update(promotions).set({ isActive: true }).where(eq(promotions.id, input.promotionId));
       });
       await logAudit(ctx, {

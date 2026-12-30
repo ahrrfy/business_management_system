@@ -38,6 +38,8 @@ export async function reconcileExchange(input: ReconcileInput) {
         usdAmount: exchangeTransactions.usdAmount,
         commission: exchangeTransactions.commission,
         commissionIqd: exchangeTransactions.commissionIqd,
+        fxDiff: exchangeTransactions.fxDiff,
+        notes: exchangeTransactions.notes,
       })
       .from(exchangeTransactions)
       .where(
@@ -61,8 +63,13 @@ export async function reconcileExchange(input: ReconcileInput) {
           if (!usdAmt.isZero()) expectedUsd = expectedUsd.plus(usdAmt);
           break;
         case "DEPOSIT":
-          if (t.currency === "USD") expectedUsd = expectedUsd.plus(usdAmt);
-          else expectedIqd = expectedIqd.plus(iqdAmt);
+          if (t.currency === "USD") {
+            if (typeof t.notes === "string" && t.notes.includes("بيع دولار إلى دينار")) {
+              expectedIqd = expectedIqd.plus(iqdAmt).plus(round2(t.fxDiff));
+            } else {
+              expectedUsd = expectedUsd.plus(usdAmt);
+            }
+          } else expectedIqd = expectedIqd.plus(iqdAmt);
           break;
         case "WITHDRAW":
           if (t.currency === "USD") expectedUsd = expectedUsd.minus(usdAmt);

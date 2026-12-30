@@ -1935,6 +1935,7 @@ export const digitalSaleDetails = mysqlTable(
     studentPhoneSnapshot: varchar("studentPhoneSnapshot", { length: 20 }),
     guardianPhoneSnapshot: varchar("guardianPhoneSnapshot", { length: 20 }),
     studentAddressSnapshot: text("studentAddressSnapshot"),
+    subscriptionDurationDaysSnapshot: int("subscriptionDurationDaysSnapshot"),
     walletTransactionId: bigint("walletTransactionId", { mode: "number" }),
     // أثر ردّ الخسارة (هجرة 0132): مَن طلب ولماذا، ومَن اعتمد ومتى — أساس فحص SOD (طالب ≠ معتمِد).
     lossRefundRequestedBy: int("lossRefundRequestedBy").references(

@@ -656,7 +656,7 @@ export async function payPartyDeliveryFees(
         const closedFeeOwner =
           ["RETURNED", "CANCELLED", "WRITTEN_OFF"].includes(cn.status) ||
           ["RETURNED", "CANCELLED"].includes(cn.parcelStatus) ||
-          (cn.parcelStatus !== "DELIVERED" && remaining.lte(0));
+          remaining.lte(0);
         if (closedFeeOwner) {
           throw new TRPCError({ code: "PRECONDITION_FAILED", message: appErrorMessage({
             what: "تعذر صرف عمولة الشحنة", why: "أجرة الشحنة على فاتورة مغلقة أو قيودها ملتبسة وقاعدة العمولة تعتمد على قيمة الطلب",

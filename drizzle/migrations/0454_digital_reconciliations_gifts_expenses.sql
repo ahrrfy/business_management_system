@@ -164,3 +164,28 @@ SET @sql_idx_exp_digital_intent := IF(
 PREPARE stmt_idx_exp_digital_intent FROM @sql_idx_exp_digital_intent;
 EXECUTE stmt_idx_exp_digital_intent;
 DEALLOCATE PREPARE stmt_idx_exp_digital_intent;
+--> statement-breakpoint
+
+-- 5) digitalSaleDetails: تثبيت مدة الاشتراك وقت الإصدار كـ snapshot غير متأثر بتعديل العرض لاحقاً
+SET @has_dsd_sub_duration_col := (
+  SELECT COUNT(*)
+  FROM information_schema.columns
+  WHERE table_schema = DATABASE()
+    AND table_name = 'digitalSaleDetails'
+    AND column_name = 'subscriptionDurationDaysSnapshot'
+);
+SET @sql_dsd_sub_duration_col := IF(
+  @has_dsd_sub_duration_col = 0,
+  'ALTER TABLE `digitalSaleDetails` ADD COLUMN `subscriptionDurationDaysSnapshot` INT DEFAULT NULL',
+  'SELECT 1'
+);
+PREPARE stmt_dsd_sub_duration_col FROM @sql_dsd_sub_duration_col;
+EXECUTE stmt_dsd_sub_duration_col;
+DEALLOCATE PREPARE stmt_dsd_sub_duration_col;
+--> statement-breakpoint
+
+UPDATE `digitalSaleDetails` d
+INNER JOIN `digitalOfferings` o ON o.`id` = d.`offeringId`
+SET d.`subscriptionDurationDaysSnapshot` = o.`subscriptionDurationDays`
+WHERE d.`subscriptionDurationDaysSnapshot` IS NULL
+  AND o.`subscriptionDurationDays` IS NOT NULL;

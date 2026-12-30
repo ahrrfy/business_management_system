@@ -1199,7 +1199,7 @@ export async function recordDeliveryRemittanceInTx(
     rawDetached.blocked ||
     (rawDetached.uncovered &&
       input.payRemainingFeesFromShift !== true &&
-      input.companyStatement == null) ||
+      input.settleFeesSeparately !== true) ||
     rawDetached.incomplete
   ) {
     throw new TRPCError({ code: "PRECONDITION_FAILED", message: appErrorMessage({
@@ -1339,7 +1339,7 @@ export async function recordDeliveryRemittanceInTx(
         if (
           availForSource.lt(quotedCash) &&
           input.payRemainingFeesFromShift !== true &&
-          input.companyStatement == null
+          input.settleFeesSeparately !== true
         ) {
           throw new TRPCError({ code: "PRECONDITION_FAILED", message: appErrorMessage({
             what: "تعذر حسم أجرة الشحنة", why: "نقد فواتير هذه الشحنة لا يكفي لحسم أجرتها كاملة",
@@ -1513,19 +1513,45 @@ export async function recordDeliveryRemittanceInTx(
         .minus(uncoveredCodCapShortfall),
     ),
   );
-  if (
-    !isCompanyStatementRemit &&
-    input.requireFullShipment &&
-    extraDeclaredExpense.gt(0)
-  ) {
-    throw new TRPCError({
-      code: "PRECONDITION_FAILED",
-      message: appErrorMessage({
-        what: "تعذر تسجيل استقطاع الكشف",
-        why: `استقطاع ${extraDeclaredExpense.toFixed(2)} د.ع لا يقابله أجر مثبت على شحنات هذه الدفعة`,
-        doThis: "أدخل أجور الشحنات المحددة في هذه الدفعة فقط، وراجع أي فرق مستقل مع المحاسب",
-      }),
-    });
+  if (input.requireFullShipment && extraDeclaredExpense.gt(0)) {
+    const isContinuationBatch = input.companyStatement?.isContinuation === true;
+    const hasExtraNote = Boolean(input.companyStatement?.notes?.trim());
+    let hasUnselectedOpenShopFee = false;
+    if (isCompanyStatementRemit && !isContinuationBatch && !hasExtraNote) {
+      const selectedIds = new Set<number>([
+        ...work.map((w) => Number(w.id)),
+        ...(input.companyStatement?.statementLines ?? []).map((l) => Number(l.consignmentId)),
+      ]);
+      const otherShopRows = await tx
+        .select({ id: deliveryConsignments.id, deliveryFee: deliveryConsignments.deliveryFee })
+        .from(deliveryConsignments)
+        .where(
+          and(
+            eq(deliveryConsignments.partyId, input.partyId),
+            eq(deliveryConsignments.branchId, input.branchId),
+            eq(deliveryConsignments.feeCollection, "SHOP"),
+            isNull(deliveryConsignments.feeSettledAt),
+            sql`${deliveryConsignments.status} NOT IN ('CANCELLED', 'WRITTEN_OFF')`,
+            sql`${deliveryConsignments.deliveryFee} > 0`,
+          ),
+        )
+        .for("share");
+      hasUnselectedOpenShopFee = otherShopRows.some(
+        (r) => !selectedIds.has(Number(r.id)) && money(r.deliveryFee).gt(0),
+      );
+    }
+    if (!isCompanyStatementRemit || isContinuationBatch || hasUnselectedOpenShopFee) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذر تسجيل استقطاع الكشف",
+          why: `استقطاع ${extraDeclaredExpense.toFixed(2)} د.ع لا يقابله أجر مثبت على شحنات هذه الدفعة`,
+          doThis: hasUnselectedOpenShopFee
+            ? "أدخل أجور الشحنات المحددة في هذه الدفعة فقط، أو سجّل سبب الاستقطاع الإضافي في الملاحظات لمنع تكرار حسم أجور الشحنات المفتوحة الأخرى"
+            : "أدخل أجور الشحنات المحددة في هذه الدفعة فقط، وراجع أي فرق مستقل مع المحاسب",
+        }),
+      });
+    }
   }
   if (
     input.requireFullShipment &&

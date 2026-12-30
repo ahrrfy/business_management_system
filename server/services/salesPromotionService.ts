@@ -1139,25 +1139,27 @@ export async function updatePromotion(
   const mergedApplyBaseOnly = input.applyToBaseUnitOnly !== undefined ? input.applyToBaseUnitOnly : Boolean(existing.applyToBaseUnitOnly);
   const mergedCustomerTier = input.customerTier !== undefined ? input.customerTier : (existing.customerTier as PriceTier | null);
 
-  await assertBelowCostTargets(tx, {
-    scope: mergedScope,
-    type: mergedType,
-    allowBelowCost: mergedAllowBelowCost,
-    applyToBaseUnitOnly: mergedApplyBaseOnly,
-    customerTier: mergedCustomerTier,
-    discountPercent: mergedPercent,
-    discountAmount: mergedAmount,
-    maxDiscountAmount: mergedMaxCap,
-    fixedPrice: mergedFixedPrice,
-    bundlePrice: mergedBundlePrice,
-    bundleMode: mergedBundleMode,
-    bundleQuantity: mergedBundleQuantity,
-    bogoBuyQuantity: mergedBogoBuyQuantity,
-    bogoGetQuantity: mergedBogoGetQuantity,
-    bogoGetDiscountPercent: mergedBogoGetDiscountPercent,
-    tiers: effectiveTiers,
-    targets: effectiveTargets,
-  });
+  if (existing.isActive) {
+    await assertBelowCostTargets(tx, {
+      scope: mergedScope,
+      type: mergedType,
+      allowBelowCost: mergedAllowBelowCost,
+      applyToBaseUnitOnly: mergedApplyBaseOnly,
+      customerTier: mergedCustomerTier,
+      discountPercent: mergedPercent,
+      discountAmount: mergedAmount,
+      maxDiscountAmount: mergedMaxCap,
+      fixedPrice: mergedFixedPrice,
+      bundlePrice: mergedBundlePrice,
+      bundleMode: mergedBundleMode,
+      bundleQuantity: mergedBundleQuantity,
+      bogoBuyQuantity: mergedBogoBuyQuantity,
+      bogoGetQuantity: mergedBogoGetQuantity,
+      bogoGetDiscountPercent: mergedBogoGetDiscountPercent,
+      tiers: effectiveTiers,
+      targets: effectiveTargets,
+    });
+  }
 
   const normalizedTypeCols = normalizeTypeColumns({
     type: mergedType,

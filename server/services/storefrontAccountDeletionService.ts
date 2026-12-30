@@ -269,7 +269,6 @@ async function anonymizeCustomersForAccountDeletionTx(
     .update(customers)
     .set({
       name: ANONYMIZED_CUSTOMER_NAME,
-      searchNorm: null,
       phone: null,
       phone2: null,
       phone3: null,

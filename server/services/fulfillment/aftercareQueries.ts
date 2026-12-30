@@ -263,6 +263,8 @@ export async function listAftercareCases(
         .select({ total: sql<number>`COUNT(*)` })
         .from(aftercareCases)
         .leftJoin(customers, eq(customers.id, aftercareCases.customerId))
+        .leftJoin(invoices, eq(invoices.id, aftercareCases.invoiceId))
+        .leftJoin(workOrders, eq(workOrders.id, aftercareCases.workOrderId))
         .where(predicate);
       return { rows, total: Number(count?.total ?? 0), page, pageSize };
     },

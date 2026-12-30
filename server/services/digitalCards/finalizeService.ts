@@ -1004,6 +1004,7 @@ export async function finalize(
       studentPhoneSnapshot: it.studentPhoneSnapshot,
       guardianPhoneSnapshot: it.guardianPhoneSnapshot,
       studentAddressSnapshot: it.studentAddressSnapshot,
+      subscriptionDurationDaysSnapshot: m.subscriptionDurationDays ?? null,
       walletTransactionId: walletTxId,
     });
 
@@ -1723,7 +1724,7 @@ export async function listSubscriptions(
       offeringId: digitalSaleDetails.offeringId,
       offeringName: products.name,
       offeringType: digitalOfferings.offeringType,
-      subscriptionDurationDays: digitalOfferings.subscriptionDurationDays,
+      subscriptionDurationDays: digitalSaleDetails.subscriptionDurationDaysSnapshot,
       providerId: digitalSaleDetails.providerId,
       providerName: suppliers.name,
       sellPrice: digitalSaleDetails.sellPriceSnapshot,

@@ -522,12 +522,15 @@ function buildNotNettedPairSql(
       ${outerRef.referenceNumber} LIKE 'REV-%'
       AND (
         (
-          ${outerRef.internalNote} LIKE 'REMIT_REVERSAL:%'
+          (${outerRef.internalNote} LIKE 'REMIT_REVERSAL:%' OR ${outerRef.internalNote} LIKE 'STMT_PROOF_REVERSAL:%')
           AND EXISTS (
             SELECT 1
             FROM receipts remit_orig
             WHERE remit_orig.id = CAST(SUBSTRING_INDEX(${outerRef.internalNote}, ':', -1) AS UNSIGNED)
-              AND ${outerRef.internalNote} LIKE CONCAT('REMIT_REVERSAL:%:', remit_orig.id)
+              AND (
+                ${outerRef.internalNote} LIKE CONCAT('REMIT_REVERSAL:%:', remit_orig.id)
+                OR ${outerRef.internalNote} LIKE CONCAT('STMT_PROOF_REVERSAL:%:', remit_orig.id)
+              )
               AND remit_orig.direction != ${outerRef.direction}
               AND remit_orig.receiptStatus = 'REVERSED'
               AND remit_orig.receiptApprovalStatus = 'APPROVED'
@@ -546,24 +549,26 @@ function buildNotNettedPairSql(
               AND remit_cnt.receiptApprovalStatus = 'APPROVED'
               AND (
                 remit_cnt.internalNote LIKE CONCAT('REMIT_REVERSAL:%:', CAST(SUBSTRING_INDEX(${outerRef.internalNote}, ':', -1) AS UNSIGNED))
+                OR remit_cnt.internalNote LIKE CONCAT('STMT_PROOF_REVERSAL:%:', CAST(SUBSTRING_INDEX(${outerRef.internalNote}, ':', -1) AS UNSIGNED))
                 OR (
-                  (remit_cnt.internalNote IS NULL OR remit_cnt.internalNote NOT LIKE 'REMIT_REVERSAL:%')
+                  (remit_cnt.internalNote IS NULL OR (remit_cnt.internalNote NOT LIKE 'REMIT_REVERSAL:%' AND remit_cnt.internalNote NOT LIKE 'STMT_PROOF_REVERSAL:%'))
                   AND LOCATE('(#', remit_cnt.description) > 0
                   AND LOCATE(')', remit_cnt.description, LOCATE('(#', remit_cnt.description) + 2) > 0
-                  AND SUBSTRING_INDEX(SUBSTRING(remit_cnt.description, LOCATE('(#', remit_cnt.description) + 2), ')', 1) = SUBSTRING_INDEX(${outerRef.internalNote}, ':', -1)
+                  AND SUBSTRING_INDEX(SUBSTRING(remit_cnt.description, LOCATE('(#', remit_cnt.description) + 2), ')', 1) REGEXP '^[1-9][0-9]*$'
+                  AND CAST(SUBSTRING_INDEX(SUBSTRING(remit_cnt.description, LOCATE('(#', remit_cnt.description) + 2), ')', 1) AS UNSIGNED) = CAST(SUBSTRING_INDEX(${outerRef.internalNote}, ':', -1) AS UNSIGNED)
                 )
               )
           ) = 1
         )
         OR (
-          (${outerRef.internalNote} IS NULL OR ${outerRef.internalNote} NOT LIKE 'REMIT_REVERSAL:%')
+          (${outerRef.internalNote} IS NULL OR (${outerRef.internalNote} NOT LIKE 'REMIT_REVERSAL:%' AND ${outerRef.internalNote} NOT LIKE 'STMT_PROOF_REVERSAL:%'))
           AND LOCATE('(#', ${outerRef.description}) > 0
           AND LOCATE(')', ${outerRef.description}, LOCATE('(#', ${outerRef.description}) + 2) > 0
+          AND SUBSTRING_INDEX(SUBSTRING(${outerRef.description}, LOCATE('(#', ${outerRef.description}) + 2), ')', 1) REGEXP '^[1-9][0-9]*$'
           AND EXISTS (
             SELECT 1
             FROM receipts remit_orig
             WHERE remit_orig.id = CAST(SUBSTRING_INDEX(SUBSTRING(${outerRef.description}, LOCATE('(#', ${outerRef.description}) + 2), ')', 1) AS UNSIGNED)
-              AND SUBSTRING_INDEX(SUBSTRING(${outerRef.description}, LOCATE('(#', ${outerRef.description}) + 2), ')', 1) = CAST(remit_orig.id AS CHAR)
               AND remit_orig.direction != ${outerRef.direction}
               AND remit_orig.receiptStatus = 'REVERSED'
               AND remit_orig.receiptApprovalStatus = 'APPROVED'
@@ -581,13 +586,14 @@ function buildNotNettedPairSql(
               AND remit_cnt.receiptStatus IN ('COMPLETED', 'REVERSED')
               AND remit_cnt.receiptApprovalStatus = 'APPROVED'
               AND (
-                remit_cnt.internalNote LIKE CONCAT('REMIT_REVERSAL:%:', SUBSTRING_INDEX(SUBSTRING(${outerRef.description}, LOCATE('(#', ${outerRef.description}) + 2), ')', 1))
-                OR remit_cnt.internalNote LIKE CONCAT('STMT_PROOF_REVERSAL:%:', SUBSTRING_INDEX(SUBSTRING(${outerRef.description}, LOCATE('(#', ${outerRef.description}) + 2), ')', 1))
+                remit_cnt.internalNote LIKE CONCAT('REMIT_REVERSAL:%:', CAST(SUBSTRING_INDEX(SUBSTRING(${outerRef.description}, LOCATE('(#', ${outerRef.description}) + 2), ')', 1) AS UNSIGNED))
+                OR remit_cnt.internalNote LIKE CONCAT('STMT_PROOF_REVERSAL:%:', CAST(SUBSTRING_INDEX(SUBSTRING(${outerRef.description}, LOCATE('(#', ${outerRef.description}) + 2), ')', 1) AS UNSIGNED))
                 OR (
                   (remit_cnt.internalNote IS NULL OR (remit_cnt.internalNote NOT LIKE 'REMIT_REVERSAL:%' AND remit_cnt.internalNote NOT LIKE 'STMT_PROOF_REVERSAL:%'))
                   AND LOCATE('(#', remit_cnt.description) > 0
                   AND LOCATE(')', remit_cnt.description, LOCATE('(#', remit_cnt.description) + 2) > 0
-                  AND SUBSTRING_INDEX(SUBSTRING(remit_cnt.description, LOCATE('(#', remit_cnt.description) + 2), ')', 1) = SUBSTRING_INDEX(SUBSTRING(${outerRef.description}, LOCATE('(#', ${outerRef.description}) + 2), ')', 1)
+                  AND SUBSTRING_INDEX(SUBSTRING(remit_cnt.description, LOCATE('(#', remit_cnt.description) + 2), ')', 1) REGEXP '^[1-9][0-9]*$'
+                  AND CAST(SUBSTRING_INDEX(SUBSTRING(remit_cnt.description, LOCATE('(#', remit_cnt.description) + 2), ')', 1) AS UNSIGNED) = CAST(SUBSTRING_INDEX(SUBSTRING(${outerRef.description}, LOCATE('(#', ${outerRef.description}) + 2), ')', 1) AS UNSIGNED)
                 )
               )
           ) = 1
@@ -607,7 +613,8 @@ function buildNotNettedPairSql(
               (remit_rev.internalNote IS NULL OR (remit_rev.internalNote NOT LIKE 'REMIT_REVERSAL:%' AND remit_rev.internalNote NOT LIKE 'STMT_PROOF_REVERSAL:%'))
               AND LOCATE('(#', remit_rev.description) > 0
               AND LOCATE(')', remit_rev.description, LOCATE('(#', remit_rev.description) + 2) > 0
-              AND SUBSTRING_INDEX(SUBSTRING(remit_rev.description, LOCATE('(#', remit_rev.description) + 2), ')', 1) = CAST(${outerRef.id} AS CHAR)
+              AND SUBSTRING_INDEX(SUBSTRING(remit_rev.description, LOCATE('(#', remit_rev.description) + 2), ')', 1) REGEXP '^[1-9][0-9]*$'
+              AND CAST(SUBSTRING_INDEX(SUBSTRING(remit_rev.description, LOCATE('(#', remit_rev.description) + 2), ')', 1) AS UNSIGNED) = ${outerRef.id}
             )
           )
           AND remit_rev.direction != ${outerRef.direction}
@@ -631,7 +638,8 @@ function buildNotNettedPairSql(
               (remit_cnt.internalNote IS NULL OR (remit_cnt.internalNote NOT LIKE 'REMIT_REVERSAL:%' AND remit_cnt.internalNote NOT LIKE 'STMT_PROOF_REVERSAL:%'))
               AND LOCATE('(#', remit_cnt.description) > 0
               AND LOCATE(')', remit_cnt.description, LOCATE('(#', remit_cnt.description) + 2) > 0
-              AND SUBSTRING_INDEX(SUBSTRING(remit_cnt.description, LOCATE('(#', remit_cnt.description) + 2), ')', 1) = CAST(${outerRef.id} AS CHAR)
+              AND SUBSTRING_INDEX(SUBSTRING(remit_cnt.description, LOCATE('(#', remit_cnt.description) + 2), ')', 1) REGEXP '^[1-9][0-9]*$'
+              AND CAST(SUBSTRING_INDEX(SUBSTRING(remit_cnt.description, LOCATE('(#', remit_cnt.description) + 2), ')', 1) AS UNSIGNED) = ${outerRef.id}
             )
           )
           AND remit_cnt.receiptStatus IN ('COMPLETED', 'REVERSED')

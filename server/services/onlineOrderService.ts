@@ -28,7 +28,6 @@ import {
 } from "node:crypto";
 import Decimal from "decimal.js";
 import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
-import { normalizeSearchText } from "@shared/searchNormalize";
 import { phoneSuffix10 } from "../lib/phone";
 import { alias } from "drizzle-orm/mysql-core";
 import {
@@ -749,7 +748,6 @@ export async function lockOrCreateOnlineCustomer(
       if (existing) return Number(existing.id);
       const inserted = await tx.insert(customers).values({
         name,
-        searchNorm: normalizeSearchText(name) || null,
         phone,
         customerType: "فرد",
         defaultPriceTier: RETAIL,
