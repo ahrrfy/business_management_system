@@ -52,11 +52,12 @@ describe("dependency security coverage", () => {
     expect(rootOverrides["esbuild@>=0.26.0 <0.28.2"]).toBe("0.28.2");
     expect(rootOverrides["@imgly/background-removal>zod"]).toBeUndefined();
     expect(rootOverrides["cross-spawn@<7.1.1"]).toBe("7.1.1");
-    expect(rootOverrides["glob@>=9.0.0 <14.0.6"]).toBe("14.0.6");
+    expect(rootOverrides["glob@>=9.0.0 <15.0.20"]).toBe("15.0.20");
     expect(rootOverrides["@eslint/config-array>minimatch"]).toBe("11.0.25");
     expect(rootOverrides["minimatch@>=9.0.0 <11.0.25"]).toBe("11.0.25");
     expect(rootOverrides["unzipper@<0.12.5"]).toBe("0.12.5");
     expect(rootOverrides["parse5@<8.1.1"]).toBe("8.1.1");
+    expect(rootOverrides["js-yaml@>=4.0.0 <4.3.3"]).toBe("4.3.3");
     expect(rootOverrides.deepmerge).toBe("npm:@stackline/deepmerge@1.1.0");
 
     const osvConfig = read("osv-scanner.toml");
@@ -155,7 +156,11 @@ describe("dependency security coverage", () => {
         if (nodeForge) expect(nodeForge).toBe("1.4.3");
         const globVer = /^      glob:\s*(.+)$/.exec(line)?.[1]?.trim();
         if (globVer && !globVer.startsWith("7.")) {
-          expect(isAtLeastSemver(globVer, 14, 0, 6)).toBe(true);
+          expect(isAtLeastSemver(globVer, 15, 0, 20)).toBe(true);
+        }
+        const jsYamlVer = /^      js-yaml:\s*(.+)$/.exec(line)?.[1]?.trim();
+        if (jsYamlVer && jsYamlVer.startsWith("4.")) {
+          expect(isAtLeastSemver(jsYamlVer, 4, 3, 3)).toBe(true);
         }
         const mmVer = /^      minimatch:\s*(.+)$/.exec(line)?.[1]?.trim();
         if (mmVer && !isAtLeastSemver(mmVer, 11, 0, 25)) {
