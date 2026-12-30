@@ -4,6 +4,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { exchangeHouses, exchangeTransactions } from "../../../drizzle/schema";
 import { getDb } from "../../db";
 import { money, round2, toDbMoney } from "../money";
+import { loadSellUsdToIqdTxnNumbers } from "./reverse";
 
 export interface ReconcileInput {
   exchangeHouseId: number;
@@ -32,6 +33,7 @@ export async function reconcileExchange(input: ReconcileInput) {
     // الرصيد حتى تاريخ القطع = مجموع كل العمليات النشطة ≤ القطع (يتفادى انحراف balanceAfter عند عكس حركة سابقة).
     const asOfTxns = await db
       .select({
+        txnNumber: exchangeTransactions.txnNumber,
         type: exchangeTransactions.type,
         currency: exchangeTransactions.currency,
         iqdAmount: exchangeTransactions.iqdAmount,
@@ -39,7 +41,6 @@ export async function reconcileExchange(input: ReconcileInput) {
         commission: exchangeTransactions.commission,
         commissionIqd: exchangeTransactions.commissionIqd,
         fxDiff: exchangeTransactions.fxDiff,
-        notes: exchangeTransactions.notes,
       })
       .from(exchangeTransactions)
       .where(
@@ -50,6 +51,13 @@ export async function reconcileExchange(input: ReconcileInput) {
         ),
       )
       .orderBy(sql`${effectiveSeqExpr} ASC`, exchangeTransactions.id);
+    const sellUsdTxnNumbers = await loadSellUsdToIqdTxnNumbers(
+      db,
+      input.exchangeHouseId,
+      asOfTxns
+        .filter((t) => t.type === "DEPOSIT" && t.currency === "USD")
+        .map((t) => t.txnNumber),
+    );
     let expectedIqd = new Decimal(0);
     let expectedUsd = new Decimal(0);
     for (const t of asOfTxns) {
@@ -64,7 +72,7 @@ export async function reconcileExchange(input: ReconcileInput) {
           break;
         case "DEPOSIT":
           if (t.currency === "USD") {
-            if (typeof t.notes === "string" && t.notes.includes("بيع دولار إلى دينار")) {
+            if (sellUsdTxnNumbers.has(t.txnNumber)) {
               expectedIqd = expectedIqd.plus(iqdAmt).plus(round2(t.fxDiff));
             } else {
               expectedUsd = expectedUsd.plus(usdAmt);

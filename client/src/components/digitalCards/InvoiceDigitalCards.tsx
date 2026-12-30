@@ -406,10 +406,16 @@ function ReversalDialog({
       return;
     }
     if (quote) {
-      setRefundMethod(quote.originalMethod === "CARD" ? "CARD" : "CASH");
+      setRefundMethod(
+        quote.requiresCustomerCreditOnly
+          ? "CUSTOMER_CREDIT"
+          : quote.originalMethod === "CARD"
+            ? "CARD"
+            : "CASH",
+      );
       setCashBucket(quote.openDrawerShiftId != null ? "DRAWER" : "TREASURY");
     }
-  }, [evidence?.method, evidence?.reference, evidence?.status, quote?.originalMethod, quote?.openDrawerShiftId]);
+  }, [evidence?.method, evidence?.reference, evidence?.status, quote?.originalMethod, quote?.openDrawerShiftId, quote?.requiresCustomerCreditOnly]);
   function refundTender(): DigitalRefundTender {
     if (refundMethod === "CUSTOMER_CREDIT") return { method: "CUSTOMER_CREDIT" };
     if (refundMethod === "CARD") return { method: "CARD", reference: refundReference.trim(), confirmed: true };
@@ -559,6 +565,7 @@ function ReversalDialog({
         {quote && evidence?.status !== "COMPLETED" && <DigitalRefundTenderFields originalMethod={quote.originalMethod} amount={quote.amount} method={refundMethod}
           onMethod={setRefundMethod} cashBucket={cashBucket} onCashBucket={setCashBucket}
           openDrawerShiftId={quote.openDrawerShiftId} allowCustomerCredit={quote.customerId != null}
+          customerCreditOnly={quote.requiresCustomerCreditOnly === true}
           reference={refundReference} onReference={(value) => { setRefundReference(value); setRefundConfirmed(false); }}
           confirmed={refundConfirmed} onConfirmed={setRefundConfirmed} reserved={!!evidence} evidenced={evidenced} busy={busy || q.isFetching || ownPendingSelected}
           grantToken={grantToken} reservationExpiresAt={evidence?.reservationExpiresAt}

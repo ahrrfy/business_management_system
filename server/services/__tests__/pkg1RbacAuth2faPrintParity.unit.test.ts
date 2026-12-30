@@ -132,9 +132,23 @@ describe("Package 1 — 13-Role RBAC, Print Studio 403, Escalation & Station Iso
     const pc = policyUser(printSpec.key, printSpec.baseRole, printSpec.permissions);
     const rc = policyUser(recSpec.key, recSpec.baseRole, recSpec.permissions);
     const ret = policyUser(retailSpec.key, retailSpec.baseRole, retailSpec.permissions);
-    expect(invoiceViewScopeForUser(pc, "sales.get")).toBe("print");
-    expect(invoiceViewScopeForUser(rc, "sales.get")).toBe("reception");
-    expect(invoiceViewScopeForUser(ret, "sales.get")).toBe("sales");
+    // When sales.get is scoped to OWN (station-isolated), each station stays isolated to its channel.
+    const ownScope = (u: ReturnType<typeof policyUser>) => ({
+      ...u,
+      resolvedOperationPolicy: {
+        ...u.resolvedOperationPolicy,
+        recordScopes: {
+          ...u.resolvedOperationPolicy.recordScopes,
+          "operation.sales.get": "OWN" as const,
+        },
+      },
+    });
+    expect(invoiceViewScopeForUser(ownScope(pc), "sales.get")).toBe("print");
+    expect(invoiceViewScopeForUser(ownScope(rc), "sales.get")).toBe("reception");
+    expect(invoiceViewScopeForUser(ownScope(ret), "sales.get")).toBe("sales");
+    // Explicit BRANCH scope on sales.get opens branch-wide view matching returnInvoiceScopeForUser.
+    expect(invoiceViewScopeForUser(pc, "sales.get")).toBe("sales");
+    expect(invoiceViewScopeForUser(rc, "sales.get")).toBe("sales");
   });
 
   it("H2 & H3: eliminates cross-module nav leaks and restores /settings for operational manager (not hr_specialist)", () => {

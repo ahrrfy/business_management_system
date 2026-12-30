@@ -50,6 +50,7 @@ export type DigitalRefundContext = {
   originalMethod: "CASH" | "CARD" | "CREDIT"; operationKey: string; amount: string;
   detailIds: number[]; reason: string; customerId: number | null;
   openDrawerShiftId?: number | null;
+  requiresCustomerCreditOnly?: boolean;
   outcome: "REVERSAL" | "LOSS_REFUND" | null;
   returnAmount?: string; roundingAdjustment?: string; fullyReturned?: boolean;
   replayedZeroReturn?: boolean;
@@ -191,6 +192,7 @@ export async function invoiceDigitalRefundContext(tx: Tx, input: {
     prior?.id ?? null,
   );
   let method: "CASH" | "CARD" | "CREDIT";
+  let requiresCustomerCreditOnly = false;
   if (!amount.gt(0) || money(invoice.paidAmount).lte(0)) {
     method = "CREDIT";
   } else if (cardCap.gte(amount) && cashCap.lt(amount)) {
@@ -204,9 +206,13 @@ export async function invoiceDigitalRefundContext(tx: Tx, input: {
   } else if (cardCap.gte(amount)) {
     method = "CARD";
   } else if (invoice.paymentMethod === "MIXED") {
-    refundError(
-      "لا يمكن صرف حصة البطاقة من فاتورة مختلطة نقداً؛ نفّذ رد كل بند بما يطابق سكة قبضه أو اختر إشعار دائن لحساب العميل",
-    );
+    if (invoice.customerId == null) {
+      refundError(
+        "لا يمكن صرف حصة البطاقة من فاتورة مختلطة نقداً؛ نفّذ رد كل بند بما يطابق سكة قبضه",
+      );
+    }
+    method = "CREDIT";
+    requiresCustomerCreditOnly = true;
   } else {
     method = invoice.paymentMethod === "CARD" ? "CARD" : "CASH";
   }
@@ -239,6 +245,7 @@ export async function invoiceDigitalRefundContext(tx: Tx, input: {
     originalAttemptId: attempt ? Number(attempt.id) : heldSource?.attemptId ?? null, originalMethod: prior?.originalMethod ?? method,
     operationKey, amount: toDbMoney(amount), detailIds: ids, reason: input.reason, customerId: invoice.customerId ?? null,
     openDrawerShiftId,
+    requiresCustomerCreditOnly,
     outcome: input.kind === "REVERSED" ? "REVERSAL" : "LOSS_REFUND", replayedZeroReturn, ...financialReturn };
 }
 
@@ -268,6 +275,9 @@ function assertMatches(row: typeof digitalRefundPayments.$inferSelect, context: 
 
 async function reserveRefund(tx: Tx, context: DigitalRefundContext, tender: DigitalRefundTender, actor: Actor, allowCreate: boolean) {
   assertBranch(context.branchId, actor);
+  if (context.requiresCustomerCreditOnly && tender.method !== "CUSTOMER_CREDIT") {
+    refundError("لا يمكن صرف حصة البطاقة من فاتورة مختلطة نقداً؛ نفّذ رد كل بند بما يطابق سكة قبضه أو اختر إشعار دائن لحساب العميل");
+  }
   if (!digitalRefundMethodAllowed(context.originalMethod, tender.method, context.customerId != null) || !money(context.amount).gt(0)) refundError("طريقة الرد أو مبلغه لا يطابقان أصل القبض");
   const reference = referenceOf(tender);
   const [existing] = await tx.select().from(digitalRefundPayments).where(eq(digitalRefundPayments.operationKey, context.operationKey)).for("update").limit(1);
@@ -420,6 +430,9 @@ export async function executeDigitalRefund(tx: Tx, context: DigitalRefundContext
       refundError("إشعار الدائن لحساب العميل يتطلّب أن تكون الفاتورة مرتبطة بعميل مسجّل");
     }
     return null;
+  }
+  if (context.requiresCustomerCreditOnly) {
+    refundError("لا يمكن صرف حصة البطاقة من فاتورة مختلطة نقداً؛ نفّذ رد كل بند بما يطابق سكة قبضه أو اختر إشعار دائن لحساب العميل");
   }
   if (money(context.amount).isZero()) return null;
   if (tender.method === "CASH" && (tender.cashBucket ?? "TREASURY") === "DRAWER" && context.originalMethod !== "CASH") {

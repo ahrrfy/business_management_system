@@ -16,7 +16,7 @@
 import { TRPCError } from "@trpc/server";
 import { assertOperationAuthorityTx, routeOperationAuthority, type ServiceOperationActor } from "../authorization/operationAuthority";
 import { resolveApprovalActor } from "../approval/ownerGate";
-import { and, asc, desc, eq, inArray, isNotNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, ne, notInArray, or, sql } from "drizzle-orm";
 import {
   branches,
   customers,
@@ -1776,10 +1776,35 @@ export async function listSubscriptions(
       )`,
     );
   }
-  const sqlLimit =
-    input.status && input.status !== "ALL"
-      ? 1000
-      : Math.min(Math.max(input.limit ?? 150, 1), 300);
+  const nowMs = Date.now();
+  const nowDate = new Date(nowMs);
+  const soonCutoff = new Date(nowMs + 7 * 86_400_000);
+  const reversedStatuses = ["REVERSED", "LOSS_REFUND", "LOSS_REFUND_PENDING"] as const;
+  const baseDateSql = sql`COALESCE(${digitalSaleDetails.createdAt}, ${invoices.invoiceDate})`;
+  const expiresAtSql = sql`DATE_ADD(${baseDateSql}, INTERVAL ${digitalSaleDetails.subscriptionDurationDaysSnapshot} DAY)`;
+  if (input.status === "REVERSED") {
+    conds.push(inArray(digitalSaleDetails.fulfillmentStatus, [...reversedStatuses]));
+  } else if (input.status === "EXPIRED") {
+    conds.push(
+      notInArray(digitalSaleDetails.fulfillmentStatus, [...reversedStatuses]),
+      sql`${digitalSaleDetails.subscriptionDurationDaysSnapshot} IS NOT NULL AND ${digitalSaleDetails.subscriptionDurationDaysSnapshot} > 0`,
+      sql`${expiresAtSql} <= ${nowDate}`,
+    );
+  } else if (input.status === "EXPIRING_SOON") {
+    conds.push(
+      notInArray(digitalSaleDetails.fulfillmentStatus, [...reversedStatuses]),
+      sql`${digitalSaleDetails.subscriptionDurationDaysSnapshot} IS NOT NULL AND ${digitalSaleDetails.subscriptionDurationDaysSnapshot} > 0`,
+      sql`${expiresAtSql} > ${nowDate}`,
+      sql`${expiresAtSql} <= ${soonCutoff}`,
+    );
+  } else if (input.status === "ACTIVE") {
+    conds.push(
+      notInArray(digitalSaleDetails.fulfillmentStatus, [...reversedStatuses]),
+      sql`(${digitalSaleDetails.subscriptionDurationDaysSnapshot} IS NULL OR ${digitalSaleDetails.subscriptionDurationDaysSnapshot} <= 0 OR ${expiresAtSql} > ${soonCutoff})`,
+    );
+  }
+
+  const sqlLimit = Math.min(Math.max(input.limit ?? 150, 1), 300);
   const rows = await db
     .select({
       detailId: digitalSaleDetails.id,
@@ -1815,7 +1840,6 @@ export async function listSubscriptions(
     .orderBy(desc(digitalSaleDetails.id))
     .limit(sqlLimit);
 
-  const nowMs = Date.now();
   const needleLower = needle.toLowerCase();
 
   const mapped: DigitalSubscriptionLogRow[] = [];

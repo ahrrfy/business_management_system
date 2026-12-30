@@ -974,6 +974,7 @@ export async function reversibleDetails(db: DB, invoiceId: number, branchId?: nu
       originalMethod: context.originalMethod,
       customerId: context.customerId ?? null,
       openDrawerShiftId: context.openDrawerShiftId ?? null,
+      requiresCustomerCreditOnly: context.requiresCustomerCreditOnly === true,
       detailIds: context.detailIds,
       kind: quote.kind,
       evidence: evidence ?? null,

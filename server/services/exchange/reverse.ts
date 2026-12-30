@@ -6,7 +6,7 @@ import { appErrorMessage } from "@shared/errors";
 import Decimal from "decimal.js";
 import { and, asc, eq, gt, inArray, sql } from "drizzle-orm";
 import { accountingEntries, exchangeHouses, exchangeTransactions, purchaseOrders, receipts, suppliers, supplierBookSettlementSources } from "../../../drizzle/schema";
-import type { Tx } from "../../db";
+import type { DB, Tx } from "../../db";
 import { adjustSupplierBalance, adjustSupplierBalanceUsd, postEntry } from "../ledgerService";
 import {
   createPostingIntent,
@@ -198,6 +198,39 @@ export async function deriveForeignCashUsdPosition(
 }
 
 /**
+ * Durable discriminator for USD-to-IQD dollar-sale deposits: only `sellUsdToIqd`
+ * posts an immutable ledger entry with `dedupeKey = EXFXS:<txnNumber>`. Relying
+ * on this ledger key prevents user-editable `notes` on ordinary USD deposits
+ * from ever being misclassified during replay, reconciliation, or reversal.
+ */
+export async function loadSellUsdToIqdTxnNumbers(
+  dbOrTx: DB | Tx,
+  houseId: number,
+  txnNumbers: readonly string[],
+): Promise<Set<string>> {
+  if (txnNumbers.length === 0) return new Set();
+  const keys = txnNumbers.map((n) => `EXFXS:${n}`);
+  const rows = await dbOrTx
+    .select({ dedupeKey: accountingEntries.dedupeKey })
+    .from(accountingEntries)
+    .where(
+      and(
+        eq(accountingEntries.exchangeHouseId, houseId),
+        inArray(accountingEntries.dedupeKey, keys),
+      ),
+    );
+  return new Set(
+    rows
+      .map((r) =>
+        r.dedupeKey?.startsWith("EXFXS:")
+          ? r.dedupeKey.slice("EXFXS:".length)
+          : null,
+      )
+      .filter((v): v is string => v != null),
+  );
+}
+
+/**
  * يُعيد اشتقاق (balanceIqd, balanceUsd, usdCostRate) للمحفظة من كل عملياتها **النشطة** بالترتيب —
  * يعكس اشتقاق العمليات الأصلية تماماً (الاقتناء يرفع WAVG، الصرف يُنقص الرصيد بالكلفة الجارية بلا
  * تغيير المعدّل). مصدرُ حقيقةٍ واحد ⇒ بلا منطق عكسٍ لكل نوع على حدة.
@@ -216,6 +249,13 @@ export async function recomputeHouseFromLog(tx: Tx, houseId: number): Promise<vo
     // waited and overwrite its wallet effect during recomputation.
     .for("update");
 
+  const sellUsdTxnNumbers = await loadSellUsdToIqdTxnNumbers(
+    tx,
+    houseId,
+    txns
+      .filter((t) => t.type === "DEPOSIT" && t.currency === "USD")
+      .map((t) => t.txnNumber),
+  );
   let iqd = new Decimal(0);
   let usd = new Decimal(0);
   let usdCarrying = new Decimal(0);
@@ -236,7 +276,7 @@ export async function recomputeHouseFromLog(tx: Tx, houseId: number): Promise<vo
       case "DEPOSIT":
         if (t.currency === "USD") {
           if (iqdAmt.lte(0)) throw new TRPCError({ code: "CONFLICT", message: `الإيداع ${t.txnNumber} بلا قيمة دفترية authoritative` });
-          if (typeof t.notes === "string" && t.notes.includes("بيع دولار إلى دينار")) {
+          if (sellUsdTxnNumbers.has(t.txnNumber)) {
             iqd = iqd.plus(iqdAmt).plus(round2(t.fxDiff));
           } else {
             usd = usd.plus(usdAmt);
@@ -500,8 +540,7 @@ export async function reverseExchangeTransaction(
     const isSellUsdToIqd =
       txn.type === "DEPOSIT" &&
       txn.currency === "USD" &&
-      typeof txn.notes === "string" &&
-      txn.notes.includes("بيع دولار إلى دينار");
+      entries.some((e) => e.dedupeKey === `EXFXS:${txn.txnNumber}`);
     for (const e of entries) {
       if (e.entryType === "ADJUST" && e.dedupeKey?.startsWith("EXCTRL:")) continue;
       const reversedAmount = money(e.amount).negated();

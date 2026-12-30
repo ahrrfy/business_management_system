@@ -10,7 +10,7 @@ export function DigitalRefundTenderFields(props: {
   reserved: boolean; evidenced: boolean; busy: boolean; onRecord: () => void; onReserve: () => void;
   onRelease: (reason: string) => void; grantToken: string | null; reservationExpiresAt?: Date | string | null; methodLocked?: boolean;
   cashBucket?: "DRAWER" | "TREASURY"; onCashBucket?: (bucket: "DRAWER" | "TREASURY") => void;
-  openDrawerShiftId?: number | null; allowCustomerCredit?: boolean;
+  openDrawerShiftId?: number | null; allowCustomerCredit?: boolean; customerCreditOnly?: boolean;
 }) {
   const noPayout = !D(props.amount).gt(0);
   const [noRefund, setNoRefund] = useState(false);
@@ -25,10 +25,10 @@ export function DigitalRefundTenderFields(props: {
   return <fieldset className="space-y-3 border p-3" disabled={props.busy || noPayout}>
     <legend className="px-1 text-sm font-medium">رد العميل: {fmtAr(props.amount)} د.ع</legend>
     {noPayout ? <p className="text-sm">لا يوجد مبلغ يُصرف للعميل.</p> : <>
-      {props.originalMethod === "CARD" && <label className="flex items-center gap-2 text-sm"><input type="radio" name="digital-refund-method"
+      {!props.customerCreditOnly && props.originalMethod === "CARD" && <label className="flex items-center gap-2 text-sm"><input type="radio" name="digital-refund-method"
         checked={props.method === "CARD"} disabled={props.reserved || props.evidenced || props.methodLocked} onChange={() => props.onMethod("CARD")} /> رد إلى البطاقة الأصلية</label>}
-      <label className="flex items-center gap-2 text-sm"><input type="radio" name="digital-refund-method" checked={props.method === "CASH"}
-        disabled={props.reserved || props.evidenced || props.methodLocked} onChange={() => props.onMethod("CASH")} /> {props.originalMethod === "CASH" && props.openDrawerShiftId != null && effectiveBucket === "DRAWER" ? `رد نقدي من درج الوردية المفتوحة (#${props.openDrawerShiftId})` : "صرف نقدي معتمد من خزينة الفرع"}</label>
+      {!props.customerCreditOnly && <label className="flex items-center gap-2 text-sm"><input type="radio" name="digital-refund-method" checked={props.method === "CASH"}
+        disabled={props.reserved || props.evidenced || props.methodLocked} onChange={() => props.onMethod("CASH")} /> {props.originalMethod === "CASH" && props.openDrawerShiftId != null && effectiveBucket === "DRAWER" ? `رد نقدي من درج الوردية المفتوحة (#${props.openDrawerShiftId})` : "صرف نقدي معتمد من خزينة الفرع"}</label>}
       {props.allowCustomerCredit && <label className="flex items-center gap-2 text-sm"><input type="radio" name="digital-refund-method"
         checked={props.method === "CUSTOMER_CREDIT"} disabled={props.reserved || props.evidenced || props.methodLocked} onChange={() => props.onMethod("CUSTOMER_CREDIT")} /> إشعار دائن لحساب العميل (رصيد دائن / تخفيض الذمة بلا صرف نقدي)</label>}
       {props.method === "CUSTOMER_CREDIT" ? (
