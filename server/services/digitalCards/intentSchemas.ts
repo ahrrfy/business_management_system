@@ -70,7 +70,7 @@ export const invoiceSourceLineSchema = z
 export const invoiceSourcePayloadSchema = z
   .object({
     branchId: z.number().int().positive(),
-    shiftId: z.number().int().positive(),
+    shiftId: z.number().int().positive().nullish(),
     customerId: z.number().int().positive().optional(),
     salesRepId: z.number().int().positive().nullish(),
     priceTier: z.enum(["RETAIL", "WHOLESALE", "GOVERNMENT"]),
@@ -123,6 +123,17 @@ export const invoiceSourcePayloadSchema = z
         message: "نسبة الضريبة يجب أن تكون بين ٠ و١٠٠",
       });
     }
+    if (
+      payload.payment?.method === "CASH" &&
+      money(payload.payment.amount).gt(0) &&
+      payload.shiftId == null
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["shiftId"],
+        message: "يلزم فتح وردية في فرع الفاتورة عند الدفع النقدي",
+      });
+    }
   });
 
 export type InvoiceSourcePayload = z.infer<typeof invoiceSourcePayloadSchema>;
@@ -151,7 +162,7 @@ export function assertInvoiceSourceEnvelope(
   payload: InvoiceSourcePayload,
   expected: {
     branchId: number;
-    shiftId: number;
+    shiftId: number | null;
     customerId?: number | null;
     priceTier?: "RETAIL" | "WHOLESALE" | "GOVERNMENT" | null;
     clientRequestId: string;
@@ -159,7 +170,7 @@ export function assertInvoiceSourceEnvelope(
 ): void {
   if (
     payload.branchId !== expected.branchId ||
-    payload.shiftId !== expected.shiftId ||
+    (payload.shiftId ?? null) !== (expected.shiftId ?? null) ||
     (payload.customerId ?? null) !== (expected.customerId ?? null) ||
     payload.priceTier !== expected.priceTier ||
     payload.clientRequestId !== expected.clientRequestId
@@ -336,7 +347,7 @@ export function assertInvoiceFullPayment(
   },
 ): void {
   if (expected.paymentMethod !== "CASH" && expected.paymentMethod !== "CARD") {
-    throw sourcePayloadError("الكروت الرقمية تُباع نقداً أو ببطاقة فقط ولا تدعم البيع الآجل");
+    throw sourcePayloadError("الفاتورة الرقمية المدفوعة فوراً لا تدعم البيع الآجل؛ استخدم مسار البيع الآجل المعتمد");
   }
   const payment = payload.payment;
   if (money(expected.paymentAmount).gt(0) && payment == null) {

@@ -2,7 +2,7 @@
 // and reservation lifecycle transition commit or roll back together.
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
-import { and, asc, eq, inArray, or } from "drizzle-orm";
+import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
 import { customers, externalPaymentAttempts, invoiceItems, invoices, productPrices, products, productUnits, productVariants, receipts, reservationEvents, reservationLines, reservations, shifts } from "../../../drizzle/schema";
 import type { Tx } from "../../db";
 import { computeInvoiceTotals, computeLineTotal } from "../billing";
@@ -400,6 +400,7 @@ export async function convertReservationToSale(input: ConvertReservationInput, a
         eq(reservations.branchId, Number(res.branchId)),
         inArray(reservations.status, [...CLOSEABLE_STATUSES]),
         inArray(reservationLines.variantId, variantIds),
+        sql`(${reservations.expiresAt} IS NULL OR ${reservations.expiresAt} > NOW() OR ${reservations.id} = ${Number(res.id)})`,
       ))
       .orderBy(asc(reservations.id), asc(reservationLines.id))
       .for("update");

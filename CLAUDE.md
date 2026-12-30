@@ -19,12 +19,12 @@
 client/src/pages (٢٦٥ صفحة، wouter + TanStack Query)
    └─ client/src/lib/trpc.ts ──POST /api/trpc──▶ server/routers.ts (برميل يجمع ٩٦ راوتراً)
         └─ server/routers/*  : تحقّق zod + اختيار الإجراء المُبوَّب (بلا منطق أعمال)
-             └─ server/services/*  : منطق الأعمال داخل withTx (٨٢٨ ملفاً/حزمة)
-                  └─ drizzle/schema.ts (٣٤٥ جدولاً، ٢٠١٢٣ سطراً) ──▶ MySQL 8
+             └─ server/services/*  : منطق الأعمال داخل withTx (٨٤٩ ملفاً/حزمة)
+                  └─ drizzle/schema.ts (٣٤٧ جدولاً، ٢٠٢٥١ سطراً) ──▶ MySQL 8
 ```
 
 - **قاعدة الطبقات:** الراوتر بلا منطق أعمال، والخدمة **لا تقرأ `ctx`** — تستقبل `Actor { userId, branchId, role }` (`server/services/tx.ts`). كسرُ هذا يُعمي حرّاس الصلاحيات ويجعل الخدمة غير قابلة لإعادة الاستعمال من قناةٍ أخرى (أوفلاين/أندرويد/استيراد).
-- **مفردات التفويض = `server/trpc.ts`** (١١٥ إجراءً مُصدَّراً جاهزاً): **لا تكتب فحص صلاحيةٍ جديداً — اختر الإجراء المناسب.** الاصطلاح `query ⇒ READ` و`mutation ⇒ FULL`؛ `moduleProcedure(roles, moduleKey, level)` = بوّابة وحدة + إلزام فرعٍ مُسنَد؛ و`branchScopedProcedure` يحقن `scopedBranchId` (عزل الفرع) و`scopedOwnerId` (عزل سجلّات الموظف: يرى ما أنشأه فقط). الخريطة المشتركة مع الواجهة في `shared/permissions.ts` — والإنفاذ النهائيّ **خادميّ دائماً**.
+- **مفردات التفويض = `server/trpc.ts`** (١٢٨ إجراءً مُصدَّراً جاهزاً): **لا تكتب فحص صلاحيةٍ جديداً — اختر الإجراء المناسب.** الاصطلاح `query ⇒ READ` و`mutation ⇒ FULL`؛ `moduleProcedure(roles, moduleKey, level)` = بوّابة وحدة + إلزام فرعٍ مُسنَد؛ و`branchScopedProcedure` يحقن `scopedBranchId` (عزل الفرع) و`scopedOwnerId` (عزل سجلّات الموظف: يرى ما أنشأه فقط). الخريطة المشتركة مع الواجهة في `shared/permissions.ts` — والإنفاذ النهائيّ **خادميّ دائماً**.
 - **المسارات المختصرة:** `@/*` ⇐ `client/src/*` و`@shared/*` ⇐ `shared/*` (مضبوطة في `tsconfig.json` + `vite.config.ts` + كلا ملفَّي vitest).
 
 ## ٣. التشغيل (Windows + PowerShell)
@@ -40,8 +40,8 @@ pnpm dev                          # http://localhost:3000
 pnpm check                        # فحص الأنواع (tsc --noEmit)
 pnpm check:guards                 # حزمة الحرّاس (٤٩ حارساً) — بوّابة ما قبل الدفع (§٣.١)
 pnpm test:db:init                 # تهيئة قاعدة اختبار هذه الشجرة طازجةً (بعد تغيّر المخطط)
-pnpm test                         # الحزمة الكاملة (vitest، TZ=UTC، ١٦٦٠ ملف اختبار)
-pnpm test:unit                    # ٩١٠ ملف منطقيّ بلا قاعدة — ثوانٍ، للتكرار السريع
+pnpm test                         # الحزمة الكاملة (vitest، TZ=UTC، ١٧١٨ ملف اختبار)
+pnpm test:unit                    # ٩٦٤ ملف منطقيّ بلا قاعدة — ثوانٍ، للتكرار السريع
 pnpm build && pnpm start          # بناء الإنتاج (vite + esbuild) ثم تشغيله من dist/
 pnpm format                       # prettier — ⚠️ **بلا نطاق**: يُعيد تنسيق المستودع كلّه (~٢٥٩٦ ملفاً)
                                   #   فينتفخ فرقُك ويصير مغناطيسَ تعارض. `pre-commit` لا يستدعيه أصلاً.
@@ -141,7 +141,7 @@ pnpm exec cross-env TZ=UTC vitest run server/services/__tests__/sale.test.ts -t 
 3. **الدمج والنشر الآلي (Automated Merge & Deploy):**
    - بعد اجتياز جميع الفحوصات بنجاح تام وتحولها للأخضر، يتم دمج الفرع مع `main` وتنفيذ إجراءات النشر المعتمدة.
 
-## ٥. اتفاقيات الكود (مُلزمة — يحرسها ١٦٦٠ ملف اختبار + حرّاس §٣.١)
+## ٥. اتفاقيات الكود (مُلزمة — يحرسها ١٧١٨ ملف اختبار + حرّاس §٣.١)
 - **الذرّية:** كل عملية أعمال داخل `withTx(tx => …)` (server/services/tx.ts)؛ أي throw ⇒ ROLLBACK كامل.
 - **المخزون:** بالوحدة الأساس `decimal(15,4)` لكل (variant × branch) في `branchStock`؛ مواد الوصفات تقبل الكسر حتى أربع منازل بلا تقريب، وحساب الكميات عبر `shared/quantity.ts` وDecimal. كل تغيير عبر `inventoryService.applyMovement` (حركة + رصيد تحت قفل `.for("update")`). كمية المنتج النهائي المباعة تبقى صحيحة بالأساس؛ التحويل الكسري متاح فقط في سياق المواد الصريح. يربط `drizzle/quantityColumn.ts` التخزين النصي العشري بعقود القراءة الرقمية المتحققة.
 - **الأموال:** كلها عبر `decimal.js` + `money.ts` (round2 HALF_UP، toDbMoney نصاً). **ممنوع** `parseFloat`/`Number` على الأموال.
@@ -154,9 +154,9 @@ pnpm exec cross-env TZ=UTC vitest run server/services/__tests__/sale.test.ts -t 
 - **بلا إيموجي في الواجهة:** حارس `scripts/check-no-emoji-ui.mjs` (يُفعَّل في CI عبر `pnpm check:emoji`) يمنع أي إيموجي في `client/**` — استبدلها بأيقونة من `lucide-react` (نمط `<Icon aria-hidden className="size-3" />`). أي إيموجي جديد يكسر CI فوراً على main. حالة سابقة: إيموجي `🔗` في [Vouchers.tsx:473](client/src/pages/Vouchers.tsx#L473) من ead9509 كسر CI على main (٥/٧)، عولج بأيقونة `Link2` (PR #134).
 - **حقول البحث ومسح الباركود الموحدة (٢٢/٩/٢٦، PR #1203):** المكون الموحد هو [`UnifiedSearchInput`](client/src/components/search/UnifiedSearchInput.tsx) (مع [`UnifiedProductSearch`](client/src/components/search/UnifiedProductSearch.tsx)). ⛔ **يُحظر استدعاء `raw.trim()` على النصوص الحرة أثناء الكتابة الحية** لصون المسافات بين الكلمات العربية (مثل "عمار السلامي"). و`ScanBurstDetector` يمرر مسافات الكتابة البشرية (>40ms) دون اعتراض. كل حقول البحث في الجداول وشاشات النظام تشتق سلوكها من هذا المكون مع Debounce ذكي (180ms-250ms) لكبح استنزاف الشبكة وتدافع الروابط.
 
-## ٦. الحالة الحالية (١ سبتمبر ٢٠٢٦ — الإنتاج مُتحقَّقٌ على `784e8747`)
+## ٦. الحالة الحالية والقيود السارية
 
-> **سجلّ الحملات المنتهية** (كل ما كان في هذا القسم: الأمانة، الأوفلاين، العمولات، واتساب، الافتتاح التدريجي، SOD، الأداء… ) نُقل **كما هو بلا حذف** إلى [`docs/campaign-log.md`](docs/campaign-log.md) — يُقرأ عند الحاجة لا في كل جلسة. هنا **الحالة الحيّة والقيود السارية** وحدها.
+> **سجلّ الحملات المنتهية:** أُرشفت الحملات المنتهية في تاريخ `git` (لا يُعتمد ملف `docs/campaign-log.md` المحذوف). هنا **الحالة الحيّة والقيود السارية** وحدها.
 
 **🚀 الإنتاج:** `https://erp.alarabiya.online` (للإدارة والموظفين خلف جدار `Cloudflare WAF` المحصور جغرافياً + `Custom AOP mTLS`) و`https://alarabiya.online` (للمتجر العام وبوابة التحقق `/verify`) على Hostinger VPS **مشترك مع سراج فقط** (⛔ سراج خطّ أحمر — لا يُلمس؛ لا reboot/ufw/توقيت بلا موافقة المالك). MySQL حاوية على `127.0.0.1:3307` محجوبة عن الإنترنت + PM2 تحت مستخدم `deploy` (`pm2-deploy.service`، الويب cluster) + nginx/TLS/HSTS/mTLS + نسخ ليليّ مشفَّر gpg + سحب يوميّ لجهاز المتجر (`backup:pull-vps`). **التحديث بأمر واحد: `pnpm prod:deploy`** — سكربت ذرّيّ (`git pull --ff-only` → `install --frozen-lockfile` → `db:backup` → `db:migrate:safe` → `db:verify` → `build` → `pm2 reload`) يتوقّف عند أوّل فشل بلا مسّ الخادم القديم. التفصيل: [`docs/deployment-vps.md`](docs/deployment-vps.md).
 

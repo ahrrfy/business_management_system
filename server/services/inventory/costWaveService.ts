@@ -1778,9 +1778,16 @@ export async function listCostWaves(
       if (filter.view === "MY_REQUESTS")
         conditions.push(eq(costUpdateWaves.createdBy, actor.userId));
       if (filter.view === "AWAITING_MINE") {
+        const ownerFinalSelfAllowed =
+          isRolloutOn("ownerOnlyApproval") && actor.isOwner === true;
         conditions.push(
           eq(costUpdateWaves.status, "PENDING_APPROVAL"),
-          ne(costUpdateWaves.createdBy, actor.userId),
+          ownerFinalSelfAllowed
+            ? or(
+                ne(costUpdateWaves.createdBy, actor.userId),
+                sql`${costUpdateWaves.approvalCount} >= 1`,
+              )!
+            : ne(costUpdateWaves.createdBy, actor.userId),
           notExists(
             tx
               .select({ id: costUpdateWaveApprovals.id })

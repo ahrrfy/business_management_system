@@ -12,6 +12,8 @@ export function DismissWalletVarianceSection({
   countedBy,
   currentUserId,
   isOwner,
+  hasPendingAdjustment = false,
+  pendingCount = 0,
   onDone,
 }: {
   reconciliationId: number;
@@ -19,11 +21,14 @@ export function DismissWalletVarianceSection({
   countedBy: number | null | undefined;
   currentUserId: number | null | undefined;
   isOwner: boolean;
+  hasPendingAdjustment?: boolean;
+  pendingCount?: number;
   onDone: () => void;
 }) {
   const digitalAccess = useDigitalGiftOperationAccess();
   const [reason, setReason] = useState("");
   const [allowRecount, setAllowRecount] = useState(true);
+  const [cancelPendingAdjustment, setCancelPendingAdjustment] = useState(true);
   const blockedBySod =
     !isOwner &&
     countedBy != null &&
@@ -63,6 +68,7 @@ export function DismissWalletVarianceSection({
       reconciliationId,
       reason: reason.trim(),
       allowRecount,
+      cancelPendingAdjustment: hasPendingAdjustment && cancelPendingAdjustment,
     });
   }
 
@@ -95,6 +101,21 @@ export function DismissWalletVarianceSection({
             />
             <span>حذف صف المطابقة الخاطئ لليوم لاتاحة اعادة ادخال المطابقة الصحيحة</span>
           </label>
+          {hasPendingAdjustment && (
+            <label className="flex items-center gap-2 text-xs">
+              <input
+                type="checkbox"
+                className="size-4"
+                checked={cancelPendingAdjustment}
+                onChange={(event) => setCancelPendingAdjustment(event.target.checked)}
+              />
+              <span>
+                {pendingCount > 1
+                  ? `إلغاء طلبات التصحيح المعلّقة على هذه المحفظة (${pendingCount}) مع إعادة العدّ`
+                  : "إلغاء طلب التصحيح المعلّق المرتبط بهذه المحفظة مع إعادة العدّ"}
+              </span>
+            </label>
+          )}
           <Button
             type="button"
             size="sm"

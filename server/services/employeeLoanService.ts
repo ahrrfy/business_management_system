@@ -2030,7 +2030,7 @@ export async function disburseEmployeeLoan(
 
     const sourceClientRequestId = await allocateAdvanceVoucherClientRequestIdTx(
       tx,
-      String(lr.clientRequestId),
+      lr.clientRequestId?.trim() || `LR-${lr.id}`,
     );
 
     if (requiresPendingApproval) {
@@ -2071,7 +2071,7 @@ export async function disburseEmployeeLoan(
         approvalStatus: "PENDING_APPROVAL",
         approvedBy: null,
         approvedAt: null,
-        createdBy: lr.createdById,
+        createdBy: actor.userId,
         partyType: "OTHER",
         counterpartyName: empName,
         description: `صرف سلفة موظف #${lr.id} — ${empName}`,
@@ -4263,7 +4263,7 @@ export async function approveAndDisburseAdvanceRequest(
 
     const sourceClientRequestId = await allocateAdvanceVoucherClientRequestIdTx(
       tx,
-      String(lr.clientRequestId),
+      lr.clientRequestId?.trim() || `LR-${lr.id}`,
     );
     const empName = fullEmployeeName(emp);
     const now = new Date();

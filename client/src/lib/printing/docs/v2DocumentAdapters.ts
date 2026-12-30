@@ -9,7 +9,7 @@ import {
   printWorkOrderV2,
 } from "@/lib/printing/printTemplatesV2";
 import type { PromoPrintSummary } from "../promoPrintSummary";
-import { qrCodeSvg } from "../qr";
+import { qrCodeSvg, qrCodeSvgSync } from "../qr";
 import { invoicePrintAmounts } from "../receiptLayoutInvoiceAmounts";
 import { resolveQrUrl } from "../render";
 import { publicVerificationOrigin } from "@/lib/siteHosts";
@@ -239,7 +239,10 @@ export interface QuotationPrintData {
   barcodePlacement?: "beside" | "below";
 }
 
-export async function printQuotation(d: QuotationPrintData): Promise<void> {
+export async function printQuotation(
+  d: QuotationPrintData,
+  options?: PrintWindowOptions,
+): Promise<boolean> {
   const origin = publicVerificationOrigin(
     typeof window !== "undefined" ? window.location.origin : "",
   );
@@ -250,47 +253,51 @@ export async function printQuotation(d: QuotationPrintData): Promise<void> {
       : origin
         ? `${origin}/verify?ref=${encodeURIComponent(d.quoteNumber)}`
         : `/verify?ref=${encodeURIComponent(d.quoteNumber)}`);
-  const qrSvg = await qrCodeSvg(qrTarget, { size: 88, margin: 1 }).catch(() => "");
-  printQuotationV2({
-    qrSvg: qrSvg || null,
-    quoteNumber: d.quoteNumber,
-    quoteDate: d.quoteDate,
-    validUntil: d.validUntil,
-    barcode: d.barcode,
-    barcodePlacement: d.barcodePlacement,
-    showBarcodeColumn: d.showBarcodeColumn,
-    customerName: d.customerName,
-    contactPerson: d.contactPerson,
-    customerPhone: d.customerPhone,
-    items: d.items.map((it) => ({
-      productName: [
-        variantDisplayName({
-          productName: it.productName,
-          variantName: it.variantName,
-          color: it.color,
-          size: it.size,
-          variantKind: it.variantKind,
-        }),
-        it.description,
-      ]
-        .filter(Boolean)
-        .join(" — "),
-      unitName: it.unitName ?? null,
-      quantity: it.quantity,
-      unitPrice: it.unitPrice,
-      taxAmount: it.taxAmount ?? null,
-      total: it.total,
-      barcode: it.barcode ?? null,
-      barcodeSvg: it.barcodeSvg ?? null,
-    })),
-    subtotal: d.subtotal,
-    discountAmount: d.discountAmount ?? null,
-    taxAmount: d.taxAmount ?? null,
-    taxRate: d.taxRate ?? null,
-    total: d.total,
-    terms: d.notes ?? null,
-    settings: COMPANY_SETTINGS,
-  });
+  const qrSvg = qrCodeSvgSync(qrTarget, { size: 88, margin: 1 });
+  return printQuotationV2(
+    {
+      qrSvg: qrSvg || null,
+      quoteNumber: d.quoteNumber,
+      quoteDate: d.quoteDate,
+      validUntil: d.validUntil,
+      barcode: d.barcode,
+      barcodePlacement: d.barcodePlacement,
+      showBarcodeColumn: d.showBarcodeColumn,
+      customerName: d.customerName,
+      customerAddress: d.customerAddress ?? null,
+      contactPerson: d.contactPerson,
+      customerPhone: d.customerPhone,
+      items: d.items.map((it) => ({
+        productName: [
+          variantDisplayName({
+            productName: it.productName,
+            variantName: it.variantName,
+            color: it.color,
+            size: it.size,
+            variantKind: it.variantKind,
+          }),
+          it.description,
+        ]
+          .filter(Boolean)
+          .join(" — "),
+        unitName: it.unitName ?? null,
+        quantity: it.quantity,
+        unitPrice: it.unitPrice,
+        taxAmount: it.taxAmount ?? null,
+        total: it.total,
+        barcode: it.barcode ?? null,
+        barcodeSvg: it.barcodeSvg ?? null,
+      })),
+      subtotal: d.subtotal,
+      discountAmount: d.discountAmount ?? null,
+      taxAmount: d.taxAmount ?? null,
+      taxRate: d.taxRate ?? null,
+      total: d.total,
+      terms: d.notes ?? null,
+      settings: COMPANY_SETTINGS,
+    },
+    options,
+  );
 }
 
 export interface WorkOrderPrintData {
@@ -325,10 +332,10 @@ export interface WorkOrderPrintData {
   hideFinancials?: boolean;
 }
 
-export function printWorkOrder(d: WorkOrderPrintData): void {
+export function printWorkOrder(d: WorkOrderPrintData): boolean {
   const statusLabel = workOrderStatusLabel(d.status);
   const statusColor = workOrderStatusPrintColor(d.status);
-  printWorkOrderV2({
+  return printWorkOrderV2({
     woNumber: d.woNumber,
     woDate: d.woDate,
     dueDate: d.dueDate,

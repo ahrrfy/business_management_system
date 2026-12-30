@@ -1632,7 +1632,7 @@ const DIGITAL_CARDS: Record<string, DecisionSpec> = {
     approver: "MANAGER",
     withdrawable: false,
     procedure: { router: "digitalCards.wallets", name: "approveAdjustment" },
-    href: () => "/digital-cards?tab=wallets",
+    href: () => "/digital-cards?tab=review",
   }),
 
   /** [`digitalCards/walletsRouter.ts:122`](../server/routers/digitalCards/walletsRouter.ts#L122). */
@@ -1649,7 +1649,7 @@ const DIGITAL_CARDS: Record<string, DecisionSpec> = {
     approver: "MANAGER",
     withdrawable: false,
     procedure: { router: "digitalCards.wallets", name: "rejectAdjustment" },
-    href: () => "/digital-cards?tab=wallets",
+    href: () => "/digital-cards?tab=review",
   }),
 
   /** [`digitalCards/walletsRouter.ts:189`](../server/routers/digitalCards/walletsRouter.ts#L189). */
@@ -1666,7 +1666,7 @@ const DIGITAL_CARDS: Record<string, DecisionSpec> = {
     approver: "MANAGER",
     withdrawable: false,
     procedure: { router: "digitalCards.wallets", name: "approveAndResolveVariance" },
-    href: () => "/digital-cards?tab=wallets",
+    href: () => "/digital-cards?tab=review",
   }),
 };
 

@@ -5,7 +5,10 @@ import {
   planDetachedShipmentFees,
   quoteWithholdableDeliveryFee,
 } from "./detachedShipmentFees";
-import { assertFeeWithholdingCapacity } from "./feeWithholdingPolicy";
+import {
+  assertFeeWithholdingCapacity,
+  canWithholdFeeWithinCapacity,
+} from "./feeWithholdingPolicy";
 /**
  * **التسويةُ اليوميّة لجهة التوصيل — «المتوقَّع محسوبٌ سلفاً، والتأكيدُ واحد»** (م١، PR-2).
  *
@@ -90,10 +93,16 @@ async function loadSettlementLines(
   tx: Tx,
   scope: DailySettlementScope,
   useCommission = false,
-): Promise<SettlementPreviewLine[]> {
+): Promise<{
+  lines: SettlementPreviewLine[];
+  hasPayableZeroCodFees: boolean;
+  payableZeroCodFeeCount: number;
+  payableZeroCodFeesTotal: string;
+}> {
   const rows = await tx
     .select({
       id: deliveryConsignments.id,
+      branchId: deliveryConsignments.branchId,
       consignmentNumber: deliveryConsignments.consignmentNumber,
       codAmount: deliveryConsignments.codAmount,
       sourceType: deliveryConsignments.sourceType,
@@ -102,6 +111,8 @@ async function loadSettlementLines(
       orderTotal: sql<string>`GREATEST(COALESCE(${invoices.total} - ${invoices.returnedTotal},0), 0)`,
       collectedAmount: deliveryConsignments.collectedAmount,
       counterSettledAmount: deliveryConsignments.counterSettledAmount,
+      dispatchedAt: deliveryConsignments.dispatchedAt,
+      courierDeliveredAt: deliveryConsignments.courierDeliveredAt,
       // عجزُ التسليم المُقيَّد على الطرد — نقدٌ لم تقبضه الجهة (انظر `openParcelPredicates.ts`).
       shortfallAssigned: consignmentShortfallAssignedSql, cashInCourierCustody: sql<string>`GREATEST(COALESCE((SELECT SUM(CASE WHEN returned_cash.entryType='COD_COLLECTED' THEN returned_cash.amount WHEN returned_cash.entryType IN ('COD_REMITTED','COD_RETURNED','COD_WRITTEN_OFF') THEN -returned_cash.amount ELSE 0 END) FROM deliveryLedgerEntries returned_cash WHERE returned_cash.consignmentId = ${deliveryConsignments.id} AND ${effectiveDeliveryLedgerEntrySql("returned_cash")}),0),0)`,
       parcelStatus: deliveryConsignments.parcelStatus,
@@ -137,8 +148,17 @@ async function loadSettlementLines(
     tx,
     scope.partyId,
     useCommission,
+    false,
+    { branchId: scope.branchId },
   );
   const { quoteFee } = feePolicy;
+  const quoteRowFee = (r: (typeof rows)[number], due: Decimal) =>
+    quoteWithholdableDeliveryFee(r, due, money(r.orderTotal), (f, o) =>
+      quoteFee(f, o, {
+        branchId: Number(r.branchId),
+        deliveryDate: r.courierDeliveredAt ?? r.dispatchedAt,
+      }),
+    );
   const candidates: Array<{
     r: (typeof rows)[number];
     cod: Decimal;
@@ -229,28 +249,149 @@ async function loadSettlementLines(
       }
     }
   }
-  const detached = await planDetachedShipmentFees(tx, { partyId: scope.partyId, branchId: scope.branchId,
-    consignmentIds: candidates.map((item) => Number(item.r.id)), useCommission, includePending: false, requireComplete: true, feePolicy });
+  const candidateMemberships = candidates.length
+    ? await tx
+        .select()
+        .from(deliveryShipmentMembers)
+        .where(
+          inArray(
+            deliveryShipmentMembers.consignmentId,
+            candidates.map((item) => Number(item.r.id)),
+          ),
+        )
+    : [];
+  const leaderByCn = new Map(
+    candidateMemberships.map((m) => [
+      Number(m.consignmentId),
+      Number(m.leaderConsignmentId),
+    ]),
+  );
+  const shipmentKeyOf = (id: number) => leaderByCn.get(id) ?? id;
+  const remainingCashById = new Map<number, Decimal>(
+    candidates.map((c) => [Number(c.r.id), c.remaining]),
+  );
+  const ownCashById = new Map<number, Decimal>();
+  const allocCashById = new Map<number, Decimal>();
+
+  for (const cand of candidates) {
+    const id = Number(cand.r.id);
+    if (!isWithholdableDeliveryFee(cand.r)) continue;
+    const due = round2(money(cand.r.feeDue ?? "0"));
+    if (due.lte(0)) continue;
+    const quotedCash = quoteRowFee(cand.r, due);
+    const key = shipmentKeyOf(id);
+    const sameSiblings = candidates.filter(
+      (item) => Number(item.r.id) !== id && shipmentKeyOf(Number(item.r.id)) === key,
+    );
+    const others = candidates.filter(
+      (item) => Number(item.r.id) !== id && shipmentKeyOf(Number(item.r.id)) !== key,
+    );
+    const orderedTargets = [cand, ...sameSiblings, ...others];
+    const batchAvailable = round2(
+      orderedTargets.reduce(
+        (s, item) => s.plus(remainingCashById.get(Number(item.r.id)) ?? 0),
+        money(0),
+      ),
+    );
+    assertFeeWithholdingCapacity(due, quotedCash, batchAvailable);
+    if (!canWithholdFeeWithinCapacity(due, quotedCash, batchAvailable)) continue;
+    const totalCash = Decimal.min(quotedCash, batchAvailable);
+    const ownAvail = remainingCashById.get(id) ?? money(0);
+    const ownTake = Decimal.min(totalCash, ownAvail);
+    ownCashById.set(id, ownTake);
+    remainingCashById.set(id, round2(ownAvail.minus(ownTake)));
+    let left = round2(totalCash.minus(ownTake));
+    for (const sibling of orderedTargets.slice(1)) {
+      if (left.lte(0)) break;
+      const sibId = Number(sibling.r.id);
+      const avail = remainingCashById.get(sibId) ?? money(0);
+      const take = Decimal.min(left, avail);
+      if (take.gt(0)) {
+        allocCashById.set(
+          sibId,
+          round2((allocCashById.get(sibId) ?? money(0)).plus(take)),
+        );
+        remainingCashById.set(sibId, round2(avail.minus(take)));
+        left = round2(left.minus(take));
+      }
+    }
+  }
+
+  const detached = await planDetachedShipmentFees(tx, {
+    partyId: scope.partyId,
+    branchId: scope.branchId,
+    consignmentIds: candidates.map((item) => Number(item.r.id)),
+    useCommission,
+    includePending: false,
+    requireComplete: true,
+    includeTargetOverflow: false,
+    capacityOverrides: remainingCashById,
+    feePolicy,
+  });
   if (detached.blocked || detached.uncovered || detached.incomplete) {
     throw new TRPCError({ code: "PRECONDITION_FAILED", message: appErrorMessage({
-      what: "تعذر معاينة تسوية الشحنة", why: detached.incomplete ? "توجد فواتير أخرى للشحنة لم تُدرج في التسوية" : detached.blocked ? "أجرة على فاتورة مغلقة تحتاج مطابقة قاعدة العمولة" : "نقد الشحنة لا يغطي أجرتها كاملة",
+      what: "تعذر معاينة تسوية الشحنة", why: detached.incomplete ? "توجد فواتير أخرى للشحنة لم تُدرج في التسوية" : detached.blocked ? "أجرة على فاتورة مغلقة تحتاج مطابقة قاعدة العمولة" : "نقد فواتير هذه الشحنة لا يكفي لحسم أجرتها كاملة",
       doThis: "راجع جميع فواتير الشحنة وأجرتها قبل التوريد",
     }) });
   }
+  if (detached.sources.length > 0) {
+    const detachedMemberships = await tx
+      .select()
+      .from(deliveryShipmentMembers)
+      .where(
+        inArray(
+          deliveryShipmentMembers.consignmentId,
+          detached.sources.map((s) => Number(s.cn.id)),
+        ),
+      );
+    const leaderByDetached = new Map(
+      detachedMemberships.map((m) => [
+        Number(m.consignmentId),
+        Number(m.leaderConsignmentId),
+      ]),
+    );
+    for (const src of detached.sources) {
+      const srcId = Number(src.cn.id);
+      const leaderId = leaderByDetached.get(srcId) ?? srcId;
+      const sameTargets = candidates.filter(
+        (c) => shipmentKeyOf(Number(c.r.id)) === leaderId,
+      );
+      const otherTargets = candidates.filter(
+        (c) => shipmentKeyOf(Number(c.r.id)) !== leaderId,
+      );
+      const orderedTargets = [...sameTargets, ...otherTargets];
+      const avail = round2(
+        orderedTargets.reduce(
+          (s, item) => s.plus(remainingCashById.get(Number(item.r.id)) ?? 0),
+          money(0),
+        ),
+      );
+      assertFeeWithholdingCapacity(src.amount, src.cash, avail);
+      if (!canWithholdFeeWithinCapacity(src.amount, src.cash, avail)) continue;
+      let left = Decimal.min(src.cash, avail);
+      for (const target of orderedTargets) {
+        if (left.lte(0)) break;
+        const tid = Number(target.r.id);
+        const curAvail = remainingCashById.get(tid) ?? money(0);
+        const take = Decimal.min(left, curAvail);
+        if (take.gt(0)) {
+          remainingCashById.set(tid, round2(curAvail.minus(take)));
+          allocCashById.set(
+            tid,
+            round2((allocCashById.get(tid) ?? money(0)).plus(take)),
+          );
+          left = round2(left.minus(take));
+        }
+      }
+    }
+  }
+
   const lines: SettlementPreviewLine[] = [];
-  let availableBatchCash = money(0);
   for (const { r, cod, collected, remaining } of candidates) {
     const id = Number(r.id);
-    let ownFee = money(0);
-    if (isWithholdableDeliveryFee(r)) {
-      const due = money(r.feeDue);
-      const quotedCash = quoteWithholdableDeliveryFee(r, due, money(r.orderTotal), quoteFee);
-      const projected = detached.projectedFromSource.get(id) ?? money(0);
-      assertFeeWithholdingCapacity(due, quotedCash, remaining.plus(projected));
-      ownFee = Decimal.min(remaining, Decimal.max(0, quotedCash.minus(projected)));
-    }
-    const feeWithholding = round2(ownFee.plus(detached.allocations.get(id) ?? 0));
-    availableBatchCash = round2(availableBatchCash.plus(Decimal.max(0, remaining.minus(feeWithholding))));
+    const feeWithholding = round2(
+      (ownCashById.get(id) ?? money(0)).plus(allocCashById.get(id) ?? money(0)),
+    );
     lines.push({
       consignmentId: id,
       consignmentNumber: r.consignmentNumber,
@@ -267,15 +408,30 @@ async function loadSettlementLines(
       feeWithholding: feeWithholding.toFixed(2),
     });
   }
-  if (candidates.length > 0) {
-    const detachedSourceIdSet = new Set(detached.sources.map((s) => Number(s.cn.id)));
-    for (const r of zeroCodFeeRows) {
-      const id = Number(r.id);
-      if (detachedSourceIdSet.has(id)) continue;
-      const due = round2(money(r.feeDue ?? "0"));
-      const quotedCash = quoteWithholdableDeliveryFee(r, due, money(r.orderTotal), quoteFee);
-      if (quotedCash.lte(0) || quotedCash.gt(availableBatchCash)) continue;
-      availableBatchCash = round2(availableBatchCash.minus(quotedCash));
+  let availableBatchCash = round2(
+    Array.from(remainingCashById.values()).reduce((s, v) => s.plus(v), money(0)),
+  );
+  const detachedSourceIdSet = new Set(detached.sources.map((s) => Number(s.cn.id)));
+  let unoffsetZeroCodCount = 0;
+  let unoffsetZeroCodTotal = money(0);
+  for (const r of zeroCodFeeRows) {
+    const id = Number(r.id);
+    if (detachedSourceIdSet.has(id)) continue;
+    const due = round2(money(r.feeDue ?? "0"));
+    const quotedCash = quoteRowFee(r, due);
+    if (quotedCash.lte(0)) continue;
+    if (
+      candidates.length > 0 &&
+      canWithholdFeeWithinCapacity(due, quotedCash, availableBatchCash)
+    ) {
+      const withheld = Decimal.min(quotedCash, availableBatchCash);
+      availableBatchCash = round2(availableBatchCash.minus(withheld));
+      if (withheld.lt(quotedCash)) {
+        unoffsetZeroCodCount += 1;
+        unoffsetZeroCodTotal = round2(
+          unoffsetZeroCodTotal.plus(quotedCash.minus(withheld)),
+        );
+      }
       lines.push({
         consignmentId: id,
         consignmentNumber: r.consignmentNumber,
@@ -289,11 +445,19 @@ async function loadSettlementLines(
         collectedAmount: round2(money(r.collectedAmount ?? "0")).toFixed(2),
         remaining: "0.00",
         parcelStatus: r.parcelStatus,
-        feeWithholding: quotedCash.toFixed(2),
+        feeWithholding: withheld.toFixed(2),
       });
+    } else {
+      unoffsetZeroCodCount += 1;
+      unoffsetZeroCodTotal = round2(unoffsetZeroCodTotal.plus(quotedCash));
     }
   }
-  return lines;
+  return {
+    lines,
+    hasPayableZeroCodFees: unoffsetZeroCodCount > 0,
+    payableZeroCodFeeCount: unoffsetZeroCodCount,
+    payableZeroCodFeesTotal: toDbMoney(unoffsetZeroCodTotal),
+  };
 }
 
 /** أجرةُ الجهة المستحقّة من الدفتر — نفس عمود `feesOwedToThem` في `computePartyExposure`. */
@@ -323,13 +487,24 @@ export async function previewDailySettlementTx(
   tx: Tx,
   scope: DailySettlementScope,
   _actor: DeliveryTxActor,
-): Promise<SettlementPreview> {
+): Promise<
+  SettlementPreview & {
+    hasPayableZeroCodFees?: boolean;
+    payableZeroCodFeeCount?: number;
+    payableZeroCodFeesTotal?: string;
+  }
+> {
   const party = await loadPartyOrThrow(
     tx,
     scope.partyId,
     "تعذّر حساب تسوية الجهة",
   );
-  const lines = await loadSettlementLines(
+  const {
+    lines,
+    hasPayableZeroCodFees,
+    payableZeroCodFeeCount,
+    payableZeroCodFeesTotal,
+  } = await loadSettlementLines(
     tx,
     scope,
     party.useCommission === true,
@@ -364,6 +539,9 @@ export async function previewDailySettlementTx(
     net: round2(expectedCash.minus(deductions)).toFixed(2),
     lines,
     returnsAwaitingReceipt: Number(returnsAwaiting?.n ?? 0),
+    hasPayableZeroCodFees,
+    payableZeroCodFeeCount,
+    payableZeroCodFeesTotal,
   };
 }
 
@@ -457,7 +635,7 @@ export async function settleDailyTx(
       }
     }
   }
-  const lines = await loadSettlementLines(
+  const { lines } = await loadSettlementLines(
     tx,
     input,
     party.useCommission === true,

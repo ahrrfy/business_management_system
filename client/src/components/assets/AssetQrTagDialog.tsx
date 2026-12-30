@@ -15,12 +15,13 @@ interface AssetQrTagDialogProps {
 export function AssetQrTagDialog({ open, onOpenChange, asset }: AssetQrTagDialogProps) {
   const [qrSvg, setQrSvg] = useState<string | null>(null);
   const [barcodeSvg, setBarcodeSvg] = useState<string | null>(null);
+  const [printing, setPrinting] = useState(false);
 
   useEffect(() => {
     if (!open || !asset.code) return;
     let active = true;
 
-    qrCodeSvg(asset.code, { size: 160, margin: 1 })
+    qrCodeSvg(asset.code, { size: 160, margin: 4 })
       .then((svg) => {
         if (active) setQrSvg(svg);
       })
@@ -50,37 +51,36 @@ export function AssetQrTagDialog({ open, onOpenChange, asset }: AssetQrTagDialog
           </DialogTitle>
         </DialogHeader>
 
-        <div className="flex flex-col items-center justify-center p-6 border rounded-xl bg-card shadow-inner space-y-3 text-center">
-          <div className="text-xs font-semibold text-muted-foreground uppercase tracking-widest">
+        <div
+          data-print-paper="asset-qr-label"
+          className="flex flex-col items-center justify-center p-6 border rounded-xl bg-white text-black shadow-inner space-y-3 text-center"
+        >
+          <div className="text-xs font-semibold text-neutral-700 uppercase tracking-widest">
             {asset.branchName ?? "الأصول الثابتة"}
           </div>
 
-          <div className="font-bold text-base line-clamp-2 max-w-xs">{asset.name}</div>
+          <div className="font-bold text-base text-black line-clamp-2 max-w-xs">{asset.name}</div>
 
-          <div
-            data-print-paper="asset-qr-label"
-            style={{ backgroundColor: "#ffffff" }}
-            className="p-3 rounded-lg border shadow-sm my-1 flex items-center justify-center min-h-[170px] min-w-[170px]"
-          >
+          <div className="p-3 rounded-lg border border-neutral-300 bg-white text-black shadow-sm my-1 flex items-center justify-center min-h-[170px] min-w-[170px]">
             {qrSvg ? (
               <div dangerouslySetInnerHTML={{ __html: qrSvg }} />
             ) : (
-              <div className="size-36 animate-pulse bg-muted rounded" />
+              <div className="size-36 animate-pulse bg-neutral-200 rounded" />
             )}
           </div>
 
-          <div className="font-mono text-lg font-extrabold tracking-wider text-primary dir-ltr" dir="ltr">
+          <div className="font-mono text-lg font-extrabold tracking-wider text-black dir-ltr" dir="ltr">
             {asset.code}
           </div>
 
           {barcodeSvg && (
             <div
-              className="max-w-full overflow-hidden opacity-85"
+              className="max-w-full overflow-hidden bg-white"
               dangerouslySetInnerHTML={{ __html: barcodeSvg }}
             />
           )}
 
-          <div className="text-xs text-muted-foreground space-y-0.5 pt-1">
+          <div className="text-xs text-neutral-700 space-y-0.5 pt-1">
             {asset.serial && (
               <div>
                 الرقم التسلسلي: <span className="font-mono font-medium" dir="ltr">{asset.serial}</span>
@@ -91,17 +91,24 @@ export function AssetQrTagDialog({ open, onOpenChange, asset }: AssetQrTagDialog
         </div>
 
         <DialogFooter className="flex gap-2 sm:justify-between">
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
+          <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
             إغلاق
           </Button>
           <Button
-            onClick={() => {
-              printAssetLabel(asset);
+            type="button"
+            disabled={printing}
+            onClick={async () => {
+              setPrinting(true);
+              try {
+                await printAssetLabel(asset);
+              } finally {
+                setPrinting(false);
+              }
             }}
             className="flex items-center gap-2"
           >
-            <Printer className="size-4" />
-            <span>طباعة الملصق (80×100مم)</span>
+            <Printer aria-hidden="true" className="size-4" />
+            <span>{printing ? "جارٍ تجهيز الملصق…" : "طباعة الملصق (80×100مم)"}</span>
           </Button>
         </DialogFooter>
       </DialogContent>

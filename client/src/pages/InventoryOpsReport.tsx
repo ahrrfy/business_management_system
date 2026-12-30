@@ -324,7 +324,11 @@ export default function InventoryOpsReport() {
         }
         return o;
       }),
-      summary: kpis.map((item) => ({ label: item.label, value: String(item.value) })),
+      summary: kpis.map((item) => ({
+        label: item.label,
+        value: String(item.value),
+        currency: /قيمة|تكلفة|مبلغ|إجمالي القيمة/.test(item.label),
+      })),
     });
   }
 

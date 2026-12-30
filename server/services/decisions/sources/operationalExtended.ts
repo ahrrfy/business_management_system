@@ -15,18 +15,33 @@ import {
   auditLogs,
   branches,
   cashMissedDailyCountExceptions,
+  digitalOfferings,
+  digitalPriceBatches,
+  digitalPriceChangeReports,
+  digitalPriceVersions,
+  digitalProviders,
   digitalSaleDetails,
+  digitalSaleIntents,
+  digitalSaleReviewResolutions,
+  digitalWalletTransactions,
+  digitalWallets,
   employeeContracts,
   employeePenalties,
   employees,
   financialPeriods,
   invoices,
   payrollRuns,
+  products,
   stocktakeAssignments,
   stocktakeSessions,
+  suppliers,
 } from "../../../../drizzle/schema";
 import { decideMissedDailyCountException } from "../../cash/missedDailyCountException";
+import { pricingService, walletOpsService } from "../../digitalCards";
 import { rejectLossRefund } from "../../digitalCards/reversalService";
+import { rejectResolution } from "../../digitalCards/reviewResolutionService";
+import { approveWriteoff, rejectWriteoff } from "../../digitalCards/writeoffService";
+import { money } from "../../money";
 import {
   approveEmployeeContract,
   cancelDraftEmployeeContract,
@@ -37,6 +52,7 @@ import {
   isValidHistoricalPenaltyAttestationAudit,
 } from "../../employeePenaltyService";
 import { HISTORICAL_PENALTY_ATTESTATION } from "../../payroll/historicalPenaltyAttestation";
+import { canSeeCostForUser } from "../../../operationAuthorization";
 import { requireDb, withTx } from "../../tx";
 import { serviceActor } from "../gate";
 import { buildRow, decided, decisionKeyFor, defaultMessage, outcomeFor, statusOf } from "../rows";
@@ -941,11 +957,614 @@ export const hrContractOpenSource: DecisionSource = {
   },
 };
 
+export const digitalWalletAdjustmentSource: DecisionSource = {
+  key: "digitalCards.wallet.adjustment",
+  kinds: ["digitalCards.wallet.adjustment.approve", "digitalCards.wallet.adjustment.reject"],
+  gate: { type: "MODULE", moduleKey: "digital_cards", roles: ["manager"] },
+  supportedActions: ["APPROVE", "REJECT"],
+  async list(actor, scope) {
+    const branchId = scopeBranch(actor, scope);
+    if (branchId === "NONE") return [];
+    const db = requireDb();
+    const LIMIT = 100;
+    const rawRows = await db
+      .select({
+        id: digitalWalletTransactions.id,
+        walletId: digitalWalletTransactions.walletId,
+        walletName: digitalWallets.name,
+        walletCode: digitalWallets.code,
+        currentBalance: digitalWallets.currentBalance,
+        providerName: suppliers.name,
+        branchId: digitalWalletTransactions.branchId,
+        direction: digitalWalletTransactions.direction,
+        amount: digitalWalletTransactions.amount,
+        notes: digitalWalletTransactions.notes,
+        createdBy: digitalWalletTransactions.createdBy,
+        createdAt: digitalWalletTransactions.createdAt,
+      })
+      .from(digitalWalletTransactions)
+      .innerJoin(digitalWallets, eq(digitalWallets.id, digitalWalletTransactions.walletId))
+      .innerJoin(digitalProviders, eq(digitalProviders.id, digitalWallets.providerId))
+      .innerJoin(suppliers, eq(suppliers.id, digitalProviders.supplierId))
+      .where(
+        and(
+          eq(digitalWalletTransactions.type, "ADJUSTMENT"),
+          eq(digitalWalletTransactions.status, "PENDING_APPROVAL"),
+          branchId == null ? undefined : eq(digitalWalletTransactions.branchId, branchId),
+          scanAfter(digitalWalletTransactions.id, scanPosition(scope)),
+        ),
+      )
+      .orderBy(asc(digitalWalletTransactions.id))
+      .limit(LIMIT + 1);
+    const hasMore = rawRows.length > LIMIT;
+    const rows = hasMore ? rawRows.slice(0, LIMIT) : rawRows;
+    reportScan(scope, rows.map((r) => ({ id: Number(r.id) })), LIMIT, { hasMore });
+    if (!rows.length) return [];
+    const [bNames, uNames] = await Promise.all([
+      branchNames(db, ids(rows.map((r) => r.branchId))),
+      userNames(db, ids(rows.map((r) => r.createdBy))),
+    ]);
+    return rows
+      .filter((r) => !sodHidden({ blocked: [Number(r.createdBy)], actor, trigger: "MONEY_OUT" }))
+      .map((r) => {
+        const dirAr = r.direction === "IN" ? "رفع رصيد (زيادة)" : "خفض رصيد (عجز)";
+        return buildRow(
+          {
+            kind: "digitalCards.wallet.adjustment.approve",
+            id: Number(r.id),
+            title: `تصحيح رصيد محفظة · ${r.walletName} (#${r.id})`,
+            subkind: dirAr,
+            amount: r.amount,
+            branchId: Number(r.branchId),
+            branchName: bNames.get(Number(r.branchId)) ?? null,
+            requestedBy: Number(r.createdBy),
+            requestedByName: uNames.get(Number(r.createdBy)) ?? null,
+            requestedAt: r.createdAt,
+            reason: r.notes ?? undefined,
+            allowedActions: ["APPROVE", "REJECT"],
+            rejectReason: "REQUIRED",
+            reasonMinLength: 3,
+            summaryItems: [
+              { label: `المحفظة: ${r.walletName} (${r.walletCode}) — ${r.providerName}` },
+              { label: `الاتجاه: ${dirAr}` },
+              { label: "الرصيد الحالي في النظام", unitPrice: r.currentBalance },
+              { label: "قيمة التصحيح", unitPrice: r.amount },
+            ],
+            trigger: "MONEY_OUT",
+          },
+          scope.now,
+        );
+      });
+  },
+  freshness: (id) =>
+    freshnessFrom(
+      async () =>
+        (
+          await requireDb()
+            .select({ status: digitalWalletTransactions.status })
+            .from(digitalWalletTransactions)
+            .where(
+              and(
+                eq(digitalWalletTransactions.id, id),
+                eq(digitalWalletTransactions.type, "ADJUSTMENT"),
+              ),
+            )
+            .limit(1)
+        )[0]?.status,
+      ["PENDING_APPROVAL"],
+    ),
+  async decide(input, actor) {
+    const subject = `طلب تصحيح رصيد المحفظة رقم #${input.id}`;
+    if (input.action === "REJECT") {
+      await withTx((tx) =>
+        walletOpsService.rejectAdjustment(
+          tx,
+          { transactionId: input.id, reason: input.reason ?? null },
+          serviceActor(actor),
+        ),
+      );
+      return decided(input, "REJECTED", `${subject}: رُفض الطلب ولم يتغيّر رصيد المحفظة.`);
+    }
+    const res = await withTx((tx) =>
+      walletOpsService.approveAdjustment(
+        tx,
+        { transactionId: input.id },
+        serviceActor(actor),
+      ),
+    );
+    return decided(
+      input,
+      "EXECUTED",
+      res.reconciliationClosed
+        ? `${subject}: اعتُمد التصحيح وأُغلق فرق المطابقة تلقائياً.`
+        : `${subject}: اعتُمد التصحيح وتحدّث رصيد المحفظة.`,
+    );
+  },
+};
+
+export const digitalReviewResolutionSource: DecisionSource = {
+  key: "digitalCards.reviewResolution",
+  kinds: ["digitalCards.reviewResolution.approve", "digitalCards.reviewResolution.reject"],
+  gate: { type: "MODULE", moduleKey: "digital_cards", roles: ["manager"] },
+  supportedActions: ["REJECT"],
+  async list(actor, scope) {
+    const branchId = scopeBranch(actor, scope);
+    if (branchId === "NONE") return [];
+    const db = requireDb();
+    const LIMIT = 100;
+    const rawRows = await db
+      .select({
+        intentId: digitalSaleReviewResolutions.intentId,
+        decision: digitalSaleReviewResolutions.decision,
+        reason: digitalSaleReviewResolutions.reason,
+        requestedBy: digitalSaleReviewResolutions.requestedBy,
+        requestedAt: digitalSaleReviewResolutions.requestedAt,
+        branchId: digitalSaleIntents.branchId,
+        expectedTotal: digitalSaleIntents.expectedTotal,
+      })
+      .from(digitalSaleReviewResolutions)
+      .innerJoin(digitalSaleIntents, eq(digitalSaleIntents.id, digitalSaleReviewResolutions.intentId))
+      .where(
+        and(
+          eq(digitalSaleReviewResolutions.status, "PENDING"),
+          branchId == null ? undefined : eq(digitalSaleIntents.branchId, branchId),
+          scanAfter(digitalSaleReviewResolutions.intentId, scanPosition(scope)),
+        ),
+      )
+      .orderBy(asc(digitalSaleReviewResolutions.intentId))
+      .limit(LIMIT + 1);
+    const hasMore = rawRows.length > LIMIT;
+    const rows = hasMore ? rawRows.slice(0, LIMIT) : rawRows;
+    reportScan(scope, rows.map((r) => ({ id: Number(r.intentId) })), LIMIT, { hasMore });
+    if (!rows.length) return [];
+    const [bNames, uNames] = await Promise.all([
+      branchNames(db, ids(rows.map((r) => r.branchId))),
+      userNames(db, ids(rows.map((r) => r.requestedBy))),
+    ]);
+    return rows
+      .filter((r) => !sodHidden({ blocked: [Number(r.requestedBy)], actor, trigger: "MONEY_OUT" }))
+      .map((r) =>
+        buildRow(
+          {
+            kind: "digitalCards.reviewResolution.approve",
+            id: Number(r.intentId),
+            title: `معالجة عملية كروت معلقة #${r.intentId}`,
+            amount: r.expectedTotal,
+            branchId: Number(r.branchId),
+            branchName: bNames.get(Number(r.branchId)) ?? null,
+            requestedBy: Number(r.requestedBy),
+            requestedByName: uNames.get(Number(r.requestedBy)) ?? null,
+            requestedAt: r.requestedAt,
+            reason: r.reason,
+            allowedActions: ["REJECT"],
+            rejectReason: "REQUIRED",
+            reasonMinLength: 3,
+            approveBlockedReason:
+              "اعتماد معالجة العملية المعلقة يتطلب تحديد مسار التسوية أو قناة الرد من شاشة عمليات تحتاج معالجة؛ يمكنك رفض القرار مباشرة من هنا.",
+            openActionLabel: "فتح شاشة عمليات تحتاج معالجة",
+            summaryItems: [
+              { label: `رقم النية: #${r.intentId}` },
+              { label: "إجمالي العملية", unitPrice: r.expectedTotal },
+            ],
+            trigger: "MONEY_OUT",
+          },
+          scope.now,
+        ),
+      );
+  },
+  freshness: (intentId) =>
+    freshnessFrom(
+      async () =>
+        (
+          await requireDb()
+            .select({ status: digitalSaleReviewResolutions.status })
+            .from(digitalSaleReviewResolutions)
+            .where(eq(digitalSaleReviewResolutions.intentId, intentId))
+            .limit(1)
+        )[0]?.status,
+      ["PENDING"],
+    ),
+  async decide(input, actor) {
+    const subject = `قرار معالجة عملية الكروت المعلقة #${input.id}`;
+    if (input.action !== "REJECT") {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: `تعذّر اعتماد ${subject}`,
+          why: "اعتماد المعالجة يتطلب تحديد مسار التسوية/الرد من شاشة عمليات تحتاج معالجة",
+          doThis: "افتح شاشة (/digital-cards?tab=review) لإتمام الاعتماد",
+        }),
+      });
+    }
+    await withTx((tx) =>
+      rejectResolution(
+        tx,
+        { intentId: input.id, reason: input.reason ?? "" },
+        serviceActor(actor),
+      ),
+    );
+    return decided(input, "REJECTED", `${subject}: رُفض قرار المعالجة وعادت العملية بانتظار قرار جديد.`);
+  },
+};
+
+export const digitalIntentWriteoffSource: DecisionSource = {
+  key: "digitalCards.intentWriteoff",
+  kinds: ["digitalCards.intentWriteoff.approve", "digitalCards.intentWriteoff.reject"],
+  gate: { type: "MODULE", moduleKey: "digital_cards", roles: ["manager"] },
+  supportedActions: ["APPROVE", "REJECT"],
+  async list(actor, scope) {
+    const branchId = scopeBranch(actor, scope);
+    if (branchId === "NONE") return [];
+    const db = requireDb();
+    const LIMIT = 100;
+    const rawRows = await db
+      .select({
+        id: digitalSaleIntents.id,
+        branchId: digitalSaleIntents.branchId,
+        expectedTotal: digitalSaleIntents.expectedTotal,
+        writeoffRequestedBy: digitalSaleIntents.writeoffRequestedBy,
+        writeoffRequestedAt: digitalSaleIntents.writeoffRequestedAt,
+        writeoffReason: digitalSaleIntents.writeoffReason,
+      })
+      .from(digitalSaleIntents)
+      .where(
+        and(
+          eq(digitalSaleIntents.status, "WRITEOFF_PENDING"),
+          branchId == null ? undefined : eq(digitalSaleIntents.branchId, branchId),
+          scanAfter(digitalSaleIntents.id, scanPosition(scope)),
+        ),
+      )
+      .orderBy(asc(digitalSaleIntents.id))
+      .limit(LIMIT + 1);
+    const hasMore = rawRows.length > LIMIT;
+    const rows = hasMore ? rawRows.slice(0, LIMIT) : rawRows;
+    reportScan(scope, rows.map((r) => ({ id: Number(r.id) })), LIMIT, { hasMore });
+    if (!rows.length) return [];
+    const [bNames, uNames] = await Promise.all([
+      branchNames(db, ids(rows.map((r) => r.branchId))),
+      userNames(db, ids(rows.map((r) => r.writeoffRequestedBy))),
+    ]);
+    return rows
+      .filter((r) =>
+        !sodHidden({
+          blocked: r.writeoffRequestedBy != null ? [Number(r.writeoffRequestedBy)] : [],
+          actor,
+          trigger: "MONEY_OUT",
+        }),
+      )
+      .map((r) =>
+        buildRow(
+          {
+            kind: "digitalCards.intentWriteoff.approve",
+            id: Number(r.id),
+            title: `شطب نية بيع بطاقات عالقة #${r.id}`,
+            amount: r.expectedTotal,
+            branchId: Number(r.branchId),
+            branchName: bNames.get(Number(r.branchId)) ?? null,
+            requestedBy: r.writeoffRequestedBy == null ? null : Number(r.writeoffRequestedBy),
+            requestedByName: r.writeoffRequestedBy == null ? null : (uNames.get(Number(r.writeoffRequestedBy)) ?? null),
+            requestedAt: r.writeoffRequestedAt ?? scope.now,
+            reason: r.writeoffReason ?? undefined,
+            allowedActions: ["APPROVE", "REJECT"],
+            rejectReason: "REQUIRED",
+            reasonMinLength: 3,
+            openActionLabel: "فتح شاشة عمليات تحتاج معالجة",
+            summaryItems: [
+              { label: `رقم النية: #${r.id}` },
+              { label: "إجمالي العملية", unitPrice: r.expectedTotal },
+            ],
+            trigger: "MONEY_OUT",
+          },
+          scope.now,
+        ),
+      );
+  },
+  freshness: (id) =>
+    freshnessFrom(
+      async () =>
+        (
+          await requireDb()
+            .select({ status: digitalSaleIntents.status })
+            .from(digitalSaleIntents)
+            .where(eq(digitalSaleIntents.id, id))
+            .limit(1)
+        )[0]?.status,
+      ["WRITEOFF_PENDING"],
+    ),
+  async decide(input, actor) {
+    const subject = `طلب شطب نية البطاقات العالقة #${input.id}`;
+    if (input.action === "APPROVE") {
+      await withTx((tx) =>
+        approveWriteoff(tx, { intentId: input.id }, serviceActor(actor)),
+      );
+      return decided(input, "EXECUTED", `${subject}: اعتُمد الشطب وسُجّلت الخسارة محاسبياً.`);
+    }
+    await withTx((tx) =>
+      rejectWriteoff(
+        tx,
+        { intentId: input.id, reason: input.reason ?? null },
+        serviceActor(actor),
+      ),
+    );
+    return decided(input, "REJECTED", `${subject}: رُفض الشطب وبقيت النية في طابور المراجعة.`);
+  },
+};
+
+export const digitalPricingMismatchSource: DecisionSource = {
+  key: "digitalCards.pricing.mismatch",
+  kinds: ["digitalCards.pricing.mismatch.approve", "digitalCards.pricing.mismatch.reject"],
+  gate: { type: "MODULE", moduleKey: "digital_cards", roles: ["manager"] },
+  supportedActions: ["APPROVE", "REJECT"],
+  async list(actor, scope) {
+    const branchId = scopeBranch(actor, scope);
+    if (branchId === "NONE") return [];
+    const db = requireDb();
+    const LIMIT = 100;
+    const rawRows = await db
+      .select({
+        id: digitalPriceChangeReports.id,
+        branchId: digitalPriceChangeReports.branchId,
+        offeringName: products.name,
+        providerName: suppliers.name,
+        reportedProviderShare: digitalPriceChangeReports.reportedProviderShare,
+        currentProviderShare: digitalPriceVersions.providerShare,
+        currentSellPrice: digitalPriceVersions.sellPrice,
+        notes: digitalPriceChangeReports.notes,
+        reportedBy: digitalPriceChangeReports.reportedBy,
+        createdAt: digitalPriceChangeReports.createdAt,
+      })
+      .from(digitalPriceChangeReports)
+      .innerJoin(digitalOfferings, eq(digitalOfferings.id, digitalPriceChangeReports.offeringId))
+      .innerJoin(products, eq(products.id, digitalOfferings.productId))
+      .innerJoin(digitalProviders, eq(digitalProviders.id, digitalPriceChangeReports.providerId))
+      .innerJoin(suppliers, eq(suppliers.id, digitalProviders.supplierId))
+      .innerJoin(digitalPriceVersions, eq(digitalPriceVersions.id, digitalPriceChangeReports.currentPriceVersionId))
+      .where(
+        and(
+          eq(digitalPriceChangeReports.status, "OPEN"),
+          branchId == null ? undefined : eq(digitalPriceChangeReports.branchId, branchId),
+          scanAfter(digitalPriceChangeReports.id, scanPosition(scope)),
+        ),
+      )
+      .orderBy(asc(digitalPriceChangeReports.id))
+      .limit(LIMIT + 1);
+    const hasMore = rawRows.length > LIMIT;
+    const rows = hasMore ? rawRows.slice(0, LIMIT) : rawRows;
+    reportScan(scope, rows.map((r) => ({ id: Number(r.id) })), LIMIT, { hasMore });
+    if (!rows.length) return [];
+    const [bNames, uNames] = await Promise.all([
+      branchNames(db, ids(rows.map((r) => r.branchId))),
+      userNames(db, ids(rows.map((r) => r.reportedBy))),
+    ]);
+    const showCost = canSeeCostForUser(actor.operationUser ?? actor);
+    return rows.map((r) => {
+      const belowSell = money(r.currentSellPrice).lt(money(r.reportedProviderShare));
+      return buildRow(
+        {
+          kind: "digitalCards.pricing.mismatch.approve",
+          id: Number(r.id),
+          title: `بلاغ اختلاف سعر بطاقة · ${r.offeringName}`,
+          amount: showCost ? r.reportedProviderShare : r.currentSellPrice,
+          branchId: Number(r.branchId),
+          branchName: bNames.get(Number(r.branchId)) ?? null,
+          requestedBy: Number(r.reportedBy),
+          requestedByName: uNames.get(Number(r.reportedBy)) ?? null,
+          requestedAt: r.createdAt,
+          reason: r.notes ?? undefined,
+          allowedActions: belowSell ? ["REJECT"] : ["APPROVE", "REJECT"],
+          rejectReason: "REQUIRED",
+          reasonMinLength: 3,
+          approveBlockedReason: belowSell
+            ? "التكلفة المبلغ عنها أعلى من سعر البيع الحالي؛ افتح شاشة التسعير لتحديد سعر بيع جديد قبل الاعتماد."
+            : undefined,
+          openActionLabel: "فتح شاشة أسعار اليوم",
+          summaryItems: [
+            { label: `البطاقة: ${r.offeringName} (${r.providerName})` },
+            { label: "سعر البيع الحالي", unitPrice: r.currentSellPrice },
+            ...(showCost
+              ? [
+                  { label: "التكلفة المسجلة", unitPrice: r.currentProviderShare },
+                  { label: "التكلفة المبلّغ عنها", unitPrice: r.reportedProviderShare },
+                ]
+              : []),
+          ],
+        },
+        scope.now,
+      );
+    });
+  },
+  freshness: (id) =>
+    freshnessFrom(
+      async () =>
+        (
+          await requireDb()
+            .select({ status: digitalPriceChangeReports.status })
+            .from(digitalPriceChangeReports)
+            .where(eq(digitalPriceChangeReports.id, id))
+            .limit(1)
+        )[0]?.status,
+      ["OPEN"],
+    ),
+  async decide(input, actor) {
+    const subject = `بلاغ اختلاف السعر رقم #${input.id}`;
+    const scopedBranchId = actor.crossBranch ? null : actor.branchId;
+    if (input.action === "REJECT") {
+      await withTx((tx) =>
+        pricingService.rejectMismatch(
+          tx,
+          { reportId: input.id, notes: input.reason ?? null, scopedBranchId },
+          serviceActor(actor),
+        ),
+      );
+      return decided(input, "REJECTED", `${subject}: رُفض البلاغ وبقي السعر الحالي دون تغيير.`);
+    }
+    const todayBaghdad = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Baghdad",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+    await withTx(async (tx) => {
+      const [rep] = await tx
+        .select({
+          currentPriceVersionId: digitalPriceChangeReports.currentPriceVersionId,
+        })
+        .from(digitalPriceChangeReports)
+        .where(eq(digitalPriceChangeReports.id, input.id))
+        .limit(1);
+      const [pv] = rep
+        ? await tx
+            .select({ sellPrice: digitalPriceVersions.sellPrice })
+            .from(digitalPriceVersions)
+            .where(eq(digitalPriceVersions.id, rep.currentPriceVersionId))
+            .limit(1)
+        : [];
+      await pricingService.approveMismatch(
+        tx,
+        {
+          reportId: input.id,
+          businessDate: todayBaghdad,
+          sellPrice: pv?.sellPrice ?? "0",
+          newSellPrice: pv?.sellPrice ?? "0",
+          scopedBranchId,
+        },
+        serviceActor(actor),
+      );
+    });
+    return decided(input, "EXECUTED", `${subject}: اعتُمدت التكلفة الجديدة ونُشرت للفرع.`);
+  },
+};
+
+export const digitalPricingBigChangeSource: DecisionSource = {
+  key: "digitalCards.pricing.bigChange",
+  kinds: ["digitalCards.pricing.bigChange.approve"],
+  gate: { type: "MODULE", moduleKey: "digital_cards", roles: ["manager"] },
+  supportedActions: ["APPROVE"],
+  async list(actor, scope) {
+    const branchId = scopeBranch(actor, scope);
+    if (branchId === "NONE") return [];
+    const db = requireDb();
+    const LIMIT = 50;
+    const rawRows = await db
+      .select({
+        id: digitalPriceBatches.id,
+        branchId: digitalPriceBatches.branchId,
+        providerId: digitalPriceBatches.providerId,
+        providerName: suppliers.name,
+        businessDate: digitalPriceBatches.businessDate,
+        changeReason: digitalPriceBatches.changeReason,
+        createdBy: digitalPriceBatches.createdBy,
+        createdAt: digitalPriceBatches.createdAt,
+      })
+      .from(digitalPriceBatches)
+      .innerJoin(digitalProviders, eq(digitalProviders.id, digitalPriceBatches.providerId))
+      .innerJoin(suppliers, eq(suppliers.id, digitalProviders.supplierId))
+      .where(
+        and(
+          eq(digitalPriceBatches.status, "DRAFT"),
+          isNull(digitalPriceBatches.bigChangeApprovedBy),
+          branchId == null ? undefined : eq(digitalPriceBatches.branchId, branchId),
+          scanAfter(digitalPriceBatches.id, scanPosition(scope)),
+        ),
+      )
+      .orderBy(asc(digitalPriceBatches.id))
+      .limit(LIMIT + 1);
+    const hasMore = rawRows.length > LIMIT;
+    const rows = hasMore ? rawRows.slice(0, LIMIT) : rawRows;
+    reportScan(scope, rows.map((r) => ({ id: Number(r.id) })), LIMIT, { hasMore });
+    if (!rows.length) return [];
+    const [bNames, uNames] = await Promise.all([
+      branchNames(db, ids(rows.map((r) => r.branchId))),
+      userNames(db, ids(rows.map((r) => r.createdBy))),
+    ]);
+    const showCost = canSeeCostForUser(actor.operationUser ?? actor);
+    const out = [];
+    for (const r of rows) {
+      if (sodHidden({ blocked: [Number(r.createdBy)], actor, trigger: "MONEY_OUT" })) continue;
+      const sheet = await pricingService.getMorningSheet(db, {
+        branchId: Number(r.branchId),
+        providerId: Number(r.providerId),
+        businessDate: String(r.businessDate),
+      });
+      if (!sheet.bigChanges.length) continue;
+      out.push(
+        buildRow(
+          {
+            kind: "digitalCards.pricing.bigChange.approve",
+            id: Number(r.id),
+            title: `تغيير سعر كبير · ${r.providerName} (${sheet.bigChanges.length} بطاقة)`,
+            branchId: Number(r.branchId),
+            branchName: bNames.get(Number(r.branchId)) ?? null,
+            requestedBy: Number(r.createdBy),
+            requestedByName: uNames.get(Number(r.createdBy)) ?? null,
+            requestedAt: r.createdAt,
+            reason: r.changeReason ?? undefined,
+            allowedActions: ["APPROVE"],
+            rejectReason: "NOT_SUPPORTED",
+            openActionLabel: "فتح شاشة أسعار اليوم",
+            summaryItems: sheet.bigChanges.slice(0, 5).map((b) =>
+              showCost
+                ? {
+                    label: `${b.name} (${b.changePercent}%)`,
+                    unitPrice: b.newShare,
+                  }
+                : {
+                    label: `${b.name} (${b.sellPriceChangePercent ?? "0.00"}%)`,
+                    ...(b.newSellPrice != null ? { unitPrice: b.newSellPrice } : {}),
+                  },
+            ),
+            trigger: "MONEY_OUT",
+          },
+          scope.now,
+        ),
+      );
+    }
+    return out;
+  },
+  freshness: (id) =>
+    freshnessFrom(
+      async () => {
+        const [row] = await requireDb()
+          .select({
+            status: digitalPriceBatches.status,
+            bigChangeApprovedBy: digitalPriceBatches.bigChangeApprovedBy,
+          })
+          .from(digitalPriceBatches)
+          .where(eq(digitalPriceBatches.id, id))
+          .limit(1);
+        if (!row) return undefined;
+        return row.status === "DRAFT" && row.bigChangeApprovedBy == null ? "PENDING" : "DECIDED";
+      },
+      ["PENDING"],
+    ),
+  async decide(input, actor) {
+    const subject = `اعتماد التغيير الكبير في دفعة الأسعار #${input.id}`;
+    const scopedBranchId = actor.crossBranch ? null : actor.branchId;
+    const res = await withTx((tx) =>
+      pricingService.approveBigChange(
+        tx,
+        { batchId: input.id, scopedBranchId },
+        serviceActor(actor),
+      ),
+    );
+    return decided(
+      input,
+      "EXECUTED",
+      `${subject}: اعتُمد التغيير الكبير (${res.approved.length} بطاقة) وأصبح نشر الدفعة متاحاً.`,
+    );
+  },
+};
+
 export const EXTENDED_OPERATIONAL_SOURCES: readonly DecisionSource[] = [
   missedDailyCountSource,
   payrollRunOpenSource,
   stocktakeSessionOpenSource,
   digitalCardLossRefundOpenSource,
+  digitalWalletAdjustmentSource,
+  digitalReviewResolutionSource,
+  digitalIntentWriteoffSource,
+  digitalPricingMismatchSource,
+  digitalPricingBigChangeSource,
   hrPenaltyOpenSource,
   hrContractOpenSource,
 ];

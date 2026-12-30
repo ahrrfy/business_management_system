@@ -8,7 +8,9 @@ import { ErrorState } from "@/components/PageState";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { fmtBaghdadDate } from "@/lib/date";
 import { D, fmtAr, fmtInt, round2 } from "@/lib/money";
+import { paymentMethodLabel } from "@/lib/paymentMethod";
 import { exportSheets } from "@/lib/export";
 import { printReportDoc } from "@/lib/printing/reportDoc";
 import { Printer } from "lucide-react";
@@ -317,7 +319,7 @@ export default function PayrollReport() {
         tax: fmtAr(row.activeTotalIncomeTax ?? row.totalIncomeTax), ss: fmtAr(row.activeTotalSocialSecurityEmployer ?? row.totalSocialSecurityEmployer), eos: fmtAr(row.activeTotalEndOfServiceAccrual ?? row.totalEndOfServiceAccrual), accrual: row.accrualDate ?? "—",
       })),
       summary: [
-        { label: "عدد المسيّرات", value: String(totals.runs) },
+        { label: "عدد المسيّرات", value: String(totals.runs), currency: false },
         { label: "إجمالي صافي الموظفين", value: fmtAr(totals.net) },
         { label: "إجمالي استقطاع السلف في المعروض", value: fmtAr(totals.advanceDeduction) },
         { label: "صافي مدفوع فعلاً", value: fmtAr(totals.netPaid), large: true, bold: true },
@@ -350,16 +352,16 @@ export default function PayrollReport() {
         party: ledgerParty(row),
         direction: ledgerDirection(row),
         amount: `${fmtAr(D(row.amount).abs().toFixed(2))} د.ع`,
-        date: ledgerDate(row.paymentDate),
-        document: `${row.receiptId == null ? "تسوية بلا إيصال" : `REC-${row.receiptId}`} / EV-${row.eventId}${row.reversalOfId ? ` ← EV-${row.reversalOfId}` : ""}`,
-        method: `${row.method}${row.referenceNumber ? ` / ${row.referenceNumber}` : ""}`,
-        actor: `${row.createdByName ?? "مستخدم"} / USER-${row.createdBy}`,
+        date: row.paymentDate ? fmtBaghdadDate(row.paymentDate) : "—",
+        document: `${row.receiptId == null ? "تسوية بلا إيصال" : `وصل ${row.receiptId}`} / حدث ${row.eventId}${row.reversalOfId ? ` ← حدث ${row.reversalOfId}` : ""}`,
+        method: `${paymentMethodLabel(row.method)}${row.referenceNumber ? ` / ${row.referenceNumber}` : ""}`,
+        actor: `${row.createdByName ?? "مستخدم"} (${row.createdBy})`,
         state: row.active ? "نافذ" : "معكوس بإعادة لاحقة",
       })),
       summary: [
         { label: "إجمالي حركات الصرف", value: fmtAr(outgoing.toFixed(2)) },
         { label: "إجمالي المقبوض/المعاد", value: fmtAr(returned.toFixed(2)) },
-        { label: "عدد الحركات", value: String(ledger.length), large: true, bold: true },
+        { label: "عدد الحركات", value: `${ledger.length} حركة`, large: true, bold: true, currency: false },
       ],
       emptyText: "لا دفعات أو مرتجعات في شهر الحركة المختار.",
     });

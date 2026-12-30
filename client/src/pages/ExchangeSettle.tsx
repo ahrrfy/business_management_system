@@ -1,5 +1,8 @@
 import { useRef, useState } from "react";
-import { HandCoins } from "lucide-react";
+import { HandCoins, Printer } from "lucide-react";
+import { printReportDoc } from "@/lib/printing/reportDoc";
+import { printDoc } from "@/lib/printing/print";
+import { fmtBaghdadDateTime } from "@/lib/date";
 import { Link, useSearch } from "wouter";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { Button } from "@/components/ui/button";
@@ -46,6 +49,28 @@ export default function ExchangeSettle() {
   const [rate, setRate] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
+  const [lastReceipt, setLastReceipt] = useState<{
+    txnNumber: string;
+    voucherNumber?: string | null;
+    houseName: string;
+    supplierName: string;
+    branchName: string;
+    currency: Currency;
+    amount: string;
+    commission: string;
+    rate: string;
+    fxDiff: string;
+    createdAt: string;
+  } | null>(null);
+  const pendingMeta = useRef<{
+    houseName: string;
+    supplierName: string;
+    branchName: string;
+    currency: Currency;
+    amount: string;
+    commission: string;
+    rate: string;
+  } | null>(null);
   const request = useRef<{ fingerprint: string; id: string } | null>(null);
 
   // The server uses the account's assigned branch if there is one.
@@ -83,6 +108,16 @@ export default function ExchangeSettle() {
         ? ""
         : ` · ${fx.gt(0) ? "مكسب" : "خسارة"} صرف ${formatIqd(fx.abs().toFixed(2))}`;
       notify.ok(`تم سداد حساب المورد وتحديث المستحقات${receipt}${difference}`);
+      if (pendingMeta.current) {
+        setLastReceipt({
+          txnNumber: result.txnNumber,
+          voucherNumber: result.voucherNumber,
+          fxDiff: result.fxDiff,
+          createdAt: fmtBaghdadDateTime(new Date()),
+          ...pendingMeta.current,
+        });
+        pendingMeta.current = null;
+      }
       request.current = null;
       resetAmounts();
       void Promise.all([
@@ -138,6 +173,15 @@ export default function ExchangeSettle() {
     const fingerprint = JSON.stringify(payload);
     if (request.current?.fingerprint !== fingerprint)
       request.current = { fingerprint, id: newClientRequestId("exset") };
+    pendingMeta.current = {
+      houseName: house.name,
+      supplierName: supplier.name,
+      branchName: (branches.data ?? []).find((b) => b.id === effBranch)?.name ?? `فرع #${effBranch}`,
+      currency,
+      amount,
+      commission: commission || "0",
+      rate: usd ? rate : "",
+    };
     settle.mutate({
       ...payload,
       clientRequestId: request.current.id,
@@ -152,6 +196,93 @@ export default function ExchangeSettle() {
         title="تسديد مورد عبر الصيرفة"
         description="تسجيل دفعة لمورد من محفظة الصيرفة وتوزيعها على أقدم المستحقات."
       />
+      {lastReceipt && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3.5 py-2.5 text-sm">
+          <span>
+            تم تسجيل التسوية <strong className="font-mono" dir="ltr">{lastReceipt.txnNumber}</strong> للمورد <strong>{lastReceipt.supplierName}</strong>
+            {lastReceipt.voucherNumber ? <> · سند <strong className="font-mono" dir="ltr">{lastReceipt.voucherNumber}</strong></> : null}
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                const u = lastReceipt.currency === "USD" ? "$" : "د.ع";
+                void printDoc({
+                  kind: "opening",
+                  title: "إيصال تسديد مورد عبر الصيرفة",
+                  meta: [
+                    `رقم العملية: ${lastReceipt.txnNumber}`,
+                    ...(lastReceipt.voucherNumber ? [`سند الصرف: ${lastReceipt.voucherNumber}`] : []),
+                    `التاريخ: ${lastReceipt.createdAt}`,
+                    `الفرع: ${lastReceipt.branchName}`,
+                    `الصيرفة: ${lastReceipt.houseName}`,
+                    `المورد: ${lastReceipt.supplierName}`,
+                    ...(D(lastReceipt.commission).gt(0) ? [`العمولة: ${fmtAr(lastReceipt.commission)} ${u}`] : []),
+                    ...(lastReceipt.rate ? [`سعر الصرف: ${fmtAr(lastReceipt.rate)}`] : []),
+                    ...(!D(lastReceipt.fxDiff).isZero()
+                      ? [`${D(lastReceipt.fxDiff).gt(0) ? "مكسب" : "خسارة"} صرف: ${formatIqd(D(lastReceipt.fxDiff).abs().toFixed(2))}`]
+                      : []),
+                  ],
+                  totals: [{ label: "مبلغ الدفعة", value: `${fmtAr(lastReceipt.amount)} ${u}`, emphasize: true }],
+                  footer: "توقيع المحاسب: ____________",
+                }).then((res) => {
+                  if (!res.ok) notify.err("تعذّر الطباعة الحرارية — تحقّق من الطابعة أو مانع النوافذ المنبثقة");
+                }).catch((e) => notify.err(e));
+              }}
+            >
+              <Printer aria-hidden className="size-3.5" /> إيصال 80مم
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                const u = lastReceipt.currency === "USD" ? "$" : "د.ع";
+                const ok = printReportDoc({
+                  title: "سند تسديد مورد عبر الصيرفة",
+                  docNum: lastReceipt.txnNumber,
+                  docDate: lastReceipt.createdAt,
+                  headerExtra: [
+                    { label: "الفرع", value: lastReceipt.branchName },
+                    { label: "الصيرفة", value: lastReceipt.houseName },
+                    ...(lastReceipt.voucherNumber ? [{ label: "سند الصرف", value: lastReceipt.voucherNumber }] : []),
+                  ],
+                  meta: [
+                    {
+                      title: "تفاصيل العملية",
+                      fields: [
+                        { label: "المورد", value: lastReceipt.supplierName },
+                        { label: "محفظة الدفع", value: lastReceipt.currency === "USD" ? "الدولار" : "الدينار" },
+                        ...(lastReceipt.rate ? [{ label: "سعر الصرف", value: fmtAr(lastReceipt.rate) }] : []),
+                      ],
+                    },
+                  ],
+                  columns: [
+                    { key: "item", label: "البيان" },
+                    { key: "value", label: "القيمة", align: "left", numeric: true },
+                  ],
+                  rows: [
+                    { item: "مبلغ الدفعة", value: `${fmtAr(lastReceipt.amount)} ${u}` },
+                    ...(D(lastReceipt.commission).gt(0) ? [{ item: "عمولة الصيرفة", value: `${fmtAr(lastReceipt.commission)} ${u}` }] : []),
+                    ...(!D(lastReceipt.fxDiff).isZero()
+                      ? [{ item: D(lastReceipt.fxDiff).gt(0) ? "مكسب صرف محقّق" : "خسارة صرف محقّقة", value: formatIqd(D(lastReceipt.fxDiff).abs().toFixed(2)) }]
+                      : []),
+                  ],
+                  note: "توقيع المحاسب: ____________   المدير المُعتمِد: ____________",
+                });
+                if (!ok) notify.err("تعذّر فتح نافذة الطباعة — تحقّق من مانع النوافذ المنبثقة");
+              }}
+            >
+              <Printer aria-hidden className="size-3.5" /> سند A4
+            </Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => setLastReceipt(null)}>
+              إخفاء
+            </Button>
+          </div>
+        </div>
+      )}
       <Card className="p-3.5">
         <form
           className="space-y-4"

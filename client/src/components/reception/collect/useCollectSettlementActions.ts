@@ -1,31 +1,24 @@
+import Decimal from "decimal.js";
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
-import type Decimal from "decimal.js";
 import type { RouterInputs } from "@/lib/trpc";
 import { D, fmt, round2 } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { confirm } from "@/lib/confirm";
 import { preopenDocumentWindow } from "@/lib/printing/print";
+import type { CompanyStatementLinePrintRow } from "@/lib/printing/printCompanyStatementReceipt";
 import type { InvoicePaymentReceiptData } from "@/lib/printing/cashierLifecycleReceipts";
 import {
-  statementDraftLines,
-  statementLineSummary,
-  statementQueueRemaining,
-  type StatementDecision,
+  parseStatementAmount, statementDraftLines, statementLineSummary, statementQueueRemaining,
+  type CompanyStatementQueueCandidate, type StatementDecision,
 } from "@/components/delivery/companyStatementQueue";
-import {
-  selectedShipmentRemittance,
-  type SelectedCourierShipment,
-} from "@/lib/deliveryOperations";
+import { selectedShipmentRemittance, type SelectedCourierShipment } from "@/lib/deliveryOperations";
 import { baghdadTodayYmd } from "@shared/hr";
 import { docBarcode } from "@shared/documentNumber";
 import { deliverySourceView } from "@shared/deliverySource";
 import {
-  financialRetryKey,
-  type DeliveryPartyRow,
-  type FinancialRetry,
-  type LegacyCodCandidate,
-  type OpenConsignmentRow,
-  type PartyObligation,
+  buildEffectiveStatementPoolingRows, buildStatementReceiptPrintLines, financialRetryKey,
+  poolBatchFeeWithholding, resolveConsignmentFeeQuote, resolveInboundTenderPayloadFields,
+  type DeliveryPartyRow, type FinancialRetry, type LegacyCodCandidate, type OpenConsignmentRow, type PartyObligation,
 } from "./collectTypesAndHelpers";
 import type { InboundTenderSelection } from "./DeliveryInboundTenderPicker";
 
@@ -51,11 +44,14 @@ export interface UseCollectSettlementActionsParams {
   statementDecisions: Record<number, StatementDecision>;
   statementNumber: string;
   appendToStatement: boolean;
+  statementDeductions: string;
   statementNotes: string;
   statementFeeBlocked: boolean;
   statementFeeNeedsExplicit: boolean;
+  statementDeductionsExceedMax?: boolean;
   statementFeeMismatch: boolean;
   statementDeductionsNum: Decimal;
+  statementAutomaticFees: Decimal;
   statementExpectedTotal: Decimal;
   statementSelectedCodTotal: Decimal;
   statementNetExpected: Decimal;
@@ -72,8 +68,8 @@ export interface UseCollectSettlementActionsParams {
   staffConfirmPrintContext: MutableRefObject<{ data: InvoicePaymentReceiptData; window: Window | null } | null>;
   remittancePrintContext: MutableRefObject<{ partyName: string; branchId: number; shiftId: number; window: Window | null } | null>;
   statementPrintContext: MutableRefObject<{
-    branchId: number; window: Window | null; companyName: string;
-    deductionsTotal: string; notes?: string; statementConsignmentCount: number;
+    branchId: number; window: Window | null; companyName: string; deductionsTotal: string; declaredDeductions: string;
+    computedFees: string; payoutFees: string; lines: CompanyStatementLinePrintRow[]; notes?: string; statementConsignmentCount: number;
   } | null>;
   reconcileLegacyMut: { isPending: boolean; mutateAsync: (input: { consignmentId: number }) => Promise<unknown> };
   staffConfirmMut: { isPending: boolean; mutate: (input: RouterInputs["delivery"]["staffConfirm"]) => void };
@@ -175,20 +171,19 @@ export function useCollectSettlementActions(p: UseCollectSettlementActionsParams
       notify.err("راجع قيود أجرة الشحنة وجهتها وفرعها وقاعدة العمولة قبل توريدها");
       return;
     }
-    let fees = lines.reduce((sum, line) => {
-      const row = p.remittableRows.find((item) => item.id === line.consignmentId);
-      return sum.plus(D(row?.feeWithholdingCash ?? "0").clamp(0, D(line.collectedAmount)));
-    }, D(0));
-    let availForZeroCod = round2(amount.minus(fees));
+    const selectedRemitRows = lines
+      .map((line) => p.remittableRows.find((item) => item.id === line.consignmentId))
+      .filter((row): row is OpenConsignmentRow => Boolean(row));
+    let { feesWithheld: fees, netExpectedCash: availForZeroCod } = poolBatchFeeWithholding({
+      rows: selectedRemitRows,
+      collectedTotal: amount,
+      useCommissionForSettlement: p.partyInfo?.useCommissionForSettlement,
+    });
     const returnedCustodyOnly =
-      lines.length > 0 &&
-      lines.every((line) => {
-        const row = p.remittableRows.find((item) => item.id === line.consignmentId);
-        return row?.parcelStatus === "RETURNED";
-      });
+      selectedRemitRows.length > 0 && selectedRemitRows.every((row) => row.parcelStatus === "RETURNED");
     if (!returnedCustodyOnly) {
       for (const zRow of p.zeroCodFeeRows) {
-        const zFee = round2(D(zRow.feeWithholdingCash ?? "0"));
+        const { quotedCash: zFee } = resolveConsignmentFeeQuote(zRow, p.partyInfo?.useCommissionForSettlement);
         if (zFee.gt(0) && availForZeroCod.gte(zFee)) {
           lines.push({ consignmentId: zRow.id, collectedAmount: "0.00" });
           fees = round2(fees.plus(zFee));
@@ -197,21 +192,7 @@ export function useCollectSettlementActions(p: UseCollectSettlementActionsParams
       }
     }
     const net = round2(amount.minus(fees));
-    const tenderFields =
-      p.remittanceTender.mode === "SPLIT" && p.remittanceTender.payments?.length
-        ? { payments: p.remittanceTender.payments }
-        : p.remittanceTender.mode === "CARD"
-          ? {
-              paymentMethod: "CARD" as const,
-              ...(p.remittanceTender.reference ? { reference: p.remittanceTender.reference } : {}),
-              ...(p.remittanceTender.externalPaymentAttemptId != null
-                ? { externalPaymentAttemptId: p.remittanceTender.externalPaymentAttemptId }
-                : {}),
-              ...(p.remittanceTender.externalPaymentDeviceId
-                ? { externalPaymentDeviceId: p.remittanceTender.externalPaymentDeviceId }
-                : {}),
-            }
-          : { paymentMethod: "CASH" as const };
+    const tenderFields = resolveInboundTenderPayloadFields(p.remittanceTender);
 
     const ok = await confirm({
       title: "تأكيد توريد جهة التوصيل للمكتبة",
@@ -255,27 +236,35 @@ export function useCollectSettlementActions(p: UseCollectSettlementActionsParams
     p.remitMut.mutate(submitted);
   }
 
-  async function handleCompanyStatementCollect() {
+  async function handleCompanyStatementCollect(opts?: { payRemainingFeesFromShift?: boolean }) {
     const generation = p.scanSequence.current;
     if (p.pendingStatement && !p.companyStatementMut.isPending) {
       p.companyStatementMut.mutate(p.pendingStatement);
       return;
     }
-    if (!p.selectedPartyId || (!p.canReceiveCash && p.statementTender.hasCashLeg) || !p.statementTender.ready || p.openConsStillLoading || p.companyStatementMut.isPending) return;
-    if (!p.statementNumber.trim()) {
-      notify.err("يرجى إدخال رقم كشف الشركة");
+    const cash = p.statementNetExpected;
+    const hasPositiveNet = cash.gt(0);
+    const payFromShift = opts?.payRemainingFeesFromShift === true;
+    if (
+      !p.selectedPartyId ||
+      (hasPositiveNet && !p.canReceiveCash && p.statementTender.hasCashLeg) ||
+      (payFromShift && !p.canReceiveCash) ||
+      (hasPositiveNet && !p.statementTender.ready) ||
+      p.openConsStillLoading ||
+      p.companyStatementMut.isPending
+    ) {
+      return;
+    }
+    if (p.statementNumber.trim().length < 2) {
+      notify.err("يرجى إدخال رقم كشف الشركة (حرفان أو رقمان على الأقل)");
       return;
     }
     if (p.statementFeeBlocked) {
-      notify.err("راجع أجرة الشحنة ونقدها وجهتها وفرعها وقاعدة العمولة قبل التوريد؛ لا تُحسم من شحنة أخرى");
+      notify.err("راجع أجرة الشحنة ونقدها وجهتها وفرعها وقاعدة العمولة قبل التوريد");
       return;
     }
-    if (p.statementFeeNeedsExplicit || p.statementFeeMismatch || p.statementDeductionsNum.gt(p.statementSelectedCodTotal)) {
-      notify.err(
-        p.statementFeeNeedsExplicit
-          ? "أدخل استقطاع الأجرة المثبت في كشف الشركة قبل حساب الصافي"
-          : "استقطاع الأجرة لا يطابق نقد وأجور الشحنات المحددة",
-      );
+    if (p.statementFeeNeedsExplicit) {
+      notify.err("أدخل استقطاع الأجرة المثبت في كشف الشركة بصيغة رقمية صحيحة (أو 0 عند عدم الاستقطاع)");
       return;
     }
     if (Object.values(p.selectedStatementLines).filter(Boolean).length !== p.statementSelectedRows.length) {
@@ -288,18 +277,42 @@ export function useCollectSettlementActions(p: UseCollectSettlementActionsParams
     }
     const lines = statementDraftLines(p.statementSelectedRows, p.statementAmounts, p.claimSnapshots, p.statementDecisions);
     if (!lines) {
-      notify.err("راجع مبالغ الكشف ومسؤولية الفروق أو بيانات الفاتورة المتغيرة قبل الحفظ");
+      const needsZeroConfirm = p.statementSelectedRows.some((row) => {
+        const amt = parseStatementAmount(p.statementAmounts[row.id]);
+        return amt != null && amt.isZero() && (statementQueueRemaining(row).gt(0) || row.parcelStatus !== "DELIVERED") && !p.statementDecisions[row.id]?.zeroDeliveryConfirmed;
+      });
+      notify.err(
+        needsZeroConfirm
+          ? "أكّد تسليم الطرود الصفرية أو المجانية من خانة التأكيد في طابور كشف الشركة قبل الحفظ"
+          : "راجع مبالغ الكشف ومسؤولية الفروق أو بيانات الفاتورة المتغيرة قبل الحفظ",
+      );
       return;
     }
-    const cash = p.statementNetExpected;
-    if (cash.lte(0) && p.statementNetExpected.gt(0)) {
-      notify.err("أدخل المبلغ الصافي المستلم");
+    const hasExplicitDeduction = p.statementDeductions.trim().length > 0;
+    const partyDefaultFee = (p.partyInfo as { defaultFee?: string | number | null } | undefined)?.defaultFee ?? null;
+    const effectivePoolingRows = buildEffectiveStatementPoolingRows(
+      p.statementSelectedRows as Array<OpenConsignmentRow & CompanyStatementQueueCandidate>,
+      p.statementAmounts,
+      p.statementDecisions,
+      partyDefaultFee,
+    );
+    const feeUncertain = effectivePoolingRows.some(
+      (r) => Boolean(r.feeWithholdingBlocked) || parseStatementAmount(String(r.feeWithholdingCash ?? "0").trim() || "0") == null,
+    );
+    const pooledStmt = poolBatchFeeWithholding({
+      rows: effectivePoolingRows, collectedTotal: p.statementSelectedCodTotal, feeUncertain,
+      useCommissionForSettlement: p.partyInfo?.useCommissionForSettlement,
+      explicitDeduction: hasExplicitDeduction ? p.statementDeductionsNum : null,
+    });
+    const payoutFees = pooledStmt.payoutFees;
+    if (payFromShift && payoutFees.gt(0) && !p.shift?.id) {
+      notify.err("افتح وردية الاستقبال/الكاشير أولاً لصرف فرق أجور الكشف من درج مفتوح، أو اختر قيد الرصيد مستحقاً للشركة");
       return;
     }
     const ok = await confirm({
       title: "تأكيد تسوية كشف شركة التوصيل",
       description: [
-        `الشركة: ${p.partyInfo?.name ?? ""}`,
+        `الشركة: ${p.partyInfo?.name ?? p.selectedParty?.name ?? ""}`,
         `رقم الكشف: ${p.statementNumber}`,
         p.appendToStatement ? "إكمال الكشف السابق بدفعة جديدة للشحنات المحددة فقط" : "تسجيل أول دفعة لهذا الكشف",
         `عدد الطرود المسلّمة بالكشف: ${lines.length}`,
@@ -313,6 +326,11 @@ export function useCollectSettlementActions(p: UseCollectSettlementActionsParams
           ),
         ),
         p.statementDeductionsNum.gt(0) ? `استقطاعات أجور الشركة: - ${fmt(p.statementDeductionsNum.toFixed(2))} د.ع` : "",
+        payoutFees.gt(0)
+          ? payFromShift
+            ? `المصروف نقداً فوراً من درج الوردية لجهة التوصيل: ${fmt(payoutFees.toFixed(2))} د.ع`
+            : `صافي مستحق يقيد لذمة جهة التوصيل: ${fmt(payoutFees.toFixed(2))} د.ع`
+          : "",
         `صافي النقد المورّد للدرج: ${fmt(cash.toFixed(2))} د.ع`,
         p.statementRows.length - lines.length > 0
           ? `يبقى معلقاً بذمة الشركة: ${p.statementRows.length - lines.length} طرود`
@@ -322,39 +340,41 @@ export function useCollectSettlementActions(p: UseCollectSettlementActionsParams
     });
     if (!ok || generation !== p.scanSequence.current) return;
 
-    const stmtTenderFields =
-      p.statementTender.mode === "SPLIT" && p.statementTender.payments?.length
-        ? { payments: p.statementTender.payments }
-        : p.statementTender.mode === "CARD"
-          ? {
-              paymentMethod: "CARD" as const,
-              ...(p.statementTender.reference ? { reference: p.statementTender.reference } : {}),
-              ...(p.statementTender.externalPaymentAttemptId != null
-                ? { externalPaymentAttemptId: p.statementTender.externalPaymentAttemptId }
-                : {}),
-              ...(p.statementTender.externalPaymentDeviceId
-                ? { externalPaymentDeviceId: p.statementTender.externalPaymentDeviceId }
-                : {}),
-            }
-          : { paymentMethod: "CASH" as const };
+    const stmtTenderFields = resolveInboundTenderPayloadFields(p.statementTender, hasPositiveNet);
+    const payloadDeductionsTotal = hasExplicitDeduction
+      ? round2(p.statementDeductionsNum).toFixed(2)
+      : undefined;
     const payload = {
       partyId: p.selectedPartyId,
       branchId: p.branchId,
       shiftType: p.shift?.shiftType ?? "RECEPTION",
-      ...(p.shift?.id && p.statementTender.hasCashLeg ? { targetShiftId: p.shift.id } : {}),
+      ...(p.shift?.id && (!hasPositiveNet || p.statementTender.hasCashLeg || (payFromShift && payoutFees.gt(0)))
+        ? { targetShiftId: p.shift.id }
+        : {}),
       statementNumber: p.statementNumber.trim(),
       appendToStatement: p.appendToStatement,
       statementDate: p.appendToStatement ? undefined : baghdadTodayYmd(),
-      deductionsTotal: p.statementDeductionsNum.gt(0) ? p.statementDeductionsNum.toFixed(2) : undefined,
+      ...(payloadDeductionsTotal !== undefined ? { deductionsTotal: payloadDeductionsTotal } : {}),
+      ...(payFromShift && payoutFees.gt(0) ? { payRemainingFeesFromShift: true } : {}),
       notes: p.statementNotes.trim() || undefined,
       lines,
       countedCash: cash.toFixed(2),
       ...stmtTenderFields,
     };
+    const receiptLines = buildStatementReceiptPrintLines(
+      lines,
+      p.statementSelectedRows,
+      p.statementDecisions,
+      partyDefaultFee,
+    );
     p.statementPrintContext.current = {
       branchId: p.branchId,
       companyName: p.partyInfo?.name ?? p.selectedParty?.name ?? "شركة التوصيل",
-      deductionsTotal: payload.deductionsTotal ?? "0.00",
+      deductionsTotal: pooledStmt.actualWithheldFromCod.toFixed(2),
+      declaredDeductions: round2(p.statementDeductionsNum).toFixed(2),
+      computedFees: round2(p.statementAutomaticFees).toFixed(2),
+      payoutFees: payoutFees.toFixed(2),
+      lines: receiptLines,
       notes: payload.notes,
       statementConsignmentCount: lines.length,
       window: preopenDocumentWindow("width=380,height=700"),

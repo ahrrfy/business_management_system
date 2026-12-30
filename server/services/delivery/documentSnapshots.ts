@@ -10,6 +10,9 @@ import {
   sql,
 } from "drizzle-orm";
 import {
+  accountingEntries,
+  deliveryCompanyStatementBatches,
+  deliveryCompanyStatements,
   deliveryConsignments,
   deliveryEvents,
   deliveryParties,
@@ -17,6 +20,7 @@ import {
   deliveryRemittances,
   deliveryShipmentMembers,
   invoices,
+  receipts,
 } from "../../../drizzle/schema";
 import {
   aftercareExecutions,
@@ -1334,15 +1338,115 @@ export async function prepareShipmentWorkflowDocumentsTx(
         )
         .orderBy(asc(deliveryRemittances.id))
     : [];
+  const remitPartyIds = Array.from(
+    new Set(remittances.map((r) => Number(r.partyId))),
+  );
+  const remitParties = remitPartyIds.length
+    ? await tx
+        .select({ id: deliveryParties.id, name: deliveryParties.name })
+        .from(deliveryParties)
+        .where(inArray(deliveryParties.id, remitPartyIds))
+    : [];
+  const partyNameById = new Map(
+    remitParties.map((p) => [Number(p.id), p.name]),
+  );
+  const stmtBatchRows = remittances.length
+    ? await tx
+        .select({
+          remittanceId: deliveryCompanyStatementBatches.remittanceId,
+          statementNumber: deliveryCompanyStatements.statementNumber,
+        })
+        .from(deliveryCompanyStatementBatches)
+        .innerJoin(
+          deliveryCompanyStatements,
+          eq(
+            deliveryCompanyStatements.id,
+            deliveryCompanyStatementBatches.statementId,
+          ),
+        )
+        .where(
+          inArray(
+            deliveryCompanyStatementBatches.remittanceId,
+            remittances.map((r) => Number(r.id)),
+          ),
+        )
+    : [];
+  const stmtNoByRemitId = new Map(
+    stmtBatchRows.map((row) => [Number(row.remittanceId), row.statementNumber]),
+  );
+  const topupRows = remittances.length
+    ? await tx
+        .select({
+          dedupeKey: accountingEntries.dedupeKey,
+          receiptId: accountingEntries.receiptId,
+          receiptAmount: receipts.amount,
+        })
+        .from(accountingEntries)
+        .innerJoin(receipts, eq(receipts.id, accountingEntries.receiptId))
+        .where(
+          and(
+            eq(accountingEntries.branchId, input.branchId),
+            inArray(accountingEntries.deliveryPartyId, remitPartyIds),
+            sql`${accountingEntries.dedupeKey} LIKE '%:REMIT_TOPUP:%'`,
+          ),
+        )
+    : [];
+  const remitIdSet = new Set(remittances.map((r) => Number(r.id)));
+  const seenTopupPair = new Set<string>();
+  const topupByRemitId = new Map<number, string>();
+  for (const tr of topupRows) {
+    const m = String(tr.dedupeKey ?? "").match(/:REMIT_TOPUP:(\d+):/);
+    if (!m || tr.receiptId == null) continue;
+    const rid = Number(m[1]);
+    if (!remitIdSet.has(rid)) continue;
+    const pairKey = `${rid}:${tr.receiptId}`;
+    if (seenTopupPair.has(pairKey)) continue;
+    seenTopupPair.add(pairKey);
+    const prev = money(topupByRemitId.get(rid) ?? "0");
+    topupByRemitId.set(rid, toDbMoney(prev.plus(money(tr.receiptAmount ?? "0"))));
+  }
+  const existingRemitSnaps = remittances.length
+    ? await tx
+        .select({
+          eventKey: deliveryDocumentSnapshots.eventKey,
+          documentType: deliveryDocumentSnapshots.documentType,
+        })
+        .from(deliveryDocumentSnapshots)
+        .where(
+          and(
+            eq(deliveryDocumentSnapshots.sourceType, "SHIPMENT"),
+            eq(deliveryDocumentSnapshots.sourceId, input.consignmentId),
+            eq(deliveryDocumentSnapshots.branchId, input.branchId),
+            inArray(deliveryDocumentSnapshots.documentType, [
+              "REMITTANCE_RECEIPT",
+              "PARTY_SETTLEMENT",
+            ]),
+          ),
+        )
+    : [];
+  const existingRemitSnapKeys = new Set(
+    existingRemitSnaps.map((r) => `${r.eventKey}::${r.documentType}`),
+  );
   for (const remittance of remittances) {
     if (remittance.receivedBy == null) continue; // No invented historical issuer.
     const allocation = relevant.filter(
       (row) => row.remittanceId === remittance.id,
     );
+    const partyLabel =
+      partyNameById.get(Number(remittance.partyId)) ??
+      String(remittance.partyId);
+    const resolvedStatementNo =
+      remittance.companyStatementNumber?.trim() ||
+      stmtNoByRemitId.get(Number(remittance.id))?.replace(/#VOID-.*$/, "") ||
+      null;
+    const remitEventKey = `SHIPMENT:${input.consignmentId}:REMITTANCE:${remittance.id}`;
     for (const documentType of [
       "REMITTANCE_RECEIPT",
       "PARTY_SETTLEMENT",
     ] as const) {
+      if (existingRemitSnapKeys.has(`${remitEventKey}::${documentType}`)) {
+        continue;
+      }
       const payload: GenericWorkflowDocumentPayload = {
         schemaVersion: 1,
         title:
@@ -1352,7 +1456,10 @@ export async function prepareShipmentWorkflowDocumentsTx(
         documentNumber: remittance.remittanceNumber,
         eventOccurredAt: remittance.receivedAt.toISOString(),
         rows: [
-          { label: "معرف جهة التوصيل", value: String(remittance.partyId) },
+          { label: "جهة التوصيل", value: partyLabel },
+          ...(resolvedStatementNo
+            ? [{ label: "رقم كشف الشركة", value: resolvedStatementNo }]
+            : []),
           {
             label: "الوردية المستلمة",
             value:
@@ -1369,6 +1476,15 @@ export async function prepareShipmentWorkflowDocumentsTx(
           { label: "إجمالي تحصيلات الدفعة", value: remittance.collectedTotal },
           { label: "الأجور", value: remittance.feesTotal },
           { label: "الاستقطاعات", value: remittance.deductionsTotal },
+          ...(topupByRemitId.has(Number(remittance.id)) &&
+          money(topupByRemitId.get(Number(remittance.id))!).gt(0)
+            ? [
+                {
+                  label: "المصروف نقداً من الدرج لفرق الأجور",
+                  value: topupByRemitId.get(Number(remittance.id))!,
+                },
+              ]
+            : []),
           { label: "صافي التوريد", value: remittance.netRemitted },
           { label: "العجز المتبقي", value: remittance.shortfallTotal },
         ],
@@ -1383,7 +1499,7 @@ export async function prepareShipmentWorkflowDocumentsTx(
         sourceVersion: idempotencyHash(payload),
         branchId: input.branchId,
         shiftId: remittance.shiftId,
-        eventKey: `SHIPMENT:${input.consignmentId}:REMITTANCE:${remittance.id}`,
+        eventKey: remitEventKey,
         eventOccurredAt: remittance.receivedAt,
         payload,
         createdBy: remittance.receivedBy,

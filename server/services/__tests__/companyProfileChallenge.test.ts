@@ -199,9 +199,8 @@ describe("companyProfileService — تحدي الإجهاد التجريبي و�
       // في جدول taxSettings: تم تصفيره أيضاً إلى null بسبب if (taxNumber !== undefined)
       expect(taxSettingsRows[0].taxRegistrationNumber).toBeNull();
 
-      // في كائن العرض CompanyProfileView: toView تستبدل القيمة الفارغة بالثابت COMPANY_IDENTITY.taxId ("700124589")
-      // مما يسبب تفاوتاً (desync) بين جدول الضريبة (null) وهوية الشركة في العرض ("700124589")
-      expect(res.taxNumber).toBe(COMPANY_IDENTITY.taxId);
+      // عند مسح الرقم الضريبي تبقى القيمة null في كائن العرض بلا أي رقم وهمي بديل
+      expect(res.taxNumber).toBeNull();
     });
   });
 
@@ -273,7 +272,7 @@ describe("companyProfileService — تحدي الإجهاد التجريبي و�
       expect(updated.logoUrl).toBeNull();
       expect(updated.tradeName).toBe(COMPANY_IDENTITY.sub);
       expect(updated.shortName).toBe(COMPANY_IDENTITY.short);
-      expect(updated.taxNumber).toBe(COMPANY_IDENTITY.taxId);
+      expect(updated.taxNumber).toBeNull();
     });
 
     it("يشذّب أرقام وتسميات الهواتف، ويهمل الأرقام الفارغة، ويعطي تسمية افتراضية للمسميات الخالية", async () => {

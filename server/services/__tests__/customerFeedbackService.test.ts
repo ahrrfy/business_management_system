@@ -579,7 +579,7 @@ describe("CustomerFeedbackService - Pure Unit Tests", () => {
       expect(doc.meta).toContain("الزبون: سعد الدين البغدادي");
       expect(doc.meta).toContain("الهاتف: 07709876543");
       expect(doc.meta).toContain("نوع الإهداء: ترضية عتب تأخير أمر الشغل");
-      expect(doc.meta).toContain("صالحة لغاية: 2026-11-20");
+      expect(doc.meta).toContain("صالحة لغاية: 20/11/2026");
       expect(doc.totals[0].value).toContain("15,000 د.ع");
     });
   });

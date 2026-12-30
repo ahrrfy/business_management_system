@@ -66,7 +66,8 @@ describe("coupon card printing", () => {
       terms: longTerms,
     }]);
     expect(htmlWithTerms).toContain(longTerms);
-    expect(htmlWithTerms).toContain("font-size:1.25mm");
+    expect(htmlWithTerms).toContain("font-size:1.6mm");
+    expect(htmlWithTerms).toContain("-webkit-line-clamp:3");
     expect(htmlWithTerms).not.toContain("max-height:7mm");
   });
 });

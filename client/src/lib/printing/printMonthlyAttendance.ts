@@ -43,6 +43,7 @@ export interface MonthlyRow {
 
 export interface MonthlyAttendanceData {
   period: string;
+  branchLabel?: string | null;
   rows: MonthlyRow[];
   totals: {
     employees: number;
@@ -58,7 +59,7 @@ export interface MonthlyAttendanceData {
   settings?: CompanySettings;
 }
 
-const h2 = (v: string | number) => Number(v).toFixed(2);
+const h2 = (v: string | number) => D(v ?? 0).toFixed(2);
 const rowAdvDecimal = (r: MonthlyRow) =>
   r.frozen
     ? D(r.advancesDeducted ?? r.advancesDue ?? 0)
@@ -71,6 +72,7 @@ export function printMonthlyAttendance(d: MonthlyAttendanceData): boolean {
       subtitle: "ملخّص شامل لجميع الموظفين — الساعات المطلوبة، الساعات المدفوعة، أيام الغياب والإجازات، الإضافي، وصافي المستحقّ",
       fields: [
         { label: "الشهر", value: d.period },
+        ...(d.branchLabel ? [{ label: "الفرع", value: d.branchLabel }] : []),
         { label: "عدد الموظفين", value: String(d.totals.employees) },
       ],
       badge:
@@ -115,8 +117,8 @@ export function printMonthlyAttendance(d: MonthlyAttendanceData): boolean {
         payable: h2(r.payableHours),
         absent: String(r.absentDays || "—"),
         leave: String(r.unpaidLeaveDays || "—"),
-        ot: Number(r.overtimeHours) > 0 ? h2(r.overtimeHours) : "—",
-        rest: Number(r.restWorkedHours) > 0 ? h2(r.restWorkedHours) : "—",
+        ot: D(r.overtimeHours).gt(0) ? h2(r.overtimeHours) : "—",
+        rest: D(r.restWorkedHours).gt(0) ? h2(r.restWorkedHours) : "—",
         rate: fmt(r.hourlyRate),
         due: fmt(r.totalDue),
         ...(hasAnyAdvances
@@ -143,7 +145,7 @@ export function printMonthlyAttendance(d: MonthlyAttendanceData): boolean {
     ]
       .map(
         ([l, v]) => `<div style="flex:1;min-width:110px;border:1px solid #D9DDD8;border-radius:4px;padding:5px 8px">
-          <div style="font-size:9.5px;color:#8B8E89">${l}</div>
+          <div style="font-size:9.5px;color:#333333">${l}</div>
           <div style="font-size:12.5px;font-weight:800;direction:ltr;unicode-bidi:isolate">${v}</div>
         </div>`,
       )
@@ -158,13 +160,14 @@ export function printMonthlyAttendance(d: MonthlyAttendanceData): boolean {
   );
   const tafqit = tafqitLine(formatArabicMoneyWords(D(grandAmount).abs().toFixed(2)));
 
-  const note = `<div style="margin-top:10px;font-size:9.75px;color:#8B8E89">
+  const note = `<div style="margin-top:10px;font-size:9.75px;color:#333333">
     يُحتسب هذا التقرير بنفس معادلة مسيّر الرواتب المعتمدة — فأرقامه مطابقة لكشف كل موظف ولما يُدفع فعلياً عند الصرف.
   </div>`;
 
-  const body = `${pageBodyOpen()}${header}${table}${summary}${grand}${tafqit}${note}${pageBodyClose()}${pageFooter(
+  const closing = `<div style="break-inside:avoid;page-break-inside:avoid">${summary}${grand}${tafqit}${note}</div>`;
+  const body = `${pageBodyOpen()}${header}${table}${closing}${pageBodyClose()}${pageFooter(
     d.settings,
-    { rightText: `REF ATT-M/${d.period}` },
+    { rightText: `المرجع: الحضور-${d.period}` },
   )}`;
   return openPrintWindow(wrapA4Doc(`تقرير الحضور الشهريّ — ${d.period}`, body, { orientation: "landscape" }));
 }
@@ -179,6 +182,7 @@ export function buildMonthlyAttendanceThermalDoc(d: MonthlyAttendanceData): Prin
     title: "ملخص الحضور الشهري",
     subtitle: `شهر ${d.period}`,
     meta: [
+      ...(d.branchLabel ? [`الفرع: ${d.branchLabel}`] : []),
       `عدد الموظفين: ${d.totals.employees}`,
       `الساعات المدفوعة: ${h2(d.totals.payableHours)} س`,
       `الساعات الإضافية: ${h2(d.totals.overtimeHours)} س`,

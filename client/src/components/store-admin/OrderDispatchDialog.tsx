@@ -7,7 +7,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { ErrorState } from "@/components/PageState";
-import { Input } from "@/components/ui/input";
+import { TrackingBarcodeInput } from "@/components/delivery/TrackingBarcodeInput";
 import { trpc } from "@/lib/trpc";
 import { fmtInt } from "@/lib/money";
 import { AppSelect } from "@/components/ui/AppSelect";
@@ -218,14 +218,12 @@ export function OrderDispatchDialog({
               رقم تتبّع / بوليصة الشركة{" "}
               <span className="text-destructive">*</span>
             </label>
-            <Input
+            <TrackingBarcodeInput
               id="store-dispatch-tracking"
               value={externalTrackingRef}
-              onChange={(event) => setExternalTrackingRef(event.target.value)}
+              onChange={setExternalTrackingRef}
               placeholder="امسح باركود بوليصة الشركة أو أدخل الرقم"
               maxLength={100}
-              dir="ltr"
-              className="font-mono"
             />
           </div>
         )}

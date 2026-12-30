@@ -30,7 +30,7 @@ import { notify, notifyPrintFailure } from "@/lib/notify";
 import { releaseReservedPrintWindow, reservePrintWindow } from "@/lib/printing/brand";
 import { printCashDropReceipt } from "@/lib/printing/cashierLifecycleReceipts";
 import { printShiftClose } from "@/lib/printing/print";
-import { printReportDoc } from "@/lib/printing/reportDoc";
+import { printVisibleShiftsReport } from "@/components/shifts/printVisibleShifts";
 import { fetchAllPaged } from "@/lib/fetchAllRows";
 import { keepPreviousData } from "@tanstack/react-query";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
@@ -244,15 +244,28 @@ export default function Shifts() {
     { shiftId: closingShiftId ?? 0 },
     { enabled: closingShiftId != null },
   );
-  const closeBlindMode = Boolean(
-    closeReportQ.data?.blindMode ||
-      closeReportQ.data?.blindCountProtected ||
-      (closeReportQ.data != null && closeReportQ.data.expectedCash == null),
-  );
-  const closeExpected =
-    !closeBlindMode && closeReportQ.data?.expectedCash != null
-      ? D(closeReportQ.data.expectedCash)
+  const [blindClosePreview, setBlindClosePreview] = useState<{
+    shiftId: number;
+    expectedCash: string;
+    variance: string;
+  } | null>(null);
+  const activeBlindPreview =
+    blindClosePreview != null && blindClosePreview.shiftId === closingShiftId
+      ? blindClosePreview
       : null;
+  const closeBlindMode =
+    activeBlindPreview == null &&
+    Boolean(
+      closeReportQ.data?.blindMode ||
+        closeReportQ.data?.blindCountProtected ||
+        (closeReportQ.data != null && closeReportQ.data.expectedCash == null),
+    );
+  const closeExpected =
+    activeBlindPreview != null
+      ? D(activeBlindPreview.expectedCash)
+      : !closeBlindMode && closeReportQ.data?.expectedCash != null
+        ? D(closeReportQ.data.expectedCash)
+        : null;
   const closeDiff =
     closeExpected != null && closeCounted
       ? D(closeCounted).minus(closeExpected)
@@ -279,9 +292,38 @@ export default function Shifts() {
       });
 
   const closingSnapRef = useRef<{ shiftId: number; row: Row | null; report: RouterOutputs["shifts"]["report"] | undefined; counted: string } | null>(null);
+  const pendingBlindSubmitRef = useRef<{
+    shiftId: number;
+    countedCash: string;
+    countedBreakdown?: Record<string, number>;
+    outboxReadErrorOverride?: { reason: string; errorMessage?: string; unreadableCount?: number };
+  } | null>(null);
   const closeShiftM = trpc.shifts.close.useMutation({
     onSuccess: async (result) => {
-      if ("previewOnly" in result) return;
+      if ("previewOnly" in result) {
+        const pending = pendingBlindSubmitRef.current;
+        pendingBlindSubmitRef.current = null;
+        const previewVariance = D(result.variance ?? "0");
+        if (previewVariance.abs().lte("0.005") && pending) {
+          closeShiftM.mutate({
+            shiftId: pending.shiftId,
+            countedCash: pending.countedCash,
+            countedBreakdown: pending.countedBreakdown,
+            outboxReadErrorOverride: pending.outboxReadErrorOverride,
+          });
+          return;
+        }
+        releaseReservedPrintWindow();
+        setBlindClosePreview({
+          shiftId: pending?.shiftId ?? closingShiftId ?? 0,
+          expectedCash: String(result.expectedCash ?? "0"),
+          variance: String(result.variance ?? "0"),
+        });
+        notify.info(
+          `تم كشف فرق نقدي (${formatIqd(previewVariance.abs().toFixed(2))}) — اختر سبب الفرق وأكمل موافقة المدير ثم أعد الإغلاق`,
+        );
+        return;
+      }
       const snap = closingSnapRef.current; closingSnapRef.current = null;
       const sId = "shiftId" in result && typeof result.shiftId === "number" ? result.shiftId : (snap?.shiftId ?? 0);
       const row = snap?.row;
@@ -313,6 +355,7 @@ export default function Shifts() {
         result.treasuryReturn ? `سند الترحيل ${result.treasuryReturn.handoverNumber}` : undefined,
       );
       setClosingShiftId(null);
+      setBlindClosePreview(null);
       setCloseCounted("");
       setLegacyEvidenceNote("");
       setLegacySourceReceiptId("");
@@ -544,72 +587,21 @@ export default function Shifts() {
   }
 
   function printVisibleShifts() {
-    const filterLabels = [
-      query.trim() ? `بحث: ${query.trim()}` : null,
-      status ? `الحالة: ${STATUS_LABEL[status]}` : null,
-      shiftType ? `النوع: ${SHIFT_TYPE_LABEL[shiftType]}` : null,
-      varianceState === "WITH_VARIANCE"
-        ? "المطابقة: بفرق نقدي"
-        : varianceState === "MATCHED"
-          ? "المطابقة: مطابقة"
-          : varianceState === "UNRECONCILED"
-            ? "المطابقة: غير محسوبة"
-            : null,
-    ]
-      .filter(Boolean)
-      .join(" · ");
-
-    const opened = printReportDoc({
-      title: "سجلّ الورديات",
-      headerExtra: [
-        {
-          label: "الفرع",
-          value: resolveScopedBranchLabel(me.data, branches.data, branchId, "كل الفروع"),
-        },
-        {
-          label: "الفترة",
-          value:
-            dateFrom || dateTo
-              ? `${dateFrom || "البداية"} — ${dateTo || "اليوم"}`
-              : "كل الفترات",
-        },
-        {
-          label: "نطاق الطباعة",
-          value: total === 0 ? "لا نتائج" : `${from}–${to} من ${total}`,
-        },
-        ...(filterLabels ? [{ label: "الفلاتر", value: filterLabels }] : []),
-      ],
-      note: "تطبع هذه النسخة الصفحة المعروضة المطابقة للفلاتر. استخدم تصدير Excel للحصول على جميع الصفوف المطابقة.",
-      columns: [
-        { key: "id", label: "#" },
-        { key: "employee", label: "الموظف" },
-        { key: "type", label: "النوع" },
-        { key: "branch", label: "الفرع" },
-        { key: "opened", label: "فُتحت" },
-        { key: "closed", label: "أُغلقت" },
-        { key: "expected", label: "المتوقع", align: "left" },
-        { key: "variance", label: "الفرق", align: "left" },
-        { key: "status", label: "الحالة" },
-      ],
-      rows: rows.map((row) => ({
-        id: String(row.id),
-        employee: row.userName ?? `#${row.userId}`,
-        type: SHIFT_TYPE_LABEL[row.shiftType] ?? row.shiftType,
-        branch: branchName(row.branchId),
-        opened: fmtDT(row.openedAt),
-        closed: fmtDT(row.closedAt),
-        expected: isBlindCountProtectedRow(row)
-          ? BLIND_COUNT_REDACTED_LABEL
-          : row.expectedCash != null
-            ? fmt(row.expectedCash)
-            : "—",
-        variance: isBlindCountProtectedRow(row)
-          ? BLIND_COUNT_REDACTED_LABEL
-          : row.variance != null
-            ? fmt(row.variance)
-            : "—",
-        status: STATUS_LABEL[row.status] ?? row.status,
-      })),
+    const opened = printVisibleShiftsReport({
+      rows,
+      total,
+      from,
+      to,
+      branchLabel: resolveScopedBranchLabel(me.data, branches.data, branchId, "كل الفروع"),
+      dateFrom,
+      dateTo,
+      query,
+      status,
+      shiftType,
+      varianceState,
+      branchName,
+      isBlindProtected: isBlindCountProtectedRow,
+      blindLabel: BLIND_COUNT_REDACTED_LABEL,
     });
     if (!opened)
       notify.err(
@@ -1111,8 +1103,17 @@ export default function Shifts() {
                           kind: "reverse",
                           label: "إغلاق",
                           icon: Lock,
-                          hidden: r.status !== "OPEN" || !canCloseShift,
-                          onSelect: () => openCloseDialog(r.id),
+                          hidden:
+                            r.status !== "OPEN" ||
+                            !canCloseShift ||
+                            (me.data?.role !== "admin" &&
+                              me.data?.role !== "manager" &&
+                              !isOwner &&
+                              Number(r.userId) !== Number(me.data?.id)),
+                          onSelect: () => {
+                            setBlindClosePreview(null);
+                            openCloseDialog(r.id);
+                          },
                           gate: {
                             operations: ["shifts.close"],
                             roles: ["cashier", "manager"],
@@ -1205,11 +1206,16 @@ export default function Shifts() {
           setLegacyConfirmedZero,
           legacyClientRequestId,
           isPending: closeShiftM.isPending,
-          onClose: () => { setClosingShiftId(null); setCloseCounted(""); setLegacyEvidenceNote(""); setLegacySourceReceiptId(""); setLegacyConfirmedZero(false); setLegacyClientRequestId(""); },
+          onClose: () => { setClosingShiftId(null); setBlindClosePreview(null); setCloseCounted(""); setLegacyEvidenceNote(""); setLegacySourceReceiptId(""); setLegacyConfirmedZero(false); setLegacyClientRequestId(""); },
           onSubmit: ({ isLegacyNegative: isNeg, closingShiftId: sId, closeExpected, legacySourceReceiptId: srcId, legacyEvidenceNote: note, legacyClientRequestId: reqId, closeCounted: counted, countedBreakdown, varianceReasonCode, varianceReason, managerApproval, outboxReadErrorOverride }) => {
             closingSnapRef.current = { shiftId: sId, row: closingRow, report: closeReportQ.data, counted: isNeg ? "0" : counted };
             reservePrintWindow();
             if (isNeg) { closeShiftM.mutate({ shiftId: sId, countedCash: "0", legacyNegativeRemediation: { expectedCash: closeExpected.toFixed(2), sourceTreasuryReceiptId: srcId ? Number(srcId) : undefined, evidenceNote: note.trim(), confirmDrawerCountedZero: true, clientRequestId: reqId } }); return; }
+            if (closeBlindMode && activeBlindPreview == null) {
+              pendingBlindSubmitRef.current = { shiftId: sId, countedCash: counted, countedBreakdown, outboxReadErrorOverride };
+              closeShiftM.mutate({ shiftId: sId, countedCash: counted, countedBreakdown, previewOnly: true, outboxReadErrorOverride });
+              return;
+            }
             closeShiftM.mutate({ shiftId: sId, countedCash: counted, countedBreakdown, varianceReasonCode, varianceReason, managerApproval, outboxReadErrorOverride });
           },
         }}

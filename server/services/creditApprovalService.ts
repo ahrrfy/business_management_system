@@ -21,6 +21,7 @@ import { branches, creditApprovals, customers, users } from "../../drizzle/schem
 import type { Tx } from "../db";
 import { extractAffectedRows, extractInsertId } from "../lib/insertId";
 import { appErrorMessage } from "@shared/errors";
+import { resolveApprovalActor } from "./approval/ownerGate";
 import { money } from "./money";
 import { withTx } from "./tx";
 
@@ -61,11 +62,20 @@ export async function createApproval(tx: Tx, input: CreateApprovalInput): Promis
   // تدقيق ١٧/٧: كان يُدرِج بلا قراءة العميل ⇒ معرّف غير موجود يفشل بخطأ FK خام، وموافقة تُنشأ
   // لعميل معطَّل ثم تفشل عند البيع. نتحقّق داخل المعاملة.
   const [cust] = await tx
-    .select({ id: customers.id, isActive: customers.isActive })
+    .select({ id: customers.id, isActive: customers.isActive, deletedAt: customers.deletedAt })
     .from(customers)
     .where(eq(customers.id, input.customerId))
     .limit(1);
-  if (!cust) throw new TRPCError({ code: "NOT_FOUND", message: "العميل غير موجود" });
+  if (!cust || cust.deletedAt != null) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: appErrorMessage({
+        what: "العميل غير موجود أو محذوف",
+        why: `لا يمكن إصدار موافقة ائتمان للعميل (#${input.customerId}) لعدم وجوده أو حذفه من السجل.`,
+        doThis: "اختر عميلاً نشطاً من القائمة قبل إصدار موافقة الائتمان.",
+      }),
+    });
+  }
   if (cust.isActive === false) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "لا موافقة ائتمان لعميل معطَّل" });
   }
@@ -127,8 +137,11 @@ export async function validateApproval(
       message: "موافقة الائتمان صادرة لفرع آخر أو بلا نطاق فرع صالح",
     });
   }
-  // فصل المهام: مُصدر القرار لا يستهلك القرار بنفسه في البيع.
-  if (Number(row.approvedBy) === Number(usage.consumerUserId)) {
+  // فصل المهام: مُصدر القرار لا يستهلك القرار بنفسه في البيع، باستثناء مالك النظام النشط (مع رصده في تقرير الاعتماد الذاتي).
+  if (
+    Number(row.approvedBy) === Number(usage.consumerUserId) &&
+    !(await resolveApprovalActor(tx, { userId: Number(usage.consumerUserId), branchId: Number(usage.branchId) })).isOwner
+  ) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: "لا يمكن لمُصدر قرار الائتمان استهلاكه بنفسه — يلزم منفّذ بيع آخر",

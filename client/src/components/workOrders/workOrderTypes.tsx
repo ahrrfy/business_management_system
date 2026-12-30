@@ -1,3 +1,4 @@
+import Decimal from "decimal.js";
 import React from "react";
 import { type WorkOrderStatus, WO_NEXT_STATUS, WO_STAGE_INDEX, workOrderStatusHue, workOrderStatusLabel, workOrderTimelineLabel } from "@shared/workOrderStatus";
 import { isKanbanStateApplicable, isWorkOrderKanbanState, nextKanbanStateInCycle, workOrderKanbanDotCls, workOrderKanbanStateLabel, type WorkOrderKanbanState } from "@shared/workOrderKanban";
@@ -7,7 +8,7 @@ import { fmtAr, fmtInt, formatQuantity, D, positiveDiff, round2 } from "@/lib/mo
 import { fmtDate, fmtDateTime, toDate } from "@/lib/date";
 import { printWorkOrder } from "@/lib/printing/printTemplates";
 import { printWorkOrderReceipt } from "@/lib/printing/print";
-import { printShippingLabel, type ShippingLabelData } from "@/lib/printing/shippingLabel";
+import { printShippingLabel, resolveShippingLabelPaymentState, type ShippingLabelData } from "@/lib/printing/shippingLabel";
 import { publicVerificationOrigin } from "@/lib/siteHosts";
 import { notify } from "@/lib/notify";
 import { buildWorkOrderStatusMessage } from "@/lib/whatsapp";
@@ -160,6 +161,7 @@ export function computeWorkOrderRemainingDue(
     hasDelivery?: boolean | null;
     deliveryCost?: string | number | null;
     deliveryFeeCollection?: "COURIER" | "COUNTER" | "SHOP" | string | null;
+    deliveryFree?: boolean | null;
     parcelStatus?: string | null;
   },
   opts?: { includeCourierFee?: boolean },
@@ -189,10 +191,11 @@ export function computeWorkOrderRemainingDue(
           ? goodsTotal
           : D(o.deposit ?? 0);
   const goodsDue = positiveDiff(goodsTotal.toString(), goodsPaid.toString());
-  const feeCollection = o.deliveryFeeCollection ?? "COURIER";
+  const feeCollection = o.deliveryFree ? "SHOP" : (o.deliveryFeeCollection ?? "COURIER");
   const unpaidCourierFee =
     opts?.includeCourierFee &&
     o.hasDelivery &&
+    !o.deliveryFree &&
     feeCollection === "COURIER" &&
     o.parcelStatus !== "DELIVERED"
       ? D(o.deliveryCost ?? 0)
@@ -260,7 +263,7 @@ export function printWoFromCard(o: WO | Detail, opts?: { hideFinancials?: boolea
       total: String(ec.amount),
     })),
   ];
-  printWorkOrder({
+  const ok = printWorkOrder({
     woNumber: o.orderNumber,
     woDate: o.createdAt ? String(o.createdAt).slice(0, 10) : undefined,
     dueDate: o.dueDate ? String(o.dueDate).slice(0, 10) : undefined,
@@ -282,6 +285,9 @@ export function printWoFromCard(o: WO | Detail, opts?: { hideFinancials?: boolea
     deliveryFeeCollection: (o.deliveryFeeCollection as "COURIER" | "COUNTER" | "SHOP" | null) ?? null,
     hideFinancials: Boolean(opts?.hideFinancials || opts?.hidePrices),
   });
+  if (!ok) {
+    notify.err("تعذّر فتح نافذة الطباعة — تحقّق من مانع النوافذ المنبثقة");
+  }
 }
 
 export function printWoShippingLabel(o: {
@@ -289,6 +295,8 @@ export function printWoShippingLabel(o: {
   customerName: string | null;
   customerPhone: string | null;
   deliveryAddress?: string | null;
+  governorate?: string | null;
+  deliveryGovernorate?: string | null;
   salePrice: string;
   deposit: string | null;
   effectiveSalePrice?: string | null;
@@ -298,19 +306,67 @@ export function printWoShippingLabel(o: {
   quantity: number;
   title: string;
   createdAt: Date | string | null;
+  hasDelivery?: boolean | null;
+  deliveryCost?: string | null;
+  deliveryFeeCollection?: "COURIER" | "COUNTER" | "SHOP" | null;
+  deliveryFree?: boolean | null;
+  deliveryWaivedAmount?: string | number | null;
+  heldDeliveryFee?: string | number | null;
+  paidShippingFee?: string | number | null;
+  paymentMode?: string | null;
+  collectCreditOnDelivery?: boolean | null;
 }) {
+  if (o.hasDelivery === false) {
+    notify.err("هذا الطلب استلام من الفرع بلا توصيل؛ فعّل التوصيل أولاً لطباعة ملصق الشحن");
+    return;
+  }
   const effectiveTotal = effectiveWoTotal(o);
   const effectivePaid = effectiveWoDeposit(o);
-  const balanceDue = positiveDiff(effectiveTotal, effectivePaid).toFixed(2);
+  const goodsDueDec = positiveDiff(effectiveTotal, effectivePaid);
+  const isFreeDelivery = o.deliveryFree === true;
+  const rawFeeCollection = o.deliveryFeeCollection ?? "COURIER";
+  const feeCollection =
+    isFreeDelivery || rawFeeCollection === "SHOP" ? "SHOP" : rawFeeCollection;
+  const hasDeliveryEnabled = o.hasDelivery ?? true;
+  const feeDec = hasDeliveryEnabled ? round2(D(o.deliveryCost ?? 0)) : D(0);
+  const explicitPaidFeeDec = round2(D(o.paidShippingFee ?? o.heldDeliveryFee ?? 0));
+  const doorCourierFeeDec =
+    feeCollection === "COURIER" && feeDec.gt(0)
+      ? Decimal.max(0, round2(feeDec.minus(explicitPaidFeeDec)))
+      : D(0);
+  const isCredit =
+    o.paymentMode === "CREDIT" && o.collectCreditOnDelivery !== true;
+  const totalAtDoorDec = isCredit
+    ? doorCourierFeeDec
+    : round2(goodsDueDec.plus(doorCourierFeeDec));
   const origin = publicVerificationOrigin(typeof window !== "undefined" ? window.location.origin : "");
   const data: ShippingLabelData = {
     orderNumber: o.orderNumber,
     customerName: o.customerName,
     customerPhone: o.customerPhone,
-    governorate: null,
+    governorate: o.deliveryGovernorate ?? o.governorate ?? null,
     addressText: o.deliveryAddress ?? null,
-    total: balanceDue,
+    total: totalAtDoorDec.toFixed(2),
     subtotal: effectiveTotal,
+    shippingFee: feeDec.gt(0) ? feeDec.toFixed(2) : null,
+    feeCollection: hasDeliveryEnabled ? feeCollection : null,
+    paidShippingFee:
+      hasDeliveryEnabled && feeCollection === "COUNTER" && explicitPaidFeeDec.gt(0)
+        ? explicitPaidFeeDec.toFixed(2)
+        : null,
+    ...(isFreeDelivery
+      ? {
+          freeShippingPromo: true,
+          waivedShippingAmount:
+            o.deliveryWaivedAmount ?? (feeDec.gt(0) ? feeDec.toFixed(2) : null),
+        }
+      : {
+          shopBorneDelivery: Boolean(hasDeliveryEnabled) && feeCollection === "SHOP",
+        }),
+    creditAmount: isCredit && goodsDueDec.gt(0) ? goodsDueDec.toFixed(2) : null,
+    paymentState: resolveShippingLabelPaymentState(totalAtDoorDec.toNumber(), {
+      isCredit: isCredit && goodsDueDec.gt(0),
+    }),
     paidAmount: D(effectivePaid ?? 0).gt(0) ? effectivePaid : null,
     qrUrl: o.orderNumber && origin ? `${origin}/verify?ref=${encodeURIComponent(o.orderNumber)}` : null,
     createdAt: o.createdAt,

@@ -602,11 +602,19 @@ export async function reconcileCustomerBalances(): Promise<ReconcileResult[]> {
   )).groupBy(accountingEntries.customerId);
   const chargeMap = new Map(chargeSum.map((r) => [Number(r.customerId), String(r.net ?? "0")]));
 
-  // التخصيصات الفعلية من سندات القبض العامة المطبّقة على الفواتير (زادت inv.paidAmount بدون تغيير invoiceId في القيد).
+  // التخصيصات الفعلية من سندات القبض العامة المطبّقة على الفواتير (زادت inv.paidAmount بدون تغيير invoiceId في القيد)،
+  // مع طرح أي حصة أجور إضافية خُصّصت لـ fulfillmentCharges ولم تُضف إلى invoices.paidAmount.
   const allocSum = await db
     .select({
       customerId: customerReceiptSettlements.customerId,
-      net: sql<string>`COALESCE(SUM(CAST(${customerReceiptAllocations.amount} AS DECIMAL(15,2))), 0)`,
+      net: sql<string>`COALESCE(SUM(CAST(${customerReceiptAllocations.amount} AS DECIMAL(15,2))), 0) - COALESCE((
+        SELECT SUM(CAST(fcp.amount AS DECIMAL(15,2)))
+        FROM ${fulfillmentChargePayments} fcp
+        INNER JOIN ${customerReceiptSettlements} crs2 ON crs2.receiptId = fcp.receiptId
+        WHERE crs2.customerId = ${customerReceiptSettlements.customerId}
+          AND crs2.reversalReceiptId IS NULL
+          AND fcp.kind = 'COLLECTION'
+      ), 0)`,
     })
     .from(customerReceiptAllocations)
     .innerJoin(
@@ -662,6 +670,7 @@ export async function reconcileCustomerBalances(): Promise<ReconcileResult[]> {
       customerId: accountingEntries.customerId,
       net: sql<string>`COALESCE(SUM(CASE
         WHEN ${accountingEntries.dedupeKey} LIKE 'FULFILLMENT_COURIER_EXCESS:%'
+          OR ${accountingEntries.dedupeKey} LIKE 'FULFILLMENT_COURIER_EXCESS_UNDO:%'
           OR ${accountingEntries.dedupeKey} LIKE 'FULFILLMENT_CHARGE_EXCESS_REFUND:%' THEN 0
         WHEN ${accountingEntries.entryType} = 'PAYMENT_IN'
           AND ${accountingEntries.dedupeKey} LIKE 'FULFILLMENT_CHARGE_COLLECTION:R:%' THEN -COALESCE((
@@ -673,10 +682,18 @@ export async function reconcileCustomerBalances(): Promise<ReconcileResult[]> {
         ELSE 0 END), 0)`,
     })
     .from(accountingEntries)
+    .leftJoin(receipts, eq(receipts.id, accountingEntries.receiptId))
     .where(
       and(
         sql`${accountingEntries.customerId} IS NOT NULL`,
-        sql`${accountingEntries.invoiceId} IS NULL`,
+        sql`(
+          (
+            ${accountingEntries.invoiceId} IS NULL
+            AND (${receipts.invoiceId} IS NULL OR ${accountingEntries.dedupeKey} LIKE 'CHECKOUT_CHARGE:%')
+          )
+          OR ${accountingEntries.dedupeKey} LIKE 'INVOICE_CHARGE_COLLECTION:%'
+          OR ${accountingEntries.dedupeKey} LIKE 'FULFILLMENT_CHARGE_REFUND:%'
+        )`,
         inArray(accountingEntries.entryType, ["PAYMENT_IN", "PAYMENT_OUT"]),
         entryNotHoldReceiptCond(accountingEntries.receiptId),
         sql`(${accountingEntries.notes} IS NULL OR (${accountingEntries.notes} NOT LIKE '[DRAFT_DEPOSIT:%' AND ${accountingEntries.notes} NOT LIKE '[WO_DEPOSIT:%'))`,
@@ -1060,7 +1077,8 @@ export async function reconcileLedgerProfit(): Promise<ReconcileResult[]> {
         sql`(${accountingEntries.entryType} <> 'RETURN' OR ${accountingEntries.supplierId} IS NULL)`,
         sql`${accountingEntries.revenue} IS NOT NULL`,
         sql`${accountingEntries.cost} IS NOT NULL`,
-        sql`${accountingEntries.profit} IS NOT NULL`
+        sql`${accountingEntries.profit} IS NOT NULL`,
+        sql`ABS((CAST(${accountingEntries.revenue} AS DECIMAL(15,2)) - CAST(${accountingEntries.cost} AS DECIMAL(15,2))) - CAST(${accountingEntries.profit} AS DECIMAL(15,2))) > 0.01`
       )
     );
 

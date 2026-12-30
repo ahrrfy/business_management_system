@@ -443,6 +443,16 @@ export async function dispatchOutboundChannelMessage(params: {
       deliveryStatus: "SENT",
     });
   }
+  if (params.channel === "TIKTOK" || params.channel === "STORE") {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "الإرسال الصادر غير مدعوم على هذه القناة",
+        why: `قناة (${params.channel}) لا تملك ربط إرسال صادر مباشر للعميل حالياً`,
+        doThis: "تواصل مع العميل عبر واتساب أو الهاتف وسجّل المتابعة كملاحظة داخلية",
+      }),
+    });
+  }
   return addMessage({
     conversationId: params.conversationId,
     direction: "OUT",

@@ -457,27 +457,10 @@ export async function deactivateSupplier(supplierId: number, _actor: Actor) {
       await tx.select({ id: purchaseOrders.id }).from(purchaseOrders)
         .where(and(
           eq(purchaseOrders.supplierId, supplierId),
-          sql`${purchaseOrders.status} IN ('CONFIRMED','RECEIVED') AND (
-            EXISTS (
-              SELECT 1 FROM ${purchaseOrderItems} poi
-              WHERE poi.purchaseOrderId = ${purchaseOrders.id}
-                AND poi.receivedBaseQuantity < poi.baseQuantity
-            )
-            OR EXISTS (
-              SELECT 1 FROM ${accountingEntries} ae
-              WHERE ae.purchaseOrderId = ${purchaseOrders.id}
-                AND ae.supplierId = ${supplierId}
-              GROUP BY ae.purchaseOrderId
-              HAVING ABS(SUM(${supplierApEffectSql(
-                {
-                  entryType: sql`ae.entryType`,
-                  amount: sql`ae.amount`,
-                  liabilityAccount: sql`ae.purchaseLiabilityAccount`,
-                  dedupeKey: sql`ae.dedupeKey`,
-                },
-                { includeOpening: false },
-              )})) > 0.004
-            )
+          sql`${purchaseOrders.status} IN ('CONFIRMED','RECEIVED') AND EXISTS (
+            SELECT 1 FROM ${purchaseOrderItems} poi
+            WHERE poi.purchaseOrderId = ${purchaseOrders.id}
+              AND poi.receivedBaseQuantity < poi.baseQuantity
           )`,
         ))
         .limit(1)

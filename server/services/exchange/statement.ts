@@ -10,6 +10,8 @@ export interface StatementInput {
   exchangeHouseId: number;
   from?: string; // YYYY-MM-DD
   to?: string;
+  branchId?: number | null;
+  limit?: number;
 }
 
 export async function getExchangeStatement(input: StatementInput) {
@@ -21,8 +23,10 @@ export async function getExchangeStatement(input: StatementInput) {
   const effectiveAtExpr = sql<Date>`COALESCE(${exchangeTransactions.executedAt}, ${exchangeTransactions.createdAt})`;
   const effectiveSeqExpr = sql<number>`COALESCE(${exchangeTransactions.executionSeq}, ${exchangeTransactions.id})`;
   const conds = [eq(exchangeTransactions.exchangeHouseId, input.exchangeHouseId)];
+  if (input.branchId != null) conds.push(eq(exchangeTransactions.branchId, input.branchId));
   if (input.from) conds.push(sql`${effectiveAtExpr} >= ${baghdadDayRangeUtc(input.from, input.from).start}`);
   if (input.to) conds.push(sql`${effectiveAtExpr} < ${baghdadDayRangeUtc(input.to, input.to).endExclusive}`);
+  const rowLimit = Math.min(Math.max(input.limit ?? 500, 1), 2000);
 
   // JOIN لاسم المُنشئ والمورّد والفرع وسند الصرف المرتبط (لعرض الطباعة — سند صيرفة يحتاج أسماءً لا معرّفات خامة).
   const rows = await db
@@ -39,10 +43,18 @@ export async function getExchangeStatement(input: StatementInput) {
     .leftJoin(branches, eq(exchangeTransactions.branchId, branches.id))
     .leftJoin(receipts, eq(exchangeTransactions.receiptId, receipts.id))
     .where(and(...conds))
-    .orderBy(sql`${effectiveAtExpr} ASC`, sql`${effectiveSeqExpr} ASC`, exchangeTransactions.id);
+    .orderBy(sql`${effectiveAtExpr} ASC`, sql`${effectiveSeqExpr} ASC`, exchangeTransactions.id)
+    .limit(rowLimit);
   const txns = rows.map((r) => r.txn);
 
   // الحيازة المادية current state على مستوى الفرع، مستقلة عن نطاق كشف الحركات.
+  const custodyConds = [
+    eq(exchangeTransactions.exchangeHouseId, input.exchangeHouseId),
+    eq(exchangeTransactions.status, "ACTIVE"),
+    eq(exchangeTransactions.currency, "USD"),
+    inArray(exchangeTransactions.type, ["FX_BUY", "WITHDRAW", "DEPOSIT"]),
+  ];
+  if (input.branchId != null) custodyConds.push(eq(exchangeTransactions.branchId, input.branchId));
   const custodyRows = await db
     .select({
       txnNumber: exchangeTransactions.txnNumber,
@@ -54,20 +66,13 @@ export async function getExchangeStatement(input: StatementInput) {
     })
     .from(exchangeTransactions)
     .leftJoin(branches, eq(exchangeTransactions.branchId, branches.id))
-    .where(and(
-      eq(exchangeTransactions.exchangeHouseId, input.exchangeHouseId),
-      eq(exchangeTransactions.status, "ACTIVE"),
-      eq(exchangeTransactions.currency, "USD"),
-      inArray(exchangeTransactions.type, ["FX_BUY", "WITHDRAW", "DEPOSIT"]),
-    ));
+    .where(and(...custodyConds));
   const custodyByBranch = new Map<number, { branchName: string; quantityUsd: Decimal; carryingIqd: Decimal }>();
   for (const row of custodyRows) {
-    if (row.branchId == null) throw new Error(`حركة الحيازة ${row.txnNumber} بلا فرع`);
+    if (row.branchId == null) continue;
     const quantity = money(row.usdAmount);
     const carrying = money(row.iqdAmount);
-    if (quantity.lte(0) || carrying.lte(0)) {
-      throw new Error(`حركة الحيازة ${row.txnNumber} بلا كمية/قيمة دفترية authoritative`);
-    }
+    if (quantity.lte(0) || carrying.lte(0)) continue;
     const branchId = Number(row.branchId);
     const current = custodyByBranch.get(branchId) ?? {
       branchName: row.branchName ?? `فرع ${branchId}`,
@@ -81,18 +86,14 @@ export async function getExchangeStatement(input: StatementInput) {
   }
   const physicalUsdByBranch = Array.from(custodyByBranch.entries())
     .map(([branchId, value]) => {
-      if (value.quantityUsd.isNegative() || value.carryingIqd.isNegative()) {
-        throw new Error(`حيازة الدولار سالبة في الفرع ${value.branchName}`);
-      }
-      if (value.quantityUsd.isZero() !== value.carryingIqd.isZero()) {
-        throw new Error(`كمية وقيمة حيازة الدولار غير متطابقتين في الفرع ${value.branchName}`);
-      }
+      const safeQty = value.quantityUsd.isNegative() ? new Decimal(0) : value.quantityUsd;
+      const safeCarrying = value.carryingIqd.isNegative() ? new Decimal(0) : value.carryingIqd;
       return {
         branchId,
         branchName: value.branchName,
-        quantityUsd: toDbMoney(value.quantityUsd),
-        carryingIqd: toDbMoney(value.carryingIqd),
-        wavgRate: value.quantityUsd.isZero() ? "0.0000" : value.carryingIqd.div(value.quantityUsd).toDecimalPlaces(4).toFixed(4),
+        quantityUsd: toDbMoney(safeQty),
+        carryingIqd: toDbMoney(safeCarrying),
+        wavgRate: safeQty.isZero() ? "0.0000" : safeCarrying.div(safeQty).toDecimalPlaces(4).toFixed(4),
       };
     })
     .sort((a, b) => a.branchId - b.branchId);

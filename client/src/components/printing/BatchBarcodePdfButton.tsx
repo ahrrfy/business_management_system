@@ -7,6 +7,7 @@
 
 import { useState } from "react";
 import { trpc } from "@/lib/trpc";
+import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAccess";
 import { downloadBatchBarcodePdf } from "@/lib/printing/barcodePdf";
 import type { LabelSize } from "@/lib/printing/print";
 import { Button } from "@/components/ui/button";
@@ -42,6 +43,17 @@ export interface BatchBarcodePdfButtonProps {
   className?: string;
 }
 
+function stripDupUnit(name?: string | null, unit?: string | null): string | null {
+  const u = (unit ?? "").trim();
+  if (!u) return null;
+  const n = (name ?? "").trim();
+  if (!n) return u;
+  const escaped = u.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?:^|[\\s·.,،\\-—_/\\\\|()[\\]])${escaped}(?:$|[\\s·.,،\\-—_/\\\\|()[\\]])`).test(n)
+    ? null
+    : u;
+}
+
 export function BatchBarcodePdfButton({
   items,
   size,
@@ -51,6 +63,8 @@ export function BatchBarcodePdfButton({
   disabled = false,
   className,
 }: BatchBarcodePdfButtonProps) {
+  const { can } = useCatalogPeopleOperationAccess();
+  const canGenerate = can("catalog.generateBarcodeBatchPdf");
   const [isDownloading, setIsDownloading] = useState(false);
   const generateBatchMut = trpc.catalog.generateBarcodeBatchPdf.useMutation();
 
@@ -61,7 +75,7 @@ export function BatchBarcodePdfButton({
   const hasItems = validItems.length > 0;
 
   const handleDownload = (layout: "individual_pages" | "a4_grid" = "individual_pages") => {
-    if (!hasItems) return;
+    if (!canGenerate || !hasItems) return;
 
     downloadBatchBarcodePdf(
       async (input) => {
@@ -75,7 +89,7 @@ export function BatchBarcodePdfButton({
         items: validItems.map((item) => ({
           barcode: item.barcode,
           productName: showName ? item.productName : null,
-          unitName: showName ? item.unitName : null,
+          unitName: showName ? stripDupUnit(item.productName, item.unitName) : null,
           retailPrice: showPrice ? item.price : null,
           brand: showName ? item.brand : null,
           modelName: showName ? item.modelName : null,
@@ -96,7 +110,7 @@ export function BatchBarcodePdfButton({
         type="button"
         variant="outline"
         onClick={() => handleDownload("individual_pages")}
-        disabled={disabled || !hasItems || isDownloading}
+        disabled={!canGenerate || disabled || !hasItems || isDownloading}
         title={`تحميل ملف PDF يضم كل الملصقات (${totalLabels} ملصق)`}
         className="rounded-e-none gap-1.5"
       >
@@ -113,7 +127,7 @@ export function BatchBarcodePdfButton({
           <Button
             type="button"
             variant="outline"
-            disabled={disabled || !hasItems || isDownloading}
+            disabled={!canGenerate || disabled || !hasItems || isDownloading}
             aria-label="خيارات تصدير PDF للدفعة"
             title="خيارات تصدير PDF"
             className="rounded-s-none border-s-0 px-2"

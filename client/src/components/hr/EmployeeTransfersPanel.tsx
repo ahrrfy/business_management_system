@@ -180,9 +180,9 @@ export function EmployeeTransfersPanel({
                       </span>
                     </TableCell>
                     <TableCell>
-                      {t.status === "PENDING" && (
+                      {(t.status === "PENDING" || t.status === "APPROVED") && (
                         <div className="flex flex-wrap items-center gap-1">
-                          {canReview && (
+                          {t.status === "PENDING" && canReview && (
                             <>
                               <Button
                                 variant="ghost"
@@ -221,13 +221,19 @@ export function EmployeeTransfersPanel({
                               const ok = await confirm({
                                 variant: "danger",
                                 title: "إلغاء قرار النقل",
-                                description: `سيُلغى طلب النقل رقم (${t.decisionNumber}) قبل الاعتماد والنفاذ.`,
-                                confirmText: "إلغاء الطلب",
+                                description:
+                                  t.status === "APPROVED"
+                                    ? `سيُلغى قرار النقل المجدول رقم (${t.decisionNumber}) قبل تاريخ نفاذه.`
+                                    : `سيُلغى طلب النقل رقم (${t.decisionNumber}) قبل الاعتماد والنفاذ.`,
+                                confirmText: "إلغاء القرار",
                               });
                               if (!ok) return;
                               cancelTransferMut.mutate({
                                 id: t.id,
-                                reason: "أُلغي طلب النقل قبل الاعتماد",
+                                reason:
+                                  t.status === "APPROVED"
+                                    ? "أُلغي قرار النقل المجدول قبل نفاذه"
+                                    : "أُلغي طلب النقل قبل الاعتماد",
                               });
                             }}
                           >

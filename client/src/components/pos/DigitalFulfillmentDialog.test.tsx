@@ -4,6 +4,10 @@ import { describe, expect, it } from "vitest";
 const dialog = readFileSync(new URL("./DigitalFulfillmentDialog.tsx", import.meta.url), "utf8");
 const pos = readFileSync(new URL("../../pages/POS.tsx", import.meta.url), "utf8");
 const reception = readFileSync(new URL("../../pages/Reception.tsx", import.meta.url), "utf8");
+const receptionDigitalValidation = readFileSync(
+  new URL("../reception/ReceptionDigitalValidation.ts", import.meta.url),
+  "utf8",
+);
 const receptionDialogsHost = readFileSync(new URL("../reception/ReceptionDialogsHost.tsx", import.meta.url), "utf8");
 const receptionCartEditing = readFileSync(new URL("../reception/useReceptionCartEditing.tsx", import.meta.url), "utf8");
 const advancedInvoice = readFileSync(new URL("../../pages/SalesInvoiceNew.tsx", import.meta.url), "utf8");
@@ -32,10 +36,11 @@ describe("نافذة تنفيذ الكروت — سبب فشل التثبيت ا
     expect(dialog).toContain("الصافي المحصّل {fmtAr(it.chargeAmount)}");
   });
 
-  it("يدعم POS قبض CARD لسلة رقمية بربط محاولة الدفع المؤكدة مع النية", () => {
-    expect(pos).toContain('if (activeTab.method !== "CASH" && activeTab.method !== "CARD")');
+  it("يدعم POS قبض CARD والبيع بالآجل CREDIT لسلة رقمية بربط محاولة الدفع المؤكدة مع النية", () => {
+    expect(pos).toContain('if (!isDigitalCredit && activeTab.method !== "CASH" && activeTab.method !== "CARD")');
     expect(pos).toContain("externalPaymentAttemptId: activeTab.externalPayment!.attemptId!");
     expect(pos).toContain('!(cartHasDigital && (isSplitPayment || (activeTab.method !== "CASH" && activeTab.method !== "CARD")))');
+    expect(pos).toContain("(!cartHasDigital || paidD.eq(0))");
   });
 });
 
@@ -53,8 +58,9 @@ describe("تكامل بيع الكروت — الاستقبال والفاتور
   });
 
   it("يحفظ الاستقبال بيانات الكرت ويجهّز نيّة RECEPTION قبل التثبيت", () => {
-    expect(reception).toContain('sourceType: "RECEPTION"');
-    expect(reception).toContain("toDigitalPrepareLine");
+    expect(reception).toContain("buildReceptionDigitalCheckoutPayload({");
+    expect(`${reception}\n${receptionDigitalValidation}`).toContain('sourceType: "RECEPTION"');
+    expect(`${reception}\n${receptionDigitalValidation}`).toContain("toDigitalPrepareLine");
     expect(receptionCartEditing).toMatch(
       /captureDigitalReceptionCartLines\(\s*basket,\s*branchId,?\s*\)/,
     );

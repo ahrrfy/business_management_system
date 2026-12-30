@@ -73,6 +73,7 @@ export interface HeldSaleOrder {
   deliveryFree?: boolean | null;
   deliveryWaivedAmount?: string | null;
   heldDeliveryFee?: string | null;
+  extraCharges?: Receipt["extraCharges"] | null;
   lines: Array<{
     id: number;
     variantId: number;
@@ -119,7 +120,7 @@ export function HeldOrdersDrawer({
 
   // حالة حوار الإلغاء والاسترداد المالي للطلب المحجوز
   const [selectedForCancel, setSelectedForCancel] = useState<HeldSaleOrder | null>(null);
-  const [cancelRefundMethod, setCancelRefundMethod] = useState<"CASH" | "CARD">("CASH");
+  const [cancelRefundMethod, setCancelRefundMethod] = useState<"CASH" | "CARD" | "TRANSFER" | "WALLET" | "CHECK" | "MIXED">("CASH");
   const [cancelRef, setCancelRef] = useState("");
   const [cancelReason, setCancelReason] = useState("");
 
@@ -279,7 +280,14 @@ export function HeldOrdersDrawer({
             ? round2(totalDec.minus(cumulativePaidDec))
             : D(0);
           const currentMethodLabel =
-            activeMethod === "CASH" ? "نقدي" : activeMethod === "CARD" ? "بطاقة" : "تحويل";
+            activeMethod === "CASH"
+              ? "نقدي"
+              : activeMethod === "CARD"
+                ? "بطاقة"
+                : activeMethod === "WALLET"
+                  ? "محفظة إلكترونية"
+                  : "تحويل";
+          const totalHeldFeeDec = round2(D(order.heldDeliveryFee || 0).plus(feeCollectedDec));
           const rec: Receipt = {
             invoiceId: order.id,
             invoiceNumber: order.invoiceNumber,
@@ -315,11 +323,20 @@ export function HeldOrdersDrawer({
                 ]
               : undefined,
             isCredit: remainingAfterDec.gt(0),
+            ...(totalHeldFeeDec.gt(0) ? { heldDeliveryFee: totalHeldFeeDec.toFixed(2) } : {}),
+            ...(order.extraCharges ? { extraCharges: order.extraCharges } : {}),
           };
-          await printAuthorizedReceipt(rec, true);
+          const printRes = await printAuthorizedReceipt(rec, true);
+          if (!printRes.ok) {
+            notify.err("تم التحصيل بنجاح، لكن تعذّرت طباعة الإيصال — تحقق من صلاحية إعادة الطباعة أو الطابعة");
           }
-        } catch {
+          }
+        } catch (printErr) {
           releaseReservedPrintWindow();
+          notify.err(
+            printErr instanceof Error ? printErr.message : "تعذّرت طباعة الإيصال بعد التحصيل",
+            "تنبيه الطباعة",
+          );
         }
       } else {
         releaseReservedPrintWindow();
@@ -340,19 +357,36 @@ export function HeldOrdersDrawer({
   const orders = useMemo(() => {
     const list = (heldQ.data ?? []) as HeldSaleOrder[];
     if (!search.trim()) return list;
-    const q = search.trim().toLowerCase();
+    const toLatinDigits = (s: string) =>
+      s
+        .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+        .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0));
+    const normPhone = (s: string) =>
+      toLatinDigits(s)
+        .replace(/[\s\-()]/g, "")
+        .replace(/^(?:\+?964|00964)/, "0");
+    const q = toLatinDigits(search.trim()).toLowerCase();
+    const qPhone = normPhone(search.trim());
     return list.filter(
       (o) =>
         o.invoiceNumber.toLowerCase().includes(q) ||
         o.customerDisplayName.toLowerCase().includes(q) ||
-        o.customerDisplayPhone.includes(q) ||
-        (o.notes && o.notes.toLowerCase().includes(q)),
+        normPhone(o.customerDisplayPhone).includes(qPhone) ||
+        (o.notes && toLatinDigits(o.notes).toLowerCase().includes(q)),
     );
   }, [heldQ.data, search]);
 
   function handleCancelOrder(order: HeldSaleOrder) {
     setSelectedForCancel(order);
-    setCancelRefundMethod(order.paymentMethod === "CARD" ? "CARD" : "CASH");
+    const origMethod = order.paymentMethod;
+    setCancelRefundMethod(
+      origMethod === "TRANSFER" ||
+        origMethod === "WALLET" ||
+        origMethod === "CHECK" ||
+        origMethod === "MIXED"
+        ? origMethod
+        : order.paymentMethod === "CARD" ? "CARD" : "CASH",
+    );
     setCancelRef("");
     setCancelReason("إلغاء بطلب من الزبون في كاشير الطباعة");
   }
@@ -907,6 +941,28 @@ export function HeldOrdersDrawer({
                     >
                       <CardBrandLogos size="sm" pill={cancelRefundMethod === "CARD"} />
                       بطاقة
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCancelRefundMethod("TRANSFER")}
+                      className={`flex h-9 items-center justify-center rounded-lg border text-xs font-bold transition-all ${
+                        cancelRefundMethod === "TRANSFER"
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "border-border bg-background text-foreground"
+                      }`}
+                    >
+                      تحويل بنكي
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCancelRefundMethod("WALLET")}
+                      className={`flex h-9 items-center justify-center rounded-lg border text-xs font-bold transition-all ${
+                        cancelRefundMethod === "WALLET"
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "border-border bg-background text-foreground"
+                      }`}
+                    >
+                      محفظة إلكترونية
                     </button>
                   </div>
                 </div>

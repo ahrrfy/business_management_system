@@ -3,10 +3,15 @@
  * Each provider maps to exactly one supplier in the system.
  */
 import { TRPCError } from "@trpc/server";
-import { and, eq, isNotNull } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import {
   digitalOfferings,
   digitalProviders,
+  digitalSaleIntentItems,
+  digitalSaleIntents,
+  digitalWalletReconciliations,
+  digitalWallets,
+  digitalWalletTransactions,
   suppliers,
 } from "../../../drizzle/schema";
 import { appErrorMessage } from "../../../shared/errors";
@@ -123,6 +128,24 @@ export async function createProvider(
     throw new TRPCError({ code: "BAD_REQUEST", message: "المورّد معطَّل — فعّله أولاً" });
   }
 
+  // حارس منع تكرار تسجيل نفس المورّد كمزوّد بطاقات (بدل خطأ ER_DUP_ENTRY الخام)
+  const [existingBySupplier] = await tx
+    .select({ id: digitalProviders.id })
+    .from(digitalProviders)
+    .where(eq(digitalProviders.supplierId, input.supplierId))
+    .for("update")
+    .limit(1);
+  if (existingBySupplier) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: "تعذّر إضافة مزوّد مكرّر",
+        why: `المورّد «${supplier.name}» مسجّل بالفعل كمزوّد بطاقات رقمية (#${existingBySupplier.id})`,
+        doThis: "استخدم سجل المزوّد القائم أو عدّل إعداداته بدلاً من إنشاء سجل مكرر",
+      }),
+    });
+  }
+
   const logoUrl = normalizeAndValidateImageDataUrl(input.logoUrl) ?? null;
 
   const result = await tx.insert(digitalProviders).values({
@@ -195,6 +218,105 @@ export async function updateProvider(
     set.lowBalanceThreshold = toDbMoney(threshold);
   }
   if (input.isActive !== undefined) {
+    if (existing.isActive && !input.isActive) {
+      const [walletBlocker] = await tx
+        .select({
+          id: digitalWallets.id,
+          name: digitalWallets.name,
+          currentBalance: digitalWallets.currentBalance,
+          reservedBalance: digitalWallets.reservedBalance,
+        })
+        .from(digitalWallets)
+        .where(
+          and(
+            eq(digitalWallets.providerId, input.id),
+            sql`(${digitalWallets.currentBalance} <> 0 OR ${digitalWallets.reservedBalance} <> 0)`,
+          ),
+        )
+        .limit(1);
+      if (walletBlocker) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "تعذّر تعطيل المزوّد",
+            why: `محفظة «${walletBlocker.name}» التابعة للمزوّد ما يزال فيها رصيد أو مبالغ محجوزة`,
+            doThis: "صفّر رصيد المحافظ وأنهِ المبالغ المحجوزة قبل تعطيل المزوّد",
+          }),
+        });
+      }
+
+      const [pendingWalletTx] = await tx
+        .select({ id: digitalWalletTransactions.id })
+        .from(digitalWalletTransactions)
+        .innerJoin(digitalWallets, eq(digitalWalletTransactions.walletId, digitalWallets.id))
+        .where(
+          and(
+            eq(digitalWallets.providerId, input.id),
+            eq(digitalWalletTransactions.status, "PENDING_APPROVAL"),
+          ),
+        )
+        .limit(1);
+      if (pendingWalletTx) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "تعذّر تعطيل المزوّد",
+            why: `توجد حركة محفظة تنتظر الاعتماد (#${pendingWalletTx.id}) على إحدى محافظ المزوّد`,
+            doThis: "احسم الحركات المعلّقة أولاً ثم أعد محاولة تعطيل المزوّد",
+          }),
+        });
+      }
+
+      const [openVariance] = await tx
+        .select({ id: digitalWalletReconciliations.id })
+        .from(digitalWalletReconciliations)
+        .innerJoin(digitalWallets, eq(digitalWalletReconciliations.walletId, digitalWallets.id))
+        .where(
+          and(
+            eq(digitalWallets.providerId, input.id),
+            eq(digitalWalletReconciliations.status, "VARIANCE_OPEN"),
+          ),
+        )
+        .limit(1);
+      if (openVariance) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "تعذّر تعطيل المزوّد",
+            why: `يوجد فرق مطابقة مفتوح (#${openVariance.id}) على إحدى محافظ المزوّد`,
+            doThis: "عالج فرق المطابقة المفتوح من تبويب «عمليات تحتاج معالجة» قبل تعطيل المزوّد",
+          }),
+        });
+      }
+
+      const [unsettledIntent] = await tx
+        .select({ id: digitalSaleIntents.id })
+        .from(digitalSaleIntentItems)
+        .innerJoin(digitalSaleIntents, eq(digitalSaleIntentItems.intentId, digitalSaleIntents.id))
+        .where(
+          and(
+            eq(digitalSaleIntentItems.providerId, input.id),
+            inArray(digitalSaleIntents.status, [
+              "PREPARED",
+              "EXECUTING",
+              "EXECUTED",
+              "NEEDS_REVIEW",
+              "WRITEOFF_PENDING",
+            ]),
+          ),
+        )
+        .limit(1);
+      if (unsettledIntent) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "تعذّر تعطيل المزوّد",
+            why: `توجد عملية إصدار بطاقة غير محسومة (#${unsettledIntent.id}) مرتبطة بهذا المزوّد`,
+            doThis: "أكمل أو عالج العمليات المعلّقة المرتبطة بالمزوّد قبل تعطيله",
+          }),
+        });
+      }
+    }
     set.isActive = input.isActive;
   }
   const normalizedLogo = normalizeAndValidateImageDataUrl(input.logoUrl);
@@ -291,6 +413,8 @@ export async function listProviders(db: DB) {
       id: digitalProviders.id,
       supplierId: digitalProviders.supplierId,
       supplierName: suppliers.name,
+      supplierPhone: suppliers.phone,
+      currentBalance: suppliers.currentBalance,
       providerType: digitalProviders.providerType,
       settlementMode: digitalProviders.settlementMode,
       recognitionMode: digitalProviders.recognitionMode,
@@ -325,6 +449,7 @@ export async function getProvider(db: DB, id: number) {
       supplierId: digitalProviders.supplierId,
       supplierName: suppliers.name,
       supplierPhone: suppliers.phone,
+      currentBalance: suppliers.currentBalance,
       providerType: digitalProviders.providerType,
       settlementMode: digitalProviders.settlementMode,
       recognitionMode: digitalProviders.recognitionMode,

@@ -4,7 +4,7 @@ import { z } from "zod";
 import { eq } from "drizzle-orm";
 import { channelIntegrations, waHubSettings } from "../../drizzle/schema";
 import { getDb, type Tx } from "../db";
-import { adminProcedure, managerProcedure, router } from "../trpc";
+import { adminProcedure, branchScopedProcedure, managerProcedure, requireModule, router } from "../trpc";
 import {
   deleteIntegration,
   listIntegrations,
@@ -228,9 +228,10 @@ export const integrationRouter = router({
     }),
 
   templates: router({
-    /** قراءة القوالب — managerProcedure (المدير يحتاج رؤيتها لإرسال حملة/تذكير)؛ المزامنة/الكتابة
-     *  تبقى adminProcedure (integrationRouter.syncTemplates أعلاه). */
-    list: managerProcedure
+    /** قراءة القوالب — متاحة لكل موظف لديه صلاحية قراءة القنوات (channels: READ) ليتمكن
+     *  الكاشير والاستقبال ومندوب المبيعات من استخدام منتقي القوالب عند إغلاق نافذة الـ٢٤ ساعة. */
+    list: branchScopedProcedure
+      .use(requireModule("channels", "READ"))
       .input(
         z
           .object({

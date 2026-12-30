@@ -18,6 +18,8 @@ import {
 import type { Tx } from "../../db";
 import { extractInsertId } from "../../lib/insertId";
 import { escLike } from "../../lib/sqlLike";
+import { normalizeSearchText } from "@shared/searchNormalize";
+import { baghdadToday } from "../businessDay";
 import { idempotencyHash, payloadHashMatches } from "../idempotency";
 import { requireDb, withTx, type Actor } from "../tx";
 import {
@@ -680,18 +682,20 @@ function opportunityConditions(
     conditions.push(
       lt(
         salesOpportunities.expectedCloseDate,
-        new Date().toISOString().slice(0, 10),
+        baghdadToday(),
       ),
     );
   }
   const q = filters.q?.trim();
   if (q) {
     const needle = `%${escLike(q)}%`;
+    const norm = normalizeSearchText(q);
     conditions.push(
       or(
         like(salesOpportunities.opportunityNumber, needle),
         like(salesOpportunities.title, needle),
         like(customers.name, needle),
+        norm ? like(customers.searchNorm, `%${escLike(norm)}%`) : undefined,
         like(salesLeads.contactName, needle),
       ),
     );

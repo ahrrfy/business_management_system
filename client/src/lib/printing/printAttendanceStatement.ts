@@ -332,13 +332,13 @@ export function printAttendanceStatement(d: AttendanceStatementData, days: State
       )
       .join("")}
   </div>
-  <div style="margin-top:10px;font-size:9.75px;color:#8B8E89">كشفُ احتسابٍ من سجلّ البصمات — الصرف عبر مسيّر الرواتب الشهري باعتماده المزدوج.</div>`;
+  <div style="margin-top:10px;font-size:10px;color:#333">كشفُ احتسابٍ من سجلّ البصمات — الصرف عبر مسيّر الرواتب الشهري باعتماده المزدوج.</div>`;
 
   const body = `${pageBodyOpen()}${header}${cards}${table}${otNote}${exemptNote}${frozenNote}${advancesHtml}${reviewNote}${grand}${tafqit}${signatures}${pageBodyClose()}${pageFooter(
     d.settings,
-    { rightText: `REF ATT/${d.period}/EMP-${d.employeeId}` },
+    { rightText: `المرجع: حضور ${d.period} · موظف ${d.employeeId}` },
   )}`;
-  return openPrintWindow(wrapA4Doc(`كشف حضور ${d.employeeName} — ${d.period}`, body));
+  return openPrintWindow(wrapA4Doc(`كشف حضور ${d.employeeName} — ${d.period}`, body, { orientation: "landscape" }));
 }
 
 export function buildAttendanceStatementThermalDoc(

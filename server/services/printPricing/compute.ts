@@ -178,8 +178,9 @@ export function computePrintEstimate(
         message: "لا يوجد سعر وجه مضبوط لهذا المقاس والنمط — أضِفه في إعدادات تسعير الطباعة أولاً.",
       });
     }
-    sheets = input.copies * input.pagesPerCopy;
-    faces = sheets * input.sides;
+    // في الطباعة بوجهين (sides = 2): كل صفحتين تُطبعان على ورقة واحدة (ورقة واحدة = وجهان).
+    sheets = input.copies * Math.ceil(input.pagesPerCopy / input.sides);
+    faces = input.copies * input.pagesPerCopy;
     units = input.copies;
 
     // كلفة الطباعة (الورق مشمول في سعر الوجه).

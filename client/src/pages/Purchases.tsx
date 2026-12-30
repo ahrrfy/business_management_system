@@ -1,9 +1,7 @@
-import { purchasePaymentEvidencePrintText } from "@/components/purchases/PurchasePaymentEvidence";
 import { getPurchaseSettlement, getPurchaseSettlementIntentLabel } from "@shared/purchaseSettlement";
 import { Link, useLocation } from "wouter";
 import { seedReceivedPurchaseLabels } from "@/lib/labelQueueSeed";
 import { balanceOptionText } from "@/components/BalanceBadge";
-import { allocateLineTax } from "@/components/invoice";
 import { PurchaseIntegrityPanel } from "@/components/purchases/PurchaseIntegrityPanel";
 import { PurchaseCancellationDialog } from "@/components/purchases/PurchaseCancellationDialog";
 import { PurchaseDetailDrawer } from "@/components/purchases/PurchaseDetailDrawer";
@@ -27,11 +25,13 @@ import { useUrlFilters } from "@/hooks/useUrlFilters";
 import { confirm } from "@/lib/confirm";
 import { fmtDate } from "@/lib/date";
 import { fetchAllPaged } from "@/lib/fetchAllRows";
-import { D, fmt, round2 } from "@/lib/money";
+import { D, fmt } from "@/lib/money";
 import { notify } from "@/lib/notify";
-import { CO } from "@/lib/printing/brand";
-import { printPurchaseInvoiceV2 } from "@/lib/printing/printTemplatesV2";
-import { qrCodeSvg } from "@/lib/printing/qr";
+import {
+  printPurchaseOrderA4,
+  printPurchaseOrderThermal,
+  printPurchasesRegister,
+} from "@/components/purchases/purchaseListPrint";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { buildOperationalContactMessage } from "@/lib/whatsapp";
 import { AlertTriangle, CheckCircle2 } from "lucide-react";
@@ -416,76 +416,8 @@ export default function Purchases() {
   }
 
   // طباعة أمر الشراء من القائمة: نجلب التفاصيل (purchases.get) ثم نطبع بالقالب عالي الدقّة V2
-  // (gap-audit ٥/٧: printPurchaseInvoiceV2 كان مكتوباً في PR #140 بلا مستهلِك — رُبط هنا).
   async function printOrder(purchaseOrderId: number) {
-    try {
-      const d = await utils.purchases.get.fetch({ purchaseOrderId });
-      if (!d) {
-        notify.err("تعذّر جلب أمر الشراء");
-        return;
-      }
-      const costHidden = d.total == null;
-      const isUsd = d.agreedCurrency === "USD";
-      const settlement = getPurchaseSettlement({
-        ...d,
-        agreedCurrency: "IQD",
-      });
-      const taxShares = costHidden
-        ? d.items.map(() => "0")
-        : allocateLineTax(
-            d.items.map((it) => ({ total: String(it.total ?? "0") })),
-            String(d.taxAmount ?? "0"),
-            round2(D(d.subtotal ?? "0")).toFixed(2),
-          );
-      const statusColor =
-        d.status === "RECEIVED" || d.status === "SHORT_CLOSED"
-          ? "#0D6B52"
-          : d.status === "CANCELLED"
-            ? "#8A1F11"
-            : "#92400E";
-      // QR حقيقي ببيانات الأمر (مع احترام إخفاء الكلفة لمن لا يملك صلاحيتها).
-      const qrSvg = await qrCodeSvg(
-        [
-          CO.sub,
-          `أمر شراء: ${d.poNumber}`,
-          ...(costHidden ? [] : [`الإجمالي: ${isUsd && d.usdTotal != null ? `$${fmt(d.usdTotal)}` : `${fmt(d.total ?? 0)} د.ع`}`]),
-        ].join("\n"),
-        { size: 88, margin: 1 },
-      ).catch(() => "");
-      printPurchaseInvoiceV2({
-        qrSvg: qrSvg || null,
-        invoiceNumber: d.poNumber,
-        invoiceDate: d.orderDate as unknown as string | null,
-        statusLabel: costHidden
-          ? `${PO_STATUS[d.status] ?? d.status} · ${settlement.intentLabel}`
-          : `${PO_STATUS[d.status] ?? d.status} · ${settlement.intentLabel} · ${settlement.statusLabel}${settlement.requiresReview ? " · يحتاج مراجعة دليل السداد" : ""}`,
-        statusColor,
-        supplierName: d.supplierName,
-        paymentMethod: costHidden ? undefined : purchasePaymentEvidencePrintText(d),
-        agreedCurrency: d.agreedCurrency ?? "IQD",
-        agreedRate: costHidden ? null : (d.agreedRate ?? null),
-        usdTotal: costHidden ? null : (d.usdTotal ?? null),
-        items: d.items.map((it, index) => ({
-          productName: it.productName ?? "",
-          unitName: it.unitName,
-          quantity: it.quantity,
-          unitPrice: costHidden ? "—" : (it.unitPrice ?? "0"),
-          taxAmount: costHidden ? null : (taxShares[index] ?? "0"),
-          total: costHidden ? "—" : (it.total ?? "0"),
-          barcode: it.barcode ?? it.sku ?? null,
-        })),
-        subtotal: costHidden ? "—" : (d.subtotal ?? "0"),
-        taxAmount: costHidden ? null : (d.taxAmount ?? "0"),
-        taxRate: Number(d.taxRatePercent ?? 0),
-        total: costHidden ? "—" : (d.total ?? "0"),
-        paidAmount: costHidden ? undefined : settlement.paidAmount,
-        remainingAmount: costHidden ? undefined : settlement.remainingAmount,
-        returnedAmount: costHidden ? undefined : settlement.returnedAmount,
-        recognizedAmount: costHidden ? undefined : settlement.invoiceTotalAmount,
-      });
-    } catch (e) {
-      notify.err(e);
-    }
+    await printPurchaseOrderA4(utils, purchaseOrderId, PO_STATUS, me.data?.name ?? null);
   }
 
   async function openReceivedBarcodeLabels(purchaseOrderId: number) {
@@ -524,6 +456,8 @@ export default function Purchases() {
             }}
             activeFilterCount={activeFilterCount}
             onResetFilters={resetF}
+            onPrint={() => printPurchasesRegister(rows, PO_STATUS)}
+            printDisabled={rows.length === 0}
             filters={
               <>
                 {/* E (١٢/٨): FilterField يُظهر التسمية دائماً — Placeholder وحده يختفي عند الاختيار
@@ -1102,9 +1036,16 @@ export default function Purchases() {
                         {
                           key: "print",
                           kind: "print",
-                          label: "طباعة أمر الشراء",
+                          label: "أمر شراء A4",
                           onSelect: () => void printOrder(p.id),
                           gate: { module: "purchases", level: "READ" , operations: ["purchases.get"] },
+                        },
+                        {
+                          key: "print-80mm",
+                          kind: "print",
+                          label: "إيصال 80مم",
+                          onSelect: () => void printPurchaseOrderThermal(utils, p.id, PO_STATUS),
+                          gate: { module: "purchases", level: "READ", operations: ["purchases.get"] },
                         },
                         {
                           key: "barcode-labels",

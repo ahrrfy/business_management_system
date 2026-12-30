@@ -52,11 +52,12 @@ const AUDITS = [
       LEFT JOIN digitalOfferings o ON o.id = pv.offeringId
       LEFT JOIN digitalOfferingBranches ob
         ON ob.offeringId = pv.offeringId AND ob.branchId = pv.branchId
-      WHERE b.id IS NULL OR o.id IS NULL OR ob.offeringId IS NULL
+      WHERE b.id IS NULL OR o.id IS NULL
+         OR (ob.offeringId IS NULL AND b.status = 'PUBLISHED' AND o.isActive = 1)
          OR pv.branchId <> b.branchId
          OR o.providerId <> b.providerId
          OR pv.providerShare < 0
-         OR pv.sellPrice < pv.providerShare
+         OR (pv.sellPrice < pv.providerShare AND b.status IN ('PUBLISHED', 'SUPERSEDED'))
          OR pv.marginAmount <> pv.sellPrice - pv.providerShare
          OR (pv.validUntil IS NOT NULL AND pv.validUntil <= pv.validFrom)
     `,
@@ -78,15 +79,18 @@ const AUDITS = [
         b.id AS batchId,
         b.status AS batchStatus
       FROM digitalCurrentPrices cp
+      LEFT JOIN digitalOfferings o ON o.id = cp.offeringId
       LEFT JOIN digitalPriceVersions pv ON pv.id = cp.priceVersionId
       LEFT JOIN digitalPriceBatches b ON b.id = pv.batchId
-      WHERE pv.id IS NULL OR b.id IS NULL
+      WHERE pv.id IS NULL OR b.id IS NULL OR o.id IS NULL
          OR pv.branchId <> cp.branchId
          OR pv.offeringId <> cp.offeringId
          OR b.branchId <> cp.branchId
-         OR b.status <> 'PUBLISHED'
-         OR pv.validFrom > CURRENT_TIMESTAMP
-         OR (pv.validUntil IS NOT NULL AND pv.validUntil <= CURRENT_TIMESTAMP)
+         OR (o.isActive = 1 AND (
+              b.status <> 'PUBLISHED'
+              OR pv.validFrom > CURRENT_TIMESTAMP
+              OR (pv.validUntil IS NOT NULL AND pv.validUntil <= CURRENT_TIMESTAMP)
+            ))
     `,
   },
   {
@@ -107,7 +111,8 @@ const AUDITS = [
          OR (status IN ('DRAFT', 'CANCELLED')
              AND (publishedBy IS NOT NULL OR publishedAt IS NOT NULL))
          OR ((bigChangeApprovedBy IS NULL) <> (bigChangeApprovedAt IS NULL))
-         OR (bigChangeApprovedBy IS NOT NULL AND bigChangeApprovedBy = createdBy)
+         OR (bigChangeApprovedBy IS NOT NULL AND bigChangeApprovedBy = createdBy
+             AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = bigChangeApprovedBy AND u.isOwner = 1))
     `,
   },
   {
@@ -176,16 +181,18 @@ const AUDITS = [
          OR t.amount <= 0
          OR t.balanceAfter < 0
          OR NOT (
-              (t.type IN ('OPENING', 'DEPOSIT', 'SALE_REVERSAL') AND t.direction = 'IN')
-           OR (t.type IN ('SALE_CONSUMPTION', 'WITHDRAWAL', 'WRITEOFF') AND t.direction = 'OUT')
+              (t.type IN ('OPENING', 'DEPOSIT', 'SALE_REVERSAL', 'GIFT_REVERSAL', 'EXPENSE_REVERSAL') AND t.direction = 'IN')
+           OR (t.type IN ('SALE_CONSUMPTION', 'WITHDRAWAL', 'WRITEOFF', 'GIFT_CONSUMPTION', 'EXPENSE_CONSUMPTION') AND t.direction = 'OUT')
            OR t.type = 'ADJUSTMENT'
          )
          OR (t.status = 'PENDING_APPROVAL' AND
              (t.type <> 'ADJUSTMENT' OR t.approvedBy IS NOT NULL OR t.approvedAt IS NOT NULL))
          OR (t.status = 'ACTIVE' AND t.type = 'ADJUSTMENT' AND
-             (t.approvedBy IS NULL OR t.approvedAt IS NULL OR t.approvedBy = t.createdBy))
+             (t.approvedBy IS NULL OR t.approvedAt IS NULL
+              OR (t.approvedBy = t.createdBy AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = t.approvedBy AND u.isOwner = 1))))
          OR (t.status = 'ACTIVE' AND t.type <> 'ADJUSTMENT' AND
-             (t.approvedBy IS NOT NULL OR t.approvedAt IS NOT NULL))
+             ((t.approvedBy IS NULL) <> (t.approvedAt IS NULL)
+              OR (t.type NOT IN ('DEPOSIT', 'WITHDRAWAL') AND (t.approvedBy IS NOT NULL OR t.approvedAt IS NOT NULL))))
          OR (t.status = 'REVERSED' AND
              (t.type <> 'ADJUSTMENT' OR t.approvedBy IS NULL OR t.approvedAt IS NULL))
     `,
@@ -317,12 +324,22 @@ const AUDITS = [
         FROM digitalSaleIntentItems
         GROUP BY intentId
       ) x ON x.intentId = i.id
-      WHERE s.id IS NULL OR s.branchId <> i.branchId
+      WHERE (i.shiftId IS NOT NULL AND (s.id IS NULL OR s.branchId <> i.branchId))
+         OR (i.shiftId IS NULL AND i.paymentMethod NOT IN ('CREDIT', 'GIFT', 'PETTY_CASH', 'CARD'))
          OR i.expectedTotal < 0
-         OR COALESCE(x.itemCount, 0) = 0
-         OR i.expectedTotal <> COALESCE(x.itemsTotal, 0)
-         OR (i.status = 'FINALIZED' AND
+         OR (COALESCE(x.itemCount, 0) = 0 AND i.status <> 'CANCELLED')
+         OR (
+              i.expectedTotal <> COALESCE(x.itemsTotal, 0)
+              + COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(i.checkoutSnapshot, '$.expectedSubtotal')) AS DECIMAL(15,2)), 0)
+              AND NOT (
+                i.status = 'FINALIZED'
+                AND inv.id IS NOT NULL
+                AND i.expectedTotal = inv.total
+              )
+            )
+         OR (i.status = 'FINALIZED' AND i.paymentMethod NOT IN ('GIFT', 'PETTY_CASH') AND
              (i.invoiceId IS NULL OR inv.id IS NULL OR inv.branchId <> i.branchId))
+         OR (i.status = 'FINALIZED' AND i.paymentMethod IN ('GIFT', 'PETTY_CASH') AND i.invoiceId IS NOT NULL)
          OR (i.status <> 'FINALIZED' AND i.invoiceId IS NOT NULL)
          OR (i.status = 'WRITEOFF_PENDING' AND
              (i.writeoffRequestedBy IS NULL OR i.writeoffRequestedAt IS NULL
@@ -581,7 +598,7 @@ const AUDITS = [
              (r.variance = 0 OR r.reviewedBy IS NOT NULL OR r.reviewedAt IS NOT NULL))
          OR (r.status = 'RESOLVED' AND
              (r.variance = 0 OR r.reviewedBy IS NULL OR r.reviewedAt IS NULL
-              OR r.reviewedBy = r.countedBy))
+              OR (r.reviewedBy = r.countedBy AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = r.reviewedBy AND u.isOwner = 1))))
     `,
   },
 ];

@@ -244,7 +244,7 @@ export async function generateCouponsStandalonePdf(
   pdfDoc.registerFontkit(fontkit);
 
   const cairoBytes = await getCairoBytes();
-  const cairoFont = await pdfDoc.embedFont(cairoBytes);
+  const cairoFont = await pdfDoc.embedFont(cairoBytes, { subset: true });
   const monoFont = await pdfDoc.embedFont(StandardFonts.CourierBold);
 
   const totalCoupons = input.coupons.length;
@@ -323,6 +323,8 @@ export async function generateCouponsStandalonePdf(
       curY -= 18;
       const badgeW = 100;
       const badgeH = 16;
+      const heroText = item.heroDiscount.trim();
+      const heroSize = fitTextSize(cairoFont, heroText, 10, 6, badgeW - 6);
       page.drawRectangle({
         x: centerX - badgeW / 2,
         y: curY - 3,
@@ -330,27 +332,30 @@ export async function generateCouponsStandalonePdf(
         height: badgeH,
         color: accentRgb,
       });
-      drawArCentered(page, cairoFont, item.heroDiscount.trim(), centerX, curY + 1, 10, WHITE, true);
+      drawArCentered(page, cairoFont, heroText, centerX, curY + 1, heroSize, WHITE, true);
     }
 
     // 6. القيود والشروط الفرعية (سقف الخصم، الحد الأدنى، الأيام)
     if (item.discountCap?.trim()) {
       curY -= 10;
-      drawArCentered(page, cairoFont, item.discountCap.trim(), centerX, curY, 6.5, GRAY_DARK);
+      const capText = item.discountCap.trim();
+      drawArCentered(page, cairoFont, capText, centerX, curY, fitTextSize(cairoFont, capText, 6.5, 4.8, maxInnerTextW), GRAY_DARK);
     }
     if (item.minSpend?.trim()) {
       curY -= 9;
-      drawArCentered(page, cairoFont, item.minSpend.trim(), centerX, curY, 6.5, GRAY_DARK);
+      const minText = item.minSpend.trim();
+      drawArCentered(page, cairoFont, minText, centerX, curY, fitTextSize(cairoFont, minText, 6.5, 4.8, maxInnerTextW), GRAY_DARK);
     }
     if (item.activeDaysText?.trim()) {
       curY -= 9;
-      drawArCentered(page, cairoFont, item.activeDaysText.trim(), centerX, curY, 6.5, accentRgb, true);
+      const daysText = item.activeDaysText.trim();
+      drawArCentered(page, cairoFont, daysText, centerX, curY, fitTextSize(cairoFont, daysText, 6.5, 4.8, maxInnerTextW), accentRgb, true);
     }
 
     // 7. توليد ورسم رمز QR
     const qrTarget = item.storeUrl?.trim() || `https://alarabiya.online/store?coupon=${encodeURIComponent(item.code)}`;
     const qrDataUrl = await QRCode.toDataURL(qrTarget, {
-      margin: 1,
+      margin: 4,
       width: 180,
       errorCorrectionLevel: "H",
       color: { dark: "#000000", light: "#ffffff" },
@@ -380,12 +385,13 @@ export async function generateCouponsStandalonePdf(
       color: LIGHT_BG,
     });
     const codeText = item.code.trim();
-    const codeW = monoFont.widthOfTextAtSize(codeText, 9.5);
+    const codeSize = fitTextSize(monoFont, codeText, 9.5, 5.5, codeBoxW - 6);
+    const codeW = monoFont.widthOfTextAtSize(codeText, codeSize);
     page.drawText(codeText, {
       x: centerX - codeW / 2,
       y: curY + 1.5,
       font: monoFont,
-      size: 9.5,
+      size: codeSize,
       color: BLACK,
     });
 

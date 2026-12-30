@@ -1,6 +1,6 @@
 import { allocateLineTax } from '@/components/invoice/totals';
 import { D, round2 } from '@/lib/money';
-import { paymentMethodLabel } from '@/lib/paymentMethod';
+import { CREDIT_PAYMENT_LABEL, paymentMethodLabel } from '@/lib/paymentMethod';
 import { variantDisplayName } from '@shared/variantDisplay';
 import {
   buildWorkOrderInvoiceItemName,
@@ -8,12 +8,20 @@ import {
 } from '@shared/workOrderInvoiceContract';
 import type { RouterOutputs } from '@/lib/trpc';
 import type { InvoicePrintData } from './printTemplates';
+import {
+  formatDigitalItemSpecText,
+  type DigitalReceiptDetail,
+} from './digitalReceiptLines';
 import { invoiceRemaining, isDeadInvoice } from '@shared/predicates';
 import {
   resolvePrintedExtraChargesTotals,
   type InvoiceExtraChargesSummary,
 } from '@shared/checkoutCharges';
-import { normalizePrintedExtraCharges } from './receiptLayoutInvoiceAmounts';
+import {
+  isHeldDeliveryFeeReference,
+  netPrintedGoodsPaymentLegs,
+  normalizePrintedExtraCharges,
+} from './receiptLayoutInvoiceAmounts';
 import { deriveInvoicePromoSummary } from './promoPrintSummary';
 
 type SavedInvoice = NonNullable<RouterOutputs['sales']['get']>;
@@ -30,6 +38,7 @@ type PrintSource = Pick<SavedInvoice, 'invoiceNumber' | 'subtotal' | 'total' | '
       heldDeliveryFee?: string | number | null;
       payments?: Array<SavedInvoice['payments'][number] & { isExtraCharge?: boolean | null }> | null;
       extraCharges?: InvoiceExtraChargesSummary | null;
+      digitalDetails?: readonly DigitalReceiptDetail[] | null;
       workOrder?: {
         orderNumber?: string | null;
         title?: string | null;
@@ -37,7 +46,7 @@ type PrintSource = Pick<SavedInvoice, 'invoiceNumber' | 'subtotal' | 'total' | '
         quantity?: number | null;
       } | null;
       items: (Pick<SavedItem, 'quantity' | 'unitPrice' | 'total'> &
-        Partial<Pick<SavedItem, 'productName' | 'variantName' | 'color' | 'size' | 'variantKind' |
+        Partial<Pick<SavedItem, 'id' | 'productName' | 'variantName' | 'color' | 'size' | 'variantKind' |
           'sku' | 'unitName' | 'baseUnitName' | 'baseQuantity' | 'isGift' | 'barcode' | 'promotionId' | 'promotionDiscount'> & {
           itemNameSnapshot?: string | null;
           specSnapshotJson?: WorkOrderInvoiceSpecSnapshot | null;
@@ -66,7 +75,11 @@ function formatSpecSnapshotForPrint(
   return cleanFallback || null;
 }
 
-export function invoiceDetailPrintData(data: PrintSource, companyTaxId: string | null): InvoicePrintData {
+export function invoiceDetailPrintData(
+  data: PrintSource,
+  companyTaxId: string | null,
+  digitalDetails?: readonly DigitalReceiptDetail[] | null,
+): InvoicePrintData {
     const resolvedWoNumber =
       data.workOrder?.orderNumber?.trim() || data.workOrderNumber?.trim() || null;
 
@@ -104,13 +117,7 @@ export function invoiceDetailPrintData(data: PrintSource, companyTaxId: string |
       String(data.taxAmount ?? "0"),
       afterDisc,
     );
-    const inPayments = (data.payments ?? []).filter(
-      (p) =>
-        p.direction === "IN" &&
-        p.status === "COMPLETED" &&
-        p.isExtraCharge !== true &&
-        D(p.amount ?? "0").gt(0),
-    );
+    const inPayments = netPrintedGoodsPaymentLegs(data.payments);
     const paymentLegs =
       inPayments.length > 1 || (data.paymentMethod === "MIXED" && inPayments.length > 0)
         ? inPayments.map((p) => ({
@@ -120,21 +127,61 @@ export function invoiceDetailPrintData(data: PrintSource, companyTaxId: string |
           }))
         : null;
 
+    const effectiveDigital = digitalDetails ?? data.digitalDetails ?? null;
+    const digitalByItemId = new Map<number, DigitalReceiptDetail>();
+    const unmatchedDigital: DigitalReceiptDetail[] = [];
+    for (const d of effectiveDigital ?? []) {
+      if (d.invoiceItemId != null && Number.isFinite(Number(d.invoiceItemId))) {
+        digitalByItemId.set(Number(d.invoiceItemId), d);
+      } else {
+        unmatchedDigital.push(d);
+      }
+    }
+    const itemsLackIds = effectiveRawItems.every((it) => it.id == null);
+    const fallbackPool = itemsLackIds && effectiveDigital?.length
+      ? [...effectiveDigital]
+      : unmatchedDigital;
+
     const mappedItems = effectiveRawItems.map((it, i) => {
+      const baseName = it.itemNameSnapshot?.trim() || it.productName || "";
       // لقطة الاسم عنوانٌ أساسي على مستوى المنتج/أمر الشغل؛ نُبقي واصف الصنف (اللون/المقاس/المتغير)
       // لسطور البضاعة كي لا تتطابق أصناف المنتج الواحد في النسخة المطبوعة.
       const displayName = variantDisplayName({
-        productName: it.itemNameSnapshot?.trim() || it.productName || "",
+        productName: baseName,
         variantName: it.variantName,
         color: it.color,
         size: it.size,
         variantKind: it.variantKind,
         sku: it.sku,
       });
-      const specText = formatSpecSnapshotForPrint(
+      const baseSpecText = formatSpecSnapshotForPrint(
         it.specSnapshotJson,
         effectiveRawItems.length === 1 ? data.workOrder?.customizationText : null,
       );
+      let matchedDigital =
+        it.id != null ? digitalByItemId.get(Number(it.id)) : undefined;
+      if (!matchedDigital && fallbackPool.length > 0) {
+        const nameIdx = fallbackPool.findIndex(
+          (cand) =>
+            cand.lineName.trim() === baseName.trim() ||
+            cand.lineName.trim() === displayName.trim(),
+        );
+        if (nameIdx >= 0) {
+          matchedDigital = fallbackPool.splice(nameIdx, 1)[0];
+        } else if (
+          itemsLackIds &&
+          (effectiveDigital?.length ?? 0) === effectiveRawItems.length
+        ) {
+          matchedDigital = fallbackPool.shift();
+        }
+      }
+      const digitalSpecText = matchedDigital
+        ? formatDigitalItemSpecText(matchedDigital, {
+            invoiceDate: data.invoiceDate ?? null,
+          })
+        : null;
+      const specText =
+        [baseSpecText, digitalSpecText].filter(Boolean).join(' · ') || null;
       return {
         productName: displayName,
         specText,
@@ -164,6 +211,10 @@ export function invoiceDetailPrintData(data: PrintSource, companyTaxId: string |
     const currentTotalStr = dead
       ? '0.00'
       : round2(D(data.total).minus(D(data.returnedTotal))).clamp(0, Infinity).toFixed(2);
+    const isCodTerms = data.paymentMode === 'COD' || data.collectCreditOnDelivery === true;
+    const isCreditTerms = !isCodTerms && data.paymentMode === 'CREDIT';
+    const effectivePaymentMethod =
+      data.paymentMethod || (isCreditTerms ? 'CREDIT' : data.paymentMethod);
     const extraTotals = resolvePrintedExtraChargesTotals({
       goodsTotal: data.total,
       goodsCurrentTotal: currentTotalStr,
@@ -172,15 +223,14 @@ export function invoiceDetailPrintData(data: PrintSource, companyTaxId: string |
       paymentMode: data.paymentMode,
       collectCreditOnDelivery: data.collectCreditOnDelivery,
       isDead: dead,
-      paymentMethod: data.paymentMethod,
+      paymentMethod: effectivePaymentMethod,
       extraCharges: normalizedExtra,
       formatMethod: paymentMethodLabel,
     });
-    const isCodTerms = data.paymentMode === 'COD' || data.collectCreditOnDelivery === true;
-    const resolvedPaymentMethod = data.paymentMethod
-      ? paymentMethodLabel(data.paymentMethod)
+    const resolvedPaymentMethod = effectivePaymentMethod
+      ? paymentMethodLabel(effectivePaymentMethod)
       : !dead && D(normalizedExtra?.total ?? 0).gt(0) && D(extraTotals.combinedRemaining).gt(0)
-        ? (isCodTerms ? 'دفع عند الاستلام' : 'آجل (حساب آجل)')
+        ? (isCodTerms ? 'دفع عند الاستلام' : CREDIT_PAYMENT_LABEL)
         : paymentMethodLabel(data.paymentMethod);
 
     return {
@@ -212,8 +262,7 @@ export function invoiceDetailPrintData(data: PrintSource, companyTaxId: string |
                   .filter(
                     (p) =>
                       (!p.status || p.status === 'COMPLETED') &&
-                      typeof p.referenceNumber === 'string' &&
-                      /^DLV-FEE-(?:INV|WO)-\d+$/.test(p.referenceNumber.trim()),
+                      isHeldDeliveryFeeReference(p.referenceNumber),
                   )
                   .reduce(
                     (sum, p) =>
@@ -224,7 +273,7 @@ export function invoiceDetailPrintData(data: PrintSource, companyTaxId: string |
                   )
                   .clamp(0, Infinity),
               ).toFixed(2)
-            : null,
+            : '0.00',
       total: data.total,
       paidAmount: data.paidAmount,
       status: data.status,
@@ -240,10 +289,19 @@ export function invoiceDetailPrintData(data: PrintSource, companyTaxId: string |
       promoSummary: deriveInvoicePromoSummary(data),
       // ٨/٨ — توصيل الاستقبال (COURIER/COD): الأجرة على الإرسالية لا الفاتورة ⇒ نمرّرها للعرض
       // كي تُظهر الفاتورة المطبوعة «المجموع النهائي الذي يدفعه الزبون شاملاً التوصيل».
-      courierDelivery: data.courierName && Number(data.courierFee ?? 0) > 0 && data.consignmentStatus !== "CANCELLED"
-        ? { partyName: data.courierName, fee: data.courierFee ?? "0", feeCollection: data.courierFeeCollection ?? "COURIER",
+      courierDelivery:
+        data.courierName &&
+        (D(data.courierFee ?? 0).gt(0) || data.courierFeeCollection === "SHOP") &&
+        data.consignmentStatus !== "CANCELLED"
+          ? {
+              partyName: data.courierName,
+              fee: data.courierFee ?? "0",
+              feeCollection:
+                data.deliveryFree && (data.courierFeeCollection ?? "COURIER") === "COURIER"
+                  ? "SHOP"
+                  : (data.courierFeeCollection ?? "COURIER"),
             }
-        : null,
+          : null,
     };
 
 }

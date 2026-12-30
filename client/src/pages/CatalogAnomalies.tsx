@@ -14,7 +14,8 @@ import { FilterField, FilterShell, SearchField } from "@/components/list";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { Link } from "wouter";
-import { AlertTriangle, CheckCircle2, ExternalLink, XCircle, RotateCcw } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ExternalLink, Printer, XCircle, RotateCcw } from "lucide-react";
+import { printReportDoc } from "@/lib/printing/reportDoc";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -339,10 +340,46 @@ export default function CatalogAnomalies() {
         activeCount={(search ? 1 : 0) + (codeFilter ? 1 : 0) + (sevFilter ? 1 : 0) + (includeOverridden ? 1 : 0)}
         onReset={() => { setSearch(""); setCodeFilter(""); setSevFilter(""); setIncludeOverridden(false); setPage(0); }}
         headerActions={
-          <Button variant="outline" size="sm" disabled={total === 0 || exporting} onClick={() => void exportAll()}>
-            {/* المخرَج ملفّ Excel لا طباعة ⇒ مفتاح التصدير لا مفتاح الطباعة. */}
-            {exporting ? ACTION_LABELS.exporting : "تصدير Excel (الكل)"}
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!listQ.data?.findings?.length}
+              onClick={() => {
+                const items = listQ.data?.findings ?? [];
+                printReportDoc({
+                  title: "تقرير تدقيق شذوذ الكتالوج",
+                  orientation: "landscape",
+                  headerExtra: [
+                    ...(codeFilter ? [{ label: "العدسة", value: LENS_LABELS[codeFilter] ?? codeFilter }] : []),
+                    ...(sevFilter ? [{ label: "الشدة", value: SEVERITY_BADGE[sevFilter]?.label ?? sevFilter }] : []),
+                  ],
+                  columns: [
+                    { key: "code", label: "العدسة", align: "center" },
+                    { key: "sev", label: "الشدة", align: "center" },
+                    { key: "sku", label: "رمز المادة", align: "center" },
+                    { key: "product", label: "المنتج" },
+                    { key: "detail", label: "التفاصيل" },
+                  ],
+                  rows: items.map((item) => ({
+                    code: LENS_LABELS[item.code as LensCode] ?? String(item.code ?? "—"),
+                    sev: SEVERITY_BADGE[item.severity as LogSeverity]?.label ?? String(item.severity ?? "—"),
+                    sku: String(item.sku ?? "—"),
+                    product: String(item.productName ?? "—"),
+                    detail: String(item.note ?? "—"),
+                  })),
+                  summary: [{ label: "إجمالي الحالات المعروضة", value: `${items.length} حالة`, large: true, bold: true, currency: false }],
+                });
+              }}
+            >
+              <Printer aria-hidden className="size-4" />
+              طباعة A4
+            </Button>
+            <Button type="button" variant="outline" size="sm" disabled={total === 0 || exporting} onClick={() => void exportAll()}>
+              {exporting ? ACTION_LABELS.exporting : "تصدير Excel (الكل)"}
+            </Button>
+          </div>
         }
         toggles={
           <label className="flex items-center gap-1.5 text-sm text-muted-foreground cursor-pointer">

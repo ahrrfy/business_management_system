@@ -7,7 +7,7 @@ import { AppSelect } from "@/components/ui/AppSelect";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { confirm } from "@/lib/confirm";
-import { errMsg } from "@/lib/notify";
+import { errMsg, notify } from "@/lib/notify";
 import { ROLES } from "@/lib/permissionsModel";
 import { printReportDoc } from "@/lib/printing/reportDoc";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
@@ -23,8 +23,14 @@ type CustomRoleRow = RouterOutputs["roles"]["list"]["custom"][number];
 export default function Roles() {
   const utils = trpc.useUtils();
   const list = trpc.roles.list.useQuery({ includeInactive: true });
-  const setActive = trpc.roles.setActive.useMutation({ onSuccess: () => utils.roles.list.invalidate() });
-  const remove = trpc.roles.remove.useMutation({ onSuccess: () => utils.roles.list.invalidate() });
+  const setActive = trpc.roles.setActive.useMutation({
+    onSuccess: () => utils.roles.list.invalidate(),
+    onError: (err) => notify.err(errMsg(err)),
+  });
+  const remove = trpc.roles.remove.useMutation({
+    onSuccess: () => utils.roles.list.invalidate(),
+    onError: (err) => notify.err(errMsg(err)),
+  });
 
   const builtin = list.data?.builtin ?? [];
   const custom = list.data?.custom ?? [];
@@ -188,8 +194,12 @@ export default function Roles() {
                   label: "حذف",
                   variant: "destructive",
                   gate: { adminOnly: true },
-                  disabled: count > 0 || remove.isPending,
-                  disabledReason: count > 0 ? "مُسنَد لمستخدمين — غيّر أدوارهم أولاً" : "جارٍ حذف الدور",
+                  disabled: count > 0 || Boolean(r.isSystem) || remove.isPending,
+                  disabledReason: r.isSystem
+                    ? "دور نظامي مدمج — لا يمكن حذفه"
+                    : count > 0
+                      ? "مُسنَد لمستخدمين — غيّر أدوارهم أولاً"
+                      : "جارٍ حذف الدور",
                   onSelect: () => void doDelete(id, r.label, count),
                 },
               ]}

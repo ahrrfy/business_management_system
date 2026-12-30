@@ -24,8 +24,12 @@ const outcomeInput = z.object({
   failureCode: z.string().max(80).optional(),
 });
 
-function actor(ctx: { user: { id: number; branchId?: number | null } }) {
-  return { userId: ctx.user.id, branchId: ctx.user.branchId == null ? null : Number(ctx.user.branchId) };
+function actor(ctx: { user: { id: number; role?: string | null; isOwner?: boolean | null; branchId?: number | null } }) {
+  const canCross = ctx.user.role === "admin" || ctx.user.isOwner === true;
+  return {
+    userId: ctx.user.id,
+    branchId: canCross ? null : ctx.user.branchId == null ? null : Number(ctx.user.branchId),
+  };
 }
 
 function resolvePrintAuditBranchId(

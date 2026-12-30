@@ -887,22 +887,28 @@ describe("ش٤ — بلاغ تغيّر السعر", () => {
       ),
     );
 
-    await expect(
-      withTx((tx) =>
-        pricingService.approveMismatch(
-          tx,
-          { reportId, businessDate: NEXT, sellPrice: "10000" },
-          actor2,
-        ),
+    const approved = await withTx((tx) =>
+      pricingService.approveMismatch(
+        tx,
+        { reportId, businessDate: NEXT, sellPrice: "10000" },
+        actor2,
       ),
-    ).rejects.toThrow(/مسودّة أسعار مفتوحة/);
+    );
+    expect(approved.reportId).toBe(reportId);
 
-    // مسودّة المدير الآخر سليمة ولم تُطمَس.
+    // المسودّة المفتوحة تُحفظ وتُحدّث بسعر البلاغ المعتمد وهامش مطابق دون ضياع المسودّة.
+    const [draftBatch] = await db()
+      .select()
+      .from(s.digitalPriceBatches)
+      .where(eq(s.digitalPriceBatches.id, batchId));
+    expect(draftBatch.status).toBe("DRAFT");
     const [line] = await db()
       .select()
       .from(s.digitalPriceVersions)
       .where(eq(s.digitalPriceVersions.batchId, batchId));
-    expect(line.providerShare).toBe("8888.00");
+    expect(line.providerShare).toBe("9750.00");
+    expect(line.sellPrice).toBe("10000.00");
+    expect(line.marginAmount).toBe("250.00");
   });
 
   it("بلاغ لبطاقة بلا سعر نافذ مرفوض", async () => {

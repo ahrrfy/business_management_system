@@ -4,7 +4,7 @@ import { appErrorMessage } from "@shared/errors";
 import { eq } from "drizzle-orm";
 import { exchangeTransactions } from "../../../drizzle/schema";
 import { extractInsertId } from "../../lib/insertId";
-import { findIdempotentRefId, recordIdempotencyKey } from "../idempotency";
+import { checkIdempotency, idempotencyHash, recordIdempotencyKey } from "../idempotency";
 import { money, round2, toDbMoney } from "../money";
 import { withTx, type Actor } from "../tx";
 import { lockCashSourceForUpdate } from "../cash/cashAvailability";
@@ -15,7 +15,7 @@ import {
 import { lockHouse, nextTxnNumber, toDbRate } from "./helpers";
 import { deriveForeignCashUsdPosition } from "./reverse";
 import { resolveApprovalActor } from "../approval/ownerGate";
-import { approveExchangeDeposit } from "./approveDeposit";
+import { approveExchangeDepositInTx } from "./approveDeposit";
 
 export interface DepositInput {
   exchangeHouseId: number;
@@ -35,16 +35,31 @@ export interface DepositInput {
 export async function depositToExchange(
   input: DepositInput,
   actor: Actor,
-): Promise<{ txnId: number; txnNumber: string; pendingApproval?: boolean }> {
-  const result = await withTx(async (tx) => {
+): Promise<{ txnId: number; txnNumber: string; pendingApproval?: boolean; autoApproved?: boolean }> {
+  const payloadHash = idempotencyHash({
+    exchangeHouseId: input.exchangeHouseId,
+    branchId: input.branchId,
+    amount: toDbMoney(round2(input.amount)),
+    currency: input.currency ?? "IQD",
+    exchangeRate: input.exchangeRate ?? null,
+    notes: input.notes?.trim() ?? null,
+  });
+  return withTx(async (tx) => {
     if (input.clientRequestId) {
-      const existing = await findIdempotentRefId(tx, "exchange.deposit", input.clientRequestId);
+      const existing = await checkIdempotency(
+        tx,
+        "exchange.deposit",
+        input.clientRequestId,
+        payloadHash,
+        { requireStoredHash: false },
+      );
       if (existing != null) {
         const t = (await tx.select().from(exchangeTransactions).where(eq(exchangeTransactions.id, existing)).limit(1))[0];
         return {
           txnId: existing,
           txnNumber: t?.txnNumber ?? "",
           pendingApproval: t?.status === "PENDING_APPROVAL",
+          autoApproved: false,
         };
       }
     }
@@ -103,9 +118,14 @@ export async function depositToExchange(
       const txnId = extractInsertId(txRes);
 
       if (input.clientRequestId) {
-        await recordIdempotencyKey(tx, "exchange.deposit", input.clientRequestId, txnId);
+        await recordIdempotencyKey(tx, "exchange.deposit", input.clientRequestId, txnId, payloadHash);
       }
-      return { txnId, txnNumber, pendingApproval: true };
+      const resolvedActor = await resolveApprovalActor(tx, actor);
+      if (resolvedActor.isOwner) {
+        const approved = await approveExchangeDepositInTx(tx, txnId, resolvedActor);
+        return { txnId: approved.txnId, txnNumber: approved.txnNumber, pendingApproval: false, autoApproved: true };
+      }
+      return { txnId, txnNumber, pendingApproval: true, autoApproved: false };
     }
 
     // الإيداع الديناري دفعٌ إلى أمين خارجي، لا نقلٌ داخلي. نثبت طلب الحركة فقط؛
@@ -153,16 +173,8 @@ export async function depositToExchange(
     );
 
     if (input.clientRequestId) {
-      await recordIdempotencyKey(tx, "exchange.deposit", input.clientRequestId, txnId);
+      await recordIdempotencyKey(tx, "exchange.deposit", input.clientRequestId, txnId, payloadHash);
     }
-    return { txnId, txnNumber, pendingApproval: !ownerApproved };
+    return { txnId, txnNumber, pendingApproval: !ownerApproved, autoApproved: Boolean(ownerApproved) };
   });
-  if (input.currency === "USD" && result.pendingApproval) {
-    const resolvedActor = await withTx((tx) => resolveApprovalActor(tx, actor));
-    if (resolvedActor.isOwner) {
-      const approved = await approveExchangeDeposit(result.txnId, resolvedActor);
-      return { txnId: approved.txnId, txnNumber: approved.txnNumber, pendingApproval: false };
-    }
-  }
-  return result;
 }

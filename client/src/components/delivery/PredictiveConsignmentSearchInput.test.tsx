@@ -238,4 +238,69 @@ describe("current invoice and carrier obligations", () => {
     act(() => state.change!("CN-2001"));
     expect(host.textContent).toContain("CN-2002");
   });
+
+  it("matches leading-zero-padded and stripped tracking codes locally across both externalTrackingRef and shipmentTrackingRef", () => {
+    const parcelStoredWithoutZero = {
+      ...candidate,
+      id: 2199,
+      consignmentNumber: "CN-2199",
+      externalTrackingRef: "468286",
+      shipmentTrackingRef: "BG-468286",
+    };
+    const siblingWithEmptyExternalRef = {
+      ...candidate,
+      id: 2200,
+      consignmentNumber: "CN-2200",
+      externalTrackingRef: "",
+      shipmentTrackingRef: "00778899",
+    };
+    act(() =>
+      root.render(
+        <PredictiveConsignmentSearchInput
+          localCandidates={[parcelStoredWithoutZero, siblingWithEmptyExternalRef]}
+          onSelect={vi.fn()}
+        />,
+      ),
+    );
+
+    act(() => state.change!("0468286"));
+    expect(host.textContent).toContain("CN-2199");
+
+    act(() => state.change!("BG-0468286"));
+    expect(host.textContent).toContain("CN-2199");
+
+    act(() => state.change!("778899"));
+    expect(host.textContent).toContain("CN-2200");
+  });
+
+  it("preserves Tier 1 exact tracking priority over newer Tier 2 leading-zero-stripped matches after server merge", () => {
+    const olderExact = {
+      ...candidate,
+      id: 100,
+      consignmentNumber: "CN-100",
+      externalTrackingRef: "0468286",
+      score: 0,
+    };
+    const newerStripped = {
+      ...candidate,
+      id: 500,
+      consignmentNumber: "CN-500",
+      externalTrackingRef: "468286",
+      score: 0,
+    };
+    state.rows = [olderExact, newerStripped];
+    act(() =>
+      root.render(
+        <PredictiveConsignmentSearchInput
+          localCandidates={[newerStripped, olderExact]}
+          onSelect={vi.fn()}
+        />,
+      ),
+    );
+    act(() => state.change!("0468286"));
+    const options = Array.from(host.querySelectorAll('[role="option"]'));
+    expect(options).toHaveLength(2);
+    expect(options[0]?.textContent).toContain("CN-100");
+    expect(options[1]?.textContent).toContain("CN-500");
+  });
 });

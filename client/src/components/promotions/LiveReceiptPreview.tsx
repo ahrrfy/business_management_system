@@ -122,7 +122,7 @@ export function LiveReceiptPreview({ data }: LiveReceiptPreviewProps) {
       return code128Svg(previewCode, {
         height: 42,
         moduleWidth: 1.6,
-        quietZone: 8,
+        quietZone: 10,
         showText: true,
       });
     } catch {
@@ -246,7 +246,7 @@ export function LiveReceiptPreview({ data }: LiveReceiptPreviewProps) {
   <div class="header">
     <div class="brand">${esc(CO.short)}</div>
     <div class="subtitle">${esc(CO.subtitle)}</div>
-    <div class="store-meta">فرع المنصور الرئيسي · كاشير #1</div>
+    <div class="store-meta">${esc(CO.address)}</div>
     <div class="store-meta">إيصال تجريبي: POS-${new Date().getFullYear()}-COUPON</div>
   </div>
 
@@ -458,7 +458,7 @@ export function LiveReceiptPreview({ data }: LiveReceiptPreviewProps) {
           <div className="text-center space-y-1 border-b-2 border-black border-dashed pb-3">
             <div className="font-black text-base tracking-wide text-black">{CO.short}</div>
             <div className="text-xs font-extrabold text-black">{CO.subtitle}</div>
-            <div className="text-2xs font-bold text-black">فرع المنصور الرئيسي · كاشير #1</div>
+            <div className="text-2xs font-bold text-black">{CO.address}</div>
             <div className="text-2xs font-mono font-bold text-black">فاتورة تجريبية: POS-2026-9041</div>
           </div>
 
@@ -486,6 +486,11 @@ export function LiveReceiptPreview({ data }: LiveReceiptPreviewProps) {
               <div className="font-black text-sm text-black leading-tight">
                 {data.design.title || data.name || "عرض ترويجي حصري"}
               </div>
+              {data.design.subtitle?.trim() && (
+                <div className="text-2xs font-bold text-black">
+                  {data.design.subtitle.trim()}
+                </div>
+              )}
 
               {/* رقم الخصم البارز */}
               <div className="font-black text-xl text-black tracking-tight my-1 inline-block border-2 border-black rounded px-3 py-1 bg-zinc-50">
@@ -645,7 +650,7 @@ export function LiveReceiptPreview({ data }: LiveReceiptPreviewProps) {
           onClick={handlePrintReceipt}
           disabled={printing}
         >
-          <Printer className="size-3.5" />
+          <Printer aria-hidden="true" className="size-3.5" />
           <span>{printing ? "جارٍ إرسال الإيصال للطابعة…" : "طباعة تجريبية على طابعة الفواتير (80 مم)"}</span>
         </Button>
       </div>

@@ -29,6 +29,7 @@ import {
   employees,
   fixedAssets,
   payrollPenaltyAllocations,
+  payrollRuns,
   receipts,
   shifts,
   userSessions,
@@ -357,15 +358,17 @@ export async function getEmployeeClearance(
     }
   }
 
-  // مكافآت فورية معتمدة لم تُصرف بعد (APPROVED)
+  // مكافآت فورية معتمدة لم تُصرف بعد (APPROVED) — باستثناء الملتقطة فعلياً داخل مسيّر رواتب معتمد أو مصروف
   const spotBonusesQuery = db
     .select({
       id: employeeSpotBonuses.id,
       amount: employeeSpotBonuses.amount,
       reason: employeeSpotBonuses.reason,
       disbursementType: employeeSpotBonuses.disbursementType,
+      payrollRunStatus: payrollRuns.status,
     })
     .from(employeeSpotBonuses)
+    .leftJoin(payrollRuns, eq(payrollRuns.id, employeeSpotBonuses.payrollRunId))
     .where(
       and(
         eq(employeeSpotBonuses.employeeId, employeeId),
@@ -373,9 +376,16 @@ export async function getEmployeeClearance(
         gt(employeeSpotBonuses.amount, "0"),
       ),
     );
-  const unpaidSpotBonuses = tx
+  const rawSpotBonuses = tx
     ? await spotBonusesQuery.for("share")
     : await spotBonusesQuery;
+  const unpaidSpotBonuses = rawSpotBonuses.filter(
+    (b) =>
+      !(
+        b.disbursementType === "PAYROLL_ADDITION" &&
+        (b.payrollRunStatus === "approved" || b.payrollRunStatus === "paid")
+      ),
+  );
   if (unpaidSpotBonuses.length > 0) {
     const total = unpaidSpotBonuses.reduce(
       (sum, b) => sum.plus(money(b.amount)),

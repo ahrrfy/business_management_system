@@ -21,6 +21,7 @@ import {
   type InvoiceExtraChargesSummary,
 } from "@shared/checkoutCharges";
 import { isDeadInvoiceStatus, invoiceStatusLabel } from "@shared/invoiceStatus";
+import { fmtQty } from "@shared/quantityFormat";
 import { formatArabicMoneyWords } from "@shared/tafqit";
 import {
   formatCashContainerLabelAr,
@@ -58,9 +59,12 @@ export interface OfficialDocumentPdfData {
    * لأنّ المرتجع الجزئيّ لفاتورة حيّة يُنقص المطالبة كذلك (لا يمسّ `paidAmount` أبداً).
    */
   returnedTotal?: string | number | null;
+  /** صافي شطب الديون المعدومة (AR_BAD_DEBT_WRITEOFF) حتى لا يُطبع المبلغ المشطوب كمتبقٍّ مستحق. */
+  badDebtWriteOffTotal?: string | number | null;
   paymentMode?: string | null;
   paymentMethod?: string | null;
   payments?: readonly TenderBreakdownLeg[] | null;
+  deliveryFee?: string | number | null;
   deliveryFree?: boolean | null;
   deliveryWaivedAmount?: string | number | null;
   heldDeliveryFee?: string | number | null;
@@ -197,7 +201,8 @@ export function computeInvoiceClaim(data: OfficialDocumentPdfData): InvoiceClaim
   const total = new Decimal(data.total ?? 0);
   const paid = new Decimal(paidRaw || "0");
   const returned = new Decimal(returnedRaw || "0");
-  const rawClaim = total.minus(paid).minus(returned);
+  const badDebtWriteOff = new Decimal(data.badDebtWriteOffTotal ?? 0);
+  const rawClaim = total.minus(paid).minus(returned).minus(badDebtWriteOff);
   const claim = rawClaim.gt(0) ? rawClaim : new Decimal(0);
   const returnedPositive = returned.gt(0);
   const paidKnown = data.paidAmount != null;
@@ -320,10 +325,69 @@ function money(value: string | number | null | undefined): string {
   }
 }
 
-/** كميات — بلا أصفار عشرية زائدة (112.000 ⇒ 112، و1.5 تبقى 1.5) وبفواصل آلاف. */
+/** كميات — عبر Decimal بدون تحويلات عائمة. */
 function qtyText(value: string | number | null | undefined): string {
-  const n = Number(value ?? 0);
-  return Number.isFinite(n) ? n.toLocaleString("en-US", { maximumFractionDigits: 3 }) : String(value ?? "");
+  try {
+    const d = new Decimal(value ?? 0);
+    if (!d.isFinite()) return String(value ?? "");
+    return fmtQty(d.toDecimalPlaces(3, Decimal.ROUND_HALF_UP));
+  } catch {
+    return String(value ?? "");
+  }
+}
+
+function pdfItemSummary(items: OfficialDocumentPdfData["items"]): string {
+  const count = `عدد الأصناف: ${items.length}`;
+  if (!items.length) return count;
+  const byUnit = new Map<string, Decimal>();
+  let allPieces = true;
+  let pieces = new Decimal(0);
+  for (const item of items) {
+    let q: Decimal;
+    try {
+      q = new Decimal(item.quantity ?? 0);
+      if (!q.isFinite() || q.isNegative()) return count;
+    } catch {
+      return count;
+    }
+    const unit = item.unitName?.trim() || "وحدة غير محددة";
+    if (unit === "قطعة" && q.isInteger()) pieces = pieces.plus(q);
+    else allPieces = false;
+    byUnit.set(unit, (byUnit.get(unit) ?? new Decimal(0)).plus(q));
+  }
+  if (allPieces) return `${count} • مجموع القطع: ${fmtQty(pieces)}`;
+  const breakdown = Array.from(byUnit, ([u, q]) => `${fmtQty(q)} ${u}`);
+  return `${count} • الكميات حسب الوحدة: ${breakdown.join(" + ")}`;
+}
+
+async function embedCompanyLogo(
+  pdf: PDFDocument,
+  logoUrl?: string | null,
+): Promise<PDFImage | null> {
+  if (logoUrl && /^data:image\/png;base64,/i.test(logoUrl)) {
+    try {
+      const bytes = Buffer.from(logoUrl.split(",")[1] ?? "", "base64");
+      if (bytes.length > 0 && bytes.length < 2_000_000) return await pdf.embedPng(bytes);
+    } catch { /* fall through to bundled logo */ }
+  }
+  if (logoUrl && /^data:image\/jpe?g;base64,/i.test(logoUrl)) {
+    try {
+      const bytes = Buffer.from(logoUrl.split(",")[1] ?? "", "base64");
+      if (bytes.length > 0 && bytes.length < 2_000_000) return await pdf.embedJpg(bytes);
+    } catch { /* fall through to bundled logo */ }
+  }
+  const candidates = [
+    path.resolve(process.cwd(), "server", "assets", "logo.png"),
+    path.resolve(process.cwd(), "dist", "public", "logo.png"),
+    path.resolve(process.cwd(), "client", "public", "logo.png"),
+  ];
+  for (const candidate of candidates) {
+    try {
+      const bytes = new Uint8Array(await readFile(candidate));
+      return await pdf.embedPng(bytes);
+    } catch { /* try next */ }
+  }
+  return null;
 }
 
 function dateText(value: string | Date | null | undefined): string {
@@ -435,6 +499,7 @@ export async function generateOfficialDocumentPdf(data: OfficialDocumentPdfData)
   const docLabel = data.kind === "INVOICE" ? "فاتورة مبيعات" : "عرض سعر";
   const claim = computeInvoiceClaim(data);
   const extra = resolvePdfExtraChargesTotals(data, claim.isDead);
+  const logoImage = await embedCompanyLogo(pdf, co.logoUrl);
 
   // QR حقيقي قابل للمسح — بيانات المستند نصاً (يطابق حمولة QR فاتورة المتصفح A4).
   let qrImage: PDFImage | null = null;
@@ -531,14 +596,25 @@ export async function generateOfficialDocumentPdf(data: OfficialDocumentPdfData)
     const bandTop = PAGE_H - MARGIN;
     const bandH = 86;
     page.drawRectangle({ x: MARGIN, y: bandTop - bandH, width: CONTENT_W, height: bandH, color: GREEN_PALE });
-    // يمين: هوية الشركة + التواصل
-    drawAr(page, co.sub, PAGE_W - MARGIN - 14, bandTop - 30, 15, { color: GREEN_DARK, bold: true });
-    drawAr(page, co.name, PAGE_W - MARGIN - 14, bandTop - 48, 9.5, { color: BLACK });
+    // يمين: الشعار الرسمي (غير مقصوص) + هوية الشركة + التواصل
+    let textRightX = PAGE_W - MARGIN - 14;
+    if (logoImage) {
+      const maxBox = 58;
+      const ratio = logoImage.width / Math.max(1, logoImage.height);
+      const drawW = ratio >= 1 ? maxBox : maxBox * ratio;
+      const drawH = ratio >= 1 ? maxBox / ratio : maxBox;
+      const logoX = PAGE_W - MARGIN - 12 - drawW;
+      const logoY = bandTop - bandH / 2 - drawH / 2;
+      page.drawImage(logoImage, { x: logoX, y: logoY, width: drawW, height: drawH });
+      textRightX = logoX - 10;
+    }
+    drawAr(page, co.sub, textRightX, bandTop - 30, 15, { color: GREEN_DARK, bold: true });
+    drawAr(page, co.name, textRightX, bandTop - 48, 9.5, { color: BLACK });
     const phonesStr = co.phones && co.phones.length > 0
       ? (co.phones.length === 1 ? `هاتف: ${co.phones[0].n}` : `هاتف: ${co.phones[0].n} - ${co.phones[1].n}`)
       : "";
     const contactLine = [co.address, phonesStr].filter(Boolean).join("  ·  ");
-    drawAr(page, contactLine, PAGE_W - MARGIN - 14, bandTop - 68, 8, { color: INK });
+    drawAr(page, contactLine, textRightX, bandTop - 68, 8, { color: INK });
     // يسار: عنوان المستند بشريط أخضر داكن
     const titleSize = 13.5;
     const titleW = cairo.widthOfTextAtSize(docLabel, titleSize) + 34;
@@ -664,16 +740,24 @@ export async function generateOfficialDocumentPdf(data: OfficialDocumentPdfData)
     drawNumRight(page, money(item.total), col.total.x + col.total.w - 8, baseline, 9.5, { bold: true });
     y = rowY;
   }
-  // حد سفلي أوضح لإغلاق الجدول
+  // حد سفلي أوضح لإغلاق الجدول + شريط ملخص الأصناف
   page.drawLine({ start: { x: MARGIN, y }, end: { x: PAGE_W - MARGIN, y }, color: BORDER_DARK, thickness: 0.8 });
+  if (data.items.length > 0) {
+    const stripH = 18;
+    if (y - stripH < 120) addPage();
+    page.drawRectangle({ x: MARGIN, y: y - stripH, width: CONTENT_W, height: stripH, color: LIGHT, borderColor: BORDER, borderWidth: 0.5 });
+    drawAr(page, pdfItemSummary(data.items), PAGE_W - MARGIN - 8, y - 12.5, 8.5, { color: INK, bold: true });
+    y -= stripH;
+  }
 
   // ── منطقة الإجماليات (صندوق يسار) + QR (يمين) ────────────────────────────
-  y -= 16;
+  y -= 14;
   const totals: Array<{ label: string; value: string; color?: Rgb; sign?: string }> = [
     { label: "المجموع الفرعي", value: money(data.subtotal) },
   ];
   if (new Decimal(data.discountAmount ?? 0).gt(0)) totals.push({ label: "الخصم", value: money(data.discountAmount), sign: "-" });
   if (new Decimal(data.taxAmount ?? 0).gt(0)) totals.push({ label: "الضريبة", value: money(data.taxAmount), sign: "+" });
+  if (new Decimal(data.deliveryFee ?? 0).gt(0)) totals.push({ label: "أجرة التوصيل", value: money(data.deliveryFee), sign: "+" });
   const cashRoundD = new Decimal(data.cashRoundingAdjustment ?? 0);
   if (!cashRoundD.isZero()) {
     totals.push({
@@ -739,7 +823,7 @@ export async function generateOfficialDocumentPdf(data: OfficialDocumentPdfData)
   if (qrImage) {
     const qrX = PAGE_W - MARGIN - qrSize - 6;
     page.drawImage(qrImage, { x: qrX, y: y - qrSize, width: qrSize, height: qrSize });
-    drawArCentered(page, "امسح للتحقق من بيانات المستند", qrX + qrSize / 2, y - qrSize - 12, 7, { color: INK });
+    drawArCentered(page, "امسح للتحقق من بيانات المستند", qrX + qrSize / 2, y - qrSize - 13, 8, { color: INK });
   }
 
   let ty = y;
@@ -761,8 +845,12 @@ export async function generateOfficialDocumentPdf(data: OfficialDocumentPdfData)
   // شريط الإجمالي الأخضر الداكن — «الإجمالي المستحق» للحيّة، «الإجمالي الأصلي» للميّتة.
   page.drawRectangle({ x: totalsBoxX, y: ty - GRAND_H, width: totalsBoxW, height: GRAND_H, color: GREEN_DARK });
   drawAr(page, grandBarLabel, totalsBoxX + totalsBoxW - 10, ty - 23, 10.5, { color: GREEN_ACCENT, bold: true });
-  drawAr(page, "د.ع", totalsBoxX + 36, ty - 23, 8.5, { color: GREEN_ACCENT });
-  drawNumRight(page, money(extra.combinedTotal), totalsBoxX + 108 + 36, ty - 23.5, 15.5, { bold: true, color: WHITE });
+  const grandNumStr = money(extra.combinedTotal);
+  const grandNumSize = grandNumStr.length > 13 ? 12.5 : 15.5;
+  const grandNumRight = totalsBoxX + 144;
+  const grandNumWidth = helvBold.widthOfTextAtSize(grandNumStr, grandNumSize);
+  drawNumRight(page, grandNumStr, grandNumRight, ty - 23.5, grandNumSize, { bold: true, color: WHITE });
+  drawAr(page, "د.ع", Math.max(totalsBoxX + 22, grandNumRight - grandNumWidth - 6), ty - 23, 8.5, { color: GREEN_ACCENT });
   ty -= GRAND_H;
   if (claim.showPaidRow) {
     drawAr(page, "المدفوع", totalsBoxX + totalsBoxW - 6, ty - 16, 9.5);
@@ -834,9 +922,9 @@ export async function generateOfficialDocumentPdf(data: OfficialDocumentPdfData)
   // ── التفقيط ──────────────────────────────────────────────────────────────
   const tafqitAmount =
     data.kind === "INVOICE"
-      ? (claim.isDead ? "0" : extra.combinedCurrentTotal)
+      ? (claim.showHistoricalBanner ? "0" : extra.combinedCurrentTotal)
       : extra.combinedTotal;
-  if (!claim.isDead && new Decimal(tafqitAmount).gt(0)) {
+  if (!claim.showHistoricalBanner && new Decimal(tafqitAmount).gt(0)) {
     const tafqitH = 24;
     if (y - tafqitH < 90) addPage();
     page.drawRectangle({
@@ -855,13 +943,18 @@ export async function generateOfficialDocumentPdf(data: OfficialDocumentPdfData)
     drawAr(pdfPage, co.footer, PAGE_W - MARGIN, 40, 8.5, { color: GREEN_DARK, bold: true });
     drawAr(pdfPage, co.footerLine, PAGE_W - MARGIN, 27, 7.5, { color: INK });
     pdfPage.drawText(`${index + 1} / ${totalPages}`, { x: MARGIN, y: 40, font: helv, size: 8, color: BLACK });
-    pdfPage.drawText(`REF ${data.number}`, { x: MARGIN, y: 27, font: helv, size: 7, color: INK });
+    const refText = `المرجع: ${data.number}`;
+    const refWidth = layoutRtlBidiSegments(refText).reduce(
+      (sum, p) => sum + (p.text ? cairo.widthOfTextAtSize(p.text, 7.5) : 0),
+      0,
+    );
+    drawAr(pdfPage, refText, MARGIN + refWidth, 27, 7.5, { color: INK });
   });
 
-  pdf.setTitle(`${data.kind === "INVOICE" ? "Invoice" : "Quotation"} ${data.number}`);
+  pdf.setTitle(`${docLabel} ${data.number}`);
   pdf.setLanguage("ar");
-  pdf.setCreator("Business Management System");
-  pdf.setProducer("Business Management System");
+  pdf.setCreator(co.sub);
+  pdf.setProducer(co.sub);
   return pdf.save({ useObjectStreams: false });
 }
 

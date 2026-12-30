@@ -7,6 +7,7 @@
 
 import { useState } from "react";
 import { trpc } from "@/lib/trpc";
+import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAccess";
 import { downloadSingleBarcodePdf } from "@/lib/printing/barcodePdf";
 import type { LabelRenderItem, LabelSize } from "@/lib/printing/print";
 import {
@@ -29,6 +30,17 @@ export interface PreviewBarcodePdfButtonProps {
   className?: string;
 }
 
+function stripDupUnit(name?: string | null, unit?: string | null): string | undefined {
+  const u = (unit ?? "").trim();
+  if (!u) return undefined;
+  const n = (name ?? "").trim();
+  if (!n) return u;
+  const escaped = u.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?:^|[\\s·.,،\\-—_/\\\\|()[\\]])${escaped}(?:$|[\\s·.,،\\-—_/\\\\|()[\\]])`).test(n)
+    ? undefined
+    : u;
+}
+
 export function PreviewBarcodePdfButton({
   item,
   size,
@@ -37,6 +49,8 @@ export function PreviewBarcodePdfButton({
   onBeforeDownload,
   className,
 }: PreviewBarcodePdfButtonProps) {
+  const { can } = useCatalogPeopleOperationAccess();
+  const canGenerate = can("catalog.generateBarcodePdf");
   const [isDownloading, setIsDownloading] = useState(false);
   const generatePdfMut = trpc.catalog.generateBarcodePdf.useMutation();
 
@@ -47,7 +61,7 @@ export function PreviewBarcodePdfButton({
     preset?: "50x30" | "50x25" | "60x40" | "artwork" | "a4";
     useCurrentSize?: boolean;
   }) => {
-    if (!hasBarcode) return;
+    if (!canGenerate || !hasBarcode) return;
 
     downloadSingleBarcodePdf(
       async (input) => {
@@ -60,7 +74,7 @@ export function PreviewBarcodePdfButton({
       {
         barcode: code,
         productName: showName ? item.name : undefined,
-        unitName: showName ? item.attrs?.unitName : undefined,
+        unitName: showName ? stripDupUnit(item.name, item.attrs?.unitName) : undefined,
         retailPrice: showPrice ? item.price : undefined,
         sku: showName ? item.sku : undefined,
         preset: opts.preset,
@@ -81,7 +95,7 @@ export function PreviewBarcodePdfButton({
       <button
         type="button"
         onClick={() => handleDownload({ useCurrentSize: true })}
-        disabled={!hasBarcode || isDownloading}
+        disabled={!canGenerate || !hasBarcode || isDownloading}
         title={`تحميل PDF عالي الدقة للمعاينة بمقاس ${size.widthMm}×${size.heightMm} مم`}
         aria-label="تحميل PDF المعاينة"
         className="h-8 px-2 inline-flex items-center gap-1.5 text-xs font-medium text-foreground hover:text-primary hover:bg-accent disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
@@ -98,7 +112,7 @@ export function PreviewBarcodePdfButton({
         <DropdownMenuTrigger asChild>
           <button
             type="button"
-            disabled={!hasBarcode || isDownloading}
+            disabled={!canGenerate || !hasBarcode || isDownloading}
             title="خيارات ومقاسات أخرى للملصق"
             aria-label="خيارات المقاسات"
             className="h-8 px-1.5 inline-flex items-center justify-center border-s text-muted-foreground hover:text-primary hover:bg-accent disabled:opacity-40 disabled:cursor-not-allowed transition-colors"

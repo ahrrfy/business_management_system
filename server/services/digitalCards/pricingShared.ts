@@ -47,6 +47,7 @@ export type OfferingRules = {
   marginPercent: string;
   minimumMargin: string;
   roundingStep: string;
+  priceValidityHours?: number | null;
 };
 
 /* ────────── التدقيق (داخل المعاملة — ذرّيّ مع التغيير) ────────── */
@@ -103,6 +104,7 @@ export async function activeOfferings(
       marginPercent: digitalOfferings.marginPercent,
       minimumMargin: digitalOfferings.minimumMargin,
       roundingStep: digitalOfferings.roundingStep,
+      priceValidityHours: digitalOfferings.priceValidityHours,
     })
     .from(digitalOfferings)
     .innerJoin(products, eq(digitalOfferings.productId, products.id))

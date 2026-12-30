@@ -8,6 +8,7 @@ import {
   previewStatementImport,
   readStatementImportFile,
   STATEMENT_IMPORT_REASON,
+  sumStatementDeclaredFees,
   type StatementImportSource,
 } from "@/lib/deliveryOperations";
 import type { CompanyStatementQueueCandidate } from "./companyStatementQueue";
@@ -18,6 +19,7 @@ export function CompanyStatementImport({
   selectedIds,
   disabled,
   onApply,
+  onDeclaredFeeTotal,
 }: {
   partyId: number;
   candidates: readonly CompanyStatementQueueCandidate[];
@@ -25,7 +27,10 @@ export function CompanyStatementImport({
   disabled: boolean;
   onApply: (
     lines: Array<{ consignmentId: number; collectedAmount: string }>,
+    meta?: { declaredFeeTotal: string | null },
   ) => void;
+  /** استدعاء اختياري لتعبئة حقل استقطاعات وأجور كشف الشركة بمجموع عمود أجرة التوصيل المقروء من الملف */
+  onDeclaredFeeTotal?: (declaredFeeTotal: string) => void;
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const requestRef = useRef(0);
@@ -62,6 +67,14 @@ export function CompanyStatementImport({
     (sum, row) => sum.plus(D(row.collectedAmount)),
     D(0),
   );
+  const declaredFeeTotal = useMemo(
+    () => sumStatementDeclaredFees(preview),
+    [preview],
+  );
+  const hasDeclaredFees = useMemo(
+    () => preview.some((row) => row.declaredFee != null),
+    [preview],
+  );
   const clear = () => {
     requestRef.current += 1;
     setSource(null);
@@ -71,7 +84,7 @@ export function CompanyStatementImport({
     const request = ++requestRef.current;
     setSource(null);
     if (!/\.(csv|xlsx)$/i.test(file.name) || file.size > 5 * 1024 * 1024) {
-      notify.err("اختر CSV أو XLSX بحجم لا يتجاوز 5 MB");
+      notify.err("اختر ملف CSV أو XLSX بحجم لا يتجاوز 5 ميجابايت");
       return;
     }
     setReading(true);
@@ -118,11 +131,10 @@ export function CompanyStatementImport({
         />
       </div>
       <p className="text-xs text-muted-foreground">
-        الأعمدة: collectedAmount (مبلغ بلا فواصل آلاف)، وconsignmentId (معرّف
-        الإرسالية) أو externalTrackingRef (البوليصة كنص للحفاظ على الأصفار).
-        partyId اختياري للتحقق من الجهة. تُقرأ الورقة الأولى؛ لا يتغير التحديد
-        قبل مراجعة المعاينة. المبلغ الجزئي يتطلب معرّف الإرسالية لكل فاتورة؛
-        مبلغ البوليصة الكاملة وحده يطابق فواتير الشحنة كاملة.
+        الأعمدة المدعومة في الكشف (بعناوين عربية أو إنجليزية): رقم البوليصة /
+        التتبع (نصياً أو رقمياً مع مطابقة الصفر البادئ) أو رقم الفاتورة أو رقم
+        الطلب أو معرّف الإرسالية، والمبلغ المحصّل، وأجرة التوصيل (اختيارياً).
+        تُقرأ الورقة الأولى ولا يتغير التحديد قبل مراجعة المعاينة.
       </p>
       {preview.length > 0 && (
         <>
@@ -130,6 +142,9 @@ export function CompanyStatementImport({
             {source?.filename} — جاهز: {ready.length} · مستبعد:{" "}
             {preview.length - ready.length} · مجموع الجاهز:{" "}
             {fmt(total.toFixed(2))} د.ع
+            {declaredFeeTotal != null && (
+              <> · مجموع الأجور المعلنة: {fmt(declaredFeeTotal)} د.ع</>
+            )}
           </p>
           <DataTable
             data={preview}
@@ -144,8 +159,18 @@ export function CompanyStatementImport({
               {
                 id: "amount",
                 header: "مبلغ الكشف",
-            accessorFn: (row) => (row.collectedAmount ?? row.sourceCollectedAmount) || "—",
+                accessorFn: (row) => (row.collectedAmount ?? row.sourceCollectedAmount) || "—",
               },
+              ...(hasDeclaredFees
+                ? [
+                    {
+                      id: "declaredFee",
+                      header: "أجرة الكشف",
+                      accessorFn: (row: (typeof preview)[number]) =>
+                        row.declaredFee != null ? fmt(row.declaredFee) : "—",
+                    },
+                  ]
+                : []),
               {
                 id: "verdict",
                 header: "نتيجة المطابقة",
@@ -162,7 +187,11 @@ export function CompanyStatementImport({
               onClick={() => {
                 onApply(
                   ready.flatMap((row) => row.allocations),
+                  { declaredFeeTotal },
                 );
+                if (declaredFeeTotal != null) {
+                  onDeclaredFeeTotal?.(declaredFeeTotal);
+                }
                 notify.ok(
                   `أُضيف ${ready.length} سطراً إلى التحديد`,
                   "راجع المبالغ والتحديد ثم أكد التسوية من زرها المعتاد.",

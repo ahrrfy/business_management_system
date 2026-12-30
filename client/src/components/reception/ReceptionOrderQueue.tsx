@@ -325,7 +325,13 @@ export default function ReceptionOrderQueue({
             try {
               const inv = await fetchInv({ invoiceId: invId });
               if (inv) {
-                await printReceipt(invoiceToReceipt(inv as never), snap.win ? { into: snap.win } : undefined);
+                const hasCashPayment =
+                  snap.payment?.method === "CASH" &&
+                  D(snap.payment?.amount ?? 0).gt(0);
+                await printReceipt(invoiceToReceipt(inv as never), {
+                  ...(snap.win ? { into: snap.win } : {}),
+                  openDrawer: hasCashPayment,
+                });
                 return;
               }
             } catch { /* fallback below */ }

@@ -63,7 +63,7 @@ export function expenseStatusFromSearch(search: string): string {
 
 /** مرآة عرض فقط؛ القرار الحاكم يُعاد حسابه دائماً في خدمة الخادم. */
 export function expenseExecutionMode(input: {
-  source: "CASH" | "INTERNAL_USE" | "WASTAGE";
+  source: "CASH" | "INTERNAL_USE" | "WASTAGE" | "DIGITAL";
   amount: string;
   paymentMethod: string;
   cashSource: "OWN_DRAWER" | "TREASURY";

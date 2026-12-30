@@ -4,7 +4,7 @@ import { assertAftercareAssignmentCancellationTx } from "../fulfillment/aftercar
 import { appErrorMessage } from "@shared/errors";
 import { assertOperationAuthorityTx, hasServiceOperationAuthority } from "../authorization/operationAuthority";
 import { assertNotReturnDeclared } from "./declaredReturn";
-import { and, eq, inArray, or, sql } from "drizzle-orm";
+import { and, eq, inArray, notInArray, or, sql } from "drizzle-orm";
 import {
   deliveryConsignments,
   deliveryParties,
@@ -178,16 +178,35 @@ export async function cancelDeliveryAssignmentInTx(
       owned.invoiceId != null &&
       owned.feeSettledAt == null
     ) {
+      const previewSiblingWoRows = await tx
+        .select({ id: workOrders.id })
+        .from(workOrders)
+        .where(eq(workOrders.invoiceId, Number(owned.invoiceId)));
+      const previewWoIds = Array.from(
+        new Set([
+          ...(owned.workOrderId != null ? [Number(owned.workOrderId)] : []),
+          ...previewSiblingWoRows.map((w) => Number(w.id)),
+        ]),
+      );
       const previewFeeRefs = [
         `DLV-FEE-INV-${owned.invoiceId}`,
-        ...(owned.workOrderId != null ? [`DLV-FEE-WO-${owned.workOrderId}`] : []),
+        ...previewWoIds.map((id) => `DLV-FEE-WO-${id}`),
       ];
       const cashHeldPreview = await tx
         .select({ id: receipts.id })
         .from(receipts)
         .where(
           and(
-            inArray(receipts.referenceNumber, previewFeeRefs),
+            or(
+              eq(receipts.invoiceId, Number(owned.invoiceId)),
+              ...(previewWoIds.length
+                ? [inArray(receipts.workOrderId, previewWoIds)]
+                : []),
+            ),
+            or(
+              inArray(receipts.referenceNumber, previewFeeRefs),
+              sql`EXISTS (SELECT 1 FROM accountingEntries ae WHERE ae.receiptId = ${receipts.id} AND ae.entryType = 'DELIVERY_FEE_HELD')`,
+            ),
             eq(receipts.paymentMethod, "CASH"),
             eq(receipts.direction, "IN"),
             eq(receipts.status, "COMPLETED"),
@@ -357,15 +376,20 @@ export async function cancelDeliveryAssignmentInTx(
     });
 
     assertConsignmentStatusTransition(cn.status, "CANCELLED");
+    const releasedTrackingRef = cn.externalTrackingRef?.trim() || null;
+    const archivedReason = releasedTrackingRef
+      ? `${reason} [بوليصة محررة: ${releasedTrackingRef}]`.slice(0, 500)
+      : reason;
     await tx
       .update(deliveryConsignments)
       .set({
         assignedUserId: null,
+        externalTrackingRef: null,
         parcelStatus: "CANCELLED",
         moneyStatus: "CANCELLED",
         status: "CANCELLED",
         cancelledAt,
-        cancellationReason: reason,
+        cancellationReason: archivedReason,
         cancelledBy: actor.userId,
         settledAt: cancelledAt,
       })
@@ -381,28 +405,36 @@ export async function cancelDeliveryAssignmentInTx(
         // حارس القاعدة trg_online_orders_expired_activation_bu يمنع الانتقال إلى PROCESSING
         // إذا كان OLD.orderStatus هو SHIPPED ومضى أكثر من 24 ساعة على إنشاء الطلب (reservationExpiresAt في الماضي).
         // نجدد مهلة الحجز لـ 24 ساعة قادمة بينما الطلب لا يزال في حالته الحالية (SHIPPED) قبل تحويله إلى PROCESSING،
-        // فيعبر الحارس بنجاح وتعود الإرسالية لحالة التجهيز بأمان.
+        // فيعبر الحارس بنجاح وتعود الإرسالية لحالة التجهيز بأمان (دون المساس بطلب أُلغي أو سُلّم فعلاً).
+        const activeOnlineGuard = and(
+          eq(onlineOrders.id, Number(cn.sourceId)),
+          notInArray(onlineOrders.status, ["CANCELLED", "DELIVERED"]),
+        );
         await tx
           .update(onlineOrders)
           .set({
             reservationExpiresAt: sql`DATE_ADD(CURRENT_TIMESTAMP(3), INTERVAL 24 HOUR)`,
           })
-          .where(eq(onlineOrders.id, Number(cn.sourceId)));
+          .where(activeOnlineGuard);
         await tx
           .update(onlineOrders)
           .set({ deliveryPartyId: null, status: "PROCESSING" })
-          .where(eq(onlineOrders.id, Number(cn.sourceId)));
+          .where(activeOnlineGuard);
       } else if (cn.invoiceId != null) {
+        const activeInvoiceOnlineGuard = and(
+          eq(onlineOrders.invoiceId, Number(cn.invoiceId)),
+          notInArray(onlineOrders.status, ["CANCELLED", "DELIVERED"]),
+        );
         await tx
           .update(onlineOrders)
           .set({
             reservationExpiresAt: sql`DATE_ADD(CURRENT_TIMESTAMP(3), INTERVAL 24 HOUR)`,
           })
-          .where(eq(onlineOrders.invoiceId, Number(cn.invoiceId)));
+          .where(activeInvoiceOnlineGuard);
         await tx
           .update(onlineOrders)
           .set({ deliveryPartyId: null, status: "PROCESSING" })
-          .where(eq(onlineOrders.invoiceId, Number(cn.invoiceId)));
+          .where(activeInvoiceOnlineGuard);
       }
 
     let heldFeeReleasedAmount = money(0);
@@ -433,7 +465,10 @@ export async function cancelDeliveryAssignmentInTx(
         .from(receipts)
         .where(
           and(
-            inArray(receipts.referenceNumber, feeRefs),
+            or(
+              inArray(receipts.referenceNumber, feeRefs),
+              sql`EXISTS (SELECT 1 FROM accountingEntries ae WHERE ae.receiptId = ${receipts.id} AND ae.entryType = 'DELIVERY_FEE_HELD')`,
+            ),
             inArray(receipts.status, [...MATERIALIZED_RECEIPT_STATUSES]),
             eq(receipts.approvalStatus, "APPROVED"),
             or(

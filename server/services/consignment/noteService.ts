@@ -388,7 +388,7 @@ export async function consignmentBalancesReport(branchId?: number) {
           JOIN journalEntries je ON je.id = jl.journalId
           WHERE jl.supplierId = s.id
             AND jl.branchId = ${branchId}
-            AND jl.role IN ('AP', 'ACCOUNTS_PAYABLE')
+            AND jl.role IN ('AP', 'ACCOUNTS_PAYABLE', 'CONSIGNMENT_PAYABLE')
             AND je.status = 'POSTED'
             AND je.postingProfile = 'MANUAL_JOURNAL'
         )

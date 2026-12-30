@@ -186,8 +186,8 @@ export default function StockStatus() {
       })),
       summary: totals
         ? [
-            { label: "نفد من المخزون", value: fmtInt(totals.outCount) },
-            { label: "مخزون منخفض", value: fmtInt(totals.lowCount), large: true, bold: true },
+            { label: "نفد من المخزون", value: `${fmtInt(totals.outCount)} صنف`, currency: false },
+            { label: "مخزون منخفض", value: `${fmtInt(totals.lowCount)} صنف`, large: true, bold: true, currency: false },
           ]
         : undefined,
     });

@@ -1,4 +1,5 @@
 // بحث المستندات المُقيَّدة بالفرع: الفواتير، عروض الأسعار، أوامر الشغل، أوامر الشراء، المصاريف.
+import { normalizeSearchText } from "@shared/searchNormalize";
 import { and, desc, eq, or, sql } from "drizzle-orm";
 import {
   customers,
@@ -70,11 +71,18 @@ async function searchInvoices(
     }
     conds.push(or(...docConds));
   } else {
-    // نص ⇒ نطابق بادئة رقم الفاتورة أو ملاحظة أو لاحقة الهاتف
+    // نص ⇒ نطابق بادئة رقم الفاتورة أو اسم العميل أو ملاحظة أو لاحقة الهاتف
+    const normQ = normalizeSearchText(query);
     const textConds = [
       sql`${invoices.invoiceNumber} LIKE ${prefixLike} ESCAPE '!'`,
       sql`${invoices.notes} LIKE ${like_} ESCAPE '!'`,
+      sql`${customers.name} LIKE ${like_} ESCAPE '!'`,
+      sql`${invoices.contactName} LIKE ${like_} ESCAPE '!'`,
     ];
+    if (normQ) {
+      const normLike = `%${escLike(normQ)}%`;
+      textConds.push(sql`${customers.searchNorm} LIKE ${normLike} ESCAPE '!'`);
+    }
     if (sfx) {
       const sfxTail = `%${escLike(sfx)}`;
       textConds.push(
@@ -86,7 +94,7 @@ async function searchInvoices(
     conds.push(or(...textConds));
   }
 
-  const rows = await db
+  const rawRows = await db
     .select({
       id: invoices.id,
       invoiceNumber: invoices.invoiceNumber,
@@ -104,7 +112,16 @@ async function searchInvoices(
     .leftJoin(workOrders, eq(workOrders.invoiceId, invoices.id))
     .where(and(...conds))
     .orderBy(desc(invoices.invoiceDate), desc(invoices.id))
-    .limit(limit);
+    .limit(Math.min(limit * 3, 60));
+
+  const seenInv = new Set<number>();
+  const rows: typeof rawRows = [];
+  for (const r of rawRows) {
+    if (seenInv.has(Number(r.id))) continue;
+    seenInv.add(Number(r.id));
+    rows.push(r);
+    if (rows.length >= limit) break;
+  }
 
   const STATUS_LABEL: Record<string, string> = {
     CANCELLED: " · ملغاة",
@@ -342,6 +359,7 @@ async function searchPurchaseOrders(
   query: string,
   limit: number,
   scopedBranchId: number | null,
+  allowCost = true,
 ): Promise<SearchResult[]> {
   if (kind === "PHONE") return [];
 
@@ -402,7 +420,7 @@ async function searchPurchaseOrders(
       id: r.id,
       title: r.poNumber,
       subtitle: r.supplierName ?? "—",
-      meta: `${r.total} د.ع · ${r.status}`,
+      meta: allowCost ? `${r.total} د.ع · ${r.status}` : String(r.status),
       // لا صفحة تفاصيل مستقلّة بعد ⇒ القائمة مع q=رقم الأمر (يُصفّيها إليه) + focus (يُبرزه).
       route: `/purchases?tab=orders&q=${encodeURIComponent(r.poNumber)}&focus=${r.id}`,
       rank: isExact ? 0 : 1,

@@ -433,7 +433,7 @@ export default function App() {
       {/* استوديو المطبوعات والهوية البصرية: محمي بالجلسة ودور المدير/الأدمن */}
       <Route path="/print-studio">
         <Shell>
-          <RequireRole roles={["admin", "manager"]}>
+          <RequireRole gate={{ anyOf: [{ adminOnly: true }, { managerOnly: true, operations: ["sales.list", "system.updatePrintDesign"] }] }}>
             <PrintStudio />
           </RequireRole>
         </Shell>

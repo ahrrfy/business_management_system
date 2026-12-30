@@ -1278,6 +1278,14 @@ async function startServer() {
       }
       const { stopAndDrainAttendanceFolds } = await import("./services/hrDevices/attendanceFold");
       await stopAndDrainAttendanceFolds();
+      const { drainPendingOutboxDispatches } = await import("./services/whatsapp/outboxService");
+      const waDrainBudgetMs = Math.max(100, Math.min(3_000, deadline - Date.now()));
+      await Promise.race([
+        drainPendingOutboxDispatches(),
+        new Promise<void>((resolve) => setTimeout(resolve, waDrainBudgetMs).unref()),
+      ]).catch((err) => {
+        logger.warn({ err }, "تعذّر استنزاف طابور واتساب الصادر قبل الإغلاق");
+      });
       // Split requires peer ACK; legacy pre-ACK peers use a flushed TCP close only.
       await stopRealtimeBridge({ drain: true, timeoutMs: Math.max(1, deadline - Date.now()) });
       await closeDb({ permanent: true });

@@ -445,6 +445,7 @@ describe("Wave 5B — Group 4: Custody Review, Write-Off Cancel, Payment Refund 
           notes: null,
         },
       ],
+      [], // topupEntryReceipts
       [{ id: 9, status: "CLOSED", branchId: 1 }],
     );
     await expect(
@@ -475,6 +476,7 @@ describe("Wave 5B — Group 4: Custody Review, Write-Off Cancel, Payment Refund 
           notes: "[REVERSED:51] سابق",
         },
       ],
+      [], // topupEntryReceipts
       [{ id: 3 }], // party lock
       [
         {

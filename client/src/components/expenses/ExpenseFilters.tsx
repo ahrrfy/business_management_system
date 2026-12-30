@@ -255,6 +255,7 @@ export function ExpenseFilters({
                 <option value="">كل الأنواع</option>
                 <option value="CASH">مالي</option>
                 <option value="STOCK">مخزون (نثرية/تلف)</option>
+                <option value="DIGITAL">بطاقات رقمية (نثرية بالكلفة)</option>
               </AppSelect>
             </div>
           </div>

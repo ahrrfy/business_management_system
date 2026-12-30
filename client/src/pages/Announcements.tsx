@@ -305,14 +305,15 @@ export default function Announcements() {
         },
       ],
       summary: [
-        { label: "إجمالي المستهدفين", value: `${recipientTotal} موظف` },
-        { label: "إجمالي المطلعين", value: `${totalReaders} موظف` },
-        { label: "المقرون بالعلم", value: `${ackCount} موظف` },
+        { label: "إجمالي المستهدفين", value: `${recipientTotal} موظف`, currency: false },
+        { label: "إجمالي المطلعين", value: `${totalReaders} موظف`, currency: false },
+        { label: "المقرون بالعلم", value: `${ackCount} موظف`, currency: false },
         {
           label: targetAnnouncement.requiresAck ? "نسبة الالتزام بالإقرار" : "نسبة الاطلاع",
           value: `${ackRate}%`,
           large: true,
           bold: true,
+          currency: false,
         },
       ],
       columns: [

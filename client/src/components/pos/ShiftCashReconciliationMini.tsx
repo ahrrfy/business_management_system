@@ -9,6 +9,8 @@ import { D } from "@/lib/money";
 
 export interface CashTraceItem {
   receiptId?: number | null;
+  receiptStatus?: string | null;
+  status?: string | null;
   documentType?: string | null;
   documentId?: string | number | null;
   invoiceNumber?: string | null;
@@ -127,7 +129,16 @@ export function ShiftCashReconciliationMini({
   const otherOutD = D(rec?.otherCashOut ?? 0);
 
   // إذا وُجدت مقبوضات واردة غير مرتبطة بمبيعات (مثل حالة سداد الديون أو العرابين عند 0 فواتير)، يُفتح التفصيل افتراضياً
-  const hasSpecialInflow = priorCollectionsD.gt(0) || otherInD.gt(0) || (invoiceCount === 0 && allItems.length > 0);
+  const hasReversedTrace = allItems.some(({ item }) => {
+    const rawStatus = (item.receiptStatus ?? item.status ?? "").trim().toUpperCase();
+    const rawRef = String(item.referenceNumber ?? item.voucherNumber ?? "").trim();
+    return rawStatus === "REVERSED" || /^REV-/i.test(rawRef);
+  });
+  const hasSpecialInflow =
+    priorCollectionsD.gt(0) ||
+    otherInD.gt(0) ||
+    hasReversedTrace ||
+    (invoiceCount === 0 && allItems.length > 0);
   const [showDetails, setShowDetails] = useState(hasSpecialInflow);
 
   return (
@@ -264,18 +275,48 @@ export function ShiftCashReconciliationMini({
 
           {showDetails && (
             <div className="p-2 space-y-1.5 max-h-56 overflow-y-auto divide-y divide-border/40">
+              {hasReversedTrace && (
+                <div className="pb-1.5 text-2xs font-medium text-muted-foreground">
+                  ملاحظة: السندات الموسومة «معكوس» وقيودها التعويضية (REV-*) متكافئة محاسبياً ولا تدخل في صافي النقد الحي بالدرج.
+                </div>
+              )}
               {allItems.map(({ item, category }, idx) => {
                 const { label, docNo, isIncome } = docLabel(item, category);
                 const amtNum = Number(item.amount);
+                const rawStatus = (item.receiptStatus ?? item.status ?? "").trim().toUpperCase();
+                const isReversedReceipt = rawStatus === "REVERSED";
+                const rawRef = String(item.referenceNumber ?? item.voucherNumber ?? "").trim();
+                const isCompensatingRev =
+                  /^REV-/i.test(rawRef) ||
+                  (item.description ?? "").trim().startsWith("عكس إيصال");
                 return (
-                  <div key={item.receiptId ?? idx} className="pt-1.5 first:pt-0 flex items-start justify-between gap-2">
+                  <div
+                    key={item.receiptId ?? idx}
+                    className={`pt-1.5 first:pt-0 flex items-start justify-between gap-2 ${
+                      isReversedReceipt ? "opacity-75" : ""
+                    }`}
+                  >
                     <div className="space-y-0.5 min-w-0">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span className={`px-1.5 py-0.5 rounded text-2xs font-bold ${
-                          isIncome ? "bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]" : "bg-[var(--sem-neg-bg)] text-[var(--sem-neg)]"
+                          isReversedReceipt
+                            ? "bg-muted text-muted-foreground border border-border"
+                            : isIncome
+                              ? "bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]"
+                              : "bg-[var(--sem-neg-bg)] text-[var(--sem-neg)]"
                         }`}>
                           {label}
                         </span>
+                        {isReversedReceipt && (
+                          <span className="px-1.5 py-0.5 rounded border border-destructive/35 bg-destructive/10 text-2xs font-bold text-destructive">
+                            معكوس
+                          </span>
+                        )}
+                        {isCompensatingRev && (
+                          <span className="px-1.5 py-0.5 rounded border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] text-2xs font-bold text-[var(--sem-warn)]">
+                            قيد عكسي تعويضي
+                          </span>
+                        )}
                         <span className="text-xs font-mono text-muted-foreground">{docNo}</span>
                       </div>
                       {item.description && (
@@ -289,7 +330,13 @@ export function ShiftCashReconciliationMini({
                       </div>
                     </div>
                     <div className="text-left shrink-0">
-                      <span className={`font-bold font-mono text-xs tabular-nums ${isIncome ? "text-[var(--sem-pos)]" : "text-[var(--sem-neg)]"}`} dir="ltr">
+                      <span className={`font-bold font-mono text-xs tabular-nums ${
+                        isReversedReceipt
+                          ? "line-through text-muted-foreground"
+                          : isIncome
+                            ? "text-[var(--sem-pos)]"
+                            : "text-[var(--sem-neg)]"
+                      }`} dir="ltr">
                         {isIncome ? "+" : "−"}{fmt(amtNum)} د.ع
                       </span>
                     </div>

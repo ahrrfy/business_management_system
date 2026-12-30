@@ -499,7 +499,9 @@ export async function getMonthlyAttendanceReport(input: MonthlyAttendanceReportI
       ? round2(money(empItem.net ?? amountDue)).toFixed(2)
       : round2(money(amountDue).minus(money(advancesDue))).toFixed(2);
 
-    const reviewDays = pay.days.filter((d) => d.state !== "inProgress" && !!meta.get(d.date)?.needsReview).length;
+    const reviewDays = exempt
+      ? 0
+      : pay.days.filter((d) => d.state !== "inProgress" && !!meta.get(d.date)?.needsReview).length;
 
     rows.push({
       employeeId: empId,
@@ -520,7 +522,7 @@ export async function getMonthlyAttendanceReport(input: MonthlyAttendanceReportI
       overtimePay: pay.overtimePay,
       restWorkedHours: pay.restWorkedHours,
       shortMonthHours: pay.shortMonthHours,
-      absentDays: pay.absentDays,
+      absentDays: exempt ? 0 : pay.absentDays,
       unpaidLeaveDays: pay.unpaidLeaveDays,
       reviewDays,
       basePay: pay.basePay,

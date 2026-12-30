@@ -14,6 +14,8 @@ import {
   assertNotSelfBeneficiary,
 } from "./hr/selfDealingGuard";
 import { wageProfileOf } from "./hr/wageProfile";
+import { assertPeriodOpen } from "./periodLockService";
+import { recomputeDraftPayrollItemTx } from "./payroll/recomputeDraftItem";
 
 function requireDb() {
   const db = getDb();
@@ -43,6 +45,7 @@ function displayedContractStatus(
   c: Pick<EmployeeContract, "status" | "approvedAt" | "startDate" | "endDate">,
 ) {
   if (c.status === "DRAFT" && c.approvedAt != null) {
+    if (c.endDate != null && c.endDate < baghdadToday()) return "EXPIRED";
     return c.startDate > baghdadToday() ? "SCHEDULED" : "DUE";
   }
   if (c.status === "ACTIVE" && c.endDate != null && c.endDate < baghdadToday()) {
@@ -78,7 +81,12 @@ async function activateEmployeeContractTx(tx: Tx, c: EmployeeContract): Promise<
   if (c.basicSalary != null) update.salary = toDbMoney(money(c.basicSalary));
   if (c.allowances != null) update.allowances = toDbMoney(money(c.allowances));
   if (c.jobTitle?.trim()) update.position = c.jobTitle.trim();
-  if (Object.keys(update).length) await tx.update(employees).set(update).where(eq(employees.id, c.employeeId));
+  if (Object.keys(update).length) {
+    await tx.update(employees).set(update).where(eq(employees.id, c.employeeId));
+    if (update.salary !== undefined || update.allowances !== undefined) {
+      await recomputeDraftPayrollItemTx(tx, { employeeId: c.employeeId });
+    }
+  }
   await logAuditTx(
     tx,
     { userId: c.approvedById, branchId: c.branchId },
@@ -212,6 +220,16 @@ export async function createEmployeeContract(
   return withTx(async (tx) => {
     const currentActor = await resolveHrActorTx(tx, actor, "hrEnterprise.contracts.create");
     const emp = await lockHrEmployeeTx(tx, currentActor, input.employeeId);
+    if (emp.employmentStatus === "terminated") {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "لا يمكن إنشاء عقد عمل لموظف منتهي الخدمة",
+          why: "الموظف يحمل حالة منتهي الخدمة (terminated)",
+          doThis: "أعد توظيف الموظف رسمياً قبل تسجيل عقد عمل جديد له",
+        }),
+      });
+    }
     assertNotSelfBeneficiary(
       { userId: currentActor.userId, isOwner: currentActor.isOwner === true },
       emp.userId,
@@ -306,6 +324,16 @@ export async function approveEmployeeContract(
         }),
       });
     }
+    if (employee.employmentStatus === "terminated") {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "لا يمكن اعتماد عقد لموظف منتهي الخدمة",
+          why: "الموظف يحمل حالة منتهي الخدمة (terminated)",
+          doThis: "ألغِ مسودة العقد بدلاً من اعتمادها",
+        }),
+      });
+    }
 
     assertNotSelfBeneficiary(
       { userId: currentActor.userId, isOwner: currentActor.isOwner === true },
@@ -339,6 +367,9 @@ export async function approveEmployeeContract(
     );
     validateContractDates(c);
 
+    if (c.startDate <= baghdadToday()) {
+      await assertPeriodOpen(tx, new Date(`${c.startDate}T00:00:00Z`));
+    }
     await tx
       .update(employeeContracts)
       .set({
@@ -385,6 +416,16 @@ export async function renewEmployeeContract(
           what: "تعذّر تجديد العقد",
           why: "العقد المطلوب تجديده غير موجود",
           doThis: "تحقّق من رقم العقد وأعد المحاولة",
+        }),
+      });
+    }
+    if (employee.employmentStatus === "terminated") {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "لا يمكن تجديد عقد لموظف منتهي الخدمة",
+          why: "الموظف يحمل حالة منتهي الخدمة (terminated)",
+          doThis: "أعد توظيف الموظف رسمياً قبل إنشاء عقد جديد له",
         }),
       });
     }

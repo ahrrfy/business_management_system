@@ -25,7 +25,7 @@ import {
   type CrmActor,
 } from "../services/crm/crmRouterOperations";
 import type { TrpcContext } from "../context";
-import { campaignsManagerProcedure, campaignsReadProcedure, router } from "../trpc";
+import { campaignsManagerProcedure, campaignsReadProcedure, canSeeCostForUser, router } from "../trpc";
 
 const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "التاريخ يجب أن يكون YYYY-MM-DD");
 const campaignStatus = z.enum(["DRAFT", "REVIEW", "APPROVED", "SCHEDULED", "ACTIVE", "PAUSED", "ENDED"]);
@@ -118,7 +118,14 @@ export const crmRouter = router({
       })).min(1).max(200),
     })).mutation(({ input, ctx }) => previewCrmCoupon(toCrmActor(ctx), input)),
 
-    programs: campaignsReadProcedure.query(({ ctx }) => listCrmCouponPrograms(toCrmActor(ctx))),
+    programs: campaignsReadProcedure.query(async ({ ctx }) => {
+      const rows = await listCrmCouponPrograms(toCrmActor(ctx));
+      if (canSeeCostForUser(ctx.user)) return rows;
+      return rows.map((row) => ({
+        ...row,
+        linkedGrossProfit: null as unknown as string,
+      }));
+    }),
 
     createProgram: campaignsManagerProcedure.input(z.object({
       campaignId: z.number().int().positive().nullish(),

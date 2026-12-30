@@ -3,9 +3,9 @@
   "branch": "session/macos-ui-system",
   "generatedAt": "2026-12-26",
   "totals": {
-    "totalFiles": 1103,
+    "totalFiles": 1104,
     "pages": 265,
-    "components": 811,
+    "components": 812,
     "sharedTsx": 7,
     "styleTs": 2,
     "css": 12,
@@ -2000,9 +2000,9 @@
       "archetype": "FinderWorkspace",
       "titleAr": "الموارد البشرية والرواتب والعمولات والأصول الثابتة (الجزء 4/6)",
       "focusAr": "توحيد ملفات الموظفين والأصول (EmployeeDetail / AssetDetail) ونماذج الموظفين (SaveBar) والحضور والرواتب والإجازات والتوظيف وخطط العمولات والأصول.",
-      "fileCount": 16,
+      "fileCount": 17,
       "pageCount": 0,
-      "componentCount": 16,
+      "componentCount": 17,
       "otherCount": 0,
       "detectedGaps": [
         "micro_font_px",
@@ -2025,7 +2025,8 @@
         "client/src/components/payroll/HistoricalAttendanceAttestation.tsx",
         "client/src/components/payroll/PayrollCarryoverShortfallDialog.tsx",
         "client/src/components/payroll/PayrollEditItemDialog.tsx",
-        "client/src/components/payroll/PayrollPreflightBanner.tsx"
+        "client/src/components/payroll/PayrollPreflightBanner.tsx",
+        "client/src/components/payroll/PayrollRowPrintButtons.tsx"
       ],
       "VerificationGate": {
         "typecheck": true,
@@ -2125,9 +2126,9 @@
       "archetype": "FinderWorkspace",
       "titleAr": "منظومة التوصيل والمناديب والتجهيز والبطاقات الرقمية (الجزء 1/6)",
       "focusAr": "توحيد مركز التوصيل ومعاين شركات/مناديب التوصيل وشاشة توصيلاتي للمندوب وتبويبات التجهيز ومركز البطاقات الرقمية وإزالة الصناديق والجداول الخام.",
-      "fileCount": 16,
+      "fileCount": 18,
       "pageCount": 0,
-      "componentCount": 16,
+      "componentCount": 18,
       "otherCount": 0,
       "detectedGaps": [
         "hardcoded_neutral_bg",
@@ -2148,10 +2149,12 @@
         "client/src/components/delivery/CompanyStatementBox.tsx",
         "client/src/components/delivery/CompanyStatementImport.tsx",
         "client/src/components/delivery/CompanyStatementScanQueue.tsx",
+        "client/src/components/delivery/CompanyStatementSettlementCard.tsx",
         "client/src/components/delivery/CompanyWorkspace.tsx",
         "client/src/components/delivery/ConsignmentTimelineDrawer.tsx",
         "client/src/components/delivery/ConvertShortfallToAdvanceDialog.tsx",
-        "client/src/components/delivery/CreditCollectionChoice.tsx"
+        "client/src/components/delivery/CreditCollectionChoice.tsx",
+        "client/src/components/delivery/TrackingBarcodeInput.tsx"
       ],
       "VerificationGate": {
         "typecheck": true,
@@ -2273,9 +2276,11 @@
         "client/src/components/delivery/workflow/WorkflowReturnSourceCard.tsx",
         "client/src/components/delivery/workflow/workflowScanReset.tsx",
         "client/src/components/digitalCards/DigitalCardImage.tsx",
+        "client/src/components/digitalCards/DigitalQuickIssuanceDialog.tsx",
         "client/src/components/digitalCards/DigitalRefundTenderFields.tsx",
         "client/src/components/digitalCards/DismissWalletVarianceSection.tsx",
         "client/src/components/digitalCards/InvoiceDigitalCards.tsx",
+        "client/src/components/digitalCards/WalletReviewPanels.tsx",
         "client/src/components/digitalCards/useDurableDigitalSale.tsx",
         "client/src/components/fulfillment/AftercareFallbackRefundButton.tsx",
         "client/src/components/fulfillment/AftercareSettlementPanel.tsx"
@@ -2361,6 +2366,7 @@
         "client/src/pages/digitalCards/DigitalPricing.tsx",
         "client/src/pages/digitalCards/DigitalProviders.tsx",
         "client/src/pages/digitalCards/DigitalReview.tsx",
+        "client/src/pages/digitalCards/DigitalSubscriptionsLog.tsx",
         "client/src/pages/digitalCards/DigitalWallets.tsx",
         "client/src/pages/digitalCards/WalletOpsDialogs.tsx"
       ],
@@ -4568,6 +4574,12 @@
       "detectedGaps": []
     },
     {
+      "file": "client/src/pages/digitalCards/DigitalSubscriptionsLog.tsx",
+      "packageId": "PKG-57",
+      "tabSystem": "None",
+      "detectedGaps": []
+    },
+    {
       "file": "client/src/pages/digitalCards/DigitalWallets.tsx",
       "packageId": "PKG-57",
       "tabSystem": "None",
@@ -4802,7 +4814,7 @@
     },
     {
       "group": "delivery",
-      "fileCount": 59,
+      "fileCount": 61,
       "packageIds": [
         "PKG-52",
         "PKG-53",
@@ -4812,7 +4824,7 @@
     },
     {
       "group": "digitalCards",
-      "fileCount": 5,
+      "fileCount": 7,
       "packageIds": [
         "PKG-55"
       ]
@@ -4983,7 +4995,7 @@
     },
     {
       "group": "payroll",
-      "fileCount": 6,
+      "fileCount": 7,
       "packageIds": [
         "PKG-49",
         "PKG-50"

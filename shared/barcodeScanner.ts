@@ -26,7 +26,8 @@ const ARABIC_101_TO_ASCII: Readonly<Record<string, string>> = Object.freeze({
 const ARABIC_INDIC_DIGITS = "٠١٢٣٤٥٦٧٨٩";
 const PERSIAN_DIGITS = "۰۱۲۳۴۵۶۷۸۹";
 const MULTI_CHAR_KEYS = ["لإ", "لأ", "لآ", "لا"] as const;
-const HAS_ARABIC_LAYOUT_OUTPUT = /[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff÷×‘’]/;
+// استثناء الأرقام الهندية/الفارسية (٠-٩، ۰-۹) وفواصلها الرقمية (٫، ٬) حتى لا يُفعَّل تحويل تخطيط QWERTY فيفسد / و . و ,
+const HAS_ARABIC_LAYOUT_OUTPUT = /[\u0600-\u065f\u066a\u066d-\u06ef\u06fa-\u06ff\u0750-\u077f\u08a0-\u08ff÷×‘’]/;
 const HAS_ARABIC_SHIFT_ASCII_PREFIX = /^[{}[\]/]{1,4}[-|]\d/;
 
 function latinDigit(char: string): string | null {
@@ -92,61 +93,171 @@ export function looksLikeSystemBarcode(raw: string): boolean {
   return new RegExp(`^(?:${KNOWN_SYSTEM_PREFIXES.join("|")})(?:[-|\\s]+\\d|\\d|[-|][A-Za-z0-9])`, "i").test(normalized);
 }
 
+export function hasArabicScannerLayoutOutput(raw: string): boolean {
+  if (!raw) return false;
+  return HAS_ARABIC_LAYOUT_OUTPUT.test(raw) || HAS_ARABIC_SHIFT_ASCII_PREFIX.test(raw.trim());
+}
+
 export const normalizeArabicKeyboardToAscii = normalizeBarcodeScannerInput;
 
-const URL_ENVELOPE_PARAMS = ["payload", "p", "ref", "order", "id", "number"] as const;
-const URL_ENVELOPE_QUERY_RE = /[?&](?:payload|p|ref|order|id|number)=([^&#]+)/i;
-const URL_ENVELOPE_VERIFY_PATH_RE = /\/verify\/([^/?#]+)(?:[/?#]|$)/i;
-const URL_ENVELOPE_KEY_PREFIX_RE = /^(?:payload|p|ref|order|id|number)=/i;
+const URL_ENVELOPE_PRIMARY_PARAMS = [
+  "payload",
+  "order",
+  "tracking",
+  "tracking_number",
+  "trackingNumber",
+  "track",
+  "waybill",
+  "awb",
+  "shipment",
+  "consignment",
+  "parcel",
+  "barcode",
+  "bill",
+  "qr",
+] as const;
+const URL_ENVELOPE_FALLBACK_PARAMS = [
+  "p",
+  "ref",
+  "code",
+  "id",
+  "number",
+] as const;
+const URL_ENVELOPE_PARAMS = [
+  ...URL_ENVELOPE_PRIMARY_PARAMS,
+  ...URL_ENVELOPE_FALLBACK_PARAMS,
+] as const;
+const URL_ENVELOPE_PRIMARY_QUERY_RE = new RegExp(
+  `[?&](?:${URL_ENVELOPE_PRIMARY_PARAMS.join("|")})=([^&#]+)`,
+  "i",
+);
+const URL_ENVELOPE_FALLBACK_QUERY_RE = new RegExp(
+  `[?&](?:${URL_ENVELOPE_FALLBACK_PARAMS.join("|")})=([^&#]+)`,
+  "i",
+);
+const URL_ENVELOPE_PARAM_GROUP = URL_ENVELOPE_PARAMS.join("|");
+const URL_ENVELOPE_QUERY_RE = new RegExp(`[?&](?:${URL_ENVELOPE_PARAM_GROUP})=([^&#]+)`, "i");
+const URL_ENVELOPE_CARRIER_PATH_RE =
+  /\/(?:verify|track|tracking|waybill|awb|shipment|shipments|parcel|parcels|consignment|order|orders|qr)\/(?:view\/|details\/)?([^/?#]+)\/?(?:[/?#]|$)/i;
+const URL_ENVELOPE_KEY_PREFIX_RE = new RegExp(`^(?:${URL_ENVELOPE_PARAM_GROUP})=`, "i");
+const URL_GENERIC_CARRIER_TAIL_RE =
+  /^https?[:;]\/\/[^/?#]+\/(?:[^/?#]+\/)*([A-Za-z0-9_-]*\d[A-Za-z0-9_-]{2,99})\/?(?:[?#]|$)/i;
 
-/**
- * يستخرج حمولة الباركود من أغلفة روابط التحقق (QR URLs) مثل:
- * `?payload=...`، `?p=...`، `?ref=...`، `?order=...`، `?id=...`، `?number=...`، أو `/verify/<code>`،
- * بما في ذلك الروابط المقروءة تحت تخطيط لوحة المفاتيح العربية (101) مثل `اففحس:ظظ...`،
- * دون المساس بأي بحث عربي يدوي عادي.
- */
-export function unwrapBarcodeScanEnvelope(raw: string): string {
-  if (!raw) return "";
-  const trimmed = raw.replace(INVISIBLE_FORMAT_MARKS, "").trim();
-  if (!trimmed || trimmed.length > 2000) return raw;
-  const asciiCandidate = normalizeBarcodeScannerInput(trimmed);
+function extractBarcodeFromUrlCandidate(candidate: string): string | null {
+  const isHttpUrl = /^https?[:;]\/\//i.test(candidate);
   const looksLikeUrlEnvelope =
-    /^https?[:;]\/\//i.test(asciiCandidate) ||
-    URL_ENVELOPE_QUERY_RE.test(asciiCandidate) ||
-    URL_ENVELOPE_VERIFY_PATH_RE.test(asciiCandidate);
-  if (!looksLikeUrlEnvelope) return raw;
+    isHttpUrl ||
+    URL_ENVELOPE_QUERY_RE.test(candidate) ||
+    URL_ENVELOPE_CARRIER_PATH_RE.test(candidate);
+  if (!looksLikeUrlEnvelope) return null;
 
   try {
-    const normalizedUrlCandidate = asciiCandidate.replace(/^https?;\/\//i, (m) => m.replace(";", ":"));
+    const normalizedUrlCandidate = candidate.replace(/^https?;\/\//i, (m) => m.replace(";", ":"));
     const url = new URL(normalizedUrlCandidate, "http://localhost");
-    for (const key of URL_ENVELOPE_PARAMS) {
+    for (const key of URL_ENVELOPE_PRIMARY_PARAMS) {
       const val = url.searchParams.get(key)?.trim();
       if (val) return val;
     }
-    const verifyMatch = url.pathname.match(/\/verify\/([^/?#]+)$/i);
-    if (verifyMatch?.[1]) {
-      return decodeURIComponent(verifyMatch[1]).replace(URL_ENVELOPE_KEY_PREFIX_RE, "").trim();
+    const namedPathMatch = url.pathname.match(
+      /\/(?:verify|track|tracking|waybill|awb|shipment|shipments|parcel|parcels|consignment|order|orders|qr)\/(?:view\/|details\/)?([^/?#]+)\/?$/i,
+    );
+    if (namedPathMatch?.[1]) {
+      const cleanedPathToken = decodeURIComponent(namedPathMatch[1])
+        .replace(URL_ENVELOPE_KEY_PREFIX_RE, "")
+        .trim();
+      if (
+        cleanedPathToken &&
+        !/^(?:view|details?|show|index(?:\.[a-z0-9]+)?|print|status|search|lookup)$/i.test(
+          cleanedPathToken,
+        )
+      ) {
+        return cleanedPathToken;
+      }
+    }
+    for (const key of URL_ENVELOPE_FALLBACK_PARAMS) {
+      const val = url.searchParams.get(key)?.trim();
+      if (val) return val;
+    }
+    if (isHttpUrl) {
+      const segments = url.pathname.split("/").filter(Boolean);
+      const tail = segments[segments.length - 1];
+      if (tail) {
+        const decodedTail = decodeURIComponent(tail).replace(URL_ENVELOPE_KEY_PREFIX_RE, "").trim();
+        if (/^(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{3,100}$/.test(decodedTail)) {
+          return decodedTail;
+        }
+      }
     }
   } catch {
     // متابعة للتحليل البديل بـ regex
   }
 
-  const queryMatch = asciiCandidate.match(URL_ENVELOPE_QUERY_RE);
-  if (queryMatch?.[1]) {
+  const primaryQueryMatch = candidate.match(URL_ENVELOPE_PRIMARY_QUERY_RE);
+  if (primaryQueryMatch?.[1]) {
     try {
-      return decodeURIComponent(queryMatch[1]).trim();
+      return decodeURIComponent(primaryQueryMatch[1]).trim();
     } catch {
-      return queryMatch[1].trim();
+      return primaryQueryMatch[1].trim();
     }
   }
 
-  const pathMatch = asciiCandidate.match(URL_ENVELOPE_VERIFY_PATH_RE);
+  const pathMatch = candidate.match(URL_ENVELOPE_CARRIER_PATH_RE);
   if (pathMatch?.[1]) {
+    let cleanedPathToken = "";
     try {
-      return decodeURIComponent(pathMatch[1]).replace(URL_ENVELOPE_KEY_PREFIX_RE, "").trim();
+      cleanedPathToken = decodeURIComponent(pathMatch[1])
+        .replace(URL_ENVELOPE_KEY_PREFIX_RE, "")
+        .trim();
     } catch {
-      return pathMatch[1].replace(URL_ENVELOPE_KEY_PREFIX_RE, "").trim();
+      cleanedPathToken = pathMatch[1].replace(URL_ENVELOPE_KEY_PREFIX_RE, "").trim();
     }
+    if (
+      cleanedPathToken &&
+      !/^(?:view|details?|show|index(?:\.[a-z0-9]+)?|print|status|search|lookup)$/i.test(
+        cleanedPathToken,
+      )
+    ) {
+      return cleanedPathToken;
+    }
+  }
+
+  const fallbackQueryMatch = candidate.match(URL_ENVELOPE_FALLBACK_QUERY_RE);
+  if (fallbackQueryMatch?.[1]) {
+    try {
+      return decodeURIComponent(fallbackQueryMatch[1]).trim();
+    } catch {
+      return fallbackQueryMatch[1].trim();
+    }
+  }
+
+  if (isHttpUrl) {
+    const tailMatch = candidate.match(URL_GENERIC_CARRIER_TAIL_RE);
+    if (tailMatch?.[1]) {
+      return tailMatch[1].replace(URL_ENVELOPE_KEY_PREFIX_RE, "").trim();
+    }
+  }
+
+  return null;
+}
+
+/**
+ * يستخرج حمولة الباركود من أغلفة روابط التحقق وبوالص شركات التوصيل (QR URLs) مثل:
+ * `?payload=...`، `?tracking=...`، `?waybill=...`، `/verify/<code>`، `/track/<code>`، `/orders/view/<code>`،
+ * بما في ذلك الروابط المقروءة تحت تخطيط لوحة المفاتيح العربية (101) مثل `اففحس:ظظ...`،
+ * دون إفساد روابط UTF-8 التي تحوي معاملات عربية مثل `?city=بغداد` ودون المساس بأي بحث عربي يدوي عادي.
+ */
+export function unwrapBarcodeScanEnvelope(raw: string): string {
+  if (!raw) return "";
+  const trimmed = raw.replace(INVISIBLE_FORMAT_MARKS, "").trim();
+  if (!trimmed || trimmed.length > 2000) return raw;
+  const directDigitsFolded = normalizeDigitsOnly(trimmed);
+  const directExtracted = extractBarcodeFromUrlCandidate(directDigitsFolded);
+  if (directExtracted) return directExtracted;
+
+  const asciiCandidate = normalizeBarcodeScannerInput(trimmed);
+  if (asciiCandidate !== directDigitsFolded) {
+    const layoutExtracted = extractBarcodeFromUrlCandidate(asciiCandidate);
+    if (layoutExtracted) return layoutExtracted;
   }
 
   return raw;
@@ -190,17 +301,135 @@ export function stripTrackingLeadingZeros(raw: string): string {
   return stripped.length > 0 ? stripped : "0";
 }
 
+export interface TrackingRefNormalizeOptions {
+  forcePhysicalBurstLayout?: boolean;
+  /** عند false (مثل استيراد ملفات CSV/XLSX)، تُطوى الأرقام الشرقية وتُقلّم الفراغات دون ترجمة تخطيط لوحة المفاتيح أو بادئات AIM. */
+  normalizeScanner?: boolean;
+}
+
+function normalizeDigitsOnly(raw: string): string {
+  let out = "";
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i]!;
+    out += latinDigit(ch) ?? ch;
+  }
+  return out;
+}
+
 /**
- * يفحص التكافؤ القانوني بين رقمي تتبع مع التسامح التام مع الأصفار البادئة (0, 00, 000):
- * - يطابق أولاً بعد التطبيع القياسي للماسح (مع تصحيح لوحة المفاتيح العربية وتجريد AIM)
- * - يتسامح مع اختلاف الأصفار البادئة إن تطابقت نواة الرمز بعد تجريد الأصفار البادئة
+ * يطبّع رقم التتبع أو باركود بوليصة شركة التوصيل للحفظ والمقارنة:
+ * يفك روابط QR، يجرّد علامات الاتجاه غير المرئية وبادئة AIM، ويصحّح تخطيط لوحة المفاتيح العربية والأرقام الهندية.
+ */
+export function canonicalizeTrackingRef(
+  raw?: string | null,
+  options?: TrackingRefNormalizeOptions,
+): string {
+  if (raw == null) return "";
+  const cleaned = String(raw).replace(INVISIBLE_FORMAT_MARKS, "").trim();
+  if (!cleaned) return "";
+  if (options?.normalizeScanner === false) {
+    return normalizeDigitsOnly(cleaned).trim();
+  }
+  const unwrapped = unwrapBarcodeScanEnvelope(cleaned);
+  return normalizeBarcodeScannerInput(unwrapped, {
+    forcePhysicalBurstLayout: options?.forcePhysicalBurstLayout,
+  });
+}
+
+const TRACKING_CORE_LEADING_ZEROS = new RegExp("^(\\p{L}+[-_/\\s]*)?0+(?=[\\p{L}\\p{N}])", "u");
+
+/**
+ * يستخرج مفتاح النواة القياسي لرقم التتبع بعد تجريد الأصفار البادئة (سواء في بداية الرقم أو بعد بادئة الشركة):
+ * - "0468286" / "00468286" / "468286" => "468286"
+ * - "BG-0468286" / "BG-468286" => "bg-468286"
+ * - "000" / "0" => "0"
+ */
+export function trackingCoreKey(
+  raw?: string | null,
+  options?: TrackingRefNormalizeOptions,
+): string {
+  const canonical = canonicalizeTrackingRef(raw, options);
+  if (!canonical) return "";
+  const lower = canonical.toLowerCase();
+  return lower.replace(TRACKING_CORE_LEADING_ZEROS, (_m, prefix: string | undefined) => prefix ?? "");
+}
+
+/**
+ * يفحص التكافؤ القانوني بين رقمي تتبع مع التسامح التام مع الأصفار البادئة (0, 00, 000 و BG-0468286 <-> BG-468286):
+ * - يطابق أولاً بعد التطبيع القياسي للماسح (مع تصحيح لوحة المفاتيح العربية وتجريد AIM وروابط QR)
+ * - يتسامح مع اختلاف الأصفار البادئة إن تطابقت نواة الرمز عبر trackingCoreKey
  */
 export function trackingRefsEquivalent(a?: string | null, b?: string | null): boolean {
   if (!a || !b) return false;
-  const normA = normalizeBarcodeScannerInput(a);
-  const normB = normalizeBarcodeScannerInput(b);
+  const normA = canonicalizeTrackingRef(a);
+  const normB = canonicalizeTrackingRef(b);
   if (!normA || !normB) return false;
   if (normA.toLowerCase() === normB.toLowerCase()) return true;
-  return stripTrackingLeadingZeros(normA).toLowerCase() === stripTrackingLeadingZeros(normB).toLowerCase();
+  return trackingCoreKey(normA) === trackingCoreKey(normB);
+}
+
+export type TrackingCandidateMatchTier = "EXACT" | "CORE" | "AMBIGUOUS" | "NONE";
+
+export interface TrackingCandidateMatchResult<T> {
+  tier: TrackingCandidateMatchTier;
+  matches: T[];
+  canonicalQuery: string;
+  coreQuery: string;
+}
+
+/**
+ * مطابقة طبقية لمرشحي التتبع:
+ * - الطبقة 1 (EXACT): التطابق الكامل (بعد التطبيع غير الحساس لحالة الأحرف) يفوز فوراً إن لم يكن ملتبساً.
+ * - الطبقة 2 (CORE): التطابق بعد تجريد الأصفار البادئة يفوز فقط عند غياب الطبقة 1 وعدم التباسه بين مجموعات مختلفة.
+ */
+export function matchTrackingCandidates<T>(
+  candidates: readonly T[],
+  rawQuery: string | null | undefined,
+  getRefs: (candidate: T) => ReadonlyArray<string | null | undefined>,
+  options?: TrackingRefNormalizeOptions & {
+    getGroupKey?: (candidate: T) => string | number;
+  },
+): TrackingCandidateMatchResult<T> {
+  const canonicalQuery = canonicalizeTrackingRef(rawQuery, options);
+  const coreQuery = trackingCoreKey(rawQuery, options);
+  if (!canonicalQuery) {
+    return { tier: "NONE", matches: [], canonicalQuery: "", coreQuery: "" };
+  }
+  const canonicalLower = canonicalQuery.toLowerCase();
+  const groupCount = (rows: readonly T[]) =>
+    options?.getGroupKey
+      ? new Set(rows.map((row) => options.getGroupKey!(row))).size
+      : rows.length;
+
+  const exactMatches = candidates.filter((candidate) =>
+    getRefs(candidate).some((ref) => {
+      if (!ref) return false;
+      return canonicalizeTrackingRef(ref, options).toLowerCase() === canonicalLower;
+    }),
+  );
+  if (exactMatches.length > 0) {
+    return {
+      tier: groupCount(exactMatches) === 1 ? "EXACT" : "AMBIGUOUS",
+      matches: exactMatches,
+      canonicalQuery,
+      coreQuery,
+    };
+  }
+
+  const coreMatches = candidates.filter((candidate) =>
+    getRefs(candidate).some((ref) => {
+      if (!ref) return false;
+      return trackingCoreKey(ref, options) === coreQuery;
+    }),
+  );
+  if (coreMatches.length === 0) {
+    return { tier: "NONE", matches: [], canonicalQuery, coreQuery };
+  }
+  return {
+    tier: groupCount(coreMatches) === 1 ? "CORE" : "AMBIGUOUS",
+    matches: coreMatches,
+    canonicalQuery,
+    coreQuery,
+  };
 }
 

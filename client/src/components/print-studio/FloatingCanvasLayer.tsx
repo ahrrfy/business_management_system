@@ -6,7 +6,11 @@ import {
   type PrintSurfaceKey,
   type PrintTemplateContext,
 } from "@shared/printDesignConfig";
+import { code128Svg } from "@/lib/printing/barcode";
 import { qrCodeSvgSync } from "@/lib/printing/qr";
+
+const isThermalSurface = (s: PrintSurfaceKey) =>
+  s === "thermal80" || s === "workOrder80" || s === "shiftClose80";
 
 const WEIGHT_MAP = {
   normal: 400,
@@ -69,7 +73,7 @@ export function FloatingCanvasLayer({
       const dy = (ev.clientY - startY) / scale;
       const nextXPx = Math.min(paperWidthPx - 20, Math.max(0, snap(origXPx + dx)));
       const nextYPx = Math.min(1350, Math.max(0, snap(origYPx + dy)));
-      lastXPct = Math.round((nextXPx / paperWidthPx) * 1000) / 10;
+      lastXPct = Math.min(95, Math.max(0, Math.round((nextXPx / paperWidthPx) * 1000) / 10));
       lastYPx = nextYPx >= 0 ? nextYPx : 0;
       setLiveHud(`X: ${lastXPct}% · Y: ${lastYPx}px`);
       onChange(el.id, { xPct: lastXPct, yPx: lastYPx }, false);
@@ -148,8 +152,9 @@ export function FloatingCanvasLayer({
       {elements.map((el) => {
         const selected = selectedId === el.id;
         const resolvedText = resolvePrintTemplateVars(el.text || el.label, sampleCtx);
-        const inkColor = surface === "thermal80" ? "#000000" : el.color || "#0A6B53";
-        const borderCol = surface === "thermal80" ? "#000000" : el.borderColor || inkColor;
+        const thermal = isThermalSurface(surface);
+        const inkColor = thermal ? "#000000" : el.color || "#0A6B53";
+        const borderCol = thermal ? "#000000" : el.borderColor || inkColor;
 
         return (
           <div
@@ -187,7 +192,7 @@ export function FloatingCanvasLayer({
                 <button
                   type="button"
                   onClick={() => {
-                    const centerPct = Math.max(0, Math.round((((paperWidthPx - el.widthPx) / 2) / paperWidthPx) * 1000) / 10);
+                    const centerPct = Math.min(95, Math.max(0, Math.round((((paperWidthPx - el.widthPx) / 2) / paperWidthPx) * 1000) / 10));
                     onChange(el.id, { xPct: centerPct }, true);
                   }}
                   disabled={el.locked}
@@ -195,7 +200,7 @@ export function FloatingCanvasLayer({
                   aria-label="توسيط أفقي تلقائي"
                   title="توسيط أفقي تلقائي"
                 >
-                  <AlignCenterHorizontal className="size-3" />
+                  <AlignCenterHorizontal aria-hidden="true" className="size-3" />
                 </button>
                 <button
                   type="button"
@@ -205,7 +210,7 @@ export function FloatingCanvasLayer({
                   aria-label="اسحب للتدوير"
                   title="اسحب للتدوير"
                 >
-                  <RotateCw className="size-3" />
+                  <RotateCw aria-hidden="true" className="size-3" />
                 </button>
                 <button
                   type="button"
@@ -214,7 +219,7 @@ export function FloatingCanvasLayer({
                   aria-label={el.locked ? "فتح القفل" : "قفل الموضع"}
                   title={el.locked ? "فتح القفل" : "قفل الموضع"}
                 >
-                  {el.locked ? <Lock className="size-3 text-[var(--sem-warn)]" /> : <Unlock className="size-3" />}
+                  {el.locked ? <Lock aria-hidden="true" className="size-3 text-[var(--sem-warn)]" /> : <Unlock aria-hidden="true" className="size-3" />}
                 </button>
                 <button
                   type="button"
@@ -223,7 +228,7 @@ export function FloatingCanvasLayer({
                   aria-label="تكرار العنصر"
                   title="تكرار العنصر"
                 >
-                  <Copy className="size-3" />
+                  <Copy aria-hidden="true" className="size-3" />
                 </button>
                 <button
                   type="button"
@@ -232,7 +237,7 @@ export function FloatingCanvasLayer({
                   aria-label="حذف العنصر"
                   title="حذف العنصر"
                 >
-                  <Trash2 className="size-3" />
+                  <Trash2 aria-hidden="true" className="size-3" />
                 </button>
               </div>
             )}
@@ -318,7 +323,7 @@ export function FloatingCanvasLayer({
                 draggable={false}
                 className="h-full w-full object-contain"
                 style={{
-                  filter: surface === "thermal80" ? "grayscale(100%) contrast(1.2)" : undefined,
+                  filter: thermal ? "grayscale(100%) contrast(1.2)" : undefined,
                   borderRadius: `${el.borderRadius ?? 0}px`,
                 }}
               />
@@ -336,7 +341,7 @@ export function FloatingCanvasLayer({
                       ),
                       {
                         size: Math.max(32, Math.min(el.widthPx - 8, el.heightPx - (el.text ? 18 : 8))),
-                        margin: 1,
+                        margin: 4,
                         errorCorrectionLevel: "M",
                       },
                     ),
@@ -392,18 +397,38 @@ export function FloatingCanvasLayer({
               </div>
             )}
 
-            {el.type === "barcode" && (
-              <div className="flex h-full w-full flex-col items-center justify-center overflow-hidden bg-white px-1">
-                <div className="flex w-full flex-1 items-end justify-center gap-[1.5px]">
-                  {[2, 1, 3, 1, 2, 1, 3, 2, 1, 2, 3, 1, 2, 1, 3, 1, 2, 2, 1, 3].map((w, i) => (
-                    <span key={i} className="inline-block h-full bg-black" style={{ width: `${w}px` }} />
-                  ))}
+            {el.type === "barcode" && (() => {
+              const bcVal = resolvedText.trim();
+              let bcSvg = "";
+              if (bcVal) {
+                try {
+                  bcSvg = code128Svg(bcVal, {
+                    moduleWidth: 1.5,
+                    height: Math.max(18, el.heightPx - 18),
+                    quietZone: 10,
+                    showText: false,
+                    fitToBox: true,
+                  }).svg;
+                } catch {
+                  bcSvg = "";
+                }
+              }
+              return (
+                <div className="flex h-full w-full flex-col items-center justify-center overflow-hidden bg-white px-1">
+                  {bcSvg ? (
+                    <div
+                      className="flex w-full flex-1 items-center justify-center overflow-hidden [&>svg]:h-full [&>svg]:w-full"
+                      dangerouslySetInnerHTML={{ __html: bcSvg }}
+                    />
+                  ) : (
+                    <span className="text-[8.5px] font-bold text-neutral-600">قيمة غير مدعومة</span>
+                  )}
+                  <span dir="ltr" className="truncate font-mono text-[8.5px] font-bold">
+                    {resolvedText}
+                  </span>
                 </div>
-                <span dir="ltr" className="truncate font-mono text-[8.5px] font-bold">
-                  {resolvedText}
-                </span>
-              </div>
-            )}
+              );
+            })()}
 
             {el.type === "box" && (
               <div

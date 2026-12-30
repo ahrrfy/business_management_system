@@ -12,6 +12,7 @@ import { toWorkOrderChannel } from "@shared/receptionChannel";
 import { recipeSelectionsSchema, stripRecipeSelectionMeta, type RecipeLineSelection } from "@shared/recipeVariantSelection";
 import type { DraftMaterialInput } from "@shared/workOrderInvoiceContract";
 import { formatDocumentNumber } from "@shared/documentNumber";
+import { formatAddressWithGovernorate } from "@shared/governorates";
 import { linkConversationToWorkOrderTx } from "../conversationService";
 import { TRPCError } from "@trpc/server";
 import Decimal from "decimal.js";
@@ -494,7 +495,14 @@ export function materialize(
       receptionChannel: toWorkOrderChannel(draft.channel),
       channelHandle: draft.channelHandle ?? null,
       hasDelivery: effectiveWoHasDelivery,
-      deliveryAddress: s.deliveryAddress || (inheritOrderDelivery ? savedOrderDeliveryForWo?.address || null : null),
+      deliveryAddress:
+        s.deliveryAddress ||
+        (inheritOrderDelivery
+          ? formatAddressWithGovernorate(
+              savedOrderDeliveryForWo?.governorate,
+              savedOrderDeliveryForWo?.address,
+            )
+          : null),
       deliveryPhone: s.deliveryPhone || (inheritOrderDelivery ? savedOrderDeliveryForWo?.recipientPhone || null : null),
       deliveryCost: effectiveWoDeliveryCost,
       deliveryFeeCollection: effectiveWoFeeCollection,
@@ -515,6 +523,7 @@ export function materialize(
         recipientName: savedOrderDelivery.recipientName || undefined,
         recipientPhone: savedOrderDelivery.recipientPhone || undefined,
         address: savedOrderDelivery.address || undefined,
+        governorate: savedOrderDelivery.governorate || undefined,
         externalTrackingRef: savedOrderDelivery.externalTrackingRef || undefined,
       };
     })();

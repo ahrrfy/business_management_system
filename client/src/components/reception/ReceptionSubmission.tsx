@@ -1,6 +1,7 @@
 import { validateReceptionDigitalCart } from "@/components/reception/ReceptionDigitalValidation";
 import type { RouterOutputs } from "@/lib/trpc";
 import type { OrderDeliveryValue } from "@/components/reception/ReceptionTypes";
+import { formatAddressWithGovernorate } from "@shared/governorates";
 import { isValidIqMobile, toLocalIqMobileDigits } from "@/components/form/PhoneDigitsInput";
 import { type CustomizationData } from "@/components/CustomizationDialog";
 
@@ -120,7 +121,7 @@ export async function prepareReceptionSubmission({
     return;
   }
   if (cart.length === 0) return;
-  if (!shift) {
+  if (!shift && !(deferred && !orderDelivery && cart.some((c) => c.digital))) {
     notify.err("ابدأ الوردية أولاً قبل إتمام طلب العميل");
     return;
   }
@@ -165,12 +166,15 @@ export async function prepareReceptionSubmission({
   // الطلب الخالص يثبت التوصيل على أمر الشغل؛ الفواتير تحمل الإسناد الذري.
   const hasCarrierInvoice = regularLines.length > 0 || printLines.length > 0;
   const routeDeliveryToWO = orderDelivery != null && !hasCarrierInvoice;
+  const woOrderAddress = orderDelivery
+    ? formatAddressWithGovernorate(orderDelivery.governorate, orderDelivery.address)
+    : null;
   // عند توجيه توصيل الطلب لأوامر الشغل، يحمل الأمر الأول الأجرة فقط.
   const effectiveWoDelivery = (custom: CustomizationData, idx: number) =>
     routeDeliveryToWO && orderDelivery
       ? {
           has: true,
-          address: orderDelivery.address || custom.deliveryAddress || null,
+          address: woOrderAddress || custom.deliveryAddress || null,
           phone: orderDelivery.recipientPhone || custom.deliveryPhone || null,
           cost:
             idx === 0 ? round2(D(orderDelivery.fee || 0)).toFixed(2) : "0.00",
@@ -219,14 +223,38 @@ export async function prepareReceptionSubmission({
     deferred, quickFullPay: opts.quickFullPay, isReservation: isReserve,
     hasDelivery: Boolean(orderDelivery), method,
   });
-  if (
-    digitalLines.length > 0 &&
-    !round2(appliedPaidD).eq(round2(expectedNowD))
-  ) {
-    notify.err(
-      `الكروت الرقمية تتطلب تسديد كامل العملية: ${fmt(expectedNowD.toFixed(2))} د.ع.`,
+  if (digitalLines.length > 0) {
+    const digitalSellTotalD = round2(
+      digitalLines.reduce(
+        (sum, line) =>
+          sum.plus(D(line.digital?.sellPriceSnapshot ?? effectivePrice(line)).times(line.qty)),
+        D(0),
+      ),
     );
-    return;
+    if (orderDelivery) {
+      const upfrontDepositD = round2(appliedPaidD.plus(heldD));
+      if (upfrontDepositD.lt(digitalSellTotalD)) {
+        notify.err(
+          `بيع الكروت والاشتراكات بالدفع عند الاستلام يتطلب عربوناً بقيمة الكروت (${fmt(digitalSellTotalD.toFixed(2))} د.ع) فأكثر لتأمين الاستلام.`,
+        );
+        return;
+      }
+    } else if (deferred) {
+      if (!customer.customerId) {
+        notify.err("البيع الآجل للكروت والاشتراكات يتطلب ربط عميل مسجّل في النظام.");
+        customerSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        return;
+      }
+      if (!round2(appliedPaidD).eq(0)) {
+        notify.err("بيع الكروت بالآجل يسجّل كامل الفاتورة ذمّة على العميل (المقبوض = 0)؛ للتوصيل بعربون فعّل خيار التوصيل.");
+        return;
+      }
+    } else if (!round2(appliedPaidD).eq(round2(expectedNowD))) {
+      notify.err(
+        `الكروت الرقمية المباشرة تتطلب تسديد كامل العملية (${fmt(expectedNowD.toFixed(2))} د.ع)، أو تفعيل التوصيل بعربون الكروت، أو البيع الآجل لعميل مسجّل.`,
+      );
+      return;
+    }
   }
 
   // غير النقد كلّه صالح كعربون، لكن بلا فكّة وبمرجع تتبّع إلزامي (كود الكارت لرصيد زين).

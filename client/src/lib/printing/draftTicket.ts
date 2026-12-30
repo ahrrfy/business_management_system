@@ -222,13 +222,13 @@ export function buildDraftTicketDoc(d: DraftTicketData): PrintDoc {
             ...(d.orderDelivery.address ? [`العنوان: ${d.orderDelivery.address}`] : []),
             ...(D(d.orderDelivery.fee ?? 0).gt(0)
               ? [
-                  `أجرة التوصيل: ${fmtIqd(d.orderDelivery.fee)} (${
-                    d.orderDelivery.feeCollection === "COUNTER"
-                      ? "مقبوضة بالمكتبة"
-                      : d.orderDelivery.feeCollection === "SHOP"
-                        ? "على المكتبة"
-                        : "يدفعها الزبون للمندوب"
-                  })`,
+                  d.orderDelivery.feeCollection === "SHOP"
+                    ? "أجرة التوصيل: مجاناً — على المكتبة"
+                    : `أجرة التوصيل: ${fmtIqd(d.orderDelivery.fee)} (${
+                        d.orderDelivery.feeCollection === "COUNTER"
+                          ? "مقبوضة بالمكتبة"
+                          : "يدفعها الزبون للمندوب"
+                      })`,
                 ]
               : []),
           ]

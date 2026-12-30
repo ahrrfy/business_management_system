@@ -458,11 +458,10 @@ describe("Forensic Operational & Print Parity Suite (PR-01..PR-09, OP-01..OP-06,
     expect(codBoxLabel).toBeDefined();
     expect(codBoxLabel!.top - deliveryFeeLabel!.bottom).toBeGreaterThanOrEqual(8);
 
-    const codStrokeBoxes = receiptProbe
-      .getLines()
-      .filter((l) => l.lineWidth === 2 && l.y2 > l.y1 + 20);
-    expect(codStrokeBoxes.length).toBeGreaterThanOrEqual(1);
-    expect(codStrokeBoxes[0]!.y1).toBeGreaterThan(deliveryFeeLabel!.bottom + 2);
+    const codInvertedBanners = receiptProbe
+      .getRects()
+      .filter((r) => r.w >= 300 && r.h >= 24 && r.y > deliveryFeeLabel!.bottom + 2);
+    expect(codInvertedBanners.length).toBeGreaterThanOrEqual(1);
 
     // 2) Work-order title rule sits well below Arabic descenders of "أمر شغل — المطبعة"
     const woProbe = createCanvasProbe(0.45);
@@ -624,7 +623,7 @@ describe("Forensic Operational & Print Parity Suite (PR-01..PR-09, OP-01..OP-06,
     const chargeDump = JSON.stringify(chargeDoc);
     expect(chargeDump).not.toContain("550e8400-e29b-41d4-a716-446655440000");
     expect(chargeDump).not.toContain("(#412)");
-    expect(chargeDump).toContain("REF-550E8400");
+    expect(chargeDump).toContain("مرجع-550E8400");
     expect(chargeDump).toContain("25,000 د.ع");
 
     // 3) Draft ticket & Deposit receipt anti-fraud header, DRF- barcode, and split tender

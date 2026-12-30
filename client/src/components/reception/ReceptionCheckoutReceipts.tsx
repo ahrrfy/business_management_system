@@ -3,6 +3,7 @@ import type { InvoiceExtraChargesSummary } from "@shared/checkoutCharges";
 import { receptionDocumentPaymentLegs } from "@/components/payments/receptionReceiptPayments";
 import type { RouterOutputs } from "@/lib/trpc";
 import type { OrderDeliveryValue } from "@/components/reception/ReceptionTypes";
+import { formatAddressWithGovernorate } from "@shared/governorates";
 import {
   receptionReceiptChange,
   receptionReceiptSettlements,
@@ -178,7 +179,10 @@ export function buildReceptionCheckoutReceipts({
           partyName: orderDelivery.partyName ?? "",
           fee: round2(D(orderDelivery.fee || 0)).toFixed(2),
           feeCollection: orderDelivery.feeCollection,
-          address: orderDelivery.address ?? null,
+          address: formatAddressWithGovernorate(
+            orderDelivery.governorate,
+            orderDelivery.address,
+          ),
         }
       : null;
   if (result.regularSale) {

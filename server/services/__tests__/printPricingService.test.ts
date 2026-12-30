@@ -16,14 +16,14 @@ function cfg(over: Partial<ResolvedEstimateConfig> = {}): ResolvedEstimateConfig
 }
 
 describe("computePrintEstimate — صغير المقاس (بالوجه)", () => {
-  it("§٥: ١٠٠ نسخة A4 ملوّن وجهين + تغليف ⇒ أوجه=٢٠٠ وكلفة وسعر صحيحة", () => {
+  it("§٥: ١٠٠ نسخة A4 ملوّن وجهين (صفحتان لكل نسخة) + تغليف ⇒ أوجه=٢٠٠ وأوراق=١٠٠", () => {
     const input: PrintEstimateInput = {
       category: "SMALL",
       paperSize: "A4",
       colorMode: "COLOR",
       sides: 2,
       copies: 100,
-      pagesPerCopy: 1,
+      pagesPerCopy: 2,
       finishingIds: [1],
     };
     const res = computePrintEstimate(input, cfg({
@@ -31,8 +31,8 @@ describe("computePrintEstimate — صغير المقاس (بالوجه)", () => 
       finishings: [{ name: "تغليف لامينيت", unit: "PER_COPY", price: "500" }],
     }));
 
-    expect(res.faces).toBe(200); // ١٠٠ × ١ × ٢
-    expect(res.sheets).toBe(100);
+    expect(res.faces).toBe(200); // ١٠٠ × ٢ صفحة
+    expect(res.sheets).toBe(100); // ١٠٠ × ceil(٢ / ٢)
     expect(res.units).toBe(100);
     // طباعة: ٢٠٠ × ٥٠ = ١٠٬٠٠٠ ؛ تغليف: ٥٠٠ × ١٠٠ = ٥٠٬٠٠٠ ؛ الإجمالي ٦٠٬٠٠٠
     const print = res.lines.find((l) => l.key === "print");
@@ -44,9 +44,19 @@ describe("computePrintEstimate — صغير المقاس (بالوجه)", () => 
     expect(res.unitPrice).toBe("600.00");
   });
 
+  it("ملزمة ١٠٠ صفحة بوجهين: تستهلك ٥٠ ورقة وتُحاسَب على ١٠٠ وجه لا ٢٠٠", () => {
+    const res = computePrintEstimate(
+      { category: "SMALL", paperSize: "A4", colorMode: "BW", sides: 2, copies: 1, pagesPerCopy: 100 },
+      cfg({ facePrice: "25" }),
+    );
+    expect(res.sheets).toBe(50);
+    expect(res.faces).toBe(100);
+    expect(res.totalCost).toBe("2500.00");
+  });
+
   it("هامش ٢٥٪ يُطبَّق على الكلفة كاملةً", () => {
     const input: PrintEstimateInput = {
-      category: "SMALL", paperSize: "A4", colorMode: "COLOR", sides: 2, copies: 100, pagesPerCopy: 1,
+      category: "SMALL", paperSize: "A4", colorMode: "COLOR", sides: 2, copies: 100, pagesPerCopy: 2,
       finishingIds: [1], marginPercentOverride: "25",
     };
     const res = computePrintEstimate(input, cfg({
@@ -61,14 +71,14 @@ describe("computePrintEstimate — صغير المقاس (بالوجه)", () => 
 
   it("ورق مميّز لكل ورقة: يُحسَب بعدد الأوراق لا الأوجه", () => {
     const input: PrintEstimateInput = {
-      category: "SMALL", paperSize: "A4", colorMode: "BW", sides: 2, copies: 10, pagesPerCopy: 3,
+      category: "SMALL", paperSize: "A4", colorMode: "BW", sides: 2, copies: 10, pagesPerCopy: 6,
       paperUpchargeId: 5,
     };
     const res = computePrintEstimate(input, cfg({
       facePrice: "20",
       paperUpcharge: { name: "كوشيه", unit: "PER_SHEET", upcharge: "100" },
     }));
-    // أوراق = ١٠ × ٣ = ٣٠ ؛ أوجه = ٦٠. الورق لكل ورقة: ١٠٠ × ٣٠ = ٣٬٠٠٠
+    // أوراق = ١٠ × ceil(٦/٢) = ٣٠ ؛ أوجه = ١٠ × ٦ = ٦٠. الورق لكل ورقة: ١٠٠ × ٣٠ = ٣٬٠٠٠
     expect(res.sheets).toBe(30);
     expect(res.faces).toBe(60);
     expect(res.lines.find((l) => l.key === "paper-upcharge")?.amount).toBe("3000.00");
@@ -78,7 +88,7 @@ describe("computePrintEstimate — صغير المقاس (بالوجه)", () => 
 
   it("ورق مميّز لكل وجه: يُحسَب بعدد الأوجه", () => {
     const res = computePrintEstimate(
-      { category: "SMALL", paperSize: "A3", colorMode: "COLOR", sides: 2, copies: 10, pagesPerCopy: 1, paperUpchargeId: 1 },
+      { category: "SMALL", paperSize: "A3", colorMode: "COLOR", sides: 2, copies: 10, pagesPerCopy: 2, paperUpchargeId: 1 },
       cfg({ facePrice: "100", paperUpcharge: { name: "لاصق", unit: "PER_FACE", upcharge: "30" } }),
     );
     // أوجه = ٢٠ ؛ الورق لكل وجه: ٣٠ × ٢٠ = ٦٠٠

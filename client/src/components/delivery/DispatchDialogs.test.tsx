@@ -3,16 +3,26 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DispatchDialog, type DispatchParty } from "./DispatchDialog";
 import { OrderDispatchDialog } from "../store-admin/OrderDispatchDialog";
 import { DeliveryReadyForDispatchTab } from "@/pages/DeliveryReadyForDispatchTab";
 import { InvoiceDispatchDialog } from "./InvoiceDispatchDialog";
 import { CreditCollectionTermsEditor } from "./CreditCollectionTermsEditor";
+import { ReceptionOrderDeliveryDialog } from "../reception/ReceptionOrderDeliveryDialog";
+import { WorkflowDispatchStation } from "./workflow/WorkflowDispatchStation";
+import type { OrderDeliveryValue } from "../reception/ReceptionTypes";
 
-const mocks = vi.hoisted(() => ({ parties: [] as unknown[], ready: [] as unknown[], candidates: undefined as unknown, notify: vi.fn(), barcode: vi.fn(), label: vi.fn(), slip: vi.fn(), departure: vi.fn(), readyContact: vi.fn(), invoiceDispatch: vi.fn(), reassign: vi.fn() }));
+const mocks = vi.hoisted(() => ({ parties: [] as unknown[], ready: [] as unknown[], candidates: undefined as unknown, workflowBatch: undefined as unknown, workflowPreviewFetch: vi.fn(), workflowDispatch: vi.fn(), notify: vi.fn(), barcode: vi.fn(), woDispatch: vi.fn(), label: vi.fn(), slip: vi.fn(), departure: vi.fn(), readyContact: vi.fn(), invoiceDispatch: vi.fn(), reassign: vi.fn() }));
 function makeUtilsProxy(): unknown {
-  return new Proxy({}, { get: (_t, p) => (p === "invalidate" ? vi.fn() : makeUtilsProxy()) });
+  return new Proxy({}, {
+    get: (_t, p) => {
+      if (p === "invalidate") return vi.fn();
+      if (p === "preview") return { fetch: mocks.workflowPreviewFetch };
+      return makeUtilsProxy();
+    },
+  });
 }
 vi.mock("@/lib/trpc", () => ({ trpc: {
   useUtils: () => makeUtilsProxy(),
@@ -20,13 +30,23 @@ vi.mock("@/lib/trpc", () => ({ trpc: {
   delivery: {
     readyForDispatch: { useQuery: () => ({ data: mocks.ready }) },
     listParties: { useQuery: () => ({ data: mocks.parties }) },
-    dispatch: { useMutation: () => ({ isPending: false }) },
+    dispatch: { useMutation: () => ({ isPending: false, mutateAsync: mocks.woDispatch }) },
     dispatchInvoice: { useMutation: () => ({ isPending: false, mutate: mocks.invoiceDispatch }) },
     invoiceCandidates: { useQuery: () => ({ data: mocks.candidates, isLoading: false }) },
     reassignConsignment: { useMutation: () => ({ isPending: false, mutate: mocks.reassign }) },
     dispatchByBarcode: { useMutation: () => ({ isPending: false, mutateAsync: mocks.barcode }) },
+    workflow: {
+      previewBatch: { useQuery: () => ({ data: mocks.workflowBatch, isFetching: false, error: null, refetch: vi.fn() }) },
+      dispatchBatch: { useMutation: () => ({ isPending: false, mutateAsync: mocks.workflowDispatch }) },
+    },
+  },
+  fulfillment: {
+    requests: {
+      list: { useQuery: () => ({ data: { rows: [] }, isLoading: false }) },
+    },
   },
   storeAdmin: { orders: { parties: { useQuery: () => ({ data: mocks.parties }) } } },
+  sales: { verifyManager: { useMutation: () => ({ isPending: false, mutateAsync: vi.fn() }) } },
 } }));
 vi.mock("@/lib/notify", () => ({ notify: { err: mocks.notify, ok: vi.fn(), info: vi.fn() } }));
 vi.mock("@/hooks/useOperationPermission", () => ({ useOperationPermission: () => ({ allowed: true }) }));
@@ -199,6 +219,30 @@ describe("online ready dispatch money", () => {
     expect(mocks.slip).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ sourceType: "ONLINE_ORDER", sourceId: 4, invoiceId: 12, feeCollection: "SHOP", recipientName: "saved recipient" }));
     expect(mocks.departure).toHaveBeenLastCalledWith(expect.objectContaining({ data: expect.objectContaining({ customerName: "saved recipient", customerPhone: "07709999999", deliveryAddress: "saved address", deliveryFee: "5000.00", feeCollection: "SHOP" }) }));
   });
+
+  it("forwards collectedFee collected at dispatch as heldDeliveryFee to printReadyOrderLabel for COUNTER work orders", async () => {
+    mocks.label.mockClear();
+    mocks.woDispatch.mockReset();
+    mocks.ready = [{ ...order, sourceType: "WORK_ORDER", orderNumber: "WO-91", hasDelivery: true, quantity: 1, salePrice: "40000", deposit: "0", deliveryCost: "5000", deliveryFeeCollection: "COUNTER", heldDeliveryFee: null, deliveryAddress: "الكرادة" }];
+    mocks.woDispatch.mockResolvedValue({ consignmentId: 91, consignmentNumber: "CN-91", invoiceId: 191, invoiceNumber: "INV-191", codAmount: "40000.00", deliveryFee: "5000.00", feeCollection: "COUNTER", collectedFee: "5000.00", branchId: 3 });
+    act(() => root.render(<DeliveryReadyForDispatchTab />));
+    act(() => Array.from(host.querySelectorAll("button")).find(button => button.textContent === "تسليم لمندوب")!.click());
+    chooseParty("workorder", "1");
+    select(host.querySelector<HTMLSelectElement>('select[aria-label="المندوب الموظف المحدد"]')!, "7");
+    const phone = host.querySelector<HTMLInputElement>('input[aria-label="هاتف المستلم"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(phone, "07701234567");
+      phone.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => { confirmButton().click(); });
+    expect(mocks.label).toHaveBeenCalledWith(
+      expect.objectContaining({
+        deliveryFeeCollection: "COUNTER",
+        heldDeliveryFee: "5000.00",
+      }),
+      expect.objectContaining({ trackingNumber: "CN-91", cod: "40000.00" }),
+    );
+  });
 });
 
 describe.each<Station>(["workorder", "store"])("%s dispatch uses explicit source-branch drivers", station => {
@@ -244,4 +288,275 @@ it("preserves the explicit driver across the online-order caller, validated rout
   expect(read("client/src/components/store-admin/OrderQuickViewDrawer.tsx")).toContain("branchId: order.branchId");
   expect(read("server/services/storeAdmin/orderFulfillmentService.ts")).toContain("branchId: onlineOrders.branchId");
   expect(read("server/services/storeAdmin/dispatchOnlineOrder.ts")).toContain("assignedUserId: input.assignedUserId");
+});
+
+describe("Round 2 UX & Poka-Yoke: governorate tariff refresh, TrackingBarcodeInput, modal dialog guard, and workflow summary equation", () => {
+  function setInputVal(el: HTMLInputElement, value: string) {
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, value);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  }
+
+  it("ReceptionOrderDeliveryDialog refreshes tariff across governorate switches, keeps structured governorate without double-prepending address, exposes aria-modal dialog + z-[160] manager prompt, and decodes QR/Arabic tracking scans", () => {
+    let saved: OrderDeliveryValue | null = null;
+    const onSave = vi.fn((v: OrderDeliveryValue | null) => {
+      saved = v;
+    });
+    const qc = new QueryClient();
+    const renderReceptionDialog = (val: OrderDeliveryValue | null) => {
+      act(() => {
+        root.render(
+          <QueryClientProvider client={qc}>
+            <ReceptionOrderDeliveryDialog
+              open
+              value={val}
+              parties={[{ id: 2, name: "شركة البرق", partyType: "COMPANY", defaultFee: "5000" }]}
+              defaultRecipientName="أحمد"
+              defaultRecipientPhone="07801234567"
+              canWaiveShipping={false}
+              onClose={vi.fn()}
+              onSave={onSave}
+            />
+          </QueryClientProvider>,
+        );
+      });
+    };
+
+    // Legacy value with duplicated governorate prefixes in address
+    renderReceptionDialog({
+      partyId: 2,
+      partyName: "شركة البرق",
+      fee: "5000.00",
+      feeCollection: "COURIER",
+      recipientName: "أحمد",
+      recipientPhone: "07801234567",
+      address: "البصرة - بغداد - الكرادة الشرقية",
+      externalTrackingRef: null,
+    });
+
+    const dialogRoot = host.querySelector('[role="dialog"][aria-modal="true"]');
+    expect(dialogRoot).not.toBeNull();
+
+    // Clicking "اعتماد مدير للتوصيل المجاني" opens ManagerApprovalDialog at z-[160] outside z-50 container
+    const mgrBtn = Array.from(host.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("اعتماد مدير للتوصيل المجاني"),
+    )!;
+    act(() => mgrBtn.click());
+    const mgrDialog = host.querySelector('[data-manager-approval-dialog="open"]')!;
+    expect(mgrDialog).not.toBeNull();
+    expect(mgrDialog.className).toContain("z-[160]");
+    expect(dialogRoot!.contains(mgrDialog)).toBe(false);
+    act(() => {
+      mgrDialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+
+    const addrInput = host.querySelector<HTMLInputElement>("#rec-dlv-addr")!;
+    expect(addrInput.value).toBe("الكرادة الشرقية");
+
+    const govSelect = host.querySelector<HTMLSelectElement>("#rec-dlv-gov")!;
+    const feeInput = host.querySelector<HTMLInputElement>('input[aria-label="اجرة التوصيل"]')!;
+
+    // Switch Baghdad (5000) -> Karbala (7000) -> Basra (8000)
+    select(govSelect, "baghdad");
+    expect(feeInput.value).toBe("5000.00");
+    select(govSelect, "karbala");
+    expect(feeInput.value).toBe("7000.00");
+    select(govSelect, "basra");
+    expect(feeInput.value).toBe("8000.00");
+
+    // Manual override (4500.00) must NOT be clobbered on subsequent governorate switch
+    setInputVal(feeInput, "4500.00");
+    select(govSelect, "baghdad");
+    expect(feeInput.value).toBe("4500.00");
+
+    // Reset fee to Baghdad quote (5000.00), then switch back to Basra (8000.00)
+    setInputVal(feeInput, "5000.00");
+    select(govSelect, "basra");
+    expect(feeInput.value).toBe("8000.00");
+
+    // TrackingBarcodeInput canonicalizes Arabic digits / QR tracking URL without closing dialog on Enter
+    const trackInput = host.querySelector<HTMLInputElement>("#rec-dlv-track")!;
+    setInputVal(trackInput, "https://carrier.iq/track?awb=٠٤٦٨٢٨٦");
+    act(() => {
+      trackInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    expect(trackInput.value).toBe("0468286");
+    expect(onSave).not.toHaveBeenCalled();
+
+    // Save -> structured governorate + clean address (no "البصرة - ..." prepended!)
+    const saveBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("حفظ التوصيل"))!;
+    act(() => saveBtn.click());
+    expect(saved).toMatchObject({
+      governorate: "basra",
+      address: "الكرادة الشرقية",
+      fee: "8000.00",
+      externalTrackingRef: "0468286",
+    });
+
+    // Re-open with saved value and switch governorate again -> still zero address prefix duplication
+    renderReceptionDialog(saved);
+    select(host.querySelector<HTMLSelectElement>("#rec-dlv-gov")!, "karbala");
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="اجرة التوصيل"]')!.value).toBe("7000.00");
+    act(() => Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("حفظ التوصيل"))!.click());
+    expect(saved).toMatchObject({
+      governorate: "karbala",
+      address: "الكرادة الشرقية",
+      fee: "7000.00",
+    });
+  });
+
+  it("DispatchDialog and InvoiceDispatchDialog refresh governorate tariff from party defaultFee (5000) / Baghdad (5000) to Basra (8000), preserve active governorate tariff across party pick, strip WO governorate prefix, and decode tracking scans via TrackingBarcodeInput", () => {
+    const companyWithDefault = { ...company, defaultFee: "5000" };
+    mocks.parties = [companyWithDefault];
+    act(() =>
+      root.render(
+        <DispatchDialog
+          order={{ ...order, deliveryAddress: "بغداد - الكرادة", deliveryCost: "5000" }}
+          parties={mocks.parties as DispatchParty[]}
+          pending={false}
+          onClose={vi.fn()}
+          onConfirm={vi.fn()}
+        />,
+      ),
+    );
+    expect(host.querySelector('[role="dialog"][data-state="open"]')).not.toBeNull();
+    expect(host.querySelector<HTMLInputElement>("#dispatch-address")!.value).toBe("الكرادة");
+    chooseParty("workorder", "2");
+
+    const woGov = host.querySelector<HTMLSelectElement>("#dispatch-gov")!;
+    const woFee = host.querySelector<HTMLInputElement>('input[aria-label="أجرة التوصيل"]')!;
+    expect(woGov.value).toBe("baghdad");
+    expect(woFee.value).toBe("5000.00");
+    select(woGov, "basra");
+    expect(woFee.value).toBe("8000.00");
+
+    // Picking company party first when no initial governorate was set still refreshes when picking Basra (8000)
+    act(() =>
+      root.render(
+        <DispatchDialog
+          order={{ ...order, id: 401 }}
+          parties={mocks.parties as DispatchParty[]}
+          pending={false}
+          onClose={vi.fn()}
+          onConfirm={vi.fn()}
+        />,
+      ),
+    );
+    chooseParty("workorder", "2");
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="أجرة التوصيل"]')!.value).toBe("5000.00");
+    select(host.querySelector<HTMLSelectElement>("#dispatch-gov")!, "basra");
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="أجرة التوصيل"]')!.value).toBe("8000.00");
+
+    // Manual custom fee (4500.00) is preserved across governorate switches
+    setInputVal(host.querySelector<HTMLInputElement>('input[aria-label="أجرة التوصيل"]')!, "4500.00");
+    select(host.querySelector<HTMLSelectElement>("#dispatch-gov")!, "karbala");
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="أجرة التوصيل"]')!.value).toBe("4500.00");
+
+    const woTrack = host.querySelector<HTMLInputElement>("#dispatch-tracking-ref")!;
+    setInputVal(woTrack, "https://track.example/waybill?code=٠٩٩١١");
+    expect(woTrack.value).toBe("09911");
+
+    const inv = { id: 77, invoiceNumber: "INV-77", branchId: 3, total: "25000", paidAmount: "0", paymentMode: "COD", customerName: "سالم", customerPhone: "07701234567", deliveryAddress: "المنصور" };
+    mocks.candidates = { anchor: inv, candidates: [], requiredInvoiceIds: [], retainedDispatch: null };
+    act(() => root.render(<InvoiceDispatchDialog invoice={inv} open onOpenChange={vi.fn()} />));
+    select(host.querySelector<HTMLSelectElement>('select[aria-label="جهة التوصيل"]')!, "2");
+    const invGov = host.querySelector<HTMLSelectElement>("#inv-dispatch-gov")!;
+    const invFee = host.querySelector<HTMLInputElement>('input[aria-label="أجرة التوصيل"]')!;
+    expect(invFee.value).toBe("5000.00");
+    select(invGov, "karbala");
+    expect(invFee.value).toBe("7000.00");
+
+    const invTrack = host.querySelector<HTMLInputElement>("#invoice-dispatch-tracking")!;
+    setInputVal(invTrack, "٠٤٦٨٢٨٦");
+    expect(invTrack.value).toBe("0468286");
+  });
+
+  it("WorkflowDispatchStation renders the explicit summary equation above confirm, refreshes governorate tariff, and wires TrackingBarcodeInput", async () => {
+    window.sessionStorage.clear();
+    mocks.parties = [company];
+    mocks.workflowPreviewFetch.mockResolvedValue({
+      status: "READY",
+      actions: [],
+      relations: {},
+      source: { kind: "invoice", id: 501, number: "INV-501", canonicalKey: "invoice:501", version: "1", branchId: 3 },
+      customer: { id: 10 },
+      recipient: { name: "زينب", phone: "07701234567", address: "بغداد - المنصور" },
+      money: {
+        currentTotal: "65000.00",
+        paidAmount: "65000.00",
+        remainingAmount: "0.00",
+        codAmount: "0.00",
+        heldDeliveryFee: "0.00",
+        serviceCharges: "0.00",
+        deliveryFee: "0.00",
+        feeCollection: "COURIER",
+        paymentMode: "PREPAID",
+        pendingRefundReceiptIds: [],
+        heldReceipts: [],
+      },
+    });
+    mocks.workflowBatch = {
+      sources: [],
+      blockedReasons: [],
+      summary: {
+        currentTotal: "65000.00",
+        paidAmount: "65000.00",
+        remainingAmount: "0.00",
+        codAmount: "0.00",
+        heldDeliveryFee: "0.00",
+        serviceCharges: "0.00",
+        goodsCodAmount: "0.00",
+        courierFeeAmount: "0.00",
+      },
+    };
+
+    const qc = new QueryClient();
+    act(() => {
+      root.render(
+        <QueryClientProvider client={qc}>
+          <WorkflowDispatchStation
+            userId={7}
+            parties={[{ ...company, defaultFee: "5000" } as never]}
+            branchId={3}
+            onNavigateToStation={vi.fn()}
+          />
+        </QueryClientProvider>,
+      );
+    });
+
+    const scanInput = host.querySelector<HTMLInputElement>('input[placeholder*="باركود الفاتورة"]')!;
+    setInputVal(scanInput, "INV-501");
+    await act(async () => {
+      scanInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+
+    // Select company party
+    const selects = Array.from(host.querySelectorAll("select"));
+    const partySelect = selects.find((s) => Array.from(s.options).some((o) => o.value === "2" && o.textContent?.includes("company")))!;
+    select(partySelect, "2");
+
+    // TrackingBarcodeInput decodes Arabic digits
+    const trackingInput = host.querySelector<HTMLInputElement>('input[aria-label="رقم بوليصة شركة التوصيل"]')!;
+    setInputVal(trackingInput, "٠٤٦٨٢٨٦");
+    expect(trackingInput.value).toBe("0468286");
+
+    // Switch governorate from detected baghdad (5000) -> karbala (7000)
+    const govSelect = selects.find((s) => Array.from(s.options).some((o) => o.value === "karbala"))!;
+    expect(govSelect.value).toBe("baghdad");
+    select(govSelect, "karbala");
+
+    const eq = host.querySelector('[data-testid="workflow-dispatch-summary-equation"]');
+    expect(eq).not.toBeNull();
+    expect(eq!.textContent).toContain("المطلوب قبضه من الزبون:");
+    expect(eq!.textContent).toContain("0 د.ع");
+    expect(eq!.textContent).toContain("أجرة شركة التوصيل على المكتبة:");
+    expect(eq!.textContent).toContain("7,000 د.ع");
+
+    // Address input stripped "بغداد - " on initial scan so switching governorate never produces "كربلاء - بغداد - المنصور"
+    const inputs = Array.from(host.querySelectorAll("input"));
+    expect(inputs.some((i) => i.value === "المنصور")).toBe(true);
+    expect(inputs.some((i) => i.value.includes("بغداد - المنصور"))).toBe(false);
+  });
 });

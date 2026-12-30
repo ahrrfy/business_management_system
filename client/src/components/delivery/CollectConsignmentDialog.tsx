@@ -28,7 +28,10 @@ import { trpc, type RouterInputs } from "@/lib/trpc";
 import { notify } from "@/lib/notify";
 import { D, fmt, round2 } from "@/lib/money";
 import { printRemittanceReceipt } from "@/components/delivery/printRemittanceReceipt";
-import { printCompanyStatementReceipt } from "@/lib/printing/printCompanyStatementReceipt";
+import {
+  printCompanyStatementReceipt,
+  type CompanyStatementLinePrintRow,
+} from "@/lib/printing/printCompanyStatementReceipt";
 import { preopenDocumentWindow } from "@/lib/printing/print";
 import {
   SHORTFALL_REASONS,
@@ -40,6 +43,11 @@ import {
   DeliveryInboundTenderPicker,
   type InboundTenderSelection,
 } from "@/components/reception/collect/DeliveryInboundTenderPicker";
+import { poolBatchFeeWithholding } from "@/components/reception/collect/collectTypesAndHelpers";
+import {
+  generateAutoStatementNumber,
+  parseStatementAmount,
+} from "@/components/delivery/companyStatementQueue";
 
 export interface TargetConsignment {
   id: number;
@@ -79,6 +87,7 @@ type SubmittedRemittance =
       kind: "COMPANY_STATEMENT";
       payload: RouterInputs["delivery"]["recordCompanyStatement"];
       partyLabel: string;
+      printLines?: CompanyStatementLinePrintRow[];
     };
 
 type ShiftTypeOption = "RECEPTION" | "RETAIL" | "PRINT_SERVICES";
@@ -86,6 +95,112 @@ type ShiftTypeOption = "RECEPTION" | "RETAIL" | "PRINT_SERVICES";
 function cleanMoneyStr(value: Decimal | string | number | null | undefined): string {
   const fixed = round2(value instanceof Decimal ? value : D(value)).toFixed(2);
   return fixed.replace(/\.00$/, "").replace(/(\.\d)0$/, "$1");
+}
+
+export function formatCollectSuccessToast(
+  submitted: Pick<SubmittedRemittance, "kind" | "payload">,
+  res: {
+    statementNumber?: string | null;
+    remittanceNumber?: string | null;
+    remittanceId?: number | null;
+    netRemitted?: string | number | null;
+    cashRemitted?: string | number | null;
+    cardRemitted?: string | number | null;
+    paymentMethod?: string | null;
+    shortfallTotal?: string | number | null;
+    feeTopupPaid?: string | number | null;
+    unpaidFeesRemaining?: string | number | null;
+  },
+): { title: string; description: string } {
+  const netD = round2(D(res.netRemitted ?? 0));
+  const payload = submitted.payload as {
+    targetShiftId?: number | null;
+    paymentMethod?: string | null;
+    payments?: ReadonlyArray<{ method: string; amount: string | number }> | null;
+  };
+  const hasShiftDrawer = payload.targetShiftId != null;
+  const effectiveMethod =
+    res.paymentMethod ??
+    (payload.payments && payload.payments.length > 0
+      ? "SPLIT"
+      : payload.paymentMethod ?? "CASH");
+  const isMixedMethod = effectiveMethod === "SPLIT" || effectiveMethod === "MIXED";
+  const cashD =
+    res.cashRemitted != null
+      ? round2(D(res.cashRemitted))
+      : effectiveMethod === "CARD"
+        ? D(0)
+        : isMixedMethod
+          ? round2(
+              (payload.payments ?? [])
+                .filter((leg) => leg.method === "CASH")
+                .reduce((sum, leg) => sum.plus(D(leg.amount || 0)), D(0)),
+            )
+          : netD;
+  const cardD =
+    res.cardRemitted != null
+      ? round2(D(res.cardRemitted))
+      : effectiveMethod === "CARD"
+        ? netD
+        : isMixedMethod
+          ? round2(Decimal.max(0, netD.minus(cashD)))
+          : D(0);
+  const feeTopupD = round2(D(res.feeTopupPaid ?? 0));
+  const remFeeDueD = round2(D(res.unpaidFeesRemaining ?? 0));
+  const isCardOnly = effectiveMethod === "CARD" || (cardD.gt(0) && !cashD.gt(0));
+  const isSplit = isMixedMethod || (cashD.gt(0) && cardD.gt(0));
+
+  let moneyClause: string;
+  if (!netD.gt(0)) {
+    if (feeTopupD.gt(0)) {
+      moneyClause = `صرف فرق أجور ${fmt(feeTopupD.toFixed(2))} د.ع من الدرج`;
+    } else if (remFeeDueD.gt(0)) {
+      moneyClause = `قيد رصيد مستحق للشركة ${fmt(remFeeDueD.toFixed(2))} د.ع (بلا قبض نقدي)`;
+    } else {
+      moneyClause = "بلا قبض نقدي (صافي التسوية 0 د.ع)";
+    }
+  } else if (isCardOnly) {
+    moneyClause = `تحصيل بالبطاقة المصرفية ${fmt(netD.toFixed(2))} د.ع`;
+  } else if (isSplit) {
+    const cashDest = hasShiftDrawer ? "دخل الدرج" : "أودع في الخزينة";
+    moneyClause = `${cashDest} ${fmt(cashD.toFixed(2))} د.ع + بطاقة ${fmt(cardD.toFixed(2))} د.ع`;
+  } else if (hasShiftDrawer) {
+    moneyClause = `دخل الدرج ${fmt(netD.toFixed(2))} د.ع`;
+  } else {
+    moneyClause = `أودع في الخزينة ${fmt(netD.toFixed(2))} د.ع`;
+  }
+
+  const voucherRef = res.remittanceNumber ?? res.remittanceId;
+  const voucherPart = voucherRef != null ? `سند التوريد #${voucherRef}` : null;
+
+  if (submitted.kind === "COMPANY_STATEMENT") {
+    const title = !netD.gt(0)
+      ? "تم تسجيل كشف الشركة بنجاح"
+      : isCardOnly
+        ? "تم تسجيل كشف الشركة والتحصيل بالبطاقة بنجاح"
+        : !hasShiftDrawer && !isSplit
+          ? "تم تسجيل كشف الشركة والتوريد للخزينة بنجاح"
+          : "تم تسجيل كشف الشركة وتوريد المبلغ بنجاح";
+    const parts = [
+      res.statementNumber ? `كشف ${res.statementNumber}` : null,
+      voucherPart,
+      moneyClause,
+    ].filter(Boolean);
+    return { title, description: parts.join(" — ") };
+  }
+
+  const title = !netD.gt(0)
+    ? "تم تسجيل التوريد بنجاح"
+    : isCardOnly
+      ? "تم تسجيل التوريد والتحصيل بالبطاقة بنجاح"
+      : !hasShiftDrawer && !isSplit
+        ? "تم تسجيل التوريد للخزينة بنجاح"
+        : "تم تسجيل التوريد وقبض المبلغ بنجاح";
+  const shortfallPart = D(res.shortfallTotal ?? 0).gt(0)
+    ? ` (عجز: ${fmt(res.shortfallTotal)} د.ع)`
+    : "";
+  const parts = [voucherPart, `${moneyClause}${shortfallPart}`].filter(Boolean);
+  return { title, description: parts.join(" — ") };
 }
 
 export function CollectConsignmentDialog({
@@ -157,6 +272,8 @@ export function CollectConsignmentDialog({
   // النقد المعدود ورقم كشف شركة التوصيل (عند التحصيل الفوري من شركة توصيل)
   const [countedCash, setCountedCash] = useState("0");
   const [statementNumber, setStatementNumber] = useState("");
+  const [statementDeductions, setStatementDeductions] = useState("");
+  const [payRemainingFeesFromShift, setPayRemainingFeesFromShift] = useState(false);
   const [shiftType, setShiftType] = useState<ShiftTypeOption>("RECEPTION");
   const [tender, setTender] = useState<InboundTenderSelection>(DEFAULT_CASH_TENDER);
   const [clientRequestId, setClientRequestId] = useState(() => crypto.randomUUID());
@@ -191,14 +308,22 @@ export function CollectConsignmentDialog({
   );
 
   // كافة الطرود المفتوحة بحساب Decimal الدقيق (قبل استبعاد الصفرية حتى لا تضيع قيادة الشحنة المجمعة)
+  const partyDefaultFeeDec = useMemo(
+    () => round2(Decimal.max(0, D((partyQ.data as { defaultFee?: string | number | null } | undefined)?.defaultFee ?? 0))),
+    [partyQ.data],
+  );
   const allOpenRows = useMemo(() => {
     const rows = (openCn.data?.pages ?? []).flatMap((page) => page.rows);
+    const isComp = partyQ.data?.partyType === "COMPANY";
     return rows.map((r) => {
       const cod = D(r.codAmount ?? 0);
       const collected = D(r.collectedAmount ?? 0);
       const counter = D(r.counterSettledAmount ?? 0);
       const shortfall = D(r.shortfallAssigned ?? 0);
-      const invoiceRemainingDec = Decimal.max(0, round2(cod.minus(collected).minus(counter).minus(shortfall)));
+      const invoiceRemainingDec =
+        r.sourceType === "AFTERCARE_EXECUTION"
+          ? D(0)
+          : Decimal.max(0, round2(cod.minus(collected).minus(counter).minus(shortfall)));
       const isReturnedWithCustody =
         Boolean(r.physicalReturnReceived) &&
         r.parcelStatus !== "DELIVERED" &&
@@ -209,15 +334,42 @@ export function CollectConsignmentDialog({
         (r.parcelStatus === "DELIVERED" &&
           !Boolean((r as { returnDeclaredAt?: unknown }).returnDeclaredAt) &&
           (r.cashInCourierCustody == null || D(r.cashInCourierCustody).gt(0)));
+      const baseFeeDec =
+        !(r as { feeSettledAt?: unknown }).feeSettledAt && !r.feeWithholdingBlocked
+          ? round2(Decimal.max(0, D(r.feeWithholdingCash ?? 0)))
+          : D(0);
+      const fallbackZeroCodFee =
+        isComp &&
+        !(r as { feeSettledAt?: unknown }).feeSettledAt &&
+        !r.feeWithholdingBlocked &&
+        remainingDec.isZero() &&
+        r.feeCollection !== "COUNTER"
+          ? round2(
+              Decimal.max(
+                D(r.deliveryFee ?? 0),
+                D((r as { deliveryWaivedAmount?: string | number | null }).deliveryWaivedAmount ?? 0),
+                partyDefaultFeeDec,
+              ),
+            )
+          : D(0);
+      const rawFeeDec = baseFeeDec.gt(0) ? baseFeeDec : fallbackZeroCodFee;
+      const isDeliveredZeroCodFee =
+        remainingDec.isZero() &&
+        r.parcelStatus === "DELIVERED" &&
+        !Boolean((r as { returnDeclaredAt?: unknown }).returnDeclaredAt) &&
+        rawFeeDec.gt(0);
       return {
         ...r,
+        feeWithholdingCash: rawFeeDec.gt(0) ? rawFeeDec.toFixed(2) : r.feeWithholdingCash,
         remainingDec,
         remainingDue: remainingDec.toNumber(),
         isReturnedWithCustody,
         hasProvenCustody,
+        rawFeeDec,
+        isDeliveredZeroCodFee,
       };
     });
-  }, [openCn.data]);
+  }, [openCn.data, partyQ.data?.partyType, partyDefaultFeeDec]);
 
   // الطرود ذات المتبقي النقدي الموجب القابل للتوريد
   const remittableRows = useMemo(
@@ -300,21 +452,23 @@ export function CollectConsignmentDialog({
     return null;
   }, [currentConsignment, isGroupedShipment, shipmentOpenRows, singleTargetRows]);
 
+  const isCompanyParty = partyQ.data?.partyType === "COMPANY";
+
   const singleNeedsConfirmFirst = useMemo(
     () =>
-      singleTargetRows.length > 0 &&
+      (singleTargetRows.length > 0 || (isCompanyParty && shipmentOpenRows.length > 0)) &&
       singleShipmentBlockReason == null &&
       shipmentOpenRows.every(
         (r) => r.parcelStatus !== "DELIVERED" && !r.isReturnedWithCustody && !Boolean(r.physicalReturnReceived),
       ),
-    [shipmentOpenRows, singleTargetRows, singleShipmentBlockReason],
+    [isCompanyParty, shipmentOpenRows, singleTargetRows, singleShipmentBlockReason],
   );
 
-  // الطرود المسلمة الجاهزة للتوريد الشامل (مع استبعاد المسلم الآجل والشحنات المجمعة غير المكتملة)
+  // الطرود المسلمة الجاهزة للتوريد الشامل (شاملة طرود COD=0 المجانية غير المسددة الأجرة، مع استبعاد المسلم الآجل والشحنات المجمعة غير المكتملة)
   const deliveredRows = useMemo(() => {
-    const candidates = remittableRows.filter((row) => row.hasProvenCustody && !row.feeWithholdingBlocked);
-    const candidateIds = new Set(candidates.map((row) => row.id));
-    return candidates.filter((row) => {
+    const positiveCandidates = remittableRows.filter((row) => row.hasProvenCustody && !row.feeWithholdingBlocked);
+    const positiveIds = new Set(positiveCandidates.map((row) => row.id));
+    const readyPositive = positiveCandidates.filter((row) => {
       if (row.shipmentLeaderConsignmentId == null) return true;
       const allShipmentOpen = allOpenRows.filter(
         (sibling) => sibling.shipmentLeaderConsignmentId === row.shipmentLeaderConsignmentId,
@@ -332,38 +486,63 @@ export function CollectConsignmentDialog({
       const allShipmentOwing = remittableRows.filter(
         (sibling) => sibling.shipmentLeaderConsignmentId === row.shipmentLeaderConsignmentId,
       );
-      return allShipmentOwing.every((sibling) => candidateIds.has(sibling.id));
+      return allShipmentOwing.every((sibling) => positiveIds.has(sibling.id));
     });
-  }, [allOpenRows, remittableRows]);
-
-  const isCompanyParty = partyQ.data?.partyType === "COMPANY";
-
-  // طرود شركة التوصيل المفتوحة القابلة للتسوية بكشف الشركة في خطوة واحدة
-  const companyOpenReadyRows = useMemo(() => {
-    if (!isCompanyParty) return [];
-    return allOpenRows.filter((row) => {
-      if (
-        row.feeWithholdingBlocked ||
-        Boolean((row as { returnDeclaredAt?: unknown }).returnDeclaredAt) ||
-        Boolean(row.physicalReturnReceived)
-      ) {
-        return false;
-      }
+    if (readyPositive.length === 0) return [];
+    const zeroFeeDelivered = allOpenRows.filter((row) => {
+      if (!row.isDeliveredZeroCodFee) return false;
       if (row.shipmentLeaderConsignmentId == null) return true;
       const allShipmentOpen = allOpenRows.filter(
         (sibling) => sibling.shipmentLeaderConsignmentId === row.shipmentLeaderConsignmentId,
       );
       return allShipmentOpen.every(
-        (sibling) =>
-          !sibling.feeWithholdingBlocked &&
-          !Boolean((sibling as { returnDeclaredAt?: unknown }).returnDeclaredAt) &&
-          !Boolean(sibling.physicalReturnReceived),
+        (s) =>
+          !s.feeWithholdingBlocked &&
+          !Boolean((s as { returnDeclaredAt?: unknown }).returnDeclaredAt) &&
+          (s.parcelStatus === "DELIVERED" || Boolean(s.physicalReturnReceived)),
       );
+    });
+    return [...readyPositive, ...zeroFeeDelivered];
+  }, [allOpenRows, remittableRows]);
+
+  // طرود شركة التوصيل المفتوحة القابلة للتسوية بكشف الشركة في خطوة واحدة
+  const companyOpenReadyRows = useMemo(() => {
+    if (!isCompanyParty) return [];
+    const isRowEligible = (r: (typeof allOpenRows)[number]) => {
+      const st = (r as { consignmentStatus?: string | null; status?: string | null }).consignmentStatus ?? r.status;
+      if (
+        r.sourceType === "AFTERCARE_EXECUTION" ||
+        r.feeWithholdingBlocked ||
+        Boolean((r as { returnDeclaredAt?: unknown }).returnDeclaredAt) ||
+        Boolean(r.physicalReturnReceived) ||
+        r.parcelStatus === "CANCELLED" ||
+        r.parcelStatus === "RETURNED"
+      ) {
+        return false;
+      }
+      if (st != null && st !== "DISPATCHED" && st !== "PARTIAL" && !r.isDeliveredZeroCodFee) {
+        return false;
+      }
+      if (r.parcelStatus === "DELIVERED" && r.remainingDec.gt(0) && !r.hasProvenCustody) {
+        return false;
+      }
+      return true;
+    };
+    return allOpenRows.filter((row) => {
+      if (!isRowEligible(row)) return false;
+      if (row.shipmentLeaderConsignmentId == null) return true;
+      const allShipmentOpen = allOpenRows.filter(
+        (sibling) => sibling.shipmentLeaderConsignmentId === row.shipmentLeaderConsignmentId,
+      );
+      return allShipmentOpen.every(isRowEligible);
     });
   }, [allOpenRows, isCompanyParty]);
 
   const companyAllPartyTargetRows = useMemo(
-    () => companyOpenReadyRows.filter((row) => row.remainingDec.gt(0)),
+    () =>
+      companyOpenReadyRows.filter(
+        (row) => row.remainingDec.gt(0) || row.rawFeeDec.gt(0) || row.parcelStatus !== "DELIVERED",
+      ),
     [companyOpenReadyRows],
   );
 
@@ -372,45 +551,82 @@ export function CollectConsignmentDialog({
 
   const useCompanyStatement =
     isCompanyParty &&
-    ((settleScope === "SINGLE" && singleNeedsConfirmFirst) ||
+    ((settleScope === "SINGLE" && (singleNeedsConfirmFirst || (singleTargetRows.length === 0 && shipmentOpenRows.some((r) => r.rawFeeDec.gt(0))))) ||
       (settleScope === "ALL_PARTY" && deliveredRows.length === 0 && companyAllPartyTargetRows.length > 0));
 
-  const rowFeeExpectedDec = (row: (typeof remittableRows)[number]) =>
-    Decimal.min(row.remainingDec, Decimal.max(0, D(row.feeWithholdingCash ?? 0)));
+  const useCommissionForSettlement = (
+    partyQ.data as { useCommissionForSettlement?: boolean | null } | undefined
+  )?.useCommissionForSettlement;
 
-  const rowNetExpectedDec = (row: (typeof remittableRows)[number]) =>
-    round2(row.remainingDec.minus(rowFeeExpectedDec(row)));
+  const hasExplicitStatementDeductions = statementDeductions.trim().length > 0;
+  const parsedStatementDeductions = hasExplicitStatementDeductions
+    ? parseStatementAmount(statementDeductions)
+    : null;
+  const statementDeductionsInvalid =
+    useCompanyStatement && hasExplicitStatementDeductions && parsedStatementDeductions == null;
 
-  // حساب المتبقي والأجرة وصافي التوريد للطرد/الشحنة المستهدفة
+  // حساب المتبقي والأجرة وصافي التوريد للطرد/الشحنة المستهدفة (تجميع الأجور على مستوى الدفعة دون سقف فردي لكل سطر)
   const singleGrossDueDec = useMemo(
     () => round2(singleTargetRows.reduce((sum, r) => sum.plus(r.remainingDec), D(0))),
     [singleTargetRows],
   );
-  const singleFeeExpectedDec = useMemo(
-    () => round2(singleTargetRows.reduce((sum, r) => sum.plus(rowFeeExpectedDec(r)), D(0))),
-    [singleTargetRows],
+  const singleFeePooling = useMemo(
+    () =>
+      poolBatchFeeWithholding({
+        rows: shipmentOpenRows,
+        collectedTotal: singleGrossDueDec,
+        useCommissionForSettlement,
+        explicitDeduction:
+          useCompanyStatement && hasExplicitStatementDeductions
+            ? (parsedStatementDeductions ?? D(0))
+            : null,
+      }),
+    [
+      shipmentOpenRows,
+      singleGrossDueDec,
+      useCommissionForSettlement,
+      useCompanyStatement,
+      hasExplicitStatementDeductions,
+      parsedStatementDeductions,
+    ],
   );
-  const singleNetExpectedDec = useMemo(
-    () => round2(singleTargetRows.reduce((sum, r) => sum.plus(rowNetExpectedDec(r)), D(0))),
-    [singleTargetRows],
-  );
+  const singleFeeExpectedDec = singleFeePooling.actualWithheldFromCod;
+  const singleNetExpectedDec = singleFeePooling.netExpectedCash;
 
-  // صافي التوريد لجميع طرود الجهة الجاهزة
+  // صافي التوريد لجميع طرود الجهة الجاهزة (تجميع الأجور على مستوى الدفعة 1:1 مع الخادم)
   const allPartyGrossDueDec = useMemo(
     () => round2(effectiveAllPartyRows.reduce((sum, r) => sum.plus(r.remainingDec), D(0))),
     [effectiveAllPartyRows],
   );
-  const allPartyFeeExpectedDec = useMemo(
-    () => round2(effectiveAllPartyRows.reduce((sum, r) => sum.plus(rowFeeExpectedDec(r)), D(0))),
-    [effectiveAllPartyRows],
+  const allPartyFeePooling = useMemo(
+    () =>
+      poolBatchFeeWithholding({
+        rows: effectiveAllPartyRows,
+        collectedTotal: allPartyGrossDueDec,
+        useCommissionForSettlement,
+        explicitDeduction:
+          useCompanyStatement && hasExplicitStatementDeductions
+            ? (parsedStatementDeductions ?? D(0))
+            : null,
+      }),
+    [
+      effectiveAllPartyRows,
+      allPartyGrossDueDec,
+      useCommissionForSettlement,
+      useCompanyStatement,
+      hasExplicitStatementDeductions,
+      parsedStatementDeductions,
+    ],
   );
-  const allPartyNetExpectedDec = useMemo(
-    () => round2(effectiveAllPartyRows.reduce((sum, r) => sum.plus(rowNetExpectedDec(r)), D(0))),
-    [effectiveAllPartyRows],
-  );
+  const allPartyFeeExpectedDec = allPartyFeePooling.actualWithheldFromCod;
+  const allPartyNetExpectedDec = allPartyFeePooling.netExpectedCash;
 
   const activeGrossDueDec = settleScope === "SINGLE" ? singleGrossDueDec : allPartyGrossDueDec;
   const activeFeeExpectedDec = settleScope === "SINGLE" ? singleFeeExpectedDec : allPartyFeeExpectedDec;
+  const activeAutoFeesDec =
+    settleScope === "SINGLE" ? singleFeePooling.quotedTotal : allPartyFeePooling.quotedTotal;
+  const activePayoutFeesDec =
+    settleScope === "SINGLE" ? singleFeePooling.payoutFees : allPartyFeePooling.payoutFees;
 
   // المبلغ الصافي المتوقع توريده بناءً على النطاق المختار
   const expectedTotalDec = settleScope === "SINGLE" ? singleNetExpectedDec : allPartyNetExpectedDec;
@@ -426,6 +642,8 @@ export function CollectConsignmentDialog({
     setSettleScope(initialScope);
     setConfirmDeliveryFirst(Boolean(consignment && consignment.parcelStatus !== "DELIVERED"));
     setStatementNumber("");
+    setStatementDeductions("");
+    setPayRemainingFeesFromShift(false);
     setTender(DEFAULT_CASH_TENDER);
     setClientRequestId(crypto.randomUUID());
   }, [open, consignment?.id, submittedRemittance]);
@@ -485,11 +703,12 @@ export function CollectConsignmentDialog({
     try {
       if (submitted.kind === "COMPANY_STATEMENT") {
         const res = await recordCompanyStatement.mutateAsync(submitted.payload);
-        notify.ok(
-          "تم تسجيل كشف الشركة وقبض النقد بنجاح",
-          `كشف ${res.statementNumber} — سند التوريد #${res.remittanceNumber ?? res.remittanceId} — دخل الدرج ${fmt(res.netRemitted)} د.ع`,
-        );
+        const toast = formatCollectSuccessToast(submitted, res);
+        notify.ok(toast.title, toast.description);
         try {
+          const feesD = round2(Decimal.max(0, D(res.feesTotal ?? 0)));
+          const extraD = round2(Decimal.max(0, D(res.deductionsTotal ?? 0)));
+          const remFeeDueD = round2(Decimal.max(0, D(res.unpaidFeesRemaining ?? 0)));
           void printCompanyStatementReceipt(
             {
               companyName: submitted.partyLabel,
@@ -499,7 +718,14 @@ export function CollectConsignmentDialog({
               statementConsignmentCount: submitted.payload.lines.length,
               collectedTotal: res.collectedTotal,
               feesTotal: res.feesTotal,
-              deductionsTotal: res.feesTotal ?? submitted.payload.deductionsTotal ?? "0",
+              extraDeductionsTotal: extraD.toFixed(2),
+              deductionsTotal: round2(feesD.plus(extraD)).toFixed(2),
+              ...(remFeeDueD.gt(0) ? { remainingFeeDueToCompany: remFeeDueD.toFixed(2) } : {}),
+              ...((res as { feeTopupPaid?: string | null }).feeTopupPaid &&
+              D((res as { feeTopupPaid?: string | null }).feeTopupPaid ?? 0).gt(0)
+                ? { feeTopupPaid: round2(D((res as { feeTopupPaid?: string | null }).feeTopupPaid!)).toFixed(2) }
+                : {}),
+              ...(submitted.printLines?.length ? { lines: submitted.printLines } : {}),
               netRemitted: res.netRemitted,
               cashRemitted: res.cashRemitted,
               cardRemitted: res.cardRemitted,
@@ -512,12 +738,8 @@ export function CollectConsignmentDialog({
         }
       } else {
         const res = await recordRemittance.mutateAsync(submitted.payload);
-        notify.ok(
-          "تم تسجيل التوريد وقبض النقد بنجاح",
-          `سند التوريد #${res.remittanceNumber ?? res.remittanceId} — دخل الدرج ${fmt(res.netRemitted)} د.ع${
-            D(res.shortfallTotal ?? 0).gt(0) ? ` (عجز: ${fmt(res.shortfallTotal)} د.ع)` : ""
-          }`,
-        );
+        const toast = formatCollectSuccessToast(submitted, res);
+        notify.ok(toast.title, toast.description);
         try {
           if (remitWin) printRemittanceReceipt(submitted.partyLabel, res, { into: remitWin });
           else printRemittanceReceipt(submitted.partyLabel, res);
@@ -554,8 +776,16 @@ export function CollectConsignmentDialog({
 
   const handleSettle = async () => {
     if (intentLocked) return;
-    if (obligationsLoading || expectedTotalDec.lte(0)) {
+    if (obligationsLoading || (!useCompanyStatement && expectedTotalDec.lte(0))) {
       notify.err("انتظر تحميل الذمة الحالية قبل تأكيد التوريد");
+      return;
+    }
+    if (statementDeductionsInvalid) {
+      notify.err("أدخل مبلغ أجور واستقطاعات الكشف بصيغة رقمية صحيحة (أو اتركه فارغاً)");
+      return;
+    }
+    if (useCompanyStatement && activePayoutFeesDec.gt(0) && payRemainingFeesFromShift && !activeShift.data?.id) {
+      notify.err("افتح وردية الاستقبال/الكاشير أولاً لصرف فرق أجور الكشف من درج مفتوح، أو اختر قيد الرصيد مستحقاً للشركة");
       return;
     }
     if (
@@ -584,16 +814,18 @@ export function CollectConsignmentDialog({
       notify.err("المبلغ المقبوض أكبر من الصافي المتوقع للتوريد");
       return;
     }
-    if (!tender.ready) {
+    const hasPositiveNet = expectedTotalDec.gt(0);
+    if (hasPositiveNet && !tender.ready) {
       notify.err(tender.problem ?? "أكمل تأكيد دفعة البطاقة قبل الحفظ");
       return;
     }
-    if (tender.mode !== "CASH" && !countedDec.eq(expectedTotalDec)) {
+    if (hasPositiveNet && tender.mode !== "CASH" && !countedDec.eq(expectedTotalDec)) {
       setCountedCash(expectedTotalStr);
       notify.err("مبلغ التسوية لا يطابق إجمالي دفعة البطاقة أو التقسيم؛ جرت إعادة مزامنته، أعد التأكيد");
       return;
     }
     if (
+      hasPositiveNet &&
       tender.mode === "SPLIT" &&
       tender.payments?.length &&
       !round2(tender.payments.reduce((acc, l) => acc.plus(D(l.amount)), D(0))).eq(countedDec)
@@ -602,8 +834,9 @@ export function CollectConsignmentDialog({
       return;
     }
 
-    const tenderPayload =
-      tender.mode === "SPLIT" && tender.payments?.length
+    const tenderPayload = !hasPositiveNet
+      ? {}
+      : tender.mode === "SPLIT" && tender.payments?.length
         ? { payments: tender.payments }
         : tender.mode === "CARD"
           ? {
@@ -623,12 +856,14 @@ export function CollectConsignmentDialog({
       const partyLabel = consignment?.partyName ?? partyName ?? partyQ.data?.name ?? "جهة التوصيل";
 
       if (useCompanyStatement) {
-        const scopedOpenRows = settleScope === "SINGLE" ? shipmentOpenRows : companyOpenReadyRows;
-        const scopedPositiveRows = settleScope === "SINGLE" ? singleTargetRows : companyAllPartyTargetRows;
-        if (scopedPositiveRows.length === 0) throw new Error("لم يتم تحديد الإرساليات القابلة للتسوية");
-        const scopedZeroInTransitRows = scopedOpenRows.filter(
-          (r) => r.remainingDec.isZero() && r.parcelStatus !== "DELIVERED",
+        const scopedOpenRows = settleScope === "SINGLE" ? shipmentOpenRows : companyAllPartyTargetRows;
+        const scopedPositiveRows = scopedOpenRows.filter((r) => r.remainingDec.gt(0));
+        const scopedZeroRows = scopedOpenRows.filter(
+          (r) => r.remainingDec.isZero() && (r.parcelStatus !== "DELIVERED" || r.rawFeeDec.gt(0)),
         );
+        if (scopedPositiveRows.length === 0 && scopedZeroRows.length === 0) {
+          throw new Error("لم يتم تحديد الإرساليات القابلة للتسوية");
+        }
         const statementLines = [
           ...scopedPositiveRows.map((r) => ({
             consignmentId: r.id,
@@ -636,20 +871,45 @@ export function CollectConsignmentDialog({
             expectedDue: r.remainingDec.toFixed(2),
             expectedProven: round2(D(r.cashInCourierCustody ?? 0)).toFixed(2),
           })),
-          ...scopedZeroInTransitRows.map((r) => ({
+          ...scopedZeroRows.map((r) => ({
             consignmentId: r.id,
             collectedAmount: "0.00",
             expectedDue: "0.00",
             expectedProven: "0.00",
-            zeroDeliveryConfirmed: true,
+            ...(r.parcelStatus !== "DELIVERED" ? { zeroDeliveryConfirmed: true } : {}),
           })),
         ];
-        const feeDec = settleScope === "SINGLE" ? singleFeeExpectedDec : allPartyFeeExpectedDec;
         const resolvedCollectBranchId =
           partyQ.data?.branchId ??
           (activeShift.data as { branchId?: number | null } | null)?.branchId ??
           me.data?.branchId ??
           undefined;
+        const printLines: CompanyStatementLinePrintRow[] = [
+          ...scopedPositiveRows.map((r) => ({
+            reference:
+              (r as { invoiceNumber?: string | null }).invoiceNumber ??
+              (r as { orderNumber?: string | null }).orderNumber ??
+              r.consignmentNumber ??
+              `#${r.id}`,
+            customerName: r.customerName ?? r.recipientName ?? null,
+            codAmount: r.remainingDec.toFixed(2),
+            feeAmount: r.rawFeeDec.gt(0) ? r.rawFeeDec.toFixed(2) : null,
+            isFreeDelivery: Boolean((r as { deliveryFree?: boolean | null }).deliveryFree),
+          })),
+          ...scopedZeroRows.map((r) => ({
+            reference:
+              (r as { invoiceNumber?: string | null }).invoiceNumber ??
+              (r as { orderNumber?: string | null }).orderNumber ??
+              r.consignmentNumber ??
+              `#${r.id}`,
+            customerName: r.customerName ?? r.recipientName ?? null,
+            codAmount: "0.00",
+            feeAmount: r.rawFeeDec.gt(0) ? r.rawFeeDec.toFixed(2) : null,
+            isFreeDelivery:
+              Boolean((r as { deliveryFree?: boolean | null }).deliveryFree) ||
+              (r.feeCollection === "SHOP" && r.rawFeeDec.gt(0)),
+          })),
+        ];
         await submitRemittance({
           kind: "COMPANY_STATEMENT",
           payload: {
@@ -658,15 +918,24 @@ export function CollectConsignmentDialog({
               ? { branchId: Number(resolvedCollectBranchId) }
               : {}),
             shiftType,
-            ...(activeShift.data?.id && tender.hasCashLeg ? { targetShiftId: activeShift.data.id } : {}),
+            ...(activeShift.data?.id &&
+            (!hasPositiveNet || tender.hasCashLeg || (activePayoutFeesDec.gt(0) && payRemainingFeesFromShift))
+              ? { targetShiftId: activeShift.data.id }
+              : {}),
             statementNumber: statementNumber.trim(),
-            deductionsTotal: feeDec.gt(0) ? cleanMoneyStr(feeDec) : null,
+            ...(hasExplicitStatementDeductions && parsedStatementDeductions != null
+              ? { deductionsTotal: parsedStatementDeductions.toFixed(2) }
+              : {}),
+            ...(activePayoutFeesDec.gt(0) && payRemainingFeesFromShift
+              ? { payRemainingFeesFromShift: true }
+              : {}),
             lines: statementLines,
             countedCash: cleanMoneyStr(countedDec),
             ...tenderPayload,
             clientRequestId,
           },
           partyLabel,
+          printLines,
         });
         return;
       }
@@ -693,10 +962,17 @@ export function CollectConsignmentDialog({
 
       if (settleScope === "SINGLE") {
         if (!consignment || singleTargetRows.length === 0) throw new Error("لم يتم تحديد الإرسالية");
-        lines = singleTargetRows.map((r) => ({
-          consignmentId: r.id,
-          collectedAmount: cleanMoneyStr(r.remainingDec),
-        }));
+        const singleZeroFeeRows = shipmentOpenRows.filter((r) => r.remainingDec.isZero() && r.rawFeeDec.gt(0));
+        lines = [
+          ...singleTargetRows.map((r) => ({
+            consignmentId: r.id,
+            collectedAmount: cleanMoneyStr(r.remainingDec),
+          })),
+          ...singleZeroFeeRows.map((r) => ({
+            consignmentId: r.id,
+            collectedAmount: "0.00",
+          })),
+        ];
       } else {
         if (deliveredRows.length === 0) {
           try { remitWinRef.current?.close(); } catch { /* noop */ }
@@ -706,13 +982,16 @@ export function CollectConsignmentDialog({
         }
         lines = deliveredRows.map((r) => ({
           consignmentId: r.id,
-          collectedAmount: cleanMoneyStr(r.remainingDec),
+          collectedAmount: r.remainingDec.gt(0) ? cleanMoneyStr(r.remainingDec) : "0.00",
         }));
       }
 
-      // استبعاد الأسطر الصفرية
-      const activeLines = lines.filter((l) => D(l.collectedAmount).gt(0));
-      if (activeLines.length === 0 && countedDec.gt(0)) {
+      // الإبقاء على الأسطر الموجبة + طرود التوصيل المجاني (COD=0) ذات الأجرة غير المسواة
+      const zeroFeeIds = new Set(allOpenRows.filter((r) => r.rawFeeDec.gt(0)).map((r) => r.id));
+      const activeLines = lines.filter(
+        (l) => D(l.collectedAmount).gt(0) || zeroFeeIds.has(l.consignmentId),
+      );
+      if (!activeLines.some((l) => D(l.collectedAmount).gt(0)) && countedDec.gt(0)) {
         throw new Error("تعذر توزيع المبلغ المقبوض على الإرساليات");
       }
 
@@ -774,11 +1053,25 @@ export function CollectConsignmentDialog({
                 <Label htmlFor="company-statement-number" className="font-bold text-foreground">
                   رقم كشف شركة التوصيل *
                 </Label>
-                <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" asChild onClick={() => onOpenChange(false)}>
-                  <Link href={`/delivery?tab=settlement&party=${effectivePartyId}`}>
-                    فتح كشف التسوية التفصيلي
-                  </Link>
-                </Button>
+                <div className="flex flex-wrap items-center gap-1">
+                  {!statementNumber.trim() && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      disabled={intentLocked}
+                      onClick={() => setStatementNumber(generateAutoStatementNumber(effectivePartyId))}
+                      className="h-7 px-2 text-xs font-bold text-primary"
+                    >
+                      توليد رقم تلقائي
+                    </Button>
+                  )}
+                  <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" asChild onClick={() => onOpenChange(false)}>
+                    <Link href={`/delivery?tab=settlement&party=${effectivePartyId}`}>
+                      فتح كشف التسوية التفصيلي
+                    </Link>
+                  </Button>
+                </div>
               </div>
               <Input
                 id="company-statement-number"
@@ -790,6 +1083,53 @@ export function CollectConsignmentDialog({
                 dir={statementNumber ? "ltr" : "rtl"}
                 maxLength={64}
               />
+              <div className="space-y-1">
+                <Label htmlFor="company-statement-deductions" className="font-bold text-foreground block">
+                  أجور واستقطاعات كشف الشركة (د.ع)
+                </Label>
+                <MoneyInput
+                  id="company-statement-deductions"
+                  value={statementDeductions}
+                  disabled={intentLocked}
+                  onChange={setStatementDeductions}
+                  placeholder={activeAutoFeesDec.gt(0) ? fmt(cleanMoneyStr(activeAutoFeesDec)) : "0"}
+                  className="h-9 bg-background"
+                />
+                {statementDeductionsInvalid && (
+                  <p role="alert" className="text-destructive font-bold">
+                    أدخل مبلغ أجور واستقطاعات الكشف بصيغة رقمية صحيحة.
+                  </p>
+                )}
+              </div>
+              {activePayoutFeesDec.gt(0) && (
+                <div role="radiogroup" aria-label="معالجة الرصيد المستحق لشركة التوصيل" className="space-y-1.5 rounded-lg border border-[var(--sem-warn)]/45 bg-background p-2.5">
+                  <p className="font-bold text-[var(--sem-warn)]">
+                    صافي مستحق لشركة التوصيل: {fmt(cleanMoneyStr(activePayoutFeesDec))} د.ع
+                  </p>
+                  <label className="flex items-start gap-2 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="collect-dlg-fee-payout-mode"
+                      checked={!payRemainingFeesFromShift}
+                      disabled={intentLocked}
+                      onChange={() => setPayRemainingFeesFromShift(false)}
+                      className="mt-0.5"
+                    />
+                    <span>قيد الرصيد مستحقاً لشركة التوصيل دون سحب نقد الآن</span>
+                  </label>
+                  <label className="flex items-start gap-2 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="collect-dlg-fee-payout-mode"
+                      checked={payRemainingFeesFromShift}
+                      disabled={intentLocked}
+                      onChange={() => setPayRemainingFeesFromShift(true)}
+                      className="mt-0.5"
+                    />
+                    <span>صرف الفرق فوراً من درج الوردية المفتوحة</span>
+                  </label>
+                </div>
+              )}
               <p className="text-2xs text-muted-foreground leading-5">
                 سيُختَم تسليم جميع فواتير الشحنة وتُحسَم أجرة التوصيل المستحقة تلقائياً ويدخل الصافي في الدرج بخطوة واحدة.
               </p>
@@ -1050,14 +1390,15 @@ export function CollectConsignmentDialog({
               !canExecuteCurrentMode ||
               submittedRemittance != null ||
               obligationsLoading ||
+              statementDeductionsInvalid ||
               (useCompanyStatement && statementNumber.trim().length < 2) ||
               (!useCompanyStatement &&
                 settleScope === "SINGLE" &&
                 singleNeedsConfirmFirst &&
                 (!confirmDeliveryFirst || !canConfirmDelivery)) ||
               isPending ||
-              !tender.ready ||
-              countedDec.lte(0) ||
+              (expectedTotalDec.gt(0) && !tender.ready) ||
+              (useCompanyStatement ? countedDec.lt(0) : countedDec.lte(0)) ||
               isExcess ||
               (settleScope === "SINGLE" && singleShipmentBlockReason != null) ||
               (settleScope === "SINGLE" && !consignment)

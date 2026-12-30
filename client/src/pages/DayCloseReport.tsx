@@ -542,7 +542,7 @@ export default function DayCloseReport() {
             { label: "إجمالي المدفوعات", value: formatIqd(dc.directOperations.operatingOut) },
             { label: "الصافي", value: formatIqd(dc.directOperations.netCash) },
             ...dc.directMovements.details.map((movement) => ({
-              label: `${movement.direction === "IN" ? "داخل" : "خارج"} · ${movement.userName ?? "غير محدد"} · ${new Date(movement.time).toLocaleTimeString("ar-IQ-u-nu-latn")}`,
+              label: `${movement.direction === "IN" ? "داخل" : "خارج"} · ${movement.userName ?? "غير محدد"} · ${fmtBaghdadDateTime(movement.time)}`,
               value: `${formatIqd(movement.amount)} — ${movement.description}`,
             })),
           ],
@@ -591,23 +591,30 @@ export default function DayCloseReport() {
             size="sm"
             onClick={() =>
               void printDayCloseThermal({
-                title: "ملخص إقفال اليوم للنقد (Z)",
+                title: "ملخص إقفال اليوم للنقد",
                 periodLabel: fmtDate(date),
                 branchLabel,
                 closingBalance: dc.cashPosition!.expectedCashOnHand,
                 totalIn: dc.totals.shiftCashIn,
                 totalOut: dc.totals.shiftOperatingOut,
-                net: dc.directOperations.netCash,
+                net: D(dc.totals.shiftCashIn).minus(dc.totals.shiftOperatingOut).toFixed(2),
                 shiftsCount: dc.shifts.length,
                 totalCounted: finalCountUsable ? saved!.countedTreasuryCash : dc.totals.counted,
                 totalVariance: finalCountUsable ? finalVariance : dc.totals.drift,
                 extraTotals: [
+                  ...(!D(dc.directOperations.netCash).isZero()
+                    ? [{ label: "صافي الحركات المباشرة", value: `${fmtAr(dc.directOperations.netCash)} د.ع` }]
+                    : []),
                   { label: "رصيد الخزينة التراكمي", value: `${fmtAr(dc.cashPosition!.expectedTreasuryCash)} د.ع` },
                   { label: "النقد بالأدراج المفتوحة", value: `${fmtAr(dc.cashPosition!.expectedDrawersCash)} د.ع` },
                   { label: "النقد بالعهدة بالطريق", value: `${fmtAr(dc.cashPosition!.cashInTransit)} د.ع` },
                 ],
                 printedBy: me.data?.name ?? null,
               })
+                .then((res) => {
+                  if (!res.ok) notify.err("حجب نافذة الطباعة", "اسمح بالنوافذ المنبثقة ثم أعد المحاولة.");
+                })
+                .catch((err) => notify.err(err, "تعذّرت طباعة ملخص إقفال اليوم"))
             }
           >
             <Receipt aria-hidden className="size-3.5" /> طباعة حرارية 80مم

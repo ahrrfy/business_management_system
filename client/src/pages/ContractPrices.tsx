@@ -280,6 +280,7 @@ export default function ContractPrices() {
           label: "عدد المواد المشمولة بالاتفاق",
           value: `${fmtInt(active.length)} مادة`,
           bold: true,
+          currency: false,
         },
       ],
       signatures: [

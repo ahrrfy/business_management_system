@@ -151,6 +151,25 @@ export const DECISION_OPERATION_PATHS: Readonly<
     OPEN: ["digitalCards.reversal.lossRefund"],
     REJECT: ["digitalCards.reversal.rejectLossRefund"],
   },
+  "digitalCards.wallet.adjustment": {
+    APPROVE: ["digitalCards.wallets.approveAdjustment"],
+    REJECT: ["digitalCards.wallets.rejectAdjustment"],
+  },
+  "digitalCards.reviewResolution": {
+    OPEN: ["digitalCards.sales.approveReviewResolution"],
+    REJECT: ["digitalCards.sales.rejectReviewResolution"],
+  },
+  "digitalCards.intentWriteoff": {
+    APPROVE: ["digitalCards.sales.approveWriteoff"],
+    REJECT: ["digitalCards.sales.rejectWriteoff"],
+  },
+  "digitalCards.pricing.mismatch": {
+    APPROVE: ["digitalCards.pricing.approveMismatch"],
+    REJECT: ["digitalCards.pricing.rejectMismatch"],
+  },
+  "digitalCards.pricing.bigChange": {
+    APPROVE: ["digitalCards.pricing.approveBigChange"],
+  },
   "hrEnterprise.penalty": {
     APPROVE: ["hrEnterprise.penalties.approve"],
     REJECT: ["hrEnterprise.penalties.cancel"],

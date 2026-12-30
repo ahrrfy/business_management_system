@@ -931,7 +931,7 @@ export function SupplierInvoiceApprovalGovernanceWorkspace({
           <DialogHeader>
             <DialogTitle>طلب ترحيل الفاتورة المطابقة {postTarget?.invoiceNumber}</DialogTitle>
             <DialogDescription>
-              يرسل طلب ترحيل الفاتورة الى حساب الذمم الدائنة وتصفية وسيط GRNI بعد اجتياز المطابقة الثلاثية.
+              يرسل طلب ترحيل الفاتورة الى حساب الذمم الدائنة وتصفية وسيط الاستلام غير المفوّتر بعد اجتياز المطابقة الثلاثية.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-2">

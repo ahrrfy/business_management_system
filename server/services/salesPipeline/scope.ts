@@ -95,15 +95,21 @@ export async function resolvePipelineOwnerTx(
     .select({
       id: users.id,
       branchId: users.branchId,
+      role: users.role,
+      isOwner: users.isOwner,
       isActive: users.isActive,
     })
     .from(users)
     .where(eq(users.id, ownerId))
     .limit(1);
+  const ownerCanCrossBranches =
+    owner != null &&
+    owner.branchId == null &&
+    (owner.role === "admin" || owner.isOwner === true);
   if (
     !owner ||
     owner.isActive === false ||
-    Number(owner.branchId ?? 0) !== branchId
+    (!ownerCanCrossBranches && Number(owner.branchId ?? 0) !== branchId)
   ) {
     throw new TRPCError({
       code: "BAD_REQUEST",

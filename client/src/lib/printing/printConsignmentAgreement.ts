@@ -1,8 +1,16 @@
 // بضاعة الأمانة (٢٠/٧) — طباعة «اتفاقية إيداع بضاعة برسم البيع» A4.
-// مستند مستقلّ على نمط قوالب V2 (نفس الترويسة/الخط/الفوتر). يولّده النظام من حقول بطاقة المودِع؛
-// البنود الثابتة (ملكية البضاعة للمودِع حتى البيع، التلف على المكتبة) مطبوعة دائماً بقرار المالك.
-// كل حقل حرّ يمرّ عبر esc() (اسم/هاتف/عنوان/ملاحظات) — سطح الطباعة يفتح نافذة بسياق التطبيق (منع XSS).
-import { BRAND, CAIRO_FONT, CO, FONT_ORIGIN, esc, logoUrl, openPrintWindow } from "./brand";
+// مستند رسمي عبر أغلفة docHtml الموحدة (wrapA4Doc + pageHeader + pageFooter).
+// كل حقل حرّ يمرّ عبر esc() — سطح الطباعة يفتح نافذة بسياق التطبيق (منع XSS).
+import { BRAND, CO, esc, openPrintWindow } from "./brand";
+import { fmtBaghdadDate } from "../date";
+import {
+  infoCards,
+  pageBodyClose,
+  pageBodyOpen,
+  pageFooter,
+  pageHeader,
+  wrapA4Doc,
+} from "./docHtml";
 
 export interface ConsignmentAgreementInput {
   supplierName: string;
@@ -34,66 +42,61 @@ function clauses(input: ConsignmentAgreementInput): string[] {
 }
 
 export function printConsignmentAgreement(input: ConsignmentAgreementInput): boolean {
+  const today = fmtBaghdadDate(new Date());
   const rows = clauses(input)
-    .map((c, i) => `<li><span class="n">${i + 1}</span><span>${c}</span></li>`)
+    .map(
+      (c, i) =>
+        `<li style="display:flex;gap:8px;padding:6px 0;border-bottom:1px dashed ${BRAND.borderLight};font-size:12px;line-height:1.85">
+          <span style="flex:0 0 22px;height:22px;border-radius:50%;background:${BRAND.greenPale};color:${BRAND.green};font-weight:800;font-size:11px;display:flex;align-items:center;justify-content:center">${i + 1}</span>
+          <span>${c}</span>
+        </li>`,
+    )
     .join("");
   const notes = (input.agreementNotes ?? "").trim();
   const notesBlock = notes
-    ? `<div class="notes"><div class="notes-h">بنود/ملاحظات خاصّة</div><div>${esc(notes)}</div></div>`
+    ? `<div style="margin-top:12px;border:1px solid ${BRAND.orange};border-radius:8px;padding:9px 12px;font-size:12px">
+        <div style="font-size:11px;color:${BRAND.orange};font-weight:700;margin-bottom:3px">بنود/ملاحظات خاصّة</div>
+        <div>${esc(notes)}</div>
+      </div>`
     : "";
 
-  const html = `<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8">
-<title>اتفاقية إيداع بضاعة برسم البيع — ${esc(input.supplierName)}</title>
-${CAIRO_FONT}
-<style>
-  *{box-sizing:border-box;margin:0;padding:0}
-  body{font-family:'Cairo',sans-serif;color:${BRAND.text};background:${BRAND.page};font-size:13px;line-height:1.9}
-  .page{width:210mm;min-height:297mm;margin:0 auto;background:${BRAND.paper};padding:16mm 16mm 14mm}
-  .hd{display:flex;align-items:center;gap:12px;border-bottom:2px solid ${BRAND.green};padding-bottom:10px}
-  .hd img{height:52px;width:52px;object-fit:contain}
-  .hd .co{font-weight:800;font-size:16px;color:${BRAND.green}}
-  .hd .co small{display:block;font-weight:600;font-size:11px;color:${BRAND.text}}
-  .title{margin:14px 0 4px;text-align:center;font-weight:900;font-size:19px}
-  .title .band{display:inline-block;border:1.5px solid ${BRAND.orange};color:${BRAND.orange};border-radius:6px;padding:3px 14px}
-  .meta{display:flex;justify-content:space-between;font-size:11px;color:${BRAND.textFaint};margin:6px 2px 12px}
-  .parties{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
-  .party{border:1px solid ${BRAND.borderDk};border-radius:8px;padding:9px 12px}
-  .party h3{font-size:11px;color:${BRAND.green};margin-bottom:4px}
-  .party .v{font-weight:700}
-  .party .r{font-size:11px;color:${BRAND.text};font-weight:400}
-  ol{list-style:none}
-  ol li{display:flex;gap:8px;padding:5px 0;border-bottom:1px dashed ${BRAND.borderLight}}
-  ol li .n{flex:0 0 22px;height:22px;border-radius:50%;background:${BRAND.greenPale};color:${BRAND.green};
-    font-weight:800;font-size:11px;display:flex;align-items:center;justify-content:center}
-  .notes{margin-top:12px;border:1px solid ${BRAND.orange};border-radius:8px;padding:9px 12px}
-  .notes-h{font-size:11px;color:${BRAND.orange};font-weight:700;margin-bottom:3px}
-  .sign{display:grid;grid-template-columns:1fr 1fr;gap:40px;margin-top:34px}
-  .sign .box{border-top:1.5px solid ${BRAND.ink};padding-top:6px;text-align:center;font-size:12px;font-weight:700}
-  .ft{margin-top:20px;border-top:1px solid ${BRAND.border};padding-top:8px;text-align:center;font-size:10.5px;color:${BRAND.textFaint}}
-  @media print{body{background:#fff}.page{margin:0;box-shadow:none}@page{size:A4;margin:0}}
-</style></head>
-<body data-auto-print="true" data-print-delay="250"><div class="page">
-  <div class="hd">
-    <img src="${esc(logoUrl())}" alt="">
-    <div class="co">${esc(CO.name)}<small>${esc(CO.sub)}</small></div>
-  </div>
-  <div class="title"><span class="band">اتفاقية إيداع بضاعة برسم البيع</span></div>
-  <div class="meta"><span>التاريخ: ……… / ……… / ٢٠……</span><span>رقم الاتفاقية: ……………</span></div>
-  <div class="parties">
-    <div class="party"><h3>الطرف الأول (المكتبة)</h3><div class="v">${esc(CO.name)}</div><div class="r">${esc(CO.address)}</div></div>
-    <div class="party"><h3>الطرف الثاني (المودِع)</h3><div class="v">${esc(input.supplierName)}</div>
-      <div class="r">${input.phone ? "هاتف: " + esc(input.phone) : ""}${input.address ? " · " + esc(input.address) : ""}</div></div>
-  </div>
-  <ol>${rows}</ol>
-  ${notesBlock}
-  <div class="sign">
-    <div class="box">توقيع المكتبة</div>
-    <div class="box">توقيع المودِع</div>
-  </div>
-  <div class="ft">${esc(CO.footerLine)}</div>
-</div>
-<script src="${FONT_ORIGIN}/vendor/doc-toolbar.js"></script>
-</body></html>`;
+  const header = pageHeader({
+    title: "اتفاقية إيداع بضاعة برسم البيع",
+    fields: [
+      { label: "التاريخ", value: today },
+      { label: "دورة التسوية", value: CYCLE_AR[input.settlementCycle] ?? "شهرية" },
+    ],
+  });
 
-  return openPrintWindow(html);
+  const cards = infoCards([
+    {
+      title: "الطرف الأول (المكتبة)",
+      variant: "green",
+      fields: [
+        { label: "الاسم التجاري", value: CO.sub },
+        { label: "الاسم القانوني", value: CO.name },
+        { label: "العنوان", value: CO.address },
+      ],
+    },
+    {
+      title: "الطرف الثاني (المودِع)",
+      variant: "gray",
+      fields: [
+        { label: "الاسم", value: input.supplierName },
+        ...(input.phone ? [{ label: "الهاتف", value: input.phone }] : []),
+        ...(input.address ? [{ label: "العنوان", value: input.address }] : []),
+      ],
+    },
+  ]);
+
+  const signs = `<div style="display:grid;grid-template-columns:1fr 1fr;gap:40px;margin-top:34px;break-inside:avoid;page-break-inside:avoid">
+    <div style="text-align:center"><div style="height:28px"></div><div style="border-top:1.5px solid ${BRAND.ink};padding-top:6px;font-size:12px;font-weight:700">توقيع المكتبة</div></div>
+    <div style="text-align:center"><div style="height:28px"></div><div style="border-top:1.5px solid ${BRAND.ink};padding-top:6px;font-size:12px;font-weight:700">توقيع المودِع</div></div>
+  </div>`;
+
+  const body = `${pageBodyOpen()}${header}${cards}<ol style="list-style:none;margin-top:12px">${rows}</ol>${notesBlock}${signs}${pageBodyClose()}${pageFooter(undefined, { rightText: `اتفاقية أمانة · ${today}` })}`;
+
+  return openPrintWindow(
+    wrapA4Doc(`اتفاقية إيداع بضاعة برسم البيع — ${input.supplierName}`, body),
+  );
 }

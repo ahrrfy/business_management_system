@@ -72,6 +72,23 @@ export interface ReconcileDeliveryArResult {
   totalReconcileAmount: string;
 }
 
+export function consignmentLedgerEvidenceSelection() {
+  return {
+    netCustody: sql<string>`GREATEST(0, COALESCE(SUM(CASE
+      WHEN (${deliveryLedgerEntries.entryType} = 'COD_COLLECTED' AND ${deliveryLedgerEntries.eventKey} NOT LIKE '%:COD_COLLECTED:REMIT_REV:%')
+        OR ${deliveryLedgerEntries.entryType} = 'SHORTFALL_ASSIGNED' THEN ${deliveryLedgerEntries.amount}
+      WHEN ${deliveryLedgerEntries.entryType} = 'COD_RETURNED'
+        OR (${deliveryLedgerEntries.entryType} = 'SHORTFALL_SETTLED'
+          AND (${deliveryLedgerEntries.eventKey} LIKE '%:UNDO:%' OR ${deliveryLedgerEntries.eventKey} LIKE '%:REMIT_REV:%')) THEN -${deliveryLedgerEntries.amount}
+      ELSE 0 END), 0))`,
+    remittedOrWrittenOff: sql<string>`GREATEST(0, COALESCE(SUM(CASE
+      WHEN ${deliveryLedgerEntries.entryType} IN ('COD_REMITTED', 'COD_WRITTEN_OFF') THEN ${deliveryLedgerEntries.amount}
+      WHEN ${deliveryLedgerEntries.entryType} = 'COD_COLLECTED'
+        AND ${deliveryLedgerEntries.eventKey} LIKE '%:COD_COLLECTED:REMIT_REV:%' THEN -${deliveryLedgerEntries.amount}
+      ELSE 0 END), 0))`,
+  };
+}
+
 export function computeMissingDeliveryArCredit(input: {
   codAmount: string | number | Decimal;
   counterSettledAmount: string | number | Decimal;
@@ -205,10 +222,7 @@ export async function reconcileDeliveryCustomerAr(
     if (invRemaining.lte(0)) continue;
 
     const [ledgerAgg] = await db
-      .select({
-        netCustody: sql<string>`GREATEST(0, COALESCE(SUM(CASE WHEN ${deliveryLedgerEntries.entryType} IN ('COD_COLLECTED', 'SHORTFALL_ASSIGNED') THEN ${deliveryLedgerEntries.amount} WHEN ${deliveryLedgerEntries.entryType} = 'COD_RETURNED' OR (${deliveryLedgerEntries.entryType} = 'SHORTFALL_SETTLED' AND ${deliveryLedgerEntries.eventKey} LIKE '%:UNDO:%') THEN -${deliveryLedgerEntries.amount} ELSE 0 END), 0))`,
-        remittedOrWrittenOff: sql<string>`GREATEST(0, COALESCE(SUM(CASE WHEN ${deliveryLedgerEntries.entryType} IN ('COD_REMITTED', 'COD_WRITTEN_OFF') THEN ${deliveryLedgerEntries.amount} ELSE 0 END), 0))`,
-      })
+      .select(consignmentLedgerEvidenceSelection())
       .from(deliveryLedgerEntries)
       .where(
         and(
@@ -325,10 +339,7 @@ export async function reconcileDeliveryCustomerAr(
         if (invRem.lte(0)) return false;
 
         const [ledgerAgg] = await tx
-          .select({
-            netCustody: sql<string>`GREATEST(0, COALESCE(SUM(CASE WHEN ${deliveryLedgerEntries.entryType} IN ('COD_COLLECTED', 'SHORTFALL_ASSIGNED') THEN ${deliveryLedgerEntries.amount} WHEN ${deliveryLedgerEntries.entryType} = 'COD_RETURNED' OR (${deliveryLedgerEntries.entryType} = 'SHORTFALL_SETTLED' AND ${deliveryLedgerEntries.eventKey} LIKE '%:UNDO:%') THEN -${deliveryLedgerEntries.amount} ELSE 0 END), 0))`,
-            remittedOrWrittenOff: sql<string>`GREATEST(0, COALESCE(SUM(CASE WHEN ${deliveryLedgerEntries.entryType} IN ('COD_REMITTED', 'COD_WRITTEN_OFF') THEN ${deliveryLedgerEntries.amount} ELSE 0 END), 0))`,
-          })
+          .select(consignmentLedgerEvidenceSelection())
           .from(deliveryLedgerEntries)
           .where(
             and(

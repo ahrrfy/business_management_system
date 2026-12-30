@@ -428,7 +428,16 @@ async function approvePromotionInTx(
       code: "NOT_FOUND",
       message: "سجل الترقية غير موجود",
     });
-  if (p.status === "approved") throw new Error("الترقية معتمدة مسبقاً");
+  if (p.status !== "pending") {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: "لا يمكن اعتماد هذا القرار الوظيفي",
+        why: `حالة القرار الحالية هي (${p.status}) ولا يُعتمد إلا القرار المعلّق (pending)`,
+        doThis: "أنشئ قرار ترقية جديداً إذا رغبت بتعديل راتب أو منصب الموظف",
+      }),
+    });
+  }
 
   // فصل المهام: المعتمِد ≠ المُنشئ، والاستثناء الوحيد لمالك النظام النشط (isOwner === true).
   if (
@@ -444,8 +453,16 @@ async function approvePromotionInTx(
   }
 
   // حارس حالة الموظف: لا تُعتمد ترقية موظف منتهي الخدمة.
-  if (emp.employmentStatus === "terminated")
-    throw new Error("لا يمكن ترقية موظف منتهي الخدمة");
+  if (emp.employmentStatus === "terminated") {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "لا يمكن اعتماد ترقية لموظف منتهي الخدمة",
+        why: "حالة الموظف الحالية هي منتهي الخدمة (terminated)",
+        doThis: "ألغِ طلب الترقية المعلّق أو راجع سجل إنهاء خدمة الموظف",
+      }),
+    });
+  }
 
   // effectiveDate (تدقيق ١٧/٧): كان يطبّق الراتب فوراً متجاهلاً تاريخاً مستقبلياً. الآن نطبّقه على
   // الموظف فقط إن حان التاريخ (≤ اليوم UTC)؛ وإلا نعتمد الترقية ونؤجّل التطبيق (appliedAt=null)

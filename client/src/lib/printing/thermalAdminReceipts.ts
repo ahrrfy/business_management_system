@@ -2,6 +2,7 @@ import { formatArabicMoneyWords } from "@shared/tafqit";
 import { D, fmt, fmtQty, round2 } from "@/lib/money";
 import { CO, type PrintWindowOptions } from "./brand";
 import { printDoc, type PrintDoc, type PrintResult } from "./print";
+import { printedItemSummary } from "./printedItemSummary";
 import type { PrintItemBlock } from "./render";
 
 function asciiBarcode(raw: string | number | null | undefined, prefix: string): string {
@@ -124,6 +125,7 @@ export function buildQuotationThermalDoc(input: QuotationThermalInput): PrintDoc
       `العميل: ${input.customerName}`,
       ...(input.customerPhone ? [`الهاتف: ${input.customerPhone}`] : []),
       ...(input.branchName ? [`الفرع: ${input.branchName}`] : []),
+      ...(input.items.length ? [`ملخّص الأصناف: ${printedItemSummary(input.items)}`] : []),
       ...(input.notes ? [`ملاحظات: ${input.notes}`] : []),
     ],
     columns: ["الصنف", "الإجمالي"],
@@ -140,7 +142,7 @@ export function buildQuotationThermalDoc(input: QuotationThermalInput): PrintDoc
       { label: "تفقيط المبلغ", value: formatArabicMoneyWords(totalFixed) },
     ],
     barcodeSet: {
-      qrPayload: `QT:${input.quotationNumber}`,
+      qrPayload: "",
       barcode128: asciiBarcode(input.quotationNumber, "QT"),
       displayLabel: `عرض سعر: ${input.quotationNumber}`,
     },
@@ -166,62 +168,176 @@ export interface PurchaseOrderThermalInput {
   supplierPhone?: string | null;
   branchName?: string | null;
   currency?: string | null;
+  agreedCurrency?: string | null;
   exchangeRate?: string | number | null;
   usdTotal?: string | number | null;
+  usdSubtotal?: string | number | null;
+  usdDiscount?: string | number | null;
+  usdPaidAmount?: string | number | null;
+  usdRemainingAmount?: string | number | null;
+  hideFinancials?: boolean;
   notes?: string | null;
   items: Array<{
     name: string;
+    unitName?: string | null;
     quantity: string | number;
-    unitCost: string | number;
-    total: string | number;
+    unitCost?: string | number | null;
+    total?: string | number | null;
+    usdUnitPrice?: string | number | null;
+    usdTotal?: string | number | null;
   }>;
   subtotal?: string | number | null;
   discount?: string | number | null;
-  total: string | number;
+  total: string | number | null;
   paidAmount?: string | number | null;
   remainingAmount?: string | number | null;
 }
 
 export function buildPurchaseOrderThermalDoc(input: PurchaseOrderThermalInput): PrintDoc {
-  const itemBlocks: PrintItemBlock[] = input.items.map((it) => ({
-    name: it.name,
-    quantityPrice: `${fmtQty(it.quantity)} × ${fmt(it.unitCost)} د.ع`,
-    total: `${fmt(it.total)} د.ع`,
-  }));
-  const totalFixed = round2(D(input.total)).toFixed(2);
+  const hideFinancials = input.hideFinancials === true || input.total == null;
+  const effectiveCurrency = input.agreedCurrency ?? input.currency ?? "IQD";
+  const isUsd = !hideFinancials && effectiveCurrency === "USD";
+  const useUsdLines =
+    isUsd &&
+    input.usdTotal != null &&
+    (input.items.length === 0 ||
+      input.items.every((it) => it.usdUnitPrice != null || it.usdTotal != null));
+
+  const fmtMoney = (val: string | number) =>
+    useUsdLines ? `$${fmt(round2(D(val)).toFixed(2))}` : `${fmt(val)} د.ع`;
+
+  const meta = [
+    `التاريخ: ${input.date}`,
+    `الحالة: ${input.statusLabel}`,
+    `المورّد: ${input.supplierName}`,
+    ...(input.supplierPhone ? [`هاتف المورّد: ${input.supplierPhone}`] : []),
+    ...(input.branchName ? [`الفرع: ${input.branchName}`] : []),
+    ...(!hideFinancials && isUsd && input.usdTotal != null
+      ? [
+          `القيمة بالدولار: $${fmt(input.usdTotal)}${input.exchangeRate ? ` (سعر ${fmt(input.exchangeRate)})` : ""}`,
+        ]
+      : []),
+    ...(input.items.length ? [`ملخّص الأصناف: ${printedItemSummary(input.items)}`] : []),
+    ...(input.notes ? [`ملاحظات: ${input.notes}`] : []),
+  ];
+
+  if (hideFinancials) {
+    return {
+      kind: "opening",
+      title: "إيصال أمر شراء / استلام",
+      subtitle: input.orderNumber,
+      meta,
+      columns: ["الصنف", "الوحدة", "الكمية"],
+      rows: input.items.map((it) => [
+        it.name,
+        it.unitName ?? "—",
+        fmtQty(it.quantity),
+      ]),
+      barcodeSet: {
+        qrPayload: "",
+        barcode128: asciiBarcode(input.orderNumber, "PO"),
+        displayLabel: `أمر شراء: ${input.orderNumber}`,
+      },
+      footer: "توقيع أمين المخزن والمستلم: ____________________",
+    };
+  }
+
+  const itemBlocks: PrintItemBlock[] = input.items.map((it) => {
+    if (useUsdLines) {
+      const unitUsd =
+        it.usdUnitPrice != null
+          ? it.usdUnitPrice
+          : D(it.quantity).gt(0)
+            ? D(it.usdTotal ?? 0).div(D(it.quantity)).toFixed(2)
+            : "0";
+      const lineUsd =
+        it.usdTotal != null
+          ? it.usdTotal
+          : round2(D(unitUsd).times(D(it.quantity))).toFixed(2);
+      return {
+        name: it.name,
+        quantityPrice: `${fmtQty(it.quantity)} × $${fmt(unitUsd)}`,
+        total: `$${fmt(lineUsd)}`,
+      };
+    }
+    return {
+      name: it.name,
+      quantityPrice: `${fmtQty(it.quantity)} × ${fmt(it.unitCost ?? 0)} د.ع`,
+      total: `${fmt(it.total ?? 0)} د.ع`,
+    };
+  });
+
+  const computedUsdSubtotal = useUsdLines
+    ? input.usdSubtotal ??
+      (input.items.length > 0
+        ? round2(
+            input.items.reduce(
+              (acc, it) =>
+                acc.plus(
+                  it.usdTotal != null
+                    ? D(it.usdTotal)
+                    : D(it.usdUnitPrice ?? 0).times(D(it.quantity)),
+                ),
+              D(0),
+            ),
+          ).toFixed(2)
+        : null)
+    : null;
+
+  const effectiveSubtotal = useUsdLines ? computedUsdSubtotal : input.subtotal;
+  const effectiveDiscount = useUsdLines ? input.usdDiscount : input.discount;
+  const effectiveTotalFixed = round2(
+    D(useUsdLines ? (input.usdTotal ?? 0) : (input.total ?? 0)),
+  ).toFixed(2);
+  const rawEffectiveTax =
+    effectiveSubtotal != null
+      ? round2(
+          D(effectiveTotalFixed)
+            .minus(D(effectiveSubtotal))
+            .plus(D(effectiveDiscount ?? 0)),
+        )
+      : D(0);
+  const effectiveTax = rawEffectiveTax.gt(0) ? rawEffectiveTax : D(0);
+  const effectivePaid = useUsdLines ? input.usdPaidAmount : input.paidAmount;
+  const effectiveRemaining = useUsdLines ? input.usdRemainingAmount : input.remainingAmount;
+  const iqdTotalForTafqeet =
+    input.total != null && (!useUsdLines || (input.exchangeRate != null && D(input.exchangeRate).gt(0)))
+      ? round2(D(input.total)).toFixed(2)
+      : null;
+
   return {
     kind: "receipt",
     title: "إيصال أمر شراء / استلام",
     subtitle: input.orderNumber,
-    meta: [
-      `التاريخ: ${input.date}`,
-      `الحالة: ${input.statusLabel}`,
-      `المورّد: ${input.supplierName}`,
-      ...(input.supplierPhone ? [`هاتف المورّد: ${input.supplierPhone}`] : []),
-      ...(input.branchName ? [`الفرع: ${input.branchName}`] : []),
-      ...(input.currency === "USD" && input.usdTotal != null
-        ? [
-            `القيمة بالدولار: $${fmt(input.usdTotal)}${input.exchangeRate ? ` (سعر ${fmt(input.exchangeRate)})` : ""}`,
-          ]
-        : []),
-      ...(input.notes ? [`ملاحظات: ${input.notes}`] : []),
-    ],
+    meta,
     columns: ["الصنف", "الإجمالي"],
     itemBlocks,
     totals: [
-      ...(input.subtotal != null ? [{ label: "المجموع الفرعي", value: `${fmt(input.subtotal)} د.ع` }] : []),
-      ...(input.discount != null && D(input.discount).gt(0)
-        ? [{ label: "الخصم", value: `−${fmt(input.discount)} د.ع` }]
+      ...(effectiveSubtotal != null
+        ? [{ label: "المجموع الفرعي", value: fmtMoney(effectiveSubtotal) }]
         : []),
-      { label: "إجمالي الأمر", value: `${fmt(totalFixed)} د.ع`, emphasize: true },
-      ...(input.paidAmount != null ? [{ label: "المدفوع", value: `${fmt(input.paidAmount)} د.ع` }] : []),
-      ...(input.remainingAmount != null
-        ? [{ label: "المتبقي بذمتنا", value: `${fmt(input.remainingAmount)} د.ع` }]
+      ...(effectiveDiscount != null && D(effectiveDiscount).gt(0)
+        ? [{ label: "الخصم", value: `−${fmtMoney(effectiveDiscount)}` }]
         : []),
-      { label: "تفقيط الإجمالي", value: formatArabicMoneyWords(totalFixed) },
+      ...(effectiveTax.gt(0)
+        ? [{ label: "الضريبة", value: fmtMoney(effectiveTax.toFixed(2)) }]
+        : []),
+      { label: "إجمالي الأمر", value: fmtMoney(effectiveTotalFixed), emphasize: true },
+      ...(effectivePaid != null ? [{ label: "المدفوع", value: fmtMoney(effectivePaid) }] : []),
+      ...(effectiveRemaining != null
+        ? [{ label: "المتبقي بذمتنا", value: fmtMoney(effectiveRemaining) }]
+        : []),
+      ...(iqdTotalForTafqeet != null
+        ? [
+            {
+              label: useUsdLines ? "تفقيط المعادل بالدينار" : "تفقيط الإجمالي",
+              value: formatArabicMoneyWords(iqdTotalForTafqeet),
+            },
+          ]
+        : []),
     ],
     barcodeSet: {
-      qrPayload: `PO:${input.orderNumber}`,
+      qrPayload: "",
       barcode128: asciiBarcode(input.orderNumber, "PO"),
       displayLabel: `أمر شراء: ${input.orderNumber}`,
     },
@@ -249,27 +365,32 @@ export interface ProductionTicketThermalInput {
   totalMaterialCost?: string | number | null;
   extraCosts?: string | number | null;
   grandTotalCost?: string | number | null;
+  /** افتراضياً true لتذاكر الورشة حتى لا تتسرّب كلف التصنيع إلى عمّال التشغيل. */
+  hideFinancials?: boolean;
   notes?: string | null;
 }
 
 export function buildProductionTicketThermalDoc(input: ProductionTicketThermalInput): PrintDoc {
+  const hideFinancials = input.hideFinancials !== false;
   const rows: string[][] = [
     ...input.outputs.map((o) => [`[منتج] ${o.name}`, fmtQty(o.quantity)]),
     ...input.materials.map((m) => [`[مادة] ${m.name}`, fmtQty(m.quantity)]),
   ];
   const totals: { label: string; value: string; emphasize?: boolean }[] = [];
-  if (input.totalMaterialCost != null) {
-    totals.push({ label: "تكلفة المواد", value: `${fmt(input.totalMaterialCost)} د.ع` });
-  }
-  if (input.extraCosts != null && D(input.extraCosts).gt(0)) {
-    totals.push({ label: "تكاليف إضافية", value: `${fmt(input.extraCosts)} د.ع` });
-  }
-  if (input.grandTotalCost != null) {
-    totals.push({
-      label: "إجمالي تكلفة التشغيل",
-      value: `${fmt(input.grandTotalCost)} د.ع`,
-      emphasize: true,
-    });
+  if (!hideFinancials) {
+    if (input.totalMaterialCost != null) {
+      totals.push({ label: "تكلفة المواد", value: `${fmt(input.totalMaterialCost)} د.ع` });
+    }
+    if (input.extraCosts != null && D(input.extraCosts).gt(0)) {
+      totals.push({ label: "تكاليف إضافية", value: `${fmt(input.extraCosts)} د.ع` });
+    }
+    if (input.grandTotalCost != null) {
+      totals.push({
+        label: "إجمالي تكلفة التشغيل",
+        value: `${fmt(input.grandTotalCost)} د.ع`,
+        emphasize: true,
+      });
+    }
   }
   return {
     kind: "opening",
@@ -285,7 +406,7 @@ export function buildProductionTicketThermalDoc(input: ProductionTicketThermalIn
     rows,
     ...(totals.length ? { totals } : {}),
     barcodeSet: {
-      qrPayload: `PRD:${input.orderNumber}`,
+      qrPayload: "",
       barcode128: asciiBarcode(input.orderNumber, "PRD"),
       displayLabel: `أمر تصنيع: ${input.orderNumber}`,
     },
@@ -340,7 +461,7 @@ export function buildTreasuryTransferThermalDoc(input: TreasuryTransferThermalIn
         : []),
     ],
     barcodeSet: {
-      qrPayload: `TRTR:${input.reference}`,
+      qrPayload: "",
       barcode128: asciiBarcode(input.reference, "TRTR"),
       displayLabel: `تحويل خزينة: ${input.reference}`,
     },
@@ -450,6 +571,7 @@ export function buildStockTransferThermalDoc(input: StockTransferThermalInput): 
       `من فرع: ${input.fromBranch}`,
       `إلى فرع: ${input.toBranch}`,
       ...(input.actorName ? [`المنفّذ: ${input.actorName}`] : []),
+      ...(input.items.length ? [`ملخّص الأصناف: ${printedItemSummary(input.items)}`] : []),
       ...(input.notes ? [`ملاحظات: ${input.notes}`] : []),
     ],
     columns: ["الصنف", "الكمية"],
@@ -458,7 +580,7 @@ export function buildStockTransferThermalDoc(input: StockTransferThermalInput): 
       { label: "عدد الأصناف", value: String(input.items.length), emphasize: true },
     ],
     barcodeSet: {
-      qrPayload: `XFER:${input.transferNumber}`,
+      qrPayload: "",
       barcode128: asciiBarcode(input.transferNumber, "XFER"),
       displayLabel: `مناقلة مخزنية: ${input.transferNumber}`,
     },
@@ -494,7 +616,7 @@ export interface CustodyHandoverThermalInput {
 
 export function buildCustodyHandoverThermalDoc(input: CustodyHandoverThermalInput): PrintDoc {
   const rows = input.items.map((it) => [
-    [it.name, it.code ? `(${it.code})` : "", it.serial ? `S/N:${it.serial}` : ""]
+    [it.name, it.code ? `(${it.code})` : "", it.serial ? `رقم تسلسلي: ${it.serial}` : ""]
       .filter(Boolean)
       .join(" "),
     it.condition ?? (it.value != null ? `${fmt(it.value)} د.ع` : "جيدة"),
@@ -515,7 +637,7 @@ export function buildCustodyHandoverThermalDoc(input: CustodyHandoverThermalInpu
       { label: "إجمالي العُهد", value: `${input.items.length} عهدة`, emphasize: true },
     ],
     barcodeSet: {
-      qrPayload: `CUST:${input.reference}`,
+      qrPayload: "",
       barcode128: asciiBarcode(input.reference, "CUST"),
       displayLabel: `عهدة: ${input.reference}`,
     },
@@ -578,7 +700,7 @@ export function buildConsignmentThermalDoc(input: ConsignmentThermalInput): Prin
         }
       : {}),
     barcodeSet: {
-      qrPayload: `CONS:${input.number}`,
+      qrPayload: "",
       barcode128: asciiBarcode(input.number, "CONS"),
       displayLabel: `${title}: ${input.number}`,
     },

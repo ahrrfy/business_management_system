@@ -57,7 +57,7 @@ export function withTemporaryPrintDesign<T>(
   render: () => T,
 ): T {
   const prev = activeDesign;
-  activeDesign = enforcePrintDesignLocks(draft);
+  activeDesign = enforcePrintDesignLocks(resolvePrintDesignConfig(draft));
   try {
     return render();
   } finally {
@@ -70,7 +70,7 @@ export function setActivePrintDesign(
   config: PrintDesignConfig,
   options?: { broadcast?: boolean; silent?: boolean },
 ): PrintDesignConfig {
-  const locked = enforcePrintDesignLocks(config);
+  const locked = enforcePrintDesignLocks(resolvePrintDesignConfig(config));
   activeDesign = locked;
   if (typeof window !== "undefined") {
     try {

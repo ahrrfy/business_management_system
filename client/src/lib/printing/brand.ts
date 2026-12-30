@@ -192,12 +192,13 @@ export const fmtC = (n: string | number | null | undefined): string => {
 
 /** Absolute logo URL for use in print windows (prefers dynamic profile logo if configured and safe) */
 export function logoUrl(): string {
-  const fallback =
+  const origin =
     typeof window !== "undefined" && /^https?:\/\//i.test(window.location?.origin ?? "")
-      ? `${window.location.origin}/logo.png`
-      : "/logo.png";
+      ? window.location.origin
+      : "";
+  const abs = (u: string) => (origin && u.startsWith("/") && !u.startsWith("//") ? `${origin}${u}` : u);
   const safeDynamic = sanitizeCompanyLogoUrl(getCompanyIdentity().logoUrl);
-  return safeDynamic ?? fallback;
+  return abs(safeDynamic ?? "/logo.png");
 }
 
 /** Open a print window with given HTML. يعيد false إن حُجبت النافذة المنبثقة (ليُبلَّغ المستخدم). */
@@ -370,6 +371,12 @@ export const CAIRO_FONT = `<style>${[400, 500, 600, 700, 800, 900]
     (w) =>
       `@font-face{font-family:'Cairo';font-style:normal;font-weight:${w};font-display:swap;src:url('${FONT_ORIGIN}/fonts/cairo-latin-${w}-normal.woff2') format('woff2')}` +
       `@font-face{font-family:'Cairo';font-style:normal;font-weight:${w};font-display:swap;src:url('${FONT_ORIGIN}/fonts/cairo-arabic-${w}-normal.woff2') format('woff2');unicode-range:${CAIRO_ARABIC_RANGE}}`,
+  )
+  .join("")}${[400, 700]
+  .map(
+    (w) =>
+      `@font-face{font-family:'IBM Plex Sans Arabic';font-style:normal;font-weight:${w};font-display:swap;src:url('${FONT_ORIGIN}/fonts/ibm-plex-sans-arabic-latin-${w}-normal.woff2') format('woff2')}` +
+      `@font-face{font-family:'IBM Plex Sans Arabic';font-style:normal;font-weight:${w};font-display:swap;src:url('${FONT_ORIGIN}/fonts/ibm-plex-sans-arabic-arabic-${w}-normal.woff2') format('woff2');unicode-range:${CAIRO_ARABIC_RANGE}}`,
   )
   .join("")}</style>`;
 

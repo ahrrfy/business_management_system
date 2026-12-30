@@ -183,6 +183,7 @@ export default function AssetDetail() {
   const addDoc = trpc.assets.addDocument.useMutation({ onSuccess: async () => { notify.ok("رُفِع المستند"); setDocTitle(""); setDocImages([]); await refresh(); }, onError: (e) => notify.err(e) });
   const delDoc = trpc.assets.deleteDocument.useMutation({ onSuccess: async () => { notify.ok("حُذِف المستند"); await refresh(); }, onError: (e) => notify.err(e) });
   const dispose = trpc.assets.dispose.useMutation({ onSuccess: async () => { notify.ok("تم تنفيذ الإخراج/الاستبعاد"); setOpenDispose(false); setDReason(""); setDValue(""); await refresh(); }, onError: (e) => notify.err(e) });
+  const reverseDisposal = trpc.assets.reverseDisposal.useMutation({ onSuccess: async () => { notify.ok("تم إلغاء الاستبعاد وإعادة الأصل للخدمة"); await refresh(); }, onError: (e) => notify.err(e) });
   const requestSupplierSettlement = trpc.assets.requestSupplierSettlement.useMutation({ onSuccess: async () => { notify.ok("أُنشئ طلب سداد ذمة المورد بلا أثر نقدي حتى اعتماد مالك آخر"); setSupplierSettlementRequestId(crypto.randomUUID()); await refresh(); }, onError: (e) => notify.err(e) });
   const requestCorrection = trpc.assets.requestAcquisitionCorrection.useMutation({
     onSuccess: async () => {
@@ -381,6 +382,29 @@ export default function AssetDetail() {
               </Button>
             )}
             {isLive && can("assets.dispose") && <Button variant="outline" size="sm" className="text-destructive" onClick={() => setOpenDispose(true)}>إخراج / استبعاد</Button>}
+            {!isLive && (a.status === "disposed" || a.status === "retired") && can("assets.reverseDisposal") && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={reverseDisposal.isPending}
+                onClick={async () => {
+                  const ok = await confirm({
+                    variant: "warning",
+                    title: "إلغاء استبعاد الأصل؟",
+                    description: `سيُعاد الأصل «${a.name}» (${a.code}) للخدمة مع عكس قيد الاستبعاد ذرياً.`,
+                    confirmText: "إلغاء الاستبعاد",
+                  });
+                  if (ok) {
+                    reverseDisposal.mutate({
+                      assetId: id,
+                      reason: `إلغاء استبعاد الأصل ${a.code} وإعادته للخدمة`,
+                    });
+                  }
+                }}
+              >
+                إلغاء الاستبعاد
+              </Button>
+            )}
           </div>
         </CardContent>
       </Card>

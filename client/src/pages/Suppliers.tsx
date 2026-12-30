@@ -1,5 +1,6 @@
 import { CopyInline } from "@/components/CopyButton";
 import { Button } from "@/components/ui/button";
+import { printReportDoc } from "@/lib/printing/reportDoc";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { BalanceCell } from "@/components/BalanceBadge";
 import { DataTable } from "@/components/data-table/DataTable";
@@ -439,6 +440,32 @@ export default function Suppliers() {
             pageTitle
             count={total}
             loading={list.isLoading}
+            printDisabled={rows.length === 0}
+            onPrint={() => {
+              printReportDoc({
+                title: "دليل الموردين وأرصدة الذمم الدائنة",
+                orientation: "landscape",
+                headerExtra: [
+                  ...(kind ? [{ label: "نوع الطرف", value: kind === "CONSIGNOR" ? "مودِعو أمانة" : "موردون اعتياديون" }] : []),
+                  ...(q.trim() ? [{ label: "بحث", value: q.trim() }] : []),
+                ],
+                columns: [
+                  { key: "name", label: "الاسم" },
+                  { key: "phone", label: "الهاتف", align: "center" },
+                  { key: "city", label: "المدينة", align: "center" },
+                  { key: "kind", label: "النوع", align: "center" },
+                  { key: "balanceIqd", label: "الرصيد (د.ع)", align: "left" },
+                ],
+                rows: rows.map((r) => ({
+                  name: r.name,
+                  phone: r.phone || "—",
+                  city: r.city || "—",
+                  kind: r.supplierKind === "CONSIGNOR" ? "مودِع أمانة" : "مورد اعتيادي",
+                  balanceIqd: fmt(r.currentBalance),
+                })),
+                summary: [{ label: "عدد الموردين المعروضين", value: `${rows.length} مورد`, large: true, bold: true, currency: false }],
+              });
+            }}
             search={{
               value: q,
               onChange: setQ,

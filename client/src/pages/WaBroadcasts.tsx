@@ -225,7 +225,7 @@ function buildSegmentCriteria(f: SegmentFormState, isAdmin: boolean): SegmentCri
     balanceMin: f.balanceMin.trim() || undefined,
     balanceMax: f.balanceMax.trim() || undefined,
     rfm: Object.keys(rfm).length ? rfm : undefined,
-    requireOptIn: true,
+    requireOptIn: f.strictPreview,
   };
 }
 

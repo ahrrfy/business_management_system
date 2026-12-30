@@ -13,10 +13,13 @@ import { AppSelect } from "@/components/ui/AppSelect";
 import { DataTable } from "@/components/data-table/DataTable";
 import { StackedEntityCell } from "@/components/data-table/StackedEntityCell";
 import type { ColumnDef } from "@tanstack/react-table";
+import { fmtBaghdadDate } from "@/lib/date";
 import { D, fmtAr, fmtInt, formatQuantity } from "@/lib/money";
 import { exportRows } from "@/lib/export";
 import { fetchAllPaged } from "@/lib/fetchAllRows";
 import { printReportDoc } from "@/lib/printing/reportDoc";
+import { notify } from "@/lib/notify";
+import { releaseReservedPrintWindow, reservePrintWindow } from "@/lib/printing/brand";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 
 type Row = RouterOutputs["reports"]["purchaseRegister"]["rows"][number];
@@ -166,6 +169,10 @@ export default function PurchaseRegister() {
 
   // كانت الطباعة تطبع الصفحة المعروضة فقط (limit=200) — الآن تجلب كل الصفحات المطابقة (نمط onExport).
   async function onPrint() {
+    if (!reservePrintWindow()) {
+      notify.err("لم تُفتح نافذة الطباعة — افسح مانع النوافذ المنبثقة وأعد المحاولة.");
+      return;
+    }
     setPrinting(true);
     try {
       const all = await fetchAllPaged<Row>(
@@ -175,11 +182,12 @@ export default function PurchaseRegister() {
             .then((r) => ({ rows: (r.rows ?? []) as Row[], total: r.total })),
         { pageSize: 500 },
       );
-      printReportDoc({
+      const ok = printReportDoc({
         title: "سجلّ المشتريات (تفصيل البنود)",
+        orientation: "landscape",
         headerExtra: [
           { label: "الفترة", value: periodLabel },
-          { label: "الفرع", value: branchId ? (branches.data?.find((b) => b.id === branchId)?.name ?? String(branchId)) : "الكل" },
+          { label: "الفرع", value: branchId ? (branches.data?.find((b) => b.id === branchId)?.name ?? `فرع #${branchId}`) : "الكل" },
         ],
         columns: [
           { key: "date", label: "التاريخ" },
@@ -192,7 +200,7 @@ export default function PurchaseRegister() {
           { key: "total", label: "الإجمالي", align: "left" },
         ],
         rows: all.map((r) => ({
-          date: r.orderDate,
+          date: fmtBaghdadDate(r.orderDate),
           po: r.poNumber ?? `#${r.poId}`,
           supplier: r.supplierName ?? "—",
           orderedBy: r.orderedByName ?? "—",
@@ -205,6 +213,10 @@ export default function PurchaseRegister() {
           ? [{ label: "إجمالي البنود", value: fmtAr(totals.amount), large: true, bold: true }]
           : undefined,
       });
+      if (!ok) releaseReservedPrintWindow();
+    } catch (e) {
+      releaseReservedPrintWindow();
+      notify.err(e);
     } finally {
       setPrinting(false);
     }

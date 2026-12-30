@@ -428,6 +428,24 @@ export const assetsRouter = router({
       return a;
     }),
 
+  reverseDisposal: assetWrite
+    .input(
+      z.object({
+        assetId: z.number().int().positive(),
+        reason: z.string().trim().min(5, "اكتب سبب عكس الاستبعاد (5 أحرف على الأقل)").max(500),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const a = await svc.reverseAssetDisposal(input.assetId, input.reason, actorOf(ctx.user));
+      await logAudit(ctx, {
+        action: "asset.reverseDisposal",
+        entityType: "fixedAsset",
+        entityId: input.assetId,
+        newValue: { reason: input.reason },
+      });
+      return a;
+    }),
+
   // مستندات الأصل: رفع صورة (data URL مضغوطة، حدّ الجسم ٣mb في server/index.ts) وحذفها. القراءة
   // عبر assets.get (a.docs). كلٌّ assetWrite (assets/FULL) + تدقيق.
   addDocument: assetWrite

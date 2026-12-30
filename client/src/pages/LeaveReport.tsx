@@ -109,6 +109,8 @@ export default function LeaveReport() {
   function onPrint() {
     printReportDoc({
       title: `تقرير أرصدة الإجازات — سنة ${year}`,
+      orientation: "landscape",
+      headerExtra: [{ label: "السنة", value: String(year) }],
       columns: [
         { key: "employeeName", label: "الموظف" },
         { key: "department", label: "القسم" },
@@ -130,9 +132,9 @@ export default function LeaveReport() {
         sickLeaveBalance: String(r.sickLeaveBalance ?? 0),
       })),
       summary: [
-        { label: "إجمالي المستهلك المدفوع", value: String(totalUsed) },
-        { label: "إجمالي بدون راتب", value: String(totalUnpaid) },
-        { label: "إجمالي المعلّق", value: String(totalPending), large: true, bold: true },
+        { label: "إجمالي المستهلك المدفوع", value: `${totalUsed} يوم`, currency: false },
+        { label: "إجمالي بدون راتب", value: `${totalUnpaid} يوم`, currency: false },
+        { label: "إجمالي المعلّق", value: `${totalPending} يوم`, large: true, bold: true, currency: false },
       ],
     });
   }

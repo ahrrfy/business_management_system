@@ -13,7 +13,7 @@
  */
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
-import { and, asc, desc, eq, gte, lt, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, lt, lte, ne, notInArray, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/mysql-core";
 import {
   branches,
@@ -22,15 +22,16 @@ import {
   digitalWalletTransactions,
   digitalWallets,
   receipts,
+  shifts,
   suppliers,
   users,
 } from "../../../drizzle/schema";
 import type { DB, Tx } from "../../db";
 import { extractInsertId } from "../../lib/insertId";
-import { postEntry } from "../ledgerService";
-import { lockCashSourceForUpdate } from "../cash/cashAvailability";
+import { adjustSupplierBalance, postEntry } from "../ledgerService";
+import { assertCashOutAvailable, lockCashSourceForUpdate } from "../cash/cashAvailability";
 import { money, sumMoney, toDbMoney } from "../money";
-import { withTx, type Actor } from "../tx";
+import { requireDb as requireServiceDb, withTx, type Actor } from "../tx";
 import { logAuditTx } from "../auditService";
 import { rethrowIfTransactionFatal } from "../../lib/txFatalError";
 import {
@@ -43,7 +44,13 @@ import { assertInboundPaymentMethodEnabled } from "../inboundPaymentPolicy";
 import { createPostingIntent, creditLine, debitLine } from "../accounting/postingEngine";
 
 /** الحركات التي تزيد الرصيد؛ ما عداها يُنقصه. مصدرُ حقيقةٍ واحد لإشارة كل نوع. */
-const INBOUND_TYPES = new Set(["OPENING", "DEPOSIT", "SALE_REVERSAL"]);
+const INBOUND_TYPES = new Set([
+  "OPENING",
+  "DEPOSIT",
+  "SALE_REVERSAL",
+  "GIFT_REVERSAL",
+  "EXPENSE_REVERSAL",
+]);
 
 function signedAmount(type: string, direction: string, amount: string) {
   // الاتجاه المخزَّن هو الحاكم؛ النوع تصنيفٌ دلاليّ. كلاهما يُكتب معاً ولا ينفصلان.
@@ -76,7 +83,7 @@ async function lockWallet(tx: Tx, walletId: number) {
 }
 
 function assertWalletBranch(branchId: number, actor: Actor): void {
-  if (actor.role !== "admin" && Number(actor.branchId) !== branchId) {
+  if (actor.role !== "admin" && !actor.isOwner && Number(actor.branchId) !== branchId) {
     throw new TRPCError({ code: "FORBIDDEN", message: "رصيد جهاز المزوّد يخص فرعاً آخر" });
   }
 }
@@ -86,12 +93,23 @@ async function applyWalletMovement(
   tx: Tx,
   input: {
     walletId: number;
-    type: "OPENING" | "DEPOSIT" | "WITHDRAWAL" | "ADJUSTMENT" | "SALE_CONSUMPTION" | "SALE_REVERSAL";
+    type:
+      | "OPENING"
+      | "DEPOSIT"
+      | "WITHDRAWAL"
+      | "ADJUSTMENT"
+      | "SALE_CONSUMPTION"
+      | "SALE_REVERSAL"
+      | "GIFT_CONSUMPTION"
+      | "GIFT_REVERSAL"
+      | "EXPENSE_CONSUMPTION"
+      | "EXPENSE_REVERSAL";
     amount: string;
     direction: "IN" | "OUT";
     transactionNumber: string;
     clientRequestId: string;
     receiptId?: number | null;
+    intentId?: number | null;
     notes?: string | null;
     status?: "ACTIVE" | "PENDING_APPROVAL";
     approvedBy?: number | null;
@@ -131,6 +149,7 @@ async function applyWalletMovement(
     transactionNumber: input.transactionNumber,
     clientRequestId: input.clientRequestId,
     receiptId: input.receiptId ?? null,
+    intentId: input.intentId ?? null,
     status: input.status ?? "ACTIVE",
     approvedBy: input.approvedBy ?? null,
     createdBy: actor.userId,
@@ -148,30 +167,77 @@ async function applyWalletMovement(
 
 /* ────────── الإيداع (§٦.١) ────────── */
 
+export type WalletDepositFundingRail = "TREASURY" | "DRAWER" | "TRANSFER" | "CREDIT";
+
+export interface WalletDepositInput {
+  walletId: number;
+  amount: string;
+  paymentMethod?: "CASH" | "TRANSFER" | "CREDIT";
+  fundingSource?: WalletDepositFundingRail;
+  cashBucket?: "TREASURY" | "DRAWER";
+  shiftId?: number | null;
+  /** مرجع الحوالة من كشف البنك — إلزاميّ للتحويل. */
+  referenceNumber?: string | null;
+  clientRequestId: string;
+  notes?: string | null;
+}
+
 export async function deposit(
   tx: Tx,
-  input: {
-    walletId: number;
-    amount: string;
-    paymentMethod: "CASH" | "TRANSFER";
-    /** مرجع الحوالة من كشف البنك — إلزاميّ للتحويل. */
-    referenceNumber?: string | null;
-    clientRequestId: string;
-    notes?: string | null;
+  input: WalletDepositInput & {
+    paymentMethod?: "CASH" | "TRANSFER";
+    fundingSource?: "TREASURY" | "DRAWER" | "TRANSFER";
   },
   actor: Actor,
-): Promise<{ transactionId: number; receiptId: number; balanceAfter: string; pendingApproval?: boolean }> {
+): Promise<{ transactionId: number; receiptId: number; balanceAfter: string; pendingApproval?: boolean; fundingRail: "TREASURY" | "DRAWER" | "TRANSFER" }>;
+export async function deposit(
+  tx: Tx,
+  input: WalletDepositInput,
+  actor: Actor,
+): Promise<{ transactionId: number; receiptId: number | null; balanceAfter: string; pendingApproval?: boolean; fundingRail: WalletDepositFundingRail }>;
+export async function deposit(
+  tx: Tx,
+  input: WalletDepositInput,
+  actor: Actor,
+): Promise<{ transactionId: number; receiptId: number | null; balanceAfter: string; pendingApproval?: boolean; fundingRail: WalletDepositFundingRail }> {
   const amount = money(input.amount);
-  // نظير السحب: مرجعٌ داخليّ (UUID) لا يُطابَق بكشف البنك.
+  const rail: WalletDepositFundingRail =
+    input.fundingSource ??
+    (input.paymentMethod === "CREDIT"
+      ? "CREDIT"
+      : input.paymentMethod === "TRANSFER"
+        ? "TRANSFER"
+        : input.cashBucket === "DRAWER"
+          ? "DRAWER"
+          : "TREASURY");
+
   const depositBankReference = input.referenceNumber?.trim() || null;
-  if (input.paymentMethod !== "CASH" && !depositBankReference) {
-    throw new TRPCError({ code: "BAD_REQUEST", message: "مرجع الحوالة مطلوب لإيداع المحفظة بالتحويل" });
+  if (rail === "TRANSFER" && !depositBankReference) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "مرجع الحوالة مطلوب لإيداع المحفظة بالتحويل",
+        why: "لم يُدخَل رقم مرجع الحوالة المصرفية المرتبط بشحن المحفظة",
+        doThis: "أدخل رقم مرجع الحوالة من إشعار البنك ثم أعد حفظ الشحن",
+      }),
+    });
   }
   if (amount.lte(0)) {
-    throw new TRPCError({ code: "BAD_REQUEST", message: "المبلغ يجب أن يكون أكبر من صفر" });
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "مبلغ الشحن غير صالح",
+        why: "المبلغ يجب أن يكون أكبر من صفر",
+        doThis: "أدخل مبلغ شحن موجباً بالدينار العراقي ثم أعد المحاولة",
+      }),
+    });
   }
+
   let cashBranchHint: number | null = null;
-  if (input.paymentMethod === "CASH") {
+  let drawerShiftId: number | null = null;
+  let prelockedDrawerSource: Awaited<ReturnType<typeof lockCashSourceForUpdate>> | undefined;
+
+  if (rail === "TREASURY" || rail === "DRAWER") {
     const [preview] = await tx
       .select({ branchId: digitalWallets.branchId })
       .from(digitalWallets)
@@ -180,13 +246,89 @@ export async function deposit(
     if (!preview) throw new TRPCError({ code: "NOT_FOUND", message: "المحفظة غير موجودة" });
     cashBranchHint = Number(preview.branchId);
     assertWalletBranch(cashBranchHint, actor);
-    // الطلب لا يحجز رصيداً، لكن نقفل mutex المصدر أولاً لحفظ ترتيب
-    // branch/source → wallet → document مع منفذ الاعتماد.
-    await lockCashSourceForUpdate(tx, {
-      branchId: cashBranchHint,
-      cashBucket: "TREASURY",
-      shiftId: null,
-    });
+    if (rail === "TREASURY") {
+      await lockCashSourceForUpdate(tx, {
+        branchId: cashBranchHint,
+        cashBucket: "TREASURY",
+        shiftId: null,
+      });
+    } else {
+      let targetShiftId = input.shiftId != null ? Number(input.shiftId) : null;
+      if (!targetShiftId) {
+        const [myShift] = await tx
+          .select({ id: shifts.id })
+          .from(shifts)
+          .where(
+            and(
+              eq(shifts.branchId, cashBranchHint),
+              eq(shifts.userId, actor.userId),
+              eq(shifts.status, "OPEN"),
+            ),
+          )
+          .orderBy(desc(shifts.id))
+          .limit(1);
+        if (myShift) {
+          targetShiftId = Number(myShift.id);
+        }
+      }
+      if (!targetShiftId) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "تعذّر شحن المحفظة من درج الوردية",
+            why: "لا توجد وردية مفتوحة باسمك حالياً في هذا الفرع",
+            doThis: "افتح ورديتك النقدية أو حدّد وردية صراحةً بصلاحية مدير، أو اشحن من الخزينة/بالآجل",
+          }),
+        });
+      }
+      const [shiftRow] = await tx
+        .select({ id: shifts.id, branchId: shifts.branchId, status: shifts.status, userId: shifts.userId })
+        .from(shifts)
+        .where(eq(shifts.id, targetShiftId))
+        .limit(1);
+      if (!shiftRow || shiftRow.status !== "OPEN" || Number(shiftRow.branchId) !== cashBranchHint) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "تعذّر شحن المحفظة من درج الوردية",
+            why: "الوردية المحدّدة مغلقة أو تتبع فرعاً آخر",
+            doThis: "اختر وردية مفتوحة في نفس فرع المحفظة أو اشحن من الخزينة/بالآجل",
+          }),
+        });
+      }
+      if (
+        Number(shiftRow.userId) !== actor.userId &&
+        actor.role !== "admin" &&
+        actor.role !== "manager" &&
+        !actor.isOwner
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "لا يجوز الصرف من درج وردية مستخدم آخر",
+            why: "الوردية المختارة مفتوحة باسم موظف آخر وحسابك لا يملك صلاحية الإدارة عليها",
+            doThis: "استخدم ورديتك المفتوحة أو اشحن المحفظة عبر الخزينة/بالآجل",
+          }),
+        });
+      }
+      drawerShiftId = targetShiftId;
+      prelockedDrawerSource = await lockCashSourceForUpdate(tx, {
+        branchId: cashBranchHint,
+        cashBucket: "DRAWER",
+        shiftId: drawerShiftId,
+      });
+      await assertCashOutAvailable(
+        tx,
+        {
+          branchId: cashBranchHint,
+          cashBucket: "DRAWER",
+          shiftId: drawerShiftId,
+          amount: toDbMoney(amount),
+          operation: "شحن محفظة المزوّد من درج الوردية",
+        },
+        { prelockedSource: prelockedDrawerSource },
+      );
+    }
   }
 
   const w = await lockWallet(tx, input.walletId);
@@ -196,24 +338,212 @@ export async function deposit(
   assertWalletBranch(Number(w.branchId), actor);
   if (!w.isActive) throw new TRPCError({ code: "BAD_REQUEST", message: `المحفظة «${w.name}» معطَّلة` });
 
+  // Idempotent replay check before creating receipts/entries
+  const [existingTx] = await tx
+    .select({
+      id: digitalWalletTransactions.id,
+      receiptId: digitalWalletTransactions.receiptId,
+      balanceAfter: digitalWalletTransactions.balanceAfter,
+      status: digitalWalletTransactions.status,
+    })
+    .from(digitalWalletTransactions)
+    .where(
+      and(
+        eq(digitalWalletTransactions.walletId, input.walletId),
+        eq(digitalWalletTransactions.clientRequestId, input.clientRequestId),
+      ),
+    )
+    .limit(1);
+  if (existingTx) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: "طلب إيداع مكرّر على المحفظة",
+        why: "يوجد شحن مسجّل بنفس معرّف العملية لهذه المحفظة",
+        doThis: "راجع كشف حساب المحفظة للتحقق من الحركة القائمة قبل إرسال شحن جديد",
+      }),
+    });
+  }
+
   const [prov] = await tx
-    .select({ supplierName: suppliers.name })
+    .select({ supplierId: digitalProviders.supplierId, supplierName: suppliers.name })
     .from(digitalProviders)
     .innerJoin(suppliers, eq(digitalProviders.supplierId, suppliers.id))
     .where(eq(digitalProviders.id, Number(w.providerId)))
     .limit(1);
 
+  /* ── المسار ١: شحن بالآجل على ذمّة المزوّد (DR DIGITAL_WALLET / CR AP) ── */
+  if (rail === "CREDIT") {
+    if (!prov?.supplierId) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر شحن المحفظة بالآجل",
+          why: "المورّد المرتبط بالمزوّد غير موجود لتسجيل الذمّة الآجلة",
+          doThis: "راجع ربط المزوّد بسجل المورّدين في شاشة المزوّدين أولاً",
+        }),
+      });
+    }
+    const supplierId = Number(prov.supplierId);
+    const creditNote = [
+      `شحن محفظة «${w.name}» بالآجل على ذمّة ${prov.supplierName}`,
+      depositBankReference ? `مرجع المزوّد: ${depositBankReference}` : null,
+      input.notes?.trim() || null,
+    ]
+      .filter(Boolean)
+      .join(" — ");
+
+    const mv = await applyWalletMovement(
+      tx,
+      {
+        walletId: input.walletId,
+        type: "DEPOSIT",
+        amount: toDbMoney(amount),
+        direction: "IN",
+        transactionNumber: `DWDC-${input.walletId}-${input.clientRequestId.slice(0, 12)}`,
+        clientRequestId: input.clientRequestId,
+        receiptId: null,
+        notes: creditNote,
+      },
+      actor,
+    );
+
+    const creditDepositComponents = {
+      roleDebits: { DIGITAL_WALLET: amount },
+      roleCredits: { AP: amount },
+    };
+    await postEntry(tx, {
+      entryType: "PURCHASE",
+      branchId: Number(w.branchId),
+      supplierId,
+      amount,
+      revenue: money(0),
+      cost: money(0),
+      profit: money(0),
+      dedupeKey: `DIGITAL:WDEP:AP:${mv.transactionId}`,
+      notes: creditNote,
+      createdBy: actor.userId,
+      postingSourceComponents: creditDepositComponents,
+      postingIntent: createPostingIntent(
+        "PURCHASE_DIGITAL_WALLET",
+        "PURCHASE",
+        [
+          debitLine("DIGITAL_WALLET", amount),
+          creditLine("AP", amount),
+        ],
+        creditDepositComponents,
+      ),
+    });
+    await adjustSupplierBalance(tx, supplierId, amount);
+
+    await auditLog(tx, actor, "digitalCards.wallet.depositCredit", input.walletId, {
+      amount: toDbMoney(amount),
+      supplierId,
+      balanceAfter: mv.balanceAfter,
+    });
+    return { ...mv, receiptId: null, pendingApproval: false, fundingRail: "CREDIT" };
+  }
+
+  /* ── المسار ٢: شحن نقدي مباشر من درج الوردية المفتوحة (DR DIGITAL_WALLET / CR CASH) ── */
+  if (rail === "DRAWER") {
+    const drawerAuthority = await loadCurrentOperationalAuthorityTx(tx, actor.userId);
+    const drawerCap = drawerAuthority.explicitCaps?.maxPaymentVoucherAmountIqd;
+    if (!drawerAuthority.isOwner && drawerCap != null && amount.gt(money(drawerCap))) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "مبلغ شحن المحفظة من الدرج يتجاوز سقف الصرف المسموح لك",
+          why: `المبلغ (${toDbMoney(amount)} د.ع) يتجاوز حد سند الصرف المقرّر (${money(drawerCap).toFixed(2)} د.ع)`,
+          doThis: "اشحن المحفظة عبر الخزينة لإخضاعها للاعتماد الثنائي أو قسّم المبلغ ضمن السقف المسموح",
+        }),
+      });
+    }
+    const drawerRef = `DWDD-${input.walletId}-${input.clientRequestId.slice(0, 12)}`;
+    const receiptRes = await tx.insert(receipts).values({
+      branchId: Number(w.branchId),
+      shiftId: drawerShiftId,
+      direction: "OUT",
+      amount: toDbMoney(amount),
+      paymentMethod: "CASH",
+      cashBucket: "DRAWER",
+      referenceNumber: drawerRef,
+      status: "COMPLETED",
+      partyType: "OTHER",
+      description: `إيداع رصيد من درج الوردية في محفظة «${w.name}» لدى ${prov?.supplierName ?? "مزوّد"}${depositBankReference ? " — مرجع: " + depositBankReference : ""}${input.notes ? " — " + input.notes : ""}`,
+      createdBy: actor.userId,
+    });
+    const receiptId = extractInsertId(receiptRes);
+
+    const mv = await applyWalletMovement(
+      tx,
+      {
+        walletId: input.walletId,
+        type: "DEPOSIT",
+        amount: toDbMoney(amount),
+        direction: "IN",
+        transactionNumber: `DWDD-${input.walletId}-${receiptId}`,
+        clientRequestId: input.clientRequestId,
+        receiptId,
+        notes: [
+          `شحن من درج وردية #${drawerShiftId}`,
+          input.notes?.trim() || null,
+        ].filter(Boolean).join(" — "),
+      },
+      actor,
+    );
+
+    await postEntry(tx, {
+      entryType: "DIGITAL_WALLET_DEPOSIT",
+      branchId: Number(w.branchId),
+      receiptId,
+      digitalWalletId: input.walletId,
+      amount,
+      revenue: money(0),
+      cost: money(0),
+      profit: money(0),
+      dedupeKey: `DIGITAL:WDEP:${mv.transactionId}`,
+      notes: `إيداع رصيد محفظة كروت من درج وردية #${drawerShiftId}`,
+      createdBy: actor.userId,
+      postingSourceComponents: {
+        roleDebits: { DIGITAL_WALLET: amount },
+        roleCredits: { CASH: amount },
+      },
+      postingIntent: createPostingIntent(
+        "DIGITAL_WALLET_DEPOSIT_ASSET",
+        "DIGITAL_WALLET_DEPOSIT",
+        [
+          debitLine("DIGITAL_WALLET", amount),
+          creditLine("CASH", amount),
+        ],
+        {
+          roleDebits: { DIGITAL_WALLET: amount },
+          roleCredits: { CASH: amount },
+        },
+      ),
+    });
+
+    await auditLog(tx, actor, "digitalCards.wallet.depositDrawer", input.walletId, {
+      amount: toDbMoney(amount),
+      shiftId: drawerShiftId,
+      receiptId,
+      balanceAfter: mv.balanceAfter,
+    });
+    return { ...mv, receiptId, pendingApproval: false, fundingRail: "DRAWER" };
+  }
+
+  /* ── المسار ٣ و ٤: خزينة (TREASURY) أو تحويل/بطاقة (TRANSFER) ── */
+  const legacyMethod: "CASH" | "TRANSFER" = rail === "TRANSFER" ? "TRANSFER" : "CASH";
   const authority = await loadCurrentOperationalAuthorityTx(tx, actor.userId);
   const explicitVoucherCap = authority.explicitCaps?.maxPaymentVoucherAmountIqd;
   const transferExceedsVoucherCap =
-    input.paymentMethod !== "CASH" &&
+    legacyMethod !== "CASH" &&
     !authority.isOwner &&
     explicitVoucherCap != null &&
     amount.gt(money(explicitVoucherCap));
 
-  if (input.paymentMethod === "CASH" || transferExceedsVoucherCap) {
-    // المزود امين خارجي؛ النقد دائما او الحوالة المتجاوزة لسقف الصرف تتطلب اعتماد مالك ثان (Maker-Checker).
-    const pendingNotes = input.paymentMethod !== "CASH" && depositBankReference
+  if (legacyMethod === "CASH" || transferExceedsVoucherCap) {
+    // المزود امين خارجي؛ النقد من الخزينة دائما او الحوالة المتجاوزة لسقف الصرف تتطلب اعتماد مالك ثان (Maker-Checker).
+    const pendingNotes = legacyMethod !== "CASH" && depositBankReference
       ? [input.notes?.trim(), `مرجع الحوالة: ${depositBankReference}`].filter(Boolean).join(" — ")
       : (input.notes ?? null);
     const pendingRes = await tx.insert(digitalWalletTransactions).values({
@@ -234,7 +564,7 @@ export async function deposit(
     const request = await createSystemPaymentRequestTx(tx, {
       branchId: Number(w.branchId),
       amount: toDbMoney(amount),
-      paymentMethod: input.paymentMethod,
+      paymentMethod: legacyMethod,
       partyType: "OTHER",
       counterpartyName: prov?.supplierName ?? "مزود البطاقات الرقمية",
       description: `طلب ايداع رصيد في محفظة «${w.name}»${depositBankReference ? ` (مرجع: ${depositBankReference})` : ""}`,
@@ -255,17 +585,25 @@ export async function deposit(
       request.receiptId,
       actor,
     );
+    const [updatedWallet] = ownerApproved
+      ? await tx
+          .select({ currentBalance: digitalWallets.currentBalance })
+          .from(digitalWallets)
+          .where(eq(digitalWallets.id, input.walletId))
+          .limit(1)
+      : [];
     await auditLog(tx, actor, "digitalCards.wallet.depositRequested", input.walletId, {
       amount: toDbMoney(amount),
-      paymentMethod: input.paymentMethod,
+      paymentMethod: legacyMethod,
       requestReceiptId: request.receiptId,
       exceededVoucherCap: transferExceedsVoucherCap,
     });
     return {
       transactionId,
       receiptId: request.receiptId,
-      balanceAfter: toDbMoney(money(w.currentBalance)),
+      balanceAfter: toDbMoney(money(updatedWallet?.currentBalance ?? w.currentBalance)),
       pendingApproval: !ownerApproved,
+      fundingRail: rail,
     };
   }
 
@@ -275,7 +613,7 @@ export async function deposit(
     shiftId: null,
     direction: "OUT",
     amount: toDbMoney(amount),
-    paymentMethod: input.paymentMethod,
+    paymentMethod: legacyMethod,
     cashBucket: null,
     referenceNumber: depositBankReference ?? input.clientRequestId,
     status: "COMPLETED",
@@ -336,7 +674,7 @@ export async function deposit(
     amount: toDbMoney(amount),
     balanceAfter: mv.balanceAfter,
   });
-  return { ...mv, receiptId };
+  return { ...mv, receiptId, pendingApproval: false, fundingRail: "TRANSFER" };
 }
 
 export const recordTopup = deposit;
@@ -482,9 +820,17 @@ export async function withdraw(
  */
 export async function requestAdjustment(
   tx: Tx,
-  input: { walletId: number; amount: string; direction: "IN" | "OUT"; reason: string; clientRequestId: string },
+  input: {
+    walletId: number;
+    amount: string;
+    direction: "IN" | "OUT";
+    reason: string;
+    clientRequestId: string;
+    reconciliationId?: number | null;
+    supersedePending?: boolean;
+  },
   actor: Actor,
-): Promise<{ transactionId: number; autoApproved: boolean }> {
+): Promise<{ transactionId: number; autoApproved: boolean; reconciliationClosed: boolean; balanceAfter?: string }> {
   const w = await lockWallet(tx, input.walletId);
   assertWalletBranch(Number(w.branchId), actor);
   if (!w.isActive) {
@@ -497,7 +843,12 @@ export async function requestAdjustment(
 
   // إعادة إرسال بنفس مفتاح الطلب (idempotent replay)
   const [replay] = await tx
-    .select({ id: digitalWalletTransactions.id, status: digitalWalletTransactions.status })
+    .select({
+      id: digitalWalletTransactions.id,
+      status: digitalWalletTransactions.status,
+      balanceAfter: digitalWalletTransactions.balanceAfter,
+      notes: digitalWalletTransactions.notes,
+    })
     .from(digitalWalletTransactions)
     .where(
       and(
@@ -511,12 +862,17 @@ export async function requestAdjustment(
     return {
       transactionId: Number(replay.id),
       autoApproved: replay.status === "ACTIVE",
+      reconciliationClosed: /\[RECONCILIATION:\d+\]/.test(replay.notes ?? ""),
+      balanceAfter: replay.balanceAfter,
     };
   }
 
-  // حارس منع تكرار طلب تعديل رصيد معلّق على نفس المحفظة
-  const [existingPending] = await tx
-    .select({ id: digitalWalletTransactions.id })
+  // حارس منع تكرار طلب تعديل رصيد معلّق على نفس المحفظة — مع الاستبدال الذري للطلبات القديمة عند معالجة مطابقة أحدث أو طلب صريح
+  const existingPendingRows = await tx
+    .select({
+      id: digitalWalletTransactions.id,
+      notes: digitalWalletTransactions.notes,
+    })
     .from(digitalWalletTransactions)
     .where(
       and(
@@ -525,17 +881,49 @@ export async function requestAdjustment(
         eq(digitalWalletTransactions.status, "PENDING_APPROVAL"),
       ),
     )
-    .for("update")
-    .limit(1);
-  if (existingPending) {
-    throw new TRPCError({
-      code: "CONFLICT",
-      message: appErrorMessage({
-        what: "تعذّر إنشاء طلب تعديل رصيد مكرر",
-        why: `يوجد بالفعل طلب تعديل رصيد معلّق (#${existingPending.id}) على هذه المحفظة`,
-        doThis: `احسم الطلب المعلّق #${existingPending.id} (اعتماداً أو رفضاً) قبل فتح طلب تعديل جديد`,
-      }),
-    });
+    .orderBy(asc(digitalWalletTransactions.id))
+    .for("update");
+  if (existingPendingRows.length > 0) {
+    const shouldSupersede =
+      input.supersedePending === true ||
+      (input.reconciliationId != null && input.supersedePending !== false);
+    if (!shouldSupersede) {
+      const idsLabel = existingPendingRows.map((r) => `#${r.id}`).join("، ");
+      const firstId = existingPendingRows[0].id;
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذّر إنشاء طلب تعديل رصيد مكرر",
+          why: `يوجد بالفعل طلب تعديل رصيد معلّق (${idsLabel}) على هذه المحفظة`,
+          doThis: `احسم الطلب المعلّق #${firstId} (اعتماداً أو رفضاً أو سحباً) قبل فتح طلب تعديل جديد`,
+        }),
+      });
+    }
+    const supersededAt = new Date();
+    for (const stale of existingPendingRows) {
+      const updatedNotes = [stale.notes?.trim(), `[استُبدل بتصحيح أحدث: ${reason}]`]
+        .filter(Boolean)
+        .join(" — ");
+      await tx
+        .update(digitalWalletTransactions)
+        .set({
+          status: "REVERSED",
+          approvedBy: actor.userId,
+          approvedAt: supersededAt,
+          notes: updatedNotes,
+        })
+        .where(
+          and(
+            eq(digitalWalletTransactions.id, stale.id),
+            eq(digitalWalletTransactions.status, "PENDING_APPROVAL"),
+          ),
+        );
+      await auditLog(tx, actor, "digitalCards.wallet.adjustSuperseded", input.walletId, {
+        supersededTransactionId: Number(stale.id),
+        reconciliationId: input.reconciliationId ?? null,
+        reason,
+      });
+    }
   }
 
   const res = await tx.insert(digitalWalletTransactions).values({
@@ -557,20 +945,39 @@ export async function requestAdjustment(
   await auditLog(tx, actor, "digitalCards.wallet.adjustRequested", input.walletId, {
     amount: toDbMoney(amount),
     direction: input.direction,
+    reconciliationId: input.reconciliationId ?? null,
   });
   const resolvedActor = await resolveApprovalActor(tx, actor);
   if (resolvedActor.isOwner) {
-    await approveAdjustment(tx, { transactionId }, resolvedActor);
-    return { transactionId, autoApproved: true };
+    const approved = await approveAdjustment(
+      tx,
+      { transactionId, reconciliationId: input.reconciliationId ?? null },
+      resolvedActor,
+    );
+    return {
+      transactionId,
+      autoApproved: true,
+      reconciliationClosed: approved.reconciliationClosed,
+      balanceAfter: approved.balanceAfter,
+    };
   }
-  return { transactionId, autoApproved: false };
+  return { transactionId, autoApproved: false, reconciliationClosed: false };
 }
 
 export async function approveAdjustment(
   tx: Tx,
-  input: { transactionId: number },
+  input: { transactionId: number; reconciliationId?: number | null },
   actor: Actor,
-): Promise<{ transactionId: number; balanceAfter: string }> {
+): Promise<{ transactionId: number; balanceAfter: string; reconciliationClosed: boolean }> {
+  // Canonical parent-first lock order: digitalWallets -> digitalWalletTransactions -> digitalWalletReconciliations
+  const [previewPending] = await tx
+    .select({ walletId: digitalWalletTransactions.walletId })
+    .from(digitalWalletTransactions)
+    .where(eq(digitalWalletTransactions.id, input.transactionId))
+    .limit(1);
+  if (!previewPending) throw new TRPCError({ code: "NOT_FOUND", message: "طلب التعديل غير موجود" });
+  const walletId = Number(previewPending.walletId);
+  const w = await lockWallet(tx, walletId);
   const [pending] = await tx
     .select()
     .from(digitalWalletTransactions)
@@ -590,16 +997,15 @@ export async function approveAdjustment(
   if (pending.status !== "PENDING_APPROVAL") {
     throw new TRPCError({ code: "CONFLICT", message: "الطلب عولِج مسبقاً" });
   }
+  const resolvedActor = await resolveApprovalActor(tx, actor);
   // فصل المهام: المُعتمِد ≠ الطالب. مالك النظام وحده مستثنى بصفته المرجع النهائي.
-  if (Number(pending.createdBy) === actor.userId && !actor.isOwner) {
+  if (Number(pending.createdBy) === actor.userId && !resolvedActor.isOwner) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: "لا يعتمد التعديل من طلبه — يلزم مديرٌ آخر",
     });
   }
 
-  const walletId = Number(pending.walletId);
-  const w = await lockWallet(tx, walletId);
   assertWalletBranch(Number(w.branchId), actor);
   const delta = signedAmount(pending.type, pending.direction, pending.amount);
   const next = money(w.currentBalance).plus(delta);
@@ -660,11 +1066,86 @@ export async function approveAdjustment(
       ),
   });
 
+  // إغلاق تلقائي ذري لسطر المطابقة المفتوحة إذا رُبط صراحةً أو أصبح الرصيد الجديد يطابق الرصيد الفعلي على الجهاز
+  let reconciliationClosed = false;
+  if (input.reconciliationId != null) {
+    await resolveVariance(
+      tx,
+      { reconciliationId: input.reconciliationId, adjustmentTransactionId: input.transactionId },
+      resolvedActor,
+    );
+    reconciliationClosed = true;
+  } else {
+    const [openRec] = await tx
+      .select()
+      .from(digitalWalletReconciliations)
+      .where(
+        and(
+          eq(digitalWalletReconciliations.walletId, walletId),
+          eq(digitalWalletReconciliations.status, "VARIANCE_OPEN"),
+        ),
+      )
+      .for("update")
+      .limit(1);
+    if (openRec && !/\[ADJUSTMENT:\d+\]/.test(openRec.notes ?? "")) {
+      const recVariance = money(openRec.variance);
+      const recDir = recVariance.gt(0) ? "IN" : "OUT";
+      const matchesVariance =
+        !recVariance.isZero() &&
+        pending.direction === recDir &&
+        adjustmentAmount.eq(recVariance.abs());
+      const matchesActual = next.eq(money(openRec.actualBalance));
+      if (matchesVariance || matchesActual) {
+        const adjustmentMarker = `[RECONCILIATION:${openRec.id}]`;
+        const reconciliationMarker = `[ADJUSTMENT:${input.transactionId}]`;
+        await tx
+          .update(digitalWalletTransactions)
+          .set({ notes: [pending.notes?.trim(), adjustmentMarker].filter(Boolean).join(" ") })
+          .where(eq(digitalWalletTransactions.id, input.transactionId));
+        await tx
+          .update(digitalWalletReconciliations)
+          .set({
+            status: "RESOLVED",
+            reviewedBy: actor.userId,
+            reviewedAt: new Date(),
+            notes: [openRec.notes?.trim(), reconciliationMarker].filter(Boolean).join(" "),
+          })
+          .where(eq(digitalWalletReconciliations.id, openRec.id));
+        await auditLog(tx, actor, "digitalCards.wallet.varianceResolved", walletId, {
+          reconciliationId: Number(openRec.id),
+          adjustmentTransactionId: input.transactionId,
+          autoClosedOnApprove: true,
+        });
+        reconciliationClosed = true;
+      }
+    }
+  }
+
+  if (reconciliationClosed) {
+    await tx
+      .update(digitalWalletTransactions)
+      .set({
+        status: "REVERSED",
+        approvedBy: actor.userId,
+        approvedAt: new Date(),
+        notes: sql`CONCAT(COALESCE(TRIM(${digitalWalletTransactions.notes}), ''), ' — [أُلغي لإغلاق المطابقة بتصحيح معتمد #' , ${input.transactionId}, ']')`,
+      })
+      .where(
+        and(
+          eq(digitalWalletTransactions.walletId, walletId),
+          eq(digitalWalletTransactions.type, "ADJUSTMENT"),
+          eq(digitalWalletTransactions.status, "PENDING_APPROVAL"),
+          ne(digitalWalletTransactions.id, input.transactionId),
+        ),
+      );
+  }
+
   await auditLog(tx, actor, "digitalCards.wallet.adjustApproved", walletId, {
     transactionId: input.transactionId,
     balanceAfter: toDbMoney(next),
+    reconciliationClosed,
   });
-  return { transactionId: input.transactionId, balanceAfter: toDbMoney(next) };
+  return { transactionId: input.transactionId, balanceAfter: toDbMoney(next), reconciliationClosed };
 }
 
 export async function rejectAdjustment(
@@ -690,16 +1171,264 @@ export async function rejectAdjustment(
   }
   assertWalletBranch(Number(pending.branchId), actor);
   if (pending.status !== "PENDING_APPROVAL") {
-    throw new TRPCError({ code: "CONFLICT", message: "الطلب عولِج مسبقاً" });
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: "تعذّر رفض طلب تعديل الرصيد",
+        why: "الطلب عولِج مسبقاً ولم يعد في حالة انتظار الاعتماد",
+        doThis: "حدّث قائمة الطلبات المعلّقة للاطلاع على الحالة الحالية",
+      }),
+    });
   }
+  const cleanReason = input.reason?.trim() || null;
+  const updatedNotes = cleanReason
+    ? [pending.notes?.trim(), `[مرفوض: ${cleanReason}]`].filter(Boolean).join(" — ")
+    : pending.notes;
   await tx
     .update(digitalWalletTransactions)
-    .set({ status: "REVERSED", approvedBy: actor.userId, approvedAt: new Date() })
+    .set({
+      status: "REVERSED",
+      approvedBy: actor.userId,
+      approvedAt: new Date(),
+      notes: updatedNotes,
+    })
     .where(and(eq(digitalWalletTransactions.id, input.transactionId), eq(digitalWalletTransactions.status, "PENDING_APPROVAL")));
   await auditLog(tx, actor, "digitalCards.wallet.adjustRejected", Number(pending.walletId), {
     transactionId: input.transactionId,
-    reason: input.reason ?? null,
+    reason: cleanReason,
   });
+}
+
+/** سحب طلب التعديل المعلق من قِبل مُنشئه نفسه (أو مالك النظام) لتحرير القفل وإنشاء طلب صحيح. */
+export async function withdrawAdjustment(
+  tx: Tx,
+  input: { transactionId: number; reason?: string | null },
+  actor: Actor,
+): Promise<void> {
+  // Canonical lock order matching approveVoucherTx: receipts -> digitalWallets -> digitalWalletTransactions
+  const [previewPending] = await tx
+    .select({
+      walletId: digitalWalletTransactions.walletId,
+      type: digitalWalletTransactions.type,
+      receiptId: digitalWalletTransactions.receiptId,
+    })
+    .from(digitalWalletTransactions)
+    .where(eq(digitalWalletTransactions.id, input.transactionId))
+    .limit(1);
+  if (!previewPending) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: appErrorMessage({
+        what: "طلب التعديل غير موجود",
+        why: `تعذّر العثور على طلب تعديل الرصيد #${input.transactionId}`,
+        doThis: "حدّث شاشة المراجعة وتحقق من رقم الطلب المعلّق",
+      }),
+    });
+  }
+  let prelockedReceipt: {
+    id: number;
+    status: string;
+    approvalStatus: string;
+    internalNote: string | null;
+  } | null = null;
+  if (previewPending.type === "DEPOSIT" && previewPending.receiptId != null) {
+    const [r] = await tx
+      .select({
+        id: receipts.id,
+        status: receipts.status,
+        approvalStatus: receipts.approvalStatus,
+        internalNote: receipts.internalNote,
+      })
+      .from(receipts)
+      .where(eq(receipts.id, Number(previewPending.receiptId)))
+      .for("update")
+      .limit(1);
+    prelockedReceipt = r ?? null;
+  }
+  await lockWallet(tx, Number(previewPending.walletId));
+  const [pending] = await tx
+    .select()
+    .from(digitalWalletTransactions)
+    .where(eq(digitalWalletTransactions.id, input.transactionId))
+    .for("update");
+  if (!pending) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: appErrorMessage({
+        what: "طلب التعديل غير موجود",
+        why: `تعذّر العثور على طلب تعديل الرصيد #${input.transactionId}`,
+        doThis: "حدّث شاشة المراجعة وتحقق من رقم الطلب المعلّق",
+      }),
+    });
+  }
+  if (pending.type !== "ADJUSTMENT" && pending.type !== "DEPOSIT") {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تعذّر سحب الحركة",
+        why: "سحب الطلبات المعلّقة محصور بطلبات تعديل الرصيد وطلبات إيداع المحفظة المعلّقة",
+        doThis: "راجع كشف المحفظة للتحقق من نوع الحركة",
+      }),
+    });
+  }
+  assertWalletBranch(Number(pending.branchId), actor);
+  if (pending.status !== "PENDING_APPROVAL") {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: "تعذّر سحب الطلب المعلّق",
+        why: "الطلب عولِج مسبقاً ولم يعد في حالة انتظار الاعتماد",
+        doThis: "حدّث قائمة الطلبات المعلّقة للاطلاع على حالتها الحالية",
+      }),
+    });
+  }
+  const resolvedActor = await resolveApprovalActor(tx, actor);
+  const canWithdrawDeposit =
+    pending.type === "DEPOSIT" &&
+    (Number(pending.createdBy) === actor.userId ||
+      resolvedActor.isOwner ||
+      actor.role === "admin" ||
+      actor.role === "manager");
+  if (pending.type === "ADJUSTMENT" && Number(pending.createdBy) !== actor.userId && !resolvedActor.isOwner) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذّر سحب طلب التعديل",
+        why: "سحب الطلب متاح لمنشئه نفسه أو لمالك النظام فقط",
+        doThis: "استخدم «رفض الطلب» بصفتك مديراً مراجعاً مع توثيق سبب الرفض",
+      }),
+    });
+  }
+  if (pending.type === "DEPOSIT" && !canWithdrawDeposit) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذّر سحب طلب الإيداع المعلّق",
+        why: "سحب طلب إيداع المحفظة المعلّق محصور بمنشئه أو مدير الفرع أو مالك النظام",
+        doThis: "اطلب من منشئ الطلب أو مدير الفرع سحب الإيداع المعلّق",
+      }),
+    });
+  }
+  const cleanReason = input.reason?.trim() || "سحب الطلب من قِبل منشئه";
+  const updatedNotes = [pending.notes?.trim(), `[مسحوب: ${cleanReason}]`].filter(Boolean).join(" — ");
+  if (pending.type === "DEPOSIT" && pending.receiptId != null) {
+    const linkedReceipt =
+      prelockedReceipt && Number(prelockedReceipt.id) === Number(pending.receiptId)
+        ? prelockedReceipt
+        : (
+            await tx
+              .select({
+                id: receipts.id,
+                status: receipts.status,
+                approvalStatus: receipts.approvalStatus,
+                internalNote: receipts.internalNote,
+              })
+              .from(receipts)
+              .where(eq(receipts.id, Number(pending.receiptId)))
+              .for("update")
+              .limit(1)
+          )[0];
+    if (linkedReceipt) {
+      if (linkedReceipt.approvalStatus === "APPROVED" || linkedReceipt.status === "COMPLETED") {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "تعذّر سحب طلب الإيداع المعلّق",
+            why: "سند الصرف المرتبط بالإيداع قد اعتُمد وصُرف بالفعل",
+            doThis: "حدّث كشف المحفظة أو عالج الحركة كعملية مكتملة",
+          }),
+        });
+      }
+      await tx
+        .update(receipts)
+        .set({
+          status: "FAILED",
+          approvalStatus: "REJECTED",
+          internalNote: [linkedReceipt.internalNote?.trim(), `[سحب إيداع المحفظة: ${cleanReason}]`]
+            .filter(Boolean)
+            .join(" — ")
+            .slice(0, 1000),
+        })
+        .where(eq(receipts.id, Number(linkedReceipt.id)));
+    }
+  }
+  await tx
+    .update(digitalWalletTransactions)
+    .set({
+      status: "REVERSED",
+      approvedBy: actor.userId,
+      approvedAt: new Date(),
+      notes: updatedNotes,
+    })
+    .where(and(eq(digitalWalletTransactions.id, input.transactionId), eq(digitalWalletTransactions.status, "PENDING_APPROVAL")));
+  await auditLog(
+    tx,
+    actor,
+    pending.type === "DEPOSIT" ? "digitalCards.wallet.depositWithdrawn" : "digitalCards.wallet.adjustWithdrawn",
+    Number(pending.walletId),
+    {
+      transactionId: input.transactionId,
+      receiptId: pending.receiptId ?? null,
+      reason: cleanReason,
+    },
+  );
+}
+
+export async function withdrawAdjustmentWithTx(
+  input: { transactionId: number; reason?: string | null },
+  actor: Actor,
+): Promise<void> {
+  return withTx((tx) => withdrawAdjustment(tx, input, actor));
+}
+
+export async function listPendingAdjustmentsWithDb(
+  filters: { branchId?: number | null; walletId?: number } = {},
+) {
+  return listPendingAdjustments(requireServiceDb(), filters);
+}
+
+/** قائمة كل طلبات تصحيح الرصيد المعلقة عبر المحافظ — تُغذّي تبويب «عمليات تحتاج معالجة» وصندوق القرارات. */
+export async function listPendingAdjustments(
+  db: DB,
+  filters: { branchId?: number | null; walletId?: number } = {},
+) {
+  const creator = alias(users, "digitalPendingAdjCreator");
+  const conds = [
+    eq(digitalWalletTransactions.type, "ADJUSTMENT"),
+    eq(digitalWalletTransactions.status, "PENDING_APPROVAL"),
+  ];
+  if (filters.branchId != null) conds.push(eq(digitalWalletTransactions.branchId, filters.branchId));
+  if (filters.walletId != null) conds.push(eq(digitalWalletTransactions.walletId, filters.walletId));
+
+  return db
+    .select({
+      id: digitalWalletTransactions.id,
+      transactionNumber: digitalWalletTransactions.transactionNumber,
+      walletId: digitalWalletTransactions.walletId,
+      walletName: digitalWallets.name,
+      walletCode: digitalWallets.code,
+      currentWalletBalance: digitalWallets.currentBalance,
+      providerId: digitalWallets.providerId,
+      providerName: suppliers.name,
+      branchId: digitalWalletTransactions.branchId,
+      branchName: branches.name,
+      direction: digitalWalletTransactions.direction,
+      amount: digitalWalletTransactions.amount,
+      notes: digitalWalletTransactions.notes,
+      createdBy: digitalWalletTransactions.createdBy,
+      createdByName: creator.name,
+      createdByUsername: creator.username,
+      createdAt: digitalWalletTransactions.createdAt,
+    })
+    .from(digitalWalletTransactions)
+    .innerJoin(digitalWallets, eq(digitalWalletTransactions.walletId, digitalWallets.id))
+    .innerJoin(digitalProviders, eq(digitalWallets.providerId, digitalProviders.id))
+    .innerJoin(suppliers, eq(digitalProviders.supplierId, suppliers.id))
+    .innerJoin(branches, eq(digitalWalletTransactions.branchId, branches.id))
+    .leftJoin(creator, eq(digitalWalletTransactions.createdBy, creator.id))
+    .where(and(...conds))
+    .orderBy(desc(digitalWalletTransactions.id))
+    .limit(200);
 }
 
 /* ────────── كشف الحساب ────────── */
@@ -752,6 +1481,45 @@ export async function statement(
     .orderBy(desc(digitalWalletTransactions.id))
     .limit(Math.min(input.limit ?? 200, 500));
 
+  if (!input.from && !input.to) {
+    const seenIds = rows.map((r) => Number(r.id));
+    const olderPending = await db
+      .select({
+        id: digitalWalletTransactions.id,
+        transactionNumber: digitalWalletTransactions.transactionNumber,
+        type: digitalWalletTransactions.type,
+        direction: digitalWalletTransactions.direction,
+        amount: digitalWalletTransactions.amount,
+        balanceAfter: digitalWalletTransactions.balanceAfter,
+        status: digitalWalletTransactions.status,
+        invoiceId: digitalWalletTransactions.invoiceId,
+        receiptId: digitalWalletTransactions.receiptId,
+        notes: digitalWalletTransactions.notes,
+        createdAt: digitalWalletTransactions.createdAt,
+        createdBy: digitalWalletTransactions.createdBy,
+        createdByName: creator.name,
+        createdByUsername: creator.username,
+        approvedBy: digitalWalletTransactions.approvedBy,
+        approvedByName: approver.name,
+        approvedByUsername: approver.username,
+        approvedAt: digitalWalletTransactions.approvedAt,
+      })
+      .from(digitalWalletTransactions)
+      .leftJoin(creator, eq(digitalWalletTransactions.createdBy, creator.id))
+      .leftJoin(approver, eq(digitalWalletTransactions.approvedBy, approver.id))
+      .where(
+        and(
+          eq(digitalWalletTransactions.walletId, input.walletId),
+          eq(digitalWalletTransactions.status, "PENDING_APPROVAL"),
+          ...(seenIds.length ? [notInArray(digitalWalletTransactions.id, seenIds)] : []),
+        ),
+      )
+      .orderBy(desc(digitalWalletTransactions.id));
+    if (olderPending.length > 0) {
+      return [...olderPending, ...rows];
+    }
+  }
+
   return rows;
 }
 
@@ -801,18 +1569,30 @@ export async function reconcile(
   const variance = actual.minus(expected); // موقَّع: سالب = عجز، موجب = زيادة.
   const status = variance.isZero() ? "MATCHED" : "VARIANCE_OPEN";
 
-  const [existing] = await tx
-    .select({ id: digitalWalletReconciliations.id })
+  // يُسمح بأكثر من مطابقة في اليوم الواحد (تبديل الشفتات أو إعادة العدّ) بشرط عدم بقاء فرق مفتوح غير معالج.
+  const [openVariance] = await tx
+    .select({
+      id: digitalWalletReconciliations.id,
+      businessDate: digitalWalletReconciliations.businessDate,
+    })
     .from(digitalWalletReconciliations)
     .where(
       and(
         eq(digitalWalletReconciliations.walletId, input.walletId),
-        eq(digitalWalletReconciliations.businessDate, input.businessDate),
+        eq(digitalWalletReconciliations.status, "VARIANCE_OPEN"),
       ),
     )
+    .for("update")
     .limit(1);
-  if (existing) {
-    throw new TRPCError({ code: "CONFLICT", message: "سُجّلت مطابقة لهذه المحفظة في هذا اليوم" });
+  if (openVariance) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: "تعذّر تسجيل مطابقة جديدة للمحفظة",
+        why: `يوجد فرق مطابقة مفتوح (#${openVariance.id} بتاريخ ${openVariance.businessDate}) على هذه المحفظة`,
+        doThis: "عالج فرق المطابقة المفتوح أو ألغه لإعادة العدّ من تبويب «عمليات تحتاج معالجة» قبل تسجيل مطابقة جديدة",
+      }),
+    });
   }
 
   const res = await tx.insert(digitalWalletReconciliations).values({
@@ -873,7 +1653,7 @@ export async function listReconciliations(db: DB, filters: { walletId?: number; 
     .leftJoin(counter, eq(digitalWalletReconciliations.countedBy, counter.id))
     .leftJoin(reviewer, eq(digitalWalletReconciliations.reviewedBy, reviewer.id))
     .where(conds.length ? and(...conds) : undefined)
-    .orderBy(desc(digitalWalletReconciliations.businessDate))
+    .orderBy(desc(digitalWalletReconciliations.businessDate), desc(digitalWalletReconciliations.id))
     .limit(200);
 }
 
@@ -883,6 +1663,14 @@ export async function resolveVariance(
   input: { reconciliationId: number; adjustmentTransactionId: number },
   actor: Actor,
 ): Promise<void> {
+  // Canonical parent-first lock order: digitalWallets -> digitalWalletReconciliations
+  const [previewRec] = await tx
+    .select({ walletId: digitalWalletReconciliations.walletId })
+    .from(digitalWalletReconciliations)
+    .where(eq(digitalWalletReconciliations.id, input.reconciliationId))
+    .limit(1);
+  if (!previewRec) throw new TRPCError({ code: "NOT_FOUND", message: "المطابقة غير موجودة" });
+  await lockWallet(tx, Number(previewRec.walletId));
   const [rec] = await tx
     .select()
     .from(digitalWalletReconciliations)
@@ -890,6 +1678,12 @@ export async function resolveVariance(
     .for("update");
   if (!rec) throw new TRPCError({ code: "NOT_FOUND", message: "المطابقة غير موجودة" });
   assertWalletBranch(Number(rec.branchId), actor);
+  if (
+    rec.status === "RESOLVED" &&
+    (rec.notes ?? "").includes(`[ADJUSTMENT:${input.adjustmentTransactionId}]`)
+  ) {
+    return;
+  }
   if (rec.status !== "VARIANCE_OPEN") {
     throw new TRPCError({ code: "CONFLICT", message: "لا فرق مفتوحاً في هذه المطابقة" });
   }
@@ -915,9 +1709,22 @@ export async function resolveVariance(
     throw new TRPCError({ code: "BAD_REQUEST", message: "التعديل يخصّ محفظةً أخرى" });
   }
 
+  const [walletNow] = await tx
+    .select({ currentBalance: digitalWallets.currentBalance })
+    .from(digitalWallets)
+    .where(eq(digitalWallets.id, Number(rec.walletId)))
+    .limit(1);
+
   const variance = money(rec.variance);
   const expectedDirection = variance.gt(0) ? "IN" : "OUT";
-  if (variance.isZero() || adj.direction !== expectedDirection || !money(adj.amount).eq(variance.abs())) {
+  const matchesOriginalVariance =
+    !variance.isZero() &&
+    adj.direction === expectedDirection &&
+    money(adj.amount).eq(variance.abs());
+  const matchesCurrentActual =
+    walletNow != null && money(walletNow.currentBalance).eq(money(rec.actualBalance));
+
+  if (!matchesOriginalVariance && !matchesCurrentActual) {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: "التعديل لا يطابق فرق المطابقة في المبلغ أو الاتجاه",
@@ -930,10 +1737,10 @@ export async function resolveVariance(
       message: "استُخدم هذا التعديل سابقاً لإغلاق مطابقة أخرى",
     });
   }
-  if (!adj.approvedAt || adj.createdAt < rec.createdAt) {
+  if (!adj.approvedAt) {
     throw new TRPCError({
       code: "BAD_REQUEST",
-      message: "يجب أن يكون التعديل معتمداً ومُنشأً لمعالجة هذه المطابقة",
+      message: "يجب أن يكون التعديل معتمداً لمعالجة هذه المطابقة",
     });
   }
 
@@ -965,10 +1772,12 @@ export async function approveAndResolveVariance(
   input: { reconciliationId: number; adjustmentTransactionId: number },
   actor: Actor,
 ): Promise<{ transactionId: number; balanceAfter: string }> {
-  const approved = await approveAdjustment(tx, { transactionId: input.adjustmentTransactionId }, actor);
-  // إذا لم يطابق الطلبُ الفرقَ أو المحفظةَ تتراجع المعاملة كلها، بما فيها الاعتماد وحركة الرصيد.
-  await resolveVariance(tx, input, actor);
-  return approved;
+  const approved = await approveAdjustment(
+    tx,
+    { transactionId: input.adjustmentTransactionId, reconciliationId: input.reconciliationId },
+    actor,
+  );
+  return { transactionId: approved.transactionId, balanceAfter: approved.balanceAfter };
 }
 
 /**
@@ -979,7 +1788,12 @@ export async function approveAndResolveVariance(
  * - عند `allowRecount = false` (الافتراضي) يُغلق الصف بحالة `RESOLVED` مع وسم `[DISMISSED: ...]`.
  */
 export async function dismissVarianceWithTx(
-  input: { reconciliationId: number; reason: string; allowRecount?: boolean },
+  input: {
+    reconciliationId: number;
+    reason: string;
+    allowRecount?: boolean;
+    cancelPendingAdjustment?: boolean;
+  },
   actor: Actor,
 ): Promise<{ reconciliationId: number; mode: "DISMISSED" | "VOIDED" }> {
   return withTx((tx) => dismissVariance(tx, input, actor));
@@ -987,7 +1801,12 @@ export async function dismissVarianceWithTx(
 
 export async function dismissVariance(
   tx: Tx,
-  input: { reconciliationId: number; reason: string; allowRecount?: boolean },
+  input: {
+    reconciliationId: number;
+    reason: string;
+    allowRecount?: boolean;
+    cancelPendingAdjustment?: boolean;
+  },
   actor: Actor,
 ): Promise<{ reconciliationId: number; mode: "DISMISSED" | "VOIDED" }> {
   const reason = input.reason.trim();
@@ -1002,6 +1821,14 @@ export async function dismissVariance(
     });
   }
 
+  const [previewRec] = await tx
+    .select({ walletId: digitalWalletReconciliations.walletId })
+    .from(digitalWalletReconciliations)
+    .where(eq(digitalWalletReconciliations.id, input.reconciliationId))
+    .limit(1);
+  if (previewRec) {
+    await lockWallet(tx, Number(previewRec.walletId));
+  }
   const [rec] = await tx
     .select()
     .from(digitalWalletReconciliations)
@@ -1051,27 +1878,52 @@ export async function dismissVariance(
     });
   }
 
-  const [pendingAdj] = await tx
-    .select({ id: digitalWalletTransactions.id })
+  const pendingAdjRows = await tx
+    .select({
+      id: digitalWalletTransactions.id,
+      notes: digitalWalletTransactions.notes,
+    })
     .from(digitalWalletTransactions)
     .where(
       and(
         eq(digitalWalletTransactions.walletId, Number(rec.walletId)),
         eq(digitalWalletTransactions.type, "ADJUSTMENT"),
         eq(digitalWalletTransactions.status, "PENDING_APPROVAL"),
-        gte(digitalWalletTransactions.createdAt, rec.createdAt),
       ),
     )
-    .limit(1);
-  if (pendingAdj) {
-    throw new TRPCError({
-      code: "CONFLICT",
-      message: appErrorMessage({
-        what: "تعذّر إغلاق أو إلغاء فرق مطابقة المحفظة",
-        why: `يوجد طلب تعديل رصيد معلّق (#${pendingAdj.id}) مرتبط بهذه المحفظة منذ فتح المطابقة`,
-        doThis: `ارفض طلب التعديل المعلّق #${pendingAdj.id} أولاً ثم أعد محاولة إغلاق أو إلغاء المطابقة`,
-      }),
-    });
+    .orderBy(asc(digitalWalletTransactions.id))
+    .for("update");
+  if (pendingAdjRows.length > 0) {
+    if (input.cancelPendingAdjustment) {
+      const cancelledAt = new Date();
+      for (const pendingAdj of pendingAdjRows) {
+        await tx
+          .update(digitalWalletTransactions)
+          .set({
+            status: "REVERSED",
+            approvedBy: actor.userId,
+            approvedAt: cancelledAt,
+            notes: [pendingAdj.notes?.trim(), `[أُلغي لإعادة العدّ: ${reason}]`].filter(Boolean).join(" — "),
+          })
+          .where(eq(digitalWalletTransactions.id, pendingAdj.id));
+        await auditLog(tx, actor, "digitalCards.wallet.adjustCancelledForRecount", Number(rec.walletId), {
+          transactionId: Number(pendingAdj.id),
+          reconciliationId: input.reconciliationId,
+          reason,
+        });
+      }
+    } else {
+      const idsLabel = pendingAdjRows.map((r) => `#${r.id}`).join("، ");
+      const firstId = pendingAdjRows[0].id;
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذّر إغلاق أو إلغاء فرق مطابقة المحفظة",
+          why: `يوجد طلب تعديل رصيد معلّق (${idsLabel}) مرتبط بهذه المحفظة`,
+          doThis: `ارفض أو اسحب طلب التعديل المعلّق #${firstId} أولاً (أو فعّل خيار إلغاء الطلب المعلّق مع إعادة العدّ) ثم أعد المحاولة`,
+        }),
+      });
+    }
   }
 
   if (input.allowRecount) {

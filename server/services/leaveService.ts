@@ -39,7 +39,7 @@ import {
   payrollRuns,
   users,
 } from "../../drizzle/schema";
-import { refoldMonthFingerprintAttendance } from "./hrDevices/attendanceFold";
+import { foldSoon, refoldMonthFingerprintAttendance } from "./hrDevices/attendanceFold";
 import {
   lockLeaveEligibleEmployeeTx,
   queryLeaveEligibleEmployeeBalances,
@@ -798,7 +798,9 @@ export async function cancelLeave(
       await refoldMonthFingerprintAttendance(period, {
         employeeId: committed.employeeId,
         scopedBranchId: actor.scopedBranchId,
-      }).catch(() => undefined);
+      }).catch(() => {
+        foldSoon();
+      });
     }
   }
 
@@ -1089,7 +1091,9 @@ export async function shortenLeave(
       await refoldMonthFingerprintAttendance(period, {
         employeeId: committed.employeeId,
         scopedBranchId: actor.scopedBranchId,
-      }).catch(() => undefined);
+      }).catch(() => {
+        foldSoon();
+      });
     }
   }
 

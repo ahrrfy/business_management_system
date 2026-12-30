@@ -20,6 +20,11 @@ import {
 } from "../../../drizzle/schema";
 import { getDb, type Tx } from "../../db";
 import { extractInsertId } from "../../lib/insertId";
+import { lockFinancialPostingGate } from "../reports/monthCloseGate";
+import { resolveApprovalActor } from "../approval/ownerGate";
+import { logAuditTx } from "../auditService";
+import { withTx } from "../tx";
+import type { TrpcContext } from "../../context";
 import type { JournalLine } from "./postingEngine";
 import {
   IRAQI_UNIFIED_PROFILE_KEY,
@@ -523,8 +528,24 @@ export async function approveStatutoryProfile(
     approvalReference: string;
   },
   actorId: number,
+  opts?: { enforceSoD?: boolean },
 ) {
-  await lockedDraft(tx, input.profileId);
+  await lockFinancialPostingGate(tx);
+  const draft = await lockedDraft(tx, input.profileId);
+  if (
+    opts?.enforceSoD &&
+    Number(draft.createdBy) === actorId &&
+    !(await resolveApprovalActor(tx, { userId: actorId, branchId: 0 })).isOwner
+  ) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "لا يمكن لمعدّ الدليل النظامي اعتماده بنفسه",
+        why: "فصل المهام (Maker-Checker) يشترط اعتماد الدليل من مراجع آخر غير منشئه، باستثناء مالك النظام النشط.",
+        doThis: "اطلب من مدير/محاسب آخر أو مالك النظام مراجعة المسودة واعتمادها.",
+      }),
+    });
+  }
   const readiness = await profileReadiness(tx, input.profileId);
   if (!readiness) {
     throw new TRPCError({
@@ -584,6 +605,41 @@ export async function approveStatutoryProfile(
     WHERE jl.statutoryProfileId IS NULL
   `);
   return { id: input.profileId, contentHash: hash, approvedAt: now.toISOString() };
+}
+
+/** حذف مسودة دليل نظامي غير معتمدة بالكامل (تُرفض الإصدارات ACTIVE أو RETIRED). */
+export async function deleteDraftStatutoryProfile(
+  tx: Tx,
+  profileId: number,
+) {
+  await lockedDraft(tx, profileId);
+  await tx
+    .delete(statutoryAccountMappings)
+    .where(eq(statutoryAccountMappings.profileId, profileId));
+  await tx
+    .delete(statutoryAccounts)
+    .where(eq(statutoryAccounts.profileId, profileId));
+  await tx
+    .delete(statutoryAccountingProfiles)
+    .where(eq(statutoryAccountingProfiles.id, profileId));
+  return { deletedProfileId: profileId };
+}
+
+/** غلاف معاملة وتدقيق لحذف مسودة الدليل النظامي من الراوتر. */
+export async function deleteDraftStatutoryProfileTx(
+  profileId: number,
+  auditCtx: Pick<TrpcContext, "user" | "req">,
+) {
+  return withTx(async (tx) => {
+    const result = await deleteDraftStatutoryProfile(tx, profileId);
+    await logAuditTx(tx, auditCtx, {
+      action: "statutory.profile.delete_draft",
+      entityType: "statutoryAccountingProfile",
+      entityId: profileId,
+      newValue: result,
+    });
+    return result;
+  });
 }
 
 export async function listStatutoryProfiles() {

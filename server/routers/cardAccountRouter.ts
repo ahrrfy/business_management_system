@@ -16,6 +16,7 @@ import { canonicalOperationAllowed } from "../operationAuthorization";
 const RECON_WRITERS = new Set(["admin", "manager", "accountant"]);
 import {
   createCardReconciliation,
+  deleteCardReconciliation,
   getCardMovements,
   getCardSummary,
   listCardReconciliations,
@@ -108,12 +109,13 @@ export const cardAccountRouter = router({
       return res;
     }),
 
-  /** تصفية حساب البطاقة المصرفية (الماستر) إلى خزينة الفرع مع عمولة المصرف (MDR). */
+  /** تصفية حساب البطاقة المصرفية (الماستر) أو زين كاش (TELECOM) إلى خزينة الفرع مع عمولة (MDR). */
   settleBatch: treasuryManagerProcedure
     .use(requireAtomicPermission("treasury.card_account.reconcile"))
     .input(
       z.object({
         branchId: branchInput,
+        accountKind: accountKindInput,
         grossAmount: positiveMoneyString,
         feeAmount: z.string().regex(/^\d+(\.\d{1,2})?$/, "عمولة غير صالحة").optional(),
         referenceNote: z.string().trim().max(240).optional(),
@@ -180,6 +182,32 @@ export const cardAccountRouter = router({
           cardBalanceAfter: res.cardBalanceAfter,
           treasuryBalanceAfter: res.treasuryBalanceAfter,
         },
+      });
+      return res;
+    }),
+
+  /** حذف لقطة مطابقة بطاقة أو زين كاش أُدخلت بالخطأ (لا تمس القيود ولا الإيصالات). */
+  deleteReconciliation: treasuryManagerProcedure
+    .use(requireAtomicPermission("treasury.card_account.reconcile"))
+    .input(
+      z.object({
+        id: z.number().int().positive(),
+        reason: z.string().trim().min(5).max(300),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const res = await deleteCardReconciliation(input, {
+        userId: ctx.user.id,
+        role: ctx.user.role,
+        branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : null,
+        isOwner: Boolean(ctx.user.isOwner),
+      });
+      await logAudit(ctx, {
+        action: "cardAccount.deleteReconciliation",
+        entityType: "cardReconciliation",
+        entityId: res.id,
+        branchId: res.branchId,
+        newValue: { asOfDate: res.asOfDate, reason: input.reason },
       });
       return res;
     }),

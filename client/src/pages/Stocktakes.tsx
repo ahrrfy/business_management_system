@@ -15,6 +15,8 @@ import { canLifecycleOperation } from "@/lib/lifecycleOperationAccess";
  *   - فحص التوافق المالي reconcile: admin فقط (adminProcedure) — لغيره إحالة نصية.
  */
 import { Button } from "@/components/ui/button";
+import { printReportDoc } from "@/lib/printing/reportDoc";
+import { fmtBaghdadDate } from "@/lib/date";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { FilterField } from "@/components/list";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
@@ -496,6 +498,28 @@ export default function Stocktakes() {
             title="جلسات الجرد"
             count={rows.length}
             loading={listQ.isLoading}
+            printDisabled={rows.length === 0}
+            onPrint={() => {
+              printReportDoc({
+                title: "سجل جلسات الجرد والتسوية",
+                orientation: "landscape",
+                columns: [
+                  { key: "code", label: "رمز الجلسة", align: "center" },
+                  { key: "name", label: "الاسم" },
+                  { key: "branch", label: "الفرع" },
+                  { key: "status", label: "الحالة", align: "center" },
+                  { key: "createdAt", label: "تاريخ الإنشاء", align: "center" },
+                ],
+                rows: rows.map((r) => ({
+                  code: String(r.code ?? "—"),
+                  name: String(r.name ?? "—"),
+                  branch: String(r.branchName ?? "—"),
+                  status: r.status === "COUNTING" ? "قيد العدّ" : r.status === "REVIEW" ? "قيد المراجعة" : r.status === "APPROVED" ? "معتمدة" : "ملغاة",
+                  createdAt: r.createdAt ? fmtBaghdadDate(r.createdAt) : "—",
+                })),
+                summary: [{ label: "عدد الجلسات", value: `${rows.length} جلسة`, large: true, bold: true, currency: false }],
+              });
+            }}
             filters={
               <>
                 <FilterField label="الحالة">

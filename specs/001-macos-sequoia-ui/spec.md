@@ -14,7 +14,7 @@
 
 Operators, cashiers, accountants, and managers interacting with any input field, dropdown, button, switch, modal, popover, toast, or Spotlight search experience a single, unmistakable `macOS Sequoia` tactile language — crisp recessed input wells, translucent frosted toolbars, Apple blue focus rings, and responsive spring micro-interactions — in both Light and Dark appearances.
 
-**Why this priority**: Core primitives and CSS tokens are imported across all 265 screens and 811 components; upgrading them establishes the baseline visual and kinetic identity everywhere before per-screen layout work.
+**Why this priority**: Core primitives and CSS tokens are imported across all 265 screens and 812 components; upgrading them establishes the baseline visual and kinetic identity everywhere before per-screen layout work.
 
 **Independent Test**: Open `http://127.0.0.1:3020/` in Light and Dark modes, test keyboard tab focus, inputs, selects, switches, dialogs, context menus, and `Ctrl+K` Spotlight search, and verify reduced-motion/reduced-transparency compliance.
 
@@ -108,7 +108,7 @@ Cashiers on 15-inch touchscreens (`PointOfSale`, `POS`, `PrintPOS`, `Reception`)
 
 ### Functional Requirements
 
-- **FR-001**: The package roadmap MUST partition 100.0% of `client/src/pages/**/*.tsx` (265 files), `client/src/components/**/*.tsx` (811 files), `client/src/**/*.css` (12 files), shared `.tsx` modules (7 files), shared `*Style*.ts` modules (2 files), and root entry files (6 files) into small, non-overlapping micro-packages verified by automated script.
+- **FR-001**: The package roadmap MUST partition 100.0% of `client/src/pages/**/*.tsx` (265 files), `client/src/components/**/*.tsx` (812 files), `client/src/**/*.css` (12 files), shared `.tsx` modules (7 files), shared `*Style*.ts` modules (2 files), and root entry files (6 files) into small, non-overlapping micro-packages verified by automated script.
 - **FR-002**: Core form controls (`Input`, `Textarea`, `AppSelect`/`Select`, `MoneyInput`, `NumberInput`, `Switch`, `Checkbox`, `RadioGroup`) MUST implement macOS Sequoia surface, border contrast (`≥3:1`), and focus-ring tokens across Light and Dark themes.
 - **FR-003**: `client/src/components/ui/tabs.tsx` (`TabsList`, `TabsTrigger`) and all custom `role="tablist"` strips MUST adopt the unified single-row horizontally scrollable macOS Segmented Control contract matching `PageTabs`.
 - **FR-004**: `StationPageHeader` and standalone pages lacking canonical headers MUST align with the `PageHeader` / `WorkspaceBar` macOS window toolbar contract without introducing duplicate headings inside Hub tabs.
@@ -130,7 +130,7 @@ Cashiers on 15-inch touchscreens (`PointOfSale`, `POS`, `PrintPOS`, `Reception`)
 
 ### Measurable Outcomes
 
-- **SC-001**: Automated coverage audit reports **100.0% file assignment** across all 1,103 frontend UI files (`265` pages, `811` components, `7` shared `.tsx` modules, `2` shared `*Style*.ts` modules, `12` CSS files, `6` root entries) with `0` unassigned and `0` duplicated files.
+- **SC-001**: Automated coverage audit reports **100.0% file assignment** across all 1,104 frontend UI files (`265` pages, `812` components, `7` shared `.tsx` modules, `2` shared `*Style*.ts` modules, `12` CSS files, `6` root entries) with `0` unassigned and `0` duplicated files.
 - **SC-002**: 100% of tab bars across all 19 `PageTabs` hubs, 18 `TabsList` views, and 8 custom tablist views render as single-row macOS Segmented Controls with zero orphan line wrapping at `1366×768` and `1440×900`.
 - **SC-003**: 0 regressions across all 49 automated repository guards (`pnpm check:guards`) and TypeScript (`pnpm check`), with monotonic reduction in `raw-card`, `raw-tables`, `raw-select`, and `page-header` baselines.
 - **SC-004**: 100% of screens pass Light and Dark theme contrast checks without white-on-white or pale-block artifacts from hardcoded `bg-white`/`bg-slate-*` classes.

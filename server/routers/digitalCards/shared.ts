@@ -64,6 +64,7 @@ const executionRefundSchema = z.discriminatedUnion("method", [
     shiftId: z.number().int().positive().optional(),
   }).strict(),
   z.object({ method: z.literal("CARD"), reference: z.string().trim().min(1).max(100), confirmed: z.literal(true) }).strict(),
+  z.object({ method: z.literal("CUSTOMER_CREDIT") }).strict(),
 ]);
 const refundRequestSchema = z.union([executionRefundSchema, z.object({ method: z.literal("CARD") }).strict()]);
 export const digitalRefundActionFields = {

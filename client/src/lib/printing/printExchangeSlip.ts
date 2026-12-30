@@ -3,6 +3,7 @@
 //  • A4 (printExchangeSlipA4) بهوية الشركة + توقيعين + QR، عبر أدوات docHtml.ts المشتركة.
 // قالبٌ واحد لكل أنواع عمليات الصيرفة (بدل إقحامها في قالب سند القبض/الصرف العام غير المناسب دلالياً
 // هنا — لا اتجاه IN/OUT ولا حالة اعتماد لعمليات الإيداع/السحب/الشراء).
+import { formatArabicMoneyWords } from "@shared/tafqit";
 import { printDoc } from "./print";
 import {
   infoCards,
@@ -11,11 +12,12 @@ import {
   pageFooter,
   pageHeader,
   signaturesBlock,
+  tafqitLine,
   wrapA4Doc,
   type DocHeaderBarcode,
 } from "./docHtml";
-import { BRAND, openPrintWindow } from "./brand";
-import { qrCodeSvg } from "./qr";
+import { BRAND, fmt, openPrintWindow, type PrintWindowOptions } from "./brand";
+import { qrCodeSvgSync } from "./qr";
 import { D } from "@/lib/money";
 import { resolveDocBarcode } from "./printTemplatesV2";
 
@@ -25,13 +27,7 @@ function toLatinDigits(s: string): string {
 
 function fmtExchangeMoneyLtr(v: string | number): string {
   const dec = D(v);
-  const absFormatted = toLatinDigits(
-    dec
-      .abs()
-      .toDecimalPlaces(2)
-      .toNumber()
-      .toLocaleString("ar-IQ-u-nu-latn", { maximumFractionDigits: 2 }),
-  );
+  const absFormatted = fmt(dec.abs().toDecimalPlaces(2).toFixed(2));
   if (dec.isNegative() && !dec.isZero()) {
     return `\u2066−${absFormatted}\u2069`;
   }
@@ -138,8 +134,11 @@ export async function printExchangeSlipReceipt(d: ExchangeSlipData): Promise<{ v
   });
 }
 
-/** طباعة سند العملية A4 (هوية الشركة كاملة + توقيعان + QR) — نافذة طباعة المتصفّح. */
-export async function printExchangeSlipA4(d: ExchangeSlipData): Promise<boolean> {
+/** طباعة سند العملية A4 (هوية الشركة كاملة + توقيعان + تفقيط + QR) — متزامن عبر qrCodeSvgSync أو يستهلك النافذة المحجوزة دون فتح نافذة مزدوجة. */
+export async function printExchangeSlipA4(
+  d: ExchangeSlipData,
+  options?: PrintWindowOptions,
+): Promise<boolean> {
   const st = STATUS_META[d.status];
 
   const header = pageHeader({
@@ -171,10 +170,10 @@ export async function printExchangeSlipA4(d: ExchangeSlipData): Promise<boolean>
     },
   ]);
 
-  let qrSvg: string | null = null;
-  try {
-    qrSvg = await qrCodeSvg(`EXTXN:${d.txnNumber}`, { size: 90, margin: 1 });
-  } catch { /* تدهور سلس — بلا QR إن تعذّر */ }
+  const iqdAbs = D(d.iqdAmount).abs();
+  const tafqit = iqdAbs.gt(0) ? tafqitLine(formatArabicMoneyWords(iqdAbs.toFixed(2))) : "";
+
+  const qrSvg = qrCodeSvgSync(`EXTXN:${d.txnNumber}`, { size: 90, margin: 1 }) || null;
 
   const signatures = signaturesBlock({
     items: [{ kind: "sig", label: "المحاسب" }, { kind: "sig", label: "المدير المُعتمِد" }],
@@ -184,8 +183,11 @@ export async function printExchangeSlipA4(d: ExchangeSlipData): Promise<boolean>
     spaceHeight: 28,
   });
 
-  const body = `${pageBodyOpen()}${header}${cards}${signatures}${pageBodyClose()}${pageFooter(undefined, { rightText: `REF ${d.txnNumber}` })}`;
-  return openPrintWindow(wrapA4Doc(`سند صيرفة ${d.txnNumber}`, body));
+  const closing = `<div style="break-inside:avoid;page-break-inside:avoid">${tafqit}${signatures}</div>`;
+  const body = `${pageBodyOpen()}${header}${cards}${closing}${pageBodyClose()}${pageFooter(undefined, { rightText: `المرجع: ${d.txnNumber}` })}`;
+  return options
+    ? openPrintWindow(wrapA4Doc(`سند صيرفة ${d.txnNumber}`, body), undefined, options)
+    : openPrintWindow(wrapA4Doc(`سند صيرفة ${d.txnNumber}`, body));
 }
 
 /** اختيار المسار حسب الرغبة: thermal (الافتراضي لطابعة الكاشير) أو A4 (للأرشفة/التدقيق). */

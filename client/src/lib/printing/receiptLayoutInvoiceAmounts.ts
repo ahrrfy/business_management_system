@@ -23,6 +23,81 @@ export interface InvoicePrintAmountsInput {
   extraCharges?: InvoiceExtraChargesSummary | null;
 }
 
+export const HELD_DELIVERY_FEE_REF_RE = /^DLV-FEE-(?:INV|WO)-\d+$/;
+export const BOOK_REVERSAL_RECEIPT_REF_RE = /^(?:CANCEL-VCH|CORR-REV)-\d+$/i;
+
+export function isHeldDeliveryFeeReference(ref: string | null | undefined): boolean {
+  return typeof ref === "string" && HELD_DELIVERY_FEE_REF_RE.test(ref.trim());
+}
+
+export function isBookReversalReceiptReference(ref: string | null | undefined): boolean {
+  return typeof ref === "string" && BOOK_REVERSAL_RECEIPT_REF_RE.test(ref.trim());
+}
+
+/**
+ * Nets completed non-extra-charge, non-`DLV-FEE-*` `OUT` refund receipts against `IN` legs
+ * (matching rail/method LIFO first, then cross-rail LIFO) so `paymentLegs` never inflates
+ * above net goods paid or leaks `#DLV-FEE-INV-...` references.
+ */
+export function netPrintedGoodsPaymentLegs<
+  T extends {
+    direction?: string | null;
+    status?: string | null;
+    isExtraCharge?: boolean | null;
+    amount?: string | number | null;
+    paymentMethod?: string | null;
+    referenceNumber?: string | null;
+  },
+>(
+  payments: ReadonlyArray<T> | null | undefined,
+): Array<{ paymentMethod: string | null; amount: string; referenceNumber: string | null }> {
+  if (!Array.isArray(payments) || payments.length === 0) return [];
+  const inLegs: Array<{ paymentMethod: string | null; amountD: Decimal; referenceNumber: string | null }> = [];
+  const outRows: Array<{ paymentMethod: string | null; amountD: Decimal }> = [];
+  for (const p of payments) {
+    if (p.status && p.status !== "COMPLETED") continue;
+    if (p.isExtraCharge === true) continue;
+    if (isHeldDeliveryFeeReference(p.referenceNumber)) continue;
+    if (isBookReversalReceiptReference(p.referenceNumber)) continue;
+    const amtD = D(p.amount ?? 0);
+    if (!amtD.gt(0)) continue;
+    const dir = (p.direction ?? "IN").toUpperCase();
+    if (dir === "OUT") {
+      outRows.push({ paymentMethod: p.paymentMethod ?? null, amountD: amtD });
+    } else if (dir === "IN") {
+      inLegs.push({
+        paymentMethod: p.paymentMethod ?? null,
+        amountD: amtD,
+        referenceNumber: p.referenceNumber ?? null,
+      });
+    }
+  }
+  for (const out of outRows) {
+    let rem = out.amountD;
+    for (let i = inLegs.length - 1; i >= 0 && rem.gt(0); i--) {
+      const leg = inLegs[i]!;
+      if (leg.paymentMethod !== out.paymentMethod || !leg.amountD.gt(0)) continue;
+      const deduct = Decimal.min(leg.amountD, rem);
+      leg.amountD = round2(leg.amountD.minus(deduct));
+      rem = round2(rem.minus(deduct));
+    }
+    for (let i = inLegs.length - 1; i >= 0 && rem.gt(0); i--) {
+      const leg = inLegs[i]!;
+      if (!leg.amountD.gt(0)) continue;
+      const deduct = Decimal.min(leg.amountD, rem);
+      leg.amountD = round2(leg.amountD.minus(deduct));
+      rem = round2(rem.minus(deduct));
+    }
+  }
+  return inLegs
+    .filter((leg) => leg.amountD.gt(0))
+    .map((leg) => ({
+      paymentMethod: leg.paymentMethod,
+      amount: round2(leg.amountD).toFixed(2),
+      referenceNumber: leg.referenceNumber,
+    }));
+}
+
 /** Ensures printed builders always emit explicit `paidAmount` and `payments` (`[]` when unpaid). */
 export function normalizePrintedExtraCharges(
   extra: InvoiceExtraChargesSummary | null | undefined,

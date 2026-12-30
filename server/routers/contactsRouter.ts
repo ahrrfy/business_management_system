@@ -14,7 +14,6 @@ import { hasModuleAccess, moduleAccessAllowed, type AccessLevel } from "@shared/
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { logAudit } from "../services/auditService";
-import { resolveActorBranchId } from "../lib/branchAuthority";
 import { maskCustomerSensitive, maskSupplierSensitive } from "../lib/redact";
 import {
   contact360,
@@ -42,13 +41,23 @@ function overrideOf(ctx: { user: { permissionsOverride?: unknown } }): Record<st
   return ctx.user.permissionsOverride as Record<string, AccessLevel> | null | undefined;
 }
 
+function canAccessModule(
+  ctx: { user: { role: string; permissionsOverride?: unknown } },
+  moduleKey: "suppliers" | "store" | "channels" | "sales",
+  level: AccessLevel,
+): boolean {
+  const override = overrideOf(ctx);
+  if (moduleKey === "suppliers" && level === "FULL") {
+    return moduleAccessAllowed(ctx.user.role, override, "suppliers", "FULL", SUPPLIER_WRITE_ROLES);
+  }
+  return hasModuleAccess(ctx.user.role, override, moduleKey, level);
+}
+
 /** هل يملك المستخدم وصول suppliers بهذا المستوى؟ — نفس دلالة suppliersReadProcedure (READ، بلا
  *  قيد أدوار — الخريطة المحلولة لأي دور تكفي) وsuppliersManagerProcedure (FULL، مقصور على
  *  manager/warehouse/purchasing + منح صريح لأي دور آخر). */
 function canAccessSuppliers(ctx: { user: { role: string; permissionsOverride?: unknown } }, level: AccessLevel): boolean {
-  const override = overrideOf(ctx);
-  if (level === "READ") return hasModuleAccess(ctx.user.role, override, "suppliers", "READ");
-  return moduleAccessAllowed(ctx.user.role, override, "suppliers", "FULL", SUPPLIER_WRITE_ROLES);
+  return canAccessModule(ctx, "suppliers", level);
 }
 
 /** يرمي FORBIDDEN إن لم يملك المستخدم وصول suppliers بالمستوى المطلوب. */
@@ -56,6 +65,15 @@ function assertSupplierModuleAccess(ctx: { user: { role: string; permissionsOver
   if (!canAccessSuppliers(ctx, level)) {
     throw new TRPCError({ code: "FORBIDDEN", message: "لا صلاحية للوصول لبيانات الموردين" });
   }
+}
+
+function contactActorBranch(
+  ctx: { user: { branchId?: number | null } },
+  inputBranchId?: number,
+): number {
+  if (ctx.user.branchId != null) return Number(ctx.user.branchId);
+  if (inputBranchId != null) return Number(inputBranchId);
+  return -1;
 }
 
 const personsRouter = router({
@@ -87,7 +105,7 @@ const personsRouter = router({
     )
     .mutation(async ({ input, ctx }) => {
       if (input.supplierId != null) assertSupplierModuleAccess(ctx, "FULL");
-      const branchId = resolveActorBranchId(ctx, input.branchId);
+      const branchId = contactActorBranch(ctx, input.branchId);
       const res = await createContactPerson(input, { userId: ctx.user.id, branchId, role: ctx.user.role });
       await logAudit(ctx, {
         action: "contactPerson.create",
@@ -116,7 +134,7 @@ const personsRouter = router({
       // نظير contact360/findDuplicates اللذين يفحصان بالنوع الصريح).
       const owner = await getContactPersonOwner(input.id);
       if (owner?.supplierId != null) assertSupplierModuleAccess(ctx, "FULL");
-      const branchId = resolveActorBranchId(ctx, input.branchId);
+      const branchId = contactActorBranch(ctx, input.branchId);
       const res = await updateContactPerson(input, { userId: ctx.user.id, branchId, role: ctx.user.role });
       await logAudit(ctx, { action: "contactPerson.update", entityType: "contactPerson", entityId: input.id, newValue: input });
       return res;
@@ -127,7 +145,7 @@ const personsRouter = router({
     .mutation(async ({ input, ctx }) => {
       const owner = await getContactPersonOwner(input.id);
       if (owner?.supplierId != null) assertSupplierModuleAccess(ctx, "FULL");
-      const branchId = resolveActorBranchId(ctx, input.branchId);
+      const branchId = contactActorBranch(ctx, input.branchId);
       const res = await setContactPersonInactive(input.id, { userId: ctx.user.id, branchId, role: ctx.user.role });
       await logAudit(ctx, { action: "contactPerson.setInactive", entityType: "contactPerson", entityId: input.id });
       return res;
@@ -138,7 +156,7 @@ const waConsentRouter = router({
   set: crmWriteProcedure
     .input(z.object({ customerId: z.number().int().positive(), consent: waConsentValue, branchId: z.number().int().positive().optional() }))
     .mutation(async ({ input, ctx }) => {
-      const branchId = resolveActorBranchId(ctx, input.branchId);
+      const branchId = contactActorBranch(ctx, input.branchId);
       const res = await setWaConsent(input, { userId: ctx.user.id, branchId, role: ctx.user.role });
       await logAudit(ctx, {
         action: "customer.waConsent.set",
@@ -165,20 +183,39 @@ export const contactsRouter = router({
     )
     .query(({ ctx, input }) => {
       const requested = input.kinds?.length ? input.kinds : ALL_CONTACT_KINDS;
-      const kinds = canAccessSuppliers(ctx, "READ") ? requested : requested.filter((k) => k !== "supplier");
+      const kinds = requested.filter((k) => {
+        if (k === "supplier") return canAccessSuppliers(ctx, "READ");
+        if (k === "delivery") return canAccessModule(ctx, "store", "READ");
+        if (k === "wa_unlinked") return canAccessModule(ctx, "channels", "READ");
+        return true;
+      });
       if (kinds.length === 0) return { rows: [], hasMore: false, nextCursor: null };
       return searchContacts({ scopedBranchId: ctx.scopedBranchId, actor: ctx.user }, { ...input, kinds });
     }),
 
   /** بطاقة ٣٦٠° لطرف واحد (عميل أو مورّد) — تجميع قراءة فقط، الأرصدة محجوبة لغير المدير،
-   *  ومحادثات/مهام العميل مقصورة على فرع المستخدم (غير المرتفعين)؛ نوع supplier يتطلّب
+   *  ومحادثات/مهام/فواتير العميل مقصورة على فرع المستخدم (غير المرتفعين)؛ نوع supplier يتطلّب
    *  وصول suppliers≥READ صراحةً (بوّابة الوحدة المُتجاوَزة تاريخياً عبر crm — إصلاح T3.2). */
   contact360: crmReadProcedure
     .input(z.object({ kind: partyKind, id: z.number().int().positive() }))
     .query(async ({ ctx, input }) => {
       if (input.kind === "supplier") assertSupplierModuleAccess(ctx, "READ");
-      const res = await contact360(input, { scopedBranchId: ctx.scopedBranchId });
-      if (res.kind === "customer") return { ...res, customer: maskCustomerSensitive(res.customer, ctx.user.role) };
+      const canReadSales = canAccessModule(ctx, "sales", "READ");
+      const res = await contact360(input, { scopedBranchId: ctx.scopedBranchId, includeInvoices: canReadSales });
+      if (res.kind === "customer") {
+        const maskedCustomer = maskCustomerSensitive(res.customer, ctx.user.role);
+        const showInvoiceAmounts = canReadSales && maskedCustomer.currentBalance !== null;
+        return {
+          ...res,
+          customer: maskedCustomer,
+          invoices: canReadSales
+            ? res.invoices.map((inv) => ({
+                ...inv,
+                total: showInvoiceAmounts ? inv.total : null,
+              }))
+            : [],
+        };
+      }
       return { ...res, supplier: maskSupplierSensitive(res.supplier, ctx.user.role) };
     }),
 

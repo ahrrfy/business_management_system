@@ -11,6 +11,7 @@
  * 7. معايير سهولة الوصول WAI-ARIA Combobox كاملة وصفر إيموجي.
  */
 import * as React from "react";
+import { canonicalizeTrackingRef, trackingCoreKey } from "@shared/barcodeScanner";
 import { statementQueueRemaining } from "./companyStatementQueue";
 import { Loader2, Search, X } from "lucide-react";
 import { trpc } from "@/lib/trpc";
@@ -108,10 +109,16 @@ export function PredictiveConsignmentSearchInput({
 
     const ascii = toAsciiDigits(rawTrimmed);
     const digits = ascii.replace(/\D/g, "");
+    const strippedDigits = digits.replace(/^0+(?=\d)/, "");
     const normQ = rawTrimmed.toLowerCase();
     const normAr = normalizeArabic(normQ);
+    const canonQuery = canonicalizeTrackingRef(rawTrimmed);
+    const canonLower = canonQuery.toLowerCase();
+    const queryCore = trackingCoreKey(rawTrimmed);
 
     const map = new Map<number, PredictiveItem>();
+    const localRefMap = new Map<number, string[]>();
+    const serverRankMap = new Map<number, number>();
 
     // ١. تصفية المرشحين المحليين فورياً (إذا وُجدوا)
     if (localCandidates && localCandidates.length > 0) {
@@ -123,35 +130,91 @@ export function PredictiveConsignmentSearchInput({
         const inv = String(row.invoiceNumber ?? row.invoiceId ?? "");
         const cn = String(row.consignmentNumber ?? "");
         const shipNum = String(row.shipmentNumber ?? "");
-        const ext = String(row.externalTrackingRef ?? row.shipmentTrackingRef ?? "");
+        const extRef = String(row.externalTrackingRef ?? "").trim();
+        const shipTrackingRef = String(row.shipmentTrackingRef ?? "").trim();
+        const trackingRefs = Array.from(new Set([extRef, shipTrackingRef].filter(Boolean)));
+        localRefMap.set(
+          Number(row.id),
+          [cn, shipNum, extRef, shipTrackingRef, inv, String(row.orderNumber ?? "")].filter(Boolean),
+        );
+        const ext = extRef || shipTrackingRef;
         const ord = String(row.orderNumber ?? "");
         const addr = String(row.address ?? row.deliveryAddress ?? "");
         const normAddr = normalizeArabic(addr);
 
         const matchedOn: PredictiveItem["matchedOn"] = [];
         let matched = false;
+        let localScore = 1;
 
         if (digits.length >= 2 && phone.includes(digits)) {
           matchedOn.push("PHONE");
           matched = true;
         }
+        const cnCore = trackingCoreKey(cn);
+        const shipCore = shipNum ? trackingCoreKey(shipNum) : "";
         if (
           cn.toLowerCase().includes(normQ) ||
           (digits.length >= 2 && cn.includes(digits)) ||
-          (shipNum && (shipNum.toLowerCase().includes(normQ) || (digits.length >= 2 && shipNum.includes(digits))))
+          (strippedDigits.length >= 2 && cnCore.includes(strippedDigits)) ||
+          (shipNum &&
+            (shipNum.toLowerCase().includes(normQ) ||
+              (digits.length >= 2 && shipNum.includes(digits)) ||
+              (strippedDigits.length >= 2 && shipCore.includes(strippedDigits))))
         ) {
           matchedOn.push("CONSIGNMENT_NUMBER");
           matched = true;
         }
-        if (ext && (ext.toLowerCase().includes(normQ) || (digits.length >= 2 && ext.includes(digits)))) {
-          if (!matchedOn.includes("CONSIGNMENT_NUMBER")) matchedOn.push("CONSIGNMENT_NUMBER");
-          matched = true;
+        if (trackingRefs.length > 0) {
+          const exactTracking = Boolean(
+            canonLower &&
+              trackingRefs.some(
+                (ref) =>
+                  ref.toLowerCase() === normQ ||
+                  canonicalizeTrackingRef(ref).toLowerCase() === canonLower,
+              ),
+          );
+          const coreTracking = Boolean(
+            !exactTracking &&
+              queryCore &&
+              trackingRefs.some((ref) => trackingCoreKey(ref) === queryCore),
+          );
+          const partialTracking =
+            !exactTracking &&
+            !coreTracking &&
+            trackingRefs.some((ref) => {
+              const refLower = ref.toLowerCase();
+              const refCore = trackingCoreKey(ref);
+              return (
+                refLower.includes(normQ) ||
+                (canonLower.length >= 2 && refLower.includes(canonLower)) ||
+                (queryCore.length >= 2 && refCore.includes(queryCore)) ||
+                (digits.length >= 2 && ref.includes(digits)) ||
+                (strippedDigits.length >= 2 && refCore.includes(strippedDigits))
+              );
+            });
+          if (exactTracking || coreTracking || partialTracking) {
+            if (!matchedOn.includes("CONSIGNMENT_NUMBER")) matchedOn.push("CONSIGNMENT_NUMBER");
+            matched = true;
+            if (exactTracking) localScore = 0;
+            else if (coreTracking) localScore = Math.min(localScore, 0.5);
+          }
         }
-        if (inv.toLowerCase().includes(normQ) || (digits.length >= 2 && inv.includes(digits))) {
+        const invCore = trackingCoreKey(inv);
+        if (
+          inv.toLowerCase().includes(normQ) ||
+          (digits.length >= 2 && inv.includes(digits)) ||
+          (strippedDigits.length >= 2 && invCore.includes(strippedDigits))
+        ) {
           matchedOn.push("INVOICE_NUMBER");
           matched = true;
         }
-        if (ord && (ord.toLowerCase().includes(normQ) || (digits.length >= 2 && ord.includes(digits)))) {
+        const ordCore = ord ? trackingCoreKey(ord) : "";
+        if (
+          ord &&
+          (ord.toLowerCase().includes(normQ) ||
+            (digits.length >= 2 && ord.includes(digits)) ||
+            (strippedDigits.length >= 2 && ordCore.includes(strippedDigits)))
+        ) {
           matchedOn.push("ORDER_NUMBER");
           matched = true;
         }
@@ -202,7 +265,7 @@ export function PredictiveConsignmentSearchInput({
             cashInCourierCustody: row.cashInCourierCustody,
             shortfallAssigned: row.shortfallAssigned,
             matchedOn: matchedOn.length > 0 ? matchedOn : ["CONSIGNMENT_NUMBER"],
-            score: 1,
+            score: localScore,
           };
           map.set(item.id, item);
         }
@@ -211,12 +274,53 @@ export function PredictiveConsignmentSearchInput({
 
     // ٢. دمج نتائج الخادم
     if (debouncedQuery.trim() === rawTrimmed && serverQuery.data && serverQuery.data.length > 0) {
-      for (const item of serverQuery.data) {
+      for (let idx = 0; idx < serverQuery.data.length; idx += 1) {
+        const item = serverQuery.data[idx]!;
+        serverRankMap.set(item.id, idx);
         map.set(item.id, item);
       }
     }
 
-    return Array.from(map.values()).sort((a, b) => (a.score ?? 2) - (b.score ?? 2) || b.id - a.id);
+    const effectiveRank = (item: PredictiveItem): number => {
+      const candidateRefs = Array.from(
+        new Set(
+          [
+            item.consignmentNumber,
+            item.externalTrackingRef ?? "",
+            item.invoiceNumber ?? "",
+            item.orderNumber ?? "",
+            ...(localRefMap.get(item.id) ?? []),
+          ].filter(Boolean),
+        ),
+      );
+      if (
+        canonLower &&
+        candidateRefs.some(
+          (ref) =>
+            ref.toLowerCase() === normQ ||
+            canonicalizeTrackingRef(ref).toLowerCase() === canonLower,
+        )
+      ) {
+        return 0;
+      }
+      if (
+        queryCore &&
+        candidateRefs.some((ref) => trackingCoreKey(ref) === queryCore)
+      ) {
+        return 0.5;
+      }
+      const base = item.score ?? 2;
+      return base === 0 ? 0.75 : base;
+    };
+
+    return Array.from(map.values()).sort((a, b) => {
+      const rankDiff = effectiveRank(a) - effectiveRank(b);
+      if (rankDiff !== 0) return rankDiff;
+      const sA = serverRankMap.get(a.id);
+      const sB = serverRankMap.get(b.id);
+      if (sA !== undefined && sB !== undefined) return sA - sB;
+      return b.id - a.id;
+    });
   }, [searchTerm, debouncedQuery, localCandidates, serverQuery.data, partyId]);
 
   // التحكم بظهور القائمة

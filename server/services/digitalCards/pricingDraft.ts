@@ -76,6 +76,7 @@ export async function getMorningSheet(db: DB, scope: SheetScope) {
           sellPrice: digitalPriceVersions.sellPrice,
           marginAmount: digitalPriceVersions.marginAmount,
           validFrom: digitalPriceVersions.validFrom,
+          validUntil: digitalPriceVersions.validUntil,
         })
         .from(digitalCurrentPrices)
         .innerJoin(digitalPriceVersions, eq(digitalCurrentPrices.priceVersionId, digitalPriceVersions.id))
@@ -88,9 +89,17 @@ export async function getMorningSheet(db: DB, scope: SheetScope) {
     : [];
   const currentByOffering = new Map(current.map((c) => [Number(c.offeringId), c]));
 
+  const nowMs = Date.now();
   const rows = offerings.map((o) => {
     const draft = draftByOffering.get(o.offeringId) ?? null;
     const live = currentByOffering.get(o.offeringId) ?? null;
+    const isStale = Boolean(
+      live &&
+      (live.validUntil != null ||
+        (o.priceValidityHours != null &&
+          live.validFrom != null &&
+          (nowMs - new Date(live.validFrom).getTime()) / 3_600_000 > o.priceValidityHours)),
+    );
     return {
       offeringId: o.offeringId,
       name: o.name,
@@ -102,6 +111,7 @@ export async function getMorningSheet(db: DB, scope: SheetScope) {
       currentPriceVersionId: live ? Number(live.priceVersionId) : null,
       currentProviderShare: live?.providerShare ?? null,
       currentSellPrice: live?.sellPrice ?? null,
+      isStale,
       draftProviderShare: draft?.providerShare ?? null,
       draftSellPrice: draft?.sellPrice ?? null,
       draftMarginAmount: draft?.marginAmount ?? null,

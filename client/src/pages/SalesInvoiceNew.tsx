@@ -813,15 +813,15 @@ export default function SalesInvoice() {
   }
 
   function startDigitalFulfillment(approval?: Approval) {
-    if (!currentShift.data) { releaseReservedPrintWindow(); printAfterSaveRef.current = false; shareAfterSaveRef.current = false; return notify.warn("يلزم فتح وردية في فرع الفاتورة قبل بيع الكروت والاشتراكات."); }
+    const settlement = resolveDigitalInvoiceSettlement({ paymentTerms: state.paymentTerms, paymentMethod: state.paymentMethod, paidTotal: computePaidStr() });
+    if (!currentShift.data && settlement.paymentMethod !== "CREDIT") { releaseReservedPrintWindow(); printAfterSaveRef.current = false; shareAfterSaveRef.current = false; return notify.warn("يلزم فتح وردية في فرع الفاتورة قبل قبض مبيعات الكروت والاشتراكات."); }
     const regular = state.items.filter((c) => !c.digital);
     const digitalLines = state.items.filter((c) => c.digital);
     if (!digitalLines.length) { releaseReservedPrintWindow(); printAfterSaveRef.current = false; shareAfterSaveRef.current = false; return; }
-    const settlement = resolveDigitalInvoiceSettlement({ paymentTerms: state.paymentTerms, paymentMethod: state.paymentMethod, paidTotal: computePaidStr() });
     const payload = buildPayload(approval); const { managerApproval, ...sourcePayload } = payload;
     if(settlement.paymentMethod==="CARD"){notify.warn("الدفع بالبطاقة لفاتورة الكروت غير متاح");return;}
     void durable.start({amount:settlement.paymentAmount,received:settlement.paymentAmount,prepare:{
-      branchId: Number(state.branchId), shiftId: currentShift.data.id, clientRequestId,
+      branchId: Number(state.branchId), shiftId: currentShift.data?.id ?? null, clientRequestId,
       paymentMethod: settlement.paymentMethod,
       cartFingerprint: clientRequestId, customerId: state.entityId ?? undefined, priceTier: state.tier,
       dueDate: state.paymentTerms === "CREDIT" && state.dueDate ? state.dueDate : undefined, notes: composeDocumentNotes({ notes: state.notes, terms: state.terms }), sourceType: "INVOICE",

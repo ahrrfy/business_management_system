@@ -1,6 +1,7 @@
 // قائمة الأرباح والخسائر المبسّطة — إيراد صافٍ − تكلفة المبيعات − مصروفات تشغيلية.
 // مع مقارنة فترة اختيارية. عرض + تصدير Excel + طباعة A4 (ReportShell + printReportDoc).
 import { useMemo, useState } from "react";
+import { canUserCrossBranches } from "@/components/form/ScopedBranchSelect";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { ReportShell, type KpiItem } from "@/components/reports/ReportShell";
@@ -42,9 +43,11 @@ const selectCls =
 export default function ProfitLoss() {
   const [period, setPeriod] = useState<PeriodValue>(DEFAULT_PERIOD);
   const [compare, setCompare] = useState<CompareMode>("none");
+  const me = trpc.auth.me.useQuery();
+  const canPickAnyBranch = canUserCrossBranches(me.data);
   const [branchId, setBranchId] = useState<number | "">("");
 
-  const branches = trpc.branches.list.useQuery();
+  const branches = trpc.branches.list.useQuery(undefined, { enabled: canPickAnyBranch });
   const cmp = compare !== "none" ? comparativeRange(period.from, period.to, compare) : null;
 
   const q = trpc.reports.profitAndLoss.useQuery({
@@ -228,13 +231,15 @@ export default function ProfitLoss() {
       filters={
         <div className="flex flex-wrap items-end gap-3">
           <PeriodFilter value={period} onChange={setPeriod} compare={compare} onCompareChange={setCompare} />
-          <div className="flex flex-col gap-1">
-            <label htmlFor="profit-loss-branch" className="text-2xs text-muted-foreground">الفرع</label>
-            <AppSelect id="profit-loss-branch" aria-label="الفرع" className="h-9" value={String(branchId)} onValueChange={(next) => setBranchId(next ? Number(next) : "")}>
-              <option value="">الكل</option>
-              {branches.data?.map((b) => (<option key={b.id} value={b.id}>{b.name}</option>))}
-            </AppSelect>
-          </div>
+          {canPickAnyBranch && (
+            <div className="flex flex-col gap-1">
+              <label htmlFor="profit-loss-branch" className="text-2xs text-muted-foreground">الفرع</label>
+              <AppSelect id="profit-loss-branch" aria-label="الفرع" className="h-9" value={String(branchId)} onValueChange={(next) => setBranchId(next ? Number(next) : "")}>
+                <option value="">الكل</option>
+                {branches.data?.map((b) => (<option key={b.id} value={b.id}>{b.name}</option>))}
+              </AppSelect>
+            </div>
+          )}
         </div>
       }
     >

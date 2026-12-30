@@ -9,6 +9,9 @@ import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { normalizeSearchText } from "@shared/searchNormalize";
 import { doubleEntryRoleLabel } from "@/lib/doubleEntryRoleLabels";
+import { printReportDoc } from "@/lib/printing/reportDoc";
+import { Button } from "@/components/ui/button";
+import { Printer } from "lucide-react";
 
 const EXTRA_SYSTEM_ROLE_LABELS: Record<string, string> = {
   ACCOUNTS_RECEIVABLE: "ذمم الزبائن",
@@ -95,6 +98,37 @@ export default function ChartOfAccounts() {
       <PageHeader
         title="شجرة الحسابات"
         description="دليل الحسابات المعتمد للدفتر المزدوج وربط كل حساب بموضعه التشغيلي في النظام."
+        actions={
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={filteredGroups.length === 0}
+            onClick={() => {
+              const allRows = filteredGroups.flatMap((g) =>
+                g.rows.map((r) => ({
+                  group: g.label,
+                  code: r.code,
+                  name: r.parentId == null ? r.name : `↳ ${r.name}`,
+                  role: formatSystemRoleAr(r.systemRole) || "—",
+                })),
+              );
+              printReportDoc({
+                title: "دليل وشجرة الحسابات المعتمدة",
+                columns: [
+                  { key: "group", label: "التصنيف" },
+                  { key: "code", label: "رمز الحساب", align: "center" },
+                  { key: "name", label: "اسم الحساب" },
+                  { key: "role", label: "الربط المحاسبي" },
+                ],
+                rows: allRows,
+                summary: [{ label: "إجمالي الحسابات", value: `${allRows.length} حساب`, large: true, bold: true, currency: false }],
+              });
+            }}
+          >
+            <Printer aria-hidden className="size-4" /> طباعة A4
+          </Button>
+        }
       />
       <div className="max-w-md">
         <UnifiedSearchInput

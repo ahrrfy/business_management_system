@@ -9,6 +9,7 @@ import {
   type AuditOperationEnvelopeMeta,
 } from "@/components/audit/AuditForensicDrawer";
 import { actorLabel } from "@/components/data-table/ActorCell";
+import { canUserCrossBranches } from "@/components/form/ScopedBranchSelect";
 import { DataTable } from "@/components/data-table/DataTable";
 import { FilterField } from "@/components/list/FilterField";
 import { ListToolbar } from "@/components/list/ListToolbar";
@@ -221,9 +222,13 @@ export default function AuditLogs() {
     [effectiveScope, outcomeFilter, debouncedSearch, f.action, f.entityType, f.entityId, f.screenPath, userId, branchId, f.from, f.to],
   );
 
+  const me = trpc.auth?.me?.useQuery ? trpc.auth.me.useQuery() : { data: undefined };
+  const canPickAnyAuditBranch =
+    canUserCrossBranches(me.data) ||
+    (me.data?.role === "auditor" && me.data?.branchId == null);
   const facets = trpc.audit.facets.useQuery();
   const storageHealth = (facets.data as { storageHealth?: AuditStorageHealth } | undefined)?.storageHealth;
-  const branches = trpc.branches.list.useQuery();
+  const branches = trpc.branches.list.useQuery(undefined, { enabled: canPickAnyAuditBranch });
   const list = trpc.audit.list.useQuery({ ...filterInput, limit, offset: page * limit });
   const rows = list.data?.rows ?? [];
   const total = list.data?.total ?? 0;
@@ -694,20 +699,22 @@ export default function AuditLogs() {
                     ))}
                   </AppSelect>
                 </FilterField>
-                <FilterField label="الفرع">
-                  <AppSelect
-                    size="sm"
-                    value={f.branchId || "ALL"}
-                    onValueChange={(v) => { setF({ branchId: v === "ALL" ? "" : v, page: "0" }); }}
-                    aria-label="الفرع"
-                    className="h-8 w-full"
-                  >
-                    <option value="ALL">كل الفروع</option>
-                    {(branches.data ?? []).map((b) => (
-                      <option key={b.id} value={String(b.id)}>{b.name}</option>
-                    ))}
-                  </AppSelect>
-                </FilterField>
+                {canPickAnyAuditBranch && (
+                  <FilterField label="الفرع">
+                    <AppSelect
+                      size="sm"
+                      value={f.branchId || "ALL"}
+                      onValueChange={(v) => { setF({ branchId: v === "ALL" ? "" : v, page: "0" }); }}
+                      aria-label="الفرع"
+                      className="h-8 w-full"
+                    >
+                      <option value="ALL">كل الفروع</option>
+                      {(branches.data ?? []).map((b) => (
+                        <option key={b.id} value={String(b.id)}>{b.name}</option>
+                      ))}
+                    </AppSelect>
+                  </FilterField>
+                )}
                 <FilterField label="من تاريخ">
                   <Input
                     type="date"

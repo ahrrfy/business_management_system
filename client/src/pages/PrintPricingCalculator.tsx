@@ -308,6 +308,9 @@ export default function PrintPricingCalculator() {
                   <div className="space-y-1">
                     <Label htmlFor="ppc-pages">الصفحات لكل نسخة</Label>
                     <Input id="ppc-pages" type="number" min={1} value={pagesPerCopy} onChange={(e) => setPagesPerCopy(Math.max(1, Number(e.target.value) || 0))} />
+                    {sides === 2 && (
+                      <p className="text-[11px] text-muted-foreground">في الوجهين: كل صفحتين على ورقة واحدة (ورقة وجهين = صفحتان).</p>
+                    )}
                   </div>
                   <div className="space-y-1">
                     <Label htmlFor="ppc-paper">ورق مميّز (اختياري)</Label>
@@ -372,7 +375,7 @@ export default function PrintPricingCalculator() {
                     <span>احتساب رسم التجهيز ({formatIqd(settings?.setupFee)})</span>
                   </label>
                 )}
-                {isMarginMode && (
+                {isMarginMode && showCostBreakdown && (
                   <div className="flex items-center gap-2">
                     <Label htmlFor="ppc-margin-override" className="whitespace-nowrap">هامش الربح ٪</Label>
                     <Input
@@ -467,7 +470,11 @@ export default function PrintPricingCalculator() {
                     <div className="flex items-center justify-between">
                       <span className="text-sm text-muted-foreground">
                         السعر المقترح
-                        {result.pricingMode === "MARGIN" ? ` (هامش ${result.marginPercent}٪)` : " (بيع مباشر)"}
+                        {showCostBreakdown
+                          ? result.pricingMode === "MARGIN"
+                            ? ` (هامش ${result.marginPercent}٪)`
+                            : " (بيع مباشر)"
+                          : ""}
                       </span>
                       <span className="text-2xl font-bold tabular-nums">{formatIqd(result.suggestedPrice)}</span>
                     </div>

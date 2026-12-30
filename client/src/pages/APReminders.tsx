@@ -70,7 +70,7 @@ export default function APReminders() {
   const utils = trpc.useUtils();
 
   const me = trpc.auth.me.useQuery();
-  const isAdmin = me.data?.role === "admin";
+  const isAdmin = me.data?.role === "admin" || me.data?.isOwner === true;
   const branches = trpc.branches.list.useQuery(undefined, { enabled: isAdmin });
   const accountBranchId = dashboardActionBranchId(me.data?.branchId);
   // نطاق العرض: فرع الحساب أولاً، ثم أول فرع فعّال للأدمن غير المرتبط بفرع.

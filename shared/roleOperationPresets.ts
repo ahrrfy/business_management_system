@@ -413,6 +413,37 @@ export function buildDefaultRoleOperationPolicy(
       }
     }
   }
+  if (roleKey === "hr_specialist") {
+    const HR_SPECIALIST_ALLOWED_DOMAINS = new Set([
+      "employees",
+      "hr",
+      "hrDevices",
+      "payroll",
+      "leaves",
+      "promotions",
+      "recruitment",
+      "commissions",
+      "announcements",
+      "decisions",
+      "globalSearch",
+      "branches",
+      "system",
+    ]);
+    for (const operation of OPERATION_PERMISSIONS) {
+      if (!operation.delegable) continue;
+      const isSharedRead =
+        operation.authority === "none" && operation.kind === "query";
+      if (!HR_SPECIALIST_ALLOWED_DOMAINS.has(operation.domain) && !isSharedRead) {
+        grants[operation.key] = false;
+      }
+      if (
+        operation.domain === "system" &&
+        !isSharedRead
+      ) {
+        grants[operation.key] = false;
+      }
+    }
+  }
   if (
     (roleKey === "hr_specialist" || roleKey === "collections_officer") &&
     !levelSatisfies(modules.productStudio, "READ")

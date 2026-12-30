@@ -58,13 +58,19 @@ export async function replayOfflineReception(input: ReplayOfflineReceptionInput,
     actor.isOwner === true ||
     actor.role === "admin" ||
     actor.role === "manager";
-  if (input.priceOverrideApproved === true && !isElevatedActor) {
+  const hasVerifiedManagerApproval =
+    input.priceApprovedBy != null && Number(input.priceApprovedBy) > 0;
+  if (
+    input.priceOverrideApproved === true &&
+    !isElevatedActor &&
+    !hasVerifiedManagerApproval
+  ) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: appErrorMessage({
         what: "رُفض اعتماد تجاوز السعر أو الخصم دون اتصال",
-        why: "الحساب المرسل للمزامنة ليس حساب إدارة أو مدير فرع",
-        doThis: "أعد مزامنة الفاتورة بحساب مخوّل أو راجعها مع مدير الفرع",
+        why: "الحساب المرسل للمزامنة ليس حساب إدارة أو مدير فرع ولم يُوثَّق اعتماد مدير صالح",
+        doThis: "أعد مزامنة الفاتورة بموافقة مدير الفرع أو بحساب مخوّل",
       }),
     });
   }

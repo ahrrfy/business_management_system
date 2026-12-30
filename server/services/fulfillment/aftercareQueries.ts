@@ -23,6 +23,9 @@ import {
   workOrders,
 } from "../../../drizzle/schema";
 import type { AftercareCaseStatus } from "../../../shared/fulfillment";
+import { normalizeSearchText } from "@shared/searchNormalize";
+import { escLike } from "../../lib/sqlLike";
+import { phoneSuffix10 } from "../../lib/phone";
 import {
   canCrossBranches,
   resolveActorBranchId,
@@ -54,6 +57,9 @@ export async function resolveAftercareActor(
     invoiceId?: number;
     workOrderId?: number;
     receiptId?: number;
+    sourceKind?: "INVOICE" | "WORK_ORDER";
+    sourceReference?: string;
+    allowAllBranches?: boolean;
   },
 ): Promise<Actor> {
   let sourceBranchId = source.branchId;
@@ -116,10 +122,56 @@ export async function resolveAftercareActor(
                 .limit(1)
             )[0]?.branchId ?? undefined
           );
+        const ref = source.sourceReference?.trim();
+        if (ref) {
+          if (source.sourceKind !== "WORK_ORDER") {
+            const invRef = (
+              await tx
+                .select({ branchId: invoices.branchId })
+                .from(invoices)
+                .where(
+                  or(
+                    eq(invoices.invoiceNumber, ref),
+                    /^\d+$/.test(ref) ? eq(invoices.id, Number(ref)) : undefined,
+                  ),
+                )
+                .limit(1)
+            )[0];
+            if (invRef?.branchId != null) return Number(invRef.branchId);
+          }
+          if (source.sourceKind !== "INVOICE") {
+            const woRef = (
+              await tx
+                .select({ branchId: workOrders.branchId })
+                .from(workOrders)
+                .where(
+                  or(
+                    eq(workOrders.orderNumber, ref),
+                    /^\d+$/.test(ref) ? eq(workOrders.id, Number(ref)) : undefined,
+                  ),
+                )
+                .limit(1)
+            )[0];
+            if (woRef?.branchId != null) return Number(woRef.branchId);
+          }
+        }
         return undefined;
       },
       { gate: "NONE" },
     );
+  }
+  if (
+    source.allowAllBranches === true &&
+    sourceBranchId == null &&
+    user.branchId == null &&
+    canCrossBranches(user)
+  ) {
+    return {
+      userId: user.id,
+      branchId: 0,
+      role: user.role,
+      isOwner: user.isOwner === true,
+    };
   }
   return {
     userId: user.id,
@@ -152,15 +204,36 @@ export async function listAftercareCases(
   return withTx(
     async (tx) => {
       const search = input.search?.trim();
+      const pat = search ? `%${escLike(search)}%` : "";
+      const normSearch = search ? normalizeSearchText(search) : "";
+      const phoneSuffix = search ? phoneSuffix10(search) : null;
       const predicate = and(
         branchId ? eq(aftercareCases.branchId, branchId) : undefined,
         input.status ? eq(aftercareCases.status, input.status) : undefined,
         search
           ? or(
-              like(aftercareCases.caseNumber, `%${search}%`),
-              like(aftercareCases.reason, `%${search}%`),
-              like(customers.name, `%${search}%`),
-              like(customers.phone, `%${search}%`),
+              like(aftercareCases.caseNumber, pat),
+              like(aftercareCases.reason, pat),
+              like(customers.name, pat),
+              normSearch ? like(customers.searchNorm, `%${escLike(normSearch)}%`) : undefined,
+              like(customers.phone, pat),
+              like(customers.phone2, pat),
+              like(customers.phone3, pat),
+              like(customers.whatsapp, pat),
+              phoneSuffix
+                ? sql`RIGHT(REGEXP_REPLACE(COALESCE(${customers.phone}, ''), '[^0-9]', ''), 10) = ${phoneSuffix}`
+                : undefined,
+              phoneSuffix
+                ? sql`RIGHT(REGEXP_REPLACE(COALESCE(${customers.phone2}, ''), '[^0-9]', ''), 10) = ${phoneSuffix}`
+                : undefined,
+              phoneSuffix
+                ? sql`RIGHT(REGEXP_REPLACE(COALESCE(${customers.phone3}, ''), '[^0-9]', ''), 10) = ${phoneSuffix}`
+                : undefined,
+              phoneSuffix
+                ? sql`RIGHT(REGEXP_REPLACE(COALESCE(${customers.whatsapp}, ''), '[^0-9]', ''), 10) = ${phoneSuffix}`
+                : undefined,
+              like(invoices.invoiceNumber, pat),
+              like(workOrders.orderNumber, pat),
               sql`CAST(${aftercareCases.invoiceId} AS CHAR) = ${search}`,
             )
           : undefined,
@@ -180,6 +253,8 @@ export async function listAftercareCases(
         })
         .from(aftercareCases)
         .leftJoin(customers, eq(customers.id, aftercareCases.customerId))
+        .leftJoin(invoices, eq(invoices.id, aftercareCases.invoiceId))
+        .leftJoin(workOrders, eq(workOrders.id, aftercareCases.workOrderId))
         .where(predicate)
         .orderBy(desc(aftercareCases.id))
         .limit(pageSize)

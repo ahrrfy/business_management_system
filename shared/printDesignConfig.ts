@@ -475,7 +475,7 @@ export function defaultPrintDesignConfig(): PrintDesignConfig {
       showAddress: true,
       customAddressText: "",
       showSocialHandle: true,
-      socialHandle: "@alarabiya_st · alarabiya.online/store",
+      socialHandle: "@alarabiya_st · @alarabiya_st2",
       footerNote: "شكراً لتعاملكم مع مكتبة ومطبعة العربية",
       returnPolicyText: "الاستبدال خلال 3 أيام مع إحضار الفاتورة الأصلية.",
       footerFontSize: 10,
@@ -549,7 +549,7 @@ export function defaultPrintDesignConfig(): PrintDesignConfig {
       showAddress: true,
       customAddressText: "",
       showSocialHandle: true,
-      socialHandle: "@alarabiya_st · alarabiya.online/store",
+      socialHandle: "@alarabiya_st · @alarabiya_st2",
       footerNote: "شكراً لتعاملكم مع مكتبة ومطبعة العربية",
       returnPolicyText: "تُعتمد هذه الوثيقة رسمياً بالتحقق الرقمي عبر رمز QR.",
       footerFontSize: 10,
@@ -929,7 +929,7 @@ export function defaultPrintDesignConfig(): PrintDesignConfig {
       showAddress: true,
       customAddressText: "",
       showSocialHandle: true,
-      socialHandle: "@alarabiya_st · alarabiya.online/store",
+      socialHandle: "@alarabiya_st · @alarabiya_st2",
       footerNote: "كشف حساب رسمي — مكتبة ومطبعة العربية",
       returnPolicyText: "",
       footerFontSize: 10,
@@ -1038,24 +1038,31 @@ export function resolvePrintFontStack(family: PrintFontFamily | undefined): stri
 }
 
 /** تنظيف CSS الطباعة المخصّص لمنع أي حقن نصوص أو وسوم خطرة أو جلب خارجي. */
+const FORBIDDEN_PRINT_CSS_RE =
+  /@(?:import|font-face|charset|namespace)\b|(?:-webkit-)?image-set\s*\(|\burl\s*\(|\bsrc\s*\(|\bexpression\s*\(|(?:javascript|vbscript|data)\s*:|(?:behavior|-moz-binding)\s*:|svg\+xml/i;
+
 export function sanitizeCustomPrintCss(raw: unknown): string {
   if (typeof raw !== "string") return "";
   let s = raw
-    .replace(/\/\*[\s\S]*?\*\//g, "")
-    .replace(/\/\*[\s\S]*$/g, "")
+    .replace(/\/\*[\s\S]*?\*\//g, " ")
+    .replace(/\/\*[\s\S]*$/g, " ")
     .replace(/[<>\\]/g, "");
-  for (let i = 0; i < 6; i++) {
-    const prev = s;
+  let prev = "";
+  let guard = 0;
+  while (s !== prev && guard < 32) {
+    prev = s;
+    guard += 1;
     s = s
-      .replace(/@(?:import|font-face|charset|namespace)\b[^{;]*(?:\{[\s\S]*?\}|;?)/gi, "")
-      .replace(/(?:-webkit-)?image-set\s*\(/gi, "")
-      .replace(/\burl\s*\(/gi, "")
-      .replace(/\bsrc\s*\(/gi, "")
-      .replace(/\bexpression\s*\(/gi, "")
-      .replace(/(?:javascript|vbscript|data)\s*:/gi, "")
-      .replace(/(?:behavior|-moz-binding)\s*:/gi, "");
-    if (s === prev) break;
+      .replace(/@(?:import|font-face|charset|namespace)\b[^{;]*(?:\{[\s\S]*?\}|;?)/gi, " ")
+      .replace(/(?:-webkit-)?image-set\s*\(/gi, " ")
+      .replace(/\burl\s*\(/gi, " ")
+      .replace(/\bsrc\s*\(/gi, " ")
+      .replace(/\bexpression\s*\(/gi, " ")
+      .replace(/(?:javascript|vbscript|data)\s*:/gi, " ")
+      .replace(/(?:behavior|-moz-binding)\s*:/gi, " ")
+      .replace(/svg\+xml/gi, " ");
   }
+  if (FORBIDDEN_PRINT_CSS_RE.test(s)) return "";
   return s.slice(0, 4000);
 }
 
@@ -1066,7 +1073,7 @@ function hasValidRasterBase64Magic(mime: string, b64: string): boolean {
   return false;
 }
 
-function sanitizeImageSrc(raw: unknown): string | undefined {
+export function sanitizeImageSrc(raw: unknown): string | undefined {
   if (typeof raw !== "string") return undefined;
   const s = raw.trim();
   if (!s) return undefined;
@@ -1078,7 +1085,47 @@ function sanitizeImageSrc(raw: unknown): string | undefined {
   return undefined;
 }
 
-function sanitizeColor(raw: unknown): string | undefined {
+/**
+ * تطهير روابط صور المرفقات ومنتجات المتجر في قوالب الطباعة (سندات القبض/الصرف وطلبات المتجر):
+ * يحظر `svg+xml` و`javascript:` والمسارات البروتوكولية `//...`، ويسمح بروابط الميديا المحلية الآمنة
+ * (`/api/media/...`, `/uploads/...`) و`https://`/`http://` والصور النقطية `data:image/{png,jpeg,jpg,webp,gif};base64,...`.
+ */
+export function sanitizePrintAttachmentImageSrc(raw: unknown): string | undefined {
+  const strict = sanitizeImageSrc(raw);
+  if (strict) return strict;
+  if (typeof raw !== "string") return undefined;
+  const s = raw.trim();
+  if (!s || /svg\+xml/i.test(s) || /[\u0000-\u001F\s"'<>\\]/.test(s)) return undefined;
+  const dataMatch = /^data:image\/(png|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/=]+)$/.exec(s);
+  if (dataMatch && s.length <= 2_000_000) {
+    const [, mime, b64] = dataMatch;
+    if (mime === "gif" ? b64.startsWith("R0lGOD") : hasValidRasterBase64Magic(mime, b64)) {
+      return s;
+    }
+    return undefined;
+  }
+  if (s.startsWith("/") && !s.startsWith("//")) {
+    if (/\.svg(?:$|[?#])/i.test(s)) return undefined;
+    return s;
+  }
+  if (/^https?:\/\//i.test(s)) {
+    try {
+      const parsed = new URL(s);
+      if (
+        (parsed.protocol === "https:" || parsed.protocol === "http:") &&
+        parsed.hostname &&
+        !/\.svg$/i.test(parsed.pathname)
+      ) {
+        return parsed.toString();
+      }
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
+export function sanitizeColor(raw: unknown): string | undefined {
   if (typeof raw !== "string") return undefined;
   const s = raw.trim();
   if (/^#[0-9A-Fa-f]{6}$/.test(s) || s === "transparent") return s;
@@ -1156,6 +1203,11 @@ function sanitizeSurface(raw: unknown, fallback: PrintSurfaceDesign): PrintSurfa
   const bool = (v: unknown, def: boolean) => (typeof v === "boolean" ? v : def);
   const str = (v: unknown, def: string, max: number) =>
     typeof v === "string" && v.trim() ? v.trim().slice(0, max) : def;
+  const metaLabelStr = (v: unknown, def: string, max: number) => {
+    if (typeof v !== "string") return def;
+    const cleaned = v.replace(/[<>]/g, "").trim().slice(0, max);
+    return cleaned || def;
+  };
   const optStr = (v: unknown, def: string, max: number) =>
     typeof v === "string" ? v.slice(0, max) : def;
   const hex = (v: unknown, def: string) =>
@@ -1206,13 +1258,13 @@ function sanitizeSurface(raw: unknown, fallback: PrintSurfaceDesign): PrintSurfa
     showCustomerPhone: bool(r.showCustomerPhone, fallback.showCustomerPhone),
     showCustomerAddress: bool(r.showCustomerAddress, fallback.showCustomerAddress),
     metaLabels: {
-      invoiceNo: str(rawMetaLabels.invoiceNo, fallback.metaLabels.invoiceNo, 30),
-      date: str(rawMetaLabels.date, fallback.metaLabels.date, 30),
-      cashier: str(rawMetaLabels.cashier, fallback.metaLabels.cashier, 30),
-      shift: str(rawMetaLabels.shift, fallback.metaLabels.shift, 30),
-      customer: str(rawMetaLabels.customer, fallback.metaLabels.customer, 30),
-      phone: str(rawMetaLabels.phone, fallback.metaLabels.phone, 30),
-      address: str(rawMetaLabels.address, fallback.metaLabels.address, 30),
+      invoiceNo: metaLabelStr(rawMetaLabels.invoiceNo, fallback.metaLabels.invoiceNo, 30),
+      date: metaLabelStr(rawMetaLabels.date, fallback.metaLabels.date, 30),
+      cashier: metaLabelStr(rawMetaLabels.cashier, fallback.metaLabels.cashier, 30),
+      shift: metaLabelStr(rawMetaLabels.shift, fallback.metaLabels.shift, 30),
+      customer: metaLabelStr(rawMetaLabels.customer, fallback.metaLabels.customer, 30),
+      phone: metaLabelStr(rawMetaLabels.phone, fallback.metaLabels.phone, 30),
+      address: metaLabelStr(rawMetaLabels.address, fallback.metaLabels.address, 30),
     },
     showIndexCol: bool(r.showIndexCol, fallback.showIndexCol),
     showUnitCol: bool(r.showUnitCol, fallback.showUnitCol),

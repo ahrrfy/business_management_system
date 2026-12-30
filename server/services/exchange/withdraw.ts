@@ -3,10 +3,11 @@ import { TRPCError } from "@trpc/server";
 import { eq } from "drizzle-orm";
 import { exchangeTransactions, receipts } from "../../../drizzle/schema";
 import { extractInsertId } from "../../lib/insertId";
-import { findIdempotentRefId, recordIdempotencyKey } from "../idempotency";
+import { checkIdempotency, idempotencyHash, recordIdempotencyKey } from "../idempotency";
 import { adjustExchangeBalanceIqd, postEntry } from "../ledgerService";
 import { createPostingIntent, creditLine, debitLine } from "../accounting/postingEngine";
-import { money, round2, toDbMoney } from "../money";
+import { money, round2, toDateStr, toDbMoney } from "../money";
+import { computeSignature, nextVoucherNumber } from "../voucher/helpers";
 import { withTx, type Actor } from "../tx";
 import { lockCashSourceForUpdate } from "../cash/cashAvailability";
 import { lockBranchMonthCloseGate } from "../reports/monthCloseGate";
@@ -28,9 +29,22 @@ export interface WithdrawInput {
 
 /** سحب IQD إلى الخزينة، أو استلام USD مادي من control الصيرفة ضمن الرصيد ذي الكلفة المحفوظة. */
 export async function withdrawFromExchange(input: WithdrawInput, actor: Actor): Promise<{ txnId: number; txnNumber: string }> {
+  const payloadHash = idempotencyHash({
+    exchangeHouseId: input.exchangeHouseId,
+    branchId: input.branchId,
+    amount: toDbMoney(round2(input.amount)),
+    currency: input.currency ?? "IQD",
+    notes: input.notes?.trim() ?? null,
+  });
   return withTx(async (tx) => {
     if (input.clientRequestId) {
-      const existing = await findIdempotentRefId(tx, "exchange.withdraw", input.clientRequestId);
+      const existing = await checkIdempotency(
+        tx,
+        "exchange.withdraw",
+        input.clientRequestId,
+        payloadHash,
+        { requireStoredHash: false },
+      );
       if (existing != null) {
         const t = (await tx.select().from(exchangeTransactions).where(eq(exchangeTransactions.id, existing)).limit(1))[0];
         return { txnId: existing, txnNumber: t?.txnNumber ?? "" };
@@ -118,7 +132,7 @@ export async function withdrawFromExchange(input: WithdrawInput, actor: Actor): 
       });
 
       if (input.clientRequestId) {
-        await recordIdempotencyKey(tx, "exchange.withdraw", input.clientRequestId, txnId);
+        await recordIdempotencyKey(tx, "exchange.withdraw", input.clientRequestId, txnId, payloadHash);
       }
       return { txnId, txnNumber };
     }
@@ -131,6 +145,9 @@ export async function withdrawFromExchange(input: WithdrawInput, actor: Actor): 
       });
     }
 
+    const now = new Date();
+    const voucherDate = toDateStr(now);
+    const voucherNumber = await nextVoucherNumber(tx, "RECEIPT", input.branchId);
     const recRes = await tx.insert(receipts).values({
       branchId: input.branchId,
       shiftId: null,
@@ -138,13 +155,36 @@ export async function withdrawFromExchange(input: WithdrawInput, actor: Actor): 
       amount: toDbMoney(amount),
       paymentMethod: "CASH",
       cashBucket: "TREASURY",
+      voucherNumber,
+      voucherDate: new Date(`${voucherDate}T00:00:00.000Z`),
       status: "COMPLETED",
       approvalStatus: "APPROVED",
+      approvedBy: actor.userId,
+      approvedAt: now,
       partyType: "OTHER",
+      counterpartyName: house.name,
       description: `سحب من الصيرفة «${house.name}»`,
+      internalNote: `EXCHANGE_WITHDRAW_IQD:${input.exchangeHouseId}`,
       createdBy: actor.userId,
     });
     const receiptId = extractInsertId(recRes);
+    await tx
+      .update(receipts)
+      .set({
+        signatureHash: computeSignature({
+          id: receiptId,
+          amount: toDbMoney(amount),
+          partyType: "OTHER",
+          partyId: null,
+          paymentMethod: "CASH",
+          voucherDate,
+          voucherNumber,
+          createdBy: actor.userId,
+          approvedBy: actor.userId,
+          branchId: input.branchId,
+        }),
+      })
+      .where(eq(receipts.id, receiptId));
 
     await adjustExchangeBalanceIqd(tx, input.exchangeHouseId, amount.negated());
     const balIqdAfter = availIqd.minus(amount);
@@ -204,7 +244,7 @@ export async function withdrawFromExchange(input: WithdrawInput, actor: Actor): 
     });
 
     if (input.clientRequestId) {
-      await recordIdempotencyKey(tx, "exchange.withdraw", input.clientRequestId, txnId);
+      await recordIdempotencyKey(tx, "exchange.withdraw", input.clientRequestId, txnId, payloadHash);
     }
     return { txnId, txnNumber };
   });

@@ -1,8 +1,10 @@
+import Decimal from "decimal.js";
 import { useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import type { RouterInputs } from "@/lib/trpc";
-import { fmt } from "@/lib/money";
+import { D, fmt, round2 } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
+import type { CompanyStatementLinePrintRow } from "@/lib/printing/printCompanyStatementReceipt";
 import {
   printInvoicePaymentReceipt,
   type InvoicePaymentReceiptData,
@@ -64,6 +66,10 @@ export function useCollectMutations(p: UseCollectMutationsParams) {
     window: Window | null;
     companyName: string;
     deductionsTotal: string;
+    declaredDeductions: string;
+    computedFees: string;
+    payoutFees: string;
+    lines: CompanyStatementLinePrintRow[];
     notes?: string;
     statementConsignmentCount: number;
   } | null>(null);
@@ -124,7 +130,11 @@ export function useCollectMutations(p: UseCollectMutationsParams) {
       workflowConfirmPrintContext.current = null;
       try { if (win && !win.closed) win.close(); } catch { /* noop */ }
       p.acceptedGroups.current.clear();
-      notify.err(error, "تعذر إثبات التسليم؛ أعد المحاولة بنفس المسح");
+      const errCode = (error as { data?: { code?: string } } | null)?.data?.code;
+      if (errCode === "CONFLICT") {
+        p.refetchAll();
+      }
+      notify.err(error, "تعذر إثبات التسليم؛ أعد المسح للحصول على أحدث حالة للشحنة");
     },
   });
 
@@ -138,7 +148,24 @@ export function useCollectMutations(p: UseCollectMutationsParams) {
         receipt: { ...r, branchId: context?.branchId ?? p.branchId, shiftId: context?.shiftId ?? p.shiftId },
       };
       setLastRemittance(saved);
-      notify.ok("تم توريد نقد جهة التوصيل إلى الدرج — " + r.remittanceNumber, "صاف " + fmt(r.netRemitted) + " د.ع");
+      const netD = round2(D(r.netRemitted ?? 0));
+      const cashD = r.cashRemitted != null ? round2(D(r.cashRemitted)) : r.paymentMethod === "CARD" ? D(0) : netD;
+      const cardD = r.cardRemitted != null ? round2(D(r.cardRemitted)) : r.paymentMethod === "CARD" ? netD : D(0);
+      const effectiveShiftId = context?.shiftId ?? p.shiftId;
+      const isCardOnly = r.paymentMethod === "CARD" || (cardD.gt(0) && !cashD.gt(0));
+      const isSplit = r.paymentMethod === "MIXED" || (cashD.gt(0) && cardD.gt(0));
+      if (!netD.gt(0)) {
+        notify.ok("تم تسجيل سند التوريد — " + r.remittanceNumber, "بلا قبض نقدي (صافي التسوية 0 د.ع)");
+      } else if (isCardOnly) {
+        notify.ok("تم تسجيل التوريد والتحصيل بالبطاقة — " + r.remittanceNumber, "بطاقة مصرفية " + fmt(netD.toFixed(2)) + " د.ع");
+      } else if (isSplit) {
+        const cashDest = effectiveShiftId != null ? "دخل الدرج" : "أودع في الخزينة";
+        notify.ok("تم تسجيل التوريد المقسّم — " + r.remittanceNumber, `${cashDest} ${fmt(cashD.toFixed(2))} د.ع + بطاقة ${fmt(cardD.toFixed(2))} د.ع`);
+      } else if (effectiveShiftId == null) {
+        notify.ok("تم تسجيل التوريد إلى الخزينة — " + r.remittanceNumber, "أودع في الخزينة " + fmt(netD.toFixed(2)) + " د.ع");
+      } else {
+        notify.ok("تم توريد نقد جهة التوصيل إلى الدرج — " + r.remittanceNumber, "صاف " + fmt(r.netRemitted) + " د.ع");
+      }
       void printSavedRemittance(saved, context?.window ?? null, r.idempotentReplay);
       p.setSelectedCourierShipments([]);
       p.setPendingRemittance(null);
@@ -162,6 +189,27 @@ export function useCollectMutations(p: UseCollectMutationsParams) {
     onSuccess: (r) => {
       const context = statementPrintContext.current;
       statementPrintContext.current = null;
+      const collectedD = round2(D(r.collectedTotal ?? 0));
+      const realFeesD = round2(D(r.feesTotal ?? 0));
+      const netD = round2(D(r.netRemitted ?? 0));
+      const computedD = context
+        ? round2(D(context.computedFees || 0))
+        : realFeesD;
+      const extraDeductionsD =
+        r.deductionsTotal != null
+          ? round2(Decimal.max(0, D(r.deductionsTotal)))
+          : round2(Decimal.max(0, collectedD.minus(realFeesD).minus(netD)));
+      const remainingFeeDueD =
+        r.unpaidFeesRemaining != null
+          ? round2(Decimal.max(0, D(r.unpaidFeesRemaining)))
+          : r.remittanceId == null && r.earnedFeesTotal != null
+            ? round2(Decimal.max(0, D(r.earnedFeesTotal)))
+            : round2(
+                Decimal.max(
+                  D(context?.payoutFees ?? 0),
+                  Decimal.max(0, computedD.minus(realFeesD)),
+                ),
+              );
       const saved: SavedCompanyStatementPrint = {
         branchId: context?.branchId ?? p.branchId,
         receipt: {
@@ -171,7 +219,16 @@ export function useCollectMutations(p: UseCollectMutationsParams) {
           deliveriesConfirmed: r.deliveriesConfirmed,
           collectedTotal: r.collectedTotal,
           feesTotal: r.feesTotal,
-          deductionsTotal: r.feesTotal ?? context?.deductionsTotal,
+          extraDeductionsTotal: extraDeductionsD.toFixed(2),
+          deductionsTotal: round2(realFeesD.plus(extraDeductionsD)).toFixed(2),
+          ...(remainingFeeDueD.gt(0)
+            ? { remainingFeeDueToCompany: remainingFeeDueD.toFixed(2) }
+            : {}),
+          ...((r as { feeTopupPaid?: string | null }).feeTopupPaid &&
+          D((r as { feeTopupPaid?: string | null }).feeTopupPaid ?? 0).gt(0)
+            ? { feeTopupPaid: round2(D((r as { feeTopupPaid?: string | null }).feeTopupPaid!)).toFixed(2) }
+            : {}),
+          ...(context?.lines?.length ? { lines: context.lines } : {}),
           netRemitted: r.netRemitted,
           cashRemitted: r.cashRemitted,
           cardRemitted: r.cardRemitted,

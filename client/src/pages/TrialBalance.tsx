@@ -357,8 +357,10 @@ export default function TrialBalance() {
       })),
       summary: [
         { label: "افتتاح مدين / دائن", value: `${fmtAr(report.totals.openingDebit)} / ${fmtAr(report.totals.openingCredit)}` },
-        { label: "حركة مدين / دائن", value: `${fmtAr(report.totals.periodDebit)} / ${fmtAr(report.totals.periodCredit)}` },
-        { label: "ختام مدين / دائن", value: `${fmtAr(report.totals.closingDebit)} / ${fmtAr(report.totals.closingCredit)}`, large: true, bold: true },
+        { label: "حركة مدين", value: fmtAr(report.totals.periodDebit) },
+        { label: "حركة دائن", value: fmtAr(report.totals.periodCredit) },
+        { label: "ختام مدين", value: fmtAr(report.totals.closingDebit), large: true, bold: true },
+        { label: "ختام دائن", value: fmtAr(report.totals.closingCredit) },
       ],
     });
   }

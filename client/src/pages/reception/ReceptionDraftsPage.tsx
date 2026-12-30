@@ -10,7 +10,9 @@ import { ACTION_LABELS } from "@shared/actionLabels";
  * - معاينة بنود الطلب وإيصالات العرابين ورد العربون أو إلغاء المسودة.
  */
 import { useMemo, useState } from "react";
-import { AlertTriangle, Archive, Banknote, Calendar, Clock, ExternalLink, Eye, Phone, RefreshCw, Trash2, User, X } from "lucide-react";
+import { AlertTriangle, Archive, Banknote, Calendar, Clock, ExternalLink, Eye, Phone, Printer, RefreshCw, Trash2, User, X } from "lucide-react";
+import { printDraftTicket } from "@/lib/printing/draftTicket";
+import { fmtBaghdadDate } from "@/lib/date";
 import { trpc, type RouterInputs, type RouterOutputs } from "@/lib/trpc";
 import StationPageHeader from "@/components/StationPageHeader";
 import { Button } from "@/components/ui/button";
@@ -561,15 +563,43 @@ export function DraftDetailsModal({
               </span>
             )}
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="إغلاق تفاصيل المسودة"
-            title="إغلاق"
-            className="rounded-lg p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-          >
-            <X className="size-5" />
-          </button>
+          <div className="flex items-center gap-2">
+            {draft && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 gap-1 px-2 text-xs"
+                onClick={() => {
+                  void printDraftTicket({
+                    draftNumber: draft.draftNumber ?? `DRF-${draft.id}`,
+                    date: fmtBaghdadDate(draft.createdAt ?? new Date()),
+                    contactName: draft.contactName ?? null,
+                    contactPhone: draft.contactPhone ?? null,
+                    items: (draft.lines ?? []).map((ln: { productName?: string; name?: string; quantity?: string | number; total?: string | number }) => ({
+                      name: ln.productName ?? ln.name ?? "صنف",
+                      quantity: ln.quantity ?? 1,
+                      total: String(ln.total ?? 0),
+                    })),
+                    total: draft.total ?? 0,
+                  }).then((res) => {
+                    if (!res.ok) notifyPrintFailure(res);
+                  });
+                }}
+              >
+                <Printer aria-hidden className="size-3.5" /> تذكرة 80مم
+              </Button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="إغلاق تفاصيل المسودة"
+              title="إغلاق"
+              className="rounded-lg p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <X className="size-5" />
+            </button>
+          </div>
         </div>
 
         {/* محتوى النافذة */}

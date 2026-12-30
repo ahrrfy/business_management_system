@@ -71,7 +71,10 @@ export const walletsRouter = router({
       z.object({
         walletId: z.number().int().positive(),
         amount: positiveMoneyString,
-        paymentMethod: z.enum(["CASH", "TRANSFER"]),
+        paymentMethod: z.enum(["CASH", "TRANSFER", "CREDIT"]).optional(),
+        fundingSource: z.enum(["TREASURY", "DRAWER", "TRANSFER", "CREDIT"]).optional(),
+        cashBucket: z.enum(["TREASURY", "DRAWER"]).optional(),
+        shiftId: z.number().int().positive().nullish(),
         /** مرجع الحوالة من كشف البنك — إلزاميّ للتحويل (نظير السحب). */
         referenceNumber: z.string().trim().max(100).nullish(),
         clientRequestId: z.string().min(8).max(80),
@@ -98,7 +101,7 @@ export const walletsRouter = router({
       withTx((tx) => walletOpsService.withdraw(tx, input, actorOf(ctx))),
     ),
 
-  /** طلب تعديل — لا يمسّ الرصيد؛ يعتمده مديرٌ **آخر** (SOD). */
+  /** طلب تعديل — لا يمسّ الرصيد لغير المالك؛ المالك يعتمده ويغلق فرق المطابقة فوراً. */
   requestAdjustment: digitalCardsManagerProcedure
     .input(
       z.object({
@@ -107,6 +110,8 @@ export const walletsRouter = router({
         direction: z.enum(["IN", "OUT"]),
         reason: z.string().min(3).max(300),
         clientRequestId: z.string().min(8).max(80),
+        reconciliationId: z.number().int().positive().nullish(),
+        supersedePending: z.boolean().optional(),
       }),
     )
     .mutation(async ({ input, ctx }) =>
@@ -114,7 +119,12 @@ export const walletsRouter = router({
     ),
 
   approveAdjustment: digitalCardsManagerProcedure
-    .input(z.object({ transactionId: z.number().int().positive() }))
+    .input(
+      z.object({
+        transactionId: z.number().int().positive(),
+        reconciliationId: z.number().int().positive().nullish(),
+      }),
+    )
     .mutation(async ({ input, ctx }) =>
       withTx((tx) => walletOpsService.approveAdjustment(tx, input, actorOf(ctx))),
     ),
@@ -123,6 +133,21 @@ export const walletsRouter = router({
     .input(z.object({ transactionId: z.number().int().positive(), reason: z.string().max(300).nullish() }))
     .mutation(async ({ input, ctx }) =>
       withTx((tx) => walletOpsService.rejectAdjustment(tx, input, actorOf(ctx))),
+    ),
+
+  withdrawAdjustment: digitalCardsManagerProcedure
+    .input(z.object({ transactionId: z.number().int().positive(), reason: z.string().max(300).nullish() }))
+    .mutation(async ({ input, ctx }) =>
+      walletOpsService.withdrawAdjustmentWithTx(input, actorOf(ctx)),
+    ),
+
+  pendingAdjustments: digitalCardsAdminReadProcedure
+    .input(z.object({ walletId: z.number().int().positive().optional() }).optional())
+    .query(async ({ input, ctx }) =>
+      walletOpsService.listPendingAdjustmentsWithDb({
+        walletId: input?.walletId,
+        branchId: scopedBranchOf(ctx),
+      }),
     ),
 
   statement: digitalCardsAdminReadProcedure
@@ -204,6 +229,7 @@ export const walletsRouter = router({
         reconciliationId: z.number().int().positive(),
         reason: z.string().trim().min(5).max(300),
         allowRecount: z.boolean().optional(),
+        cancelPendingAdjustment: z.boolean().optional(),
       }),
     )
     .mutation(async ({ input, ctx }) =>

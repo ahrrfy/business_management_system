@@ -40,6 +40,7 @@ export const UNIT_TEST_FILES: string[] = [
   "server/services/__tests__/automaticAuditContract.test.ts",
   "shared/__tests__/studioEmployeePermissions.test.ts",
   "client/src/components/delivery/workflow/workflowScanReset.test.tsx",
+  "client/src/components/delivery/TrackingBarcodeInput.test.tsx",
   "client/src/pages/reception/ReceptionWorkflowPage.reset.test.tsx",
   "client/src/components/delivery/workflow/__tests__/aftercareResetRecovery.test.tsx",
   "client/src/components/delivery/workflow/__tests__/aftercareWorkspaceReset.test.tsx",
@@ -967,6 +968,8 @@ export const UNIT_TEST_FILES: string[] = [
   "server/services/__tests__/wave5bFulfillmentAftercare.unit.test.ts",
   "server/services/__tests__/wave5cSupplyStore.unit.test.ts",
   "client/src/components/delivery/__tests__/deliveryFeeSwitchAndReceipt.unit.test.ts",
+  "client/src/lib/printing/__tests__/partitionCRemediation.test.ts",
+  "server/services/__tests__/pkg1RbacAuth2faPrintParity.unit.test.ts",
 ];
 
 export default defineConfig({

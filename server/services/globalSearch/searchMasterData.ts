@@ -145,6 +145,8 @@ async function searchProducts(
   if (kind === "PHONE" || kind === "DOC_NUMBER") return []; // المنتجات لا تُطابِق هاتفاً ولا رقم وثيقة
 
   const like_ = `%${escLike(query)}%`;
+  const normQuery = normalizeSearchText(query);
+  const normLike = normQuery ? `%${escLike(normQuery)}%` : like_;
   const rows = await db
     .select({
       id: products.id,
@@ -155,10 +157,15 @@ async function searchProducts(
     .leftJoin(productVariants, eq(productVariants.productId, products.id))
     .where(and(
       eq(products.isActive, true),
-      or(sql`${products.name} LIKE ${like_} ESCAPE '!'`, sql`${productVariants.sku} LIKE ${like_} ESCAPE '!'`),
+      or(
+        sql`${products.searchNorm} LIKE ${normLike} ESCAPE '!'`,
+        sql`${products.name} LIKE ${like_} ESCAPE '!'`,
+        sql`${productVariants.sku} LIKE ${like_} ESCAPE '!'`,
+        sql`${productVariants.variantName} LIKE ${like_} ESCAPE '!'`,
+      ),
     ))
     .orderBy(asc(products.name), desc(products.id))
-    .limit(limit);
+    .limit(Math.min(limit * 5, 100));
 
   // dedupe بـid (المنتج له عدة متغيّرات).
   const seen = new Set<number>();
@@ -176,6 +183,7 @@ async function searchProducts(
       route: `/inventory?tab=products&q=${encodeURIComponent(query)}&focus=${r.id}`,
       rank: r.name.toLowerCase().startsWith(query.toLowerCase()) ? 1 : 2,
     });
+    if (out.length >= limit) break;
   }
   return out;
 }

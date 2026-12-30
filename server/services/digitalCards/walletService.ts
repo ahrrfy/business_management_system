@@ -4,10 +4,11 @@
  */
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import {
   digitalProviders,
   digitalWallets,
+  digitalWalletReconciliations,
   digitalWalletReservations,
   digitalWalletTransactions,
   branches,
@@ -240,6 +241,27 @@ export async function updateWallet(
           message: "لا يمكن تعطيل المحفظة وفيها حركة تنتظر الاعتماد",
         });
       }
+
+      const [openVariance] = await tx
+        .select({ id: digitalWalletReconciliations.id })
+        .from(digitalWalletReconciliations)
+        .where(
+          and(
+            eq(digitalWalletReconciliations.walletId, input.id),
+            eq(digitalWalletReconciliations.status, "VARIANCE_OPEN"),
+          ),
+        )
+        .limit(1);
+      if (openVariance) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "تعذّر تعطيل المحفظة الرقمية",
+            why: `يوجد فرق مطابقة مفتوح (#${openVariance.id}) على هذه المحفظة لم يُعالَج بعد`,
+            doThis: "عالج أو أغلق فرق المطابقة المفتوح من تبويب «عمليات تحتاج معالجة» قبل تعطيل المحفظة",
+          }),
+        });
+      }
     }
     set.isActive = input.isActive;
   }
@@ -280,6 +302,17 @@ export async function listWallets(db: DB, filters?: WalletFilters) {
       currentBalance: digitalWallets.currentBalance,
       reservedBalance: digitalWallets.reservedBalance,
       isActive: digitalWallets.isActive,
+      pendingAdjustmentsCount: sql<number>`(
+        SELECT COUNT(*) FROM digitalWalletTransactions dwt
+        WHERE dwt.walletId = ${digitalWallets.id}
+          AND dwt.type = 'ADJUSTMENT'
+          AND dwt.status = 'PENDING_APPROVAL'
+      )`,
+      openVarianceCount: sql<number>`(
+        SELECT COUNT(*) FROM digitalWalletReconciliations dwr
+        WHERE dwr.walletId = ${digitalWallets.id}
+          AND dwr.status = 'VARIANCE_OPEN'
+      )`,
       createdAt: digitalWallets.createdAt,
       updatedAt: digitalWallets.updatedAt,
     })
@@ -307,6 +340,17 @@ export async function getWallet(db: DB, id: number) {
       currentBalance: digitalWallets.currentBalance,
       reservedBalance: digitalWallets.reservedBalance,
       isActive: digitalWallets.isActive,
+      pendingAdjustmentsCount: sql<number>`(
+        SELECT COUNT(*) FROM digitalWalletTransactions dwt
+        WHERE dwt.walletId = ${digitalWallets.id}
+          AND dwt.type = 'ADJUSTMENT'
+          AND dwt.status = 'PENDING_APPROVAL'
+      )`,
+      openVarianceCount: sql<number>`(
+        SELECT COUNT(*) FROM digitalWalletReconciliations dwr
+        WHERE dwr.walletId = ${digitalWallets.id}
+          AND dwr.status = 'VARIANCE_OPEN'
+      )`,
       createdAt: digitalWallets.createdAt,
       updatedAt: digitalWallets.updatedAt,
     })

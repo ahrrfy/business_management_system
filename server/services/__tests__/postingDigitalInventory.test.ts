@@ -24,6 +24,7 @@ const EXACT_COMPONENT_PROFILES = new Set<PostingProfile>([
   "EXCHANGE_FX_LOSS",
   "EXCHANGE_DEPOSIT_IQD",
   "EXCHANGE_DEPOSIT_USD_CASH",
+  "EXCHANGE_SELL_USD_TO_IQD",
   "EXCHANGE_WITHDRAW_IQD",
   "EXCHANGE_WITHDRAW_USD_CASH",
   "EXCHANGE_FX_BUY",
@@ -81,6 +82,7 @@ function sourceAmounts(posting: PostingIntent) {
     case "ADJUST_EXCHANGE_CONTROL_RECLASS":
       return {};
     case "EXCHANGE_DEPOSIT_IQD":
+    case "EXCHANGE_SELL_USD_TO_IQD":
       return { amount: roleNet(lines, ["EXCHANGE_WALLET_IQD"]) };
     case "EXCHANGE_DEPOSIT_USD_CASH":
       return { amount: roleNet(lines, ["EXCHANGE_WALLET_USD"]) };

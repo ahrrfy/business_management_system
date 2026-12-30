@@ -697,8 +697,7 @@ export async function canActivate(options?: {
       row.partyType === "OTHER" &&
       row.voucherCategoryId == null &&
       row.invoiceId == null &&
-      row.voucherNumber == null &&
-      /^CH-[1-9]\d*-\d{8}-\d+$/.test(row.referenceNumber ?? ""),
+      /^CH-[1-9]\d*-\d{8}-\d+/.test(row.referenceNumber ?? ""),
   );
   const cashHandoverCandidateReceiptIdSet = new Set(
     cashHandoverCandidateRows.map((row) => Number(row.id)),
@@ -710,12 +709,18 @@ export async function canActivate(options?: {
           row.partyType === "OTHER" &&
           row.voucherCategoryId == null &&
           row.invoiceId == null &&
-          row.voucherNumber == null &&
           (/^VSS-(REF|IN|REV|OUT)-/.test(row.referenceNumber ?? "") ||
-            /^CV-[1-9]\d*-[A-Z]+$/.test(row.referenceNumber ?? "") ||
+            /^CV-[1-9]\d*(?:-[A-Z]+)?$/.test(row.referenceNumber ?? "") ||
             /^SHR-[1-9]\d*-/.test(row.referenceNumber ?? "") ||
             /^CANCEL-TF-/.test(row.referenceNumber ?? "") ||
-            /^CBS-[1-9]\d*-/.test(row.referenceNumber ?? "")),
+            /^(?:CANCEL-)?CT-/.test(row.referenceNumber ?? "") ||
+            /^CD-/.test(row.referenceNumber ?? "") ||
+            /^COMM-RUN-/.test(row.referenceNumber ?? "") ||
+            /^(?:CBS|TBS)-[1-9]\d*-/.test(row.referenceNumber ?? "") ||
+            /^CBS-REV-/.test(row.referenceNumber ?? "") ||
+            /^REV-PROOF-/.test(row.referenceNumber ?? "") ||
+            /^DWDD-/.test(row.referenceNumber ?? "") ||
+            /^EXCHANGE_WITHDRAW_IQD:/.test(row.internalNote ?? "")),
       )
       .map((row) => Number(row.id)),
   );

@@ -109,7 +109,7 @@ export interface CollectScanPreviewCardProps {
     isPending: boolean;
     mutate: (
       input: RouterInputs["delivery"]["workflow"]["confirmDelivery"],
-      opts?: { onSuccess?: () => void },
+      opts?: { onSuccess?: () => void; onError?: (err: unknown) => void },
     ) => void;
   };
   onNavigateToDispatchBarcode?: (raw: string) => void;
@@ -248,6 +248,12 @@ export function CollectScanPreviewCard(p: CollectScanPreviewCardProps) {
                         p.acceptedGroups.current.delete(pendingCustomerCollection.groupKey);
                       }
                       p.setPendingCustomerCollection(null);
+                    },
+                    onError: (err) => {
+                      const code = (err as { data?: { code?: string } } | null)?.data?.code;
+                      if (code === "CONFLICT") {
+                        p.setPendingCustomerCollection(null);
+                      }
                     },
                   },
                 );

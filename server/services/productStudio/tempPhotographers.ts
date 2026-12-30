@@ -272,7 +272,18 @@ export async function createTemporaryStudioPhotographer(
   }
   const code = generateSimpleTemporaryCode();
   const passwordHash = await hashPassword(code);
-  const branchId = Number(actor.branchId ?? 1);
+  const resolvedBranchId = actor.branchId != null ? Number(actor.branchId) : null;
+  if (resolvedBranchId == null) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: appErrorMessage({
+        what: "تعذّر إصدار حساب مصوّر مؤقت",
+        why: "حسابك غير مرتبط بفرع مُسنَد ولا يُسمح بالإسناد الصامت لفرع افتراضي",
+        doThis: "أسنِد فرعاً لحسابك أو استخدم حساب مدير فرع لإصدار المصوّر المؤقت",
+      }),
+    });
+  }
+  const branchId = resolvedBranchId;
 
   for (let insertAttempt = 0; insertAttempt < 8; insertAttempt++) {
     const username = await generateSimpleStudioUsername(insertAttempt);

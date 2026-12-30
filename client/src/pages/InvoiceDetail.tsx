@@ -32,6 +32,7 @@ import { invoiceToReceipt } from "@/lib/printing/invoiceReceipt";
 import { invoiceToShippingLabel } from "@/lib/printing/invoiceShippingLabel";
 import { preopenShippingLabelWindow, printShippingLabel } from "@/lib/printing/shippingLabel";
 import { invoiceDetailPrintData } from "@/lib/printing/invoiceDetailPrintData";
+import { fetchDigitalReceiptDetails, formatActiveDigitalWhatsAppSuffix, hasAnyDigitalInvoiceLine, isPureDigitalInvoice, mapSaleDetailsToDigitalReceiptDetails, withCreditFallbackOnReceiptSource, withInvoiceDateOnDigitalDetails, type DigitalReceiptDetail } from "@/lib/printing/digitalReceiptLines";
 import { D, fmt, round2 } from "@/lib/money";
 import { InvoiceCancelCashSourcePicker, InvoiceCancelProvenanceBanner, resolveDefaultCancelMethod, useInvoiceCancelCashSource } from "@/components/invoice/QuickCancelInvoiceDialog";
 import { resolvePrintedExtraChargesTotals, type InvoiceExtraChargesSummary } from "@shared/checkoutCharges";
@@ -57,7 +58,7 @@ import { InvoiceCostProfitCard } from "@/components/invoice/InvoiceCostProfitCar
 import { InvoicePaymentRailMeta } from "@/components/invoice/InvoicePaymentRailMeta";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useParams, useSearch } from "wouter";
-import { ArrowLeftRight, ChevronDown, Download, FileText, FileWarning, Package, Pencil, Printer, RotateCcw, Truck } from "lucide-react";
+import { ArrowLeftRight, ChevronDown, CreditCard, Download, FileText, FileWarning, Package, Pencil, Printer, RotateCcw, Truck } from "lucide-react";
 import { SalesReturnDrawer } from "@/components/invoice/SalesReturnDrawer";
 import { downloadOfficialPdf } from "@/lib/exportPdf";
 import { notify, notifyPrintFailure } from "@/lib/notify";
@@ -246,7 +247,7 @@ export default function InvoiceDetail() {
   // نُخفي لوحة «تسديد دفعة» عمّن يرفضه الخادم (محاسب/مدقّق/مندوب: sales=READ) بدل عرض نموذج يفشل
   // بـ403 — بنفس دالة الخادم moduleAccessAllowed (لا قائمة أدوار حرفية) ⇒ لا تباعُد.
   const me = trpc.auth.me.useQuery();
-  const { canFirstPrint, canReprint, canOpenStatement, canOpenVouchers, canCorrectInvoice, canReadCorrectionHistory, canLookupFullCorrection, canFullReissue, canRecordPayment, canInitiatePayment, canConfirmPayment, canReadDigital, canCancelInvoice, canCancelUnpaidCodInvoice, canDispatch, canCancelAssignment, canReverseWorkOrder, canRequestDueDateChange, canReturnInvoice, canDownloadPdf } = useInvoiceActionPermissions(me.data);
+  const { canFirstPrint, canReprint, canOpenStatement, canOpenVouchers, canCorrectInvoice, canReadCorrectionHistory, canLookupFullCorrection, canFullReissue, canRecordPayment, canInitiatePayment, canConfirmPayment, canReadDigital, canReadDigitalSaleDetails, canCancelInvoice, canCancelUnpaidCodInvoice, canDispatch, canCancelAssignment, canReverseWorkOrder, canRequestDueDateChange, canReturnInvoice, canDownloadPdf } = useInvoiceActionPermissions(me.data);
   const splitTender = useSplitTender({ branchId: inv.data?.branchId, ownerId: me.data?.id, sessionKey: `invoice-detail:${invoiceId}:${clientRequestId}`, channel: "SALES_COLLECTION", canConfirm: Boolean(canInitiatePayment && canConfirmPayment), disabled: !inv.data?.branchId || !canRecordPayment });
   const cancelData = inv.data;
   const cancelByMethod = (cancelData as { refundableByMethod?: Record<string, string> } | undefined)?.refundableByMethod ?? {};
@@ -297,33 +298,26 @@ export default function InvoiceDetail() {
   // ش١٠: لقطات الكروت الرقمية للفاتورة — بدونها تفقد **إعادة** الطباعة مراجع الكروت وبيانات
   // الطالب التي طُبعت أوّل مرّة (الإيصال الأصلي يأخذها من ردّ `finalize`). محجوبة خلف صلاحية
   // الوحدة بنفس دالة الخادم فلا يُطلق مَن لا يملكها نداءً يعود بـ403.
-  const digitalPrint = trpc.digitalCards.sales.printDetails.useQuery(
-    { invoiceId },
-    { enabled: Number.isFinite(invoiceId) && canReadDigital, retry: false },
-  );
+  const digitalCardsSectionRef = useRef<HTMLDivElement | null>(null);
+  const digitalPrint = trpc.digitalCards.sales.printDetails.useQuery({ invoiceId }, { enabled: Number.isFinite(invoiceId) && canReadDigital, retry: false });
+  const digitalSaleFallback = trpc.digitalCards.sales.saleDetails.useQuery({ invoiceId }, { enabled: Number.isFinite(invoiceId) && !canReadDigital && canReadDigitalSaleDetails, retry: false });
 
-  if (inv.isLoading)
-    return (
-      <div className="p-10 text-center text-muted-foreground">
-        {ACTION_LABELS.loading}
-      </div>
-    );
-  if (inv.isError)
-    return (
-      <ErrorState
-        message={`تعذّر تحميل الفاتورة: ${inv.error.message}`}
-        onRetry={() => void inv.refetch()}
-      />
-    );
-  if (!inv.data)
-    return (
-      <div className="p-10 text-center text-muted-foreground">
-        الفاتورة غير موجودة.
-      </div>
-    );
+  useEffect(() => {
+    if (!inv.data || typeof window === "undefined" || window.location.hash !== "#invoice-digital-cards-section") return;
+    const timer = setTimeout(() => digitalCardsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+    return () => clearTimeout(timer);
+  }, [inv.data, digitalPrint.data, digitalSaleFallback.data]);
+
+  if (inv.isLoading) return <div className="p-10 text-center text-muted-foreground">{ACTION_LABELS.loading}</div>;
+  if (inv.isError) return <ErrorState message={`تعذّر تحميل الفاتورة: ${inv.error.message}`} onRetry={() => void inv.refetch()} />;
+  if (!inv.data) return <div className="p-10 text-center text-muted-foreground">الفاتورة غير موجودة.</div>;
   const data = inv.data;
-  const canPrintShippingLabel = !["CANCELLED", "RETURNED", "SUPERSEDED"].includes(data.status)
-    && !["DELIVERED", "CANCELLED"].includes(data.onlineOrderStatus ?? "");
+  const currentDigitalPrintDetails = digitalPrint.data
+    ? withInvoiceDateOnDigitalDetails(digitalPrint.data, data.invoiceDate)
+    : mapSaleDetailsToDigitalReceiptDetails(digitalSaleFallback.data, data.invoiceDate);
+  const allLinesDigital = isPureDigitalInvoice(data, currentDigitalPrintDetails);
+  const hasDigitalLines = hasAnyDigitalInvoiceLine(data, currentDigitalPrintDetails);
+  const canPrintShippingLabel = !allLinesDigital && !["CANCELLED", "RETURNED", "SUPERSEDED"].includes(data.status) && !["DELIVERED", "CANCELLED"].includes(data.onlineOrderStatus ?? "");
   const { goodsRemaining, remaining, combinedTotal, combinedPaid, hasExtraCharges } = resolveInvoiceObligation(data);
   const normalizedPayAmount = round2(D(payAmount || "0")).toFixed(2);
   const externalNeeded = payMethod !== "CASH" && D(payAmount || "0").gt(0);
@@ -335,6 +329,7 @@ export default function InvoiceDetail() {
   const canPay = (!isDeadInvoice(data.status) || (data.status === "RETURNED" && D(data.extraCharges?.unpaidAmount ?? "0").gt(0))) && remaining.gt(0);
   // الإلغاء صار طلباً صفري الأثر؛ موظف sales=FULL يطلب، ومديرٌ مستقل يعتمد وينفّذ.
   const canDispatchInvoice =
+    !allLinesDigital &&
     canDispatch &&
     (!data.consignmentNumber ||
       data.consignmentStatus === "CANCELLED" ||
@@ -343,7 +338,7 @@ export default function InvoiceDetail() {
     data.status !== "RETURNED" &&
     data.status !== "SUPERSEDED" &&
     data.sourceType !== "ONLINE";
-  const canSwitchDelivery = canSwitchInvoiceDelivery(me.data, data);
+  const canSwitchDelivery = !allLinesDigital && canSwitchInvoiceDelivery(me.data, data);
   const canCancelDelivery =
     canCancelAssignment &&
     data.consignmentId != null &&
@@ -367,6 +362,7 @@ export default function InvoiceDetail() {
   // Backend `cancelSaleInTx` (`server/services/sale/cancel.ts`) guards `goodsAlreadyFullyReturned`:
   // on a `RETURNED` invoice with unreturned extra charges, it skips merchandise reversal and cancels/refunds ONLY the remaining extra charges.
   const isCancellable =
+    !hasDigitalLines &&
     data.status !== "CANCELLED" &&
     (data.status !== "RETURNED" || hasRemainingExtraCharges) &&
     data.status !== "SUPERSEDED" &&
@@ -405,9 +401,7 @@ export default function InvoiceDetail() {
   // ⭐ قرار المالك (١٧/٨/٢٦): رُفع شرط `paidAmount == 0`. كان مرآةً لحظر الخادم، وأثرُه أنّ
   //    **كل فاتورة استقبالٍ عليها عربون لا يظهر لها زرّ تصحيحٍ إطلاقاً** — وهو جوهر الشكوى.
   //    الآن المقبوض يُنقل للمصحّحة كما هو، والفرق الزائد يُردّ نقداً أو يُرصَّد (correct.ts خطوة ⑨).
-  const canFullCorrect =
-    canFullReissue &&
-    fullCorrectionEligibility.data?.canCorrect === true;
+  const canFullCorrect = !hasDigitalLines && canFullReissue && fullCorrectionEligibility.data?.canCorrect === true;
 
   function openCorrection() {
     setCorrectionNotes(splitDocumentNotes(data.notes).notes);
@@ -481,36 +475,24 @@ export default function InvoiceDetail() {
     }
   }
 
+  const resolveDigitalDetailsForPrint = async (): Promise<DigitalReceiptDetail[]> =>
+    currentDigitalPrintDetails.length > 0
+      ? currentDigitalPrintDetails
+      : fetchDigitalReceiptDetails(utils.digitalCards.sales, { invoiceId, invoiceDate: data.invoiceDate, canReadDigital, canReadDigitalSaleDetails });
+
   async function reprintThermal() {
     if (printBusy || !canRetryThermal) return;
     reservePrintWindow();
     setPrintingReceipt(true);
     try {
       const attempt = await authorizePrintAttempt("THERMAL");
-      const result = await printReceipt({
-        ...invoiceToReceipt(data),
-        digitalDetails: digitalPrint.data?.length ? digitalPrint.data : null,
-      });
+      const digitalForPrint = await resolveDigitalDetailsForPrint();
+      const result = await printReceipt({ ...invoiceToReceipt(withCreditFallbackOnReceiptSource(data)), digitalDetails: digitalForPrint.length ? digitalForPrint : null }, { openDrawer: false });
       if (result.ok) completeInvoicePrintAttempt(attempt);
-      if (!result.ok) {
-        notify.err("تعذّرت الطباعة", "حجب المتصفح نافذة الطباعة البديلة؛ اسمح بالنوافذ المنبثقة ثم أعد المحاولة",
-        );
-      } else if (result.via === "server") {
-        notify.ok(
-          "تمت إعادة الطباعة",
-          `أُرسلت الفاتورة ${data.invoiceNumber} إلى طابعة الكاشير`,
-        );
-      } else if (result.via === "thermal") {
-        notify.ok(
-          "تمت إعادة الطباعة الحرارية",
-          `أُرسلت الفاتورة ${data.invoiceNumber} إلى الطابعة المربوطة`,
-        );
-      } else {
-        notify.warn(
-          "الطابعة المباشرة غير متاحة",
-          "افتُتحت نافذة الطباعة الحرارية البديلة",
-        );
-      }
+      if (!result.ok) notify.err("تعذّرت الطباعة", "حجب المتصفح نافذة الطباعة البديلة؛ اسمح بالنوافذ المنبثقة ثم أعد المحاولة");
+      else if (result.via === "server") notify.ok("تمت إعادة الطباعة", `أُرسلت الفاتورة ${data.invoiceNumber} إلى طابعة الكاشير`);
+      else if (result.via === "thermal") notify.ok("تمت إعادة الطباعة الحرارية", `أُرسلت الفاتورة ${data.invoiceNumber} إلى الطابعة المربوطة`);
+      else notify.warn("الطابعة المباشرة غير متاحة", "افتُتحت نافذة الطباعة الحرارية البديلة");
     } catch (e) {
       notify.err(e);
     } finally {
@@ -667,9 +649,10 @@ export default function InvoiceDetail() {
     if (!firstPrint) reservePrintWindow();
     setPrintingDocument(true);
     try {
-    const attempt = await authorizePrintAttempt("A4", !firstPrint);
-    const opened = await printInvoiceA4(invoiceDetailPrintData(data, taxSettings.data?.taxRegistrationNumber ?? null));
-    if (opened) completeInvoicePrintAttempt(attempt);
+      const attempt = await authorizePrintAttempt("A4", !firstPrint);
+      const digitalForPrint = await resolveDigitalDetailsForPrint();
+      const opened = await printInvoiceA4(invoiceDetailPrintData(data, taxSettings.data?.taxRegistrationNumber ?? null, digitalForPrint));
+      if (opened) completeInvoicePrintAttempt(attempt);
     } catch (cause) {
       notify.err(cause);
     } finally {
@@ -734,13 +717,18 @@ export default function InvoiceDetail() {
         backLabel="رجوع للمبيعات"
         actionsClassName="sm:w-full sm:shrink flex flex-wrap items-center gap-1.5"
         actions={<>
-          <FulfillmentSourceActions invoiceId={invoiceId} branchId={data.branchId} prepare={!["CANCELLED", "RETURNED", "SUPERSEDED"].includes(data.status)} aftercare={!["CANCELLED", "RETURNED", "SUPERSEDED"].includes(data.status)} />
+          <FulfillmentSourceActions invoiceId={invoiceId} branchId={data.branchId} prepare={!allLinesDigital && !["CANCELLED", "RETURNED", "SUPERSEDED"].includes(data.status)} aftercare={!allLinesDigital && !["CANCELLED", "RETURNED", "SUPERSEDED"].includes(data.status)} />
+          {allLinesDigital && (
+            <Button variant="outline" size="sm" onClick={() => digitalCardsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}>
+              <CreditCard aria-hidden className="size-4" /> قسم الكروت والبطاقات والاشتراكات
+            </Button>
+          )}
           <DocumentWhatsAppDialog
             kind="INVOICE" documentId={invoiceId} documentNumber={data.invoiceNumber} customerName={data.customerName} defaultPhone={data.customerPhone}
             autoOpen={new URLSearchParams(search).get("share") === "1"}
             fallbackMessage={buildInvoiceMessage({
               invoiceNumber: data.invoiceNumber, invoiceDate: String(data.invoiceDate), customerName: data.customerName,
-              items: data.items.map((it) => ({ productName: displayProductName(it), quantity: it.quantity, unitName: it.unitName, total: it.total })),
+              items: data.items.map((it) => ({ productName: `${displayProductName(it)}${formatActiveDigitalWhatsAppSuffix(it.id, currentDigitalPrintDetails, data.invoiceDate)}`, quantity: it.quantity, unitName: it.unitName, total: it.total })),
               total: hasExtraCharges ? combinedTotal : data.total, paidAmount: hasExtraCharges ? combinedPaid : data.paidAmount, returnedTotal: data.returnedTotal, remaining: remaining.toFixed(2), status: data.status,
             })}
           />
@@ -748,7 +736,7 @@ export default function InvoiceDetail() {
             label="نسخ الفاتورة" plain={data.invoiceNumber}
             whatsapp={formatInvoiceAsWhatsApp({
               number: data.invoiceNumber, date: data.invoiceDate, customer: data.customerName,
-              items: data.items.map((it) => ({ name: displayProductName(it), qty: it.quantity, unit: it.unitName, price: it.unitPrice, total: it.total })),
+              items: data.items.map((it) => ({ name: `${displayProductName(it)}${formatActiveDigitalWhatsAppSuffix(it.id, currentDigitalPrintDetails, data.invoiceDate)}`, qty: it.quantity, unit: it.unitName, price: it.unitPrice, total: it.total })),
               subtotal: data.subtotal, discount: data.discountAmount, tax: data.taxAmount, total: hasExtraCharges ? combinedTotal : data.total, paid: hasExtraCharges ? combinedPaid : data.paidAmount, remaining: remaining.toFixed(2),
             })}
           />
@@ -822,13 +810,16 @@ export default function InvoiceDetail() {
                 <Download aria-hidden className="size-4" />
                 تحميل / حفظ PDF
               </DropdownMenuItem>
-              <DropdownMenuItem disabled={printBusy || !canReprint} onClick={() => void printWarehouseSlip()}>
-                <Package aria-hidden className="size-4" />
-                سند تجهيز مخزني
-              </DropdownMenuItem>
+              {!allLinesDigital && (
+                <DropdownMenuItem disabled={printBusy || !canReprint} onClick={() => void printWarehouseSlip()}>
+                  <Package aria-hidden className="size-4" />
+                  سند تجهيز مخزني
+                </DropdownMenuItem>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
-          {canReturnInvoice &&
+          {!allLinesDigital &&
+            canReturnInvoice &&
             data.status !== "CANCELLED" &&
             (data.status !== "RETURNED" || hasRemainingExtraCharges) &&
             data.status !== "SUPERSEDED" &&
@@ -954,7 +945,9 @@ export default function InvoiceDetail() {
       <InvoiceCostProfitCard inv={data} user={me.data} />
 
       {/* ش١٢: الكروت الرقمية ومسار عكسها — لا تُعرض إن لم تكن الفاتورة تحوي كروتاً. */}
-      <InvoiceDigitalCards invoiceId={invoiceId} invoiceItems={data.items} />
+      <div id="invoice-digital-cards-section" ref={digitalCardsSectionRef} className="scroll-mt-4">
+        <InvoiceDigitalCards invoiceId={invoiceId} invoiceItems={data.items} />
+      </div>
 
       <Card>
         <CardHeader className="pb-3 flex flex-row flex-wrap items-center justify-between gap-2">

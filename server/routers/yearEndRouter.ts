@@ -18,6 +18,7 @@ import {
   listYearEndReopenRequests,
   rejectYearEndReopen,
   requestYearEndReopen,
+  withdrawYearEndReopenTx,
 } from "../services/yearEndService";
 import { logAuditTx } from "../services/auditService";
 
@@ -126,6 +127,21 @@ export const yearEndRouter = router({
                   requestPayloadHash: row.requestPayloadHash,
                 },
               });
+              if (row.status === "APPROVED") {
+                await logAuditTx(tx, ctx, {
+                  action: "yearEnd.reopen.approve",
+                  entityType: "yearEndReopenRequest",
+                  entityId: Number(row.id),
+                  newValue: {
+                    requestId: Number(row.id),
+                    snapshotId: Number(row.snapshotId),
+                    year: row.year,
+                    reversalEntryId: row.reversalEntryId == null ? null : Number(row.reversalEntryId),
+                    reopenEventId: row.reopenEventId == null ? null : Number(row.reopenEventId),
+                    autoApprovedByOwner: true,
+                  },
+                });
+              }
             }
             return row;
           }),
@@ -186,6 +202,29 @@ export const yearEndRouter = router({
           });
           return result;
         }),
+      ),
+    ),
+
+  withdrawReopen: reportsManagerProcedure
+    .use(requireAtomicPermission("treasury.period.reopen"))
+    .input(
+      z
+        .object({
+          requestId: z.number().int().positive(),
+          reason: z.string().trim().min(5).max(480),
+        })
+        .strict(),
+    )
+    .mutation(async ({ input, ctx }) =>
+      retryOnDeadlock(() =>
+        withdrawYearEndReopenTx(
+          {
+            requestId: input.requestId,
+            actorUserId: ctx.user.id,
+            reason: input.reason,
+          },
+          ctx,
+        ),
       ),
     ),
 });

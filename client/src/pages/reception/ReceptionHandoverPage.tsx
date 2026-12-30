@@ -5,20 +5,7 @@
  */
 import { useCallback, useRef, useState } from "react";
 
-import {
-  ArrowLeftRight,
-  BadgeDollarSign,
-  Banknote,
-  CheckCircle2,
-  CreditCard,
-  Package,
-  FileWarning,
-  Printer,
-  RotateCcw,
-  ScanLine,
-  User,
-  Wallet,
-} from "lucide-react";
+import { ArrowLeftRight, BadgeDollarSign, Banknote, CheckCircle2, CreditCard, Package, FileWarning, Printer, RotateCcw, ScanLine, User, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { D, fmt, fmtInt, round2 } from "@/lib/money";
@@ -155,12 +142,32 @@ export default function ReceptionHandoverPage() {
   const me = trpc.auth.me.useQuery();
   const branchId = useReceptionBranchId(me.data?.branchId);
   const { printAuthorizedDocument } = useInvoiceReceiptPrinter(me.data, me.data?.id);
-  const printHandoverInvoice = useCallback(async (invoiceId: number, reprint: boolean, win: Window | null) => {
+  const printHandoverInvoice = useCallback(async (invoiceId: number, reprint: boolean, win: Window | null, openDrawer = false): Promise<boolean> => {
     try {
       const inv = await utils.sales.get.fetch({ invoiceId });
-      if (!inv) { try { win?.close(); } catch { /* noop */ } return; }
-      await printAuthorizedDocument(invoiceId, "THERMAL", reprint, () => printReceipt(invoiceToReceipt(inv), { into: win }));
-    } catch { try { win?.close(); } catch { /* noop */ } }
+      if (!inv) {
+        try { if (win && !win.closed) win.close(); } catch { /* noop */ }
+        return false;
+      }
+      const res = await printAuthorizedDocument(
+        invoiceId,
+        "THERMAL",
+        reprint,
+        () =>
+          printReceipt(invoiceToReceipt(inv), {
+            into: win,
+            openDrawer: reprint ? false : openDrawer,
+          }),
+      );
+      if (!res.ok) {
+        try { if (win && !win.closed) win.close(); } catch { /* noop */ }
+        return false;
+      }
+      return true;
+    } catch {
+      try { if (win && !win.closed) win.close(); } catch { /* noop */ }
+      return false;
+    }
   }, [utils.sales.get, printAuthorizedDocument]);
   const { canReprint, canReturnInvoice, canCancelInvoice, canReverseWorkOrder } = useInvoiceActionPermissions(me.data);
   const { canOpenCancellation: canCancelWorkOrder } = workOrderDetailOperationAccess(me.data);
@@ -464,8 +471,9 @@ export default function ReceptionHandoverPage() {
       deliverPrintRef.current = null;
       if (snap) {
         const invId = Number((res as { invoiceId?: number } | null)?.invoiceId ?? 0);
+        const collectedCashNow = D(snap.amountPaid ?? 0).gt(0) && (snap.payments?.length ? snap.payments.some((p) => p.method === "CASH" && D(p.amount ?? 0).gt(0)) : snap.method === "CASH");
         if (invId > 0) {
-          void printHandoverInvoice(invId, false, snap.win);
+          void printHandoverInvoice(invId, false, snap.win, collectedCashNow);
         } else {
           const remAfter = round2(D(snap.order.salePrice).minus(D(snap.order.deposit ?? "0")).minus(D(snap.amountPaid)));
           void printInvoicePaymentReceipt(
@@ -566,9 +574,10 @@ export default function ReceptionHandoverPage() {
 
   const convertInvoiceToCreditMut = trpc.reception.convertHandoverInvoiceToCredit.useMutation({
     onSuccess: (res) => {
-      const invId = res.invoiceId;
-      const win = preopenDocumentWindow();
-      void printHandoverInvoice(invId, canReprint, win);
+      if (canReprint) {
+        const win = preopenDocumentWindow();
+        void printHandoverInvoice(res.invoiceId, true, win, false);
+      }
       advanceOrClearAfterHandover(
         null,
         `تم ترحيل متبقي الفاتورة #${res.invoiceNumber} (${fmt(res.remainingAmount)} د.ع) إلى ذمة العميل الآجل`,
@@ -603,7 +612,7 @@ export default function ReceptionHandoverPage() {
       win,
       order: scanned,
       amountPaid: "0.00",
-      method: "CASH",
+      method: "CREDIT",
       reference: null,
     };
     deliverMut.mutate({
@@ -750,9 +759,17 @@ export default function ReceptionHandoverPage() {
           clientRequestId: crypto.randomUUID(),
         } as Parameters<typeof collectInvoiceMut.mutate>[0]);
       } else {
-        const win = preopenDocumentWindow();
-        void printHandoverInvoice(scanned.id, canReprint, win);
-        advanceOrClearAfterHandover(null, "الفاتورة مسدّدة مسبقاً — تمت طباعة نسخة الوصل");
+        let printed = false;
+        if (canReprint) {
+          const win = preopenDocumentWindow();
+          printed = await printHandoverInvoice(scanned.id, true, win, false);
+        }
+        advanceOrClearAfterHandover(
+          null,
+          printed
+            ? "الفاتورة مسدّدة مسبقاً — تمت طباعة نسخة الوصل"
+            : "الفاتورة مسدّدة مسبقاً",
+        );
       }
     } else if (scanned.kind === "onlineOrder") {
       notify.err("طلبات المتجر تُسلَّم عبر مسار التوصيل لا التسليم المباشر");
@@ -1019,8 +1036,8 @@ export default function ReceptionHandoverPage() {
                       {scanned.kind === "invoice" ? "هذه الفاتورة مسدّدة ومسلّمة مسبقاً." : "هذا الطلب مُسلَّم ومسدّد بالكامل."}
                     </p>
                     <div className="flex flex-wrap gap-2">
-                      {(scanned.kind === "invoice" || scanned.linkedInvoiceId) && (
-                        <Button type="button" variant="outline" size="sm" onClick={() => { const invId = scanned.kind === "invoice" ? scanned.id : scanned.linkedInvoiceId!; void printHandoverInvoice(invId, canReprint, preopenDocumentWindow()); }}>
+                      {canReprint && (scanned.kind === "invoice" || scanned.linkedInvoiceId) && (
+                        <Button type="button" variant="outline" size="sm" onClick={() => { const invId = scanned.kind === "invoice" ? scanned.id : scanned.linkedInvoiceId!; void printHandoverInvoice(invId, true, preopenDocumentWindow(), false); }}>
                           <Printer aria-hidden className="me-1 size-4" /> إعادة طباعة الوصل
                         </Button>
                       )}

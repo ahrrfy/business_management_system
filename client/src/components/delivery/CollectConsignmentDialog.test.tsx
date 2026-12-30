@@ -26,7 +26,7 @@ vi.mock("@/lib/trpc", () => ({ trpc: {
 vi.mock("@/components/ui/dialog", () => ({ useDialogComposition: () => ({ justEndedComposing: () => false, setComposing: vi.fn(), markCompositionEnd: vi.fn() }), Dialog: ({ children }: any) => <div>{children}</div>, DialogContent: ({ children }: any) => <div>{children}</div>, DialogHeader: ({ children }: any) => <div>{children}</div>, DialogTitle: ({ children }: any) => <div>{children}</div>, DialogDescription: ({ children }: any) => <div>{children}</div>, DialogFooter: ({ children }: any) => <div>{children}</div> }));
 vi.mock("@/components/ui/AppSelect", () => ({ AppSelect: ({ children, onValueChange, ...props }: any) => <select {...props} onChange={event => onValueChange(event.target.value)}>{children}</select> }));
 vi.mock("@/components/form/MoneyInput", () => ({ MoneyInput: ({ onChange, ariaLabel, ...props }: any) => <input {...props} aria-label={ariaLabel} onInput={event => onChange(event.currentTarget.value)} /> }));
-import { CollectConsignmentDialog } from "./CollectConsignmentDialog";
+import { CollectConsignmentDialog, formatCollectSuccessToast } from "./CollectConsignmentDialog";
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, React });
 describe("current collection obligation", () => {
   let host: HTMLDivElement; let root: Root;
@@ -238,7 +238,6 @@ describe("current collection obligation", () => {
       partyId: 2,
       targetShiftId: 22,
       statementNumber: "STMT-900",
-      deductionsTotal: "5000",
       countedCash: "22000",
       lines: [
         { consignmentId: 20, collectedAmount: "2000", expectedDue: "2000.00", expectedProven: "0.00" },
@@ -246,8 +245,223 @@ describe("current collection obligation", () => {
         { consignmentId: 22, collectedAmount: "0.00", expectedDue: "0.00", expectedProven: "0.00", zeroDeliveryConfirmed: true },
       ],
     }));
+    expect(state.statement.mock.calls[0][0].deductionsTotal).toBeUndefined();
     expect(state.printStmt).toHaveBeenCalledTimes(1);
     expect(state.close).toHaveBeenCalledWith(false);
     expect(state.completed).toHaveBeenCalledTimes(1);
+  });
+
+  it("pools COD=0 free-delivery and COD < deliveryFee rows across the batch without per-row fee capping", async () => {
+    state.partyType = "COMPANY";
+    state.rows = [
+      { id: 30, invoiceNumber: "INV-30", codAmount: "0.00", collectedAmount: "0", counterSettledAmount: "0", shortfallAssigned: "0", feeWithholdingCash: "5000.00", feeCollection: "SHOP", deliveryFree: true, parcelStatus: "OUT_FOR_DELIVERY" },
+      { id: 31, invoiceNumber: "INV-31", codAmount: "3000.00", collectedAmount: "0", counterSettledAmount: "0", shortfallAssigned: "0", feeWithholdingCash: "5000.00", feeCollection: "SHOP", parcelStatus: "OUT_FOR_DELIVERY" },
+      { id: 32, invoiceNumber: "INV-32", codAmount: "25000.00", collectedAmount: "0", counterSettledAmount: "0", shortfallAssigned: "0", feeWithholdingCash: "5000.00", feeCollection: "SHOP", parcelStatus: "OUT_FOR_DELIVERY" },
+    ];
+    state.statement.mockResolvedValueOnce({
+      remittanceId: 301,
+      remittanceNumber: "REM-301",
+      statementNumber: "STMT-POOL-1",
+      deliveriesConfirmed: 3,
+      collectedTotal: "28000.00",
+      feesTotal: "15000.00",
+      netRemitted: "13000.00",
+    });
+    await act(async () =>
+      root.render(
+        <CollectConsignmentDialog
+          open
+          partyId={2}
+          partyName="شركة البرق"
+          onOpenChange={state.close}
+          onCompleted={state.completed}
+        />,
+      ),
+    );
+    expect(confirm().textContent).toContain("13,000");
+    await act(async () => {
+      const stmtInput = host.querySelector<HTMLInputElement>("#company-statement-number")!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(stmtInput, "STMT-POOL-1");
+      stmtInput.dispatchEvent(new Event("input", { bubbles: true }));
+      stmtInput.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(confirm().disabled).toBe(false);
+    await act(async () => confirm().click());
+    expect(state.statement).toHaveBeenCalledWith(
+      expect.objectContaining({
+        partyId: 2,
+        statementNumber: "STMT-POOL-1",
+        countedCash: "13000",
+        lines: [
+          { consignmentId: 31, collectedAmount: "3000", expectedDue: "3000.00", expectedProven: "0.00" },
+          { consignmentId: 32, collectedAmount: "25000", expectedDue: "25000.00", expectedProven: "0.00" },
+          { consignmentId: 30, collectedAmount: "0.00", expectedDue: "0.00", expectedProven: "0.00", zeroDeliveryConfirmed: true },
+        ],
+      }),
+    );
+    expect(state.statement.mock.calls[0][0].deductionsTotal).toBeUndefined();
+  });
+
+  it("excludes credit-delivered, cancelled, returned, and aftercare rows from 1-step ALL_PARTY company statement and forwards receipt details", async () => {
+    state.partyType = "COMPANY";
+    state.rows = [
+      { id: 40, invoiceNumber: "INV-40", codAmount: "20000.00", collectedAmount: "0", counterSettledAmount: "0", shortfallAssigned: "0", feeWithholdingCash: "5000.00", feeCollection: "SHOP", parcelStatus: "OUT_FOR_DELIVERY", status: "DISPATCHED" },
+      // Already delivered on credit (no cash in courier custody) — must NOT be charged to delivery company
+      { id: 41, invoiceNumber: "INV-CREDIT-41", codAmount: "40000.00", collectedAmount: "0", counterSettledAmount: "0", shortfallAssigned: "0", cashInCourierCustody: "0.00", parcelStatus: "DELIVERED", status: "DISPATCHED" },
+      // Cancelled / Returned / Aftercare — must be excluded
+      { id: 42, invoiceNumber: "INV-CANCEL-42", codAmount: "15000.00", collectedAmount: "0", counterSettledAmount: "0", shortfallAssigned: "0", parcelStatus: "CANCELLED", status: "CANCELLED" },
+      { id: 43, invoiceNumber: "INV-RET-43", codAmount: "15000.00", collectedAmount: "0", counterSettledAmount: "0", shortfallAssigned: "0", parcelStatus: "RETURNED", status: "RETURNED" },
+      { id: 44, sourceType: "AFTERCARE_EXECUTION", codAmount: "10000.00", collectedAmount: "0", counterSettledAmount: "0", shortfallAssigned: "0", parcelStatus: "OUT_FOR_DELIVERY", status: "DISPATCHED" },
+    ];
+    state.statement.mockResolvedValueOnce({
+      remittanceId: 401,
+      remittanceNumber: "REM-401",
+      statementNumber: "STMT-SAFE-1",
+      deliveriesConfirmed: 1,
+      collectedTotal: "20000.00",
+      feesTotal: "5000.00",
+      deductionsTotal: "0.00",
+      unpaidFeesRemaining: "0.00",
+      netRemitted: "15000.00",
+    });
+    await act(async () =>
+      root.render(
+        <CollectConsignmentDialog
+          open
+          partyId={2}
+          partyName="شركة البرق"
+          onOpenChange={state.close}
+          onCompleted={state.completed}
+        />,
+      ),
+    );
+    expect(confirm().textContent).toContain("15,000");
+    await act(async () => {
+      const stmtInput = host.querySelector<HTMLInputElement>("#company-statement-number")!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(stmtInput, "STMT-SAFE-1");
+      stmtInput.dispatchEvent(new Event("input", { bubbles: true }));
+      stmtInput.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await act(async () => confirm().click());
+    expect(state.statement).toHaveBeenCalledWith(
+      expect.objectContaining({
+        statementNumber: "STMT-SAFE-1",
+        countedCash: "15000",
+        lines: [
+          { consignmentId: 40, collectedAmount: "20000", expectedDue: "20000.00", expectedProven: "0.00" },
+        ],
+      }),
+    );
+    expect(state.statement.mock.calls[0][0].deductionsTotal).toBeUndefined();
+    expect(state.printStmt).toHaveBeenCalledWith(
+      expect.objectContaining({
+        feesTotal: "5000.00",
+        extraDeductionsTotal: "0.00",
+        deductionsTotal: "5000.00",
+        lines: [
+          expect.objectContaining({ reference: "INV-40", codAmount: "20000.00", feeAmount: "5000.00" }),
+        ],
+      }),
+      undefined,
+    );
+  });
+
+  it("defers indivisible commission (0 < feeWithholdingCash < deliveryFee) when COD capacity is smaller instead of splitting it", async () => {
+    state.partyType = "COMPANY";
+    state.rows = [
+      { id: 50, invoiceNumber: "INV-50", codAmount: "3000.00", collectedAmount: "0", counterSettledAmount: "0", shortfallAssigned: "0", deliveryFee: "5000.00", feeWithholdingCash: "4000.00", feeCollection: "SHOP", parcelStatus: "OUT_FOR_DELIVERY", status: "DISPATCHED" },
+    ];
+    state.statement.mockResolvedValueOnce({
+      remittanceId: 501,
+      remittanceNumber: "REM-501",
+      statementNumber: "STMT-COMM-DEF",
+      deliveriesConfirmed: 1,
+      collectedTotal: "3000.00",
+      feesTotal: "0.00",
+      deductionsTotal: "0.00",
+      unpaidFeesRemaining: "5000.00",
+      netRemitted: "3000.00",
+    });
+    await render({ id: 50, partyId: 2, codDue: "3000.00", codAmount: "3000.00", parcelStatus: "OUT_FOR_DELIVERY" });
+    expect(confirm().textContent).toContain("3,000");
+    await act(async () => {
+      const stmtInput = host.querySelector<HTMLInputElement>("#company-statement-number")!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(stmtInput, "STMT-COMM-DEF");
+      stmtInput.dispatchEvent(new Event("input", { bubbles: true }));
+      stmtInput.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await act(async () => confirm().click());
+    expect(state.statement).toHaveBeenCalledTimes(1);
+    expect(state.statement.mock.calls[0][0]).toMatchObject({
+      statementNumber: "STMT-COMM-DEF",
+      countedCash: "3000",
+    });
+    expect(state.statement.mock.calls[0][0].deductionsTotal).toBeUndefined();
+  });
+
+  it("Round 2 UX: formatCollectSuccessToast never claims cash entered the drawer on CARD, TREASURY, SPLIT-without-shift, or 0-net settlements, and auto-generates statementNumber in 1 click", async () => {
+    // 1. CASH with open shift -> دخل الدرج
+    const cashShift = formatCollectSuccessToast(
+      { kind: "REMITTANCE", payload: { partyId: 2, targetShiftId: 22, countedCash: "15000", lines: [], clientRequestId: "r1" } },
+      { remittanceNumber: "REM-1", netRemitted: "15000.00", paymentMethod: "CASH" },
+    );
+    expect(cashShift.description).toContain("دخل الدرج 15,000 د.ع");
+
+    // 2. CARD -> never claims دخل الدرج
+    const cardToast = formatCollectSuccessToast(
+      { kind: "COMPANY_STATEMENT", payload: { partyId: 2, statementNumber: "STMT-1", paymentMethod: "CARD", countedCash: "15000", lines: [], clientRequestId: "r2" } },
+      { statementNumber: "STMT-1", remittanceNumber: "REM-2", netRemitted: "15000.00", cardRemitted: "15000.00", cashRemitted: "0.00", paymentMethod: "CARD" },
+    );
+    expect(cardToast.description).not.toContain("دخل الدرج");
+    expect(cardToast.description).toContain("تحصيل بالبطاقة المصرفية 15,000 د.ع");
+
+    // 3. TREASURY (no targetShiftId) -> أودع في الخزينة, never دخل الدرج
+    const treasuryToast = formatCollectSuccessToast(
+      { kind: "REMITTANCE", payload: { partyId: 2, countedCash: "15000", lines: [], clientRequestId: "r3" } },
+      { remittanceNumber: "REM-3", netRemitted: "15000.00", paymentMethod: "CASH" },
+    );
+    expect(treasuryToast.description).not.toContain("دخل الدرج");
+    expect(treasuryToast.description).toContain("أودع في الخزينة 15,000 د.ع");
+
+    // 4. Zero net cash (prepaid statement with remaining fee due to company & no remittanceId) -> never دخل الدرج, never #undefined/#null
+    const zeroNetToast = formatCollectSuccessToast(
+      { kind: "COMPANY_STATEMENT", payload: { partyId: 2, statementNumber: "STMT-ZERO", countedCash: "0", lines: [], clientRequestId: "r4" } },
+      { statementNumber: "STMT-ZERO", remittanceId: null, remittanceNumber: null, netRemitted: "0.00", unpaidFeesRemaining: "5000.00" },
+    );
+    expect(zeroNetToast.description).not.toContain("دخل الدرج");
+    expect(zeroNetToast.description).not.toContain("#");
+    expect(zeroNetToast.description).toContain("قيد رصيد مستحق للشركة 5,000 د.ع");
+
+    // 5. Zero net cash with feeTopupPaid from drawer -> reports payout, never دخل الدرج
+    const topupToast = formatCollectSuccessToast(
+      { kind: "COMPANY_STATEMENT", payload: { partyId: 2, targetShiftId: 22, statementNumber: "STMT-TOPUP", countedCash: "0", lines: [], clientRequestId: "r5" } },
+      { statementNumber: "STMT-TOPUP", remittanceNumber: "REM-5", netRemitted: "0.00", feeTopupPaid: "5000.00" },
+    );
+    expect(topupToast.description).not.toContain("دخل الدرج");
+    expect(topupToast.description).toContain("صرف فرق أجور 5,000 د.ع من الدرج");
+
+    // 6. 1-click auto statementNumber button inside CollectConsignmentDialog
+    state.partyType = "COMPANY";
+    state.rows = [
+      { id: 60, invoiceNumber: "INV-60", codAmount: "20000.00", collectedAmount: "0", counterSettledAmount: "0", shortfallAssigned: "0", deliveryFee: "5000.00", feeWithholdingCash: "5000.00", feeCollection: "SHOP", parcelStatus: "OUT_FOR_DELIVERY", status: "DISPATCHED" },
+    ];
+    await act(async () =>
+      root.render(
+        <CollectConsignmentDialog
+          open
+          partyId={2}
+          partyName="شركة البرق"
+          onOpenChange={state.close}
+          onCompleted={state.completed}
+        />,
+      ),
+    );
+    const autoBtn = Array.from(host.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("توليد رقم تلقائي"),
+    )!;
+    expect(autoBtn).toBeDefined();
+    await act(async () => autoBtn.click());
+    const stmtInput = host.querySelector<HTMLInputElement>("#company-statement-number")!;
+    expect(stmtInput.value).toMatch(/^STMT-\d{8}-\d{6}-P2$/);
   });
 });

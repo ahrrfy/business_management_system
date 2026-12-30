@@ -108,15 +108,16 @@ export function LiveCardPreview({ data }: LiveCardPreviewProps) {
         <span>بطاقة الكوبون (54×84 مم)</span>
       </div>
 
-      {/* بطاقة الكوبون بأبعاد 54×84 مم متناسبة مع الشاشة */}
+      {/* بطاقة الكوبون بأبعاد 54×84 مم متناسبة مع الشاشة (ورقة بيضاء دائماً لمنع تسرب الوضع الداكن) */}
       <Card
-        className="w-full max-w-[280px] overflow-hidden rounded-xl border-2 shadow-lg transition-all duration-200"
+        data-print-paper="coupon-card-54x84mm"
+        className="w-full max-w-[280px] overflow-hidden rounded-xl border-2 bg-white text-black shadow-lg transition-all duration-200"
         style={{
           borderColor: accentColor,
           aspectRatio: "54 / 84",
         }}
       >
-        <CardContent className="h-full p-3.5 flex flex-col justify-between text-center bg-card relative selection:bg-primary/20">
+        <CardContent className="h-full p-3.5 flex flex-col justify-between text-center bg-white text-black relative selection:bg-primary/20">
           {/* شريط الإطار العلوي باللون المميز */}
           <div
             className="absolute top-0 inset-x-0 h-1.5"
@@ -125,7 +126,7 @@ export function LiveCardPreview({ data }: LiveCardPreviewProps) {
 
           {/* الترويسة والعلامة التجارية */}
           <div className="pt-0.5 space-y-0.5">
-            <div className="flex items-center justify-center gap-1.5 text-xs font-black text-foreground">
+            <div className="flex items-center justify-center gap-1.5 text-xs font-black text-black">
               <span
                 className="inline-block size-2 rounded-full"
                 style={{ backgroundColor: accentColor }}
@@ -146,11 +147,11 @@ export function LiveCardPreview({ data }: LiveCardPreviewProps) {
 
           {/* العنوان الرئيسي والفرعي الترويجي */}
           <div className="my-0.5 space-y-0.5">
-            <h4 className="font-black text-sm tracking-tight text-foreground line-clamp-1">
+            <h4 className="font-black text-sm tracking-tight text-black line-clamp-1">
               {data.design.title || data.name || "عرض ترويجي حصري"}
             </h4>
             {data.design.subtitle?.trim() && (
-              <p className="text-2xs text-muted-foreground font-semibold line-clamp-1">
+              <p className="text-2xs text-neutral-700 font-semibold line-clamp-1">
                 {data.design.subtitle.trim()}
               </p>
             )}
@@ -171,12 +172,12 @@ export function LiveCardPreview({ data }: LiveCardPreviewProps) {
               <span className="text-xs font-black">خصم</span>
             </div>
             {discountCapText && (
-              <div className="text-2xs font-bold text-foreground mt-0.5">
+              <div className="text-2xs font-bold text-black mt-0.5">
                 {discountCapText}
               </div>
             )}
             {minSpendText && (
-              <div className="text-2xs font-bold text-muted-foreground mt-0.5">
+              <div className="text-2xs font-bold text-neutral-700 mt-0.5">
                 {minSpendText}
               </div>
             )}
@@ -184,7 +185,7 @@ export function LiveCardPreview({ data }: LiveCardPreviewProps) {
 
           {/* رمز الاستجابة السريعة QR الذكي */}
           <div className="my-0.5 flex flex-col items-center justify-center">
-            <div className="bg-white p-1.5 rounded-lg border shadow-sm flex items-center justify-center">
+            <div className="bg-white p-1.5 rounded-lg border border-neutral-300 shadow-sm flex items-center justify-center">
               {qrSvg ? (
                 <div
                   className="size-20 flex items-center justify-center [&>svg]:size-full"
@@ -192,12 +193,12 @@ export function LiveCardPreview({ data }: LiveCardPreviewProps) {
                   aria-label={`رمز QR للكوبون ${previewCode}`}
                 />
               ) : (
-                <div className="size-20 flex items-center justify-center bg-muted text-muted-foreground">
-                  <QrCode className="size-7" />
+                <div className="size-20 flex items-center justify-center bg-neutral-100 text-neutral-600">
+                  <QrCode aria-hidden="true" className="size-7" />
                 </div>
               )}
             </div>
-            <span className="text-2xs font-bold text-muted-foreground mt-0.5">
+            <span className="text-2xs font-bold text-neutral-700 mt-0.5">
               امسح للطلب أونلاين أو أبرز الرمز للكاشير
             </span>
           </div>
@@ -205,30 +206,30 @@ export function LiveCardPreview({ data }: LiveCardPreviewProps) {
           {/* حقل الرمز المقروء بشرياً */}
           <div className="space-y-0.5">
             <div
-              className="group relative flex items-center justify-center gap-2 rounded-md border-2 border-dashed py-1 px-3 bg-muted/30 font-mono text-sm font-black tracking-wider text-foreground cursor-pointer hover:bg-muted"
+              className="group relative flex items-center justify-center gap-2 rounded-md border-2 border-dashed py-1 px-3 bg-neutral-100 font-mono text-sm font-black tracking-wider text-black cursor-pointer hover:bg-neutral-200"
               style={{ borderColor: `color-mix(in srgb, ${accentColor} 50%, transparent)` }}
               onClick={handleCopy}
               title="انقر لنسخ الرمز"
             >
               <span dir="ltr">{previewCode}</span>
               {copied ? (
-                <Check className="size-3.5 text-primary" />
+                <Check aria-hidden="true" className="size-3.5 text-emerald-700" />
               ) : (
-                <Copy className="size-3.5 text-muted-foreground opacity-60 group-hover:opacity-100" />
+                <Copy aria-hidden="true" className="size-3.5 text-neutral-600 opacity-70 group-hover:opacity-100" />
               )}
             </div>
 
             {/* تاريخ الصلاحية */}
-            <div className="text-2xs font-bold text-foreground flex justify-between items-center px-1">
+            <div className="text-2xs font-bold text-black flex justify-between items-center px-1">
               <span>الصلاحية:</span>
-              <span className="font-extrabold text-foreground">
+              <span className="font-extrabold text-black">
                 {data.validTo ? data.validTo : "حتى نفاد الحملة"}
               </span>
             </div>
           </div>
 
           {/* التذييل والشروط بدون قص أو إخفاء */}
-          <div className="pt-1 border-t text-2xs font-bold text-foreground text-center break-words leading-tight max-h-[36px] overflow-y-auto">
+          <div className="pt-1 border-t border-neutral-300 text-2xs font-bold text-black text-center break-words leading-tight max-h-[36px] overflow-y-auto">
             {data.design.terms || "تُطبق الشروط والأحكام. غير قابل للدمج مع عروض أخرى."}
           </div>
         </CardContent>
@@ -243,7 +244,7 @@ export function LiveCardPreview({ data }: LiveCardPreviewProps) {
           className="flex-1 text-xs"
           onClick={handleCopy}
         >
-          {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+          {copied ? <Check aria-hidden="true" className="size-3.5" /> : <Copy aria-hidden="true" className="size-3.5" />}
           <span>{copied ? "تم النسخ" : "نسخ الرمز"}</span>
         </Button>
         <Button
@@ -254,7 +255,7 @@ export function LiveCardPreview({ data }: LiveCardPreviewProps) {
           onClick={handlePrint}
           disabled={printing}
         >
-          <Printer className="size-3.5" />
+          <Printer aria-hidden="true" className="size-3.5" />
           <span>{printing ? "تحضير…" : "طباعة 54×84"}</span>
         </Button>
       </div>

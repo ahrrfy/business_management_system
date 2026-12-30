@@ -25,6 +25,7 @@ import { createPostingIntent, creditLine, debitLine } from "../accounting/postin
 import { localTodayDate } from "../dateRange";
 import { setStock } from "../inventoryService";
 import { postEntry } from "../ledgerService";
+import { assertLegacyOpeningMutable } from "../openingBalance";
 import { money, round2, toDbMoney } from "../money";
 import { type Actor, requireDb, withTx } from "../tx";
 import {
@@ -937,6 +938,18 @@ async function persistProductsInTx(
 
       // المخزون الافتتاحي (§٥.٣): حركة تسوية بمرجع OPENING + قيد أستاذ OPENING_INVENTORY متوازن داخل نفس المعاملة.
       if (v.openingStock !== undefined && v.openingStock > 0 && targetBranchId != null) {
+        await assertLegacyOpeningMutable(tx);
+        const unitCostDec = money(v.costPrice);
+        if (unitCostDec.lte(0)) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: `تعذّر استيراد رصيد افتتاحي بتكلفة صفرية للصنف «${p.productName}» (${v.sku})`,
+              why: "إدخال كمية افتتاحية بلا تكلفة يولّد مخزوناً غير مقيّم وأرباحاً وهمية عند البيع",
+              doThis: "أدخل سعر التكلفة الصحيح في ملف الاستيراد أو اترك الرصيد الافتتاحي صفراً",
+            }),
+          });
+        }
         await setStock(tx, {
           variantId,
           branchId: targetBranchId,
@@ -946,7 +959,6 @@ async function persistProductsInTx(
           notes: "رصيد افتتاحي (استيراد)",
           createdBy: actor.userId,
         });
-        const unitCostDec = money(v.costPrice);
         const openingValuation = round2(unitCostDec.times(v.openingStock));
         if (openingValuation.gt(0)) {
           const sourceComponents = {
@@ -962,6 +974,7 @@ async function persistProductsInTx(
             taxAmount: money("0"),
             amount: openingValuation,
             entryDate: localTodayDate(),
+            createdBy: actor.userId,
             notes: `رصيد مخزون افتتاحي (استيراد): ${p.productName} (${v.sku}) × ${v.openingStock}`,
             dedupeKey: `OPENING:INVENTORY:${variantId}:${targetBranchId}`,
             postingIntent: createPostingIntent(

@@ -15,7 +15,7 @@ import {
 } from "../../../drizzle/schema";
 import type { DB, Tx } from "../../db";
 import { extractInsertId } from "../../lib/insertId";
-import { money, toDbMoney } from "../money";
+import { money, round2, toDbMoney } from "../money";
 import type { Actor } from "../tx";
 import { auditLog, lockPublishedScope, type SheetScope } from "./pricingShared";
 import { copyPrevious, saveDraft } from "./pricingDraft";
@@ -255,8 +255,9 @@ export async function approveMismatch(
     });
   }
 
-  // حارس فقد بيانات: الاعتماد ينسخ الأسعار النافذة فوق سطور المسودّة، فلو كان مديرٌ آخر
-  // في منتصف إدخال مسودّة لهذا اليوم لطُمس عملُه صامتاً. نرفض ونطلب حسمها أوّلاً.
+  // إذا وُجدت مسودّة أسعار مفتوحة لليوم نفسه، نوقفها مؤقتاً داخل نفس المعاملة الذرية،
+  // ننشر تحديث البطاقة المبلّغ عنها فورياً، ثم نعيد تنشيط المسودّة ونُحدّث سطر البطاقة بداخلها
+  // كي لا تتعطّل معالجة فروق الأسعار ولا يضيع أي سطر مُدخل في المسودّة.
   const [openDraft] = await tx
     .select({ id: digitalPriceBatches.id })
     .from(digitalPriceBatches)
@@ -268,15 +269,8 @@ export async function approveMismatch(
         eq(digitalPriceBatches.status, "DRAFT"),
       ),
     )
+    .for("update")
     .limit(1);
-  if (openDraft) {
-    throw new TRPCError({
-      code: "CONFLICT",
-      message:
-        "توجد مسودّة أسعار مفتوحة لهذا اليوم — انشرها أو ألغِها قبل اعتماد البلاغ " +
-        "(الاعتماد ينشر دُفعةً كاملة فيطمس المسودّة).",
-    });
-  }
 
   const targetSellPrice =
     input.newSellPrice != null && input.newSellPrice.trim() !== ""
@@ -291,6 +285,13 @@ export async function approveMismatch(
         doThis: "ادخل سعر بيع يساوي تكلفة المزود الجديدة او يفوقها لتحقيق الحد الادنى للهامش",
       }),
     });
+  }
+
+  if (openDraft) {
+    await tx
+      .update(digitalPriceBatches)
+      .set({ status: "CANCELLED" })
+      .where(eq(digitalPriceBatches.id, Number(openDraft.id)));
   }
 
   // دفعة جديدة تحمل الاسعار النافذة كما هي، والبطاقة المبلغ عنها بالحصة وسعر البيع المعتمدين.
@@ -320,6 +321,28 @@ export async function approveMismatch(
     },
     actor,
   );
+
+  if (openDraft) {
+    await tx
+      .update(digitalPriceBatches)
+      .set({ status: "DRAFT" })
+      .where(eq(digitalPriceBatches.id, Number(openDraft.id)));
+    await tx
+      .update(digitalPriceVersions)
+      .set({
+        providerShare: report.reportedProviderShare,
+        sellPrice: targetSellPrice,
+        marginAmount: toDbMoney(
+          round2(money(targetSellPrice).minus(money(report.reportedProviderShare))),
+        ),
+      })
+      .where(
+        and(
+          eq(digitalPriceVersions.batchId, Number(openDraft.id)),
+          eq(digitalPriceVersions.offeringId, Number(report.offeringId)),
+        ),
+      );
+  }
 
   const [newVersion] = await tx
     .select({ id: digitalPriceVersions.id })

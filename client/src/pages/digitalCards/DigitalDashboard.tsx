@@ -13,16 +13,25 @@ import { fmtAr } from "@/lib/money";
 import { RowActions } from "@/components/list/RowActions";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { digitalSaleIntentStatusLabel } from "@shared/digitalSaleIntentStatus";
-import { AlertTriangle, CreditCard, TrendingUp, Wallet } from "lucide-react";
+import { AlertTriangle, CreditCard, Printer, TrendingUp, Wallet } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { printReportDoc } from "@/lib/printing/reportDoc";
+import { notify } from "@/lib/notify";
 import { useMemo, useRef, useState } from "react";
 import { useLocation } from "wouter";
 
 const selectCls = "flex h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm shadow-sm";
 
-/** يوم بصيغة YYYY-MM-DD بإزاحة أيام. */
+/** يوم بصيغة YYYY-MM-DD بتوقيت بغداد مع إزاحة أيام. */
 function dayOffset(days: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() + days);
+  const baghdadToday = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Baghdad",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+  const d = new Date(`${baghdadToday}T00:00:00.000Z`);
+  d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
 }
 
@@ -100,7 +109,7 @@ export default function DigitalDashboard() {
 
   const summary = digitalAccess.query("digitalCards.dashboard.summary", trpc.digitalCards.dashboard.summary.useQuery({ ...period, branchId: branchArg }, { enabled: validRange && digitalAccess.can("digitalCards.dashboard.summary") }));
   const balances = digitalAccess.query("digitalCards.dashboard.providerBalances", trpc.digitalCards.dashboard.providerBalances.useQuery({ branchId: branchArg }, { enabled: digitalAccess.can("digitalCards.dashboard.providerBalances") }));
-  const dues = digitalAccess.query("digitalCards.dashboard.postpaidDues", trpc.digitalCards.dashboard.postpaidDues.useQuery(undefined, { enabled: digitalAccess.can("digitalCards.dashboard.postpaidDues") }));
+  const dues = digitalAccess.query("digitalCards.dashboard.postpaidDues", trpc.digitalCards.dashboard.postpaidDues.useQuery({ branchId: branchArg }, { enabled: digitalAccess.can("digitalCards.dashboard.postpaidDues") }));
   const health = digitalAccess.query("digitalCards.dashboard.priceHealth", trpc.digitalCards.dashboard.priceHealth.useQuery({ branchId: branchArg }, { enabled: digitalAccess.can("digitalCards.dashboard.priceHealth") }));
   const pending = digitalAccess.query("digitalCards.dashboard.pendingExecutions", trpc.digitalCards.dashboard.pendingExecutions.useQuery({ branchId: branchArg }, { enabled: digitalAccess.can("digitalCards.dashboard.pendingExecutions") }));
   const top = digitalAccess.query("digitalCards.dashboard.topOfferings", trpc.digitalCards.dashboard.topOfferings.useQuery({ ...period, branchId: branchArg, limit: 8 }, { enabled: validRange && digitalAccess.can("digitalCards.dashboard.topOfferings") }));
@@ -155,6 +164,54 @@ export default function DigitalDashboard() {
             >
               {RANGES.map((r) => <option key={r.key} value={r.key}>{r.label}</option>)}
             </AppSelect>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!validRange || !s}
+              onClick={() => {
+                if (!s) return;
+                const ok = printReportDoc({
+                  title: "تقرير جاهزية البطاقات الرقمية",
+                  headerExtra: [
+                    { label: "الفترة", value: `${period.from} — ${period.to}` },
+                    { label: "الفرع", value: selectedBranch ? (branches.data?.find((b) => String(b.id) === String(selectedBranch))?.name ?? `فرع #${selectedBranch}`) : "كل الفروع" },
+                  ],
+                  meta: [
+                    {
+                      title: "ملخّص الفترة",
+                      fields: [
+                        { label: "صافي حركة الكروت", value: String(s?.cards ?? 0) },
+                        { label: "صافي المبيعات", value: fmtAr(s?.sales ?? "0") },
+                        ...(showCost ? [
+                          { label: "تكلفة الكروت المباعة", value: fmtAr(s?.providerShare ?? "0") },
+                          { label: "ربح المكتبة", value: fmtAr(s?.profit ?? "0") },
+                        ] : []),
+                        { label: "أرصدة المحافظ", value: fmtAr(balances.data?.totalAsset ?? "0") },
+                        { label: "مستحقات المزوّدين الآجلين", value: fmtAr(dues.data?.totalDue ?? "0") },
+                      ],
+                    },
+                  ],
+                  columns: [
+                    { key: "offering", label: "البطاقة" },
+                    { key: "provider", label: "المزوّد" },
+                    { key: "cards", label: "العدد", align: "center", numeric: true },
+                    { key: "sales", label: "المبيعات", align: "left", numeric: true },
+                    ...(showCost ? [{ key: "profit", label: "الربح", align: "left" as const, numeric: true }] : []),
+                  ],
+                  rows: (top.data ?? []).map((t) => ({
+                    offering: t.offeringName,
+                    provider: t.providerName,
+                    cards: String(t.cards),
+                    sales: fmtAr(t.sales),
+                    ...(showCost ? { profit: fmtAr(t.profit ?? "0") } : {}),
+                  })),
+                  emptyText: "لا مبيعات في هذه الفترة.",
+                });
+                if (!ok) notify.err("تعذّر فتح نافذة الطباعة — تحقّق من مانع النوافذ المنبثقة");
+              }}
+            >
+              <Printer aria-hidden className="size-4" /> طباعة الملخّص A4
+            </Button>
           </div>
         }
       />
@@ -361,6 +418,10 @@ export default function DigitalDashboard() {
                             const params = new URLSearchParams({ tab: pricingIssue ? "pricing" : balanceIssue ? "wallets" : "offerings" });
                             params.set("branchId", String(h.branchId));
                             params.set("providerId", String(h.providerId));
+                            params.set("offeringId", String(h.offeringId));
+                            if (balanceIssue && h.walletId != null) {
+                              params.set("walletId", String(h.walletId));
+                            }
                             params.set("filter", pricingIssue ? "missingToday" : balanceIssue ? "lowBalance" : "unlinked");
                             navigate(`/digital-cards?${params.toString()}`);
                           },

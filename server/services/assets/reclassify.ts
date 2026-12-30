@@ -150,14 +150,15 @@ export async function reclassifyAssetToOpening(assetId: number, actor: Actor) {
     const depr = money(asset.accumulatedDepreciation ?? "0");
     const netBookValue = value.minus(depr);
     const lines = [debitLine("FIXED_ASSETS", value)];
-    const roleCredits: Record<string, Decimal> = {
-      OPENING_EQUITY: netBookValue,
-    };
+    const roleCredits: Record<string, Decimal> = {};
     if (depr.gt(0)) {
       lines.push(creditLine("ACCUMULATED_DEPRECIATION", depr));
       roleCredits.ACCUMULATED_DEPRECIATION = depr;
     }
-    lines.push(creditLine("OPENING_EQUITY", netBookValue));
+    if (netBookValue.gt(0)) {
+      lines.push(creditLine("OPENING_EQUITY", netBookValue));
+      roleCredits.OPENING_EQUITY = netBookValue;
+    }
     const sourceComponents = {
       roleDebits: { FIXED_ASSETS: value },
       roleCredits,

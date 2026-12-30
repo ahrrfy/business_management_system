@@ -264,7 +264,7 @@ export async function dueSoon(filter: {
     const horizon = toDateStr(new Date(Date.now() + days * 86_400_000));
 
     const wheres = [
-      eq(installmentLines.status, "PENDING"),
+      inArray(installmentLines.status, ["PENDING", "BOUNCED"]),
       eq(installmentPlans.status, "ACTIVE"),
       lte(installmentLines.dueDate, horizon),
     ];

@@ -1348,7 +1348,7 @@ export async function decidePurchaseOrderControl(
       const grnItems = await tx
         .select({
           id: goodsReceiptItems.id,
-          netReceived: sql<number>`GREATEST(0, ${goodsReceiptItems.acceptedBaseQuantity} - ${goodsReceiptItems.reversedBaseQuantity})`,
+          netReceived: sql<number>`GREATEST(0, ${goodsReceiptItems.acceptedBaseQuantity} - ${goodsReceiptItems.reversedBaseQuantity} - ${goodsReceiptItems.returnedBaseQuantity})`,
         })
         .from(goodsReceiptItems)
         .innerJoin(goodsReceipts, eq(goodsReceipts.id, goodsReceiptItems.goodsReceiptId))
@@ -1395,6 +1395,7 @@ export async function decidePurchaseOrderControl(
                 and(
                   inArray(supplierInvoiceMatchAllocations.goodsReceiptItemId, grnItemIds),
                   eq(supplierInvoices.status, "POSTED"),
+                  ne(supplierInvoiceMatchRuns.outcome, "HOLD"),
                 ),
               )
           : [];

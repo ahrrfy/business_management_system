@@ -49,6 +49,16 @@ export const consignmentRouter = router({
     // مباشرةً. المالك/الأدمن وحدهما يعبُران الفروع (يحترمان branchId المُرسَل)؛ مدير الفرع صار مقيَّداً بفرعه.
     .query(({ input, ctx }) => {
       const elevated = canCrossBranches(ctx.user); // عزل مدير الفرع (قرار المالك ١٢/٨): المالك/الأدمن فقط
+      if (!elevated && ctx.user.branchId == null) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر عرض سندات بضاعة الأمانة",
+            why: "حسابك غير مرتبط بفرع مُسنَد ولا يملك صلاحية عبور الفروع",
+            doThis: "اطلب من الإدارة إسناد فرع لحسابك ثم أعد المحاولة",
+          }),
+        });
+      }
       const branchId = elevated ? input?.branchId : Number(ctx.user.branchId);
       return listConsignmentNotes({ ...(input ?? {}), branchId });
     }),
@@ -62,7 +72,14 @@ export const consignmentRouter = router({
       if (note && !elevated && Number(note.branchId) !== Number(ctx.user.branchId)) {
         throw new TRPCError({ code: "NOT_FOUND", message: "السند غير موجود" });
       }
-      return note;
+      if (!note || canSeeCostForUser(ctx.user)) return note;
+      return {
+        ...note,
+        lines: note.lines.map((l) => ({
+          ...l,
+          unitShareSnapshot: null as unknown as typeof l.unitShareSnapshot,
+        })),
+      };
     }),
 
   consignorProducts: consignmentReadProcedure
@@ -170,7 +187,18 @@ export const consignmentRouter = router({
       description: z.string().max(500).optional(),
     }))
     .mutation(async ({ input, ctx }) => {
-      const branchId = canCrossBranches(ctx.user) ? input.branchId : (ctx.user.branchId ?? input.branchId);
+      const elevated = canCrossBranches(ctx.user);
+      if (!elevated && ctx.user.branchId == null) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر إنشاء تسوية بضاعة الأمانة",
+            why: "حسابك غير مرتبط بفرع مُسنَد ولا يملك صلاحية عبور الفروع",
+            doThis: "اطلب من الإدارة إسناد فرع لحسابك ثم أعد المحاولة",
+          }),
+        });
+      }
+      const branchId = elevated ? input.branchId : Number(ctx.user.branchId);
       const res = await createVoucher({
         voucherType: "PAYMENT", branchId, amount: input.amount, paymentMethod: input.paymentMethod,
         referenceNumber: input.referenceNumber,
@@ -178,7 +206,7 @@ export const consignmentRouter = router({
         partyType: "SUPPLIER", partyId: input.consignorId,
         clientRequestId: input.clientRequestId,
         description: input.description?.trim() || "تسوية بضاعة أمانة",
-      }, { userId: ctx.user.id, branchId, role: ctx.user.role });
+      }, { userId: ctx.user.id, branchId, role: ctx.user.role, isOwner: ctx.user.isOwner === true });
       await logAudit(ctx, { action: "consignment.settlementCreate", entityType: "receipt", entityId: res.receiptId, newValue: { consignorId: input.consignorId, amount: input.amount } });
       return res;
     }),
@@ -197,8 +225,18 @@ export const consignmentRouter = router({
     )
     .mutation(async ({ input, ctx }) => {
       assertSafeAttachmentUrl(input.attachmentUrl);
-      // عزل الفرع: غير admin مقصور بفرعه المُسنَد (البوّابة تفرض requireOwnBranch، ونثبّت branchId هنا أيضاً).
-      const branchId = canCrossBranches(ctx.user) ? input.branchId : (ctx.user.branchId ?? input.branchId);
+      const elevated = canCrossBranches(ctx.user);
+      if (!elevated && ctx.user.branchId == null) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر تسجيل سند بضاعة الأمانة",
+            why: "حسابك غير مرتبط بفرع مُسنَد ولا يملك صلاحية عبور الفروع",
+            doThis: "اطلب من الإدارة إسناد فرع لحسابك ثم أعد المحاولة",
+          }),
+        });
+      }
+      const branchId = elevated ? input.branchId : Number(ctx.user.branchId);
       // إعادة محاولة على تصادم رقم السند (uq_consign_note_number) — نمط idempotency البيع.
       const attempt = () =>
         createConsignmentNote({ ...input, branchId }, { userId: ctx.user.id, branchId });
@@ -224,7 +262,18 @@ export const consignmentRouter = router({
       }),
     )
     .mutation(async ({ input, ctx }) => {
-      const scopedBranch = canCrossBranches(ctx.user) ? null : (ctx.user.branchId ?? null);
+      const elevated = canCrossBranches(ctx.user);
+      if (!elevated && ctx.user.branchId == null) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر إلغاء سند بضاعة الأمانة",
+            why: "حسابك غير مرتبط بفرع مُسنَد لعزل إلغاء السندات بفرعك",
+            doThis: "اطلب من الإدارة إسناد فرع لحسابك ثم أعد المحاولة",
+          }),
+        });
+      }
+      const scopedBranch = elevated ? null : Number(ctx.user.branchId);
       const res = await voidConsignmentNote(
         { noteId: input.noteId, reason: input.reason, branchId: scopedBranch },
         { userId: ctx.user.id, branchId: ctx.user.branchId ?? 0 },

@@ -9,7 +9,7 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { confirm } from "@/lib/confirm";
-import { fmtDate } from "@/lib/date";
+import { fmtBaghdadDate, fmtDate } from "@/lib/date";
 import { D, formatIqd } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
@@ -17,10 +17,12 @@ import {
   Check,
   CircleAlert,
   LockOpen,
+  Printer,
   TrendingDown,
   TrendingUp,
   X,
 } from "lucide-react";
+import { printReportDoc } from "@/lib/printing/reportDoc";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearch } from "wouter";
 
@@ -262,17 +264,104 @@ export default function YearEndPage() {
     },
     onError: (e) => notify.err(e),
   });
+  const withdrawReopenMut = trpc.yearEnd.withdrawReopen.useMutation({
+    onSuccess: () => {
+      notify.ok("سُحب طلب فتح نهاية السنة المعلّق.");
+      setDecisionReason("");
+      void refreshYearEnd();
+    },
+    onError: (e) => notify.err(e),
+  });
 
   const closingMonth = `${year}-12`;
   const busy = closeMut.isPending || requests.isLoading || me.isLoading;
   const selectedRequest = eligibleRequests.find((row) => row.id === requestId);
-  const canApprove = me.data?.role === "admin";
+  const canApprove = me.data?.role === "admin" || me.data?.isOwner === true;
+
+  const printHistory = () => {
+    const rows = list.data?.rows ?? [];
+    if (rows.length === 0) return;
+    const ok = printReportDoc({
+      title: "سجل الإقفالات السنوية",
+      orientation: "landscape",
+      notifyOnBlock: false,
+      headerExtra: [
+        { label: "الفلتر", value: histFiltered ? `سنة ${histYear.trim()}` : "كل السنوات" },
+      ],
+      columns: [
+        { key: "year", label: "السنة", align: "center" },
+        { key: "revision", label: "المراجعة", align: "center" },
+        { key: "scope", label: "النطاق" },
+        { key: "revenue", label: "الإيراد", align: "left", numeric: true },
+        { key: "cogs", label: "التكلفة", align: "left", numeric: true },
+        { key: "expenses", label: "المصاريف", align: "left", numeric: true },
+        { key: "netProfit", label: "صافي الربح", align: "left", numeric: true },
+        { key: "inventory", label: "المخزون لحظة الإقفال", align: "left", numeric: true },
+        { key: "closedAt", label: "تاريخ الإقفال", align: "center" },
+      ],
+      rows: rows.map((s) => {
+        const net = D(s.netProfit);
+        const inv = readSnapshotInventoryValue(s.snapshotData);
+        return {
+          year: String(s.year),
+          revision: `المراجعة ${s.revision}`,
+          scope: s.branchId == null ? "الشركة كلها" : `إقفال فرعي قديم #${s.branchId}`,
+          revenue: formatIqd(s.totalRevenue),
+          cogs: formatIqd(s.totalCogs),
+          expenses: formatIqd(s.totalExpenses),
+          netProfit: net.isNegative() ? `(${formatIqd(net.abs().toFixed(2))})` : formatIqd(net.toFixed(2)),
+          inventory: inv == null ? "غير مسجّلة" : formatIqd(inv),
+          closedAt: fmtBaghdadDate(s.closedAt),
+        };
+      }),
+      emptyText: "لا إقفالات سابقة.",
+    });
+    if (!ok) notify.err("تعذّر فتح نافذة الطباعة — تحقّق من مانع النوافذ المنبثقة");
+  };
+
+  const printCertificate = (s: YearEndSnapshotRow) => {
+    const net = D(s.netProfit);
+    const inv = readSnapshotInventoryValue(s.snapshotData);
+    const ok = printReportDoc({
+      title: `شهادة إقفال السنة المالية ${s.year}`,
+      notifyOnBlock: false,
+      docNum: `YE-${s.year}-R${s.revision}`,
+      docDate: fmtBaghdadDate(s.closedAt),
+      headerExtra: [
+        { label: "النطاق", value: s.branchId == null ? "الشركة كلها" : `إقفال فرعي قديم #${s.branchId}` },
+        { label: "المراجعة", value: `المراجعة ${s.revision}` },
+      ],
+      columns: [
+        { key: "item", label: "البند" },
+        { key: "amount", label: "القيمة", align: "left", numeric: true },
+      ],
+      rows: [
+        { item: "إجمالي الإيرادات", amount: formatIqd(s.totalRevenue) },
+        { item: "إجمالي تكلفة البضاعة المباعة", amount: formatIqd(s.totalCogs) },
+        { item: "إجمالي المصروفات", amount: formatIqd(s.totalExpenses) },
+        { item: net.isNegative() ? "صافي الخسارة المرحلة" : "صافي الربح المرحل", amount: net.isNegative() ? `(${formatIqd(net.abs().toFixed(2))})` : formatIqd(net.toFixed(2)) },
+        { item: "قيمة المخزون لحظة الإقفال", amount: inv == null ? "غير مسجّلة (إقفال سابق للّقطة)" : formatIqd(inv) },
+      ],
+      note: "شهادة إقفال محاسبية موثّقة من دفتر الأستاذ العام. المدير المالي: ____________   الإدارة: ____________",
+    });
+    if (!ok) notify.err("تعذّر فتح نافذة الطباعة — تحقّق من مانع النوافذ المنبثقة");
+  };
 
   return (
     <div className="container mx-auto p-4 space-y-4 max-w-5xl">
       <PageHeader
         title="الإقفال السنوي"
         description="فحص جاهزية كانون الأول وتصفير الإيرادات والمصروفات وترحيل صافي النتيجة للأرباح المحتجزة."
+        actions={
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={(list.data?.rows ?? []).length === 0}
+            onClick={printHistory}
+          >
+            <Printer aria-hidden className="size-4" /> طباعة السجل
+          </Button>
+        }
       />
 
       <Card>
@@ -488,9 +577,28 @@ export default function YearEndPage() {
                   enableSorting: false,
                   meta: { align: "center" },
                   // فصلُ المهام كما كان: لا يعتمد الطالبُ طلبَه، ولا يعتمد غيرُ المخوَّل.
-                  cell: ({ row }) =>
-                    !canApprove || Number(row.original.requestedBy) === Number(me.data?.id) ? (
-                      <span className="text-muted-foreground">يلزم أدمن آخر عن الطالب</span>
+                  cell: ({ row }) => {
+                    const isRequester = Number(row.original.requestedBy) === Number(me.data?.id);
+                    return !canApprove || isRequester ? (
+                      <div className="flex flex-wrap items-center justify-center gap-2">
+                        {isRequester ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={withdrawReopenMut.isPending}
+                            onClick={() =>
+                              withdrawReopenMut.mutate({
+                                requestId: Number(row.original.id),
+                                reason: decisionReason.trim().length >= 5 ? decisionReason.trim() : "سحب الطلب من المُنشئ قبل الاعتماد",
+                              })
+                            }
+                          >
+                            سحب الطلب
+                          </Button>
+                        ) : (
+                          <span className="text-muted-foreground">يلزم أدمن آخر عن الطالب</span>
+                        )}
+                      </div>
                     ) : (
                       <div className="flex flex-wrap justify-center gap-2">
                         <Button
@@ -530,7 +638,8 @@ export default function YearEndPage() {
                           رفض
                         </Button>
                       </div>
-                    ),
+                    );
+                  },
                 },
               ]}
             />
@@ -688,21 +797,31 @@ export default function YearEndPage() {
                   if (state === "APPROVED") return "مفتوحة — أعد إقفال ديسمبر";
                   if (state === "HISTORICAL") return "مراجعة سابقة محفوظة";
                   return (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={reopenReason.trim().length < 10 || requestReopenMut.isPending}
-                      onClick={() =>
-                        requestReopenMut.mutate({
-                          snapshotId: Number(row.original.id),
-                          reason: reopenReason,
-                          clientRequestId: crypto.randomUUID(),
-                        })
-                      }
-                    >
-                      <LockOpen aria-hidden className="size-3.5" />
-                      طلب فتح
-                    </Button>
+                    <div className="flex flex-wrap justify-center gap-1.5">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => printCertificate(row.original)}
+                      >
+                        <Printer aria-hidden className="size-3.5" />
+                        شهادة A4
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={reopenReason.trim().length < 10 || requestReopenMut.isPending}
+                        onClick={() =>
+                          requestReopenMut.mutate({
+                            snapshotId: Number(row.original.id),
+                            reason: reopenReason,
+                            clientRequestId: crypto.randomUUID(),
+                          })
+                        }
+                      >
+                        <LockOpen aria-hidden className="size-3.5" />
+                        طلب فتح
+                      </Button>
+                    </div>
                   );
                 },
               },

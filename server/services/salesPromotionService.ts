@@ -550,7 +550,7 @@ export async function assertBelowCostTargets(
     targets?: PromotionTargetInput[];
   },
 ): Promise<void> {
-  if (opts.allowBelowCost || opts.type === "FREE_SHIPPING" || opts.scope === "ALL") return;
+  if (opts.allowBelowCost || opts.type === "FREE_SHIPPING") return;
   const targets = opts.targets ?? [];
   const explicitUnitIds = new Set(
     targets.filter((t) => t.productUnitId != null).map((t) => Number(t.productUnitId)),
@@ -562,7 +562,9 @@ export async function assertBelowCostTargets(
     eq(products.isConsignment, false),
   ];
   const expandedSubtreeBySeed = new Map<number, Set<number>>();
-  if (opts.scope === "CATEGORIES") {
+  if (opts.scope === "ALL") {
+    whereConds.push(eq(products.isService, false));
+  } else if (opts.scope === "CATEGORIES") {
     const rawCatIds = Array.from(
       new Set(targets.filter((t) => t.categoryId != null).map((t) => Number(t.categoryId))),
     );

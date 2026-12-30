@@ -9,7 +9,7 @@
  * الأسماء القديمة (docHeader / docMeta / docTable / docSummary / docFooter / agingSummaryBars) مُبقاة
  * وأُعيد تشكيلها لتُخرج التصميم الجديد نفسه، فتلتقط شاشات التقارير القديمة اللمسة الجديدة تلقائياً.
  */
-import { BRAND as B, CO, esc, logoUrl, CAIRO_FONT, FONT_ORIGIN } from "./brand";
+import { BRAND as B, CO, esc, fmt, logoUrl, CAIRO_FONT, FONT_ORIGIN } from "./brand";
 import { getActivePrintDesign } from "./printDesignStore";
 import {
   resolvePrintFontStack,
@@ -122,8 +122,9 @@ ${CAIRO_FONT}
   table{border-collapse:collapse}
   thead{display:table-header-group} tfoot{display:table-footer-group}
   tr,td,th{page-break-inside:avoid;break-inside:avoid}
-  /* على الورق الفعلي: لا ظلال، إطار الزخرفة يُلغى (السبب أعلاه)، الحواف كما هي (التصميم مبنيّ عليها). */
-  @media print { ${payslip ? "" : "@page { margin: 8mm 0; } .page { min-height: auto; } "}*{box-shadow:none !important} body{background:#fff} .page-inset{display:none !important} .doc-toolbar{display:none !important} }
+  /* على الورق الفعلي: لا ظلال، إطار الزخرفة يُلغى، الحواف الآمنة وترقيم الصفحات تلقائياً. */
+  .table-wrap{margin-top:13px;border:2px solid ${B.ink};border-radius:4px;overflow:hidden}
+  @media print { ${payslip ? "" : "@page { margin: 8mm 0 12mm; @bottom-center { content: \"صفحة \" counter(page) \" من \" counter(pages); font-family: 'Cairo', sans-serif; font-size: 9.5px; color: #333; } } .page { display: block !important; min-height: auto !important; } .table-wrap { overflow: visible !important; } "}*{box-shadow:none !important} body{background:#fff} .page-inset{display:none !important} .doc-toolbar{display:none !important} }
   .doc-toolbar {
     position: sticky;
     top: 0;
@@ -223,9 +224,9 @@ ${CAIRO_FONT}
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9V2h12v7M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2"/><path d="M6 14h12v8H6z"/></svg>
       <span>طباعة المستند</span>
     </button>
-    <button id="doc-btn-save-pdf" class="doc-btn doc-btn-save" type="button">
+    <button id="doc-btn-save-pdf" class="doc-btn doc-btn-save" type="button" title="اختر «حفظ بتنسيق PDF» من نافذة الطباعة">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
-      <span>طباعة / حفظ PDF</span>
+      <span>حفظ PDF</span>
     </button>
     <button id="doc-btn-close" class="doc-btn doc-btn-close" type="button">
       <span>إغلاق المعاينة</span>
@@ -308,12 +309,15 @@ ${CAIRO_FONT}
   table{border-collapse:collapse}
   thead{display:table-header-group} tfoot{display:table-footer-group}
   tr,td,th{page-break-inside:avoid;break-inside:avoid}
+  .table-wrap{margin-top:13px;border:2px solid ${B.ink};border-radius:4px;overflow:hidden}
   @media print {
+    ${payslip ? "" : "@page { margin: 8mm 0 12mm; @bottom-center { content: \"صفحة \" counter(page) \" من \" counter(pages); font-family: 'Cairo', sans-serif; font-size: 9.5px; color: #333; } }"}
     *{box-shadow:none !important}
     body{background:#fff !important}
     .page-inset{display:none !important}
     .doc-toolbar{display:none !important}
-    .page{margin:0 !important;box-shadow:none !important;page-break-after:always !important;break-after:page !important;}
+    .table-wrap{overflow:visible !important}
+    .page{display:block !important;min-height:auto !important;margin:0 !important;box-shadow:none !important;page-break-after:always !important;break-after:page !important;}
     .page:last-child{page-break-after:auto !important;break-after:auto !important;}
   }
   .doc-toolbar {
@@ -415,9 +419,9 @@ ${CAIRO_FONT}
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9V2h12v7M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2"/><path d="M6 14h12v8H6z"/></svg>
       <span>طباعة المستند</span>
     </button>
-    <button id="doc-btn-save-pdf" class="doc-btn doc-btn-save" type="button">
+    <button id="doc-btn-save-pdf" class="doc-btn doc-btn-save" type="button" title="اختر «حفظ بتنسيق PDF» من نافذة الطباعة">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
-      <span>طباعة / حفظ PDF</span>
+      <span>حفظ PDF</span>
     </button>
     <button id="doc-btn-close" class="doc-btn doc-btn-close" type="button">
       <span>إغلاق المعاينة</span>
@@ -481,9 +485,11 @@ function coFrom(cs?: CompanySettings) {
   return {
     name: cs?.name || CO.name,
     sub: cs?.sub || CO.sub,
-    taxId: cs?.taxId || CO.taxId,
-    cr: cs?.commercialRegistry || CO.commercialRegistry,
-    lic: cs?.chamberLicense || CO.chamberLicense,
+    taxId: (cs?.taxId ?? CO.taxId).trim(),
+    cr: (cs?.commercialRegistry ?? CO.commercialRegistry).trim(),
+    lic: (cs?.chamberLicense ?? CO.chamberLicense).trim(),
+    address: (cs?.address ?? CO.address).trim(),
+    phones: cs?.phones ?? CO.phones,
     footer,
   };
 }
@@ -518,13 +524,28 @@ export interface DocHeaderMeta {
  * ترويسة موحَّدة: شعار 96×96 + اسم الشركة والأرقام القانونية على اليسار، وعنوان المستند بخط سميك
  * مع خط سفلي أخضر + جدول حقول + شارة حالة على اليمين. تنتهي بخط أفقي 1.5px أسود عرض 100%.
  */
+function resolveAbsoluteLogoUrl(raw: string | null | undefined): string {
+  const safe = sanitizeCompanyLogoUrl(raw);
+  if (!safe) return logoUrl();
+  if (safe.startsWith("/") && !safe.startsWith("//") && FONT_ORIGIN) {
+    return `${FONT_ORIGIN}${safe}`;
+  }
+  return safe;
+}
+
+function isLikelyAsciiOrNumericValue(v: string | null | undefined): boolean {
+  const s = String(v ?? "").trim();
+  if (!s) return false;
+  return !/[\u0600-\u06FF]/.test(s) && s.length <= 36;
+}
+
 export function pageHeader(
   meta: DocHeaderMeta,
   cs?: CompanySettings,
   surfaceDesign?: PrintSurfaceDesign,
 ): string {
   const c = coFrom(cs);
-  const logo = sanitizeCompanyLogoUrl(cs?.logoUrl) ?? logoUrl();
+  const logo = resolveAbsoluteLogoUrl(cs?.logoUrl);
   const badgeColor = meta.badge?.color ?? B.orange;
 
   const rawBarcode = meta.barcode;
@@ -562,24 +583,27 @@ export function pageHeader(
 
   const fields = meta.fields
     .map((f, idx) => {
+      const valStyle = isLikelyAsciiOrNumericValue(f.value)
+        ? "direction:ltr;unicode-bidi:isolate;white-space:nowrap;font-variant-numeric:tabular-nums"
+        : "unicode-bidi:plaintext";
       const isTarget = barcodeObj && barcodeSvg && idx === targetIdx;
       if (!isTarget) {
         return `
-    <div style="display:flex;justify-content:space-between;font-size:11.25px">
-      <span style="color:#000;font-weight:600">${esc(f.label)}</span>
-      <span style="font-weight:800;color:#000;font-size:12.5px;direction:ltr;unicode-bidi:isolate;white-space:nowrap;font-variant-numeric:tabular-nums">${esc(f.value)}</span>
+    <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;font-size:11.25px">
+      <span style="color:#000;font-weight:600;white-space:nowrap">${esc(f.label)}</span>
+      <span style="font-weight:800;color:#000;font-size:12px;${valStyle}">${esc(f.value)}</span>
     </div>`;
       }
 
       if (placement === "below") {
         const captionHtml = barcodeObj.caption
-          ? `<span style="font-size:8px;color:#555;font-family:monospace;letter-spacing:0.5px">${esc(barcodeObj.caption)}</span>`
+          ? `<span style="font-size:9px;color:#333;font-family:monospace;letter-spacing:0.4px">${esc(barcodeObj.caption)}</span>`
           : "";
         return `
-    <div style="display:flex;justify-content:space-between;align-items:flex-start;font-size:11.25px">
-      <span style="color:#000;font-weight:600;padding-top:1px">${esc(f.label)}</span>
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;font-size:11.25px">
+      <span style="color:#000;font-weight:600;padding-top:1px;white-space:nowrap">${esc(f.label)}</span>
       <div style="display:flex;flex-direction:column;align-items:flex-end;gap:2px">
-        <span style="font-weight:800;color:#000;font-size:12.5px;direction:ltr;unicode-bidi:isolate;white-space:nowrap;font-variant-numeric:tabular-nums">${esc(f.value)}</span>
+        <span style="font-weight:800;color:#000;font-size:12px;${valStyle}">${esc(f.value)}</span>
         <div style="line-height:0;margin-top:1px" title="${esc(barcodeObj.value)}">${barcodeSvg}</div>
         ${captionHtml}
       </div>
@@ -588,11 +612,11 @@ export function pageHeader(
 
       // placement === 'beside' (الافتراضي)
       return `
-    <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.25px">
-      <span style="color:#000;font-weight:600">${esc(f.label)}</span>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:11.25px">
+      <span style="color:#000;font-weight:600;white-space:nowrap">${esc(f.label)}</span>
       <div style="display:flex;align-items:center;gap:8px">
         <div style="line-height:0;background:#fff;border-radius:2px" title="${esc(barcodeObj.value)}">${barcodeSvg}</div>
-        <span style="font-weight:800;color:#000;font-size:12.5px;direction:ltr;unicode-bidi:isolate;white-space:nowrap;font-variant-numeric:tabular-nums">${esc(f.value)}</span>
+        <span style="font-weight:800;color:#000;font-size:12px;${valStyle}">${esc(f.value)}</span>
       </div>
     </div>`;
     })
@@ -603,7 +627,7 @@ export function pageHeader(
     : "";
 
   const subtitle = meta.subtitle
-    ? `<div style="font-size:10px;color:${B.borderDk};font-weight:700;margin-top:3px">${esc(meta.subtitle)}</div>`
+    ? `<div style="font-size:10.25px;color:#333;font-weight:700;margin-top:3px">${esc(meta.subtitle)}</div>`
     : "";
 
   const a4Design = surfaceDesign ?? getActivePrintDesign().a4;
@@ -611,36 +635,48 @@ export function pageHeader(
   const logoPx = Math.min(Math.max(a4Design.logoSize || 92, 48), 110);
   const titlePx = Math.min(Math.max(a4Design.primaryTitleSize || 22, 16), 30);
   const legalPx = Math.min(Math.max(a4Design.legalCompanySize || 12, 10), 18);
-  const accent = a4Design.accentHex || B.green;
-  const customA4Banners = a4Design.blocks
-    .filter((b) => b.visible && (b.kind === "custom_promo" || b.kind === "custom_note") && b.text?.trim())
-    .map((b) => `<div style="margin-top:8px;padding:6px 12px;border:1px solid ${accent}44;border-radius:6px;background:#F6FBF9;color:${B.ink};font-size:10.5px;font-weight:700;text-align:${b.align}">${esc(b.text!)}</div>`)
-    .join("");
+  const accent = /^#[0-9A-Fa-f]{6}$/.test(a4Design.accentHex || "") ? a4Design.accentHex : B.green;
+  const legalNameText = a4Design.legalCompanyText?.trim() || c.name;
+  const subtitleLine =
+    a4Design.showSubtitle && a4Design.subtitleText?.trim() && a4Design.subtitleText.trim() !== (meta.subtitle ?? "").trim()
+      ? a4Design.subtitleText.trim()
+      : "";
+  const legalIds: string[] = [];
+  if (c.taxId) legalIds.push(`<span style="font-size:10px;color:#000;font-weight:600">الرقم الضريبي <b dir="ltr" style="color:#000;font-weight:800;unicode-bidi:isolate">${esc(c.taxId)}</b></span>`);
+  if (c.cr) legalIds.push(`<span style="font-size:10px;color:#000;font-weight:600">السجل التجاري <b dir="ltr" style="color:#000;font-weight:800;unicode-bidi:isolate">${esc(c.cr)}</b></span>`);
+  if (c.lic) legalIds.push(`<span style="font-size:10px;color:#000;font-weight:600">إجازة الغرفة <b dir="ltr" style="color:#000;font-weight:800;unicode-bidi:isolate">${esc(c.lic)}</b></span>`);
+  const legalIdsHtml = legalIds.length
+    ? `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px;padding-top:5px;border-top:1px solid #E5E5DF;max-width:340px">${legalIds.join("")}</div>`
+    : "";
+  const brandFlexDir =
+    a4Design.logoPosition === "left"
+      ? "flex-direction:row-reverse"
+      : a4Design.logoPosition === "top" || a4Design.logoPosition === "center"
+        ? "flex-direction:column;align-items:center;text-align:center"
+        : "";
+  const gapPx = Math.min(Math.max(a4Design.logoGapPx || 14, 6), 28);
 
   return `<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px">
-  <div style="display:flex;gap:16px;align-items:flex-start">
+  <div style="display:flex;gap:${gapPx}px;align-items:flex-start;min-width:0;${brandFlexDir}">
     ${a4Design.showLogo ? `<img src="${esc(logo)}" alt="شعار ${esc(primaryTitle)}" style="width:${logoPx}px;height:${logoPx}px;object-fit:contain;border:1.5px solid ${B.borderLogo};border-radius:6px;padding:6px;flex-shrink:0" data-hide-on-error="true" />` : ""}
-    <div>
+    <div style="min-width:0">
       <div style="font-size:${titlePx}px;font-weight:900;color:${B.ink};line-height:1.25;letter-spacing:-0.01em">${esc(primaryTitle)}</div>
-      ${a4Design.showLegalCompany && c.name && c.name !== primaryTitle ? `<div style="font-size:${legalPx}px;font-weight:700;color:${accent};margin-top:2px">${esc(c.name)}</div>` : ""}
-      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:7px;padding-top:6px;border-top:1px solid #F1F1EC;max-width:340px">
-        <span style="font-size:9.25px;color:#000;font-weight:600">الرقم الضريبي <b style="color:#000;font-weight:800">${esc(c.taxId)}</b></span>
-        <span style="font-size:9.25px;color:#000;font-weight:600">السجل التجاري <b style="color:#000;font-weight:800">${esc(c.cr)}</b></span>
-        <span style="font-size:9.25px;color:#000;font-weight:600">إجازة الغرفة <b style="color:#000;font-weight:800">${esc(c.lic)}</b></span>
-      </div>
+      ${a4Design.showLegalCompany && legalNameText && legalNameText !== primaryTitle ? `<div style="font-size:${legalPx}px;font-weight:700;color:${accent};margin-top:2px">${esc(legalNameText)}</div>` : ""}
+      ${subtitleLine ? `<div style="font-size:10.5px;font-weight:600;color:#333;margin-top:2px">${esc(subtitleLine)}</div>` : ""}
+      ${legalIdsHtml}
     </div>
   </div>
-  <div style="text-align:left;flex-shrink:0;min-width:300px">
-    <div style="font-size:24.5px;font-weight:800;color:${B.ink};display:inline-block;position:relative;padding-bottom:6px;white-space:nowrap">
+  <div style="text-align:left;flex-shrink:0;max-width:340px;min-width:250px">
+    <div style="font-size:22px;font-weight:800;color:${B.ink};display:inline-block;position:relative;padding-bottom:6px;line-height:1.25">
       ${esc(meta.title)}
       <div style="position:absolute;bottom:0;right:0;left:0;height:3px;background:${accent}"></div>
     </div>
     ${subtitle}
-    <div style="margin-top:10px;display:flex;flex-direction:column;gap:4px">${fields}</div>
+    <div style="margin-top:9px;display:flex;flex-direction:column;gap:4px">${fields}</div>
     ${badge}
   </div>
 </div>
-<div style="height:1.5px;background:${B.ink};margin-top:13px"></div>${customA4Banners}`;
+<div style="height:1.5px;background:${B.ink};margin-top:12px"></div>`;
 }
 
 // ─── بطاقات معلومات (بطاقتان جنب بعض) ────────────────────────────────────────
@@ -666,6 +702,10 @@ export function infoCards(cards: InfoCard[]): string {
           .map((f, i, all) => {
             const last = i === all.length - 1;
             const isPhone = /هاتف|رقم/.test(f.label);
+            const isNumericVal =
+              !f.rawHtml &&
+              !isPhone &&
+              /^[+\-−]?\s*[\d,]+(?:\.\d+)?(?:\s*(?:د\.ع|\$|٪|%))?$/.test(String(f.value ?? "").trim());
             const isPaymentField = /طريقة الدفع|طريقة الصرف|طريقة الاسترداد|الطريقة/.test(f.label);
             const isCardLegLabel = /دفعة/.test(f.label) && isCardPaymentMethod(f.label);
             const renderedLabel = isCardLegLabel
@@ -676,9 +716,9 @@ export function infoCards(cards: InfoCard[]): string {
               : isPaymentField && isCardPaymentMethod(f.value)
                 ? formatPaymentMethodPrintHtml(f.value, esc, { heightPx: 15 })
                 : esc(f.value);
-            return `<div style="display:flex;justify-content:space-between;align-items:center;font-size:11.75px;${last ? "" : `border-bottom:1px dashed ${B.borderLight};padding-bottom:5px`}">
+            return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11.5px;${last ? "" : `border-bottom:1px dashed ${B.borderLight};padding-bottom:5px`}">
               <span style="color:#000">${renderedLabel}</span>
-              <span style="font-weight:800;color:#000;font-size:${isPhone ? "12.75px" : "11.75px"};${isPhone ? "direction:ltr;unicode-bidi:isolate;white-space:nowrap;" : ""}">${renderedValue}</span>
+              <span style="font-weight:800;color:#000;font-size:${isPhone || isNumericVal ? "12.25px" : "11.5px"};${isPhone || isNumericVal ? "direction:ltr;unicode-bidi:isolate;white-space:nowrap;font-variant-numeric:tabular-nums;" : ""}">${renderedValue}</span>
             </div>`;
           })
           .join("")}</div>`
@@ -694,7 +734,7 @@ export function infoCards(cards: InfoCard[]): string {
     </div>`;
   };
 
-  const cols = cards.length === 1 ? "1fr" : "1fr 1fr";
+  const cols = cards.length === 1 ? "1fr" : cards.length === 3 ? "repeat(3, 1fr)" : "1fr 1fr";
   return `<div style="display:grid;grid-template-columns:${cols};gap:14px;margin-top:13px">${cards.map(cell).join("")}</div>`;
 }
 
@@ -712,6 +752,8 @@ export interface DocTableCol {
   /** حجم الخطّ بالبكسل (11.25/11.75/12/12.75 — يطابق سلّم التصميم). */
   size?: number;
   /** تجاوز الهروب لتضمين HTML خام (كالباركود SVG). */
+  align?: "right" | "center" | "left";
+  numeric?: boolean;
   rawHtml?: boolean;
 }
 
@@ -764,17 +806,28 @@ export function docTableV2(
         .map((c) => {
           const size = c.size ?? 12.25;
           const color = c.color ?? "#000";
-          const isMoney =
-            /price|total|tax|amount|debit|credit|balance|remaining|paid|qty|quantity/i.test(
+          const isMoneyKey =
+            /price|total|tax|amount|debit|credit|balance|remaining|paid|qty|quantity|revenue|cost|profit|gross|net|deduction|overtime|commission|value|cod|custody|unpaid|overdue|hours|gain|proceeds|inputs|labor|waste|earn|deduct|prev|now|rem|sched|payable|ot|rest|rate|due|adv|sales|returns|carry|base|target|ach|bonus|iqd|usd|fx|fee|diff|carrying|per|counted|d0_30|d31_60|d61_90|d91p|unbucketed/i.test(
               c.key,
             );
-          const isUnit = /^(unit|unitName|uom)$/i.test(c.key);
-          const isTextCol =
-            !isMoney &&
-            !isUnit &&
+          const rawVal = r[c.key] ?? "";
+          const looksSignedNumeric =
             !c.rawHtml &&
-            !/^(seq|check|code|sku|barcode|ref|date|status)$/i.test(c.key);
-          const align = isTextCol ? "text-align:right" : "text-align:center";
+            typeof rawVal === "string" &&
+            /^[+\-−]?\s*[\d,]+(?:\.\d+)?(?:\s*(?:د\.ع|\$|٪|%|س|يوم|قطعة))?$/.test(rawVal.trim());
+          const isMoney = c.numeric === true || isMoneyKey || (c.align === "left" && looksSignedNumeric);
+          const isUnit = /^(unit|unitName|uom)$/i.test(c.key);
+          const isCenteredKey = /^(seq|check|code|sku|barcode|ref|date|status)$/i.test(c.key);
+          const align =
+            c.align === "left"
+              ? "text-align:left"
+              : c.align === "center"
+                ? "text-align:center"
+                : c.align === "right"
+                  ? "text-align:right"
+                  : isMoney || isUnit || isCenteredKey || c.rawHtml
+                    ? "text-align:center"
+                    : "text-align:right";
           const font = isMoney
             ? "direction:ltr;unicode-bidi:isolate;white-space:nowrap;font-variant-numeric:tabular-nums;"
             : isUnit
@@ -785,9 +838,8 @@ export function docTableV2(
             : isMoney
               ? "font-weight:800"
               : "font-weight:700";
-          const finalColor = c.emphasize ? B.green : color;
-          const finalSize = c.emphasize ? 13.25 : size;
-          const rawVal = r[c.key] ?? "";
+          const finalColor = c.emphasize && !c.color ? B.green : color;
+          const finalSize = c.emphasize ? 13 : size;
           const content = c.rawHtml ? rawVal : esc(rawVal);
           return `<td style="vertical-align:middle;padding:6px;${align};font-size:${finalSize}px;color:${finalColor};${weight};border:1.5px solid ${B.borderDk};${brdBot}${font}">${content}</td>`;
         })
@@ -826,7 +878,7 @@ export function docTableV2(
     </tr></tfoot>`;
   }
 
-  return `<div style="margin-top:13px;border:2px solid ${B.ink};border-radius:4px;overflow:hidden">
+  return `<div class="table-wrap">
     <table style="width:100%;border-collapse:collapse;table-layout:fixed">
       <thead>${head}</thead>
       <tbody>${bodyRows}</tbody>
@@ -867,7 +919,7 @@ export interface TotalsRowLine {
 export interface TotalsBox {
   lines: TotalsRowLine[];
   /** شريط الإجمالي الأخضر الداكن — يظهر بعد lines. */
-  grandTotal: { label: string; value: string };
+  grandTotal: { label: string; value: string; unit?: string | null };
   /** خلاصة الدفع تحت الشريط: المدفوع + المتبقّي (اختياري) + إفصاحات التوصيل العابر + الرصيد بعد الفاتورة. */
   paid?: { label: string; value: string } | null;
   remaining?: { label: string; value: string } | null;
@@ -892,9 +944,12 @@ export function totalsBox(t: TotalsBox): string {
     <span style="font-weight:${l.color ? "700" : "800"};color:${l.color ?? "#000"};font-size:12.75px;direction:ltr;unicode-bidi:isolate;white-space:nowrap;font-variant-numeric:tabular-nums">${l.sign ? `${l.sign} ` : ""}${esc(l.value)}</span>
   </div>`;
 
-  const grandBar = `<div style="display:flex;justify-content:space-between;align-items:center;padding:11px 14px;margin-top:7px;background:${B.greenDark};border-radius:4px">
+  const grandUnit =
+    t.grandTotal.unit === undefined ? "د.ع" : t.grandTotal.unit;
+  const grandValSize = t.grandTotal.value.length > 18 ? "14.5px" : t.grandTotal.value.length > 13 ? "17.5px" : "21px";
+  const grandBar = `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:11px 14px;margin-top:7px;background:${B.greenDark};border-radius:4px">
     <span style="font-size:13.5px;font-weight:700;color:${B.greenAccentText}">${esc(t.grandTotal.label)}</span>
-    <span style="font-size:21px;font-weight:900;color:#fff;direction:ltr;unicode-bidi:isolate;white-space:nowrap;font-variant-numeric:tabular-nums">${esc(t.grandTotal.value)} <span style="font-size:11.75px;font-weight:700">د.ع</span></span>
+    <span style="font-size:${grandValSize};font-weight:900;color:#fff;direction:ltr;unicode-bidi:isolate;font-variant-numeric:tabular-nums;text-align:left;overflow-wrap:anywhere">${esc(t.grandTotal.value)}${grandUnit ? ` <span style="font-size:11.5px;font-weight:700">${esc(grandUnit)}</span>` : ""}</span>
   </div>`;
 
   const paidLine = t.paid
@@ -922,7 +977,7 @@ export function totalsBox(t: TotalsBox): string {
       <span style="font-size:9.75px;color:${B.textFaint};font-weight:700">${esc(t.balance.afterLabel)}</span>
       <span style="font-size:13.5px;font-weight:900;color:#000;direction:ltr;unicode-bidi:isolate;white-space:nowrap;font-variant-numeric:tabular-nums">${esc(t.balance.after)} <span style="font-size:9.5px;font-weight:800;color:${t.balance.directionColor ?? B.alert}">(${esc(t.balance.direction)})</span></span>
     </div>
-    <div style="font-size:8.25px;color:#000;margin-top:1px">${esc(t.balance.beforeLabel)}: ${esc(t.balance.before)} د.ع قبل هذه الفاتورة</div>
+    <div style="font-size:9.5px;color:#333;margin-top:2px">${esc(t.balance.beforeLabel)}: <span dir="ltr" style="unicode-bidi:isolate;font-variant-numeric:tabular-nums">${esc(t.balance.before)}</span> د.ع قبل هذه الفاتورة</div>
   </div>`
     : "";
 
@@ -1041,14 +1096,38 @@ export function pageFooter(
   const right = rawRight
     .replace(/^REF\s+/i, "المرجع: ")
     .replace(/\bHASH\s+/gi, "البصمة: ");
+  const accent = /^#[0-9A-Fa-f]{6}$/.test(a4.accentHex || "") ? a4.accentHex : B.border;
   const note = cs?.footerLine?.trim() || a4.footerNote.trim() || c.footer;
   const policy = a4.returnPolicyText.trim();
   const social = a4.showSocialHandle ? a4.socialHandle.trim() : "";
+  const addressText = a4.showAddress ? (a4.customAddressText.trim() || c.address) : "";
+  const showPhones = a4.showPhones !== false;
+  const customPhones = showPhones ? a4.customPhonesText.trim() : "";
+  const phonesList = showPhones
+    ? customPhones
+      ? `<span dir="ltr" style="unicode-bidi:isolate">${esc(customPhones)}</span>`
+      : c.phones
+          .filter((p) => p.n.trim())
+          .map((p) => `${esc(p.l)}: <b dir="ltr" style="unicode-bidi:isolate;font-variant-numeric:tabular-nums">${esc(p.n)}</b>`)
+          .join(" · ")
+    : "";
+  const contactLine = [
+    addressText ? esc(addressText) : "",
+    phonesList,
+  ]
+    .filter(Boolean)
+    .join(" — ");
+  const fSize = Math.min(Math.max(a4.footerFontSize || 10, 9.5), 14);
   return `<div class="page-footer">
-    <div style="height:1.5px;background:${a4.accentHex || B.border};margin-bottom:8px"></div>
-    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
-      <div style="font-size:10.25px;color:#000;font-weight:700">${esc(note)}${policy ? `<div style="font-size:9px;color:#444;font-weight:600;margin-top:2px">${esc(policy)}</div>` : ""}${social ? `<div dir="ltr" style="font-size:9px;color:#333;font-weight:700;margin-top:2px;unicode-bidi:isolate">${esc(social)}</div>` : ""}</div>
-      <div style="font-size:9.25px;color:${B.textFaint};unicode-bidi:plaintext;white-space:nowrap">${esc(right)}</div>
+    <div style="height:1.5px;background:${accent};margin-bottom:8px"></div>
+    <div style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:8px">
+      <div style="font-size:${fSize}px;color:#000;font-weight:700;line-height:1.55">
+        <div>${esc(note)}</div>
+        ${contactLine ? `<div style="font-size:${Math.max(9.5, fSize - 0.5)}px;color:#222;font-weight:600;margin-top:2px">${contactLine}</div>` : ""}
+        ${policy ? `<div style="font-size:${Math.max(9.5, fSize - 0.5)}px;color:#333;font-weight:600;margin-top:2px">${esc(policy)}</div>` : ""}
+        ${social ? `<div dir="ltr" style="font-size:${Math.max(9.5, fSize - 0.5)}px;color:#222;font-weight:700;margin-top:2px;unicode-bidi:isolate;text-align:right">${esc(social)}</div>` : ""}
+      </div>
+      <div style="font-size:9.5px;color:#333;unicode-bidi:plaintext;white-space:nowrap">${esc(right)}</div>
     </div>
   </div>`;
 }
@@ -1064,18 +1143,8 @@ export function pageBodyClose(): string {
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
-// توافق خلفي: أسماء الدوال القديمة تُبقى لكن تُنتج التصميم الجديد.
-// تُستعمل من printTemplates.ts القديم في اتجاهات لم تُعَد كتابتها بعد (aging/production).
+// دوال تغليف مساعدة مشتركة للتقارير وقوالب الإنتاج وأعمار الذمم.
 // ═════════════════════════════════════════════════════════════════════════════
-
-/** aliased للاسم القديم؛ يفتح `.page-body`. */
-export function a4PageOpen(): string {
-  return pageBodyOpen();
-}
-/** aliased للاسم القديم؛ يُغلق `.page-body` (تذييل الصفحة يُدرَج داخل .page مباشرةً). */
-export function a4PageClose(): string {
-  return pageBodyClose();
-}
 
 /** توافق خلفي — ترويسة بمعامَلات مسطّحة (title/رقم/تاريخ) مع دعم باركود رقم المستند الافتراضي بالنموذج 1. */
 export function docHeader(
@@ -1136,13 +1205,14 @@ export function docHeader(
 /** توافق خلفي — بطاقات المعلومات القديمة (title+fields). */
 export interface MetaSection {
   title?: string;
+  variant?: "green" | "gray";
   fields: { label: string; value: string }[];
 }
 export function docMeta(sections: MetaSection[]): string {
   return infoCards(
     sections.map((s, i) => ({
       title: s.title ?? "",
-      variant: i === 0 ? "green" : "gray",
+      variant: s.variant ?? (i === 0 ? "green" : "gray"),
       fields: s.fields,
     })),
   );
@@ -1155,6 +1225,7 @@ export interface TableCol {
   width?: string;
   align?: "right" | "left" | "center";
   bold?: boolean;
+  numeric?: boolean;
 }
 
 /** يترجم عرض mm/pt/px إلى عدد بكسل تقريبيّاً. */
@@ -1184,40 +1255,63 @@ export function docTable(
       key: c.key,
       label: c.label,
       width: widthToPx(c.width),
+      align: c.align,
       emphasize: c.bold,
+      numeric: c.numeric,
     })),
     rows,
     { hideIndex: !showIndex },
   );
 }
 
-/** توافق خلفي — صندوق الملخّص القديم كسطور بسيطة. الأخير = شريط الإجمالي الأخضر. */
+/** توافق خلفي — صندوق الملخّص القديم كسطور بسيطة. */
 export interface SummaryItem {
   label: string;
   value: string;
   bold?: boolean;
   large?: boolean;
+  /** صريح false لمنع إضافة «د.ع» على الأعداد والنسب والتقييمات. */
+  currency?: boolean;
+  /** وحدة مخصصة بديلة لـ «د.ع» عند الحاجة. */
+  unit?: string | null;
+}
+const NON_CURRENCY_VALUE_RE = /(%|٪|\/|يوم|أيام|مادة|مواد|صنف|أصناف|سجل|سجلات|حركة|حركات|موظف|موظفين|ساعة|ساعات|طلب|طلبات|سطر|سطور|قطعة|مدين|دائن)/;
+function isCurrencySummaryItem(it: SummaryItem): boolean {
+  if (it.currency === false || it.unit !== undefined) return false;
+  if (it.currency === true) return true;
+  if (/د\.ع/.test(it.value)) return true;
+  if (NON_CURRENCY_VALUE_RE.test(it.value)) return false;
+  if (/^(عدد|إجمالي المعلّق|مخزون منخفض|سندات|متوسط الدرجة|نسبة|معدل|أسطر|منتجات بخطر|بلا تكلفة|فجوات|حالات)/i.test(it.label.trim())) {
+    return false;
+  }
+  return true;
 }
 /** يزيل لاحقة « د.ع» من نصّ مالي مُنسَّق (fmtC)، لأن `totalsBox`/`grandTotalBar` يضيفانها ⇒ نتفادى التكرار. */
 function stripIQDSuffix(v: string): string {
   return v.replace(/\s*د\.ع\s*$/, "");
 }
 export function docSummary(items: SummaryItem[], qrSvg?: string): string {
-  const last = items[items.length - 1];
-  // المتّصلون القدامى (PO/production/تقارير) يُنسّقون القيم عبر fmtC فتحوي « د.ع» لاحقةً.
-  // نسحبها هنا قبل تسليمها لـtotalsBox الجديد الذي يضيفها في شريط الإجمالي الأخضر تلقائياً ⇒ يتفادى «د.ع د.ع».
-  const lines = items
-    .slice(0, -1)
-    .map((it) => ({ label: it.label, value: stripIQDSuffix(it.value) }));
+  if (items.length === 0) return "";
+  const explicitLargeIdx = items.findIndex((it) => it.large === true);
+  const grandIdx = explicitLargeIdx >= 0 ? explicitLargeIdx : items.length - 1;
+  const grand = items[grandIdx]!;
+  const beforeItems = items.slice(0, grandIdx);
+  const afterItems = items.slice(grandIdx + 1);
+  const toLine = (it: SummaryItem) => ({
+    label: it.label,
+    value: isCurrencySummaryItem(it) ? stripIQDSuffix(it.value) : it.value,
+  });
+  const grandUnit = grand.unit !== undefined ? grand.unit : isCurrencySummaryItem(grand) ? "د.ع" : null;
   const box = totalsBox({
-    lines,
+    lines: beforeItems.map(toLine),
     grandTotal: {
-      label: last?.label ?? "الإجمالي",
-      value: stripIQDSuffix(last?.value ?? ""),
+      label: grand.label ?? "الإجمالي",
+      value: isCurrencySummaryItem(grand) ? stripIQDSuffix(grand.value) : grand.value,
+      unit: grandUnit,
     },
+    postGrandLines: afterItems.length ? afterItems.map(toLine) : undefined,
   });
   if (!qrSvg) return box;
-  // اذا اُمرَر QR، نضعه على أقصى اليمين تحت الجدول.
   return `<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-top:10px;gap:16px">
     <div style="display:flex;flex-direction:column;align-items:center;gap:5px">${qrSvg}</div>
     <div style="flex:1">${box}</div>
@@ -1238,17 +1332,17 @@ export function agingSummaryBars(
     .map(
       (p) => `
     <div style="flex:1;background:${p.color}12;border:1px solid ${p.color}30;border-radius:4px;padding:2.5mm;text-align:center;">
-      <div style="font-size:8px;color:${B.textFaint};margin-bottom:1mm;">${esc(p.label)}</div>
-      <div style="font-size:12px;font-weight:700;color:${p.color};">${p.val.toLocaleString("en-US")}</div>
-      <div style="font-size:7.5px;color:${B.textFaint};">${total ? Math.round((p.val / total) * 100) : 0}%</div>
+      <div style="font-size:10px;color:#333;font-weight:700;margin-bottom:1mm;">${esc(p.label)}</div>
+      <div style="font-size:12.5px;font-weight:800;color:${p.color};direction:ltr;unicode-bidi:isolate;font-variant-numeric:tabular-nums;">${fmt(p.val)}</div>
+      <div style="font-size:9.5px;color:#333;font-weight:700;">${total ? Math.round((p.val / total) * 100) : 0}%</div>
     </div>`,
     )
     .join("");
 
   const totalCard = `<div style="flex:1.2;background:${B.greenPale};border:1px solid ${B.greenLight};border-radius:4px;padding:2.5mm;text-align:center;">
-    <div style="font-size:8px;color:${B.textFaint};margin-bottom:1mm;">الإجمالي</div>
-    <div style="font-size:13px;font-weight:800;color:${B.green};">${total.toLocaleString("en-US")}</div>
-    <div style="font-size:7.5px;color:${B.textFaint};">د.ع</div>
+    <div style="font-size:10px;color:#333;font-weight:700;margin-bottom:1mm;">الإجمالي</div>
+    <div style="font-size:13.5px;font-weight:900;color:${B.green};direction:ltr;unicode-bidi:isolate;font-variant-numeric:tabular-nums;">${fmt(total)}</div>
+    <div style="font-size:9.5px;color:#333;font-weight:700;">د.ع</div>
   </div>`;
 
   const stackBar = pcts

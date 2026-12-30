@@ -1356,6 +1356,7 @@ export async function createVoucherTx(
       branchId: input.branchId,
       createdBy: actor.userId,
       receiptId,
+      invoiceId: input.partyType === "CUSTOMER" ? (input.invoiceId ?? null) : null,
       customerId:
         input.partyType === "CUSTOMER" ? (input.partyId ?? null) : null,
       supplierId:

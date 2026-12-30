@@ -26,7 +26,7 @@ import { nextCounterValue } from "./numbering";
 import { extractInsertId } from "../lib/insertId";
 import { classifyVariants, getBundleDefinitions, type BundleComponentRow } from "./bundleService";
 
-export type TransferActor = { userId: number; role: string; branchId: number | null };
+export type TransferActor = { userId: number; role: string; branchId: number | null; isOwner?: boolean };
 
 const COST_SNAPSHOT_RE = /\[COST_SNAPSHOT:([0-9]+(?:\.[0-9]{1,2})?)\]/;
 const MAX_TRANSFER_PHYSICAL_VARIANTS = 200;
@@ -40,7 +40,7 @@ function transferCostSnapshot(notes: string | null | undefined): string | null {
 /** المالك/الأدمن فقط يتصرّفان على أيّ فرع (owner مُطبَّع ⇒ admin)؛ مدير الفرع وغيره مقيَّدون بفرعهم
  *  المُسنَد — قرار المالك ١٢/٨ (عزل مدير الفرع: لا استلام/إلغاء تحويلٍ من فرعٍ ليس فرعه). */
 function isElevated(actor: TransferActor): boolean {
-  return actor.role === "admin";
+  return actor.role === "admin" || actor.isOwner === true;
 }
 
 function assertBranchActor(actor: TransferActor, branchId: number, message: string): void {

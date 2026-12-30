@@ -17,7 +17,7 @@ import { D, fmt as fmtMoney, fmtAr } from "@/lib/money";
 import { splitBidiTokens } from "@/lib/statementPeriodLedger";
 import { sanitizeForWhatsApp } from "@/lib/whatsapp";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
-import { fmtDate } from "@/lib/date";
+import { fmtBaghdadDate, fmtDate } from "@/lib/date";
 import { Info, X } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useEffect, useMemo } from "react";
@@ -123,7 +123,7 @@ export default function APAging() {
    * ⇒ الفرع يُحصى مع أخويه في عدّادٍ واحد، ويشتقّ منه المستهلكان معاً فلا ينحرفان ثانيةً.
    */
   const output = useMemo(() => buildAgingOutput(filtered, {
-    kind: "AP", branchName: branches.data?.find((b) => String(b.id) === f.branch)?.name ?? (f.branch || "نطاق الفروع المصرح به"),
+    kind: "AP", branchName: branches.data?.find((b) => String(b.id) === f.branch)?.name ?? (f.branch ? `فرع #${f.branch}` : "نطاق الفروع المصرح به"),
     query: f.q, bucket: f.bucket,
   }), [filtered, branches.data, f.branch, f.q, f.bucket]);
 
@@ -252,7 +252,7 @@ export default function APAging() {
             >
               تصدير Excel
             </Button>
-            <Button variant="outline" size="sm" disabled={!filtered.length} onClick={() => printAPAging({ date: fmtDate(new Date()), ...output.print })}>طباعة PDF</Button>
+            <Button variant="outline" size="sm" disabled={!filtered.length} onClick={() => printAPAging({ date: fmtBaghdadDate(new Date()), ...output.print })}>طباعة PDF</Button>
             <Link href="/suppliers-statement"><Button variant="outline">كشف حساب مورد</Button></Link>
           </div>
         }
@@ -346,6 +346,12 @@ export default function APAging() {
         onClear={sel.clear}
         onExport={onExportSelected}
         exportLabel="تصدير المحدَّد Excel"
+        printLabel="طباعة المحدَّد A4"
+        onPrint={() => {
+          if (selectedRows.length === 0) return;
+          const out = buildAgingOutput(selectedRows, { kind: "AP", branchName: output.sheet.meta[0].value, query: f.q, bucket: f.bucket, selected: true });
+          printAPAging({ date: fmtBaghdadDate(new Date()), ...out.print });
+        }}
       />
     </div>
   );

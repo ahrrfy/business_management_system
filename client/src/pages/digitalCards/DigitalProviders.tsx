@@ -26,11 +26,14 @@ import {
 } from "@/components/digitalCards/DigitalCardImage";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { EntityPicker } from "@/components/invoice/EntityPicker";
+import { SupplierDossierDrawer } from "@/components/suppliers/SupplierDossierDrawer";
+import { QuickVoucherSheet } from "@/components/vouchers/QuickVoucherSheet";
 import { confirm } from "@/lib/confirm";
 import { notify } from "@/lib/notify";
+import { printReportDoc } from "@/lib/printing/reportDoc";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
-import { fmtAr } from "@/lib/money";
-import { Layers, Plus } from "lucide-react";
+import { D, fmtAr } from "@/lib/money";
+import { Layers, Plus, Printer } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 type ProviderRow = RouterOutputs["digitalCards"]["providers"]["list"][number];
@@ -61,8 +64,16 @@ const REFERENCE_POLICY: Record<string, string> = {
 export default function DigitalProviders() {
   const digitalAccess = useDigitalGiftOperationAccess();
   const utils = trpc.useUtils();
+  const me = trpc.auth.me.useQuery();
+  const canManageCentralCatalog = me.data?.role === "admin" || me.data?.isOwner === true;
   const list = digitalAccess.query("digitalCards.providers.list", trpc.digitalCards.providers.list.useQuery(undefined, { enabled: digitalAccess.can("digitalCards.providers.list") }));
   const rows = list.data ?? [];
+  const [dossierSupplierId, setDossierSupplierId] = useState<number | null>(null);
+  const [quickVoucher, setQuickVoucher] = useState<{
+    id: number;
+    name: string;
+    balance: string | null;
+  } | null>(null);
 
   const [formOpen, setFormOpen] = useState(false);
   const [editId, setEditId] = useState<number | null>(null);
@@ -252,6 +263,22 @@ export default function DigitalProviders() {
         ),
       },
       {
+        id: "payableBalance",
+        header: "المستحقّ للمزوّد",
+        accessorFn: (p) => (p.currentBalance != null ? fmtAr(p.currentBalance) : "—"),
+        meta: { kind: "money" },
+        cell: ({ row }) => {
+          const bal = row.original.currentBalance;
+          if (bal == null) return <span className="text-muted-foreground">—</span>;
+          const dec = D(bal);
+          return (
+            <span className={dec.gt(0) ? "font-semibold text-destructive" : "text-muted-foreground"}>
+              {fmtAr(bal)}
+            </span>
+          );
+        },
+      },
+      {
         id: "lowBalanceThreshold",
         header: "حدّ الرصيد المنخفض",
         accessorFn: (p) => fmtAr(p.lowBalanceThreshold),
@@ -279,11 +306,34 @@ export default function DigitalProviders() {
             <RowActions
               actions={[
                 {
+                  key: "statement",
+                  kind: "view",
+                  label: "كشف حساب المزوّد",
+                  href: `/suppliers-statement?id=${p.supplierId}`,
+                },
+                {
+                  key: "dossier",
+                  kind: "view",
+                  label: "ملخص حساب المزوّد",
+                  onSelect: () => setDossierSupplierId(Number(p.supplierId)),
+                },
+                {
+                  key: "payDebt",
+                  kind: "pay",
+                  label: "تسديد ذمّة المزوّد",
+                  onSelect: () =>
+                    setQuickVoucher({
+                      id: Number(p.supplierId),
+                      name: p.supplierName,
+                      balance: p.currentBalance ?? "0.00",
+                    }),
+                },
+                {
                   key: "edit",
                   kind: "edit",
                   label: "تعديل",
                   onSelect: () => openEdit(p),
-                  hidden: !digitalAccess.can("digitalCards.providers.update"),
+                  hidden: !canManageCentralCatalog || !digitalAccess.can("digitalCards.providers.update"),
                   gate: digitalAccess.canonical ? undefined : { roles: ["manager"], module: "digital_cards", level: "FULL" },
                 },
                 {
@@ -299,7 +349,7 @@ export default function DigitalProviders() {
                       providerId: p.id,
                       supplierName: p.supplierName,
                     }),
-                  hidden: !digitalAccess.can("digitalCards.providers.applyLogoToOfferings"),
+                  hidden: !canManageCentralCatalog || !digitalAccess.can("digitalCards.providers.applyLogoToOfferings"),
                   gate: digitalAccess.canonical ? undefined : { roles: ["manager"], module: "digital_cards", level: "FULL" },
                 },
                 {
@@ -310,7 +360,7 @@ export default function DigitalProviders() {
                   disabled: toggleMut.isPending,
                   disabledReason: "توجد عملية تحديث قيد التنفيذ",
                   onSelect: () => void toggle(p),
-                  hidden: !digitalAccess.can("digitalCards.providers.toggle"),
+                  hidden: !canManageCentralCatalog || !digitalAccess.can("digitalCards.providers.toggle"),
                   gate: digitalAccess.canonical ? undefined : { roles: ["manager"], module: "digital_cards", level: "FULL" },
                 },
               ]}
@@ -320,15 +370,54 @@ export default function DigitalProviders() {
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [toggleMut.isPending, applyLogoMut.isPending, digitalAccess],
+    [toggleMut.isPending, applyLogoMut.isPending, digitalAccess, canManageCentralCatalog],
   );
+
+  function printProviders() {
+    printReportDoc({
+      title: "قائمة مزوّدي البطاقات وذممهم المستحقّة",
+      headerExtra: [
+        { label: "عدد المزوّدين", value: String(rows.length) },
+      ],
+      columns: [
+        { key: "supplier", label: "المزوّد" },
+        { key: "type", label: "النوع" },
+        { key: "mode", label: "طريقة التسوية" },
+        { key: "cycle", label: "دورة السداد" },
+        { key: "balance", label: "المستحقّ للمزوّد", align: "left", numeric: true },
+        { key: "threshold", label: "حدّ الرصيد المنخفض", align: "left", numeric: true },
+        { key: "status", label: "الحالة", align: "center" },
+      ],
+      rows: rows.map((p) => ({
+        supplier: p.supplierName,
+        type: PROVIDER_TYPE[p.providerType] ?? p.providerType,
+        mode: SETTLEMENT_MODE[p.settlementMode] ?? p.settlementMode,
+        cycle: SETTLEMENT_CYCLE[p.settlementCycle] ?? p.settlementCycle,
+        balance: p.currentBalance != null ? fmtAr(p.currentBalance) : "—",
+        threshold: fmtAr(p.lowBalanceThreshold),
+        status: p.isActive ? "مفعّل" : "معطّل",
+      })),
+      emptyText: "لا مزوّدين مسجّلين.",
+    });
+  }
 
   return (
     <div className="space-y-4">
       <PageHeader
         title="شركات ومزوّدو البطاقات"
-        description="تعريف شركات إصدار البطاقات وطريقة التسوية معها (مسبقة الدفع أو آجلة)."
-        actions={<Button size="sm" onClick={openAdd} disabled={!digitalAccess.can("digitalCards.providers.create")}><Plus className="size-4" /> مزوّد جديد</Button>}
+        description="تعريف شركات إصدار البطاقات ومتابعة الذمم المستحقة وكشوف حسابها وتسديدها."
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="outline" onClick={printProviders} disabled={rows.length === 0}>
+              <Printer className="size-4" /> طباعة القائمة A4
+            </Button>
+            {canManageCentralCatalog && (
+              <Button size="sm" onClick={openAdd} disabled={!digitalAccess.can("digitalCards.providers.create")}>
+                <Plus className="size-4" /> مزوّد جديد
+              </Button>
+            )}
+          </div>
+        }
       />
 
       <Card>
@@ -445,12 +534,35 @@ export default function DigitalProviders() {
           </div>
           <DialogFooter>
             <Button variant="outline" size="sm" onClick={() => setFormOpen(false)}>إلغاء</Button>
-            <Button size="sm" onClick={submitForm} disabled={!digitalAccess.can(`digitalCards.providers.${editing ? "update" : "create"}`) || saving}>
+            <Button size="sm" onClick={submitForm} disabled={!canManageCentralCatalog || !digitalAccess.can(`digitalCards.providers.${editing ? "update" : "create"}`) || saving}>
               {saving ? ACTION_LABELS.saving : "حفظ"}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <SupplierDossierDrawer
+        supplierId={dossierSupplierId}
+        open={dossierSupplierId != null}
+        onClose={() => setDossierSupplierId(null)}
+      />
+
+      {quickVoucher && (
+        <QuickVoucherSheet
+          open={!!quickVoucher}
+          onOpenChange={(o) => !o && setQuickVoucher(null)}
+          defaultType="PAYMENT"
+          defaultPartyType="SUPPLIER"
+          defaultPartyId={quickVoucher.id}
+          defaultPartyName={quickVoucher.name}
+          currentBalance={quickVoucher.balance ?? undefined}
+          onSuccess={() => {
+            invalidate();
+            void utils.reports.supplierStatement.invalidate();
+            void utils.digitalCards.dashboard.postpaidDues.invalidate();
+          }}
+        />
+      )}
     </div>
   );
 }

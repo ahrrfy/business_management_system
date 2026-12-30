@@ -1610,6 +1610,31 @@ export async function remediateRetroactiveTerminationAndPayroll(
       lockedWageReductions = money(lockedTerm.wageReductions);
     }
 
+    if (!isValidCalendarYmd(lockedLastDay) || lockedLastDay > baghdadToday()) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تغيّر تاريخ آخر يوم عمل للطلب إلى قيمة غير صالحة",
+          why: `تاريخ آخر يوم عمل المقفول (${lockedLastDay}) غير صالح أو مستقبلي`,
+          doThis: "حدّث الشاشة وراجع بيانات طلب إنهاء الخدمة ثم أعد المحاولة",
+        }),
+      });
+    }
+    const lockedLastPeriod = lockedLastDay.slice(0, 7);
+    if (
+      input.existingTerminationId != null &&
+      previewSettlement.lte(0) &&
+      lockedEarnedGrossWages.minus(lockedWageReductions).gt(0)
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تغيّرت تسوية طلب إنهاء الخدمة أثناء المعالجة",
+          why: "أصبح للطلب مبلغ تسوية مستحق يستلزم حجز أقفال الصرف المسبق",
+          doThis: "أعد تنفيذ المعالجة بأثر رجعي لتحميل بيانات التسوية المحدّثة",
+        }),
+      });
+    }
     const targetLastDay =
       existingLockedTermId != null
         ? lockedLastDay
@@ -1833,7 +1858,7 @@ export async function remediateRetroactiveTerminationAndPayroll(
         and(
           eq(payrollItems.employeeId, input.employeeId),
           eq(payrollItems.revisionNo, payrollRuns.revisionNo),
-          gte(payrollRuns.period, lastPeriod),
+          gte(payrollRuns.period, lockedLastPeriod),
           inArray(payrollRuns.status, ["approved", "paid"]),
         ),
       )
@@ -1911,7 +1936,7 @@ export async function remediateRetroactiveTerminationAndPayroll(
         },
       );
       if (
-        String(conflict.period) === lastPeriod &&
+        String(conflict.period) === lockedLastPeriod &&
         (money(conflict.commission).gt(0) ||
           (Number(conflict.snapshotVersion ?? 2) >= 3 &&
             money(conflict.spotBonus ?? 0).gt(0)))
@@ -1987,7 +2012,7 @@ export async function remediateRetroactiveTerminationAndPayroll(
         newValue: {
           employeeId: input.employeeId,
           terminationId,
-          lastDay: previewLastDay,
+          lastDay: lockedLastDay,
           payrollReversalMode: input.payrollReversalMode,
           reversedItems: reversedItems.map((i) => ({
             runId: i.runId,
@@ -2006,7 +2031,7 @@ export async function remediateRetroactiveTerminationAndPayroll(
     return {
       employeeId: input.employeeId,
       terminationId,
-      lastDay: previewLastDay,
+      lastDay: lockedLastDay,
       reversedItems,
       settlementVoucher: completion.settlementVoucher,
       userDisabled: completion.userDisabled,

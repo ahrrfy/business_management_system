@@ -103,7 +103,7 @@ function transferableReceiptConds(invoiceId: number) {
     eq(receipts.invoiceId, invoiceId),
     eq(receipts.direction, "IN"),
     eq(receipts.status, "COMPLETED"),
-    sql`NOT EXISTS (SELECT 1 FROM accountingEntries ae WHERE ae.receiptId = ${receipts.id} AND ae.entryType = 'DELIVERY_FEE_HELD')`,
+    sql`NOT EXISTS (SELECT 1 FROM accountingEntries ae WHERE ae.receiptId = ${receipts.id} AND ae.entryType IN ('DELIVERY_FEE_HELD', 'DELIVERY_FEE'))`,
     sql`NOT EXISTS (SELECT 1 FROM fulfillmentChargePayments fcp WHERE fcp.receiptId = ${receipts.id})`,
   );
 }

@@ -36,6 +36,17 @@ const lastCollectorName = sql<string | null>`(
   ORDER BY r.id DESC LIMIT 1
 )`;
 
+export async function getReceptionInvoiceBranchId(invoiceId: number): Promise<number | null> {
+  const db = getDb();
+  if (!db) return null;
+  const [row] = await db
+    .select({ branchId: invoices.branchId })
+    .from(invoices)
+    .where(eq(invoices.id, invoiceId))
+    .limit(1);
+  return row?.branchId != null ? Number(row.branchId) : null;
+}
+
 export async function listReceptionInvoices(input: ReceptionInvoiceQueueInput) {
   const db = getDb();
   if (!db) return { rows: [], hasMore: false, nextCursor: null as number | null };

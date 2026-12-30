@@ -383,7 +383,12 @@ export function WorkOrderControlDecisionDialog({
    * **الأرصدة الحيّة قبل الضغط.** حمولةُ الطلب تحمل اقتراحَ الطالب ساعةَ الطلب، وقد مضت
    * ساعات؛ فالتمهيدُ يُقرأ الآن لا من الحمولة (بلاغ المالك ٢/٩/٢٦).
    */
-  const refundRequest = request?.requestType === "CANCEL" || request?.requestType === "REVERSE_DELIVERY" ? request : null;
+  const refundRequest =
+    request?.requestType === "CANCEL" ||
+    request?.requestType === "REVERSE_DELIVERY" ||
+    request?.requestType === "COMMERCIAL_EDIT"
+      ? request
+      : null;
   const refundPreflight = trpc.workOrders.refundPreflight.useQuery(
     { workOrderId: Number(refundRequest?.workOrderId ?? 0), operation: refundRequest?.requestType === "REVERSE_DELIVERY" ? "REVERSE_DELIVERY" : "CANCEL" },
     { enabled: refundRequest != null && decision?.mode === "APPROVE", staleTime: 0 },

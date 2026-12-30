@@ -62,6 +62,7 @@ import { cn } from "@/lib/utils";
 import { DeliveryManifestButton } from "@/components/delivery/DeliveryManifestButton";
 import { preopenShippingLabelWindow } from "@/lib/printing/shippingLabel";
 import { buildDeliveryManifestDoc, printDeliverySlip, printReadyOrderLabel } from "@/lib/printing/deliveryDocs";
+import { printReportDoc } from "@/lib/printing/reportDoc";
 import { preopenDocumentWindow, printDoc } from "@/lib/printing/print";
 import { printAssignmentCancelReceipt, printInvoicePaymentReceipt } from "@/lib/printing/cashierLifecycleReceipts";
 import { useRealtimeEvent } from "@/lib/realtime";
@@ -798,6 +799,10 @@ function InTransitTab() {
                     if (!ok) return;
                     retractDeclaredMut.mutate({
                       consignmentId: rowId,
+                      ...((r.shipmentInvoiceCount != null && Number(r.shipmentInvoiceCount) > 1) ||
+                      r.shipmentLeaderConsignmentId != null
+                        ? { wholeShipment: true }
+                        : {}),
                       reason: "إعلان رجوع بالخطأ — المندوب سيعيد المحاولة",
                       clientRequestId: crypto.randomUUID(),
                     });
@@ -979,7 +984,38 @@ function InTransitTab() {
                 partyName={selectedList[0]?.partyName ?? "جهة توصيل"}
                 onlyConsignmentIds={selectedList.map((r) => Number(r.id))}
               />
-            ) : null;
+            ) : (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  const ok = printReportDoc({
+                    title: "قائمة الطرود المحددة",
+                    orientation: "landscape",
+                    headerExtra: [{ label: "عدد الطرود", value: String(selectedList.length) }],
+                    columns: [
+                      { key: "ref", label: "الإرسالية / الفاتورة" },
+                      { key: "party", label: "جهة التوصيل" },
+                      { key: "customer", label: "العميل" },
+                      { key: "phone", label: "الهاتف" },
+                      { key: "cod", label: "مبلغ التحصيل", align: "left", numeric: true },
+                      { key: "status", label: "الحالة", align: "center" },
+                    ],
+                    rows: selectedList.map((r) => ({
+                      ref: `${r.consignmentNumber ?? `#${r.id}`}${r.invoiceNumber ? ` / ${r.invoiceNumber}` : ""}`,
+                      party: r.partyName ?? "—",
+                      customer: r.customerName ?? "—",
+                      phone: r.customerPhone ?? "—",
+                      cod: fmt(r.codDue ?? r.codAmount ?? 0),
+                      status: CONSIGNMENT_VIEW_AR[r.viewKey] ?? r.viewKey,
+                    })),
+                  });
+                  if (!ok) notify.err("تعذّر فتح نافذة الطباعة — تحقّق من مانع النوافذ المنبثقة");
+                }}
+              >
+                <Printer aria-hidden className="size-3.5" /> طباعة المحدد A4 ({selectedList.length})
+              </Button>
+            );
           })()}
           <Button
             size="sm"
@@ -1083,6 +1119,10 @@ function InTransitTab() {
             declarePrintRef.current = { win: preopenDocumentWindow(), row: declareTarget, reason };
             declareReturn.mutate({
               consignmentId: declareTarget.id,
+              ...((declareTarget.shipmentInvoiceCount != null && Number(declareTarget.shipmentInvoiceCount) > 1) ||
+              declareTarget.shipmentLeaderConsignmentId != null
+                ? { wholeShipment: true }
+                : {}),
               reason,
               ...(statementNumber ? { statementNumber } : {}),
               clientRequestId: crypto.randomUUID(),

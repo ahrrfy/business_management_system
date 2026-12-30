@@ -530,10 +530,26 @@ export const shiftRouter = router({
 
       let verifiedManagerId: number | null = null;
       if (input.managerApproval) {
+        const dbForBranch = getDb();
+        const targetShiftRow = dbForBranch
+          ? (
+              await dbForBranch
+                .select({ branchId: shifts.branchId })
+                .from(shifts)
+                .where(eq(shifts.id, input.shiftId))
+                .limit(1)
+            )[0]
+          : undefined;
+        const targetBranchId =
+          targetShiftRow?.branchId != null
+            ? Number(targetShiftRow.branchId)
+            : ctx.user.branchId != null
+              ? Number(ctx.user.branchId)
+              : undefined;
         verifiedManagerId = await verifyManagerApproval(
           input.managerApproval,
           ctx,
-          ctx.user.branchId != null ? Number(ctx.user.branchId) : undefined,
+          targetBranchId,
         );
       } else if (ctx.user.role === "admin" || ctx.user.role === "manager" || ctx.user.isOwner === true) {
         verifiedManagerId = ctx.user.id;

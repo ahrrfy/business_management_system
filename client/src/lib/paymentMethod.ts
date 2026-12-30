@@ -85,14 +85,18 @@ export const POS_METHODS: readonly { v: PosPaymentMethod; label: string }[] = [
 export const INBOUND_METHOD_OPTIONS: readonly { v: InboundEnabledPaymentMethod; label: string }[] =
   INBOUND_ENABLED_PAYMENT_METHODS.map((v) => ({ v, label: METHOD_LABEL[v] }));
 
+export const CREDIT_PAYMENT_LABEL = "آجل (ذمّة عميل)";
+
 /** يُرجع نصّاً لعرضه عندما تكون الطريقة null (فاتورة قديمة قبل بدء تسجيل الطريقة). */
 export function paymentMethodLabel(m: string | null | undefined): string {
   if (!m) return "—";
+  if (m === "CREDIT") return CREDIT_PAYMENT_LABEL;
   return METHOD_LABEL[m as PaymentMethod] ?? m;
 }
 
 /** يُرجع تصنيف الشارة (يقع خلف strategy واحدة عبر الشاشات). */
 export function paymentMethodClass(m: string | null | undefined): string {
   if (!m) return "bg-muted text-muted-foreground";
+  if (m === "CREDIT") return "badge-status-pending";
   return METHOD_CLS[m as PaymentMethod] ?? "bg-muted";
 }

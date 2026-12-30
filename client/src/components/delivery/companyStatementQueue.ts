@@ -37,19 +37,86 @@ export interface CompanyStatementQueueCandidate extends DeliverySourceReference 
   orderTotal?: string | number | null;
   invoicePaidAmount?: string | number | null;
   parcelStatus?: string | null;
+  deliveryFee?: string | number | null;
+  feeDue?: string | number | null;
+  feeSettledAt?: Date | string | null;
   feeWithholdingCash?: string | number | null;
+  feeWithholdingBlocked?: boolean | null;
   feeCollection?: string | null;
+  deliveryFree?: boolean | null;
+  deliveryWaivedAmount?: string | number | null;
   status?: string | null;
   consignmentStatus?: string | null;
   returnDeclaredAt?: Date | string | null;
 }
 
-export type StatementResponsibility = "CUSTOMER" | "DELIVERY_PARTY" | "COURIER_CUSTODY";
+export type StatementResponsibility =
+  | "CUSTOMER"
+  | "DELIVERY_PARTY"
+  | "COURIER_CUSTODY"
+  | "SHIPPING_FEE_ON_SHOP";
 export type StatementDecision = {
   shortfallResponsibility?: StatementResponsibility;
   shortfallReason?: ShortfallReason;
   zeroDeliveryConfirmed?: boolean;
+  shippingFeeOnShop?: string;
 };
+
+export function statementEffectiveLineCollected(
+  candidate: CompanyStatementQueueCandidate,
+  amountValue: string | undefined,
+  decision?: StatementDecision,
+): Decimal {
+  const parsed = parseStatementAmount(amountValue);
+  const due = statementQueueRemaining(candidate);
+  if (
+    decision?.shortfallResponsibility === "SHIPPING_FEE_ON_SHOP" &&
+    parsed != null &&
+    parsed.lt(due)
+  ) {
+    return due;
+  }
+  return parsed ?? D(0);
+}
+
+export function effectiveStatementLineShopFee(
+  candidate: CompanyStatementQueueCandidate,
+  amountValue: string | undefined,
+  decision?: StatementDecision,
+  partyDefaultFee?: string | number | null,
+): Decimal {
+  if (candidate.feeSettledAt != null || Boolean(candidate.feeWithholdingBlocked)) {
+    return D(0);
+  }
+  if (decision?.shippingFeeOnShop != null && decision.shippingFeeOnShop.trim() !== "") {
+    return parseStatementAmount(decision.shippingFeeOnShop) ?? D(0);
+  }
+  const due = statementQueueRemaining(candidate);
+  const parsed = parseStatementAmount(amountValue);
+  if (
+    decision?.shortfallResponsibility === "SHIPPING_FEE_ON_SHOP" &&
+    parsed != null &&
+    parsed.lt(due)
+  ) {
+    return round2(Decimal.max(0, due.minus(parsed)));
+  }
+  const rawFeeStr = String(candidate.feeWithholdingCash ?? "0").trim() || "0";
+  const rawFee = parseStatementAmount(rawFeeStr) ?? D(0);
+  if (rawFee.gt(0)) return rawFee;
+  const isCreditCourier =
+    (candidate as { invoicePaymentMethod?: string | null }).invoicePaymentMethod === "CREDIT" &&
+    candidate.feeCollection !== "SHOP" &&
+    !candidate.deliveryFree;
+  if (due.isZero() && candidate.feeCollection !== "COUNTER" && !isCreditCourier) {
+    const fallback = Decimal.max(
+      D(candidate.deliveryFee ?? 0),
+      D(candidate.deliveryWaivedAmount ?? 0),
+      D(partyDefaultFee ?? 0),
+    );
+    return fallback.gt(0) ? round2(fallback) : D(0);
+  }
+  return D(0);
+}
 
 /** Keep the claim seen at selection time independent of the editable statement amount. */
 export function statementClaimSnapshot(candidate: CompanyStatementQueueCandidate): string {
@@ -75,15 +142,49 @@ export function parseStatementAmount(value: string | undefined) {
   return amount.isFinite() && amount.lte("9999999999999.99") ? round2(amount) : null;
 }
 
+export function statementClaimMatchesSnapshot(
+  candidate: CompanyStatementQueueCandidate,
+  snapshotJson: string | undefined,
+  decision?: StatementDecision,
+): boolean {
+  if (!snapshotJson) return false;
+  const current = statementClaimSnapshot(candidate);
+  if (snapshotJson === current) return true;
+  if (
+    decision?.shippingFeeOnShop != null &&
+    decision.shippingFeeOnShop.trim() !== ""
+  ) {
+    try {
+      const snap = JSON.parse(snapshotJson) as { fee?: string | null };
+      const withPrevFee = statementClaimSnapshot({
+        ...candidate,
+        feeWithholdingCash: snap.fee ?? null,
+      });
+      return snapshotJson === withPrevFee;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 export function statementAmountsMatchClaims(
   candidates: readonly CompanyStatementQueueCandidate[],
   amounts: Readonly<Record<number, string>>,
   snapshots: Readonly<Record<number, string>>,
+  decisions: Readonly<Record<number, StatementDecision>> = {},
 ): boolean {
   return candidates.every((candidate) => {
     const amount = parseStatementAmount(amounts[candidate.id]);
-    return amount != null && amount.lte(statementQueueRemaining(candidate)) &&
-      snapshots[candidate.id] === statementClaimSnapshot(candidate);
+    return (
+      amount != null &&
+      amount.lte(statementQueueRemaining(candidate)) &&
+      statementClaimMatchesSnapshot(
+        candidate,
+        snapshots[candidate.id],
+        decisions[candidate.id],
+      )
+    );
   });
 }
 
@@ -103,7 +204,14 @@ export function statementDecisionValid(candidate: CompanyStatementQueueCandidate
   const parsed = parseStatementAmount(amount);
   if (!parsed) return false;
   const due = statementQueueRemaining(candidate);
-  if (parsed.isZero() && (due.gt(0) || candidate.parcelStatus !== "DELIVERED") && !decision?.zeroDeliveryConfirmed) return false;
+  if (
+    parsed.isZero() &&
+    (due.gt(0) || candidate.parcelStatus !== "DELIVERED") &&
+    !decision?.zeroDeliveryConfirmed &&
+    !(due.gt(0) && decision?.shortfallResponsibility === "SHIPPING_FEE_ON_SHOP")
+  ) {
+    return false;
+  }
   if (candidate.cashInCourierCustody == null) return false;
   const proven = D(candidate.cashInCourierCustody);
   if (!proven.isFinite() || proven.lt(0) || proven.gt(due)) return false;
@@ -111,14 +219,22 @@ export function statementDecisionValid(candidate: CompanyStatementQueueCandidate
   const difference = statementDifference(candidate, amount);
   if (!difference) return false;
   if (difference.unproven.isZero()) return decision?.shortfallResponsibility === "COURIER_CUSTODY";
-  if (decision?.shortfallResponsibility === "CUSTOMER") return true;
+  if (
+    decision?.shortfallResponsibility === "CUSTOMER" ||
+    decision?.shortfallResponsibility === "SHIPPING_FEE_ON_SHOP"
+  ) {
+    return true;
+  }
   return decision?.shortfallResponsibility === "DELIVERY_PARTY" && isShortfallReason(decision.shortfallReason);
 }
 
 export function statementLineSummary(candidate: CompanyStatementQueueCandidate, amount: string, decision?: StatementDecision): string {
   const difference = statementDifference(candidate, amount);
   const labels: Record<StatementResponsibility, string> = {
-    CUSTOMER: "العميل", DELIVERY_PARTY: "جهة التوصيل", COURIER_CUSTODY: "عهدة جهة التوصيل",
+    CUSTOMER: "العميل",
+    DELIVERY_PARTY: "جهة التوصيل",
+    COURIER_CUSTODY: "عهدة جهة التوصيل",
+    SHIPPING_FEE_ON_SHOP: "أجرة توصيل على المكتبة",
   };
   const parts = [`${candidate.invoiceNumber ?? candidate.consignmentNumber}: ${fmt(amount)} د.ع`];
   if (difference?.custody.gt(0)) parts.push(`عهدة مثبتة متبقية ${fmt(difference.custody.toFixed(2))}`);
@@ -130,39 +246,130 @@ export function statementLineSummary(candidate: CompanyStatementQueueCandidate, 
   return parts.join(" · ");
 }
 
-/** Fees stay with their physical shipment even when the fee owner's cash line is zero. */
+export type StatementNetDirection =
+  | "COLLECT_FROM_COMPANY"
+  | "PAY_TO_COMPANY"
+  | "ZERO";
+
+export interface StatementFeeSourceBreakdown {
+  shopFreeDelivery: Decimal;
+  counterEscrow: Decimal;
+  commission: Decimal;
+}
+
+/** Fees pool across the batch (matching backend remittance.ts) while tracking per-shipment coverage and source breakdown. */
 export function statementShipmentFees(
   candidates: readonly CompanyStatementQueueCandidate[],
   amounts: Readonly<Record<number, string>>,
+  decisions: Readonly<Record<number, StatementDecision>> = {},
+  partyDefaultFee?: string | number | null,
 ) {
-  const groups = new Map<number, { cash: Decimal; fee: Decimal; uncertain: boolean; insufficient: boolean }>();
+  const groups = new Map<
+    number,
+    {
+      cash: Decimal;
+      fee: Decimal;
+      shopFree: Decimal;
+      counter: Decimal;
+      commission: Decimal;
+      uncertain: boolean;
+    }
+  >();
   for (const row of candidates) {
     const key = row.shipmentLeaderConsignmentId ?? row.id;
-    const group = groups.get(key) ?? { cash: D(0), fee: D(0), uncertain: false, insufficient: false };
-    const cash = parseStatementAmount(amounts[row.id]) ?? D(0);
-    const fee = parseStatementAmount(String(row.feeWithholdingCash ?? "0"));
-    if (!fee) group.uncertain = true;
-    else {
+    const group = groups.get(key) ?? {
+      cash: D(0),
+      fee: D(0),
+      shopFree: D(0),
+      counter: D(0),
+      commission: D(0),
+      uncertain: false,
+    };
+    const decision = decisions[row.id];
+    const cash = statementEffectiveLineCollected(row, amounts[row.id], decision);
+    const rawFeeStr = String(row.feeWithholdingCash ?? "0").trim() || "0";
+    const parsedRawFee = parseStatementAmount(rawFeeStr);
+    const hasExplicitLineOverride =
+      (decision?.shippingFeeOnShop != null && decision.shippingFeeOnShop.trim() !== "") ||
+      decision?.shortfallResponsibility === "SHIPPING_FEE_ON_SHOP";
+    if ((!parsedRawFee && !hasExplicitLineOverride) || Boolean(row.feeWithholdingBlocked)) {
+      group.uncertain = true;
+    } else {
+      const fee = effectiveStatementLineShopFee(row, amounts[row.id], decision, partyDefaultFee);
       group.fee = group.fee.plus(fee);
-      // An already-zero claim may carry its own quote and a projection of the same
-      // fee onto a sibling. Without source-level attribution, ask for the document's
-      // explicit deduction rather than guess whether those quotes are distinct.
-      if (statementQueueRemaining(row).isZero() && fee.gt(0)) group.uncertain = true;
+      if (fee.gt(0)) {
+        if (hasExplicitLineOverride) {
+          group.shopFree = group.shopFree.plus(fee);
+        } else if (row.feeCollection === "COUNTER") {
+          group.counter = group.counter.plus(fee);
+        } else {
+          const rawDeliveryFee =
+            row.deliveryFee != null
+              ? parseStatementAmount(String(row.deliveryFee).trim() || "0")
+              : null;
+          const due = statementQueueRemaining(row);
+          const isCommissionQuote =
+            !due.isZero() &&
+            ((rawDeliveryFee != null && rawDeliveryFee.gt(0) && !rawDeliveryFee.eq(fee)) ||
+              (row.feeCollection != null &&
+                row.feeCollection !== "SHOP" &&
+                row.deliveryFree !== true));
+          if (isCommissionQuote) {
+            group.commission = group.commission.plus(fee);
+          } else {
+            group.shopFree = group.shopFree.plus(fee);
+          }
+        }
+      }
     }
     group.cash = group.cash.plus(cash);
     groups.set(key, group);
   }
-  let total = D(0), insufficient = false, needsExplicit = false;
+  let total = D(0);
+  let collected = D(0);
+  let shopFreeDelivery = D(0);
+  let counterEscrow = D(0);
+  let commission = D(0);
+  let perShipmentInsufficient = false;
+  let needsExplicit = false;
   for (const group of Array.from(groups.values())) {
-    if (group.cash.isZero()) continue; // zero-only statement does not remit fees
-    if (group.uncertain) needsExplicit = true;
-    else {
+    collected = collected.plus(group.cash);
+    if (group.uncertain) {
+      needsExplicit = true;
+    } else {
       total = total.plus(group.fee);
-      if (group.fee.gt(group.cash)) insufficient = true;
+      shopFreeDelivery = shopFreeDelivery.plus(group.shopFree);
+      counterEscrow = counterEscrow.plus(group.counter);
+      commission = commission.plus(group.commission);
+      if (group.fee.gt(group.cash)) perShipmentInsufficient = true;
     }
-    if (group.insufficient) insufficient = true;
   }
-  return { total: round2(total), insufficient, needsExplicit };
+  const roundedTotal = round2(total);
+  const roundedCollected = round2(collected);
+  const netDue = round2(roundedCollected.minus(roundedTotal));
+  const batchInsufficient = roundedTotal.gt(roundedCollected);
+  const payoutFees = round2(Decimal.max(0, roundedTotal.minus(roundedCollected)));
+  const netDirection: StatementNetDirection = netDue.gt(0)
+    ? "COLLECT_FROM_COMPANY"
+    : netDue.lt(0)
+      ? "PAY_TO_COMPANY"
+      : "ZERO";
+  return {
+    total: roundedTotal,
+    collected: roundedCollected,
+    netDue,
+    netDirection,
+    payoutFees,
+    batchInsufficient,
+    perShipmentInsufficient,
+    insufficient: batchInsufficient,
+    needsExplicit,
+    breakdown: {
+      shopFreeDelivery: round2(shopFreeDelivery),
+      counterEscrow: round2(counterEscrow),
+      commission: round2(commission),
+    },
+  };
 }
 
 export function statementDraftLines(
@@ -171,7 +378,7 @@ export function statementDraftLines(
   snapshots: Readonly<Record<number, string>>,
   decisions: Readonly<Record<number, StatementDecision>>,
 ) {
-  if (!statementAmountsMatchClaims(candidates, amounts, snapshots)) return null;
+  if (!statementAmountsMatchClaims(candidates, amounts, snapshots, decisions)) return null;
   if (candidates.some((candidate) => candidate.cashInCourierCustody == null)) return null;
   if (candidates.some((candidate) => !statementDecisionValid(candidate, amounts[candidate.id], decisions[candidate.id]))) return null;
   return candidates.map((candidate) => {
@@ -179,6 +386,10 @@ export function statementDraftLines(
     const claim = JSON.parse(snapshots[candidate.id]) as { due: string; custody: string };
     const decision = decisions[candidate.id];
     const partial = amount.lt(statementQueueRemaining(candidate));
+    const explicitShopFee =
+      decision?.shippingFeeOnShop != null && decision.shippingFeeOnShop.trim() !== ""
+        ? parseStatementAmount(decision.shippingFeeOnShop)
+        : null;
     return {
       consignmentId: candidate.id,
       collectedAmount: amount.toFixed(2),
@@ -187,6 +398,7 @@ export function statementDraftLines(
       ...(amount.isZero() && decision?.zeroDeliveryConfirmed ? { zeroDeliveryConfirmed: true } : {}),
       ...(partial ? { shortfallResponsibility: decision?.shortfallResponsibility } : {}),
       ...(partial && decision?.shortfallResponsibility === "DELIVERY_PARTY" ? { shortfallReason: decision.shortfallReason } : {}),
+      ...(explicitShopFee != null ? { shippingFeeOnShop: explicitShopFee.toFixed(2) } : {}),
     };
   });
 }
@@ -298,5 +510,39 @@ export function resolveCompanyStatementBarcode(
   return shipment.every((member) => queuedIds.has(member.id))
     ? { kind: "DUPLICATE", trackingRef, candidate }
     : { kind: "ADDED", trackingRef, candidate };
+}
+
+export function generateAutoStatementNumber(
+  partyId?: number | string | null,
+  now: Date = new Date(),
+): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const datePart = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}`;
+  const timePart = `${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  const pid =
+    partyId != null && String(partyId).trim() !== ""
+      ? `-P${String(partyId).trim()}`
+      : "";
+  return `STMT-${datePart}-${timePart}${pid}`;
+}
+
+export function formatLeadingZeroTrackingMatch(
+  scannedRef: string,
+  candidate: Pick<
+    CompanyStatementQueueCandidate,
+    "externalTrackingRef" | "shipmentTrackingRef"
+  >,
+): string | null {
+  const cleanScanned = normalizeBarcodeScannerInput(scannedRef);
+  if (!cleanScanned) return null;
+  const refs = [candidate.shipmentTrackingRef, candidate.externalTrackingRef].filter(
+    (ref): ref is string => Boolean(ref?.trim()),
+  );
+  if (refs.some((ref) => normalizeBarcodeScannerInput(ref) === cleanScanned)) {
+    return null;
+  }
+  const eqRef = refs.find((ref) => trackingRefsEquivalent(ref, cleanScanned));
+  if (!eqRef) return null;
+  return `${cleanScanned} <- ${normalizeBarcodeScannerInput(eqRef)}`;
 }
 

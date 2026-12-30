@@ -303,11 +303,17 @@ describe.sequential("ش٩ — المطابقة اليومية (§٥.١١)", () =
     expect((await wallet(walletId)).currentBalance).toBe("100000.00"); // لم تُعدَّل
   });
 
-  it("مطابقة ثانية لنفس اليوم مرفوضة", async () => {
+  it("تسمح بمطابقة ثانية لنفس اليوم عند تبديل الشفتات، وترفض المطابقة مع وجود فرق مفتوح غير معالج", async () => {
     const walletId = await funded();
-    await withTx((tx) => walletOpsService.reconcile(tx, { walletId, businessDate: "2026-07-29", actualBalance: "100000" }, mgrA));
+    const first = await withTx((tx) => walletOpsService.reconcile(tx, { walletId, businessDate: "2026-07-29", actualBalance: "100000" }, mgrA));
+    expect(first.status).toBe("MATCHED");
+
+    const second = await withTx((tx) => walletOpsService.reconcile(tx, { walletId, businessDate: "2026-07-29", actualBalance: "99000" }, mgrA));
+    expect(second.status).toBe("VARIANCE_OPEN");
+    expect(second.variance).toBe("-1000.00");
+
     await expect(withTx((tx) => walletOpsService.reconcile(tx, { walletId, businessDate: "2026-07-29", actualBalance: "99000" }, mgrA)))
-      .rejects.toThrow(/سُجّلت مطابقة/);
+      .rejects.toThrow(/فرق مطابقة مفتوح/);
   });
 
   it("معالجة الفرق تلزمها تسويةٌ معتمَدة، ثم تُقفل المطابقة", async () => {

@@ -104,7 +104,21 @@
             }, function (err) { window.clearTimeout(timer); reject(err); });
           }).catch(function (err) { assetsReady = null; throw err; });
         } else {
-          assetsReady = ready;
+          assetsReady = new Promise(function (resolve) {
+            var timer = window.setTimeout(function () {
+              assetsReadyDone = true;
+              resolve();
+            }, 4000);
+            ready.then(function (value) {
+              window.clearTimeout(timer);
+              assetsReadyDone = true;
+              resolve(value);
+            }, function () {
+              window.clearTimeout(timer);
+              assetsReadyDone = true;
+              resolve();
+            });
+          });
         }
       }
       return assetsReady;
@@ -186,7 +200,11 @@
 
     async function printDoc() {
       if (previewOnly) return;
-      if (isPayslip && !(await preparePayslips())) return;
+      if (isPayslip) {
+        if (!(await preparePayslips())) return;
+      } else {
+        try { await waitForAssets(); } catch (e) {}
+      }
       if (typeof window.focus === 'function') window.focus();
       window.print();
     }
@@ -222,7 +240,11 @@
     async function saveDocAsPdf() {
       if (previewOnly) return;
       if (typeof window.html2pdf !== 'function') {
-        if (isPayslip && !(await preparePayslips())) return;
+        if (isPayslip) {
+          if (!(await preparePayslips())) return;
+        } else {
+          try { await waitForAssets(); } catch (e) {}
+        }
         if (typeof window.focus === 'function') window.focus();
         window.print();
         return;

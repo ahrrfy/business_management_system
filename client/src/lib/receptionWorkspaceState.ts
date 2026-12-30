@@ -1508,12 +1508,13 @@ export function receptionWorkspaceFingerprint(snapshot: ReceptionWorkspaceSnapsh
 }
 
 function validOrderDelivery(value: unknown): boolean {
-  if (!isRecord(value) || !hasOnlyKeys(value, ["partyId", "partyName", "fee", "feeCollection", "recipientPhone", "recipientName", "address", "externalTrackingRef"])) return false;
+  if (!isRecord(value) || !hasOnlyKeys(value, ["partyId", "partyName", "fee", "feeCollection", "recipientPhone", "recipientName", "address", "governorate", "externalTrackingRef"])) return false;
   const partyOk =
     value.partyId === null ||
     value.partyId === undefined ||
     (typeof value.partyId === "number" && Number.isSafeInteger(value.partyId) && value.partyId >= 0);
   const feeOk = value.fee === "" || decimalText(value.fee);
+  const govOk = value.governorate === undefined || nullableBoundedString(value.governorate, 64);
   return partyOk
     && nullableBoundedString(value.partyName, 255)
     && feeOk
@@ -1521,6 +1522,7 @@ function validOrderDelivery(value: unknown): boolean {
     && nullableBoundedString(value.recipientPhone, 32)
     && nullableBoundedString(value.recipientName, 255)
     && nullableBoundedString(value.address, 500)
+    && govOk
     && nullableBoundedString(value.externalTrackingRef, 100);
 }
 

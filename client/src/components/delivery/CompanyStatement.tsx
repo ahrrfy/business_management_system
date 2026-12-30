@@ -3,8 +3,12 @@ import { Input } from "@/components/ui/input";
 import { DataTable } from "@/components/data-table/DataTable";
 import type { ColumnDef } from "@tanstack/react-table";
 import { DeliveryWorkspaceExport } from "./CompanyWorkspace";
+import { Button } from "@/components/ui/button";
+import { Printer } from "lucide-react";
+import { printDoc } from "@/lib/printing/print";
+import { notify } from "@/lib/notify";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
-import { fmtDate } from "@/lib/date";
+import { fmtBaghdadDate, fmtDate } from "@/lib/date";
 import { fmt } from "@/lib/money";
 import {
   buildDeliveryStatement,
@@ -123,31 +127,73 @@ export function StatementTab({
           />
         </label>
       </div>
-      <DeliveryWorkspaceExport
-        ready={q.isSuccess && !q.isFetching}
-        title="كشف حساب الشركة"
-        company={party.name}
-        branch={
-          q.data?.scopedBranchId == null
-            ? "جميع الفروع المخولة"
-            : `الفرع #${q.data.scopedBranchId}`
-        }
-        filters={`من: ${from || "البداية"} · إلى: ${to || "اليوم"}`}
-        columns={[
-          { key: "date", header: "التاريخ" },
-          { key: "ref", header: "المرجع", text: true },
-          { key: "description", header: "البيان" },
-          { key: "debit", header: "مدين", money: true },
-          { key: "credit", header: "دائن / إفصاح", money: true },
-          { key: "balance", header: "الرصيد الجاري", money: true },
-          { key: "opening", header: "رصيد افتتاح الفترة", money: true },
-          { key: "closing", header: "رصيد ختام الفترة", money: true },
-          { key: "debitTotal", header: "إجمالي المدين", money: true },
-          { key: "creditTotal", header: "إجمالي الدائن", money: true },
-        ]}
-        load={statementExport}
-        totals={() => exportedTotals.current}
-      />
+      <div className="flex flex-wrap items-center gap-2">
+        <DeliveryWorkspaceExport
+          ready={q.isSuccess && !q.isFetching}
+          title="كشف حساب الشركة"
+          company={party.name}
+          branch={
+            q.data?.scopedBranchId == null
+              ? "جميع الفروع المخولة"
+              : `الفرع #${q.data.scopedBranchId}`
+          }
+          filters={`من: ${from || "البداية"} · إلى: ${to || "اليوم"}`}
+          columns={[
+            { key: "date", header: "التاريخ" },
+            { key: "ref", header: "المرجع", text: true },
+            { key: "description", header: "البيان" },
+            { key: "debit", header: "مدين", money: true },
+            { key: "credit", header: "دائن / إفصاح", money: true },
+            { key: "balance", header: "الرصيد الجاري", money: true },
+            { key: "opening", header: "رصيد افتتاح الفترة", money: true },
+            { key: "closing", header: "رصيد ختام الفترة", money: true },
+            { key: "debitTotal", header: "إجمالي المدين", money: true },
+            { key: "creditTotal", header: "إجمالي الدائن", money: true },
+          ]}
+          load={statementExport}
+          totals={() => exportedTotals.current}
+        />
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={!q.data}
+          onClick={() => {
+            if (!q.data) return;
+            const allRows = built?.rows ?? [];
+            const truncationNotice =
+              allRows.length > 12
+                ? `آخر 12 حركة من أصل ${allRows.length} — راجع كشف A4 للتفصيل الكامل`
+                : null;
+            void printDoc({
+              kind: "receipt",
+              title: "كشف حساب مختصر (مندوب)",
+              subtitle: party.name,
+              meta: [
+                `الفترة: ${from || "البداية"} — ${to || "اليوم"}`,
+                `افتتاح الفترة: ${fmt(q.data.openingBalance)} د.ع`,
+                `مدين الفترة: ${fmt(q.data.debitTotal)} د.ع`,
+                `دائن الفترة: ${fmt(q.data.creditTotal)} د.ع`,
+                ...(truncationNotice ? [truncationNotice] : []),
+              ],
+              columns: ["التاريخ", "البيان", "الرصيد"],
+              rows: allRows.slice(-12).map((r) => [
+                fmtBaghdadDate(r.entryDate),
+                String(r.description ?? ""),
+                fmt(r.balance),
+              ]),
+              totals: [{ label: "ختام الفترة", value: `${fmt(q.data.closingBalance)} د.ع`, emphasize: true }],
+              footer: truncationNotice
+                ? `${truncationNotice}\nملخص حراري للمراجعة السريعة عند الصندوق`
+                : "ملخص حراري للمراجعة السريعة عند الصندوق",
+            }).then((res) => {
+              if (!res.ok) notify.err("تعذّر الطباعة الحرارية — تحقّق من الطابعة أو مانع النوافذ المنبثقة");
+            });
+          }}
+        >
+          <Printer aria-hidden className="size-3.5" /> كشف 80مم
+        </Button>
+      </div>
       <div className="grid gap-3 rounded-md border bg-card p-4 sm:grid-cols-2 lg:grid-cols-4">
         <div>
           افتتاح الفترة: <b dir="ltr">{fmt(q.data?.openingBalance)} د.ع</b>

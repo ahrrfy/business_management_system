@@ -23,7 +23,7 @@ import { fmtDateTime } from "@/lib/date";
 import { RejectPendingExchangeDepositButton } from "@/components/treasury/RejectPendingExchangeDepositButton";
 
 
-type Action = "deposit" | "withdraw" | "buyUsd";
+type Action = "deposit" | "withdraw" | "buyUsd" | "sellUsd";
 type Currency = "IQD" | "USD";
 
 export default function ExchangeOperations() {
@@ -50,12 +50,14 @@ export default function ExchangeOperations() {
   const depositPerm = useOperationPermission("exchange.deposit");
   const withdrawPerm = useOperationPermission("exchange.withdraw");
   const buyUsdPerm = useOperationPermission("exchange.buyUsd");
+  const sellUsdPerm = useOperationPermission("exchange.sellUsd");
   const approveDepositPerm = useOperationPermission("exchange.approveDeposit");
   const canWrite = !!me.data?.role &&
     moduleAccessAllowed(me.data.role as RoleKey, (me.data.permissionsOverride ?? null) as PermissionMap | null, "treasury", "FULL", ["manager", "accountant"]);
   const canDeposit = canWrite && depositPerm.allowed;
   const canWithdraw = canWrite && withdrawPerm.allowed;
   const canBuyUsd = canWrite && buyUsdPerm.allowed;
+  const canSellUsd = canWrite && sellUsdPerm.allowed;
   const canApproveDeposit = canWrite && approveDepositPerm.allowed;
   const canSelectBranch = isAdmin || (canWrite && me.data?.branchId == null);
   const effBranch = canSelectBranch ? branchId : (me.data?.branchId ?? branchId);
@@ -93,6 +95,10 @@ export default function ExchangeOperations() {
     onError: (e) => onErr(e, currency === "IQD" ? () => doWithdraw(true) : undefined),
   });
   const buyUsd = trpc.exchange.buyUsd.useMutation({ onSuccess: (r) => afterOk(`تمّ شراء الدولار — متوسط الكلفة الجديد ${r.newRate}`), onError: (e) => onErr(e, () => doBuyUsd(true)) });
+  const sellUsd = trpc.exchange.sellUsd.useMutation({
+    onSuccess: (r) => afterOk(`تمّ بيع الدولار وإضافة ${formatIqd(r.iqdProceeds)} لرصيد الدينار`),
+    onError: (e) => notify.err(e.message),
+  });
 
   // اعتماد ثانٍ (SOD، تدقيق ٢٥/٧) لإيداع الدولار المباشر المعلّق: طابور + اعتماد (الخادم يرفض اعتماد المُنشئ لسنده).
   const pendingDeps = trpc.exchange.pendingDeposits.useQuery({});
@@ -133,13 +139,19 @@ export default function ExchangeOperations() {
     if (!isRateStr(rate)) { notify.err("أدخل سعر صرف صحيحاً"); return; }
     buyUsd.mutate({ exchangeHouseId: houseId, branchId: effBranch, usdAmount, exchangeRate: rate, notes: notes || undefined, confirmNegative, clientRequestId: newClientRequestId("exfxb") });
   };
+  const doSellUsd = () => {
+    if (!guard()) return;
+    if (!isMoneyStr(usdAmount)) { notify.err("أدخل مبلغ دولار صحيحاً"); return; }
+    if (!isRateStr(rate)) { notify.err("أدخل سعر صرف صحيحاً"); return; }
+    sellUsd.mutate({ exchangeHouseId: houseId, branchId: effBranch, usdAmount, exchangeRate: rate, notes: notes || undefined, clientRequestId: newClientRequestId("exfxs") });
+  };
 
   const iqdSpent = useMemo(() => {
     if (!usdAmount || !rate) return null;
     try { return D(usdAmount).times(D(rate)).toFixed(2); } catch { return null; }
   }, [usdAmount, rate]);
 
-  const pending = deposit.isPending || withdraw.isPending || buyUsd.isPending;
+  const pending = deposit.isPending || withdraw.isPending || buyUsd.isPending || sellUsd.isPending;
 
   const exportPendingDepositsExcel = useCallback(() => {
     const list = pendingDeps.data ?? [];
@@ -159,7 +171,7 @@ export default function ExchangeOperations() {
       ],
       totalsRow: {
         txnNumber: "الإجمالي",
-        usdAmount: list.reduce((acc, p) => acc + Number(p.usdAmount || 0), 0),
+        usdAmount: list.reduce((acc, p) => acc.plus(D(p.usdAmount || 0)), D(0)).toNumber(),
       },
     });
   }, [pendingDeps.data]);
@@ -174,7 +186,7 @@ export default function ExchangeOperations() {
       notify.err("تعذّر فتح نافذة الطباعة — تحقّق من مانع النوافذ المنبثقة");
       return;
     }
-    const totalUsd = list.reduce((acc, p) => acc + Number(p.usdAmount || 0), 0);
+    const totalUsd = list.reduce((acc, p) => acc.plus(D(p.usdAmount || 0)), D(0));
     const ok = printPendingExchangeDepositsDoc({
       count: list.length,
       totalUsdAmount: totalUsd.toFixed(2),
@@ -245,7 +257,7 @@ export default function ExchangeOperations() {
           role="tablist"
           aria-label="نوع عملية الصيرفة"
           onKeyDown={(e) => {
-            const actions = ["deposit", "withdraw", "buyUsd"] as const;
+            const actions = ["deposit", "withdraw", "buyUsd", "sellUsd"] as const;
             const idx = actions.indexOf(action);
             const nextIdx =
               e.key === "ArrowLeft"
@@ -272,6 +284,7 @@ export default function ExchangeOperations() {
             ["deposit", "إيداع", ArrowDownToLine],
             ["withdraw", "سحب", ArrowUpFromLine],
             ["buyUsd", "شراء دولار", DollarSign],
+            ["sellUsd", "بيع دولار", DollarSign],
           ] as const).map(([a, lbl, Icon]) => (
             <button
               key={a}
@@ -405,6 +418,33 @@ export default function ExchangeOperations() {
               </Button>
               <p className="text-2xs text-muted-foreground mt-1.5">
                 الصيرفة تُسلِّمكم الدولار فوراً نقداً — يزيد هذا ذمّتكم الدولارية عليها (لا يمسّ رصيدكم الديناري) ويحدّث متوسط سعر الكلفة المرجّح للدَّين.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {action === "sellUsd" && (
+          <div className="grid gap-4 sm:grid-cols-3 items-end">
+            <div>
+              <label htmlFor="exch-sell-usd" className="text-xs text-muted-foreground mb-1 block">مبلغ الدولار المباع ($)</label>
+              <MoneyInput id="exch-sell-usd" ariaLabel="مبلغ الدولار المباع" value={usdAmount} onChange={setUsdAmount} placeholder="0.00" />
+            </div>
+            <div>
+              <label htmlFor="exch-sell-rate" className="text-xs text-muted-foreground mb-1 block">سعر البيع (دينار/دولار)</label>
+              <MoneyInput id="exch-sell-rate" ariaLabel="سعر البيع" value={rate} onChange={setRate} decimals={4} placeholder="1450" />
+            </div>
+            <div>
+              <label className="text-xs text-muted-foreground mb-1 block">المتحصّل الديناري</label>
+              <div className="h-9 flex items-center px-3 rounded-md bg-muted/50 tabular-nums text-sm" dir="ltr">
+                {iqdSpent ? formatIqd(iqdSpent) : "—"}
+              </div>
+            </div>
+            <div className="sm:col-span-3">
+              <Button onClick={doSellUsd} disabled={pending || !canSellUsd} className="gap-1.5">
+                <DollarSign className="h-4 w-4" />{pending ? "جارٍ…" : "تنفيذ بيع الدولار"}
+              </Button>
+              <p className="text-2xs text-muted-foreground mt-1.5">
+                يُخرج الدولار من حيازة الفرع بمتوسط الكلفة المرجّح ويضيف المتحصّل إلى رصيد الدينار لدى الصيرفة مع احتساب فرق الصرف ذرياً.
               </p>
             </div>
           </div>

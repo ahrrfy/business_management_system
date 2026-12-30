@@ -788,7 +788,7 @@ export async function cancelSaleInTx(
       .select({ amount: receipts.amount, status: receipts.status })
       .from(receipts).where(eq(receipts.invoiceId, input.invoiceId)).for("update") : [];
     if (input.unpaidCodOnly && (
-      Number(inv.branchId) !== Number(actor.branchId) ||
+      (actor.role !== "admin" && !actor.isOwner && Number(inv.branchId) !== Number(actor.branchId)) ||
       extraPaidTotal.gt(0) ||
       heldFeeCancelNet.gt(0) ||
       !isUnpaidCodCancellationSource(inv, lockedPaidPool.totalIn, lockedPaidPool.outPrior,

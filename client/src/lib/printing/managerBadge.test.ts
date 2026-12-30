@@ -22,13 +22,15 @@ describe("قوالب طباعة شارة اعتماد المدير (Manager Badg
       expect(html).toContain("height: 54mm;");
     });
 
-    it("يتضمن بيانات المدير كاملة والباركود ورمز QR", () => {
+    it("يتضمن بيانات المدير كاملة والباركود ورمز QR بحجم 68px وحد أقصى لارتفاع الباركود", () => {
       const html = buildManagerBadgeCardHtml(sampleData);
       expect(html).toContain("أحمد علي");
       expect(html).toContain("مدير الفرع");
       expect(html).toContain("فرع المنصور");
       expect(html).toContain("ahmed_mgr");
       expect(html).toContain("<svg"); // Barcode and QR code SVG
+      expect(html).toContain('width="68" height="68"');
+      expect(html).toContain("max-height: 44px;");
       expect(html).toContain("MGR-3-987654");
     });
 
@@ -75,11 +77,16 @@ describe("قوالب طباعة شارة اعتماد المدير (Manager Badg
       expect(html).toContain("max-width: 48mm;");
     });
 
-    it("يحتوي على كافة بيانات المدير وشارة الباركود والـ QR بما يتناسب مع العرض 48مم", () => {
+    it("يحتوي على كافة بيانات المدير وشارة الباركود والـ QR بحبر أسود وتذييل 9.5px على عرض 48مم", () => {
       const html = buildManagerBadgeThermalHtml(sampleData, { paperWidth: "58mm" });
       expect(html).toContain("أحمد علي");
       expect(html).toContain("MGR-3-987654");
       expect(html).toContain("<svg");
+      expect(html).toContain("font-size: 9.5px;");
+      expect(html).toContain("border-top: 1px dashed #000000;");
+      const footerCss = html.match(/\.footer-note\s*\{[^}]*\}/)?.[0] ?? "";
+      expect(footerCss).not.toContain("#cbd5e1");
+      expect(footerCss).not.toContain("#475569");
     });
   });
 });

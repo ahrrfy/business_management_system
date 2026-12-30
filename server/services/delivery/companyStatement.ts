@@ -30,16 +30,16 @@
  * وفهرسه الفريد؛ الدفعات التالية تصل إلى الرقم عبر رأس الكشف. الإثبات المحض لا ينشئ سنداً.
  */
 import { TRPCError } from "@trpc/server";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
 import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
-import { deliveryCompanyStatementBatches, deliveryCompanyStatements, deliveryConsignments, deliveryLedgerEntries, deliveryParties, deliveryRemittanceLines, deliveryRemittances, invoices } from "../../../drizzle/schema";
+import { accountingEntries, deliveryCompanyStatementBatches, deliveryCompanyStatements, deliveryConsignments, deliveryEvents, deliveryLedgerEntries, deliveryParties, deliveryRemittanceLines, deliveryRemittances, deliveryShipmentMembers, idempotencyKeys, invoices, receipts, shifts } from "../../../drizzle/schema";
 import { getDb, type Tx } from "../../db";
 import { isDupEntry } from "@shared/errorMap.ar";
 import { appErrorMessage } from "@shared/errors";
 import { isShortfallReason } from "@shared/shortfallReason";
 import Decimal from "decimal.js";
 import { money, round2, toDbMoney } from "../money";
-import { confirmConsignmentDelivery, recordSupplementaryStatementCollection, type ConfirmConsignmentResult } from "./courier";
+import { confirmConsignmentDelivery, recognizeDeliveredShipmentFeeTx, recordSupplementaryStatementCollection, type ConfirmConsignmentResult } from "./courier";
 import {
   findDeliveryRemittanceReplayInTx,
   lockDeliveryRemittanceCashSourceInTx,
@@ -59,11 +59,20 @@ import { extractInsertId } from "../../lib/insertId";
 import { checkIdempotency, idempotencyHash, recordIdempotencyKey } from "../idempotency";
 import { adjustCustomerBalance, adjustDeliveryBalance, computeInvoiceStatus, postEntry } from "../ledgerService";
 import { appendDeliveryEvent, appendDeliveryLedgerEntry } from "./lifecycle";
-import { deliveryCustomerCollectionIntent, deliveryDispatchMemoIntent } from "./posting";
+import { deliveryCustomerCollectionIntent, deliveryDispatchMemoIntent, deliveryFeeAccrualIntent, deliveryFeeHeldPayoutIntent, deliveryFeeSettlementIntent } from "./posting";
+import { createPostingIntent, creditLine, debitLine } from "../accounting/postingEngine";
+import { createFeeWithholdingPolicy, postFeePayment, reverseStatementShopFeesTx, updateConsignmentFeeInTx, verifiedLedgerFeeDue } from "./fees";
+import { isWithholdableDeliveryFee, quoteWithholdableDeliveryFee } from "./detachedShipmentFees";
+import { assertCashOutAvailable, lockCashSourceForUpdate } from "../cash/cashAvailability";
+import { shiftIdForCashTx } from "../shiftService";
 
 import type { InboundDeliveryTenderLegInput } from "./inboundTenders";
 
-export type StatementShortfallResponsibility = "CUSTOMER" | "DELIVERY_PARTY" | "COURIER_CUSTODY";
+export type StatementShortfallResponsibility =
+  | "CUSTOMER"
+  | "DELIVERY_PARTY"
+  | "COURIER_CUSTODY"
+  | "SHIPPING_FEE_ON_SHOP";
 
 export interface CompanyStatementLineInput {
   consignmentId: number;
@@ -76,6 +85,8 @@ export interface CompanyStatementLineInput {
   expectedDue?: string | null;
   expectedProven?: string | null;
   zeroDeliveryConfirmed?: boolean;
+  /** أجرة التوصيل التي تتحمّلها المكتبة لصالح الشركة على هذا الطرد (تُستقطع من الكشف أو تُقيّد التزاماً). */
+  shippingFeeOnShop?: string | null;
 }
 
 export interface CompanyStatementInput {
@@ -106,10 +117,12 @@ export interface CompanyStatementInput {
   externalPaymentAttemptId?: number | null;
   externalPaymentDeviceId?: string | null;
   payments?: InboundDeliveryTenderLegInput[] | null;
+  settleFeesSeparately?: boolean | null;
+  payRemainingFeesFromShift?: boolean | null;
 }
 
 export interface CompanyStatementResult {
-  /** `null` = كل أسطر الكشف صفرية؛ قد يثبت عجز على الجهة لكن لا يوجد سند توريد أو نقد. */
+  /** `null` = كل أسطر الكشف صفرية؛ قد يثبت عجز على الجهة أو استحقاق أجرة توصيل لكن لا يوجد سند توريد أو نقد. */
   remittanceId: number | null;
   remittanceNumber: string | null;
   statementNumber: string;
@@ -117,10 +130,19 @@ export interface CompanyStatementResult {
   deliveriesConfirmed: number;
   collectedTotal: string;
   feesTotal: string;
+  deductionsTotal?: string;
   netRemitted: string;
   cashRemitted: string;
   cardRemitted: string;
   paymentMethod?: "CASH" | "CARD" | "MIXED";
+  /** إجمالي أجور التوصيل المستحقة غير المسددة للطرود المشمولة في الكشف (بما فيها كشوف الصفر المدفوعة مسبقاً). */
+  earnedFeesTotal?: string;
+  /** معرّفات الإرساليات التي بقي لها أجر توصيل مستحق غير مسدّد لصرفه عبر payPartyDeliveryFees. */
+  pendingFeeConsignmentIds?: number[];
+  unpaidFeesRemaining?: string;
+  feeTopupReceiptId?: number | null;
+  feeTopupPaid?: string;
+  statementId?: number | null;
   /** كل أسطر الكشف إثباتُ تسليمٍ بلا نقد ⇒ تخطّينا المرحلة ② (التوريد) كلّياً. */
   proofOnly?: boolean;
   idempotentReplay?: boolean;
@@ -142,10 +164,14 @@ function companyStatementReplayResult(
     deliveriesConfirmed: 0,
     collectedTotal: replay.collectedTotal,
     feesTotal: replay.feesTotal,
+    deductionsTotal: replay.deductionsTotal ?? "0.00",
     netRemitted: replay.netRemitted,
     cashRemitted: replay.cashRemitted,
     cardRemitted: replay.cardRemitted,
     paymentMethod: replay.paymentMethod,
+    earnedFeesTotal: "0.00",
+    pendingFeeConsignmentIds: [],
+    unpaidFeesRemaining: replay.unpaidFeesRemaining ?? "0.00",
     idempotentReplay: true,
   };
 }
@@ -158,6 +184,7 @@ async function assertStatementNotUsed(
   partyId: number,
   statementNumber: string,
   existingTx?: Tx,
+  includeProofHeaders = false,
 ) {
   const db = existingTx ?? getDb();
   if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
@@ -172,6 +199,28 @@ async function assertStatementNotUsed(
       message: `كشف الشركة «${statementNumber}» مُسجَّلٌ سلفاً على سند التوريد ${existing.number} — لا يُدخَل مرّتين`,
     });
   }
+  if (includeProofHeaders) {
+    const hdrQuery = db
+      .select({ id: deliveryCompanyStatements.id })
+      .from(deliveryCompanyStatements)
+      .where(
+        and(
+          eq(deliveryCompanyStatements.partyId, partyId),
+          eq(deliveryCompanyStatements.statementNumber, statementNumber),
+        ),
+      );
+    const hdr = (await (existingTx ? hdrQuery.for("share") : hdrQuery).limit(1))[0];
+    if (hdr) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: `كشف الشركة «${statementNumber}» مُسجَّلٌ سلفاً ككشف إثبات`,
+          why: "لا يُقبل تسجيل نفس رقم كشف الشركة مرتين لنفس جهة التوصيل دون عكس الكشف السابق أو إضافة أسطر نقدية بالإلحاق",
+          doThis: "استخدم رقم الكشف الصحيح، أو اعكس كشف الإثبات السابق إذا سُجّل خطأً، أو أضف أسطر تحصيل نقدي مع خيار إكمال الكشف",
+        }),
+      });
+    }
+  }
 }
 
 /** Party is locked by the caller. Existing receipts are linked, never rewritten. */
@@ -182,11 +231,19 @@ async function prepareStatementBatchTx(tx: Tx, input: CompanyStatementInput, sta
   const legacy = (await tx.select().from(deliveryRemittances).where(and(
     eq(deliveryRemittances.partyId, input.partyId), eq(deliveryRemittances.companyStatementNumber, statementNumber),
   )).for("share").limit(1))[0];
-  const exists = !!header || !!legacy;
+  const prior = header
+    ? await tx
+        .select({ id: deliveryCompanyStatementBatches.remittanceId })
+        .from(deliveryCompanyStatementBatches)
+        .where(eq(deliveryCompanyStatementBatches.statementId, Number(header.id)))
+        .for("share")
+    : [];
+  const isProofOnlyHeaderUpgrade = !!header && !legacy && prior.length === 0;
+  const exists = !!legacy || prior.length > 0;
   if (exists && !input.appendToStatement) {
     throw new TRPCError({ code: "CONFLICT", message: appErrorMessage({ what: "كشف الشركة مسجّل سلفاً", why: `الكشف ${statementNumber} مرتبط بتوريد سابق`, doThis: "راجع سندات الكشف واختر إكمال الكشف السابق صراحةً لإضافة شحنة أخرى" }) });
   }
-  if (!exists && input.appendToStatement) {
+  if (!exists && !isProofOnlyHeaderUpgrade && input.appendToStatement) {
     throw new TRPCError({ code: "PRECONDITION_FAILED", message: appErrorMessage({ what: "تعذر إكمال كشف الشركة", why: `لا يوجد كشف سابق بالرقم ${statementNumber} لهذه الجهة`, doThis: "تحقق من الرقم أو سجل الكشف لأول مرة دون خيار الإكمال" }) });
   }
   if ((header && Number(header.branchId) !== input.branchId) || (legacy && Number(legacy.branchId) !== input.branchId)) {
@@ -204,17 +261,12 @@ async function prepareStatementBatchTx(tx: Tx, input: CompanyStatementInput, sta
   }
   if (!header) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "تعذر إنشاء سجل الكشف" });
   const originalDate = header.statementDate ? new Date(header.statementDate).toISOString().slice(0, 10) : null;
-  if (exists && ((input.statementDate && input.statementDate !== originalDate) ||
+  if ((exists || isProofOnlyHeaderUpgrade) && ((input.statementDate && input.statementDate !== originalDate) ||
       (input.attachmentUrl?.trim() && input.attachmentUrl.trim() !== header.attachmentUrl))) {
     throw new TRPCError({ code: "CONFLICT", message: appErrorMessage({
       what: "تعذر إكمال كشف الشركة", why: "تاريخ الكشف أو مرفقه يختلف عن المستند الأصلي",
       doThis: "راجع بيانات الكشف الأصلي وأضف الدفعة دون تغيير مستنده",
     }) });
-  }
-  const prior = await tx.select({ id: deliveryCompanyStatementBatches.remittanceId }).from(deliveryCompanyStatementBatches)
-    .where(eq(deliveryCompanyStatementBatches.statementId, Number(header.id))).for("share");
-  if (exists && prior.length === 0) {
-    throw new TRPCError({ code: "PRECONDITION_FAILED", message: appErrorMessage({ what: "تعذر إكمال كشف الشركة", why: "سجل الكشف السابق لا يرتبط بأي سند توريد", doThis: "راجع سجل الكشف مع المحاسب قبل إضافة دفعة" }) });
   }
   if (prior.length) {
     const priorIds = prior.map((row) => Number(row.id));
@@ -303,12 +355,12 @@ async function preValidateStatementLines(
   input: { partyId: number; lines: CompanyStatementLineInput[] },
   ids: number[],
   byId: Map<number, {
-    codAmount: string; collectedAmount: string; invoiceId: number | null;
+    codAmount: string; collectedAmount: string; counterSettledAmount?: string | null; invoiceId: number | null;
     sourceType?: string; fulfillmentRequestId?: number | null;
     parcelStatus: string; returnDeclaredAt: unknown;
   }>,
 ) {
-  // 1) تجاوزُ COD أو رجوعٌ مُعلَن لكل سطر — تحقّقٌ محلّيّ من صفوف الإرسالية.
+  // 1) تجاوزُ COD أو رجوعٌ مُعلَن لكل سطر — تحقّقٌ محلّيّ من صفوف الإرسالية (متسق مع L772 حتى لطلبات التجهيز).
   for (const l of input.lines) {
     const cn = byId.get(Number(l.consignmentId));
     if (!cn) continue;
@@ -324,8 +376,9 @@ async function preValidateStatementLines(
     }
     const codAmount = round2(money(cn.codAmount));
     const currentCollected = round2(money(cn.collectedAmount ?? "0"));
-    const available = round2(codAmount.minus(currentCollected));
-    if (declared.gt(available) && cn.sourceType !== "FULFILLMENT_REQUEST" && cn.fulfillmentRequestId == null) {
+    const currentCounterSettled = round2(money(cn.counterSettledAmount ?? "0"));
+    const available = round2(codAmount.minus(currentCollected).minus(currentCounterSettled));
+    if (declared.gt(available)) {
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: `الإرسالية ${l.consignmentId}: مبلغ هذا الكشف ${declared.toFixed(2)} أكثر من المتبقّي ${available.isNegative() ? "0.00" : available.toFixed(2)} (COD ${codAmount.toFixed(2)} ناقص المحصّل سابقاً ${currentCollected.toFixed(2)})`,
@@ -364,12 +417,29 @@ function splitStatementLines(lines: CompanyStatementLineInput[]) {
         doThis: "اختر سبباً من قائمة أسباب العجز ثم أعد تسجيل الكشف",
       }) });
     }
-    if (l.shortfallResponsibility && !["CUSTOMER", "DELIVERY_PARTY", "COURIER_CUSTODY"].includes(l.shortfallResponsibility)) {
+    if (
+      l.shortfallResponsibility &&
+      ![
+        "CUSTOMER",
+        "DELIVERY_PARTY",
+        "COURIER_CUSTODY",
+        "SHIPPING_FEE_ON_SHOP",
+      ].includes(l.shortfallResponsibility)
+    ) {
       throw new TRPCError({ code: "BAD_REQUEST", message: appErrorMessage({
         what: `تعذر تحديد مسؤولية فرق الإرسالية ${l.consignmentId}`,
         why: "مسؤولية الفرق غير معروفة",
-        doThis: "اختر العميل أو جهة التوصيل أو العهدة المثبتة وفق مستند التحصيل",
+        doThis: "اختر العميل أو جهة التوصيل أو أجرة توصيل على المكتبة وفق مستند التحصيل",
       }) });
+    }
+    if (l.shippingFeeOnShop != null && l.shippingFeeOnShop.trim() !== "") {
+      const explicitShopFee = round2(money(l.shippingFeeOnShop));
+      if (explicitShopFee.lt(0)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `أجرة التوصيل على المكتبة للإرسالية ${l.consignmentId} لا تصحّ أن تكون سالبة`,
+        });
+      }
     }
     if (l.shortfallResponsibility === "DELIVERY_PARTY" && !reason) {
       throw new TRPCError({ code: "BAD_REQUEST", message: appErrorMessage({
@@ -402,8 +472,17 @@ function splitStatementLines(lines: CompanyStatementLineInput[]) {
     }
     collectedByLine.set(Number(l.consignmentId), amt.toFixed(2));
     if (reason) reasonByLine.set(Number(l.consignmentId), reason);
-    if (amt.gt(0)) {
-      moneyLines.push({ consignmentId: Number(l.consignmentId), collectedAmount: amt.toFixed(2) });
+    const expectedDueAmt =
+      l.shortfallResponsibility === "SHIPPING_FEE_ON_SHOP" && l.expectedDue != null
+        ? round2(money(l.expectedDue))
+        : null;
+    if (amt.gt(0) || (expectedDueAmt != null && expectedDueAmt.gt(0))) {
+      moneyLines.push({
+        consignmentId: Number(l.consignmentId),
+        collectedAmount: (
+          expectedDueAmt != null && expectedDueAmt.gt(amt) ? expectedDueAmt : amt
+        ).toFixed(2),
+      });
     }
   }
   return { collectedByLine, reasonByLine, moneyLines };
@@ -436,13 +515,18 @@ async function assignDeliveredStatementShortfallTx(
   const suffix = idempotencyHash({ statementKey, consignmentId: cn.id }).slice(0, 32);
   const assigned = await loadAssignedChargeClaimsTx(tx, cn.id);
   if (cn.fulfillmentRequestId != null || assigned.rows.length > 0) {
-    // The classified-claim helper owns the allocation and its legacy fixed key.
-    const existing = await tx.select({ id: deliveryLedgerEntries.id }).from(deliveryLedgerEntries)
-      .where(eq(deliveryLedgerEntries.eventKey, `CN:${cn.id}:SHORTFALL_ASSIGNED`)).for("share").limit(1);
-    if (existing.length) throw new TRPCError({ code: "PRECONDITION_FAILED", message: appErrorMessage({
-      what: "تعذر تسجيل عجز إضافي للطلب المصنف", why: "يوجد قيد عجز سابق يحتاج مطابقة قبل إعادة التخصيص",
-      doThis: "راجع مطالبات الطلب ودفتر العجز قبل إكمال الكشف",
-    }) });
+    // التحقق من صافي العجز الفعلي غير المسوّى بدل مجرد وجود سطر تاريخي مُعكوس (الدورة 1).
+    const activeShortfall = await shortfallAssignedForConsignmentTx(tx, cn.id, {
+      partyId: cn.partyId,
+      branchId: cn.branchId,
+    });
+    if (activeShortfall.gt(0)) {
+      throw new TRPCError({ code: "PRECONDITION_FAILED", message: appErrorMessage({
+        what: "تعذر تسجيل عجز إضافي للطلب المصنف",
+        why: `يوجد عجز مفتوح سابق بقيمة ${activeShortfall.toFixed(2)} د.ع يحتاج مطابقة قبل إعادة التخصيص`,
+        doThis: "راجع مطالبات الطلب ودفتر العجز قبل إكمال الكشف",
+      }) });
+    }
     const result = await collectAssignedConsignmentClaimsTx(tx, {
       consignmentId: cn.id, actualAmount: "0.00", eventKey: statementKey,
       shortfallReason: reason, supplementary: true,
@@ -514,6 +598,7 @@ export async function recordCompanyStatement(
     }) });
   }
   const proofOnly = moneyLines.length === 0;
+  const declaredProofDeduction = round2(money(input.deductionsTotal ?? "0"));
   if (proofOnly) {
     if (input.appendToStatement) {
       throw new TRPCError({ code: "BAD_REQUEST", message: appErrorMessage({
@@ -530,11 +615,10 @@ export async function recordCompanyStatement(
         message: `كل أسطر الكشف صفرية (إثبات تسليمٍ بلا نقد) والنقد المعدود ${round2(money(input.countedCash)).toFixed(2)} — أدخِل صفراً، أو أضف أسطر التحصيل التي يقابلها هذا النقد`,
       });
     }
-    // والاستقطاع يُحسم **من الحصيلة** — لا حصيلةَ هنا يُحسم منها.
-    if (!round2(money(input.deductionsTotal ?? "0")).isZero()) {
+    if (declaredProofDeduction.lt(0)) {
       throw new TRPCError({
         code: "BAD_REQUEST",
-        message: "كشفٌ بلا أسطر تحصيلٍ لا يحمل استقطاعاً — الاستقطاع يُحسم من الحصيلة",
+        message: "استقطاع الكشف لا يصحّ أن يكون سالباً",
       });
     }
   }
@@ -549,7 +633,7 @@ export async function recordCompanyStatement(
         requireFullShipment: true,
         shiftType: input.shiftType,
         clientRequestId: input.clientRequestId ?? (input.appendToStatement
-          ? `stmt-batch:${input.partyId}:${idempotencyHash({ statementNumber, moneyLines }).slice(0, 32)}`
+          ? `stmt-batch:${input.partyId}:${idempotencyHash({ statementNumber, lines: input.lines }).slice(0, 32)}`
           : `stmt:${input.partyId}:${statementNumber}`),
         targetShiftId: input.targetShiftId,
         paymentMethod: input.paymentMethod,
@@ -557,6 +641,8 @@ export async function recordCompanyStatement(
         externalPaymentAttemptId: input.externalPaymentAttemptId,
         externalPaymentDeviceId: input.externalPaymentDeviceId,
         payments: input.payments,
+        ...(input.settleFeesSeparately ? { settleFeesSeparately: true } : {}),
+        ...(input.payRemainingFeesFromShift ? { payRemainingFeesFromShift: true } : {}),
         companyStatement: {
           statementNumber,
           isContinuation: input.appendToStatement === true,
@@ -572,6 +658,9 @@ export async function recordCompanyStatement(
             ...(line.expectedDue != null ? { expectedDue: toDbMoney(money(line.expectedDue)) } : {}),
             ...(line.expectedProven != null ? { expectedProven: toDbMoney(money(line.expectedProven)) } : {}),
             ...(line.zeroDeliveryConfirmed != null ? { zeroDeliveryConfirmed: line.zeroDeliveryConfirmed } : {}),
+            ...(line.shippingFeeOnShop != null && line.shippingFeeOnShop.trim() !== ""
+              ? { shippingFeeOnShop: toDbMoney(money(line.shippingFeeOnShop)) }
+              : {}),
           })),
         },
       };
@@ -585,16 +674,25 @@ export async function recordCompanyStatement(
       expectedDue: line.expectedDue == null ? null : toDbMoney(money(line.expectedDue)),
       expectedProven: line.expectedProven == null ? null : toDbMoney(money(line.expectedProven)),
       zeroDeliveryConfirmed: line.zeroDeliveryConfirmed ?? false,
+      ...(line.shippingFeeOnShop != null && line.shippingFeeOnShop.trim() !== ""
+        ? { shippingFeeOnShop: toDbMoney(money(line.shippingFeeOnShop)) }
+        : {}),
     })).sort((a, b) => a.consignmentId - b.consignmentId),
     statementDate: input.statementDate ?? null, attachmentUrl: input.attachmentUrl ?? null,
     notes: input.notes ?? null, countedCash: toDbMoney(money(input.countedCash)),
     deductionsTotal: toDbMoney(money(input.deductionsTotal ?? "0")),
     shiftType: input.shiftType ?? "RECEPTION", targetShiftId: input.targetShiftId ?? null,
     appendToStatement: input.appendToStatement === true,
+    ...(input.settleFeesSeparately ? { settleFeesSeparately: true } : {}),
+    ...(input.payRemainingFeesFromShift ? { payRemainingFeesFromShift: true } : {}),
   });
 
+  const hasShippingFeeOnShopLine = input.lines.some(
+    (line) => line.shortfallResponsibility === "SHIPPING_FEE_ON_SHOP",
+  );
   return withTx(async (tx) => {
   let cashSourceLock: DeliveryRemittanceCashSourceLock | undefined;
+  let proofTopupShiftId: number | null = null;
   if (remittanceInput) {
     // exact replay يسبق تعارض رقم الكشف: النقر المزدوج يعيد السند نفسه بلا أقفالٍ أو آثار.
     const replay = await findDeliveryRemittanceReplayInTx(tx, remittanceInput);
@@ -602,6 +700,64 @@ export async function recordCompanyStatement(
 
     // الترتيب العالمي للمسارات المالية: مصدر النقد ← الجهة ← الإرسالية ← الفاتورة.
     cashSourceLock = await lockDeliveryRemittanceCashSourceInTx(tx, remittanceInput, actor);
+  } else if (hasShippingFeeOnShopLine) {
+    const provisionalRemitInput: RemittanceInput = {
+      branchId: input.branchId,
+      partyId: input.partyId,
+      lines: input.lines.map((l) => ({
+        consignmentId: Number(l.consignmentId),
+        collectedAmount: round2(money(l.collectedAmount)).toFixed(2),
+      })),
+      countedCash: round2(money(input.countedCash)).toFixed(2),
+      requireFullShipment: true,
+      shiftType: input.shiftType,
+      targetShiftId: input.targetShiftId,
+      paymentMethod: input.paymentMethod,
+      reference: input.reference,
+      externalPaymentAttemptId: input.externalPaymentAttemptId,
+      externalPaymentDeviceId: input.externalPaymentDeviceId,
+      payments: input.payments,
+      ...(input.settleFeesSeparately ? { settleFeesSeparately: true } : {}),
+      ...(input.payRemainingFeesFromShift ? { payRemainingFeesFromShift: true } : {}),
+    };
+    cashSourceLock = await lockDeliveryRemittanceCashSourceInTx(
+      tx,
+      provisionalRemitInput,
+      actor,
+    );
+  } else if (
+    proofOnly &&
+    input.payRemainingFeesFromShift === true &&
+    input.settleFeesSeparately !== true
+  ) {
+    const cashSrc = await shiftIdForCashTx(
+      tx,
+      {
+        userId: actor.userId,
+        branchId: actor.branchId ?? undefined,
+        role: actor.role,
+      },
+      input.branchId,
+      "صرف أجور كشف شركة توصيل",
+      input.shiftType ?? "RECEPTION",
+      input.targetShiftId,
+    );
+    if (cashSrc.shiftId == null || cashSrc.cashBucket !== "DRAWER") {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذّر صرف أجور كشف شركة التوصيل من درج الوردية",
+          why: "لا توجد وردية نقدية مفتوحة مرتبطة بهذا الطلب لصرف الأجور منها",
+          doThis: "افتح وردية الاستقبال/الكاشير أو حدّد الوردية المستهدفة أولاً، أو أطفئ خيار الصرف الفوري لتسويتها لاحقاً",
+        }),
+      });
+    }
+    await lockCashSourceForUpdate(tx, {
+      branchId: input.branchId,
+      cashBucket: "DRAWER",
+      shiftId: cashSrc.shiftId,
+    });
+    proofTopupShiftId = cashSrc.shiftId;
   }
 
   // بعد مصدر النقد (إن وُجد) نقفل الجهة، ثمّ تقفل خدماتُ التسليم الوثائقَ بترتيبها التصاعدي.
@@ -612,19 +768,21 @@ export async function recordCompanyStatement(
         partyType: deliveryParties.partyType,
         branchId: deliveryParties.branchId,
         isActive: deliveryParties.isActive,
+        useCommissionForSettlement: deliveryParties.useCommissionForSettlement,
       })
       .from(deliveryParties)
       .where(eq(deliveryParties.id, input.partyId))
       .for("update")
       .limit(1)
   )[0];
-  if (!party || !party.isActive) {
+  // تعطيل الجهة يمنع الإسناد الجديد فقط (dispatch/dispatchInvoice) ولا يحبس تسوية الإرساليات التاريخية المفتوحة.
+  if (!party) {
     throw new TRPCError({
-      code: "BAD_REQUEST",
+      code: "NOT_FOUND",
       message: appErrorMessage({
         what: "تعذّر تسجيل كشف شركة التوصيل",
-        why: "جهة التوصيل غير موجودة أو معطّلة، ولا يُسجَّل كشف مالي على جهة غير نشطة",
-        doThis: "اختر شركة توصيل نشطة من القائمة أو اطلب من المدير إعادة تفعيلها أولاً",
+        why: "جهة التوصيل غير موجودة في السجل",
+        doThis: "اختر شركة توصيل موجودة من القائمة ثم أعد تسجيل الكشف",
       }),
     });
   }
@@ -683,9 +841,16 @@ export async function recordCompanyStatement(
       deliveriesConfirmed: 0,
       collectedTotal: "0.00",
       feesTotal: "0.00",
+      deductionsTotal: "0.00",
       netRemitted: "0.00",
       cashRemitted: "0.00",
       cardRemitted: "0.00",
+      paymentMethod: "CASH",
+      earnedFeesTotal: "0.00",
+      pendingFeeConsignmentIds: [],
+      unpaidFeesRemaining: "0.00",
+      feeTopupReceiptId: null,
+      feeTopupPaid: "0.00",
       proofOnly: true,
       idempotentReplay: true,
     };
@@ -697,8 +862,8 @@ export async function recordCompanyStatement(
       doThis: "افتح سجل الكشف واطلب مطابقة المستند مع السند قبل إرسال طلب جديد",
     }) });
   }
-  if (proofOnly) await assertStatementNotUsed(input.partyId, statementNumber, tx);
-  if (!proofOnly && !input.appendToStatement) await assertStatementNotUsed(input.partyId, statementNumber, tx);
+  if (proofOnly) await assertStatementNotUsed(input.partyId, statementNumber, tx, true);
+  if (!proofOnly && !input.appendToStatement) await assertStatementNotUsed(input.partyId, statementNumber, tx, false);
 
   // ── المرحلة ①: إثبات التسليم لكل سطرٍ غير مختوم — **بنوعَي السطر معاً** ──
   // القراءة قبل الكتابة تحدّد **ما يحتاج إثباتاً فعلاً**؛ الأسطر المختومة سلفاً (بوّابة مندوب
@@ -742,7 +907,28 @@ export async function recordCompanyStatement(
   }
   // فحصٌ مسبقٌ لكل شروط الرفض المُنتظَرة قبل أيّ كتابة (Codex P1 #5).
   await preValidateStatementLines(input, ids, byId);
+  const stmtMemberships = ids.length
+    ? await tx
+        .select({
+          consignmentId: deliveryShipmentMembers.consignmentId,
+          leaderConsignmentId: deliveryShipmentMembers.leaderConsignmentId,
+        })
+        .from(deliveryShipmentMembers)
+        .where(inArray(deliveryShipmentMembers.consignmentId, ids))
+        .for("share")
+    : [];
+  const leaderIdByCnId = new Map(
+    stmtMemberships.map((m) => [
+      Number(m.consignmentId),
+      Number(m.leaderConsignmentId),
+    ]),
+  );
+  const feeOwnerIdOf = (cid: number) => leaderIdByCnId.get(cid) ?? cid;
   const lineById = new Map(input.lines.map((line) => [Number(line.consignmentId), line]));
+  const targetShopFeeByCnId = new Map<number, Decimal>();
+  const explicitShopFeeOwnerIds = new Set<number>();
+  const shortfallShopFeeByOwnerId = new Map<number, Decimal>();
+  const skipAutoPrepaidShopIds = new Set<number>();
   const plans = new Map<number, { due: Decimal; proven: Decimal; declared: Decimal;
     custodyRemaining: Decimal; unprovenRemaining: Decimal; responsibility: StatementShortfallResponsibility; reason: string | null }>();
   for (const id of ids) {
@@ -750,19 +936,105 @@ export async function recordCompanyStatement(
     const line = lineById.get(id)!;
     const reason = reasonByLine.get(id) ?? null;
     const responsibility = line.shortfallResponsibility ?? "CUSTOMER";
-    const due = round2(money(cn.codAmount).minus(money(cn.collectedAmount))
+    let due = round2(money(cn.codAmount).minus(money(cn.collectedAmount))
       .minus(money(cn.counterSettledAmount ?? "0"))
       .minus(await shortfallAssignedForConsignmentTx(tx, id, { partyId: input.partyId, branchId: input.branchId })));
     const proven = await unremittedCollectionForConsignmentTx(tx, id, { partyId: input.partyId, branchId: input.branchId });
-    if (line.expectedDue != null && (!due.eq(round2(money(line.expectedDue))) ||
-      !proven.eq(round2(money(line.expectedProven))))) {
+    const rawDeclared = money(collectedByLine.get(id) ?? "0");
+    // مزامنة الطرود المسدّدة بالكاونتر (codDue الحي == 0 بينما codAmount القديم لم يُحدَّث بعد)
+    if (cn.invoiceId != null && rawDeclared.isZero()) {
+      const liveInv = (
+        await tx
+          .select()
+          .from(invoices)
+          .where(eq(invoices.id, Number(cn.invoiceId)))
+          .for("update")
+          .limit(1)
+      )[0];
+      if (liveInv && !["CANCELLED", "RETURNED", "SUPERSEDED"].includes(liveInv.status)) {
+        const liveCharges = await loadAssignedChargeClaimsTx(tx, id);
+        const liveInvoiceDue = round2(
+          assignedGoodsCodDue(liveInv, await creditCollectionChoiceTx(tx, id)).plus(
+            liveCharges.remaining,
+          ),
+        );
+        if (liveInvoiceDue.isZero() && due.minus(proven).gt(0)) {
+          const counterDelta = round2(due.minus(proven));
+          const nextCounterSettled = round2(
+            money(cn.counterSettledAmount ?? "0").plus(counterDelta),
+          );
+          await tx
+            .update(deliveryConsignments)
+            .set({ counterSettledAmount: toDbMoney(nextCounterSettled) })
+            .where(eq(deliveryConsignments.id, id));
+          cn.counterSettledAmount = toDbMoney(nextCounterSettled);
+          due = round2(due.minus(counterDelta));
+        }
+      }
+    }
+    if (
+      line.expectedDue != null &&
+      !(due.isZero() && round2(money(line.expectedDue)).isZero()) &&
+      (!due.eq(round2(money(line.expectedDue))) ||
+        !proven.eq(round2(money(line.expectedProven))))
+    ) {
       throw new TRPCError({ code: "CONFLICT", message: appErrorMessage({
         what: `تغيرت مطالبة الإرسالية ${id}`, why: "المطالبة أو التحصيل المثبت تغير منذ المعاينة",
         doThis: "حدّث الكشف وراجع المبلغ والفرق قبل التسجيل",
       }) });
     }
-    const declared = money(collectedByLine.get(id) ?? "0");
-    if (declared.isZero() && (due.gt(0) || cn.parcelStatus !== "DELIVERED") && line.zeroDeliveryConfirmed !== true) {
+    const feeOwnerId = feeOwnerIdOf(id);
+    if (line.shippingFeeOnShop != null && line.shippingFeeOnShop.trim() !== "") {
+      const explicitShopFee = round2(money(line.shippingFeeOnShop));
+      if (explicitShopFee.isZero()) {
+        skipAutoPrepaidShopIds.add(id);
+        skipAutoPrepaidShopIds.add(feeOwnerId);
+      } else {
+        explicitShopFeeOwnerIds.add(feeOwnerId);
+        targetShopFeeByCnId.set(feeOwnerId, explicitShopFee);
+      }
+    }
+    let declared = rawDeclared;
+    if (responsibility === "SHIPPING_FEE_ON_SHOP") {
+      const shopFeeDiff = round2(due.minus(rawDeclared));
+      if (shopFeeDiff.lte(0)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: `تعذر احتساب فرق الإرسالية ${id} أجرة توصيل على المكتبة`,
+            why: "لا يوجد فرق موجب بين قيمة الفاتورة ومبلغ سطر الكشف",
+            doThis: "أدخل صافي سطر الكشف أو حدّد أجرة الشركة مباشرةً",
+          }),
+        });
+      }
+      const nextShortfallFee = round2(
+        (shortfallShopFeeByOwnerId.get(feeOwnerId) ?? money(0)).plus(shopFeeDiff),
+      );
+      shortfallShopFeeByOwnerId.set(feeOwnerId, nextShortfallFee);
+      skipAutoPrepaidShopIds.delete(feeOwnerId);
+      if (!explicitShopFeeOwnerIds.has(feeOwnerId)) {
+        targetShopFeeByCnId.set(feeOwnerId, nextShortfallFee);
+      }
+      declared = due;
+      collectedByLine.set(id, due.toFixed(2));
+      const existingMoneyIdx = moneyLines.findIndex(
+        (m) => Number(m.consignmentId) === id,
+      );
+      if (due.gt(0)) {
+        if (existingMoneyIdx >= 0) {
+          moneyLines[existingMoneyIdx] = {
+            consignmentId: id,
+            collectedAmount: due.toFixed(2),
+          };
+        } else {
+          moneyLines.push({
+            consignmentId: id,
+            collectedAmount: due.toFixed(2),
+          });
+        }
+      }
+    }
+    if (declared.isZero() && due.gt(0) && line.zeroDeliveryConfirmed !== true) {
       throw new TRPCError({ code: "PRECONDITION_FAILED", message: appErrorMessage({
         what: `تعذر تسجيل سطر الصفر للإرسالية ${id}`,
         why: `يلزم الإقرار الصريح بتسليم الإرسالية ${id} لسطر الصفر`,
@@ -827,7 +1099,10 @@ export async function recordCompanyStatement(
         }) });
       }
     }
-    if (cn.parcelStatus !== "DELIVERED" || partial || declared.gt(proven)) {
+    if (
+      cn.sourceType !== "AFTERCARE_EXECUTION" &&
+      (cn.parcelStatus !== "DELIVERED" || partial || declared.gt(proven))
+    ) {
       const invoice = cn.invoiceId == null ? undefined : (await tx.select().from(invoices)
         .where(eq(invoices.id, Number(cn.invoiceId))).for("update").limit(1))[0];
       const charges = await loadAssignedChargeClaimsTx(tx, id);
@@ -841,8 +1116,76 @@ export async function recordCompanyStatement(
     }
     plans.set(id, { due, proven, declared, custodyRemaining, unprovenRemaining, responsibility, reason });
   }
-  const statementBatch = proofOnly ? null : await prepareStatementBatchTx(tx, input, statementNumber, actor);
-  if (remittanceInput?.companyStatement && statementBatch) remittanceInput.companyStatement.storeOriginalNumber = statementBatch.storeOriginalNumber;
+  // إذا تحوّل سطر صفري إلى تحصيل كامل بسبب SHIPPING_FEE_ON_SHOP (مثال: فاتورة 5,000 وصافي الكشف 0.00 بعد أجرة 5,000)
+  // نبني remittanceInput وقفل مصدر النقد الآن قبل بدء المرحلة الثانية.
+  let effectiveProofOnly = moneyLines.length === 0;
+  let effectiveRemittanceInput = remittanceInput;
+  if (!effectiveProofOnly && !effectiveRemittanceInput) {
+    const upgradedInput: RemittanceInput = {
+      branchId: input.branchId,
+      partyId: input.partyId,
+      lines: moneyLines,
+      countedCash: round2(money(input.countedCash)).toFixed(2),
+      requireFullShipment: true,
+      shiftType: input.shiftType,
+      clientRequestId:
+        input.clientRequestId ?? `stmt:${input.partyId}:${statementNumber}`,
+      targetShiftId: input.targetShiftId,
+      paymentMethod: input.paymentMethod,
+      reference: input.reference,
+      externalPaymentAttemptId: input.externalPaymentAttemptId,
+      externalPaymentDeviceId: input.externalPaymentDeviceId,
+      payments: input.payments,
+      ...(input.settleFeesSeparately ? { settleFeesSeparately: true } : {}),
+      ...(input.payRemainingFeesFromShift ? { payRemainingFeesFromShift: true } : {}),
+      companyStatement: {
+        statementNumber,
+        isContinuation: input.appendToStatement === true,
+        statementDate: input.statementDate ?? null,
+        attachmentUrl: input.attachmentUrl ?? null,
+        deductionsTotal: input.deductionsTotal ?? null,
+        notes: input.notes ?? null,
+        statementLines: input.lines.map((line) => ({
+          consignmentId: Number(line.consignmentId),
+          collectedAmount:
+            collectedByLine.get(Number(line.consignmentId)) ??
+            round2(money(line.collectedAmount)).toFixed(2),
+          shortfallReason: line.shortfallReason?.trim() || null,
+          ...(line.shortfallResponsibility
+            ? { shortfallResponsibility: line.shortfallResponsibility }
+            : {}),
+          ...(line.expectedDue != null
+            ? { expectedDue: toDbMoney(money(line.expectedDue)) }
+            : {}),
+          ...(line.expectedProven != null
+            ? { expectedProven: toDbMoney(money(line.expectedProven)) }
+            : {}),
+          ...(line.zeroDeliveryConfirmed != null
+            ? { zeroDeliveryConfirmed: line.zeroDeliveryConfirmed }
+            : {}),
+          ...(line.shippingFeeOnShop != null && line.shippingFeeOnShop.trim() !== ""
+            ? { shippingFeeOnShop: toDbMoney(money(line.shippingFeeOnShop)) }
+            : {}),
+        })),
+      },
+    };
+    effectiveRemittanceInput = upgradedInput;
+    if (!cashSourceLock) {
+      cashSourceLock = await lockDeliveryRemittanceCashSourceInTx(
+        tx,
+        upgradedInput,
+        actor,
+      );
+    }
+  } else if (effectiveRemittanceInput) {
+    effectiveRemittanceInput.lines = moneyLines;
+  }
+  const statementBatch = effectiveProofOnly
+    ? null
+    : await prepareStatementBatchTx(tx, input, statementNumber, actor);
+  if (effectiveRemittanceInput?.companyStatement && statementBatch)
+    effectiveRemittanceInput.companyStatement.storeOriginalNumber =
+      statementBatch.storeOriginalNumber;
   const needConfirm = ids
     .filter((id) => byId.get(id)!.parcelStatus !== "DELIVERED")
     .sort((a, b) => a - b);
@@ -920,6 +1263,49 @@ export async function recordCompanyStatement(
     }
   }
 
+  const statementFeeTag = `${input.partyId}:${statementNumber}`;
+  for (const [shopCnId, targetShopFee] of Array.from(
+    targetShopFeeByCnId.entries(),
+  ).sort((a, b) => a[0] - b[0])) {
+    if (targetShopFee.gt(0)) {
+      await updateConsignmentFeeInTx(
+        tx,
+        {
+          consignmentId: shopCnId,
+          deliveryFee: targetShopFee.toFixed(2),
+          feeCollection: "SHOP",
+          reason: `اعتماد أجرة شركة التوصيل على المكتبة ضمن الكشف ${statementNumber}`,
+          statementTag: statementFeeTag,
+          clientRequestId: `stmt-shop-fee:${input.partyId}:${statementNumber}:${shopCnId}`,
+        },
+        { ...actor, canWaiveShipping: true },
+      );
+    }
+  }
+  for (const skippedId of Array.from(skipAutoPrepaidShopIds).sort(
+    (a, b) => a - b,
+  )) {
+    const [curCn] = await tx
+      .select()
+      .from(deliveryConsignments)
+      .where(eq(deliveryConsignments.id, skippedId))
+      .limit(1);
+    if (curCn && curCn.feeCollection === "SHOP" && curCn.feeSettledAt == null) {
+      await updateConsignmentFeeInTx(
+        tx,
+        {
+          consignmentId: skippedId,
+          deliveryFee: "0.00",
+          feeCollection: "COURIER",
+          reason: `إعفاء الكشف من أجرة الشركة للطرد ضمن ${statementNumber}`,
+          statementTag: statementFeeTag,
+          clientRequestId: `stmt-no-shop-fee:${input.partyId}:${statementNumber}:${skippedId}`,
+        },
+        { ...actor, canWaiveShipping: true },
+      );
+    }
+  }
+
   const recordDifferences = async (remittanceId: number | null) => {
     for (const id of ids) {
       const plan = plans.get(id)!;
@@ -943,10 +1329,255 @@ export async function recordCompanyStatement(
     }
   };
 
-  if (proofOnly) {
-    // لا مرحلةَ ②: لا سند توريد ولا إيصال درج — الكشفُ أدّى وظيفتَه المستندية كاملةً.
-    // ملاحظة مقصودة: رقمُ الكشف لم يُحجَز (القيد الفريد على سندات التوريد) — إدخالُه لاحقاً
-    // كاملاً بنفس الرقم لتوريد نقده مشروع، والمرحلة ① سترتدّ فيه بلا أثر.
+  const collectPendingStatementFeesTx = async () => {
+    const inspectedIds = new Set<number>();
+    let pendingTotal = money(0);
+    const pendingIds: number[] = [];
+    const pendingItems: Array<{
+      cn: typeof deliveryConsignments.$inferSelect;
+      due: Decimal;
+    }> = [];
+    for (const id of ids) {
+      const members = await loadShipmentMembersTx(tx, id, { currentRead: true });
+      for (let member of members) {
+        const mid = Number(member.id);
+        if (inspectedIds.has(mid)) continue;
+        inspectedIds.add(mid);
+        if (
+          Number(member.partyId) !== Number(input.partyId) ||
+          Number(member.branchId) !== Number(input.branchId)
+        ) {
+          continue;
+        }
+        if (
+          member.parcelStatus === "DELIVERED" &&
+          member.feeSettledAt == null &&
+          member.invoiceId != null &&
+          !skipAutoPrepaidShopIds.has(mid) &&
+          (member.feeCollection === "COURIER" ||
+            round2(money(member.deliveryFee ?? "0")).lte(0))
+        ) {
+          await recognizeDeliveredShipmentFeeTx(
+            tx,
+            mid,
+            actor,
+            member.courierDeliveredAt ?? new Date(),
+          );
+          const [refreshed] = await tx
+            .select()
+            .from(deliveryConsignments)
+            .where(eq(deliveryConsignments.id, mid))
+            .for("update")
+            .limit(1);
+          if (refreshed) member = refreshed;
+        }
+        const isAftercareShop =
+          member.sourceType === "AFTERCARE_EXECUTION" &&
+          member.feeCollection === "SHOP";
+        if (
+          (!isWithholdableDeliveryFee(member, true) && !isAftercareShop) ||
+          member.parcelStatus !== "DELIVERED"
+        ) {
+          continue;
+        }
+        const due = await verifiedLedgerFeeDue(tx, {
+          id: mid,
+          partyId: Number(member.partyId),
+          branchId: Number(member.branchId),
+        });
+        if (due.gt(0)) {
+          pendingTotal = round2(pendingTotal.plus(due));
+          pendingIds.push(mid);
+          pendingItems.push({ cn: member, due });
+        }
+      }
+    }
+    pendingIds.sort((a, b) => a - b);
+    pendingItems.sort((a, b) => Number(a.cn.id) - Number(b.cn.id));
+    return { pendingTotal, pendingIds, pendingItems };
+  };
+
+  if (effectiveProofOnly) {
+    const proofHeaderId = extractInsertId(
+      await tx.insert(deliveryCompanyStatements).values({
+        partyId: input.partyId,
+        branchId: input.branchId,
+        statementNumber,
+        statementDate: input.statementDate ? new Date(input.statementDate) : null,
+        attachmentUrl: input.attachmentUrl ?? null,
+        createdBy: actor.userId,
+      }),
+    );
+    let {
+      pendingTotal: earnedFeesTotal,
+      pendingIds: initialPendingFeeConsignmentIds,
+      pendingItems,
+    } = await collectPendingStatementFeesTx();
+    if (declaredProofDeduction.gt(earnedFeesTotal)) {
+      const extraProofFee = round2(
+        declaredProofDeduction.minus(earnedFeesTotal),
+      );
+      const anchorItem = pendingItems.find(
+        (item) => item.cn.feeCollection === "SHOP",
+      );
+      let anchorCn = anchorItem?.cn;
+      if (!anchorCn) {
+        const [firstCn] = await tx
+          .select()
+          .from(deliveryConsignments)
+          .where(eq(deliveryConsignments.id, ids[0]!))
+          .for("update")
+          .limit(1);
+        if (!firstCn || firstCn.feeCollection === "COUNTER") {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: appErrorMessage({
+              what: "تعذّر قيد الأجور الإضافية لكشف الإثبات",
+              why: "جميع شحنات هذا الكشف مرتبطة بأمانة أجرة مقبوضة مسبقاً بالكاونتر ولا توجد شحنة قابلة لتحمّل الأجرة على المكتبة",
+              doThis: "اختر الصرف النقدي المباشر من درج الوردية المفتوحة لتسوية الأجور الإضافية",
+            }),
+          });
+        }
+        if (firstCn.feeCollection !== "SHOP" || firstCn.feeSettledAt != null) {
+          await tx
+            .update(deliveryConsignments)
+            .set({ feeCollection: "SHOP", feeSettledAt: null })
+            .where(eq(deliveryConsignments.id, Number(firstCn.id)));
+          anchorCn = { ...firstCn, feeCollection: "SHOP", feeSettledAt: null };
+        } else {
+          anchorCn = firstCn;
+        }
+      }
+      const anchorId = Number(anchorCn.id);
+      await appendDeliveryLedgerEntry(tx, {
+        eventKey: `CN:${anchorId}:FEE_EARNED:STMT_PROOF_EXTRA:${proofHeaderId}`,
+        partyId: input.partyId,
+        consignmentId: anchorId,
+        branchId: input.branchId,
+        entryType: "FEE_EARNED",
+        amount: toDbMoney(extraProofFee),
+        actorUserId: actor.userId,
+        notes: `أجور توصيل إضافية مستحقة للشركة بموجب كشف ${statementNumber}`,
+      });
+      await postEntry(tx, {
+        entryType: "DELIVERY_FEE",
+        postingIntent: deliveryFeeAccrualIntent(extraProofFee),
+        dedupeKey: `DELIVERY_FEE_ACCRUAL:STMT_PROOF_EXTRA:${anchorId}:${proofHeaderId}`,
+        branchId: input.branchId,
+        invoiceId: anchorCn.invoiceId == null ? null : Number(anchorCn.invoiceId),
+        deliveryPartyId: input.partyId,
+        amount: extraProofFee,
+        cost: extraProofFee,
+        profit: extraProofFee.neg(),
+        notes: `استحقاق أجور إضافية لكشف شركة التوصيل ${statementNumber}`,
+      });
+      const refreshed = await collectPendingStatementFeesTx();
+      earnedFeesTotal = refreshed.pendingTotal;
+      initialPendingFeeConsignmentIds = refreshed.pendingIds;
+      pendingItems = refreshed.pendingItems;
+    }
+    let pendingFeeConsignmentIds = initialPendingFeeConsignmentIds;
+    let unpaidFeesRemaining = earnedFeesTotal;
+    let feeTopupReceiptId: number | null = null;
+    let feeTopupPaid = money(0);
+    if (
+      input.payRemainingFeesFromShift === true &&
+      input.settleFeesSeparately !== true &&
+      proofTopupShiftId != null &&
+      pendingItems.length > 0
+    ) {
+      const feePolicy = await createFeeWithholdingPolicy(
+        tx,
+        input.partyId,
+        party.useCommissionForSettlement === true,
+        true,
+        { branchId: Number(input.branchId) },
+      );
+      const { quoteFee } = feePolicy;
+      const topupQuotes: Array<{
+        cn: typeof deliveryConsignments.$inferSelect;
+        due: Decimal;
+        cash: Decimal;
+      }> = [];
+      for (const item of pendingItems) {
+        const inv =
+          item.cn.invoiceId == null
+            ? undefined
+            : (
+                await tx
+                  .select({
+                    total: invoices.total,
+                    returnedTotal: invoices.returnedTotal,
+                  })
+                  .from(invoices)
+                  .where(eq(invoices.id, Number(item.cn.invoiceId)))
+                  .for("share")
+                  .limit(1)
+              )[0];
+        const ordTotal = inv
+          ? Decimal.max(0, money(inv.total).minus(money(inv.returnedTotal ?? "0")))
+          : money(0);
+        const cash = quoteWithholdableDeliveryFee(
+          item.cn,
+          item.due,
+          ordTotal,
+          (f, o) =>
+            quoteFee(f, o, {
+              branchId: Number(item.cn.branchId),
+              deliveryDate: item.cn.courierDeliveredAt ?? item.cn.dispatchedAt,
+            }),
+        );
+        topupQuotes.push({ cn: item.cn, due: item.due, cash });
+      }
+      const topupCashTotal = round2(
+        topupQuotes.reduce((s, q) => s.plus(q.cash), money(0)),
+      );
+      if (topupCashTotal.gt(0)) {
+        await assertCashOutAvailable(tx, {
+          branchId: input.branchId,
+          cashBucket: "DRAWER",
+          shiftId: proofTopupShiftId,
+          amount: topupCashTotal,
+          operation: "صرف أجور شحنات كشف شركة توصيل من درج الوردية",
+        });
+        const rTopup = await tx.insert(receipts).values({
+          branchId: input.branchId,
+          shiftId: proofTopupShiftId,
+          direction: "OUT",
+          amount: toDbMoney(topupCashTotal),
+          paymentMethod: "CASH",
+          cashBucket: "DRAWER",
+          status: "COMPLETED",
+          partyType: "OTHER",
+          referenceNumber: `DLV-FEES-${input.partyId}`,
+          description: `صرف أجور توصيل كشف شركة ${statementNumber}`,
+          createdBy: actor.userId,
+        });
+        feeTopupReceiptId = extractInsertId(rTopup);
+        for (const q of topupQuotes) {
+          const commOverride =
+            party.useCommissionForSettlement === true &&
+            q.cn.feeCollection !== "COUNTER" &&
+            q.cash.lt(q.due)
+              ? q.cash
+              : null;
+          await postFeePayment(
+            tx,
+            q.cn,
+            q.due,
+            true,
+            feeTopupReceiptId,
+            `STMT_PROOF_TOPUP:${statementNumber}:${feeTopupReceiptId}`,
+            actor,
+            commOverride,
+          );
+        }
+        unpaidFeesRemaining = money(0);
+        pendingFeeConsignmentIds = [];
+        feeTopupPaid = topupCashTotal;
+      }
+    }
+    // لا مرحلةَ ②: لا سند توريد COD — الكشفُ أدّى وظيفتَه المستندية وأثبت استحقاق الأجور (FEE_EARNED) وصرفها من الوردية عند الطلب.
     await recordDifferences(null);
     await recordIdempotencyKey(tx, "delivery.companyStatementProof", proofKey, ids[0], proofHash);
     await recordStatementRequestTx(tx, input.clientRequestId, ids[0], proofHash);
@@ -957,10 +1588,17 @@ export async function recordCompanyStatement(
       deliveriesConfirmed: needConfirm.length,
       collectedTotal: "0.00",
       feesTotal: "0.00",
+      deductionsTotal: "0.00",
       netRemitted: "0.00",
       cashRemitted: "0.00",
       cardRemitted: "0.00",
       paymentMethod: "CASH",
+      earnedFeesTotal: toDbMoney(earnedFeesTotal),
+      pendingFeeConsignmentIds,
+      unpaidFeesRemaining: toDbMoney(unpaidFeesRemaining),
+      feeTopupReceiptId,
+      feeTopupPaid: toDbMoney(feeTopupPaid),
+      statementId: proofHeaderId,
       proofOnly: true,
     };
   }
@@ -968,7 +1606,7 @@ export async function recordCompanyStatement(
   // ── المرحلة ②: التوريد بالآلة القائمة كاملةً بحرّاسها — **بأسطر المال وحدها** ──
   // سطرُ الإثبات لا يُمرَّر: طردُه الصفريّ أُغلق `status=DELIVERED` في المرحلة ① فيرفضه حارس
   // «غير قابلة للتسوية»، وغيرُ المحصَّل ليس توريداً أصلاً (متبقّيه ذمّةُ عميلٍ تُقبض كاونترياً).
-  if (!remittanceInput || !cashSourceLock) {
+  if (!effectiveRemittanceInput || !cashSourceLock) {
     throw new TRPCError({
       code: "INTERNAL_SERVER_ERROR",
       message: "تعذّر تهيئة قفل درج كشف شركة التوصيل",
@@ -977,14 +1615,18 @@ export async function recordCompanyStatement(
 
   let res: Awaited<ReturnType<typeof recordDeliveryRemittanceInTx>>;
   try {
-    res = await recordDeliveryRemittanceInTx(tx, remittanceInput, actor, cashSourceLock,
+    res = await recordDeliveryRemittanceInTx(tx, effectiveRemittanceInput, actor, cashSourceLock,
       { allowPartialCompanyStatement: true });
   } catch (e) {
     // سباقٌ على نفس الكشف من جلستين: القيد الفريد يفصل — نُترجمه لرسالةٍ مفهومة.
     if (isDupEntry(e)) {
       throw new TRPCError({
         code: "CONFLICT",
-        message: `كشف الشركة «${statementNumber}» سُجِّل للتوّ من جلسةٍ أخرى — راجعه قبل إعادة الإدخال`,
+        message: appErrorMessage({
+          what: `كشف الشركة «${statementNumber}» سُجِّل للتوّ من جلسةٍ أخرى`,
+          why: "تم إدخال نفس رقم الكشف بالتزامن من نافذة أو جلسة ثانية",
+          doThis: "حدّث سجل التوريدات وراجع الكشف المسجّل قبل إعادة الإدخال",
+        }),
       });
     }
     throw e;
@@ -994,6 +1636,8 @@ export async function recordCompanyStatement(
   });
   await recordDifferences(res.remittanceId);
   await recordStatementRequestTx(tx, input.clientRequestId, res.remittanceId, proofHash);
+  const { pendingTotal: earnedFeesTotal, pendingIds: pendingFeeConsignmentIds } =
+    await collectPendingStatementFeesTx();
 
   return {
     remittanceId: res.remittanceId,
@@ -1002,12 +1646,429 @@ export async function recordCompanyStatement(
     deliveriesConfirmed: needConfirm.length,
     collectedTotal: res.collectedTotal,
     feesTotal: res.feesTotal,
+    deductionsTotal: res.deductionsTotal ?? "0.00",
     netRemitted: res.netRemitted,
     cashRemitted: res.cashRemitted,
     cardRemitted: res.cardRemitted,
     paymentMethod: res.paymentMethod,
+    earnedFeesTotal: toDbMoney(earnedFeesTotal),
+    pendingFeeConsignmentIds,
+    unpaidFeesRemaining: toDbMoney(earnedFeesTotal),
+    feeTopupReceiptId: res.feeTopupReceiptId ?? null,
+    feeTopupPaid: res.feeTopupPaid ?? "0.00",
+    statementId: statementBatch?.statementId ?? null,
     idempotentReplay: (res as { idempotentReplay?: boolean }).idempotentReplay,
   };
+  });
+}
+
+export async function reverseCompanyStatementProof(
+  input: {
+    statementId: number;
+    reason: string;
+    clientRequestId?: string | null;
+  },
+  actor: DeliveryTxActor,
+) {
+  const reason = input.reason.trim();
+  if (reason.length < 3 || reason.length > 500) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "سبب عكس كشف الإثبات غير صالح",
+        why: "يجب أن يتراوح طول سبب العكس بين 3 و500 حرف للتوثيق المحاسبي",
+        doThis: "أدخل سبباً واضحاً من 3 أحرف على الأقل ثم أعد المحاولة",
+      }),
+    });
+  }
+  const statementId = Number(input.statementId);
+  const requestKey = input.clientRequestId?.trim() || `rev-proof:${statementId}`;
+  const hash = idempotencyHash({ statementId, reason, op: "reverseStmtProof" });
+  return withTx(async (tx) => {
+    const replay = await checkIdempotency(
+      tx,
+      "delivery.companyStatementProof.reverse",
+      requestKey,
+      hash,
+      { forUpdate: true },
+    );
+    if (replay != null) {
+      return { statementId, reversed: true as const, idempotentReplay: true as const };
+    }
+    const [preview] = await tx
+      .select()
+      .from(deliveryCompanyStatements)
+      .where(eq(deliveryCompanyStatements.id, statementId))
+      .limit(1);
+    if (!preview) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "سجل كشف الشركة غير موجود",
+          why: `لم يُعثر على كشف شركة التوصيل بالمعرّف (#${statementId})`,
+          doThis: "حدّث صفحة التوريدات وتأكد من اختيار الكشف الصحيح",
+        }),
+      });
+    }
+    if (
+      actor.role !== "admin" &&
+      actor.isOwner !== true &&
+      Number(preview.branchId) !== Number(actor.branchId ?? 0)
+    ) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "لا تملك صلاحية عكس هذا الكشف",
+          why: "كشف الشركة يتبع فرعاً آخر غير الفرع المسند لحسابك",
+          doThis: "انتقل إلى الفرع المختص أو اطلب العكس من مدير يملك صلاحية الفروع",
+        }),
+      });
+    }
+    if (preview.statementNumber.includes("#VOID-")) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "كشف الشركة معكوس سلفاً",
+          why: `تم إلغاء وعكس الكشف (${preview.statementNumber}) في عملية سابقة`,
+          doThis: "حدّث القائمة لعرض الحالة الحالية للكشف",
+        }),
+      });
+    }
+    const escLikeStmt = (v: string) => v.replace(/[\\%_]/g, "\\$&");
+    const safePreviewStmtNo = escLikeStmt(preview.statementNumber);
+    const topupEntries = await tx
+      .select()
+      .from(accountingEntries)
+      .where(
+        and(
+          eq(accountingEntries.branchId, Number(preview.branchId)),
+          eq(accountingEntries.deliveryPartyId, Number(preview.partyId)),
+          sql`${accountingEntries.dedupeKey} LIKE ${`%:STMT_PROOF_TOPUP:${safePreviewStmtNo}:%`} ESCAPE '\\\\'`,
+        ),
+      )
+      .orderBy(asc(accountingEntries.id));
+    const topupReceiptIds = Array.from(
+      new Set(
+        topupEntries
+          .map((e) => (e.receiptId != null ? Number(e.receiptId) : 0))
+          .filter((id) => id > 0),
+      ),
+    );
+    const topupReceipts = topupReceiptIds.length
+      ? await tx
+          .select()
+          .from(receipts)
+          .where(inArray(receipts.id, topupReceiptIds))
+      : [];
+    const shiftIds = Array.from(
+      new Set(
+        topupReceipts
+          .map((r) => (r.shiftId != null ? Number(r.shiftId) : 0))
+          .filter((id) => id > 0),
+      ),
+    ).sort((a, b) => a - b);
+    for (const sid of shiftIds) {
+      const [sh] = await tx
+        .select({ id: shifts.id, status: shifts.status })
+        .from(shifts)
+        .where(eq(shifts.id, sid))
+        .for("update")
+        .limit(1);
+      if (!sh || sh.status !== "OPEN") {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "تعذّر عكس صرف أجور كشف الإثبات",
+            why: `الوردية (#${sid}) التي صُرف منها المبلغ أُغلقت بالفعل`,
+            doThis: "سوِّ الفرق عبر الخزينة أو سند قبض/تصحيح مستقل بعد مراجعة المحاسب",
+          }),
+        });
+      }
+      await lockCashSourceForUpdate(tx, {
+        branchId: Number(preview.branchId),
+        cashBucket: "DRAWER",
+        shiftId: sid,
+      });
+    }
+    await tx
+      .select({ id: deliveryParties.id })
+      .from(deliveryParties)
+      .where(eq(deliveryParties.id, Number(preview.partyId)))
+      .for("update")
+      .limit(1);
+    const [stmt] = await tx
+      .select()
+      .from(deliveryCompanyStatements)
+      .where(eq(deliveryCompanyStatements.id, statementId))
+      .for("update")
+      .limit(1);
+    if (!stmt || stmt.statementNumber.includes("#VOID-")) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "كشف الشركة معكوس سلفاً",
+          why: "تم عكس هذا الكشف بالفعل من قبل مستخدم آخر",
+          doThis: "حدّث القائمة لمراجعة حالة الكشف الحالية",
+        }),
+      });
+    }
+    const batches = await tx
+      .select({ id: deliveryCompanyStatementBatches.id })
+      .from(deliveryCompanyStatementBatches)
+      .where(eq(deliveryCompanyStatementBatches.statementId, statementId));
+    if (batches.length > 0) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يُعكس هذا الكشف ككشف إثبات صفري",
+          why: "الكشف مرتبط بسند توريد مالي في سجل التوريدات",
+          doThis: "اعكس سند التوريد المرتبط به مباشرة من سجل توريدات الجهة",
+        }),
+      });
+    }
+    for (const r of topupReceipts) {
+      if (r.status !== "COMPLETED") continue;
+      const amt = round2(money(r.amount));
+      if (amt.lte(0)) continue;
+      await tx.insert(receipts).values({
+        branchId: Number(stmt.branchId),
+        shiftId: r.shiftId,
+        direction: "IN",
+        amount: toDbMoney(amt),
+        paymentMethod: "CASH",
+        cashBucket: "DRAWER",
+        status: "COMPLETED",
+        approvalStatus: "APPROVED",
+        approvedBy: actor.userId,
+        approvedAt: new Date(),
+        referenceNumber: `REV-PROOF-${stmt.id}`,
+        internalNote: `STMT_PROOF_REVERSAL:${stmt.id}:${r.id}`,
+        partyType: "OTHER",
+        description: `عكس صرف أجور كشف إثبات ${stmt.statementNumber} — ${reason}`.slice(0, 500),
+        createdBy: actor.userId,
+      });
+      await tx
+        .update(receipts)
+        .set({ status: "REVERSED" })
+        .where(eq(receipts.id, Number(r.id)));
+    }
+    for (const entry of topupEntries) {
+      const entryAmt = round2(money(entry.amount));
+      if (entryAmt.isZero()) continue;
+      const revAmt = entryAmt.neg();
+      const absAmt = revAmt.abs();
+      if (entry.entryType === "DELIVERY_FEE_HELD") {
+        const revHeldSrc = revAmt.isNegative()
+          ? {
+              roleDebits: { COURIER_PAYABLE: absAmt },
+              roleCredits: { CASH: absAmt },
+            }
+          : {
+              roleDebits: { CASH: absAmt },
+              roleCredits: { COURIER_PAYABLE: absAmt },
+            };
+        await postEntry(tx, {
+          entryType: "DELIVERY_FEE_HELD",
+          dedupeKey: `REV:PROOF_FEE:${entry.id}:${statementId}`,
+          branchId: Number(stmt.branchId),
+          invoiceId: entry.invoiceId,
+          deliveryPartyId: Number(stmt.partyId),
+          amount: revAmt,
+          paymentMethod: "CASH",
+          notes: `عكس صرف أجرة محتجزة كشف إثبات ${stmt.statementNumber} — ${reason}`,
+          postingIntent: deliveryFeeHeldPayoutIntent(revAmt, "DRAWER", "CASH"),
+          postingSourceComponents: revHeldSrc,
+        });
+      } else {
+        const entryMargin = round2(money(entry.revenue ?? "0")).abs();
+        if (entryMargin.gt(0) && entryMargin.lte(absAmt)) {
+          const cashPortion = round2(absAmt.minus(entryMargin));
+          const revCommSrc = revAmt.isNegative()
+            ? {
+                roleDebits: {
+                  ...(cashPortion.gt(0) ? { CASH: cashPortion } : {}),
+                  DELIVERY_REVENUE: entryMargin,
+                },
+                roleCredits: { COURIER_PAYABLE: absAmt },
+              }
+            : {
+                roleDebits: { COURIER_PAYABLE: absAmt },
+                roleCredits: {
+                  ...(cashPortion.gt(0) ? { CASH: cashPortion } : {}),
+                  DELIVERY_REVENUE: entryMargin,
+                },
+              };
+          const revCommLines = revAmt.isNegative()
+            ? [
+                ...(cashPortion.gt(0) ? [debitLine("CASH", cashPortion)] : []),
+                debitLine("DELIVERY_REVENUE", entryMargin),
+                creditLine("COURIER_PAYABLE", absAmt),
+              ]
+            : [
+                debitLine("COURIER_PAYABLE", absAmt),
+                ...(cashPortion.gt(0) ? [creditLine("CASH", cashPortion)] : []),
+                creditLine("DELIVERY_REVENUE", entryMargin),
+              ];
+          const signedMargin = revAmt.isNegative() ? entryMargin.neg() : entryMargin;
+          await postEntry(tx, {
+            entryType: "DELIVERY_FEE",
+            dedupeKey: `REV:PROOF_FEE:${entry.id}:${statementId}`,
+            branchId: Number(stmt.branchId),
+            invoiceId: entry.invoiceId,
+            deliveryPartyId: Number(stmt.partyId),
+            amount: revAmt,
+            revenue: signedMargin,
+            profit: signedMargin,
+            paymentMethod: "CASH",
+            notes: `عكس صرف عمولة توصيل كشف إثبات ${stmt.statementNumber} — ${reason}`,
+            postingIntent: createPostingIntent(
+              "DELIVERY_COMMISSION_SETTLEMENT",
+              "DELIVERY_FEE",
+              revCommLines,
+              revCommSrc,
+            ),
+            postingSourceComponents: revCommSrc,
+          });
+        } else {
+          const revFeeSrc = revAmt.isNegative()
+            ? {
+                roleDebits: { CASH: absAmt },
+                roleCredits: { COURIER_PAYABLE: absAmt },
+              }
+            : {
+                roleDebits: { COURIER_PAYABLE: absAmt },
+                roleCredits: { CASH: absAmt },
+              };
+          await postEntry(tx, {
+            entryType: "DELIVERY_FEE",
+            dedupeKey: `REV:PROOF_FEE:${entry.id}:${statementId}`,
+            branchId: Number(stmt.branchId),
+            invoiceId: entry.invoiceId,
+            deliveryPartyId: Number(stmt.partyId),
+            amount: revAmt,
+            paymentMethod: "CASH",
+            notes: `عكس صرف أجرة كشف إثبات ${stmt.statementNumber} — ${reason}`,
+            postingIntent: deliveryFeeSettlementIntent(revAmt, "DRAWER", "CASH"),
+            postingSourceComponents: revFeeSrc,
+          });
+        }
+      }
+    }
+    const safeStmtNo = escLikeStmt(stmt.statementNumber);
+    const proofPaidRows = await tx
+      .select()
+      .from(deliveryLedgerEntries)
+      .where(
+        and(
+          eq(deliveryLedgerEntries.partyId, Number(stmt.partyId)),
+          eq(deliveryLedgerEntries.branchId, Number(stmt.branchId)),
+          or(
+            sql`${deliveryLedgerEntries.eventKey} LIKE ${`CN:%:FEE_PAID:STMT_PROOF_TOPUP:${safeStmtNo}:%`} ESCAPE '\\\\'`,
+            sql`${deliveryLedgerEntries.eventKey} LIKE ${`CN:%:FEE_EARNED:STMT_PROOF_EXTRA:${statementId}`}`,
+          ),
+        ),
+      )
+      .orderBy(asc(deliveryLedgerEntries.id))
+      .for("update");
+    const touchedCnIds = new Set<number>();
+    for (const lr of proofPaidRows) {
+      const amt = round2(money(lr.amount));
+      if (amt.lte(0) || lr.consignmentId == null) continue;
+      const cid = Number(lr.consignmentId);
+      touchedCnIds.add(cid);
+      if (lr.entryType === "FEE_PAID") {
+        await appendDeliveryLedgerEntry(tx, {
+          eventKey: `CN:${cid}:FEE_EARNED:PROOF_REV:${statementId}:${lr.id}`,
+          partyId: Number(stmt.partyId),
+          consignmentId: cid,
+          branchId: Number(stmt.branchId),
+          entryType: "FEE_EARNED",
+          amount: toDbMoney(amt),
+          actorUserId: actor.userId,
+          notes: `استعادة استحقاق الأجرة بعد عكس كشف إثبات ${stmt.statementNumber}`,
+        });
+      } else if (lr.entryType === "FEE_EARNED") {
+        await appendDeliveryLedgerEntry(tx, {
+          eventKey: `CN:${cid}:FEE_REFUNDED:PROOF_REV:${statementId}:${lr.id}`,
+          partyId: Number(stmt.partyId),
+          consignmentId: cid,
+          branchId: Number(stmt.branchId),
+          entryType: "FEE_REFUNDED",
+          amount: toDbMoney(amt),
+          actorUserId: actor.userId,
+          notes: `إلغاء الأجور الإضافية بعد عكس كشف إثبات ${stmt.statementNumber}`,
+        });
+      }
+    }
+    const extraAccrualEntries = await tx
+      .select()
+      .from(accountingEntries)
+      .where(
+        and(
+          eq(accountingEntries.branchId, Number(stmt.branchId)),
+          sql`${accountingEntries.dedupeKey} LIKE ${`DELIVERY_FEE_ACCRUAL:STMT_PROOF_EXTRA:%:${statementId}`}`,
+        ),
+      );
+    for (const ae of extraAccrualEntries) {
+      const amt = round2(money(ae.amount));
+      if (amt.isZero()) continue;
+      const revAmt = amt.neg();
+      await postEntry(tx, {
+        entryType: "DELIVERY_FEE",
+        dedupeKey: `REV:STMT_PROOF_EXTRA:${ae.id}:${statementId}`,
+        branchId: Number(stmt.branchId),
+        invoiceId: ae.invoiceId,
+        deliveryPartyId: Number(stmt.partyId),
+        amount: revAmt,
+        cost: revAmt,
+        profit: revAmt.neg(),
+        notes: `عكس الأجور الإضافية لكشف إثبات ${stmt.statementNumber} — ${reason}`,
+        postingIntent: deliveryFeeAccrualIntent(revAmt),
+      });
+    }
+    for (const cid of Array.from(touchedCnIds).sort((a, b) => a - b)) {
+      const due = await verifiedLedgerFeeDue(tx, {
+        id: cid,
+        partyId: Number(stmt.partyId),
+        branchId: Number(stmt.branchId),
+      });
+      if (due.gt(0)) {
+        await tx
+          .update(deliveryConsignments)
+          .set({ feeSettledAt: null })
+          .where(eq(deliveryConsignments.id, cid));
+      }
+    }
+    await reverseStatementShopFeesTx(tx, {
+      partyId: Number(stmt.partyId),
+      branchId: Number(stmt.branchId),
+      statementTag: `${stmt.partyId}:${stmt.statementNumber}`,
+      operationSuffix: `proof-${statementId}`,
+      reason,
+      actorUserId: actor.userId,
+    });
+    const voidSuffix = `#VOID-P${statementId}`;
+    const voidedNumber = `${stmt.statementNumber.slice(0, Math.max(1, 64 - voidSuffix.length))}${voidSuffix}`;
+    await tx
+      .update(deliveryCompanyStatements)
+      .set({ statementNumber: voidedNumber })
+      .where(eq(deliveryCompanyStatements.id, statementId));
+    await tx
+      .delete(idempotencyKeys)
+      .where(
+        and(
+          eq(idempotencyKeys.operation, "delivery.companyStatementProof"),
+          eq(idempotencyKeys.clientRequestId, `stmt-proof:${stmt.partyId}:${stmt.statementNumber}`),
+        ),
+      );
+    await recordIdempotencyKey(
+      tx,
+      "delivery.companyStatementProof.reverse",
+      requestKey,
+      statementId,
+      hash,
+    );
+    return { statementId, reversed: true as const, idempotentReplay: false as const };
   });
 }
 

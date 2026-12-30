@@ -15,12 +15,14 @@ import { MoneyInput } from "@/components/form/MoneyInput";
 import { LoadingState } from "@/components/PageState";
 import { DataTable } from "@/components/data-table/DataTable";
 import type { ColumnDef } from "@tanstack/react-table";
+import { fmtBaghdadDate } from "@/lib/date";
 import { notify } from "@/lib/notify";
 import { newClientRequestId } from "@/lib/countQueue";
 import { fmtAr, formatIqd, D } from "@/lib/money";
 import { exportRows } from "@/lib/export";
 import { fetchAllPaged } from "@/lib/fetchAllRows";
 import { printReportDoc } from "@/lib/printing/reportDoc";
+import { releaseReservedPrintWindow, reservePrintWindow } from "@/lib/printing/brand";
 import { printDayCloseThermal } from "@/lib/printing/thermalAdminReceipts";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useOperationPermission } from "@/hooks/useOperationPermission";
@@ -52,6 +54,17 @@ const SOURCE_AR: Record<string, string> = {
   WORK_ORDER: "أمر شغل",
   // ش٤: عربون طلبٍ محفوظ (بطاقةً) — قبل التثبيت؛ بعده يصير الإيصال INVOICE_PAYMENT أو يبقى هنا لأوامر الشغل.
   DRAFT_DEPOSIT: "عربون طلب محفوظ",
+  PURCHASE: "مشتريات",
+  EXPENSE: "مصروف",
+  PAYROLL: "رواتب",
+  CARD_SETTLEMENT: "تسوية بطاقة",
+  TELECOM_SETTLEMENT: "تسوية رصيد اتصال",
+  SETTLEMENT: "تسوية",
+  RETURN: "مرتجع",
+  REFUND: "استرداد",
+  DELIVERY_REMITTANCE: "توريد توصيل",
+  OPENING_BALANCE: "رصيد افتتاحي",
+  REVERSAL: "عكس قيد",
   OTHER: "أخرى",
 };
 
@@ -157,6 +170,14 @@ export default function CardAccount() {
     },
     onError: (e) => notify.err(e),
   });
+  const deleteRec = trpc.cardAccount.deleteReconciliation.useMutation({
+    onSuccess: () => {
+      notify.ok("حُذفت المطابقة الخاطئة بنجاح");
+      void utils.cardAccount.reconciliations.invalidate();
+      void utils.cardAccount.summary.invalidate();
+    },
+    onError: (e) => notify.err(e),
+  });
 
   const needsBranchForRecon = canPickBranch && !effBranch;
   function submitRecon() {
@@ -221,6 +242,10 @@ export default function CardAccount() {
   const [printing, setPrinting] = useState(false);
   async function onPrint() {
     if (!mv || mv.count === 0) return;
+    if (!reservePrintWindow()) {
+      notify.err("لم تُفتح نافذة الطباعة — افسح مانع النوافذ المنبثقة وأعد المحاولة.");
+      return;
+    }
     setPrinting(true);
     try {
       const all = await fetchAllMovements();
@@ -232,8 +257,9 @@ export default function CardAccount() {
       ].filter(Boolean).join(" · ");
       const opened = printReportDoc({
         title: `حساب ${acctLabel} — حركات`,
+        notifyOnBlock: false,
         headerExtra: [
-          { label: "الفرع", value: mv.branchId != null ? branches.data?.find((b) => b.id === mv.branchId)?.name ?? String(mv.branchId) : "كل الفروع" },
+          { label: "الفرع", value: mv.branchId != null ? branches.data?.find((b) => b.id === mv.branchId)?.name ?? `فرع #${mv.branchId}` : "كل الفروع" },
           ...(filterLabels ? [{ label: "الفلاتر", value: filterLabels }] : []),
         ],
         orientation: "landscape",
@@ -247,8 +273,8 @@ export default function CardAccount() {
           { key: "balance", label: "الرصيد بعد الحركة", align: "left" },
         ],
         rows: all.map((r) => ({
-          date: r.createdAt ? new Date(r.createdAt as string).toISOString().slice(0, 10) : "—",
-          source: SOURCE_AR[r.source] ?? r.source,
+          date: fmtBaghdadDate(r.createdAt as string | Date | null),
+          source: `${SOURCE_AR[r.source] ?? "أخرى"}${r.reversed ? " (ملغى)" : ""}`,
           party: r.partyName ?? "—",
           ref: r.voucherNumber ?? r.referenceNumber ?? "—",
           direction: r.direction === "IN" ? "دخل" : "صرف",
@@ -261,8 +287,12 @@ export default function CardAccount() {
           { label: "الصافي", value: fmtAr(mv.net), large: true, bold: true },
         ],
       });
-      if (!opened) notify.err("حجب المتصفح نافذة الطباعة. اسمح بالنوافذ المنبثقة ثم أعد المحاولة.");
+      if (!opened) {
+        releaseReservedPrintWindow();
+        notify.err("حجب المتصفح نافذة الطباعة. اسمح بالنوافذ المنبثقة ثم أعد المحاولة.");
+      }
     } catch (e) {
+      releaseReservedPrintWindow();
       notify.err(e);
     } finally {
       setPrinting(false);
@@ -871,6 +901,32 @@ export default function CardAccount() {
                   meta: { width: "actor" },
                   cell: ({ row }) => <span className="text-xs text-muted-foreground">{row.original.createdByName ?? "—"}</span>,
                 },
+                ...(canCreateRecon
+                  ? ([
+                      {
+                        id: "recActions",
+                        header: "إجراء",
+                        enableSorting: false,
+                        cell: ({ row }) => (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="h-7 text-xs text-destructive"
+                            disabled={deleteRec.isPending}
+                            onClick={() =>
+                              deleteRec.mutate({
+                                id: Number(row.original.id),
+                                reason: `حذف مطابقة ${row.original.asOfDate} لإعادة الإدخال الصحيح`,
+                              })
+                            }
+                          >
+                            حذف
+                          </Button>
+                        ),
+                      },
+                    ] as ColumnDef<ReconRow, unknown>[])
+                  : []),
               ]}
             />
           </div>

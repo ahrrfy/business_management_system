@@ -1,10 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildOnlineOrderInvoicePrintData,
   buildOnlineOrderPreparationA4Html,
   buildOnlineOrderThermalDoc,
   type OnlineOrderPrintData,
 } from "../onlineOrder";
+import { loadFloatingElementImages } from "../receiptLayoutAssets";
 
 function makePrintOrder(overrides: Partial<OnlineOrderPrintData> = {}): OnlineOrderPrintData {
   return {
@@ -139,6 +140,117 @@ describe("onlineOrder printing address & customerNotes resolution", () => {
     expect(compactHtml).toContain("المنصور - شارع 14 رمضان");
     expect(compactHtml).toContain("الاتصال بالمستلم قبل نصف ساعة من الوصول");
     expect(compactHtml).toContain("ملاحظة:");
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("hardens onlineOrder preparation images and floating element image loading against svg+xml, javascript:, and //host", async () => {
+    for (const unsafeUrl of [
+      "data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9ImFsZXJ0KDEpIi8+",
+      "data:text/html,<script>alert(1)</script>",
+      "javascript:alert(1)",
+      "//evil.example.com/payload.png",
+    ]) {
+      const html = buildOnlineOrderPreparationA4Html(
+        makePrintOrder({
+          items: [
+            {
+              productName: "منتج اختبار",
+              variantLabel: "",
+              imageUrl: unsafeUrl,
+              unitName: "قطعة",
+              quantity: "1",
+              unitPrice: "5000",
+              total: "5000",
+            },
+          ],
+        }),
+      );
+      expect(html).not.toContain(unsafeUrl);
+      expect(html).toContain("لا توجد صورة");
+    }
+
+    vi.stubGlobal("window", { location: { origin: "https://erp.alarabiya.online" } });
+    const withSafeRelative = buildOnlineOrderPreparationA4Html(
+      makePrintOrder({
+        items: [
+          {
+            productName: "منتج شعار",
+            variantLabel: "",
+            imageUrl: "/logo.png",
+            unitName: "قطعة",
+            quantity: "1",
+            unitPrice: "5000",
+            total: "5000",
+          },
+        ],
+      }),
+    );
+    expect(withSafeRelative).toContain('src="https://erp.alarabiya.online/logo.png"');
+
+    const loadedSrcs: string[] = [];
+    vi.stubGlobal(
+      "Image",
+      class {
+        onload: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        set src(v: string) {
+          loadedSrcs.push(v);
+          queueMicrotask(() => this.onload?.());
+        }
+      },
+    );
+    const floatingMap = await loadFloatingElementImages(
+      [
+        {
+          id: "unsafe_svg",
+          type: "image",
+          label: "خبيث",
+          imageDataUrl: "data:image/svg+xml;base64,PHN2Zy8+",
+          xPct: 10,
+          yPx: 20,
+          widthPx: 60,
+          heightPx: 40,
+          rotation: 0,
+          opacity: 100,
+          zIndex: 1,
+        },
+        {
+          id: "empty_img",
+          type: "image",
+          label: "فارغ",
+          imageDataUrl: "",
+          xPct: 10,
+          yPx: 20,
+          widthPx: 60,
+          heightPx: 40,
+          rotation: 0,
+          opacity: 100,
+          zIndex: 1,
+        },
+        {
+          id: "logo_img",
+          type: "image",
+          label: "شعار",
+          imageDataUrl: "/logo.png",
+          xPct: 10,
+          yPx: 20,
+          widthPx: 60,
+          heightPx: 40,
+          rotation: 0,
+          opacity: 100,
+          zIndex: 1,
+        },
+      ],
+      {},
+    );
+    expect(floatingMap.unsafe_svg).toBeUndefined();
+    expect(floatingMap.empty_img).toBeUndefined();
+    expect(floatingMap.logo_img).toBeDefined();
+    expect(loadedSrcs).toHaveLength(1);
+    expect(loadedSrcs[0]).toContain("/logo.png");
   });
 });
 

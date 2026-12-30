@@ -1,8 +1,8 @@
 import { TRPCError } from "@trpc/server";
-import { normalizeBarcodeScannerInput, stripTrackingLeadingZeros } from "@shared/barcodeScanner";
+import { canonicalizeTrackingRef, trackingCoreKey } from "@shared/barcodeScanner";
 import { isDupEntry } from "@shared/errorMap.ar";
 import { appErrorMessage } from "@shared/errors";
-import { and, eq, ne, or, sql } from "drizzle-orm";
+import { and, eq, ne, or, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { deliveryConsignments } from "../../../drizzle/schema";
 import type { Tx } from "../../db";
 
@@ -12,11 +12,18 @@ export type DeliveryPartyType = "INDIVIDUAL" | "COMPANY";
 export const DELIVERY_TRACKING_REF_UNIQUE_KEY = "uq_consignment_party_tracking_ref";
 
 /**
+ * تعبير SQL آمن لتجريد الأصفار البادئة من رقم التتبع مع الحفاظ على '000' -> '0' ودعم البادئات مثل 'BG-0468286' -> 'bg-468286'.
+ */
+export function sqlTrackingCoreKey(column: SQLWrapper): SQL {
+  return sql`LOWER(REGEXP_REPLACE(TRIM(${column}), '^([[:alpha:]]+[-_/[:space:]]*)?0+(?=[[:alnum:]])', '$1'))`;
+}
+
+/**
  * رقم بوليصة شركة التوصيل هو مفتاح المطابقة مع كشفها الورقي. نستعمل مطبّع الماسح
  * المشترك نفسه كي تكون قيمة البحث والقيمة المخزّنة متطابقتين دائماً.
  */
 export function normalizeExternalTrackingRef(value?: string | null): string | null {
-  const normalized = normalizeBarcodeScannerInput(value ?? "");
+  const normalized = canonicalizeTrackingRef(value ?? "");
   return normalized.length > 0 ? normalized : null;
 }
 
@@ -101,7 +108,7 @@ export async function assertExternalTrackingRefAvailable(
   ignoreConsignmentId?: number | null,
 ): Promise<void> {
   if (externalTrackingRef == null) return;
-  const stripped = stripTrackingLeadingZeros(externalTrackingRef);
+  const core = trackingCoreKey(externalTrackingRef);
   const duplicate = (
     await tx
       .select({ id: deliveryConsignments.id, consignmentNumber: deliveryConsignments.consignmentNumber })
@@ -110,7 +117,7 @@ export async function assertExternalTrackingRefAvailable(
         eq(deliveryConsignments.partyId, partyId),
         or(
           eq(deliveryConsignments.externalTrackingRef, externalTrackingRef),
-          eq(sql`TRIM(LEADING '0' FROM ${deliveryConsignments.externalTrackingRef})`, stripped),
+          core ? eq(sqlTrackingCoreKey(deliveryConsignments.externalTrackingRef), core) : undefined,
         ),
         ignoreConsignmentId != null
           ? ne(deliveryConsignments.id, Number(ignoreConsignmentId))

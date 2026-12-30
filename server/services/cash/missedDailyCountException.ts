@@ -23,6 +23,7 @@ import { canCrossBranches } from "../../lib/branchAuthority";
 import { extractInsertId } from "../../lib/insertId";
 import { logAuditTx, type AuditMetadata } from "../auditService";
 import { todayUtcDate, utcDayRange } from "../businessDay";
+import { assertPeriodOpen } from "../periodLockService";
 import { cashEventAtSql } from "./cashEventAt";
 import { buildDailyCashEvidenceTx } from "../cashDailyReconciliationService";
 import { idempotencyHash, payloadHashMatches } from "../idempotency";
@@ -49,6 +50,13 @@ export interface DecideMissedDailyCountExceptionInput {
 }
 
 export interface WithdrawMissedDailyCountExceptionInput {
+  exceptionId: number;
+  expectedVersion: number;
+  note: string;
+  clientRequestId: string;
+}
+
+export interface RevokeMissedDailyCountExceptionInput {
   exceptionId: number;
   expectedVersion: number;
   note: string;
@@ -465,7 +473,7 @@ export async function requestMissedDailyCountException(
     evidenceReference,
   });
 
-  const result = await withTx(async (tx) => {
+  return withTx(async (tx) => {
     await assertOperationAuthorityTx(tx, actor, "treasury.missedDailyCount.request", ["admin", "manager", "accountant"].includes(actor.role ?? ""));
     const [replay] = await tx
       .select()
@@ -658,6 +666,22 @@ export async function requestMissedDailyCountException(
         zeroFinancialEffect: true,
       },
     });
+    const resolvedActor = await resolveApprovalActor(tx, actor);
+    if (resolvedActor.isOwner) {
+      const ownerAutoRequestId = `owner-auto:${closeSha256(input.clientRequestId).slice(0, 48)}`;
+      return decideMissedDailyCountExceptionInTx(
+        tx,
+        {
+          exceptionId: id,
+          expectedVersion: 1,
+          decision: "APPROVED",
+          note: "اعتماد تلقائي لأن منفذ العملية هو المالك",
+          clientRequestId: ownerAutoRequestId,
+        },
+        resolvedActor,
+        auditCtx,
+      );
+    }
     return {
       id,
       ...immutablePayload,
@@ -667,24 +691,10 @@ export async function requestMissedDailyCountException(
       idempotent: false,
     };
   });
-  const resolvedActor = await withTx((tx) => resolveApprovalActor(tx, actor));
-  if (resolvedActor.isOwner && result.status === "PENDING") {
-    return decideMissedDailyCountException(
-      {
-        exceptionId: Number(result.id),
-        expectedVersion: Number(result.version),
-        decision: "APPROVED",
-        note: "اعتماد تلقائي لأن منفذ العملية هو المالك",
-        clientRequestId: `owner-auto-${input.clientRequestId}`,
-      },
-      resolvedActor,
-      auditCtx,
-    );
-  }
-  return result;
 }
 
-export async function decideMissedDailyCountException(
+async function decideMissedDailyCountExceptionInTx(
+  tx: Tx,
   input: DecideMissedDailyCountExceptionInput,
   actor: Actor,
   auditCtx: AuditMetadata,
@@ -698,21 +708,253 @@ export async function decideMissedDailyCountException(
     decision: input.decision,
     note,
   });
-
-  return withTx(async (tx) => {
-    await assertOperationAuthorityTx(tx, actor, "treasury.missedDailyCount.decide", ["admin", "manager", "accountant"].includes(actor.role ?? ""));
-    const [candidate] = await tx
-      .select({ branchId: cashMissedDailyCountExceptions.branchId })
+  await assertOperationAuthorityTx(tx, actor, "treasury.missedDailyCount.decide", ["admin", "manager", "accountant"].includes(actor.role ?? ""));
+  const [candidate] = await tx
+    .select({ branchId: cashMissedDailyCountExceptions.branchId })
+    .from(cashMissedDailyCountExceptions)
+    .where(eq(cashMissedDailyCountExceptions.id, input.exceptionId))
+    .limit(1);
+  if (!candidate) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: "طلب الاستثناء غير موجود",
+    });
+  }
+  assertBranchScope(actor, Number(candidate.branchId));
+  const [replayEvent] = await tx
+    .select()
+    .from(cashMissedDailyCountExceptionEvents)
+    .where(
+      eq(
+        cashMissedDailyCountExceptionEvents.clientRequestId,
+        input.clientRequestId,
+      ),
+    )
+    .limit(1);
+  if (replayEvent) {
+    if (
+      !payloadHashMatches(requestHash, replayEvent.requestHash) ||
+      replayEvent.eventType !== input.decision
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "مفتاح القرار مستعمل لقرار مختلف",
+      });
+    }
+    const [replay] = await tx
+      .select()
       .from(cashMissedDailyCountExceptions)
       .where(eq(cashMissedDailyCountExceptions.id, input.exceptionId))
       .limit(1);
-    if (!candidate) {
+    return { ...replay, idempotent: true };
+  }
+
+  const [row] = await tx
+    .select()
+    .from(cashMissedDailyCountExceptions)
+    .where(eq(cashMissedDailyCountExceptions.id, input.exceptionId))
+    .for("update")
+    .limit(1);
+  if (!row) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: "طلب الاستثناء غير موجود",
+    });
+  }
+  const resolvedActor =
+    Number(row.requestedByUserId) === actor.userId
+      ? await resolveApprovalActor(tx, actor)
+      : { ...actor, isOwner: actor.isOwner === true };
+  if (!resolvedActor.isOwner && Number(row.requestedByUserId) === actor.userId) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        "طالب الاستثناء لا يمكنه اعتماد طلبه أو رفضه، بلا استثناء للدور",
+    });
+  }
+  if (row.status !== "PENDING") {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: "طلب الاستثناء محسوم مسبقاً",
+    });
+  }
+  if (Number(row.version) !== input.expectedVersion) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: "تغيّر طلب الاستثناء؛ حدّث الشاشة ثم أعد القرار",
+    });
+  }
+
+  if (input.decision === "APPROVED") {
+    assertHistoricalDay(row.businessDate);
+    await assertNoClosedHistoricalReconciliationTx(
+      tx,
+      Number(row.branchId),
+      row.businessDate,
+    );
+    const currentEvidence = await buildMissingDailyCashEvidenceTx(
+      tx,
+      Number(row.branchId),
+      row.businessDate,
+    );
+    if (
+      !currentEvidence.required ||
+      currentEvidence.evidenceHash !== row.missingDayEvidenceHash
+    ) {
       throw new TRPCError({
-        code: "NOT_FOUND",
-        message: "طلب الاستثناء غير موجود",
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تغيّر دليل اليوم المفقود منذ تقديم الطلب",
+          why: "بصمة الحركات النقدية لليوم المفقود لم تعد تطابق البصمة المختومة عند إنشاء الطلب",
+          doThis: "ارفض أو اسحب الطلب الحالي ثم أنشئ طلباً جديداً من اللقطة الحالية",
+        }),
       });
     }
-    assertBranchScope(actor, Number(candidate.branchId));
+    const currentCarry = await loadCarryForwardByIdTx(
+      tx,
+      Number(row.branchId),
+      row.businessDate,
+      Number(row.carryForwardReconciliationId),
+      true,
+    );
+    if (
+      !currentCarry ||
+      Number(currentCarry.id) !== Number(row.carryForwardReconciliationId) ||
+      currentCarry.status !== "CLOSED" ||
+      currentCarry.businessDate !== row.carryForwardBusinessDate ||
+      Number(currentCarry.version) !== Number(row.carryForwardVersion) ||
+      currentCarry.evidenceHash !== row.carryForwardEvidenceHash
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "مطابقة الترحيل المرجعية لم تعد مغلقة أو تغيّر إصدارها",
+          why: `المطابقة #${row.carryForwardReconciliationId} أُعيد فتحها أو تغيّرت بصمتها بعد تقديم الطلب`,
+          doThis: "ارفض أو اسحب الطلب الحالي ثم أنشئ طلباً جديداً مرتبطاً بمطابقة مغلقة حديثة",
+        }),
+      });
+    }
+  }
+
+  const reviewedAt = exactSecond(new Date());
+  const decisionPayload = {
+    version: "missed-daily-count-decision/v1",
+    exceptionId: Number(row.id),
+    exceptionImmutableEvidenceHash: row.immutableEvidenceHash,
+    branchId: Number(row.branchId),
+    businessDate: row.businessDate,
+    carryForwardReconciliationId: Number(row.carryForwardReconciliationId),
+    carryForwardVersion: Number(row.carryForwardVersion),
+    carryForwardEvidenceHash: row.carryForwardEvidenceHash,
+    missingDayEvidenceHash: row.missingDayEvidenceHash,
+    decision: input.decision,
+    note,
+    decisionClientRequestId: input.clientRequestId,
+    requestHash,
+    reviewedByUserId: resolvedActor.userId,
+    reviewedAt: reviewedAt.toISOString(),
+    zeroFinancialEffect: true,
+  };
+  const payloadCanonical = canonicalCloseJson(decisionPayload);
+  const decisionHash = closeSha256(payloadCanonical);
+  await tx
+    .update(cashMissedDailyCountExceptions)
+    .set({
+      status: input.decision,
+      activeBusinessDateKey:
+        input.decision === "APPROVED"
+          ? activeBusinessDateKey(Number(row.branchId), row.businessDate)
+          : null,
+      version: 2,
+      decisionClientRequestId: input.clientRequestId,
+      decisionHash,
+      reviewedByUserId: resolvedActor.userId,
+      reviewedAt,
+      decisionNote: note,
+    })
+    .where(
+      and(
+        eq(cashMissedDailyCountExceptions.id, input.exceptionId),
+        eq(cashMissedDailyCountExceptions.version, input.expectedVersion),
+        eq(cashMissedDailyCountExceptions.status, "PENDING"),
+      ),
+    );
+  await tx.insert(cashMissedDailyCountExceptionEvents).values({
+    exceptionId: input.exceptionId,
+    version: 2,
+    eventType: input.decision,
+    clientRequestId: input.clientRequestId,
+    requestHash,
+    actorUserId: resolvedActor.userId,
+    payloadCanonical,
+    payloadHash: decisionHash,
+    createdAt: reviewedAt,
+  });
+  await logAuditTx(tx, auditCtx, {
+    action:
+      input.decision === "APPROVED"
+        ? "treasury.missedDailyCount.approve"
+        : "treasury.missedDailyCount.reject",
+    entityType: "cashMissedDailyCountException",
+    entityId: input.exceptionId,
+    branchId: Number(row.branchId),
+    oldValue: row,
+    newValue: { ...decisionPayload, decisionHash },
+  });
+  return {
+    ...row,
+    status: input.decision,
+    version: 2,
+    reviewedByUserId: resolvedActor.userId,
+    reviewedAt,
+    decisionNote: note,
+    decisionHash,
+    idempotent: false,
+  };
+}
+
+export async function decideMissedDailyCountException(
+  input: DecideMissedDailyCountExceptionInput,
+  actor: Actor,
+  auditCtx: AuditMetadata,
+) {
+  return withTx((tx) => decideMissedDailyCountExceptionInTx(tx, input, actor, auditCtx));
+}
+
+export async function revokeMissedDailyCountException(
+  input: RevokeMissedDailyCountExceptionInput,
+  actor: Actor,
+  auditCtx: AuditMetadata,
+) {
+  const note = normalizeText(input.note, "سبب إلغاء الاعتماد", 5, 480);
+  const storedNote = `[إلغاء اعتماد] ${note}`.slice(0, 500);
+  const requestHash = idempotencyHash({
+    operation: "MISSED_DAILY_COUNT_REVOKE",
+    actorUserId: actor.userId,
+    exceptionId: input.exceptionId,
+    expectedVersion: input.expectedVersion,
+    note,
+  });
+
+  return withTx(async (tx) => {
+    await assertOperationAuthorityTx(
+      tx,
+      actor,
+      "treasury.missedDailyCount.decide",
+      ["admin", "manager", "accountant"].includes(actor.role ?? ""),
+    );
+    const resolvedActor = await resolveApprovalActor(tx, actor);
+    if (!resolvedActor.isOwner && resolvedActor.role !== "admin") {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "إلغاء اعتماد استثناء الجرد محصور بالمالك أو المدير العام",
+          why: "الاستثناء معتمد بالفعل وإلغاؤه يعيد تفعيل حاجز الجرد اليومي لهذا التاريخ.",
+          doThis: "اطلب من مالك النظام أو المدير العام تنفيذ إلغاء الاعتماد.",
+        }),
+      });
+    }
+
     const [replayEvent] = await tx
       .select()
       .from(cashMissedDailyCountExceptionEvents)
@@ -724,13 +966,14 @@ export async function decideMissedDailyCountException(
       )
       .limit(1);
     if (replayEvent) {
-      if (
-        !payloadHashMatches(requestHash, replayEvent.requestHash) ||
-        replayEvent.eventType !== input.decision
-      ) {
+      if (!payloadHashMatches(requestHash, replayEvent.requestHash)) {
         throw new TRPCError({
           code: "CONFLICT",
-          message: "مفتاح القرار مستعمل لقرار مختلف",
+          message: appErrorMessage({
+            what: "مفتاح إلغاء الاعتماد مستعمل لعملية مختلفة",
+            why: "تعارض مفتاح عدم التكرار مع حدث سابق على استثناءات الجرد.",
+            doThis: "حدّث الشاشة لتوليد مفتاح جديد ثم أعد المحاولة.",
+          }),
         });
       }
       const [replay] = await tx
@@ -750,152 +993,103 @@ export async function decideMissedDailyCountException(
     if (!row) {
       throw new TRPCError({
         code: "NOT_FOUND",
-        message: "طلب الاستثناء غير موجود",
+        message: appErrorMessage({
+          what: "طلب الاستثناء غير موجود",
+          why: `لم يُعثر على استثناء الجرد #${input.exceptionId}.`,
+          doThis: "حدّث الشاشة وتحقق من رقم الاستثناء.",
+        }),
       });
     }
-    if (!actor.isOwner && Number(row.requestedByUserId) === actor.userId) {
-      throw new TRPCError({
-        code: "FORBIDDEN",
-        message:
-          "طالب الاستثناء لا يمكنه اعتماد طلبه أو رفضه، بلا استثناء للدور",
-      });
-    }
-    if (row.status !== "PENDING") {
+    assertBranchScope(resolvedActor, Number(row.branchId));
+    if (row.status !== "APPROVED") {
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
-        message: "طلب الاستثناء محسوم مسبقاً",
+        message: appErrorMessage({
+          what: "لا يمكن إلغاء اعتماد استثناء غير معتمد",
+          why: `حالة الاستثناء #${row.id} الحالية هي (${row.status}) وليست معتمدة.`,
+          doThis: "استخدم إجراء السحب أو الرفض للطلبات المعلّقة فقط.",
+        }),
       });
     }
     if (Number(row.version) !== input.expectedVersion) {
       throw new TRPCError({
         code: "CONFLICT",
-        message: "تغيّر طلب الاستثناء؛ حدّث الشاشة ثم أعد القرار",
+        message: appErrorMessage({
+          what: "تغيّر إصدار الاستثناء أثناء إلغاء الاعتماد",
+          why: "حدث تحديث متزامن على الاستثناء قبل تنفيذ الإلغاء.",
+          doThis: "حدّث الشاشة وتحقق من آخر إصدار قبل المحاولة مجدداً.",
+        }),
       });
     }
 
-    if (input.decision === "APPROVED") {
-      assertHistoricalDay(row.businessDate);
-      await assertNoClosedHistoricalReconciliationTx(
-        tx,
-        Number(row.branchId),
-        row.businessDate,
-      );
-      const currentEvidence = await buildMissingDailyCashEvidenceTx(
-        tx,
-        Number(row.branchId),
-        row.businessDate,
-      );
-      if (
-        !currentEvidence.required ||
-        currentEvidence.evidenceHash !== row.missingDayEvidenceHash
-      ) {
-        throw new TRPCError({
-          code: "CONFLICT",
-          message: appErrorMessage({
-            what: "تغيّر دليل اليوم المفقود منذ تقديم الطلب",
-            why: "بصمة الحركات النقدية لليوم المفقود لم تعد تطابق البصمة المختومة عند إنشاء الطلب",
-            doThis: "ارفض أو اسحب الطلب الحالي ثم أنشئ طلباً جديداً من اللقطة الحالية",
-          }),
-        });
-      }
-      const currentCarry = await loadCarryForwardByIdTx(
-        tx,
-        Number(row.branchId),
-        row.businessDate,
-        Number(row.carryForwardReconciliationId),
-        true,
-      );
-      if (
-        !currentCarry ||
-        Number(currentCarry.id) !== Number(row.carryForwardReconciliationId) ||
-        currentCarry.status !== "CLOSED" ||
-        currentCarry.businessDate !== row.carryForwardBusinessDate ||
-        Number(currentCarry.version) !== Number(row.carryForwardVersion) ||
-        currentCarry.evidenceHash !== row.carryForwardEvidenceHash
-      ) {
-        throw new TRPCError({
-          code: "CONFLICT",
-          message: appErrorMessage({
-            what: "مطابقة الترحيل المرجعية لم تعد مغلقة أو تغيّر إصدارها",
-            why: `المطابقة #${row.carryForwardReconciliationId} أُعيد فتحها أو تغيّرت بصمتها بعد تقديم الطلب`,
-            doThis: "ارفض أو اسحب الطلب الحالي ثم أنشئ طلباً جديداً مرتبطاً بمطابقة مغلقة حديثة",
-          }),
-        });
-      }
-    }
+    await assertPeriodOpen(tx, new Date(`${row.businessDate}T12:00:00.000Z`));
 
-    const reviewedAt = exactSecond(new Date());
-    const decisionPayload = {
-      version: "missed-daily-count-decision/v1",
+    const revokedAt = exactSecond(new Date());
+    const nextVersion = Number(row.version) + 1;
+    const revokePayload = {
+      version: "missed-daily-count-revoke/v1",
       exceptionId: Number(row.id),
       exceptionImmutableEvidenceHash: row.immutableEvidenceHash,
       branchId: Number(row.branchId),
       businessDate: row.businessDate,
-      carryForwardReconciliationId: Number(row.carryForwardReconciliationId),
-      carryForwardVersion: Number(row.carryForwardVersion),
-      carryForwardEvidenceHash: row.carryForwardEvidenceHash,
-      missingDayEvidenceHash: row.missingDayEvidenceHash,
-      decision: input.decision,
-      note,
+      decision: "REJECTED" as const,
+      revokedApproval: true,
+      note: storedNote,
       decisionClientRequestId: input.clientRequestId,
       requestHash,
-      reviewedByUserId: actor.userId,
-      reviewedAt: reviewedAt.toISOString(),
+      reviewedByUserId: resolvedActor.userId,
+      reviewedAt: revokedAt.toISOString(),
       zeroFinancialEffect: true,
     };
-    const payloadCanonical = canonicalCloseJson(decisionPayload);
+    const payloadCanonical = canonicalCloseJson(revokePayload);
     const decisionHash = closeSha256(payloadCanonical);
+
     await tx
       .update(cashMissedDailyCountExceptions)
       .set({
-        status: input.decision,
-        activeBusinessDateKey:
-          input.decision === "APPROVED"
-            ? activeBusinessDateKey(Number(row.branchId), row.businessDate)
-            : null,
-        version: 2,
+        status: "REJECTED",
+        activeBusinessDateKey: null,
+        version: nextVersion,
         decisionClientRequestId: input.clientRequestId,
         decisionHash,
-        reviewedByUserId: actor.userId,
-        reviewedAt,
-        decisionNote: note,
+        reviewedByUserId: resolvedActor.userId,
+        reviewedAt: revokedAt,
+        decisionNote: storedNote,
       })
       .where(
         and(
           eq(cashMissedDailyCountExceptions.id, input.exceptionId),
           eq(cashMissedDailyCountExceptions.version, input.expectedVersion),
-          eq(cashMissedDailyCountExceptions.status, "PENDING"),
+          eq(cashMissedDailyCountExceptions.status, "APPROVED"),
         ),
       );
     await tx.insert(cashMissedDailyCountExceptionEvents).values({
       exceptionId: input.exceptionId,
-      version: 2,
-      eventType: input.decision,
+      version: nextVersion,
+      eventType: "REJECTED",
       clientRequestId: input.clientRequestId,
       requestHash,
-      actorUserId: actor.userId,
+      actorUserId: resolvedActor.userId,
       payloadCanonical,
       payloadHash: decisionHash,
-      createdAt: reviewedAt,
+      createdAt: revokedAt,
     });
     await logAuditTx(tx, auditCtx, {
-      action:
-        input.decision === "APPROVED"
-          ? "treasury.missedDailyCount.approve"
-          : "treasury.missedDailyCount.reject",
+      action: "treasury.missedDailyCount.revoke",
       entityType: "cashMissedDailyCountException",
       entityId: input.exceptionId,
       branchId: Number(row.branchId),
       oldValue: row,
-      newValue: { ...decisionPayload, decisionHash },
+      newValue: { ...revokePayload, decisionHash },
     });
     return {
       ...row,
-      status: input.decision,
-      version: 2,
-      reviewedByUserId: actor.userId,
-      reviewedAt,
-      decisionNote: note,
+      status: "REJECTED" as const,
+      activeBusinessDateKey: null,
+      version: nextVersion,
+      reviewedByUserId: resolvedActor.userId,
+      reviewedAt: revokedAt,
+      decisionNote: storedNote,
       decisionHash,
       idempotent: false,
     };

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { GOVERNORATES } from "@shared/governorates";
 import { WORKFLOW_SOURCE_KINDS } from "@shared/deliveryWorkflow";
 import type {
   WorkflowDispatchBatchResult,
@@ -86,6 +87,40 @@ const schema = z.object({
 export type WorkflowDispatchDraft = z.infer<typeof schema>;
 export const dispatchDraftKey = (userId: number, branchId: number) =>
   `erp:workflow-dispatch:${userId}:${branchId}`;
+export function detectDispatchGovernorateFromAddress(address: string): string {
+  const trimmed = address.trim();
+  if (!trimmed) return "";
+  const norm = (s: string) =>
+    s.replace(/[-—،/()]+/g, " ").replace(/\s+/g, " ").trim();
+  const normAddr = norm(trimmed);
+  if (/(?:^|\s)العامرية(?:\s|$)/.test(normAddr)) return "baghdad_amiriya";
+  const sorted = [...GOVERNORATES].sort((a, b) => b.name.length - a.name.length);
+  for (const g of sorted) {
+    const normGov = norm(g.name);
+    if (
+      trimmed === g.name ||
+      normAddr === normGov ||
+      normAddr.startsWith(`${normGov} `) ||
+      trimmed.startsWith(`${g.name} -`) ||
+      trimmed.startsWith(`${g.name} —`) ||
+      trimmed.startsWith(`${g.name}-`) ||
+      trimmed.startsWith(`${g.name}،`) ||
+      trimmed.startsWith(`${g.name} `)
+    ) {
+      return g.id;
+    }
+    const baseAndAlias = g.name.match(/^(.+?)\s*\((.+?)\)$/);
+    if (baseAndAlias) {
+      for (const part of [norm(baseAndAlias[1]!), norm(baseAndAlias[2]!)]) {
+        if (normAddr === part || normAddr.startsWith(`${part} `)) return g.id;
+      }
+    }
+  }
+  if (/^بغداد(?:\s|[-—،]|$)/.test(trimmed)) return "baghdad";
+  if (/^(?:نينوى|الموصل)(?:\s|[-—،]|$)/.test(trimmed)) return "nineveh";
+  return "";
+}
+
 export function emptyDispatchDraft(): WorkflowDispatchDraft {
   return {
     version: 1,

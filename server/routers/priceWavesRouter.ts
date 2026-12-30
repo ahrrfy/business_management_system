@@ -22,7 +22,7 @@ import {
   revertPriceWave,
 } from "../services/priceWaveService";
 import { withTx } from "../services/tx";
-import { productsManagerProcedure, requireAtomicPermission, router } from "../trpc";
+import { canSeeCostForUser, productsManagerProcedure, requireAtomicPermission, router } from "../trpc";
 
 const tierSchema = z.enum(["RETAIL", "WHOLESALE", "GOVERNMENT"]);
 
@@ -93,9 +93,14 @@ export const priceWavesRouter = router({
   scopeCount: productsManagerProcedure
     .use(requireAtomicPermission("inventory.price_wave.view"))
     .input(z.object({ filters: filtersSchema }))
-    .query(async ({ input }) =>
-      withTx((tx) => countPriceWaveScope(tx, input.filters)),
-    ),
+    .query(async ({ input, ctx }) => {
+      const res = await withTx((tx) => countPriceWaveScope(tx, input.filters));
+      if (canSeeCostForUser(ctx.user)) return res;
+      return {
+        ...res,
+        sample: res.sample ? { ...res.sample, unitCost: null } : null,
+      };
+    }),
 
   /** معاينة الموجة قبل الالتزام — الصفوف المتأثّرة + **الساقطة بأسبابها** + بصمة المجموعة.
    *  mutation لا query: لا تخزين مؤقّت (كل معاينة حسابٌ لحظيّ، والفلاتر متغيّرة كثيراً). */

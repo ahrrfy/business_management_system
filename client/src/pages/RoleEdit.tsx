@@ -290,6 +290,7 @@ export default function RoleEdit() {
               <AppSelect
                 id="role-base"
                 value={baseRole}
+                disabled={isEdit && Boolean(detail.data?.isSystem)}
                 onValueChange={(next) => {
                   const selected = next as RoleKey;
                   setBaseRole(selected);

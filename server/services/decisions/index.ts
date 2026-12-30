@@ -368,7 +368,13 @@ export async function decideDecision(input: DecideInput, actor: DecisionActor, o
     }
     return res;
   } catch (err) {
-    if (err instanceof TRPCError && err.code === "CONFLICT") {
+    if (
+      err instanceof TRPCError &&
+      err.code === "CONFLICT" &&
+      /(?:معتمد(?:ة)?\s+(?:مسبقاً|بالفعل|فعلاً)|مرفوض(?:ة)?\s+(?:مسبقاً|بالفعل|فعلاً)|ملغ(?:ى|اة)\s+(?:مسبقاً|بالفعل|فعلاً)|لم يعد معلق|حُسم(?:ت)?\s+(?:مسبقاً|بالفعل)|already\s+(?:decided|approved|rejected|cancelled|settled))/i.test(
+        err.message,
+      )
+    ) {
       return decided(input, "STALE", `${subject}: ${err.message}`);
     }
     throw err;

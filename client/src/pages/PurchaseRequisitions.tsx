@@ -11,10 +11,12 @@ import {
   ClipboardList,
   FilePlus2,
   Pencil,
+  Printer,
   Send,
   ShoppingCart,
   Trash2,
 } from "lucide-react";
+import { printReportDoc } from "@/lib/printing/reportDoc";
 import { DataTable } from "@/components/data-table/DataTable";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { PurchaseCancellationDialog } from "@/components/purchases/PurchaseCancellationDialog";
@@ -627,6 +629,44 @@ export default function PurchaseRequisitions() {
                 ))}
               </AppSelect>
             ) : null}
+            <Button
+              type="button"
+              variant="outline"
+              disabled={(list.data ?? []).length === 0}
+              onClick={() => {
+                const items = list.data ?? [];
+                const resolveBranchLabel = (bId: number | null | undefined, bName?: string | null) =>
+                  bName?.trim() ||
+                  (!bId || bId <= 0
+                    ? "كل الفروع"
+                    : (branches.data?.find((b) => b.id === bId)?.name ?? `فرع #${bId}`));
+                printReportDoc({
+                  title: "كشف طلبات الشراء الداخلية",
+                  orientation: "landscape",
+                  headerExtra: [{ label: "الفرع", value: resolveBranchLabel(filterBranchId) }],
+                  columns: [
+                    { key: "number", label: "رقم الطلب", align: "center" },
+                    { key: "status", label: "الحالة", align: "center" },
+                    { key: "branch", label: "الفرع" },
+                    { key: "purpose", label: "الغرض / الملاحظة" },
+                    { key: "items", label: "عدد البنود", align: "center" },
+                  ],
+                  rows: items.map((r) => ({
+                    number: String((r as { requisitionNumber?: string }).requisitionNumber ?? `#${r.id}`),
+                    status: PURCHASE_REQUISITION_STATUS_LABELS[r.status as keyof typeof PURCHASE_REQUISITION_STATUS_LABELS] ?? String(r.status ?? "—"),
+                    branch: resolveBranchLabel(
+                      (r as { branchId?: number | null }).branchId ?? filterBranchId,
+                      (r as { branchName?: string | null }).branchName,
+                    ),
+                    purpose: String((r as { purpose?: string; notes?: string }).purpose ?? (r as { notes?: string }).notes ?? "—"),
+                    items: String(Array.isArray((r as unknown as { lines?: unknown[] }).lines) ? (r as unknown as { lines: unknown[] }).lines.length : "—"),
+                  })),
+                  summary: [{ label: "عدد الطلبات", value: `${items.length} طلب`, large: true, bold: true, currency: false }],
+                });
+              }}
+            >
+              <Printer aria-hidden className="size-4" /> طباعة A4
+            </Button>
             <Button
               onClick={() => setEditorId("NEW")}
               disabled={(filterBranchId <= 0) || !canLifecycleOperation(me.data, "purchases.createRequisition", true)}

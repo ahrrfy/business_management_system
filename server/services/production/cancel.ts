@@ -5,7 +5,7 @@ import { TRPCError } from "@trpc/server";
 import { addQuantities } from "@shared/quantity";
 import Decimal from "decimal.js";
 import { asc, eq, inArray } from "drizzle-orm";
-import { branchStock, productVariants, productionLines, productionOrders } from "../../../drizzle/schema";
+import { accountingEntries, branchStock, productVariants, productionLines, productionOrders } from "../../../drizzle/schema";
 import { applyMovement, applyValuedInboundMovement } from "../inventoryService";
 import { ensureBranchStockRows, lockInventoryVariants } from "../inventory/stockLock";
 import { postEntry } from "../ledgerService";
@@ -135,6 +135,33 @@ export async function cancelProduction(productionOrderId: number, actor: Actor &
         documentNumber: po.docNumber,
         createdBy: actor.userId,
       });
+    }
+
+    // اعكس قيد رسملة عمالة الإنتاج فقط إذا كان مُرحّلاً بالفعل لهذا الأمر (لئلا تُفسد أوامر ما قبل رسملة العمالة الأستاذ العام).
+    const laborCost = round2(money(po.laborCost ?? "0"));
+    if (laborCost.gt(0)) {
+      const [existingLaborEntry] = await tx
+        .select({ id: accountingEntries.id })
+        .from(accountingEntries)
+        .where(eq(accountingEntries.dedupeKey, `PROD_LABOR:${productionOrderId}`))
+        .limit(1);
+      if (existingLaborEntry) {
+        await postEntry(tx, {
+          entryType: "ADJUST",
+          branchId: Number(po.branchId),
+          cost: laborCost,
+          amount: laborCost.neg(),
+          revenue: new Decimal(0),
+          profit: laborCost.neg(),
+          postingIntent: createPostingIntent(
+            "ADJUST_PRODUCTION_LABOR_ABSORPTION",
+            "ADJUST",
+            signedPostingLines("INVENTORY", "SALARIES", laborCost.neg()),
+          ),
+          notes: `عكس رسملة عمالة إنتاج — إلغاء ${po.docNumber}`,
+          dedupeKey: `PROD_LABOR_REV:${productionOrderId}`,
+        });
+      }
     }
 
     // اعكس قيد الهدر غير الطبيعي (إن وُجد) ⇒ قيد WASTAGE معاكس صافيه صفر (dedupeKey=NULL لأنه قيد متكرّر مشروع).

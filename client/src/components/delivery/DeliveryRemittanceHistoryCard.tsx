@@ -3,12 +3,25 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { FileCheck2, Printer } from "lucide-react";
 import { DataTable } from "@/components/data-table/DataTable";
 import { Button } from "@/components/ui/button";
-import { fmt } from "@/lib/money";
+import { D, fmt, round2 } from "@/lib/money";
 import { fmtDateTime } from "@/lib/date";
+import { cn } from "@/lib/utils";
 import type { RouterOutputs } from "@/lib/trpc";
+import type { TenderBreakdownLeg } from "@shared/tenderBreakdown";
 import { printRemittanceReceipt } from "@/components/delivery/printRemittanceReceipt";
 
 export type RemittanceRow = RouterOutputs["delivery"]["remittances"][number];
+
+type ExtendedRemittanceFields = {
+  deductionsTotal?: string | null;
+  feeTopupPaid?: string | null;
+  cashRemitted?: string | null;
+  cardRemitted?: string | null;
+  cardReference?: string | null;
+  paymentMethod?: string | null;
+  cashBucket?: string | null;
+  payments?: readonly TenderBreakdownLeg[];
+};
 
 export function DeliveryRemittanceHistoryCard({
   partyName,
@@ -25,7 +38,36 @@ export function DeliveryRemittanceHistoryCard({
 }) {
   const remittanceColumns = useMemo<ColumnDef<RemittanceRow, unknown>[]>(
     () => [
-      { id: "remittanceNumber", header: "رقم السند", accessorFn: (r) => r.remittanceNumber ?? "—", meta: { kind: "code" }, cell: ({ row }) => row.original.remittanceNumber ?? "—" },
+      {
+        id: "remittanceNumber",
+        header: "رقم السند",
+        accessorFn: (r) => r.remittanceNumber ?? "—",
+        meta: { kind: "code" },
+        cell: ({ row }) => {
+          const reversed = Boolean(row.original.isReversed);
+          return (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className={cn("font-mono", reversed && "line-through text-muted-foreground")}>
+                {row.original.remittanceNumber ?? "—"}
+              </span>
+              {reversed && (
+                <span className="rounded border border-destructive/35 bg-destructive/10 px-1.5 py-0.5 text-2xs font-bold text-destructive">
+                  معكوس
+                </span>
+              )}
+            </div>
+          );
+        },
+      },
+      {
+        id: "companyStatementNumber",
+        header: "كشف الشركة",
+        accessorFn: (r) => r.companyStatementNumber ?? "—",
+        meta: { kind: "code" },
+        cell: ({ row }) => (
+          <span className="font-mono text-xs">{row.original.companyStatementNumber || "—"}</span>
+        ),
+      },
       {
         id: "receivedAt",
         header: "التاريخ",
@@ -35,11 +77,58 @@ export function DeliveryRemittanceHistoryCard({
       },
       { id: "collectedTotal", header: "إجمالي التحصيل", accessorFn: (r) => fmt(r.collectedTotal), meta: { kind: "money" }, cell: ({ row }) => fmt(row.original.collectedTotal) },
       {
+        id: "feesTotal",
+        header: "أجور واستقطاعات",
+        accessorFn: (r) => {
+          const ext = r as RemittanceRow & ExtendedRemittanceFields;
+          const totalDed = round2(D(r.feesTotal ?? 0).plus(D(ext.deductionsTotal ?? 0)));
+          return totalDed.gt(0) ? fmt(totalDed.toFixed(2)) : "—";
+        },
+        meta: { kind: "money" },
+        cell: ({ row }) => {
+          const ext = row.original as RemittanceRow & ExtendedRemittanceFields;
+          const totalDed = round2(
+            D(row.original.feesTotal ?? 0).plus(D(ext.deductionsTotal ?? 0)),
+          );
+          return (
+            <span className="tabular-nums text-muted-foreground">
+              {totalDed.gt(0) ? fmt(totalDed.toFixed(2)) : "—"}
+            </span>
+          );
+        },
+      },
+      {
         id: "netRemitted",
         header: "صافي التوريد",
         accessorFn: (r) => fmt(r.netRemitted),
         meta: { kind: "money" },
-        cell: ({ row }) => <span className="font-bold text-money-positive">{fmt(row.original.netRemitted)}</span>,
+        cell: ({ row }) => {
+          const reversed = Boolean(row.original.isReversed);
+          const netD = round2(D(row.original.netRemitted ?? 0));
+          const cashD =
+            row.original.cashReceived != null
+              ? round2(D(row.original.cashReceived))
+              : netD;
+          const cardD = round2(D(Math.max(0, netD.minus(cashD).toNumber())));
+          const tenderBadge =
+            netD.gt(0) && cardD.gt(0)
+              ? cashD.gt(0)
+                ? "مقسّم (نقدي + بطاقة)"
+                : "بطاقة"
+              : null;
+          return (
+            <div className="space-y-0.5">
+              <span className={cn("font-bold", reversed ? "line-through text-muted-foreground" : "text-money-positive")}>
+                {fmt(row.original.netRemitted)}
+              </span>
+              {tenderBadge && (
+                <span className="block text-2xs font-medium text-muted-foreground">
+                  {tenderBadge}
+                </span>
+              )}
+            </div>
+          );
+        },
       },
       {
         id: "shortfallTotal",
@@ -61,38 +150,52 @@ export function DeliveryRemittanceHistoryCard({
         id: "print",
         header: "المستند",
         enableSorting: false,
-        cell: ({ row }) => (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-8 gap-1.5 px-2 text-xs"
-            disabled={!row.original.remittanceNumber}
-            title={
-              row.original.remittanceNumber
-                ? "إعادة طباعة لقطة سند التوريد"
-                : "لا يوجد رقم سند قابل للطباعة"
-            }
-            onClick={() =>
-              printRemittanceReceipt(partyName, {
-                remittanceNumber: row.original.remittanceNumber,
-                collectedTotal: row.original.collectedTotal,
-                feesTotal: row.original.feesTotal,
-                netRemitted: row.original.netRemitted,
-                shortfallTotal: row.original.shortfallTotal,
-                cashReceived: row.original.cashReceived,
-                receivedAt: row.original.receivedAt as unknown as string,
-                branchId: row.original.branchId,
-                shiftId: row.original.shiftId,
-                receivedByName: row.original.receivedByName,
-                copy: { kind: "REPRINT", reason: "طلب إعادة طباعة من سجل التوريدات" },
-              })
-            }
-          >
-            <Printer aria-hidden className="size-3.5" />
-            إعادة طباعة
-          </Button>
-        ),
+        cell: ({ row }) => {
+          const ext = row.original as RemittanceRow & ExtendedRemittanceFields;
+          const reversed = Boolean(row.original.isReversed);
+          return (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 gap-1.5 px-2 text-xs"
+              disabled={!row.original.remittanceNumber}
+              title={
+                row.original.remittanceNumber
+                  ? "إعادة طباعة لقطة سند التوريد"
+                  : "لا يوجد رقم سند قابل للطباعة"
+              }
+              onClick={() =>
+                printRemittanceReceipt(partyName, {
+                  remittanceNumber: row.original.remittanceNumber,
+                  companyStatementNumber: row.original.companyStatementNumber,
+                  isReversed: reversed,
+                  collectedTotal: row.original.collectedTotal,
+                  feesTotal: row.original.feesTotal,
+                  deductionsTotal: ext.deductionsTotal,
+                  feeTopupPaid: ext.feeTopupPaid,
+                  netRemitted: row.original.netRemitted,
+                  shortfallTotal: row.original.shortfallTotal,
+                  cashReceived: row.original.cashReceived,
+                  cashRemitted: ext.cashRemitted,
+                  cardRemitted: ext.cardRemitted,
+                  cardReference: ext.cardReference,
+                  paymentMethod: ext.paymentMethod,
+                  cashBucket: ext.cashBucket,
+                  payments: ext.payments,
+                  receivedAt: row.original.receivedAt as unknown as string,
+                  branchId: row.original.branchId,
+                  shiftId: row.original.shiftId,
+                  receivedByName: row.original.receivedByName,
+                  copy: { kind: "REPRINT", reason: "طلب إعادة طباعة من سجل التوريدات" },
+                })
+              }
+            >
+              <Printer aria-hidden className="size-3.5" />
+              إعادة طباعة
+            </Button>
+          );
+        },
       },
     ],
     [partyName],

@@ -130,7 +130,7 @@ describe("resolvePromotionForLine — قواعد الحلّ", () => {
 
   it("P5: خصم AMOUNT أكبر من سعر الوحدة يُقصر إلى سعر الوحدة", async () => {
     await withTx(async (tx) => {
-      await createPromotion(tx, { name: "خصم كبير", type: "AMOUNT", discountAmount: "999", scope: "ALL", effectiveFrom: "2026-01-01" }, 1);
+      await createPromotion(tx, { name: "خصم كبير", type: "AMOUNT", discountAmount: "999", scope: "ALL", allowBelowCost: true, effectiveFrom: "2026-01-01" }, 1);
     });
     const r = await withTx((tx) => resolvePromotionForLine(tx, {
       branchId: 1, customerTier: "RETAIL", productId: 1, variantId: 1, categoryId: 1,
@@ -365,6 +365,7 @@ describe("منظومة الأنواع الـ 6 والتحقق السلطوي و�
         type: "FIXED_PRICE",
         fixedPrice: "15.00",
         scope: "ALL",
+        allowBelowCost: true,
         effectiveFrom: "2026-01-01",
       }, 1),
     );

@@ -121,7 +121,12 @@ export function useInvoiceReceiptPrinter(
     }
   }
   function printAuthorizedReceiptData(rec: ReceiptBrowserData, reprint = false) {
-    return printAuthorizedDocument(rec.invoiceId ?? 0, "THERMAL", reprint, () => printReceipt(rec));
+    return printAuthorizedDocument(
+      rec.invoiceId ?? 0,
+      "THERMAL",
+      reprint,
+      () => printReceipt(rec, reprint ? { openDrawer: false } : {}),
+    );
   }
   function printAuthorizedReceipt(rec: Receipt, reprint = false) {
     return printAuthorizedReceiptData(buildBrandedReceipt(rec), reprint);

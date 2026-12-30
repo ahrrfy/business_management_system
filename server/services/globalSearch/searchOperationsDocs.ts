@@ -13,6 +13,8 @@ import { phoneSuffix10 } from "../../lib/phone";
 import type { SearchKind, SearchResult } from "./types";
 import { formatDate } from "./helpers";
 import { stripDocPrefix } from "@shared/documentNumber";
+import { canonicalizeTrackingRef, trackingCoreKey } from "@shared/barcodeScanner";
+import { sqlTrackingCoreKey } from "../delivery/trackingRefPolicy";
 
 const ONLINE_ORDER_STATUS_AR: Record<string, string> = {
   PENDING: "بانتظار التجهيز",
@@ -151,9 +153,13 @@ export async function searchDeliveryConsignments(
   }
 
   const stripped = stripDocPrefix(query.trim());
+  const trackingQuery = canonicalizeTrackingRef(query);
+  const trackingCore = trackingCoreKey(query);
   const sfx = phoneSuffix10(query);
   const like_ = `%${escLike(query)}%`;
   const prefixLike = `${escLike(query)}%`;
+  const trackingPrefixLike = trackingQuery ? `${escLike(trackingQuery)}%` : prefixLike;
+  const trackingCorePrefixLike = trackingCore ? `${escLike(trackingCore)}%` : prefixLike;
   const isShortNumericDoc = kind === "DOC_NUMBER" && /^\d{1,7}$/.test(query);
 
   if (kind === "PHONE") {
@@ -163,13 +169,29 @@ export async function searchDeliveryConsignments(
         sql`${deliveryConsignments.recipientPhone} LIKE ${sfxTail} ESCAPE '!'`,
         sql`${customers.phone} LIKE ${sfxTail} ESCAPE '!'`,
         sql`${customers.whatsapp} LIKE ${sfxTail} ESCAPE '!'`,
+        trackingQuery ? eq(deliveryConsignments.externalTrackingRef, trackingQuery) : undefined,
+        trackingCore
+          ? eq(sqlTrackingCoreKey(deliveryConsignments.externalTrackingRef), trackingCore)
+          : undefined,
       ),
     );
   } else if (kind === "BARCODE" || kind === "DOC_NUMBER") {
     const docConds = [
       eq(deliveryConsignments.consignmentNumber, query),
       sql`${deliveryConsignments.consignmentNumber} LIKE ${prefixLike} ESCAPE '!'`,
+      trackingQuery ? eq(deliveryConsignments.externalTrackingRef, trackingQuery) : undefined,
+      trackingQuery
+        ? sql`${deliveryConsignments.externalTrackingRef} LIKE ${trackingPrefixLike} ESCAPE '!'`
+        : undefined,
+      trackingCore
+        ? eq(sqlTrackingCoreKey(deliveryConsignments.externalTrackingRef), trackingCore)
+        : undefined,
     ];
+    if (trackingCore && trackingCore.length >= 2) {
+      docConds.push(
+        sql`${sqlTrackingCoreKey(deliveryConsignments.externalTrackingRef)} LIKE ${trackingCorePrefixLike} ESCAPE '!'`,
+      );
+    }
     if (isShortNumericDoc) {
       docConds.push(sql`${deliveryConsignments.consignmentNumber} LIKE ${`%-${escLike(query)}`} ESCAPE '!'`);
     }
@@ -185,7 +207,19 @@ export async function searchDeliveryConsignments(
     const textConds = [
       sql`${deliveryConsignments.consignmentNumber} LIKE ${prefixLike} ESCAPE '!'`,
       sql`${deliveryConsignments.recipientName} LIKE ${like_} ESCAPE '!'`,
+      trackingQuery ? eq(deliveryConsignments.externalTrackingRef, trackingQuery) : undefined,
+      trackingQuery
+        ? sql`${deliveryConsignments.externalTrackingRef} LIKE ${trackingPrefixLike} ESCAPE '!'`
+        : undefined,
+      trackingCore
+        ? eq(sqlTrackingCoreKey(deliveryConsignments.externalTrackingRef), trackingCore)
+        : undefined,
     ];
+    if (trackingCore && trackingCore.length >= 2) {
+      textConds.push(
+        sql`${sqlTrackingCoreKey(deliveryConsignments.externalTrackingRef)} LIKE ${trackingCorePrefixLike} ESCAPE '!'`,
+      );
+    }
     if (sfx) {
       const sfxTail = `%${escLike(sfx)}`;
       textConds.push(sql`${deliveryConsignments.recipientPhone} LIKE ${sfxTail} ESCAPE '!'`);
@@ -193,10 +227,21 @@ export async function searchDeliveryConsignments(
     conds.push(or(...textConds));
   }
 
+  const sqlExactMatch = or(
+    eq(deliveryConsignments.consignmentNumber, query),
+    stripped !== query ? eq(deliveryConsignments.consignmentNumber, stripped) : undefined,
+    trackingQuery ? eq(deliveryConsignments.externalTrackingRef, trackingQuery) : undefined,
+  );
+  const sqlCoreMatch = trackingCore
+    ? eq(sqlTrackingCoreKey(deliveryConsignments.externalTrackingRef), trackingCore)
+    : undefined;
+  const sqlPriorityRank = sql<number>`CASE WHEN ${sqlExactMatch ?? sql`FALSE`} THEN 0 WHEN ${sqlCoreMatch ?? sql`FALSE`} THEN 1 ELSE 2 END`;
+
   const rows = await db
     .select({
       id: deliveryConsignments.id,
       consignmentNumber: deliveryConsignments.consignmentNumber,
+      externalTrackingRef: deliveryConsignments.externalTrackingRef,
       recipientName: deliveryConsignments.recipientName,
       recipientPhone: deliveryConsignments.recipientPhone,
       customerName: customers.name,
@@ -206,22 +251,33 @@ export async function searchDeliveryConsignments(
     .from(deliveryConsignments)
     .leftJoin(customers, eq(customers.id, deliveryConsignments.endCustomerId))
     .where(and(...conds))
-    .orderBy(desc(deliveryConsignments.id))
+    .orderBy(sqlPriorityRank, desc(deliveryConsignments.id))
     .limit(limit);
 
   return rows.map((r) => {
-    const isExact =
+    const refLower = canonicalizeTrackingRef(r.externalTrackingRef).toLowerCase();
+    const isExactDoc =
       r.consignmentNumber === query ||
       (stripped !== query && r.consignmentNumber === stripped);
+    const isExactTracking =
+      Boolean(trackingQuery && refLower && refLower === trackingQuery.toLowerCase());
+    const isCoreTracking =
+      Boolean(!isExactTracking && trackingCore && r.externalTrackingRef && trackingCoreKey(r.externalTrackingRef) === trackingCore);
     const statusLabel = PARCEL_STATUS_AR[r.parcelStatus ?? ""] ?? r.parcelStatus ?? "";
     return {
       type: "DELIVERY_CONSIGNMENT" as const,
       id: Number(r.id),
       title: r.consignmentNumber,
-      subtitle: [r.recipientName || r.customerName || "طرد توصيل", r.recipientPhone].filter(Boolean).join(" · "),
+      subtitle: [
+        r.recipientName || r.customerName || "طرد توصيل",
+        r.recipientPhone,
+        r.externalTrackingRef ? `بوليصة: ${r.externalTrackingRef}` : null,
+      ]
+        .filter(Boolean)
+        .join(" · "),
       meta: `تحصيل: ${r.codAmount} د.ع${statusLabel ? ` · ${statusLabel}` : ""}`,
       route: `/delivery?tab=followup&q=${encodeURIComponent(r.consignmentNumber)}`,
-      rank: isExact ? 0 : kind === "PHONE" ? 1 : 2,
+      rank: isExactDoc || isExactTracking ? 0 : isCoreTracking || kind === "PHONE" ? 1 : 2,
     };
   });
 }

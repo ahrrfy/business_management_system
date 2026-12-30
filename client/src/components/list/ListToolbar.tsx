@@ -160,7 +160,7 @@ export function ListToolbar<T>({
   // تُنشئ صفوفاً إضافية فوق البيانات، والإجراءات الأقل تكراراً داخل قائمة «المزيد».
   const hasFilterSection = Boolean(search || quickFilters || filters || activeFilterCount > 0 || onResetFilters);
   const showResetButton = onResetFilters && (activeFilterCount > 0 || Boolean(search?.value.trim()));
-  const hasSecondaryActions = Boolean(onImport || onRefresh || exportSpec || onPrint || secondaryActions?.length);
+  const hasSecondaryActions = Boolean(onImport || onRefresh || exportSpec || secondaryActions?.length);
 
   return (
     <div className="flex flex-col gap-1.5" data-operational-toolbar>
@@ -245,6 +245,19 @@ export function ListToolbar<T>({
             ))}
           {actions}
           {children}
+          {onPrint && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 gap-1.5"
+              disabled={printDisabled}
+              onClick={() => onPrint()}
+            >
+              <Printer aria-hidden className="size-4" />
+              {printLabel}
+            </Button>
+          )}
           {hasSecondaryActions && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -286,12 +299,6 @@ export function ListToolbar<T>({
                     <FileSpreadsheet aria-hidden className="size-4" />
                     {exporting ? "جارٍ التحضير…" : "تصدير CSV"}
                     {willExportPartial && <span className="ms-auto text-2xs text-[var(--sem-warn)]">الصفحة الحالية</span>}
-                  </DropdownMenuItem>
-                )}
-                {onPrint && (
-                  <DropdownMenuItem disabled={printDisabled} onSelect={() => onPrint()}>
-                    <Printer aria-hidden className="size-4" />
-                    {printLabel}
                   </DropdownMenuItem>
                 )}
               </DropdownMenuContent>

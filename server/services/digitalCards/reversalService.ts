@@ -30,6 +30,7 @@ import {
   digitalWallets,
   invoices,
   invoiceItems,
+  shifts,
 } from "../../../drizzle/schema";
 import type { DB, Tx } from "../../db";
 import { withTx, type Actor } from "../tx";
@@ -96,7 +97,7 @@ async function prelockCashReversal(
   lockPrepaidWallets: boolean,
 ): Promise<{ branchId: number; customerId: number | null; walletIds: Set<number> }> {
   const [previewInvoice] = await tx
-    .select({ branchId: invoices.branchId, customerId: invoices.customerId })
+    .select({ branchId: invoices.branchId, customerId: invoices.customerId, shiftId: invoices.shiftId })
     .from(invoices)
     .where(eq(invoices.id, input.invoiceId))
     .limit(1);
@@ -128,12 +129,33 @@ async function prelockCashReversal(
   }
 
   if (!input.refund || input.refund.method === "CASH") {
-    if (input.refund?.method === "CASH" && input.refund.cashBucket === "DRAWER" && input.refund.shiftId) {
-      await lockCashSourceForUpdate(tx, {
-        branchId,
-        cashBucket: "DRAWER",
-        shiftId: input.refund.shiftId,
-      });
+    if (input.refund?.method === "CASH" && input.refund.cashBucket === "DRAWER") {
+      let drawerShiftId = input.refund.shiftId ?? (previewInvoice.shiftId != null ? Number(previewInvoice.shiftId) : null);
+      if (drawerShiftId != null) {
+        const [invShift] = await tx
+          .select({ id: shifts.id, status: shifts.status, branchId: shifts.branchId })
+          .from(shifts)
+          .where(eq(shifts.id, drawerShiftId))
+          .limit(1);
+        if (!invShift || invShift.status !== "OPEN" || Number(invShift.branchId) !== branchId) {
+          drawerShiftId = null;
+        }
+      }
+      if (drawerShiftId == null) {
+        const openShifts = await tx
+          .select({ id: shifts.id, userId: shifts.userId })
+          .from(shifts)
+          .where(and(eq(shifts.branchId, branchId), eq(shifts.status, "OPEN")));
+        const own = openShifts.find((s) => Number(s.userId) === actor.userId);
+        drawerShiftId = own ? Number(own.id) : openShifts.length === 1 ? Number(openShifts[0]!.id) : null;
+      }
+      if (drawerShiftId != null) {
+        await lockCashSourceForUpdate(tx, {
+          branchId,
+          cashBucket: "DRAWER",
+          shiftId: drawerShiftId,
+        });
+      }
     } else {
       await lockCashSourceForUpdate(tx, { branchId, cashBucket: "TREASURY" });
     }
@@ -446,7 +468,18 @@ export async function approveReversal(
   const details = await lockDetails(tx, input.invoiceId, input.detailIds);
   const sell = sumMoney(details.map((d) => d.sellPriceSnapshot));
   const share = sumMoney(details.map((d) => d.providerShareSnapshot));
-  const cashRefund = money(context.amount);
+  const effectiveTender: DigitalRefundTender = input.refund ?? { method: "CASH" };
+  if (effectiveTender.method === "CUSTOMER_CREDIT" && inv.customerId == null) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تعذّر إصدار إشعار دائن لحساب العميل",
+        why: "الفاتورة غير مرتبطة بعميل مسجّل لترحيل الرصيد الدائن إليه",
+        doThis: "اختر ردّ المبلغ نقداً أو على البطاقة بحسب وسيلة القبض الأصلية",
+      }),
+    });
+  }
+  const cashRefund = effectiveTender.method === "CUSTOMER_CREDIT" ? money(0) : money(context.amount);
   const returnAmount = money(context.returnAmount ?? sell);
   const invoiceHeader = await persistInvoiceHeaderAfterDigitalRefund(tx, inv, returnAmount, cashRefund, context.fullyReturned === true);
 
@@ -462,7 +495,7 @@ export async function approveReversal(
       reversedCost: share,
       kind: "REVERSED",
       context,
-      refund: input.refund ?? { method: "CASH" },
+      refund: effectiveTender,
     },
     actor,
   );
@@ -828,7 +861,18 @@ export async function lossRefund(
   const reason = details[0]?.lossRefundReason ?? "";
   const sell = sumMoney(details.map((d) => d.sellPriceSnapshot));
   const share = sumMoney(details.map((d) => d.providerShareSnapshot));
-  const cashRefund = money(context.amount);
+  const effectiveTender: DigitalRefundTender = input.refund ?? { method: "CASH" };
+  if (effectiveTender.method === "CUSTOMER_CREDIT" && inv.customerId == null) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تعذّر إصدار إشعار دائن لحساب العميل",
+        why: "الفاتورة غير مرتبطة بعميل مسجّل لترحيل الرصيد الدائن إليه",
+        doThis: "اختر ردّ المبلغ نقداً أو على البطاقة بحسب وسيلة القبض الأصلية",
+      }),
+    });
+  }
+  const cashRefund = effectiveTender.method === "CUSTOMER_CREDIT" ? money(0) : money(context.amount);
   const returnAmount = money(context.returnAmount ?? sell);
   const invoiceHeader = await persistInvoiceHeaderAfterDigitalRefund(tx, inv, returnAmount, cashRefund, context.fullyReturned === true);
 
@@ -845,7 +889,7 @@ export async function lossRefund(
       reversedCost: money(0),
       kind: "LOSS_REFUND",
       context,
-      refund: input.refund ?? { method: "CASH" },
+      refund: effectiveTender,
     },
     actor,
   );
@@ -925,7 +969,15 @@ export async function reversibleDetails(db: DB, invoiceId: number, branchId?: nu
     const context = await invoiceDigitalRefundContext(tx, { invoiceId, detailIds: quote.detailIds, kind: quote.kind, reason: "استعلام تسوية الرد" }, quote.actor, "PREVIEW");
     const [evidence] = await tx.select({ refundId: digitalRefundPayments.id, method: digitalRefundPayments.method, reference: digitalRefundPayments.normalizedReference,
       status: digitalRefundPayments.status, reservationExpiresAt: digitalRefundPayments.reservationExpiresAt }).from(digitalRefundPayments).where(eq(digitalRefundPayments.operationKey, context.operationKey)).limit(1);
-    return { amount: context.amount, originalMethod: context.originalMethod, detailIds: context.detailIds, kind: quote.kind, evidence: evidence ?? null };
+    return {
+      amount: context.amount,
+      originalMethod: context.originalMethod,
+      customerId: context.customerId ?? null,
+      openDrawerShiftId: context.openDrawerShiftId ?? null,
+      detailIds: context.detailIds,
+      kind: quote.kind,
+      evidence: evidence ?? null,
+    };
   }) : null;
   const pendingRefunds = await db.select({ status: digitalRefundPayments.status, detailIds: digitalRefundPayments.detailIds, method: digitalRefundPayments.method,
     reference: digitalRefundPayments.normalizedReference, amount: digitalRefundPayments.amount, reason: digitalRefundPayments.reason }).from(digitalRefundPayments)

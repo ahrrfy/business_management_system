@@ -5,6 +5,7 @@ import { qrCodeSvg, qrCodeDataUrl } from "./qr";
 import type { BarcodeSet } from "@shared/barcodeTypes";
 import { CAIRO_FONT, CO, FONT_ORIGIN, logoUrl, openPrintWindow, type PrintWindowOptions } from "./brand";
 import { formatPaymentMethodPrintHtml, isCardPaymentMethod } from "./cardBrandLogos";
+import { getActivePrintDesign } from "./printDesignStore";
 
 /** بندٌ مركّب لإيصال 80مم: الاسم مستقل عن سطر الكمية/السعر والإجمالي. */
 export interface PrintItemBlock {
@@ -132,25 +133,34 @@ function drawImage(
   y: number,
   w: number,
   h: number,
+  preserveAspect = false,
 ): Promise<void> {
   return new Promise((resolve) => {
     const img = new Image();
-    if (/^https?:\/\//i.test(src)) img.crossOrigin = "anonymous";
-    const timer = setTimeout(resolve, 250);
+    const isHttp = /^https?:\/\//i.test(src);
+    if (isHttp) img.crossOrigin = "anonymous";
+    const timer = setTimeout(resolve, 1500);
     img.onload = () => {
       clearTimeout(timer);
       try {
-        if (!/^data:/i.test(src) && typeof document !== "undefined") {
+        if (isHttp && typeof document !== "undefined") {
           const probe = document.createElement("canvas");
           probe.width = 1;
           probe.height = 1;
           const probeCtx = probe.getContext("2d");
-          if (probeCtx) {
+          if (probeCtx && typeof probeCtx.getImageData === "function") {
             probeCtx.drawImage(img, 0, 0, 1, 1);
             probeCtx.getImageData(0, 0, 1, 1);
           }
         }
-        ctx.drawImage(img, x, y, w, h);
+        if (preserveAspect && img.naturalWidth > 0 && img.naturalHeight > 0) {
+          const scale = Math.min(w / img.naturalWidth, h / img.naturalHeight);
+          const dw = Math.round(img.naturalWidth * scale);
+          const dh = Math.round(img.naturalHeight * scale);
+          ctx.drawImage(img, x + Math.round((w - dw) / 2), y + Math.round((h - dh) / 2), dw, dh);
+        } else {
+          ctx.drawImage(img, x, y, w, h);
+        }
       } catch { /* تخطي آمن عند غياب ترويسة CORS لمنع تلويث Canvas الرئيسي */ }
       resolve();
     };
@@ -168,10 +178,11 @@ function drawImage(
  * async: تحتاج لتوليد QR SVG قبل بناء HTML.
  */
 export async function docToHtml(doc: PrintDoc): Promise<string> {
+  const paperMm = getActivePrintDesign().thermal80.paperWidthMm === 58 ? 58 : 80;
   const showBrandHeader = doc.includeBrandHeader !== false;
   const brandHeaderHtml = showBrandHeader
     ? `<header style="text-align:center;padding:2px 0 6px;border-bottom:2px solid #000;margin-bottom:6px">
-        <img src="${esc(logoUrl())}" style="width:44px;height:44px;object-fit:contain;margin-bottom:2px;filter:grayscale(100%) contrast(1000%)" alt="" onerror="this.style.display='none'">
+        <img src="${esc(logoUrl())}" style="width:44px;height:44px;object-fit:contain;margin-bottom:2px;filter:grayscale(100%) contrast(1.15)" alt="" onerror="this.style.display='none'">
         <div style="font-size:17px;font-weight:900;line-height:1.15;color:#000">${esc(CO.short)}</div>
         <div style="font-size:12px;font-weight:800;color:#000;margin-top:1px">${esc(CO.subtitle)}</div>
         <div style="font-size:9.5px;font-weight:800;color:#000;margin-top:2px;line-height:1.3">${esc(CO.name)}<br>${esc(CO.address)}</div>
@@ -194,7 +205,11 @@ export async function docToHtml(doc: PrintDoc): Promise<string> {
                 const val = m.slice(colonIdx + 1).trim();
                 const isPayment = /طريقة الدفع|طريقة الصرف|طريقة الاسترداد|الطريقة/.test(label);
                 const isCardVal = isPayment && isCardPaymentMethod(val);
-                const isPhone = !isCardVal && (label.includes("هاتف") || /^[0-9+\s-]+$/.test(val));
+                const isPhone =
+                  !isCardVal &&
+                  (label.includes("هاتف") ||
+                    /^[0-9+\s-]+$/.test(val) ||
+                    /^https?:\/\//i.test(val));
                 const renderedVal = isCardVal
                   ? formatPaymentMethodPrintHtml(val, esc, { heightPx: 14 })
                   : htmlLines(val);
@@ -317,9 +332,9 @@ export async function docToHtml(doc: PrintDoc): Promise<string> {
   return `<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><title>${esc(doc.title)}</title>
 ${CAIRO_FONT}
 <style>
-@page{size:80mm auto;margin:0}
+@page{size:${paperMm}mm auto;margin:0}
 *,*::before,*::after{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-body{font-family:'Cairo',sans-serif;width:80mm;max-width:80mm;margin:0;padding:2mm;box-sizing:border-box;font-size:11.5px;color:#000;line-height:1.4;direction:rtl;word-break:normal;overflow-wrap:normal;background:#fff}
+body{font-family:'Cairo',sans-serif;width:${paperMm}mm;max-width:${paperMm}mm;margin:0;padding:2mm;box-sizing:border-box;font-size:11.5px;color:#000;line-height:1.4;direction:rtl;word-break:normal;overflow-wrap:normal;background:#fff}
 table.receipt-grid{width:100%;border-collapse:collapse;border:1.5px solid #000;margin:3px 0;table-layout:fixed}
 table.receipt-grid th{border:1px solid #000;font-size:11.5px;font-weight:900;padding:3px 2px;background:#000;color:#fff}
 table.receipt-grid td{padding:3px 2px;font-size:11px;font-weight:800;vertical-align:top;border:1px solid #000;overflow-wrap:anywhere;word-break:break-word}
@@ -386,7 +401,10 @@ async function ensureFonts(): Promise<void> {
  * رسم المستند على Canvas وتحويله إلى نقطية ESC/POS.
  * async: تحتاج لتحميل صور QR وCode128 على Canvas.
  */
-export async function docToRaster(doc: PrintDoc, widthPx = 576): Promise<Raster | null> {
+export async function docToRaster(
+  doc: PrintDoc,
+  widthPx = getActivePrintDesign().thermal80.paperWidthMm === 58 ? 384 : 576,
+): Promise<Raster | null> {
   if (typeof document === "undefined") return null;
   await ensureFonts();
   const canvas = document.createElement("canvas");
@@ -501,7 +519,7 @@ export async function docToRaster(doc: PrintDoc, widthPx = 576): Promise<Raster 
   let rawBarcode: ReturnType<typeof code128Svg> | null = null;
   if (doc.barcodeSet) {
     try {
-      rawBarcode = code128Svg(doc.barcodeSet.barcode128, { moduleWidth: 2, height: 60, showText: false });
+      rawBarcode = code128Svg(doc.barcodeSet.barcode128, { moduleWidth: 2, height: 60, showText: true });
     } catch {
       // باركود غير صالح لا يُسقط بقية التذكرة؛ QR والنص يظلان قابلين للطباعة.
     }
@@ -594,7 +612,7 @@ export async function docToRaster(doc: PrintDoc, widthPx = 576): Promise<Raster 
 
   if (showBrandHeader) {
     try {
-      await drawImage(ctx, logoUrl(), (widthPx - BRAND_LOGO_SIZE) / 2, y, BRAND_LOGO_SIZE, BRAND_LOGO_SIZE);
+      await drawImage(ctx, logoUrl(), (widthPx - BRAND_LOGO_SIZE) / 2, y, BRAND_LOGO_SIZE, BRAND_LOGO_SIZE, true);
     } catch { /* تدهور سلس */ }
     y += BRAND_LOGO_SIZE + 8;
     drawLines(brandShortLines, "900 34px Cairo, sans-serif", 40, widthPx / 2, "center");
@@ -671,7 +689,7 @@ export async function docToRaster(doc: PrintDoc, widthPx = 576): Promise<Raster 
   }
 
   const img = ctx.getImageData(0, 0, widthPx, height);
-  return imageDataToRaster({ width: widthPx, height, data: img.data });
+  return imageDataToRaster({ width: widthPx, height, data: img.data }, 160);
 }
 
 export function printHtml(html: string, options?: PrintWindowOptions): boolean {

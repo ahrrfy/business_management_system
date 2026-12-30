@@ -1,5 +1,6 @@
 // دورة حياة الأصل بعد الإنشاء: تسليم عهدة + تسجيل/إنهاء صيانة.
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { and, eq, isNull } from "drizzle-orm";
 import { accountingEntries, accrualObligationEvents, accrualObligations, assetCustodyLog, assetMaintenance, employees, expenses, fixedAssets, suppliers } from "../../../drizzle/schema";
 import { extractInsertId } from "../../lib/insertId";
@@ -22,8 +23,26 @@ export async function handoverCustody(assetId: number, employeeId: number, note:
   const today = toDateStr();
   await withTx(async (tx) => {
     const a = await loadForUpdate(tx, assetId, scope);
-    if (a.status === "disposed") throw new Error("لا يمكن تسليم عهدة أصل مُستبعَد");
-    if (a.custodianId === employeeId) throw new Error("الأصل بعهدة هذا الموظف أصلاً");
+    if (a.status === "disposed" || a.status === "retired") {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "لا يمكن تسليم عهدة أصل مستبعد أو خارج الخدمة",
+          why: `حالة الأصل الحالية هي (${a.status}) ولا يُسلَّم بعهدة موظف بعد إخراجه من الخدمة`,
+          doThis: "اختر أصلاً نشطاً أو صحّح مستند الإخراج أولاً إذا أُخرج الأصل بالخطأ",
+        }),
+      });
+    }
+    if (a.custodianId === employeeId) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "الأصل بعهدة هذا الموظف أصلاً",
+          why: "الموظف المختار هو صاحب العهدة الحالي لهذا الأصل",
+          doThis: "اختر موظفاً آخر لنقل العهدة إليه",
+        }),
+      });
+    }
 
     // فحص حالة الموظف وفرعه ضمن المعاملة (FK يضمن وجود الصفّ فقط، لا حالته).
     const [emp] = await tx
@@ -32,12 +51,35 @@ export async function handoverCustody(assetId: number, employeeId: number, note:
       .where(eq(employees.id, employeeId))
       .for("update")
       .limit(1);
-    if (!emp) throw new Error("الموظف غير موجود");
+    if (!emp) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "الموظف غير موجود",
+          why: `لم يُعثر على سجل الموظف رقم #${employeeId}`,
+          doThis: "حدّث قائمة الموظفين واختر موظفاً نشطاً",
+        }),
+      });
+    }
     if (emp.status !== "active") {
-      throw new Error("لا يمكن تسليم عهدة لموظف ليس على رأس العمل");
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "لا يمكن تسليم عهدة لموظف ليس على رأس العمل",
+          why: `حالة الموظف الوظيفية الحالية هي (${emp.status})`,
+          doThis: "اختر موظفاً نشطاً على رأس العمل لتسليمه العهدة",
+        }),
+      });
     }
     if (a.branchId != null && (emp.branchId == null || Number(a.branchId) !== Number(emp.branchId))) {
-      throw new Error("لا يمكن تسليم عهدة لموظف من فرع مختلف عن فرع الأصل");
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "لا يمكن تسليم عهدة لموظف من فرع مختلف عن فرع الأصل",
+          why: "فرع الأصل لا يطابق فرع الموظف المختار",
+          doThis: "انقل الأصل إلى فرع الموظف أولاً أو اختر موظفاً من نفس فرع الأصل",
+        }),
+      });
     }
 
     await tx
@@ -101,7 +143,16 @@ export async function addMaintenance(assetId: number, m: MaintenanceInput, actor
     if (cost.gt(0) && branchId !== previewBranchId) {
       throw new TRPCError({ code: "CONFLICT", message: "تغيّر فرع الأصل أثناء تسجيل الصيانة — أعد المحاولة" });
     }
-    if (a.status === "disposed") throw new Error("لا يمكن تسجيل صيانة لأصل مُستبعَد");
+    if (a.status === "disposed" || a.status === "retired") {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "لا يمكن تسجيل صيانة لأصل مستبعد أو خارج الخدمة",
+          why: `حالة الأصل الحالية هي (${a.status}) وقد أُلغي الاعتراف به`,
+          doThis: "اعكس مستند الإخراج أولاً إذا أُخرج الأصل بالخطأ قبل تسجيل صيانة",
+        }),
+      });
+    }
     const maintDate = m.maintDate ?? toDateStr();
     const [existing] = await tx
       .select({ id: assetMaintenance.id, requestPayloadHash: assetMaintenance.requestPayloadHash })
@@ -276,10 +327,8 @@ export async function addMaintenance(assetId: number, m: MaintenanceInput, actor
       });
       paymentApproved = await finalizeOwnerSystemVoucherTx(tx, request.receiptId, actor);
     }
-    // الأصل قيد الصيانة الآن (إن لم يكن مُستبعَداً).
-    if (a.status !== "retired") {
-      await tx.update(fixedAssets).set({ status: "maintenance" }).where(eq(fixedAssets.id, assetId));
-    }
+    // الأصل قيد الصيانة الآن (المستبعد وخارج الخدمة مرفوضان مسبقاً أعلاه).
+    await tx.update(fixedAssets).set({ status: "maintenance" }).where(eq(fixedAssets.id, assetId));
   });
   // ن-٢-هـ: إشعارُ المُعتمِدين مركزيّ في createSystemPaymentRequestTx (tx.ts.enqueuePostCommit).
   const asset = await getAsset(assetId, scope);
@@ -329,7 +378,16 @@ export async function returnFromMaintenance(assetId: number, actor: Actor) {
   const scope = companyBranchScope(actor);
   await withTx(async (tx) => {
     const a = await loadForUpdate(tx, assetId, scope);
-    if (a.status !== "maintenance") throw new Error("الأصل ليس في حالة صيانة");
+    if (a.status !== "maintenance") {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "الأصل ليس في حالة صيانة",
+          why: `حالة الأصل الحالية هي (${a.status}) ولا يمكن إعادته من الصيانة`,
+          doThis: "حدّث سجل الأصل للتحقق من حالته الحالية",
+        }),
+      });
+    }
     await tx.update(fixedAssets).set({ status: "active" }).where(eq(fixedAssets.id, assetId));
   });
   return getAsset(assetId, scope);

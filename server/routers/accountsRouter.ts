@@ -8,6 +8,7 @@ import { chartOfAccounts, listAccounts } from "../services/accountsService";
 import {
   createManualJournal,
   listManualJournals,
+  reverseManualJournalTx,
 } from "../services/accounting/manualJournalService";
 import { journalWriteProcedure, reportViewerProcedure, router } from "../trpc";
 import { withTx } from "../services/tx";
@@ -41,8 +42,8 @@ export const accountsRouter = router({
     .input(
       z
         .object({
-          from: z.string().optional(),
-          to: z.string().optional(),
+          from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "تاريخ البداية يجب أن يكون YYYY-MM-DD").optional(),
+          to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "تاريخ النهاية يجب أن يكون YYYY-MM-DD").optional(),
           branchId: z.number().int().positive().optional(),
           limit: z.number().int().min(1).max(200).optional(),
           offset: z.number().int().min(0).optional(),
@@ -127,7 +128,7 @@ export const accountsRouter = router({
             userId: ctx.user.id,
             branchId: effectiveBranchId,
             role: ctx.user.role as RoleKey,
-            isOwner: ctx.user.role === "admin" || (ctx.user as { isOwner?: boolean }).isOwner === true,
+            isOwner: (ctx.user as { isOwner?: boolean }).isOwner === true,
           },
           {
             user: ctx.user,
@@ -135,5 +136,49 @@ export const accountsRouter = router({
           },
         );
       });
+    }),
+
+  /** عكس قيد يومية يدوي مُرحّل بقيد مرآة متوازن مع الحفاظ على مسار التدقيق والذمم الفرعية */
+  reverseManualJournal: journalWriteProcedure
+    .input(
+      z.object({
+        journalId: z.number().int().positive(),
+        entryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "تاريخ قيد العكس يجب أن يكون بصيغة YYYY-MM-DD"),
+        reason: z.string().trim().min(5, "سبب العكس مطلوب (5 أحرف على الأقل)").max(500),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const canCross = ctx.canCrossBranches ?? canCrossBranches(ctx.user);
+      const userBranchId =
+        ctx.scopedBranchId ?? (ctx.user.branchId != null ? Number(ctx.user.branchId) : null);
+      if (!canCross && userBranchId == null) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "لا يمكن عكس القيد لعدم وجود فرع مسند",
+            why: "حسابك غير مرتبط بفرع ولا يملك صلاحية عبور الفروع.",
+            doThis: "اطلب من المالك أو مدير النظام إسناد فرع لحسابك ثم أعد المحاولة.",
+          }),
+        });
+      }
+      return reverseManualJournalTx(
+        {
+          journalId: input.journalId,
+          entryDate: input.entryDate,
+          reason: input.reason,
+          branchScopeId: userBranchId,
+          canCrossBranches: canCross,
+        },
+        {
+          userId: ctx.user.id,
+          branchId: userBranchId,
+          role: ctx.user.role as RoleKey,
+          isOwner: (ctx.user as { isOwner?: boolean }).isOwner === true,
+        },
+        {
+          user: ctx.user,
+          req: ctx.req,
+        },
+      );
     }),
 });

@@ -27,7 +27,7 @@ import {
   cancelDeliveryAssignmentInTx,
   type HeldFeeDisposition,
 } from "../cancellation";
-import { declareConsignmentReturn } from "../declaredReturn";
+import { declareConsignmentReturn, retractDeclaredReturn } from "../declaredReturn";
 import { reassignDeliveryConsignment } from "../parties";
 import {
   dispatchInvoiceShipmentInTx,
@@ -55,7 +55,7 @@ import { physicalHandoverConsignmentIdsTx } from "../handoverEvidence";
 export interface WorkflowAssignmentInput {
   source: WorkflowDispatchSource;
   branchId?: number;
-  action: "cancelAssignment" | "reassign" | "declareReturn";
+  action: "cancelAssignment" | "reassign" | "declareReturn" | "retractDeclaredReturn";
   reason: string;
   clientRequestId: string;
   partyId?: number;
@@ -88,7 +88,9 @@ export async function mutateWorkflowAssignment(
             : "delivery.cancelAssignment"
           : input.action === "declareReturn"
             ? "delivery.declareReturn"
-            : preview.relations.fulfillmentRequestId != null &&
+            : input.action === "retractDeclaredReturn"
+              ? "delivery.retractDeclaredReturn"
+              : preview.relations.fulfillmentRequestId != null &&
                 (preview.source.kind === "fulfillmentRequest" ||
                   preview.relations.invoiceId == null)
               ? "delivery.fulfillment.requests.reassign"
@@ -226,6 +228,25 @@ export async function mutateWorkflowAssignment(
             auth.actor,
             { shipmentMember: true },
           );
+      } else if (input.action === "retractDeclaredReturn") {
+        const declaredMembers = members.filter(
+          (m) => m.returnDeclaredAt != null && m.parcelStatus !== "RETURNED" && m.parcelStatus !== "CANCELLED",
+        );
+        if (declaredMembers.length === 0) {
+          throw fulfillmentError("لا يوجد إعلان رجوع مفتوح على هذه الشحنة للتراجع عنه");
+        }
+        for (const member of declaredMembers) {
+          await retractDeclaredReturn(
+            {
+              consignmentId: member.id,
+              reason: input.reason,
+              clientRequestId: `${input.clientRequestId}:${member.id}`,
+            },
+            auth.actor,
+            tx,
+            { shipmentMember: true },
+          );
+        }
       } else if (input.action === "declareReturn") {
         for (const member of members) {
           const rights = await returnCarrierRightsTx(tx, [member.id]);

@@ -195,7 +195,8 @@ function assertBroadcastVarsMapValid(
 export async function createBroadcast(input: CreateBroadcastInput, actor: Actor): Promise<CreateBroadcastResult> {
   const template = await assertMarketingTemplate(input.templateId, requireDb());
   assertBroadcastVarsMapValid(template, input.varsMapJson);
-  const { audienceCount, costEstimate } = await previewAudience(input.segment);
+  const effectiveSegment: SegmentCriteria = { ...input.segment, requireOptIn: true };
+  const { audienceCount, costEstimate } = await previewAudience(effectiveSegment);
   const broadcastId = await withTx(async (tx) => {
     const res = await tx.insert(waBroadcasts).values({
       branchId: input.branchId ?? null,
@@ -204,7 +205,7 @@ export async function createBroadcast(input: CreateBroadcastInput, actor: Actor)
       templateId: input.templateId,
       templateLang: template.language,
       varsMapJson: input.varsMapJson ?? null,
-      segmentJson: input.segment,
+      segmentJson: effectiveSegment,
       broadcastStatus: "DRAFT",
       audienceCount,
       costEstimate,
@@ -258,7 +259,10 @@ export async function updateDraftBroadcast(
 ): Promise<CreateBroadcastResult> {
   const template = await assertMarketingTemplate(input.templateId, requireDb());
   assertBroadcastVarsMapValid(template, input.varsMapJson);
-  const cleanSegment = stripBroadcastSegmentMeta(input.segment) ?? input.segment;
+  const cleanSegment: SegmentCriteria = {
+    ...(stripBroadcastSegmentMeta(input.segment) ?? input.segment),
+    requireOptIn: true,
+  };
   const { audienceCount, costEstimate } = await previewAudience(cleanSegment);
   await withTx(async (tx) => {
     const row = (
@@ -354,7 +358,10 @@ export async function launchBroadcast(broadcastId: number, actor: Actor): Promis
     const tplRow = await assertMarketingTemplate(row.templateId, tx);
     assertBroadcastVarsMapValid(tplRow, row.varsMapJson as Record<string, string> | null);
 
-    const criteria = row.segmentJson as SegmentCriteria;
+    const criteria: SegmentCriteria = {
+      ...(row.segmentJson as SegmentCriteria),
+      requireOptIn: true,
+    };
     assertSegmentBranchMatchesActor(actor, criteria);
     const audienceCount = await resolveSegmentCount(criteria, tx);
     const costEstimate = toDbMoney(money(MARKETING_MSG_COST).mul(audienceCount));
@@ -424,7 +431,10 @@ export async function approveBroadcast(broadcastId: number, actor: Actor): Promi
     const tplRowApprove = await assertMarketingTemplate(row.templateId, tx);
     assertBroadcastVarsMapValid(tplRowApprove, row.varsMapJson as Record<string, string> | null);
 
-    const criteria = row.segmentJson as SegmentCriteria;
+    const criteria: SegmentCriteria = {
+      ...(row.segmentJson as SegmentCriteria),
+      requireOptIn: true,
+    };
     assertSegmentBranchMatchesActor(actor, criteria);
     const audienceCount = await resolveSegmentCount(criteria, tx);
     const costEstimate = toDbMoney(money(MARKETING_MSG_COST).mul(audienceCount));

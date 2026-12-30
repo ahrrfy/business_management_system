@@ -24,10 +24,11 @@ import {
   getPayrollLegalSettingsForUpdate,
 } from "./payrollLegalService";
 import {
-  capPenaltyDeduction,
   countScheduledDaysWithin,
+  effectivePayrollItemGross,
   expandSpans,
   periodAccrualDate,
+  resolvePenaltyDeductionCap,
 } from "./payroll/helpers";
 import { assertPeriodOpen } from "./periodLockService";
 import { withTx } from "./tx";
@@ -510,14 +511,19 @@ export async function getEmployeeAdvanceCapacityTx(
         .minus(legalDeductions),
     ),
   );
-  const unappliedPenaltyDeduction = capPenaltyDeduction(
-    penaltyAbsorbableWage,
-    rawPenalties,
-  );
+  const unappliedPenaltyDeduction = resolvePenaltyDeductionCap({
+    remainingWage: penaltyAbsorbableWage,
+    absorbableWage: penaltyAbsorbableWage,
+    rawPenalty: rawPenalties,
+    enforceTenPercentPenaltyCap: Boolean(legalSettings.enforceTenPercentPenaltyCap),
+  });
 
   const draftItemQuery = tx
     .select({
       gross: payrollItems.gross,
+      snapshotVersion: payrollItems.snapshotVersion,
+      spotBonus: payrollItems.spotBonus,
+      leaveEncashment: payrollItems.leaveEncashment,
       overtime: payrollItems.overtime,
       commission: payrollItems.commission,
       deductions: payrollItems.deductions,
@@ -685,7 +691,7 @@ export async function getEmployeeAdvanceCapacityTx(
         : Decimal.max(
             0,
             round2(
-              money(draftItem.gross)
+              effectivePayrollItemGross(draftItem)
                 .plus(money(draftItem.overtime))
                 .plus(money(draftItem.commission))
                 .minus(wageLeaveDeduction)

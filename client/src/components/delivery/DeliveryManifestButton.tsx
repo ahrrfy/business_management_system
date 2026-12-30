@@ -6,10 +6,12 @@
  * البيانات كلّها موجودة (`inTransit` يقبل partyId)؛ الفجوة عرضٌ فحسب.
  */
 import { useEffect } from "react";
-import { FileText } from "lucide-react";
+import { FileText, Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { trpc } from "@/lib/trpc";
 import { printDeliveryManifest } from "@/lib/printing/deliveryDocs";
+import { printReportDoc } from "@/lib/printing/reportDoc";
+import { D, fmt } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { manifestCanPrint } from "@/lib/deliveryOperations";
 
@@ -111,7 +113,57 @@ export function DeliveryManifestButton({
       }}
     >
       <FileText aria-hidden className="size-3.5" />
-      محضر تسليم مادي ({q.isError ? "تعذر التحميل" : stillLoading ? "…" : count})
+      محضر 80مم ({q.isError ? "تعذر التحميل" : stillLoading ? "…" : count})
+    </Button>
+    <Button
+      type="button"
+      variant={variant}
+      size={size}
+      disabled={disabled || count === 0}
+      className={cn(className)}
+      onClick={() => {
+        if (disabled || count === 0) return;
+        const codSum = rows.reduce((s, r) => s.plus(D(r.codAmount ?? 0)), D(0));
+        const feeSum = rows.reduce((s, r) => s.plus(D((r as { deliveryFee?: string | null }).deliveryFee ?? 0)), D(0));
+        printReportDoc({
+          title: `محضر تسليم طرود — ${partyName}`,
+          orientation: "landscape",
+          headerExtra: [
+            { label: "جهة التوصيل", value: partyName },
+            ...(branchName ? [{ label: "الفرع", value: branchName }] : []),
+          ],
+          columns: [
+            { key: "num", label: "رقم الطرد", align: "center" },
+            { key: "inv", label: "الفاتورة / الطلب", align: "center" },
+            { key: "rec", label: "المستلم" },
+            { key: "phone", label: "الهاتف", align: "center" },
+            { key: "addr", label: "العنوان" },
+            { key: "cod", label: "المطلوب بالباب", align: "left" },
+            { key: "fee", label: "الأجرة", align: "left" },
+          ],
+          rows: rows.map((r) => ({
+            num: r.consignmentNumber,
+            inv: r.orderNumber || r.invoiceNumber || "—",
+            rec: r.recipientName ?? r.customerName ?? "—",
+            phone: r.recipientPhone ?? "—",
+            addr: r.address ?? "—",
+            cod: fmt(r.codAmount ?? 0),
+            fee: fmt((r as { deliveryFee?: string | null }).deliveryFee ?? 0),
+          })),
+          summary: [
+            { label: "عدد الطرود", value: `${rows.length} طرد`, currency: false },
+            { label: "مجموع الأجور", value: fmt(feeSum.toFixed(2)) },
+            { label: "إجمالي التحصيل عند الباب", value: fmt(codSum.toFixed(2)), large: true, bold: true },
+          ],
+          signatures: [
+            { label: "توقيع مسؤول التسليم (المكتبة)" },
+            { label: `توقيع مستلم الطرود (${partyName})` },
+          ],
+        });
+      }}
+    >
+      <Printer aria-hidden className="size-3.5" />
+      محضر A4 ({count})
     </Button>
   {q.isError && (
         <Button

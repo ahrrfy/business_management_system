@@ -4,10 +4,14 @@ import {
   Gift,
   GitCompareArrows,
   History,
+  Printer,
   ReceiptText,
   RotateCcw,
   ShieldCheck,
 } from "lucide-react";
+import { releaseReservedPrintWindow, reservePrintWindow } from "@/lib/printing/brand";
+import { printReportDoc } from "@/lib/printing/reportDoc";
+import { printDoc } from "@/lib/printing/print";
 import { ErrorState, LoadingState } from "@/components/PageState";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { Badge } from "@/components/ui/badge";
@@ -32,7 +36,7 @@ import {
   PURCHASE_REVISION_HEAD_LABELS,
   purchaseOrderEventLabel,
 } from "@shared/purchaseOrderEventType";
-import { fmtDateTime } from "@/lib/date";
+import { fmtBaghdadDateTime, fmtDateTime } from "@/lib/date";
 import { fmtAr, formatQuantity } from "@/lib/money";
 import { trpc } from "@/lib/trpc";
 
@@ -561,7 +565,7 @@ export function PurchaseOrderGovernance({
                 </section>
                 <section className="space-y-2 rounded-md border p-3">
                   <div className="flex items-center gap-2 font-semibold text-sm">
-                    <History aria-hidden className="size-4" /> اذون الاستلام وروابط GRNI المحاسبية
+                    <History aria-hidden className="size-4" /> اذون الاستلام وروابط القيود المحاسبية
                   </div>
                   {(grns.data ?? []).length === 0 ? (
                     <p className="text-xs text-muted-foreground">لا توجد اذون استلام مسجلة بعد.</p>
@@ -571,13 +575,185 @@ export function PurchaseOrderGovernance({
                         <div key={g.id} className="rounded border bg-muted/20 p-2 space-y-1">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <bdi dir="ltr" className="font-mono font-semibold">{g.receiptNumber}</bdi>
-                            <button
-                              type="button"
-                              className="text-primary hover:underline"
-                              onClick={() => setInspectedGrnId(inspectedGrnId === Number(g.id) ? null : Number(g.id))}
-                            >
-                              {inspectedGrnId === Number(g.id) ? "اخفاء القيود" : "عرض قيود GRNI والعكوس"}
-                            </button>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground"
+                                onClick={() => {
+                                  reservePrintWindow();
+                                  const costVisible = g.totalAmount != null;
+                                  void utils.goodsReceiptReversal.get
+                                    .fetch({ goodsReceiptId: Number(g.id) })
+                                    .then((detail) => {
+                                      const rec = detail.receipt;
+                                      const isReversed =
+                                        rec.status === "REVERSED" ||
+                                        ((detail.reversals?.length ?? 0) > 0 &&
+                                          detail.items.length > 0 &&
+                                          detail.items.every(
+                                            (it) =>
+                                              Number(it.reversedBaseQuantity ?? 0) >=
+                                              Number(it.acceptedBaseQuantity ?? it.receivedBaseQuantity ?? 0),
+                                          ));
+                                      const hasReversals =
+                                        isReversed ||
+                                        rec.status === "PARTIALLY_REVERSED" ||
+                                        (detail.reversals?.length ?? 0) > 0;
+                                      const statusAr = isReversed
+                                        ? "معكوس بالكامل — غير نافذ"
+                                        : hasReversals
+                                          ? "معكوس جزئياً"
+                                          : "مثبّت";
+                                      const ok = printReportDoc({
+                                        title: isReversed
+                                          ? "إذن وسند استلام مخزني (معكوس)"
+                                          : "إذن وسند استلام مخزني",
+                                        docNum: rec.receiptNumber,
+                                        docDate: fmtBaghdadDateTime(rec.receivedAt ?? rec.createdAt),
+                                        ...(isReversed
+                                          ? {
+                                              note: "تنبيه رقابي: إذن الاستلام هذا معكوس محاسبياً ومخزنياً ولا يُعدّ سند استلام نافذاً.",
+                                            }
+                                          : {}),
+                                        meta: [
+                                          {
+                                            title: "بيانات الاستلام",
+                                            variant: isReversed ? "gray" : "green",
+                                            fields: [
+                                              { label: "رقم إذن الاستلام", value: rec.receiptNumber },
+                                              { label: "أمر الشراء", value: `#${purchaseOrderId}` },
+                                              { label: "الحالة", value: statusAr },
+                                            ],
+                                          },
+                                        ],
+                                        columns: [
+                                          { key: "item", label: "الصنف" },
+                                          { key: "received", label: "المستلَم", align: "center", numeric: true },
+                                          ...(hasReversals
+                                            ? [{ key: "reversed", label: "المعكوس", align: "center" as const, numeric: true }]
+                                            : []),
+                                          ...(costVisible
+                                            ? [
+                                                { key: "unitCost", label: "تكلفة الوحدة", align: "left" as const, numeric: true },
+                                                { key: "lineTotal", label: "الصافي", align: "left" as const, numeric: true },
+                                              ]
+                                            : []),
+                                        ],
+                                        rows: detail.items.map((it) => ({
+                                          item: [it.productName, it.variantName].filter(Boolean).join(" — "),
+                                          received: formatQuantity(String(it.acceptedBaseQuantity ?? it.receivedBaseQuantity ?? 0)),
+                                          reversed: formatQuantity(String(it.reversedBaseQuantity ?? 0)),
+                                          unitCost: it.unitCostIqd != null ? `${fmtAr(String(it.unitCostIqd))} د.ع` : "—",
+                                          lineTotal: it.netAmount != null ? `${fmtAr(String(it.netAmount))} د.ع` : "—",
+                                        })),
+                                        ...(costVisible && rec.totalAmount != null
+                                          ? {
+                                              summary: [
+                                                {
+                                                  label: isReversed ? "إجمالي الإذن (معكوس)" : "إجمالي الاستلام",
+                                                  value: `${fmtAr(String(rec.totalAmount))} د.ع`,
+                                                  large: true,
+                                                  bold: true,
+                                                },
+                                              ],
+                                            }
+                                          : {}),
+                                        ...(isReversed
+                                          ? {}
+                                          : {
+                                              signatures: [
+                                                { label: "أمين المخزن المستلم" },
+                                                { label: "توقيع المجهز / السائق" },
+                                              ],
+                                            }),
+                                      });
+                                      if (!ok) releaseReservedPrintWindow();
+                                    })
+                                    .catch((err) => {
+                                      releaseReservedPrintWindow();
+                                      notify.err(err);
+                                    });
+                                }}
+                              >
+                                <Printer aria-hidden className="size-3" /> A4
+                              </button>
+                              <button
+                                type="button"
+                                className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground"
+                                onClick={() => {
+                                  reservePrintWindow("width=420,height=760");
+                                  const costVisible = g.totalAmount != null;
+                                  void utils.goodsReceiptReversal.get
+                                    .fetch({ goodsReceiptId: Number(g.id) })
+                                    .then((detail) => {
+                                      const rec = detail.receipt;
+                                      const isReversed =
+                                        rec.status === "REVERSED" ||
+                                        ((detail.reversals?.length ?? 0) > 0 &&
+                                          detail.items.length > 0 &&
+                                          detail.items.every(
+                                            (it) =>
+                                              Number(it.reversedBaseQuantity ?? 0) >=
+                                              Number(it.acceptedBaseQuantity ?? it.receivedBaseQuantity ?? 0),
+                                          ));
+                                      const statusAr = isReversed ? "معكوس — غير نافذ" : "مثبّت";
+                                      return printDoc({
+                                        kind: "receipt",
+                                        title: isReversed ? "سند استلام مخزني (معكوس)" : "سند استلام مخزني",
+                                        subtitle: rec.receiptNumber,
+                                        meta: [
+                                          `رقم الإذن: ${rec.receiptNumber}`,
+                                          `أمر الشراء: #${purchaseOrderId}`,
+                                          `التاريخ: ${fmtBaghdadDateTime(rec.receivedAt ?? rec.createdAt)}`,
+                                          `الحالة: ${statusAr}`,
+                                        ],
+                                        columns: costVisible ? ["الصنف", "الكمية", "التكلفة"] : ["الصنف", "الكمية"],
+                                        rows: detail.items.map((it) => {
+                                          const label = [it.productName, it.variantName].filter(Boolean).join(" — ");
+                                          const qty = formatQuantity(String(it.acceptedBaseQuantity ?? it.receivedBaseQuantity ?? 0));
+                                          return costVisible
+                                            ? [label, qty, it.netAmount != null ? `${fmtAr(String(it.netAmount))} د.ع` : "—"]
+                                            : [label, qty];
+                                        }),
+                                        ...(costVisible && rec.totalAmount != null
+                                          ? {
+                                              totals: [
+                                                {
+                                                  label: isReversed ? "الإجمالي (معكوس)" : "إجمالي الاستلام",
+                                                  value: `${fmtAr(String(rec.totalAmount))} د.ع`,
+                                                  emphasize: true,
+                                                },
+                                              ],
+                                            }
+                                          : {}),
+                                        barcodeSet: { qrPayload: "", barcode128: rec.receiptNumber, displayLabel: rec.receiptNumber },
+                                        footer: isReversed
+                                          ? "مستند معكوس — لا يُعدّ سند استلام مخزني نافذاً"
+                                          : "توقيع أمين المخزن: ____________________",
+                                      });
+                                    })
+                                    .then((res) => {
+                                      if (!res.ok) {
+                                        releaseReservedPrintWindow();
+                                        notify.err("تعذّر الطباعة الحرارية — تحقّق من الطابعة أو مانع النوافذ المنبثقة");
+                                      }
+                                    })
+                                    .catch((err) => {
+                                      releaseReservedPrintWindow();
+                                      notify.err(err);
+                                    });
+                                }}
+                              >
+                                <Printer aria-hidden className="size-3" /> 80مم
+                              </button>
+                              <button
+                                type="button"
+                                className="text-primary hover:underline"
+                                onClick={() => setInspectedGrnId(inspectedGrnId === Number(g.id) ? null : Number(g.id))}
+                              >
+                                {inspectedGrnId === Number(g.id) ? "اخفاء القيود" : "عرض قيود الاستلام والعكوس"}
+                              </button>
+                            </div>
                           </div>
                           {inspectedGrnId === Number(g.id) && grnDetail.data ? (
                             <div className="border-t pt-1.5 space-y-1 text-muted-foreground">
@@ -589,7 +765,7 @@ export function PurchaseOrderGovernance({
                               ))}
                               {(grnDetail.data.accountingLinks ?? []).map((lnk) => (
                                 <div key={lnk.id} className="flex justify-between">
-                                  <span>{lnk.linkType === "GRNI_RECOGNITION" ? "قيد استلام GRNI" : lnk.linkType === "GRNI_REVERSAL" ? "قيد عكس GRNI" : "قيد شراء"} (#{Number(lnk.accountingEntryId)})</span>
+                                  <span>{lnk.linkType === "GRNI_RECOGNITION" ? "قيد استلام مخزني" : lnk.linkType === "GRNI_REVERSAL" ? "قيد عكس استلام" : "قيد شراء"} (#{Number(lnk.accountingEntryId)})</span>
                                   <span dir="ltr">{fmtAr(String(lnk.amount))} د.ع</span>
                                 </div>
                               ))}

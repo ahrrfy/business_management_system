@@ -13,6 +13,7 @@ import { Label } from "@/components/ui/label";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { Checkbox } from "@/components/ui/checkbox";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
+import { TrackingBarcodeInput } from "./TrackingBarcodeInput";
 import { docBarcode } from "@shared/documentNumber";
 import type { WorkflowScanPreview } from "@shared/deliveryWorkflow";
 import { workflowSourceBarcode } from "./workflow/navigation";
@@ -97,7 +98,7 @@ export function CancelDeliveryAssignmentSection({
   const [preview, setPreview] = useState<WorkflowScanPreview | null>(null);
   const [completed, setCompleted] = useState<{
     label: string;
-    action: "cancelAssignment" | "declareReturn" | "reassign";
+    action: "cancelAssignment" | "declareReturn" | "retractDeclaredReturn" | "reassign";
     branchId: number;
     source: { kind: WorkflowScanPreview["source"]["kind"]; id: number };
     consignmentId: number;
@@ -106,7 +107,7 @@ export function CancelDeliveryAssignmentSection({
   const [sourceRaw, setSourceRaw] = useState("");
   const [reason, setReason] = useState("");
   const [mode, setMode] = useState<
-    "cancelAssignment" | "declareReturn" | "reassign"
+    "cancelAssignment" | "declareReturn" | "retractDeclaredReturn" | "reassign"
   >("cancelAssignment");
   const [partyId, setPartyId] = useState("");
   const [assignedUserId, setAssignedUserId] = useState("");
@@ -228,7 +229,17 @@ export function CancelDeliveryAssignmentSection({
     externalRaw.current = scannedBarcode;
     void lookup(scannedBarcode);
   }, [scannedBarcode, lookup]);
-  const action = preview?.actions.find((a) => a.action === mode);
+  const action =
+    mode === "retractDeclaredReturn"
+      ? {
+          action: "retractDeclaredReturn" as const,
+          allowed:
+            Boolean(preview?.relations.consignmentId) &&
+            preview?.summaries.parcel.parcelStatus !== "RETURNED" &&
+            preview?.summaries.parcel.parcelStatus !== "CANCELLED",
+          reason: "الشحنة مستلمة كمرتجع أو ملغاة بالفعل",
+        }
+      : preview?.actions.find((a) => a.action === mode);
   const isAftercare = preview?.relations.aftercareExecutionId != null;
   const openAftercare = () =>
     preview &&
@@ -594,6 +605,15 @@ export function CancelDeliveryAssignmentSection({
                   إعلان الرجوع — دون إثبات استلام
                 </option>
                 <option
+                  value="retractDeclaredReturn"
+                  disabled={
+                    preview.summaries.parcel.parcelStatus === "RETURNED" ||
+                    preview.summaries.parcel.parcelStatus === "CANCELLED"
+                  }
+                >
+                  تراجع عن إعلان الرجوع — إعادة الشحنة للتوصيل
+                </option>
+                <option
                   value="reassign"
                   disabled={
                     !preview.actions.find((item) => item.action === "reassign")
@@ -672,16 +692,11 @@ export function CancelDeliveryAssignmentSection({
                       <Label htmlFor="workflow-reassign-tracking">
                         رقم بوليصة الشركة
                       </Label>
-                      <UnifiedSearchInput
+                      <TrackingBarcodeInput
                         id="workflow-reassign-tracking"
                         value={externalTrackingRef}
                         onChange={setExternalTrackingRef}
-                        onScan={(val) => setExternalTrackingRef(val.trim())}
-                        onSubmit={(val) => setExternalTrackingRef(val.trim())}
                         placeholder="امسح أو أدخل رقم البوليصة"
-                        barcode
-                        debounceMs={0}
-                        dir="ltr"
                         disabled={mutation.isPending}
                       />
                     </div>
@@ -730,7 +745,9 @@ export function CancelDeliveryAssignmentSection({
                       ? "إلغاء الإسناد"
                       : mode === "declareReturn"
                         ? "تسجيل إعلان الرجوع"
-                        : "تأكيد إعادة الإسناد"}
+                        : mode === "retractDeclaredReturn"
+                          ? "تأكيد التراجع عن إعلان الرجوع"
+                          : "تأكيد إعادة الإسناد"}
                 </Button>
                 {onNavigateToDispatchBarcode && (
                   <Button

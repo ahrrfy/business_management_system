@@ -444,13 +444,13 @@ export async function rejectRemittanceRequest(
       }
       return { ...request, replayed: true };
     }
-    if (request.status !== "PENDING") {
+    if (request.status !== "PENDING" && request.status !== "APPROVED") {
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: appErrorMessage({
-          what: "تعذّر رفض الطلب",
-          why: `حالة الطلب ${request.status} — الرفض مسموحٌ لطلبٍ معلَّق (PENDING) فقط`,
-          doThis: "افتح قائمة الطلبات وتحقّق من الحالة — الطلب المعتمد أو المدفوع لا يقبل رفضاً",
+          what: "تعذّر رفض أو إلغاء الطلب",
+          why: `حالة الطلب ${request.status} — لا يُلغى إلا طلب معلّق (PENDING) أو معتمد غير مصروف (APPROVED)`,
+          doThis: "إذا كان الطلب مصروفاً بالفعل فاستخدم مسار ردّ التحويل (returnRemittance)",
         }),
       });
     }

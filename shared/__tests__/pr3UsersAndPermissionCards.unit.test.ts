@@ -14,7 +14,7 @@ import {
   toggleSingleOperationInPolicy,
 } from "../permissionCardsCatalog";
 import { parsePasswordResetToken } from "../../server/services/passwordResetService";
-import { buildCredentialsSlip80mmHtml } from "../../client/src/lib/printing/credentialsSlip80mm";
+import { buildCredentialsSlipDoc } from "../../client/src/lib/printing/credentialsSlip80mm";
 
 describe("Package 3: 10-Card Lossless Permissions Matrix, Live Mirror, Resume Code & 80mm Slip", () => {
   it("maps 100% of delegable operations across the 10 operational domain cards with zero orphans", () => {
@@ -155,10 +155,10 @@ describe("Package 3: 10-Card Lossless Permissions Matrix, Live Mirror, Resume Co
     });
   });
 
-  it("generates an 80mm thermal credentials slip with URL-only QR and explicit destroy warning", () => {
+  it("generates an 80mm thermal credentials slip doc with URL-only QR and explicit destroy warning", () => {
     const sampleFixtureCode = ["fixture", "slip", "token"].join("-");
     const sampleUserHandle = ["staff", "fixture"].join(".");
-    const html = buildCredentialsSlip80mmHtml({
+    const doc = buildCredentialsSlipDoc({
       companyName: "مكتبة الرؤية العربية",
       employeeName: "أحمد علي",
       roleLabel: "موظف استقبال",
@@ -169,13 +169,14 @@ describe("Package 3: 10-Card Lossless Permissions Matrix, Live Mirror, Resume Co
       mustChangePassword: true,
     });
 
-    expect(html).toContain("أحمد علي");
-    expect(html).toContain(sampleUserHandle);
-    expect(html).toContain(sampleFixtureCode);
-    expect(html).toContain("أتلف هذه القصاصة الورقية فوراً");
-    expect(html).toContain("لا يحوي كلمة المرور");
-    // Ensure QR section precedes only URL, never query-string password leakage
-    expect(html).not.toContain(`login?password=${sampleFixtureCode}`);
+    const serialized = JSON.stringify(doc);
+    expect(serialized).toContain("أحمد علي");
+    expect(serialized).toContain(sampleUserHandle);
+    expect(serialized).toContain(sampleFixtureCode);
+    expect(serialized).toContain("أتلف هذه القصاصة الورقية فوراً");
+    expect(serialized).toContain("لا يحوي كلمة المرور");
+    expect(doc.barcodeSet?.qrPayload).toBe("https://erp.alarabiya.online/login");
+    expect(doc.barcodeSet?.qrPayload).not.toContain(sampleFixtureCode);
   });
 
   it("clones legacy permissionsOverride and atomicPermissions into sparse canonical operationPolicy when source lacks saved operationPolicy", () => {

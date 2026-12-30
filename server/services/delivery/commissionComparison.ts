@@ -21,13 +21,14 @@
  *  - **P2 #8/H2 parity**: نستعمل نفس المعاملات التي يستعملها H2 في `fees.ts`:
  *    `computeCourierCommission(rules, {deliveryFee: fee, orderTotal: 0})` — تطابق حسابيّ.
  */
-import { and, asc, eq, gte, isNull, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, isNull, lt, or, sql } from "drizzle-orm";
 import Decimal from "decimal.js";
 import { courierCommissionRules, deliveryConsignments, deliveryParties, invoices } from "../../../drizzle/schema";
 import { getDb } from "../../db";
 import { utcDayStart, utcNextDayStart } from "../businessDay";
 import { money, round2 } from "../money";
 import { computeCourierCommission, type CourierCommissionRuleInput } from "@shared/courierCommission";
+import { loadConsignmentExtraChargesSummaryMap } from "../fulfillment/chargeDelivery";
 
 export interface CommissionComparisonInput {
   scopedBranchId: number | null;
@@ -86,14 +87,25 @@ export async function commissionComparison(
     const rulesRows = await db
       .select()
       .from(courierCommissionRules)
-      .where(or(
-        eq(courierCommissionRules.partyId, Number(p.id)),
-        isNull(courierCommissionRules.partyId),
-      ))
+      .where(
+        and(
+          or(
+            eq(courierCommissionRules.partyId, Number(p.id)),
+            isNull(courierCommissionRules.partyId),
+          ),
+          input.scopedBranchId != null
+            ? or(
+                eq(courierCommissionRules.branchId, input.scopedBranchId),
+                isNull(courierCommissionRules.branchId),
+              )
+            : undefined,
+        ),
+      )
       .orderBy(
         sql`CASE WHEN ${courierCommissionRules.partyId} IS NOT NULL THEN 0 ELSE 1 END`,
         sql`CASE WHEN ${courierCommissionRules.branchId} IS NOT NULL THEN 0 ELSE 1 END`,
-        asc(courierCommissionRules.id),
+        desc(courierCommissionRules.effectiveFrom),
+        desc(courierCommissionRules.id),
       );
     const rulesInput: CourierCommissionRuleInput[] = rulesRows.map((r) => ({
       id: Number(r.id),
@@ -105,13 +117,17 @@ export async function commissionComparison(
       minGuarantee: r.minGuarantee ?? null,
       maxCap: r.maxCap ?? null,
       isActive: !!r.isActive,
+      effectiveFrom: r.effectiveFrom ?? null,
+      effectiveTo: r.effectiveTo ?? null,
     }));
     const hasActiveRule = rulesInput.some((r) => r.isActive);
 
-    // 3) الإرساليّات المُسلَّمة في النافذة (بعزل فرع). لا سطور توريد ⇒ لا تكرار.
+    // 3) الإرساليّات المُسلَّمة التي تتحمل المكتبة أجرتها (SHOP) في النافذة (بعزل فرع).
     const cnConds = [
       eq(deliveryConsignments.partyId, Number(p.id)),
       eq(deliveryConsignments.parcelStatus, "DELIVERED"),
+      eq(deliveryConsignments.feeCollection, "SHOP"),
+      sql`${deliveryConsignments.sourceType} NOT IN ('AFTERCARE_EXECUTION', 'FULFILLMENT_REQUEST')`,
     ];
     if (input.scopedBranchId != null) {
       cnConds.push(eq(deliveryConsignments.branchId, input.scopedBranchId));
@@ -125,6 +141,14 @@ export async function commissionComparison(
     const cns = await db
       .select({
         id: deliveryConsignments.id,
+        branchId: deliveryConsignments.branchId,
+        invoiceId: deliveryConsignments.invoiceId,
+        fulfillmentRequestId: deliveryConsignments.fulfillmentRequestId,
+        status: deliveryConsignments.status,
+        parcelStatus: deliveryConsignments.parcelStatus,
+        returnDeclaredAt: deliveryConsignments.returnDeclaredAt,
+        dispatchedAt: deliveryConsignments.dispatchedAt,
+        courierDeliveredAt: deliveryConsignments.courierDeliveredAt,
         deliveryFee: deliveryConsignments.deliveryFee,
         codAmount: deliveryConsignments.codAmount,
         invoiceTotal: invoices.total,
@@ -136,20 +160,28 @@ export async function commissionComparison(
 
     if (cns.length === 0) continue;
 
+    const extraSummaryMap = await loadConsignmentExtraChargesSummaryMap(db, cns);
     let feesTotal = money(0);
     let commissionTotal = money(0);
     for (const cn of cns) {
-      const fee = money(cn.deliveryFee ?? "0");
+      const fee = round2(money(cn.deliveryFee ?? "0"));
+      const extraNet = extraSummaryMap.get(Number(cn.id))?.extraTotalNet ?? money(0);
       const netOrderTotal = cn.invoiceTotal != null
-        ? Decimal.max(money(cn.invoiceTotal).minus(money(cn.invoiceReturnedTotal ?? "0")), 0)
+        ? Decimal.max(
+            money(cn.invoiceTotal).minus(money(cn.invoiceReturnedTotal ?? "0")),
+            0,
+          ).plus(extraNet)
         : Decimal.max(money(cn.codAmount ?? "0"), 0);
       feesTotal = feesTotal.plus(fee);
       const quote = computeCourierCommission(rulesInput, {
         deliveryFee: Number(fee.toFixed(2)),
         orderTotal: Number(round2(netOrderTotal).toFixed(2)),
+        branchId: Number(cn.branchId),
+        deliveryDate: cn.courierDeliveredAt ?? cn.dispatchedAt,
       });
       if (quote != null) {
-        commissionTotal = commissionTotal.plus(new Decimal(quote.commission));
+        const cappedCommission = Decimal.min(round2(money(quote.commission)), fee);
+        commissionTotal = commissionTotal.plus(cappedCommission);
       } else {
         // بلا قاعدةٍ فعّالة ⇒ العمولة = الأجرة (لا وفر — يعكس السلوك الفعليّ لـH2).
         commissionTotal = commissionTotal.plus(fee);

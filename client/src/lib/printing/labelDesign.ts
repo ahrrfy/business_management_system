@@ -78,9 +78,11 @@ function labelInnerHtml(
   size: LabelSize,
   opts: LabelRenderOpts = {},
 ): string {
+  const lblDesign = getActivePrintDesign().barcodeLabel;
   const L = solveLabelLayout(size, labelContentOf(item), {
     name: opts.showName,
     price: opts.showPrice,
+    digits: lblDesign.showBarcodeText !== false,
   });
 
   // الاسم: تخطيطٌ **منظّم** (اسمٌ أساس بارز + سطر «اللون · القياس · الوحدة» + رمز لون) حين يتّسع
@@ -106,7 +108,6 @@ function labelInnerHtml(
     }
   }
 
-  const lblDesign = getActivePrintDesign().barcodeLabel;
   const bcHtml = L.barcode.show
     ? barcodeBoxHtml(item.barcode, size.widthMm, size.heightMm, L.barcode.heightMm)
     : "";

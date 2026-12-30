@@ -1,5 +1,5 @@
 import { BRAND, CAIRO_FONT, CO, FONT_ORIGIN, esc, logoUrl } from "./brand";
-import { fmtDate } from "../date";
+import { fmtBaghdadDate } from "../date";
 import { qrCodeSvg } from "./qr";
 import { publicStorefrontUrl } from "../siteHosts";
 
@@ -26,16 +26,12 @@ export interface CouponCardData {
 function validDate(value: string | Date | null | undefined) {
   if (!value) return "صالح حتى نفاد/انتهاء الحملة";
   const date = value instanceof Date ? value : new Date(value);
-  const formatted = Number.isNaN(date.getTime()) ? String(value).slice(0, 10) : fmtDate(date);
+  const formatted = Number.isNaN(date.getTime()) ? String(value).slice(0, 10) : fmtBaghdadDate(date);
   return `صالح لغاية ${formatted}`;
 }
 
-function termsAdaptiveStyle(termsText: string): string {
-  const len = termsText.length;
-  if (len > 200) return "font-size:1.1mm;line-height:1.15";
-  if (len > 120) return "font-size:1.25mm;line-height:1.2";
-  if (len > 60) return "font-size:1.4mm;line-height:1.25";
-  return "font-size:1.55mm;line-height:1.3";
+function termsAdaptiveStyle(_termsText: string): string {
+  return "font-size:1.6mm;line-height:1.25;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden";
 }
 
 export async function couponCardsHtml(
@@ -48,7 +44,7 @@ export async function couponCardsHtml(
     const accent = /^#[0-9a-fA-F]{6}$/.test(card.color ?? "") ? card.color! : BRAND.green;
     const trimmedCode = card.code.trim();
     const qrPayload = card.storeUrl?.trim() || publicStorefrontUrl(trimmedCode);
-    const qr = await qrCodeSvg(qrPayload, { size: 220, margin: 1, errorCorrectionLevel: "H", dark: "#000000" });
+    const qr = await qrCodeSvg(qrPayload, { size: 220, margin: 4, errorCorrectionLevel: "H", dark: "#000000" });
     const termsContent = card.terms?.trim() || "يُستخدم وفق شروط العرض، ولمرة واحدة ما لم يُذكر خلاف ذلك.";
     const termsStyle = termsAdaptiveStyle(termsContent);
     return `<article class="coupon" style="--accent:${accent}">

@@ -95,6 +95,7 @@ export interface WorkflowScanPreview {
     name: string | null;
     phone: string | null;
     address: string | null;
+    governorate?: string | null;
   };
   money: {
     currentTotal: string;

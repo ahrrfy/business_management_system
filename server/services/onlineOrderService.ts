@@ -27,7 +27,9 @@ import {
   timingSafeEqual,
 } from "node:crypto";
 import Decimal from "decimal.js";
-import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { normalizeSearchText } from "@shared/searchNormalize";
+import { phoneSuffix10 } from "../lib/phone";
 import { alias } from "drizzle-orm/mysql-core";
 import {
   bundleComponents,
@@ -717,17 +719,37 @@ export async function lockOrCreateOnlineCustomer(
       });
     },
     async () => {
+      const suffix = phoneSuffix10(phone);
+      const phoneMatchCond = suffix
+        ? or(
+            eq(customers.phone, phone),
+            eq(customers.phone2, phone),
+            eq(customers.phone3, phone),
+            eq(customers.whatsapp, phone),
+            sql`RIGHT(REGEXP_REPLACE(COALESCE(${customers.phone}, ''), '[^0-9]', ''), 10) = ${suffix}`,
+            sql`RIGHT(REGEXP_REPLACE(COALESCE(${customers.phone2}, ''), '[^0-9]', ''), 10) = ${suffix}`,
+            sql`RIGHT(REGEXP_REPLACE(COALESCE(${customers.phone3}, ''), '[^0-9]', ''), 10) = ${suffix}`,
+            sql`RIGHT(REGEXP_REPLACE(COALESCE(${customers.whatsapp}, ''), '[^0-9]', ''), 10) = ${suffix}`,
+          )
+        : or(
+            eq(customers.phone, phone),
+            eq(customers.phone2, phone),
+            eq(customers.phone3, phone),
+            eq(customers.whatsapp, phone),
+          );
       const existing = (
         await tx
           .select({ id: customers.id })
           .from(customers)
-          .where(and(eq(customers.phone, phone), isNull(customers.deletedAt)))
+          .where(and(phoneMatchCond, eq(customers.isActive, true), isNull(customers.deletedAt)))
+          .orderBy(desc(customers.id))
           .limit(1)
           .for("update")
       )[0];
       if (existing) return Number(existing.id);
       const inserted = await tx.insert(customers).values({
         name,
+        searchNorm: normalizeSearchText(name) || null,
         phone,
         customerType: "فرد",
         defaultPriceTier: RETAIL,

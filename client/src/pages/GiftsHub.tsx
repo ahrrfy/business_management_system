@@ -5,10 +5,11 @@ import { DataTable } from "@/components/data-table/DataTable";
 // GIFT_OUT + حوكمة SOD: فوق العتبة/غير المدير ⇒ اعتماد مدير آخر). القراءة/الكتابة خلف مفتاح `gifts`.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { confirm as confirmDialog } from "@/lib/confirm";
-import { ArrowDownToLine, ArrowUpFromLine, BarChart3, Check, Gift, Megaphone, MessageCircle, Plus, Printer, RotateCcw, Trash2, X } from "lucide-react";
+import { ArrowDownToLine, ArrowUpFromLine, BarChart3, Check, CreditCard, Gift, Megaphone, MessageCircle, Plus, Printer, RotateCcw, Trash2, X } from "lucide-react";
 import { ReverseGiftDialog } from "@/components/gifts/ReverseGiftDialog";
+import { DigitalQuickIssuanceDialog } from "@/components/digitalCards/DigitalQuickIssuanceDialog";
 import { ACTION_LABELS } from "@shared/actionLabels";
-import { hasModuleAccess } from "@shared/permissions";
+import { canIssueDigitalGiftOrExpense, hasModuleAccess } from "@shared/permissions";
 import { PageHeader } from "@/components/PageHeader";
 import { RowActions } from "@/components/list/RowActions";
 import { FilterField } from "@/components/list";
@@ -17,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { MoneyInput } from "@/components/form/MoneyInput";
+import { fmtBaghdadDate } from "@/lib/date";
 import { D, fmt, formatQuantity } from "@/lib/money";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -38,8 +40,10 @@ import SupplierPicker from "@/components/vouchers/SupplierPicker";
 import CustomerPicker from "@/components/CustomerPicker";
 import { ProductSearchBar } from "@/components/invoice/ProductSearchBar";
 import type { InvoiceLine } from "@/components/invoice/types";
+import { releaseReservedPrintWindow, reservePrintWindow } from "@/lib/printing/brand";
 import { printGiftVoucherA4 } from "@/lib/printing/giftVoucher";
 import { printReportDoc } from "@/lib/printing/reportDoc";
+import { printDoc } from "@/lib/printing/print";
 import { buildGiftMessage, openWhatsApp } from "@/lib/whatsapp";
 
 type Mode = "list" | "in" | "out" | "report" | "campaigns";
@@ -79,7 +83,11 @@ export default function GiftsHub() {
   const legacyWrite = hasModuleAccess(role, override, "gifts", "FULL");
   const canReceive = digitalAccess.can("gifts.receiveInbound", legacyWrite);
   const canGive = digitalAccess.can("gifts.createOutbound", legacyWrite);
-  const canWrite = canReceive || canGive;
+  const canGiveDigital = digitalAccess.can(
+    "gifts.createDigitalOutbound",
+    Boolean(me.data?.isOwner) || canIssueDigitalGiftOrExpense(role, override),
+  );
+  const canWrite = canReceive || canGive || canGiveDigital;
   const canApprove = digitalAccess.can("gifts.approveGift", elevated) && digitalAccess.can("gifts.get");
   const canCampaigns = digitalAccess.can("gifts.campaignList", legacyWrite);
   const canCreateCampaign = digitalAccess.can("gifts.campaignCreate", elevated);
@@ -256,6 +264,7 @@ export default function GiftsHub() {
   // نطاق gifts.get المستعمَل للطباعة/الإشعار — سند الهدية لا يحمل حقول تكلفة أصلاً).
   const [approvingId, setApprovingId] = useState<number | null>(null);
   const [reversingGift, setReversingGift] = useState<{ id: number; giftNumber: string; direction: "OUT" | "IN" } | null>(null);
+  const [digitalGiftOpen, setDigitalGiftOpen] = useState(false);
   const approvePreviewQ = digitalAccess.query("gifts.get", trpc.gifts.get.useQuery({ giftId: approvingId! }, { enabled: digitalAccess.can("gifts.get") && (approvingId != null) }));
   // و-١: إلغاء طلبٍ معلَّق — المخرج الثاني الذي كان مفقوداً (كان الاعتماد وحده). صفر أثرٍ ماليّ.
   const cancelGift = trpc.gifts.cancelGift.useMutation({
@@ -285,20 +294,119 @@ export default function GiftsHub() {
   });
 
   async function printGift(giftId: number) {
+    reservePrintWindow();
     try {
       const g = await utils.gifts.get.fetch({ giftId });
-      await printGiftVoucherA4({
+      const ok = printGiftVoucherA4({
         giftNumber: g.giftNumber,
         direction: g.direction,
-        createdAt: g.createdAt ? new Date(g.createdAt as unknown as string).toISOString().slice(0, 10) : "",
+        createdAt: fmtBaghdadDate(g.createdAt),
+        status: g.status,
+        statusLabel: STATUS_AR[g.status] ?? g.status,
         giftType: g.giftType,
         reason: g.reason,
         partyName: g.partyName,
-        lines: g.lines.map((l) => ({ productName: l.productName, sku: l.sku, unit: l.unitName, quantity: Number(l.quantity) })),
+        lines: g.lines.map((l) => ({
+          productName: l.productName,
+          sku: l.sku,
+          unit: l.unitName,
+          quantity: Number(l.quantity),
+          providerReference: (l as { providerReference?: string | null }).providerReference ?? null,
+          studentName: (l as { studentName?: string | null }).studentName ?? null,
+          studentPhone: (l as { studentPhone?: string | null }).studentPhone ?? null,
+          subscriptionDurationDays: (l as { subscriptionDurationDays?: number | null }).subscriptionDurationDays ?? null,
+          expiresAt: (l as { expiresAt?: string | null }).expiresAt ?? null,
+        })),
       });
+      if (!ok) {
+        releaseReservedPrintWindow();
+        notify.err("تعذّر فتح نافذة الطباعة — تحقّق من مانع النوافذ المنبثقة");
+      }
     } catch (e) {
+      releaseReservedPrintWindow();
       notify.err(e);
     }
+  }
+
+  async function printGiftThermal(giftId: number) {
+    reservePrintWindow("width=420,height=760");
+    try {
+      const g = await utils.gifts.get.fetch({ giftId });
+      const isIn = g.direction === "IN";
+      const isApprovedOrDelivered = g.status === "APPROVED" || g.status === "DELIVERED";
+      const statusLabel = STATUS_AR[g.status] ?? g.status;
+      const res = await printDoc({
+        kind: "opening",
+        title: isIn ? "إيصال هدية واردة" : "إيصال هدية مجانية",
+        ...(!isApprovedOrDelivered ? { subtitle: `${statusLabel} — غير نافذ للتسليم` } : {}),
+        meta: [
+          `رقم السند: ${g.giftNumber}`,
+          `التاريخ: ${fmtBaghdadDate(g.createdAt)}`,
+          `الحالة: ${statusLabel}`,
+          `${isIn ? "المورّد" : "العميل"}: ${g.partyName || "—"}`,
+          ...(g.giftType ? [`النوع: ${g.giftType}`] : []),
+          ...(g.reason ? [`السبب: ${g.reason}`] : []),
+        ],
+        columns: ["الصنف", "الوحدة", "الكمية"],
+        rows: g.lines.map((l) => [l.productName, l.unitName, formatQuantity(l.quantity)]),
+        footer: isApprovedOrDelivered
+          ? `هدية مجانية — بلا قيمة بيعية ولا يترتّب عليها أي دفع.\n${isIn ? "توقيع أمين المخزن المستلم" : "توقيع المستلم"}: ____________________`
+          : `حالة السند: ${statusLabel} — لا يُعدّ سند تسليم أو استلام نافذاً.`,
+      });
+      if (!res.ok) {
+        releaseReservedPrintWindow();
+        notify.err("تعذّر الطباعة الحرارية — تحقّق من الطابعة أو مانع النوافذ المنبثقة");
+      }
+    } catch (e) {
+      releaseReservedPrintWindow();
+      notify.err(e);
+    }
+  }
+
+  function printGiftsCampaigns() {
+    const campRows = allCampaigns.data ?? [];
+    if (campRows.length === 0) return;
+    const ok = printReportDoc({
+      title: "حملات الهدايا الترويجية",
+      notifyOnBlock: false,
+      columns: [
+        { key: "name", label: "الاسم" },
+        { key: "status", label: "الحالة", align: "center" },
+        { key: "range", label: "المدى" },
+        ...(digitalAccess.costVisible() ? [{ key: "budget", label: "المُنفق / الميزانية", align: "left" as const, numeric: true }] : []),
+      ],
+      rows: campRows.map((c) => ({
+        name: c.name,
+        status: c.status === "ACTIVE" ? "نشطة" : "مغلقة",
+        range: `${fmtBaghdadDate(c.startDate)} → ${fmtBaghdadDate(c.endDate)}`,
+        budget: c.spent == null ? "—" : `${fmt(c.spent)}${c.budgetCost ? ` / ${fmt(c.budgetCost)}` : " (بلا سقف)"}`,
+      })),
+      emptyText: "لا حملات مسجّلة.",
+    });
+    if (!ok) notify.err("تعذّر فتح نافذة الطباعة — تحقّق من مانع النوافذ المنبثقة");
+  }
+
+  function printGiftsSummaryReport() {
+    const d = report.data;
+    if (!d) return;
+    const ok = printReportDoc({
+      title: "تقرير الهدايا والمجانيات",
+      headerExtra: [{ label: "الفترة", value: `${repFrom || "البداية"} — ${repTo || "اليوم"}` }],
+      columns: [
+        { key: "section", label: "البُعد" },
+        { key: "label", label: "البند" },
+        { key: "count", label: "العدد", align: "center", numeric: true },
+        { key: "cost", label: "التكلفة", align: "left", numeric: true },
+      ],
+      rows: [
+        ...d.summary.map((x) => ({ section: "الملخّص", label: x.direction === "IN" ? "وارد" : "صادر", count: String(x.count), cost: fmt(x.totalCost) })),
+        ...d.byType.map((x) => ({ section: "حسب النوع", label: x.giftType || "—", count: String(x.count), cost: fmt(x.totalCost) })),
+        ...d.byCreator.map((x) => ({ section: "حسب المُنشئ", label: x.userName || "—", count: String(x.count), cost: fmt(x.totalCost) })),
+        ...d.byCustomer.map((x) => ({ section: "حسب العميل", label: x.customerName || "—", count: String(x.count), cost: fmt(x.totalCost) })),
+      ],
+      emptyText: "لا بيانات في هذه الفترة.",
+    });
+    if (!ok) notify.err("تعذّر فتح نافذة الطباعة — تحقّق من مانع النوافذ المنبثقة");
   }
 
   async function shareGift(giftId: number) {
@@ -430,6 +538,20 @@ export default function GiftsHub() {
                     منح هدية صادرة
                   </Button>
                 </>
+              ) : null}
+              {canGiveDigital ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    resetForm();
+                    setReqId(crypto.randomUUID());
+                    setDigitalGiftOpen(true);
+                  }}
+                >
+                  <CreditCard aria-hidden className="me-1 size-4" />
+                  إهداء كرت / اشتراك رقمي
+                </Button>
               ) : null}
               {canReports ? (
                 <Button size="sm" variant="outline" onClick={() => setMode("report")}>
@@ -615,8 +737,10 @@ export default function GiftsHub() {
                           gate: digitalAccess.canonical ? undefined : { roles: ["manager"], module: "gifts", level: "FULL" },
                           onSelect: () => setReversingGift({ id: Number(r.id), giftNumber: String(r.giftNumber), direction: r.direction as "OUT" | "IN" }),
                         },
-                        { key: "print", kind: "print", label: "طباعة السند", icon: Printer, hidden: !digitalAccess.can("gifts.get"),
-                        gate: digitalAccess.canonical ? undefined : { module: "gifts", level: "READ" }, onSelect: () => printGift(Number(r.id)) },
+                        { key: "print", kind: "print", label: "سند A4", icon: Printer, hidden: !digitalAccess.can("gifts.get"),
+                        gate: digitalAccess.canonical ? undefined : { module: "gifts", level: "READ" }, onSelect: () => void printGift(Number(r.id)) },
+                        { key: "print-80mm", kind: "print", label: "إيصال 80مم", icon: Printer, hidden: !digitalAccess.can("gifts.get"),
+                        gate: digitalAccess.canonical ? undefined : { module: "gifts", level: "READ" }, onSelect: () => void printGiftThermal(Number(r.id)) },
                         { key: "share", kind: "other", label: "إشعار واتساب", icon: MessageCircle, hidden: !digitalAccess.can("gifts.get") || (!r.supplierName && !r.customerName), gate: digitalAccess.canonical ? undefined : { module: "gifts", level: "READ" }, onSelect: () => shareGift(Number(r.id)) },
                       ]}
                     />
@@ -731,6 +855,11 @@ export default function GiftsHub() {
               <Label htmlFor="gift-rep-to">إلى</Label>
               <Input id="gift-rep-to" type="date" value={repTo} onChange={(e) => setRepTo(e.target.value)} className="h-9 w-40" />
             </div>
+            {report.data && canReports && digitalAccess.costVisible() && (
+              <Button variant="outline" size="sm" onClick={printGiftsSummaryReport}>
+                <Printer aria-hidden className="size-4" /> طباعة التقرير A4
+              </Button>
+            )}
           </div>
           {report.isLoading ? (
             <div className="py-6 text-center text-muted-foreground">{ACTION_LABELS.loading}</div>
@@ -745,9 +874,19 @@ export default function GiftsHub() {
         </div>
       ) : mode === "campaigns" ? (
         <div className="space-y-4 rounded-lg border p-4">
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Megaphone aria-hidden className="size-4" />
-            حملة بميزانيّة (اختياريّة) تُفرَض تلقائياً: تجاوزها يُعلِّق الهدية لاعتماد مدير آخر حتى لو كان المُنشئ مديراً.
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm text-muted-foreground">
+              <Megaphone aria-hidden className="size-4" />
+              حملة بميزانيّة (اختياريّة) تُفرَض تلقائياً: تجاوزها يُعلِّق الهدية لاعتماد مدير آخر حتى لو كان المُنشئ مديراً.
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={(allCampaigns.data ?? []).length === 0}
+              onClick={printGiftsCampaigns}
+            >
+              <Printer aria-hidden className="size-4" /> طباعة الحملات A4
+            </Button>
           </div>
 
           {canCreateCampaign ? (
@@ -1004,6 +1143,13 @@ export default function GiftsHub() {
           </div>
         </div>
       )}
+
+      <DigitalQuickIssuanceDialog
+        open={digitalGiftOpen}
+        onOpenChange={setDigitalGiftOpen}
+        initialMode="GIFT"
+        hideModeSelector
+      />
     </div>
   );
 }

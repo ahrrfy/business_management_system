@@ -15,6 +15,7 @@ import {
   reconcileExchange,
   rejectPendingExchangeDeposit,
   reverseExchangeTransaction,
+  sellUsdAtExchange,
   setExchangeActive,
   settleSupplierViaExchange,
   updateExchangeHouse,
@@ -178,6 +179,14 @@ export const exchangeRouter = router({
         try {
           const res = await depositToExchange({ ...input, branchId }, actorOf(ctx, branchId));
           await logAudit(ctx, { action: "exchange.deposit", entityType: "exchangeTransaction", entityId: res.txnId, newValue: { exchangeHouseId: input.exchangeHouseId, amount: input.amount, currency: input.currency } });
+          if (input.currency === "USD" && res.autoApproved) {
+            await logAudit(ctx, {
+              action: "exchange.approveDeposit",
+              entityType: "exchangeTransaction",
+              entityId: res.txnId,
+              newValue: { txnNumber: res.txnNumber, status: "ACTIVE", autoApprovedByOwner: true },
+            });
+          }
           return res;
         } catch (e: any) {
           if (isDupEntry(e) && attempt < 2) continue;
@@ -382,10 +391,81 @@ export const exchangeRouter = router({
       return res;
     }),
 
+  sellUsd: treasuryManagerProcedure
+    .use(requireAtomicPermission("treasury.exchange.create"))
+    .input(
+      z.object({
+        exchangeHouseId: z.number().int().positive(),
+        branchId: z.number().int().positive().optional(),
+        usdAmount: moneyStr,
+        exchangeRate: rateStr,
+        notes: z.string().max(500).nullish(),
+        clientRequestId: z.string().min(1).max(80),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const branchId = resolveBranchId(ctx, input.branchId);
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const res = await sellUsdAtExchange({ ...input, branchId }, actorOf(ctx, branchId));
+          await logAudit(ctx, {
+            action: "exchange.sellUsd",
+            entityType: "exchangeTransaction",
+            entityId: res.txnId,
+            newValue: {
+              exchangeHouseId: input.exchangeHouseId,
+              usdAmount: input.usdAmount,
+              exchangeRate: input.exchangeRate,
+              iqdProceeds: res.iqdProceeds,
+              fxDiff: res.fxDiff,
+            },
+          });
+          return res;
+        } catch (e: any) {
+          if (isDupEntry(e) && attempt < 2) continue;
+          throw e;
+        }
+      }
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذّر تسجيل بيع الدولار بسبب تكرار الطلب",
+          why: "حدث تضارب متزامن على رقم حركة الصيرفة أو مفتاح الطلب أثناء التسجيل",
+          doThis: "حدّث كشف الصيرفة للتأكد من عدم تسجيل الحركة ثم أعد المحاولة",
+        }),
+      });
+    }),
+
   statement: treasuryManagerReadProcedure
     .use(requireAtomicPermission("treasury.exchange.statement"))
-    .input(z.object({ exchangeHouseId: z.number().int().positive(), from: ymd.optional(), to: ymd.optional() }))
-    .query(async ({ input }) => getExchangeStatement(input)),
+    .input(
+      z.object({
+        exchangeHouseId: z.number().int().positive(),
+        from: ymd.optional(),
+        to: ymd.optional(),
+        branchId: z.number().int().positive().optional(),
+        limit: z.number().int().min(1).max(2000).optional(),
+      }),
+    )
+    .query(async ({ input, ctx }) => {
+      const canCross = canCrossBranches(ctx.user);
+      const effectiveBranchId = canCross
+        ? (input.branchId ?? null)
+        : ctx.user.branchId != null
+          ? Number(ctx.user.branchId)
+          : null;
+      if (!canCross && input.branchId != null && effectiveBranchId != null && input.branchId !== effectiveBranchId) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "لا يمكن عرض كشف صيرفة لفرع آخر",
+            why: `صلاحيتك محصورة بفرعك المُسنَد (#${effectiveBranchId}) بينما الكشف المطلوب يخص الفرع (#${input.branchId})`,
+            doThis: "اعرض كشف فرعك الحالي أو اطلب من المالك مراجعة كشوفات الفروع الأخرى",
+          }),
+        });
+      }
+      return getExchangeStatement({ ...input, branchId: effectiveBranchId });
+    }),
 
   reconcile: treasuryManagerReadProcedure
     .use(requireAtomicPermission("treasury.exchange.settle"))

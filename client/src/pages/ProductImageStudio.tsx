@@ -104,9 +104,10 @@ export default function ProductImageStudio({
   }, [mockCanManage, userRole, user]);
 
   const exportPerm = useOperationPermission("productStudio.authorizeExport");
+  const autoPublishPerm = useOperationPermission("productStudio.autoPublishOwnCapture");
   const canExport = mockCanManage !== undefined ? mockCanManage : (canManage && exportPerm.allowed);
   const autoPublishStatusQ = trpc.productStudio.autoPublishOwnCapture.useQuery(undefined, {
-    enabled: mockCanManage === undefined && !canManage && Boolean(me.data),
+    enabled: mockCanManage === undefined && !canManage && Boolean(me.data) && autoPublishPerm.allowed,
     staleTime: 30_000,
   });
 

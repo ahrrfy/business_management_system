@@ -46,7 +46,7 @@ import { notify, notifyPrintFailure } from "@/lib/notify";
 import { buildDraftPayload } from "@/components/reception/draftPayloadBuilder";
 import { useReceptionDigitalCheckout } from "@/components/digitalCards/useReceptionDigitalCheckout";
 import { DigitalWorkspaceRecovery, guardDigitalWorkspaceAction, notifyDigitalWorkspaceNotAdmitted, notifyDigitalWorkspaceRefunded } from "@/components/digitalCards/useDurableDigitalSale";
-import { toDigitalPrepareLine } from "@/components/pos/digitalBasket";
+import { buildReceptionDigitalCheckoutPayload } from "@/components/reception/ReceptionDigitalValidation";
 import { trpc } from "@/lib/trpc";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { ReceptionCartDuplicateAlert } from "@/components/reception/ReceptionCartDuplicateAlert";
@@ -271,16 +271,18 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
     onPrepared: setFulfillIntentId,
     onCompleted: (r, command) => {
       const now = new Date();
-      const received = D(r.paymentMethod === "CASH" && D(r.total).eq(command.amount) ? command.tenderedAmount ?? r.paidAmount : r.paidAmount).toNumber();
+      const isCreditDone = r.paymentMethod === "CREDIT";
+      const received = isCreditDone ? 0 : D(r.paymentMethod === "CASH" && D(r.total).eq(command.amount) ? command.tenderedAmount ?? r.paidAmount : r.paidAmount).toNumber();
       const totalNum = D(r.total).toNumber();
+      const unpaidCredit = Math.max(0, D(r.total).minus(r.paidAmount).toNumber());
       const rec: Receipt = {
         invoiceNumber: r.invoiceNumber, invoiceId: r.invoiceId, date: fmtDateTime(now), printDate: fmtDate(now), printTime: fmtTime(now),
         cashierName: me.data?.name ?? undefined, shiftId: r.shiftId, customerName: command.customerName ?? undefined,
         lines: digitalCheckoutReceiptLines(r.receiptLines), total: totalNum, received,
-        change: received > totalNum ? D(received).minus(totalNum).toNumber() : 0, credit: 0, method: r.paymentMethod === "CARD" ? "CARD" : "CASH", cashRounding: D(r.cashRoundingAdjustment).toNumber(), isCredit: false, digitalDetails: r.printDetails,
+        change: received > totalNum ? D(received).minus(totalNum).toNumber() : 0, credit: unpaidCredit, method: r.paymentMethod === "CARD" ? "CARD" : "CASH", cashRounding: D(r.cashRoundingAdjustment).toNumber(), isCredit: isCreditDone || unpaidCredit > 0, digitalDetails: r.printDetails,
       };
       setFulfillIntentId(null);
-      notify.ok("تم إتمام الطلب والبطاقات الرقمية واعتماد الفاتورة");
+      notify.ok(r.consignmentNumber ? `تم إتمام الطلب وإسناد الشحنة ${r.consignmentNumber}` : "تم إتمام الطلب والبطاقات الرقمية واعتماد الفاتورة");
       if (D(r.returnedTotal).gt(0)) notify.warn(`الفاتورة الأصلية ${r.invoiceNumber} مرتبطة بمرتجع؛ افتحها من المبيعات للطباعة بحالتها الحالية`);
       else void printAuthorizedReceipt(rec).then((printed) => {
         if (!printed.ok) notify.warn("تعذّرت الطباعة التلقائية", "حجب المتصفح نافذة الطباعة — الفاتورة محفوظة ويمكن إعادة طباعتها.");
@@ -812,7 +814,8 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
     }
     if(!cart.length&&extraChargeAmount.gt(0)){if(phoneResolution==="CHECKING"||phoneCustomer.isPending)return notify.warn("انتظر اكتمال حسم العميل قبل القبض");if(activeDraftRef.current)return notify.err("أكمل بنود الطلب المحفوظ أو فرغه قبل قبض أجور منفصلة");await extraCheckout.submitOnly({payments:splitPayments??undefined,method,payInput,proof:feePayment.tender,confirmed:splitTender.active||feePayment.confirmed});return;}
     const preparation = await prepareReceptionSubmission({ activeDraftRef, activeDraft, couponCode, phoneResolution, phoneCustomer, couponPreview, method: splitTender.active ? "CASH" : method, cart, shift, setSelKey, offline, connState, orderDelivery: dispatchOrderDelivery, deferred, rawInvoiceDiscountPctD, woInvoiceDiscountD, opts: splitTender.active ? { ...opts, quickFullPay: false } : opts, paidD, payInput: splitPayInput, sumDirectNetD, expectedNowD, paymentReference, mixedRoundEligible, heldD, effectiveGrandD, mixedDeltaD, cashRoundActive, customer, receptionPhone, customerSectionRef, canCreateCustomer });
-    if (!preparation || !shift) return;
+    const isShiftlessDigitalCredit = deferred && !dispatchOrderDelivery && cart.some((c) => c.digital);
+    if (!preparation || (!shift && !isShiftlessDigitalCredit)) return;
     const { hadActiveDraftAtSubmit, hasCustomLines, isReserve, mixedRoundApplied, mixedDeltaAppliedD, printLines, customWithDeposits, effectiveWoDelivery, regularLines, hasGrandShortfall, hasDirectShortfall, appliedPaidD, routeDeliveryToWO, digitalLines, draftAtSubmit, inputPaidD } = preparation;
     const submitUpfrontExtraD = splitAllocation
       ? D(splitAllocation.split.upfrontExtra)
@@ -884,51 +887,31 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
         ? [{ amount: (method === "CASH" ? inputPaidD : appliedPaidD).toFixed(2), method: method as "CASH" | "CARD" | "TRANSFER" | "WALLET", externalPaymentAttemptId: feePayment.tender?.externalPaymentAttemptId, externalPaymentDeviceId: feePayment.tender?.externalPaymentDeviceId }]
         : undefined;
       const feeTenderPayload = heldDelivery > 0 ? feePayment.tender : null;
-      const { directCheckoutPayload: rawDirectPayload, deliveryPayload: rawDeliveryPayload, saleAmount, printAmount, checkoutPaymentMode, hasCarrierInvoice } = buildReceptionCheckoutPayload({ payments: splitPayments ?? singlePaymentLeg, checkoutCharges, upfrontExtraAmount: submitUpfrontExtraD, chargePaymentsOverride: splitChargePayments, heldDelivery: D(heldDelivery).toFixed(2), deliveryFeeTender: feeTenderPayload, goodsExternalPayment:!splitTender.active&&heldDelivery===0&&!submitUpfrontExtraD.gt(0)&&method!=="CASH"&&appliedPaidD.gt(0)?feePayment.tender:null, branchId, cashRoundActive, effectiveGrandD, regularSumRawD, printSumRawD, invoiceDiscountAmountD, saleInvoiceDiscountD, printInvoiceDiscountD, mixedRoundApplied, mixedCarrier, mixedDeltaAppliedD, printLines, customWithDeposits, effectiveWoDelivery, method, paymentReference, channel, channelHandle, receptionPhone, regularLines, orderDelivery: dispatchOrderDelivery, hasGrandShortfall, isReserve, hasDirectShortfall, deferred, customer, shift, customerId, customerName, receiptPhone, appliedPaidD, orderFeeHeldD, routeDeliveryToWO, opts, mgrCredsRef, reqIdRef, effectiveTier, couponCode, freeShippingPromoName });
+      const { directCheckoutPayload: rawDirectPayload, deliveryPayload: rawDeliveryPayload, saleAmount, printAmount, checkoutPaymentMode, hasCarrierInvoice } = buildReceptionCheckoutPayload({ payments: splitPayments ?? singlePaymentLeg, checkoutCharges, upfrontExtraAmount: submitUpfrontExtraD, chargePaymentsOverride: splitChargePayments, heldDelivery: D(heldDelivery).toFixed(2), deliveryFeeTender: feeTenderPayload, goodsExternalPayment:!splitTender.active&&heldDelivery===0&&!submitUpfrontExtraD.gt(0)&&method!=="CASH"&&appliedPaidD.gt(0)?feePayment.tender:null, branchId, cashRoundActive, effectiveGrandD, regularSumRawD, printSumRawD, invoiceDiscountAmountD, saleInvoiceDiscountD, printInvoiceDiscountD, mixedRoundApplied, mixedCarrier, mixedDeltaAppliedD, printLines, customWithDeposits, effectiveWoDelivery, method, paymentReference, channel, channelHandle, receptionPhone, regularLines, orderDelivery: dispatchOrderDelivery, hasGrandShortfall, isReserve, hasDirectShortfall, deferred, customer, shift: shift ?? ({ id: 0 } as any), customerId, customerName, receiptPhone, appliedPaidD, orderFeeHeldD, routeDeliveryToWO, opts, mgrCredsRef, reqIdRef, effectiveTier, couponCode, freeShippingPromoName });
       const deliveryPayload = rawDeliveryPayload && rawDeliveryPayload.feeCollection === "SHOP" && !D(rawDeliveryPayload.fee || 0).gt(0) ? { ...rawDeliveryPayload, fee: undefined } : rawDeliveryPayload;
       const directCheckoutPayload = deliveryPayload !== rawDeliveryPayload ? { ...rawDirectPayload, delivery: deliveryPayload } : rawDirectPayload;
       if (digitalLines.length > 0) {
-        if (!digitalCaptureConfirmed) { notify.err("تحقق من استلام النقد أو نجاح دفع البطاقة فعلاً، ثم أكد القبض قبل إصدار الكروت"); return; }
-        if (method !== "CASH" && method !== "CARD") return;
+        const isDigitalCredit = deferred && !dispatchOrderDelivery && round2(appliedPaidD).eq(0);
+        const isDigitalCod = Boolean(dispatchOrderDelivery);
+        if (!isDigitalCredit && method !== "CASH" && method !== "CARD") return;
+        const effectiveDigitalMethod: "CASH" | "CARD" | "CREDIT" = isDigitalCredit ? "CREDIT" : (method === "CARD" ? "CARD" : "CASH");
+        if (!isDigitalCredit && round2(appliedPaidD).gt(0) && !digitalCaptureConfirmed) {
+          notify.err("تحقق من استلام النقد أو نجاح دفع البطاقة فعلاً، ثم أكد القبض قبل إصدار الكروت");
+          return;
+        }
         try { receptionLabelWin?.close(); } catch { /* noop */ }
-        await digitalCheckout.start({ prepare: {
-          branchId,
-          shiftId: shift.id,
-          clientRequestId: reqIdRef.current,
-          paymentMethod: method,
-          cartFingerprint: reqIdRef.current,
-          customerId: customerId ?? undefined,
-          priceTier: effectiveTier,
-          sourceType: "RECEPTION",
-          sourcePayload: { version: 1, contactName: customerName ?? null, contactPhone: receiptPhone ?? null, cashRoundIQD: method === "CASH" && cashRoundActive },
-          regularLines: regularLines.map((line, index) => {
-            const listWhole = D(line.row.price ?? 0).toDecimalPlaces(0, 4);
-            const listGross = listWhole.times(line.qty);
-            const netLine = round2(D(lineTotal(line)));
-            const discAmt = listGross.gt(netLine) ? round2(listGross.minus(netLine)) : D(0);
-            const promoInfo = officialReceptionPromoInfo(line);
-            const promotionId = promoInfo?.promotionId;
-            const promoDiscount = promoInfo ? (promoInfo.promoDiscountD.gt(discAmt) ? discAmt : promoInfo.promoDiscountD) : D(0);
-            const cashierDiscount = discAmt.gt(promoDiscount) ? round2(discAmt.minus(promoDiscount)) : D(0);
-            const recipeSelections = canCarryReceptionRecipeSelections(line) ? stripRecipeSelectionMeta(line.recipeSelections) : undefined;
-            return {
-              lineKey: `regular:${index}:${line.row.productUnitId}`,
-              variantId: line.row.variantId,
-              productUnitId: line.row.productUnitId,
-              quantity: String(line.qty),
-              unitPriceOverride: listWhole.toFixed(2),
-              ...(discAmt.gt(0) ? { discountAmount: discAmt.toFixed(2) } : {}),
-              ...(promotionId != null ? { promotionId } : {}),
-              ...(promoDiscount.gt(0) ? { promotionDiscount: promoDiscount.toFixed(2) } : {}),
-              ...(cashierDiscount.gt(0) ? { cashierDiscountAmount: cashierDiscount.toFixed(2) } : {}),
-              ...(recipeSelections?.length ? { recipeSelections } : {}),
-            };
+        await digitalCheckout.start(
+          buildReceptionDigitalCheckoutPayload({
+            branchId, shiftId: shift?.id ?? null, clientRequestId: reqIdRef.current, effectiveDigitalMethod,
+            customerId: customerId ?? null, effectiveTier, customerName: customerName ?? null, receiptPhone: receiptPhone ?? null,
+            cashRoundActive, isDigitalCredit, isDigitalCod, appliedPaidD, inputPaidD, heldDelivery,
+            dispatchOrderDelivery, regularLines, digitalLines, digitalCaptureConfirmed, paymentReference,
           }),
-          lines: digitalLines.map((line) => toDigitalPrepareLine(line.digital!)),
-        }, amount: round2(appliedPaidD).toFixed(2), tenderedAmount: round2(inputPaidD).toFixed(2), customerName,
-          captureConfirmed: true, reference: method === "CARD" ? paymentReference.trim() : null });
+          mgrCredsRef.current ?? undefined,
+        );
         return;
       }
+      if (!shift) { notify.err("افتح وردية أولاً"); return; }
 
       // ش٣: طلبٌ محفوظٌ (مسوّدة نشطة) يُثبَّت **من مسوّدته** ذرّياً عبر reception.draftCommit —
       // idempotency ثلاثية (version + FOR UPDATE + commitRequestId الخادمي). قبله «تفريغُ
@@ -1197,9 +1180,15 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
       {/* أربع مناطق حقيقية: تفاصيل أمر الشغل جزء من السلة، فلا نكررها كمرحلة مستقلة. */}
       <ReceptionWorkspaceHeader compactHeader={compactHeader} customerSectionRef={customerSectionRef} canReadChannels={canReadChannels} setShowInbox={setShowInbox} channel={channel} setChannel={setChannel} setChannelHandle={setChannelHandle} channelHandle={channelHandle} phoneCustomer={phoneCustomer} canCreateCustomer={canCreateCustomer} canReadCustomerContext={canReadCustomerContext} effectiveTier={effectiveTier} tierOverride={tierOverride} setTierOverride={setTierOverride} setHydratedAutomaticTier={setHydratedAutomaticTier} setDeferred={setDeferred} clearCouponIfApplied={clearCouponIfApplied} setCustomerContextId={setCustomerContextId} searchWrapRef={searchWrapRef} searchRef={searchRef} search={search} setSearch={setSearch} setShowDrop={setShowDrop} handleSearchScan={handleSearchScan} searchSettled={searchSettled} results={results} addRow={guardedReceptionAddRow} showDrop={showDrop} debounced={debounced} resultsEmpty={resultsEmpty} addManualService={addManualService} canActionRef={canActionRef} setCardsOpen={setCardsOpen} offline={offline} canAction={canAction} headerActionsNode={headerActionsNode} bridge={bridge} testServerPrint={testServerPrint} connectPrinter={connectPrinter} printerReady={printerReady} lastSale={lastSale} setCashDropping={setCashDropping} setClosing={guardedSetClosing} shift={shift} branchId={branchId} me={me} activeDraft={activeDraft} cart={cart} hasDigitalCards={hasDigitalCards} draftPromotionPending={draftPromotionPending} saveDraft={saveDraft} resumeDraft={resumeDraft} printDraftTicketById={printDraftTicketById} />
 
-      {hasDigitalCards && !digitalCheckout.pending && !digitalCheckout.unreadable && <label className="mx-2 mt-1.5 flex items-start gap-2 rounded-xl border border-primary/25 bg-primary/5 px-3.5 py-2.5 text-sm">
+      {hasDigitalCards && !(deferred && !orderDelivery) && !digitalCheckout.pending && !digitalCheckout.unreadable && <label className="mx-2 mt-1.5 flex items-start gap-2 rounded-xl border border-primary/25 bg-primary/5 px-3.5 py-2.5 text-sm">
         <input type="checkbox" checked={digitalCaptureConfirmed} disabled={!digitalCheckout.ready || checkoutSubmitting} onChange={(event) => setDigitalCaptureConfirmed(event.target.checked)} />
-        {method === "CARD" ? "تحققت من نجاح دفع كامل المبلغ على جهاز البطاقة ومن مرجع العملية المدخل" : "تحققت من استلام كامل المبلغ نقداً قبل إصدار الكروت"}
+        {orderDelivery
+          ? (method === "CARD"
+              ? "تحققت من نجاح تحصيل عربون الكروت على جهاز البطاقة (الماستر) ومن مرجع العملية المدخل قبل الإرسال"
+              : "تحققت من استلام عربون الكروت نقداً لتأمين الاستلام قبل إصدار الكروت والإرسال")
+          : (method === "CARD"
+              ? "تحققت من نجاح دفع كامل المبلغ على جهاز البطاقة ومن مرجع العملية المدخل"
+              : "تحققت من استلام كامل المبلغ نقداً قبل إصدار الكروت")}
       </label>}
       {/* ─── الجسم: عمود السلة يملأ العرض؛ لوحة الدفع شريطٌ مستقلّ أسفله (خارج الحشوة، حافّة-لحافّة) ─── */}
       <div className="flex min-h-0 flex-1 flex-col gap-2 p-2 pb-0">

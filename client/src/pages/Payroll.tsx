@@ -35,6 +35,7 @@ import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { D, round2 } from "@/lib/money";
 import { PAY_TYPES, payTypeLabel, payrollItemNeedsAttention } from "@shared/hr";
 import { printPayslip, printBatchPayslips, type PrintablePayslipInput } from "@/lib/printing/printPayslip";
+import { PayrollRowPrintButtons } from "@/components/payroll/PayrollRowPrintButtons";
 import { printPayrollSignatureSheet } from "@/lib/printing/printHrDecisionAndPayrollSheet";
 import { payrollStatusLabel as accrualStatusLabel, toExcelMoney } from "@/lib/payrollAccrual";
 import type { PayrollPenaltyProjection } from "@/lib/payrollPayslipBreakdown";
@@ -784,18 +785,10 @@ export default function Payroll() {
             <FileText aria-hidden className="size-3.5" /> القسيمة
           </button>
           {!row.original.isReversed && (
-            <button
-              type="button"
-              onClick={() => {
-                const data = getPayslipData(row.original);
-                if (data) printPayslip(data);
-              }}
-              className="text-xs text-muted-foreground hover:text-foreground inline-flex items-center gap-1"
-              aria-label={`طباعة قسيمة راتب ${row.original.employeeName ?? ""}`.trim()}
-              title="طباعة وتحميل PDF لقسيمة الموظف"
-            >
-              <Printer aria-hidden className="size-3.5" />
-            </button>
+            <PayrollRowPrintButtons
+              employeeName={row.original.employeeName}
+              getData={() => getPayslipData(row.original)}
+            />
           )}
           {isDraft && !row.original.isReversed && (
             <button type="button" onClick={() => setEditItem(row.original)} className="text-xs text-muted-foreground font-medium hover:underline ms-1">
@@ -1268,7 +1261,10 @@ export default function Payroll() {
         onClose={() => setSlip(null)}
         onPrint={() => {
           const data = slip ? getPayslipData(slip) : null;
-          if (data) printPayslip(data);
+          if (data) {
+            const ok = printPayslip(data);
+            if (!ok) notify.err("تعذّر فتح نافذة الطباعة — تحقّق من مانع النوافذ المنبثقة");
+          }
         }}
       />
     </div>

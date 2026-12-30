@@ -1,5 +1,7 @@
 import { partialDeliveryStatusLabel } from "@shared/consignmentView";
 import { invoiceDetailPrintData } from "@/lib/printing/invoiceDetailPrintData";
+import { fetchDigitalReceiptDetails, hasAnyDigitalInvoiceLine, isDigitalInvoiceLine, isPureDigitalInvoice, mapSaleDetailsToDigitalReceiptDetails, withCreditFallbackOnReceiptSource, type DigitalReceiptDetail } from "@/lib/printing/digitalReceiptLines";
+import { useInvoiceActionPermissions } from "@/hooks/useInvoiceActionPermissions";
 import { isInvoiceCodInTransit } from "@shared/invoiceDeliveryCollection";
 import { deriveInvoiceChannel, invoiceChannelLabel, invoiceChannelOptions } from "@shared/invoiceChannel";
 import InvoiceChannelBadge from "@/components/InvoiceChannelBadge";
@@ -21,6 +23,7 @@ import { exportRows, type ExportColumn } from "@/lib/export";
 import { D, fmt, round2 } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { printInvoiceA4 } from "@/lib/printing/printTemplates";
+import { printSelectedSalesInvoices } from "@/lib/printing/invoiceSelectionBatchPrint";
 import { printReceipt } from "@/lib/printing/print";
 import { reservePrintWindow, releaseReservedPrintWindow } from "@/lib/printing/brand";
 import { invoiceToReceipt } from "@/lib/printing/invoiceReceipt";
@@ -185,10 +188,12 @@ export default function Invoices() {
   const [payTarget, setPayTarget] = useState<Row | null>(null);
 
   const [cancelInvoiceId, setCancelInvoiceId] = useState<number | null>(null);
+  const [pureDigitalIds, setPureDigitalIds] = useState<Set<number>>(() => new Set());
 
   // الرقم الضريبي للشركة (إعدادات النظام) — يُطبع على A4 بجانب رقم العميل الضريبي إن وُجد.
   const taxSettings = trpc.system.getTaxSettings.useQuery();
   const me = trpc.auth.me.useQuery();
+  const { canReadDigital, canReadDigitalSaleDetails } = useInvoiceActionPermissions(me.data);
   const salespeople = trpc.sales.salespeople.useQuery(undefined, { enabled: salesOperationAllowed(me.data, "sales.salespeople", true) });
   // جهات التوصيل — لفلتر «جهة التوصيل». تُجلب فقط حين يُفعَّل فلتر توصيل (لا طلب زائد لكل فتح
   // شاشة)، وretry:false لأن بعض الأدوار بلا صلاحية store:READ (يُخفى المنتقي بدل خطأ متكرر).
@@ -300,6 +305,42 @@ export default function Invoices() {
   });
   const total = salesOperationAllowed(me.data, "sales.listSummary", true) ? summary.data?.count : undefined;
 
+  const fetchInvoiceDigitalPrintDetails = (invoiceId: number, invoiceDate?: string | Date | null) =>
+    fetchDigitalReceiptDetails(utils.digitalCards.sales, { invoiceId, invoiceDate, canReadDigital, canReadDigitalSaleDetails });
+
+  function recordPureDigitalIfApplicable(doc: NonNullable<RouterOutputs["sales"]["get"]>, digitalDetails: ReadonlyArray<DigitalReceiptDetail>): boolean {
+    const pure = isPureDigitalInvoice(doc, digitalDetails);
+    if (pure) setPureDigitalIds((prev) => (prev.has(doc.id) ? prev : new Set(prev).add(doc.id)));
+    return pure;
+  }
+
+  function isRowPureDigital(r: Row): boolean {
+    if (pureDigitalIds.has(r.id) || isPureDigitalInvoice(r as unknown as { sourceType?: string | null; allLinesDigital?: boolean | number | null }, null)) return true;
+    const cachedDoc = utils.sales.get.getData({ invoiceId: r.id });
+    if (!cachedDoc) return false;
+    const cachedDigital = utils.digitalCards.sales.printDetails.getData({ invoiceId: r.id })
+      ?? mapSaleDetailsToDigitalReceiptDetails(utils.digitalCards.sales.saleDetails.getData({ invoiceId: r.id }), cachedDoc.invoiceDate);
+    return isPureDigitalInvoice(cachedDoc, cachedDigital);
+  }
+
+  const redirectToDigitalSection = (invoiceId: number) => {
+    notify.warn("فاتورة بطاقات واشتراكات رقمية بالكامل", "افتح قسم الكروت والبطاقات والاشتراكات لمعالجة البطاقة نظامياً.");
+    navigate(`/invoices/${invoiceId}#invoice-digital-cards-section`);
+  };
+
+  async function guardPhysicalActionOnRow(r: Row, onAllowed: () => void, blockAnyDigital = false): Promise<void> {
+    if (isRowPureDigital(r)) return redirectToDigitalSection(r.id);
+    let d = utils.sales.get.getData({ invoiceId: r.id }) ?? null;
+    if (!d && salesOperationAllowed(me.data, "sales.get", true)) d = await utils.sales.get.fetch({ invoiceId: r.id }).catch(() => null);
+    if (d) {
+      const digitalDetails = await fetchInvoiceDigitalPrintDetails(d.id, d.invoiceDate);
+      if (recordPureDigitalIfApplicable(d, digitalDetails) || (blockAnyDigital && hasAnyDigitalInvoiceLine(d, digitalDetails))) {
+        return redirectToDigitalSection(r.id);
+      }
+    }
+    onAllowed();
+  }
+
   // طباعة A4 من القائمة: نجلب التفاصيل (sales.get) ثم نطبع بنفس قالب شاشة الفاتورة.
   async function printA4(invoiceId: number) {
     if (!salesOperationAllowed(me.data, "sales.get", true) || !salesOperationAllowed(me.data, "invoicePrinting.requestPrint", true) || !me.data) return notify.warn("طباعة الفاتورة غير مفوّضة لحسابك.");
@@ -307,15 +348,13 @@ export default function Invoices() {
     try {
       const d = await utils.sales.get.fetch({ invoiceId });
       if (!d) { notify.err("تعذّر جلب الفاتورة"); return; }
+      const digitalDetails = await fetchInvoiceDigitalPrintDetails(invoiceId, d.invoiceDate);
+      recordPureDigitalIfApplicable(d, digitalDetails);
       const attempt = beginInvoicePrintAttempt(me.data.id, invoiceId, "A4", false);
       await utils.client.invoicePrinting.requestPrint.mutate({ invoiceId, requestId: attempt.requestId, purpose: "A4" });
-      const opened = await printInvoiceA4(invoiceDetailPrintData(d, taxSettings.data?.taxRegistrationNumber ?? null));
+      const opened = await printInvoiceA4(invoiceDetailPrintData(d, taxSettings.data?.taxRegistrationNumber ?? null, digitalDetails));
       if (opened) completeInvoicePrintAttempt(attempt);
-    } catch (e) {
-      notify.err(e);
-    } finally {
-      releaseReservedPrintWindow();
-    }
+    } catch (e) { notify.err(e); } finally { releaseReservedPrintWindow(); }
   }
 
   const canRetryThermal = (invoiceId: number) => salesOperationAllowed(me.data, "invoicePrinting.requestReprint", true) ||
@@ -329,20 +368,20 @@ export default function Invoices() {
     try {
       const attempt = beginInvoicePrintAttempt(me.data.id, invoiceId, "THERMAL", true, salesOperationAllowed(me.data, "invoicePrinting.requestPrint", true));
       await utils.client.invoicePrinting[attempt.mode === "PRINT" ? "requestPrint" : "requestReprint"].mutate({ invoiceId, requestId: attempt.requestId, purpose: "THERMAL" });
-      const d = await utils.sales.get.fetch({ invoiceId });
-      if (!d) { notify.err("تعذّر جلب الفاتورة"); return; }
-      const result = await printReceipt(invoiceToReceipt(d));
+      const rawDoc = await utils.sales.get.fetch({ invoiceId });
+      if (!rawDoc) { notify.err("تعذّر جلب الفاتورة"); return; }
+      const d = withCreditFallbackOnReceiptSource(rawDoc);
+      const digitalDetails = await fetchInvoiceDigitalPrintDetails(invoiceId, d.invoiceDate);
+      recordPureDigitalIfApplicable(rawDoc, digitalDetails);
+      const result = digitalDetails.length > 0
+        ? await printReceipt({ ...invoiceToReceipt(d), digitalDetails }, { openDrawer: false })
+        : await printReceipt(invoiceToReceipt(d), { openDrawer: false });
       if (result.ok) completeInvoicePrintAttempt(attempt);
       if (!result.ok) notify.err("تعذّرت الطباعة", "حجب المتصفح نافذة الطباعة البديلة؛ اسمح بالنوافذ المنبثقة ثم أعد المحاولة");
       else if (result.via === "server") notify.ok("تمت إعادة الطباعة", `أُرسلت الفاتورة ${d.invoiceNumber} إلى طابعة الكاشير`);
       else if (result.via === "thermal") notify.ok("تمت إعادة الطباعة الحرارية", `أُرسلت الفاتورة ${d.invoiceNumber} إلى الطابعة المربوطة`);
       else notify.warn("الطابعة المباشرة غير متاحة", "افتُتحت نافذة الطباعة الحرارية البديلة");
-    } catch (e) {
-      notify.err(e);
-    } finally {
-      releaseReservedPrintWindow();
-      setPrintingReceiptId(null);
-    }
+    } catch (e) { notify.err(e); } finally { releaseReservedPrintWindow(); setPrintingReceiptId(null); }
   }
 
   // نسخ لفاتورة جديدة: نجلب التفاصيل ونزرعها في sessionStorage (تُقرأ مرة واحدة في /sales/new).
@@ -358,17 +397,22 @@ export default function Invoices() {
     if (!canCreateSale || !salesOperationAllowed(me.data, "sales.get", true)) return notify.warn("نسخ الفاتورة وإنشاء بيع جديد غير مفوّض لحسابك.");
     try {
       const d = await utils.sales.get.fetch({ invoiceId });
-      if (!d) {
-        notify.err("تعذّر جلب الفاتورة");
-        return;
+      if (!d) return notify.err("تعذّر جلب الفاتورة");
+      const digitalDetails = await fetchInvoiceDigitalPrintDetails(invoiceId, d.invoiceDate);
+      if (recordPureDigitalIfApplicable(d, digitalDetails)) {
+        return notify.warn("لا يمكن نسخ فاتورة بطاقات رقمية مباشرة", "أصدر البطاقة أو جدّد الاشتراك برقم عملية جديد من شاشة البطاقات أو نقطة البيع.");
       }
+      const digitalItemIds = new Set(digitalDetails.map((item) => Number(item.invoiceItemId)).filter((id) => Number.isFinite(id)));
+      const copyableItems = d.items.filter((it) => !isDigitalInvoiceLine(it, digitalItemIds));
+      if (copyableItems.length === 0) return notify.warn("لا يمكن نسخ فاتورة بطاقات رقمية مباشرة", "أصدر البطاقة أو جدّد الاشتراك برقم عملية جديد.");
+      if (copyableItems.length < d.items.length) notify.info("نُسخت البنود المخزنية فقط؛ البطاقات الرقمية تُضاف برقم عملية جديد.");
       sessionStorage.setItem(
         "invoice-seed",
         JSON.stringify({
           customerId: d.customerId,
           tier: d.priceTier,
           paymentTerms: derivePaymentTerms(d),
-          items: d.items.map((it) => ({
+          items: copyableItems.map((it) => ({
             productId: it.productId ?? 0, variantId: it.variantId, productUnitId: it.productUnitId,
             name: variantDisplayName({ ...it, productName: it.productName ?? "" }),
             variantName: it.variantName, color: it.color, size: it.size, colorHex: it.colorHex, variantKind: it.variantKind,
@@ -619,7 +663,8 @@ export default function Invoices() {
           const r = c.row.original;
           const { settled } = resolveInvoiceListPayState(r);
           const hasRemainingExtra = Boolean((r as { hasRemainingExtraCharges?: boolean }).hasRemainingExtraCharges);
-          const returnable = r.status !== "CANCELLED" && (r.status !== "RETURNED" || hasRemainingExtra) && r.status !== "SUPERSEDED" && r.sourceType !== "WORKORDER";
+          const rowPureDigital = isRowPureDigital(r);
+          const returnable = !rowPureDigital && r.status !== "CANCELLED" && (r.status !== "RETURNED" || hasRemainingExtra) && r.status !== "SUPERSEDED" && r.sourceType !== "WORKORDER";
           const canPayRow = !settled && salesOperationAllowed(me.data, "sales.pay", false);
           const canThermalRow = salesOperationAllowed(me.data, "sales.get", true);
           return (
@@ -706,84 +751,45 @@ export default function Invoices() {
                   gate: {operations: ["documentDelivery.downloadPdf"],  module: "sales", level: "READ" },
                 },
                 {
-                  key: "correct",
-                  kind: "correct",
-                  icon: FileWarning,
-                  label: "تعديل / استبدال موثّق",
-                  href: `/invoices/${r.id}/correct`,
-                  hidden:
-                    !salesOperationAllowed(me.data, "sales.get", true) ||
-                    r.status === "CANCELLED" ||
-                    r.status === "RETURNED" ||
-                    r.status === "SUPERSEDED" ||
-                    r.sourceType === "WORKORDER" ||
-                    (!!r.consignmentStatus && r.consignmentStatus !== "CANCELLED") ||
-                    !D(r.returnedTotal ?? "0").isZero(),
-                  gate: {operations: ["sales.reissue", "salesControl.requestExchange"],  roles: ["manager"], module: "sales", level: "FULL" },
+                  key: "correct", kind: "correct", icon: FileWarning, label: "تعديل / استبدال موثّق",
+                  onSelect: () => void guardPhysicalActionOnRow(r, () => navigate(`/invoices/${r.id}/correct`), true),
+                  hidden: rowPureDigital || !salesOperationAllowed(me.data, "sales.get", true) || ["CANCELLED", "RETURNED", "SUPERSEDED"].includes(r.status) || r.sourceType === "WORKORDER" || (!!r.consignmentStatus && r.consignmentStatus !== "CANCELLED") || !D(r.returnedTotal ?? "0").isZero(),
+                  gate: { operations: ["sales.reissue", "salesControl.requestExchange"], roles: ["manager"], module: "sales", level: "FULL" },
                 },
                 {
-                  key: "dispatch",
-                  kind: "transfer",
-                  icon: Truck,
-                  label: "إسناد للتوصيل",
-                  onSelect: () => setDispatchTarget(r),
-                  hidden: (!!r.consignmentStatus && r.consignmentStatus !== "CANCELLED" && r.consignmentStatus !== "RETURNED") || ["CANCELLED", "RETURNED", "SUPERSEDED"].includes(r.status) || r.sourceType === "ONLINE",
-                  gate: {operations: ["delivery.dispatchInvoice"],
-                    roles: ["manager", "cashier"],
-                    module: "store",
-                    level: "FULL",
-                  },
+                  key: "digital-cards-section", kind: "view", icon: CreditCard, label: "قسم الكروت والبطاقات والاشتراكات",
+                  href: `/invoices/${r.id}#invoice-digital-cards-section`,
+                  hidden: !rowPureDigital || !salesOperationAllowed(me.data, "sales.get", true),
+                  gate: { operations: ["sales.get"], module: "sales", level: "READ" },
                 },
                 {
-                  key: "switch-delivery",
-                  kind: "edit",
-                  icon: ArrowLeftRight,
-                  label: "تحويل / تعديل التوصيل",
-                  onSelect: () => setSwitchTarget(r),
-                  hidden: !canSwitchInvoiceDelivery(me.data, r),
-                  gate: {
-                    operations: ["sales.switchDeliveryMethod"],
-                    anyOf: [
-                      { roles: ["cashier", "manager"], module: "sales", level: "FULL" },
-                      { roles: ["cashier", "manager"], module: "workorders", level: "FULL" },
-                    ],
-                  },
+                  key: "dispatch", kind: "transfer", icon: Truck, label: "إسناد للتوصيل",
+                  onSelect: () => void guardPhysicalActionOnRow(r, () => setDispatchTarget(r)),
+                  hidden: rowPureDigital || (!!r.consignmentStatus && r.consignmentStatus !== "CANCELLED" && r.consignmentStatus !== "RETURNED") || ["CANCELLED", "RETURNED", "SUPERSEDED"].includes(r.status) || r.sourceType === "ONLINE",
+                  gate: { operations: ["delivery.dispatchInvoice"], roles: ["manager", "cashier"], module: "store", level: "FULL" },
                 },
                 {
-                  key: "cancel-delivery",
-                  kind: "cancel",
-                  label: "إلغاء إسناد التوصيل",
-                  onSelect: () => setCancelDeliveryTarget(r),
-                  variant: "destructive",
+                  key: "switch-delivery", kind: "edit", icon: ArrowLeftRight, label: "تحويل / تعديل التوصيل",
+                  onSelect: () => void guardPhysicalActionOnRow(r, () => setSwitchTarget(r)),
+                  hidden: rowPureDigital || !canSwitchInvoiceDelivery(me.data, r),
+                  gate: { operations: ["sales.switchDeliveryMethod"], anyOf: [{ roles: ["cashier", "manager"], module: "sales", level: "FULL" }, { roles: ["cashier", "manager"], module: "workorders", level: "FULL" }] },
+                },
+                {
+                  key: "cancel-delivery", kind: "cancel", label: "إلغاء إسناد التوصيل", onSelect: () => setCancelDeliveryTarget(r), variant: "destructive",
                   hidden: r.consignmentId == null || !["ASSIGNED", "ACCEPTED", "OUT_FOR_DELIVERY", "FAILED"].includes(r.consignmentParcelStatus ?? ""),
-                  gate: {operations: ["delivery.cancelAssignment"],  roles: ["manager", "cashier"], module: "store", level: "FULL" },
+                  gate: { operations: ["delivery.cancelAssignment"], roles: ["manager", "cashier"], module: "store", level: "FULL" },
                 },
                 {
-                  key: "duplicate",
-                  kind: "duplicate",
-                  label: "نسخ لفاتورة جديدة",
-                  onSelect: () => void duplicateInvoice(r.id),
-                  hidden: !salesOperationAllowed(me.data, "sales.get", true),
-                  gate: {operations: ["sales.create"],
-                    roles: ["cashier", "manager"],
-                    module: "sales",
-                    level: "FULL",
-                  },
+                  key: "duplicate", kind: "duplicate", label: "نسخ لفاتورة جديدة", onSelect: () => void duplicateInvoice(r.id),
+                  hidden: rowPureDigital || !salesOperationAllowed(me.data, "sales.get", true),
+                  gate: { operations: ["sales.create"], roles: ["cashier", "manager"], module: "sales", level: "FULL" },
                 },
                 {
-                  key: "pay",
-                  kind: "pay",
-                  label: "تسديد دفعة",
-                  onSelect: () => setPayTarget(r),
-                  hidden: settled,
-                  gate: {operations: ["sales.pay"],
-                    roles: ["cashier", "manager"],
-                    module: "sales",
-                    level: "FULL",
-                  },
+                  key: "pay", kind: "pay", label: "تسديد دفعة", onSelect: () => setPayTarget(r), hidden: settled,
+                  gate: { operations: ["sales.pay"], roles: ["cashier", "manager"], module: "sales", level: "FULL" },
                 },
                 { key: "return", kind: "reverse", label: "مرتجع", href: `/returns?portal=sales&invoice=${encodeURIComponent(r.invoiceNumber)}`, hidden: !returnable, gate: { operations: ["returns.create", "returns.executeSalesReturnCart"], ...{ anyOf: [{ roles: ["cashier", "manager"], module: "sales", level: "FULL" }, { roles: ["cashier", "manager", "print_operator"], module: "workorders", level: "FULL" }, { roles: ["cashier", "manager", "print_operator"], module: "pos", level: "FULL" }] } } },
-                { key: "cancel", kind: "cancel", variant: "destructive", label: "إلغاء الفاتورة", onSelect: () => setCancelInvoiceId(r.id), hidden: !returnable || r.consignmentStatus === "DELIVERED" || r.consignmentStatus === "PARTIAL", gate: { operations: ["sales.cancel", "sales.cancelUnpaidCod"], ...{ anyOf: [{ roles: ["cashier", "manager"], module: "sales", level: "FULL" }, { roles: ["cashier", "manager", "print_operator"], module: "workorders", level: "FULL" }, { roles: ["cashier", "manager", "print_operator"], module: "pos", level: "FULL" }] } } },
+                { key: "cancel", kind: "cancel", variant: "destructive", label: "إلغاء الفاتورة", onSelect: () => void guardPhysicalActionOnRow(r, () => setCancelInvoiceId(r.id), true), hidden: !returnable || r.consignmentStatus === "DELIVERED" || r.consignmentStatus === "PARTIAL", gate: { operations: ["sales.cancel", "sales.cancelUnpaidCod"], ...{ anyOf: [{ roles: ["cashier", "manager"], module: "sales", level: "FULL" }, { roles: ["cashier", "manager", "print_operator"], module: "workorders", level: "FULL" }, { roles: ["cashier", "manager", "print_operator"], module: "pos", level: "FULL" }] } } },
               ]}
             />
             </div>
@@ -791,7 +797,7 @@ export default function Invoices() {
         },
       },
     ],
-    [printingReceiptId, showBranchCol, branchNames, canOpenStatement, me.data],
+    [printingReceiptId, showBranchCol, branchNames, canOpenStatement, me.data, pureDigitalIds],
   );
   const invoiceOperation = useMemo(() => ({
     getOperation: (invoice: Row) => ({
@@ -862,6 +868,14 @@ export default function Invoices() {
     lines.push(`المتبقي: ${fmt(sumRemaining.toString())}`);
     return lines.join("\n");
   }, [selectedRows]);
+
+  const canFirstPrintBatch = salesOperationAllowed(me.data, "invoicePrinting.requestPrint", true);
+  const canReprintBatch = salesOperationAllowed(me.data, "invoicePrinting.requestReprint", true);
+  const canPrintBatch = salesOperationAllowed(me.data, "sales.get", true) && (canReprintBatch || (canFirstPrintBatch && selectedRows.length > 0 && selectedRows.every((r) => hasPendingFirstInvoicePrint(me.data?.id, r.id, "A4"))));
+  const printSelectedInvoices = () => {
+    if (!selectedRows.length || !canPrintBatch || !me.data) return;
+    void printSelectedSalesInvoices({ selectedIds: selectedRows.map((r) => r.id), utils, userId: me.data.id, userName: me.data.name, companyTaxId: taxSettings.data?.taxRegistrationNumber ?? null, canFirstPrint: canFirstPrintBatch, canReprint: canReprintBatch });
+  };
 
   return (
     <div className="space-y-2.5">
@@ -1144,63 +1158,24 @@ export default function Invoices() {
       <SelectionBar
         count={sel.count}
         onClear={sel.clear}
+        onPrint={canPrintBatch ? () => void printSelectedInvoices() : undefined}
         onExport={() => {
           if (!selectedRows.length) return;
           exportRows(selectedRows, {
             filename: "المبيعات-المُحَدَّدة",
             columns: [
               { key: "invoiceNumber", header: "رقم الفاتورة" },
-              {
-                key: "invoiceDate",
-                header: "التاريخ",
-                map: (r) => fmtDate(r.invoiceDate),
-              },
-              {
-                key: "customerName",
-                header: "العميل",
-                map: (r) => custName(r.customerName),
-              },
-              {
-                key: "sourceType",
-                header: "المصدر",
-                map: (r) => sourceTypeLabel(r.sourceType),
-              },
-              {
-                key: "consignmentStatus",
-                header: "التوصيل",
-                map: (r) => deliveryCell(r),
-              },
-              {
-                key: "salespersonName",
-                header: "موظف المبيعات",
-                map: (r) => r.salespersonName ?? "",
-              },
-              {
-                key: "shiftId",
-                header: "رقم الوردية",
-                map: (r) => r.shiftId ?? "",
-              },
-              {
-                key: "deviceId",
-                header: "محطة البيع",
-                map: (r) => r.deviceId ?? "",
-              },
+              { key: "invoiceDate", header: "التاريخ", map: (r) => fmtDate(r.invoiceDate) },
+              { key: "customerName", header: "العميل", map: (r) => custName(r.customerName) },
+              { key: "sourceType", header: "المصدر", map: (r) => sourceTypeLabel(r.sourceType) },
+              { key: "consignmentStatus", header: "التوصيل", map: (r) => deliveryCell(r) },
+              { key: "salespersonName", header: "موظف المبيعات", map: (r) => r.salespersonName ?? "" },
+              { key: "shiftId", header: "رقم الوردية", map: (r) => r.shiftId ?? "" },
+              { key: "deviceId", header: "محطة البيع", map: (r) => r.deviceId ?? "" },
               { key: "total", header: "الإجمالي", map: (r) => Number(r.total) },
-              {
-                key: "paidAmount",
-                header: "المدفوع",
-                map: (r) => Number(r.paidAmount),
-              },
-              {
-                key: "paymentMethod",
-                header: "طريقة الدفع",
-                map: (r) => paymentLabel(r),
-              },
-              {
-                key: "status",
-                header: "الحالة",
-                map: (r) => exportStatusLabel(r.status),
-              },
+              { key: "paidAmount", header: "المدفوع", map: (r) => Number(r.paidAmount) },
+              { key: "paymentMethod", header: "طريقة الدفع", map: (r) => paymentLabel(r) },
+              { key: "status", header: "الحالة", map: (r) => exportStatusLabel(r.status) },
             ],
           });
         }}

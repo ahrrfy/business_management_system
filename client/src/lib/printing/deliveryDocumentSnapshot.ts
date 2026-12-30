@@ -1,4 +1,4 @@
-import { fmtDateTime } from "@/lib/date";
+import { fmtBaghdadDateTime } from "@/lib/date";
 
 export type DeliveryDocumentCopy =
   | { readonly kind?: "ORIGINAL" }
@@ -51,8 +51,8 @@ export function deliveryDocumentAuditLines(
   snapshot: Pick<DeliveryDocumentSnapshot<unknown>, "eventAt" | "printedAt" | "copy">,
 ): string[] {
   const lines = [
-    ...(snapshot.eventAt ? [`${eventLabel}: ${fmtDateTime(snapshot.eventAt)}`] : []),
-    `وقت الطباعة: ${fmtDateTime(snapshot.printedAt)}`,
+    ...(snapshot.eventAt ? [`${eventLabel}: ${fmtBaghdadDateTime(snapshot.eventAt)}`] : []),
+    `وقت الطباعة: ${fmtBaghdadDateTime(snapshot.printedAt)}`,
   ];
   if (snapshot.copy.kind === "REPRINT") {
     lines.push("نوع النسخة: نسخة معاد طباعتها");

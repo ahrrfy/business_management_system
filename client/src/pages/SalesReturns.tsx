@@ -10,8 +10,12 @@ import { AlertTriangle } from "lucide-react";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { fetchAllPaged } from "@/lib/fetchAllRows";
-import { fmtDate } from "@/lib/date";
+import { fmtBaghdadDate, fmtDate } from "@/lib/date";
 import { D, fmt } from "@/lib/money";
+import { printReportDoc } from "@/lib/printing/reportDoc";
+import { releaseReservedPrintWindow, reservePrintWindow } from "@/lib/printing/brand";
+import { formatArabicMoneyWords } from "@shared/tafqit";
+import { notify } from "@/lib/notify";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useOperationPermission } from "@/hooks/useOperationPermission";
 import { useUrlFilters } from "@/hooks/useUrlFilters";
@@ -184,6 +188,58 @@ export default function SalesReturns({ embedded = false }: { embedded?: boolean 
             } : undefined}
             actions={[
               {
+                key: "print-credit-note",
+                kind: "print",
+                label: "إشعار دائن A4",
+                gate: { module: "sales", level: "READ" },
+                onSelect: () => {
+                  const val = returned(r.amount);
+                  printReportDoc({
+                    title: "إشعار دائن — مرتجع مبيعات",
+                    docNum: `CRN-${r.id}`,
+                    docDate: r.entryDate ? fmtBaghdadDate(r.entryDate) : undefined,
+                    meta: [
+                      {
+                        title: "بيانات المرتجع والعميل",
+                        variant: "green",
+                        fields: [
+                          { label: "العميل", value: r.customerName ?? "زبون نقدي" },
+                          ...(r.customerPhone ? [{ label: "الهاتف", value: r.customerPhone }] : []),
+                          { label: "الفرع", value: branchName(r.branchId) },
+                        ],
+                      },
+                      {
+                        title: "المرجع والتوثيق",
+                        variant: "gray",
+                        fields: [
+                          { label: "الفاتورة الأصلية", value: r.invoiceNumber ?? "—" },
+                          { label: ATTRIBUTION_LABELS.performedBy, value: r.performedByName ?? "غير موثّق" },
+                          { label: "التاريخ", value: fmtBaghdadDate(r.entryDate) },
+                        ],
+                      },
+                    ],
+                    columns: [
+                      { key: "desc", label: "البيان" },
+                      { key: "ref", label: "مرجع الفاتورة", align: "center" },
+                      { key: "amount", label: "القيمة المرتجعة (د.ع)", align: "left" },
+                    ],
+                    rows: [
+                      {
+                        desc: noteText(r.notes) === "—" ? "مرتجع مبيعات معتمد" : noteText(r.notes),
+                        ref: r.invoiceNumber ?? "—",
+                        amount: fmt(val),
+                      },
+                    ],
+                    summary: [{ label: "إجمالي الإشعار الدائن", value: `${fmt(val)} د.ع`, large: true, bold: true }],
+                    tafqit: formatArabicMoneyWords(val),
+                    signatures: [
+                      { label: "منفّذ المرتجع", name: r.performedByName ?? undefined },
+                      { label: "توقيع العميل / المستلم" },
+                    ],
+                  });
+                },
+              },
+              {
                 key: "invoice", kind: "view", label: "عرض الفاتورة الأصلية",
                 href: `/invoices/${r.invoiceId}`, hidden: !r.invoiceId,
                 gate: { module: "sales", level: "READ" },
@@ -230,6 +286,58 @@ export default function SalesReturns({ embedded = false }: { embedded?: boolean 
             }}
             activeFilterCount={activeFilterCount}
             onResetFilters={resetFilters}
+            printDisabled={total === 0}
+            onPrint={async () => {
+              if (!reservePrintWindow()) {
+                notify.err("لم تُفتح نافذة الطباعة — افسح مانع النوافذ المنبثقة وأعد المحاولة.");
+                return;
+              }
+              try {
+                const all = await fetchAllPaged<Row>(
+                  (offset, limit) =>
+                    utils.returns.list
+                      .fetch({ ...filterInput, limit, offset })
+                      .then((r) => ({ rows: (r.rows ?? []) as Row[], total: r.total })),
+                  { pageSize: 200 },
+                );
+                const sum = all.reduce((acc, r) => acc.plus(returned(r.amount)), D(0));
+                const ok = printReportDoc({
+                  title: "سجلّ مرتجعات البيع",
+                  orientation: "landscape",
+                  headerExtra: [
+                    ...(dateFrom || dateTo ? [{ label: "الفترة", value: `${dateFrom || "البداية"} — ${dateTo || "اليوم"}` }] : []),
+                    ...(branchId ? [{ label: "الفرع", value: branchName(branchId) }] : []),
+                    ...(q.trim() ? [{ label: "بحث", value: q.trim() }] : []),
+                  ],
+                  columns: [
+                    { key: "date", label: "التاريخ" },
+                    { key: "invoiceNumber", label: "رقم الفاتورة" },
+                    { key: "customer", label: "العميل" },
+                    { key: "branch", label: "الفرع" },
+                    { key: "performedBy", label: ATTRIBUTION_LABELS.performedBy },
+                    { key: "amount", label: "القيمة المرتجعة", align: "left" },
+                    { key: "notes", label: "ملاحظات" },
+                  ],
+                  rows: all.map((r) => ({
+                    date: fmtBaghdadDate(r.entryDate),
+                    invoiceNumber: r.invoiceNumber ?? "—",
+                    customer: r.customerName ?? "—",
+                    branch: branchName(r.branchId),
+                    performedBy: r.performedByName ?? "غير موثّق",
+                    amount: fmt(returned(r.amount)),
+                    notes: noteText(r.notes),
+                  })),
+                  summary: [
+                    { label: "عدد المرتجعات", value: `${all.length} مرتجع`, currency: false },
+                    { label: "إجمالي قيمة المرتجعات", value: `${fmt(sum.toFixed(2))} د.ع`, large: true, bold: true },
+                  ],
+                });
+                if (!ok) releaseReservedPrintWindow();
+              } catch (e) {
+                releaseReservedPrintWindow();
+                notify.err(e);
+              }
+            }}
             filters={
               <>
                 {/* FilterField يُظهر التسمية دائماً — placeholder/title وحدهما يختفيان عند الاختيار

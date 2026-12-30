@@ -1,6 +1,9 @@
 import { confirm } from "@/lib/confirm";
 import { ErrorState } from "@/components/PageState";
-import { Building2, FileText, Phone, RefreshCw, Send } from "lucide-react";
+import { Building2, FileText, Phone, Printer, RefreshCw, Send } from "lucide-react";
+import { printReportDoc } from "@/lib/printing/reportDoc";
+import { printDoc } from "@/lib/printing/print";
+import { printedItemSummary } from "@/lib/printing/printedItemSummary";
 import { useState } from "react";
 import { Link, useLocation } from "wouter";
 
@@ -149,6 +152,81 @@ export default function StoreQuoteRequests() {
                   />
                 </div>
                 <div className="mt-4 flex flex-wrap justify-end gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      printReportDoc({
+                        title: "طلب عرض سعر (المتجر الإلكتروني)",
+                        docNum: request.requestNumber,
+                        meta: [
+                          {
+                            title: "بيانات العميل",
+                            variant: "green",
+                            fields: [
+                              { label: "الاسم", value: request.customerName ?? "عميل" },
+                              ...(request.companyName ? [{ label: "الجهة / الشركة", value: request.companyName }] : []),
+                              ...(request.customerPhone ? [{ label: "الهاتف", value: request.customerPhone }] : []),
+                              ...(request.governorate ? [{ label: "المحافظة", value: request.governorate }] : []),
+                            ],
+                          },
+                          {
+                            title: "تفاصيل الطلب",
+                            variant: "gray",
+                            fields: [
+                              { label: "نوع الطلب", value: TYPE_LABEL[request.requestType] ?? request.requestType },
+                              { label: "الحالة", value: STATUS_LABEL[request.status as Status] },
+                              { label: "تفضيل التواصل", value: request.contactPreference === "WHATSAPP" ? "واتساب" : "اتصال" },
+                            ],
+                          },
+                        ],
+                        note: request.customerNote || undefined,
+                        columns: [
+                          { key: "product", label: "الصنف" },
+                          { key: "qty", label: "الكمية", align: "center" },
+                          { key: "unit", label: "الوحدة", align: "center" },
+                        ],
+                        rows: request.items.map((item) => ({
+                          product: `${item.productName}${item.variantLabel ? ` — ${item.variantLabel}` : ""}`,
+                          qty: formatQuantity(item.quantity),
+                          unit: item.unitName,
+                        })),
+                        signatures: [{ label: "مسؤول التسعير" }, { label: "الورشة / التقدير" }],
+                      });
+                    }}
+                  >
+                    <Printer aria-hidden className="size-4" /> طباعة A4
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      void printDoc({
+                        kind: "receipt",
+                        title: "طلب عرض سعر",
+                        subtitle: request.requestNumber,
+                        meta: [
+                          `العميل: ${request.customerName ?? "عميل"}`,
+                          ...(request.customerPhone ? [`الهاتف: ${request.customerPhone}`] : []),
+                          `النوع: ${TYPE_LABEL[request.requestType] ?? request.requestType}`,
+                          `الحالة: ${STATUS_LABEL[request.status as Status]}`,
+                        ],
+                        columns: ["الصنف", "الكمية"],
+                        rows: request.items.map((item) => [
+                          `${item.productName}${item.variantLabel ? ` — ${item.variantLabel}` : ""}`,
+                          `${formatQuantity(item.quantity)} ${item.unitName}`,
+                        ]),
+                        totals: [{ label: "ملخص الأصناف", value: printedItemSummary(request.items.map((it) => ({ quantity: it.quantity, unitName: it.unitName }))) }],
+                        footer: request.customerNote || "طلب عرض سعر داخلي للمراجعة والتسعير",
+                      }).then((res) => {
+                        if (!res.ok) notify.err("تعذّر الطباعة الحرارية — تحقّق من الطابعة أو مانع النوافذ المنبثقة");
+                      });
+                    }}
+                  >
+                    <Printer aria-hidden className="size-4" /> 80مم
+                  </Button>
                   {request.status === "CONTACTED" && !request.officialQuotationId && (
                     <Button asChild size="sm">
                       <Link href={`/quotations/new?storeQuoteRequestId=${request.id}`}>

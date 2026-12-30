@@ -14,6 +14,9 @@ import { AppSelect } from "@/components/ui/AppSelect";
 import { fmtDateTime, toDate, type DateInput } from "@/lib/date";
 import { D, fmtAr } from "@/lib/money";
 import { notify } from "@/lib/notify";
+import { printReportDoc } from "@/lib/printing/reportDoc";
+import { printDoc } from "@/lib/printing/print";
+import { Printer } from "lucide-react";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { inboundPaymentRejectionMessage, isInboundPaymentMethodEnabled } from "@shared/inboundPaymentPolicy";
@@ -33,49 +36,75 @@ const cmpTime = (a: DateInput, b: DateInput) => {
   return ta === tb ? 0 : ta < tb ? -1 : 1;
 };
 
+function todayBaghdadYmd(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Baghdad",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
+
 const TX_TYPE: Record<string, string> = {
   OPENING: "رصيد افتتاحي",
-  DEPOSIT: "إيداع",
+  DEPOSIT: "إيداع / شحن",
   WITHDRAWAL: "سحب",
   ADJUSTMENT: "تعديل",
   SALE_CONSUMPTION: "استهلاك بيع",
   SALE_REVERSAL: "عكس بيع",
   WRITEOFF: "كرت صدر دون إكمال البيع",
+  GIFT_CONSUMPTION: "صرف هدية",
+  GIFT_REVERSAL: "عكس هدية",
+  EXPENSE_CONSUMPTION: "صرف نثرية تشغيلية",
+  EXPENSE_REVERSAL: "عكس نثرية تشغيلية",
 };
 const TX_STATUS: Record<string, string> = {
   ACTIVE: "معتمدة",
   PENDING_APPROVAL: "بانتظار الاعتماد",
-  REVERSED: "مرفوضة",
+  REVERSED: "مرفوضة / مسحوبة",
 };
 
-/** إيداع أو سحب — كلاهما يُنشئ سنداً في الخزينة وقيد حركة أصل. */
+type DepositRail = "CREDIT" | "TREASURY" | "DRAWER" | "TRANSFER";
+
+/** إيداع (بـ 4 قنوات تمويل: آجل على ذمّة المزوّد، خزينة، درج وردية، تحويل) أو سحب. */
 export function WalletMoveDialog({
   wallet, mode, onClose,
 }: { wallet: WalletRow | null; mode: "deposit" | "withdraw"; onClose: () => void }) {
   const digitalAccess = useDigitalGiftOperationAccess();
   const utils = trpc.useUtils();
   const [amount, setAmount] = useState("");
-  const [method, setMethod] = useState<"CASH" | "TRANSFER">("CASH");
+  const [depositRail, setDepositRail] = useState<DepositRail>("CREDIT");
+  const [withdrawMethod, setWithdrawMethod] = useState<"CASH" | "TRANSFER">("CASH");
   const [notes, setNotes] = useState("");
   const [reference, setReference] = useState("");
 
   useEffect(() => {
-    if (mode === "withdraw") setMethod("CASH");
+    setAmount("");
+    setNotes("");
+    setReference("");
+    setDepositRail("CREDIT");
+    setWithdrawMethod("CASH");
   }, [mode, wallet?.id]);
 
   function done(msg: string) {
     void utils.digitalCards.wallets.list.invalidate();
     void utils.digitalCards.wallets.statement.invalidate();
     void utils.digitalCards.wallets.lowBalance.invalidate();
-    setAmount(""); setNotes("");
+    void utils.digitalCards.providers.list.invalidate();
+    void utils.digitalCards.dashboard.postpaidDues.invalidate();
+    setAmount(""); setNotes(""); setReference("");
     notify.ok(msg);
     onClose();
   }
   const dep = trpc.digitalCards.wallets.deposit.useMutation({
     onSuccess: (r) => done(
       r.pendingApproval
-        ? "رُفع طلب إيداع نقدي بلا أثر على الخزينة أو رصيد المحفظة — ينفّذه مالكٌ آخر من سندات الصرف"
-        : `أُودع المبلغ — الرصيد ${fmtAr(r.balanceAfter)}`,
+        ? "رُفع طلب إيداع نقدي من الخزينة — ينفّذه المالك/المعتمد من سندات الصرف"
+        : r.fundingRail === "CREDIT"
+          ? `شُحن الرصيد بالآجل على ذمّة المزوّد — رصيد المحفظة الآن ${fmtAr(r.balanceAfter)}`
+          : r.fundingRail === "DRAWER"
+            ? `شُحن الرصيد من درج الوردية المفتوحة — رصيد المحفظة الآن ${fmtAr(r.balanceAfter)}`
+            : `أُودع المبلغ — الرصيد ${fmtAr(r.balanceAfter)}`,
     ),
     onError: (e) => notify.err(e),
   });
@@ -88,15 +117,50 @@ export function WalletMoveDialog({
     if (!digitalAccess.can(`digitalCards.wallets.${isDep ? "deposit" : "withdraw"}`)) return;
     if (!wallet) return;
     if (!amount || Number(amount) <= 0) return notify.err("أدخِل مبلغاً أكبر من صفر");
-    if (!isInboundPaymentMethodEnabled(method)) return notify.err(inboundPaymentRejectionMessage(method));
-    // التحويل بلا مرجعٍ من كشف البنك = حركة خزينة بلا أثرٍ قابلٍ للمطابقة.
-    if (method !== "CASH" && !reference.trim()) return notify.err("مرجع الحوالة مطلوب للتحويل البنكي.");
-    const payload = {
-      walletId: wallet.id, amount, paymentMethod: method,
-      ...(method === "CASH" ? {} : { referenceNumber: reference.trim() }),
-      clientRequestId: crypto.randomUUID(), notes: notes.trim() || null,
-    };
-    if (mode === "deposit") dep.mutate(payload); else wdr.mutate(payload);
+    if (isDep) {
+      if (depositRail === "TRANSFER") {
+        if (!isInboundPaymentMethodEnabled("TRANSFER")) {
+          return notify.err(inboundPaymentRejectionMessage("TRANSFER"));
+        }
+        if (!reference.trim()) return notify.err("مرجع الحوالة مطلوب للتحويل البنكي.");
+      }
+      dep.mutate({
+        walletId: wallet.id,
+        amount,
+        fundingSource: depositRail,
+        paymentMethod:
+          depositRail === "CREDIT"
+            ? "CREDIT"
+            : depositRail === "TRANSFER"
+              ? "TRANSFER"
+              : "CASH",
+        cashBucket:
+          depositRail === "DRAWER"
+            ? "DRAWER"
+            : depositRail === "TREASURY"
+              ? "TREASURY"
+              : undefined,
+        ...(reference.trim() ? { referenceNumber: reference.trim() } : {}),
+        clientRequestId: crypto.randomUUID(),
+        notes: notes.trim() || null,
+      });
+      return;
+    }
+
+    if (!isInboundPaymentMethodEnabled(withdrawMethod)) {
+      return notify.err(inboundPaymentRejectionMessage(withdrawMethod));
+    }
+    if (withdrawMethod !== "CASH" && !reference.trim()) {
+      return notify.err("مرجع الحوالة مطلوب للتحويل البنكي.");
+    }
+    wdr.mutate({
+      walletId: wallet.id,
+      amount,
+      paymentMethod: withdrawMethod,
+      ...(withdrawMethod === "CASH" ? {} : { referenceNumber: reference.trim() }),
+      clientRequestId: crypto.randomUUID(),
+      notes: notes.trim() || null,
+    });
   }
 
   const busy = dep.isPending || wdr.isPending;
@@ -106,10 +170,10 @@ export function WalletMoveDialog({
     <Dialog open={wallet != null} onOpenChange={(o) => { if (!o) onClose(); }}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{isDep ? "إيداع رصيد" : "سحب رصيد"} — {wallet?.name}</DialogTitle>
+          <DialogTitle>{isDep ? "شحن / إيداع رصيد" : "سحب رصيد"} — {wallet?.name}</DialogTitle>
           <DialogDescription>
             {isDep
-              ? "تحويل رصيد من الخزينة إلى جهاز المزوّد كحركة أصل."
+              ? "شحن رصيد جهاز المزوّد بالآجل على ذمّة المزوّد أو من الخزينة أو درج الوردية أو التحويل."
               : "إعادة رصيد من جهاز المزوّد إلى الخزينة ضمن الرصيد غير المحجوز."}
           </DialogDescription>
         </DialogHeader>
@@ -123,34 +187,64 @@ export function WalletMoveDialog({
             <MoneyInput value={amount} onChange={setAmount} ariaLabel="المبلغ" />
           </div>
           <div className="space-y-1">
-            <label className="text-sm font-medium" htmlFor="wm-method">وسيلة الحركة</label>
-            <AppSelect id="wm-method" value={method} onValueChange={(next) => { setMethod(next as "CASH" | "TRANSFER"); setReference(""); }}>
-              <option value="CASH">{isDep ? "نقداً من الخزينة" : "نقداً إلى الخزينة"}</option>
-              <option value="TRANSFER">تحويل بنكي</option>
-            </AppSelect>
+            <label className="text-sm font-medium" htmlFor="wm-method">{isDep ? "طريقة الشحن والتمويل" : "وسيلة السحب"}</label>
+            {isDep ? (
+              <AppSelect
+                id="wm-method"
+                value={depositRail}
+                onValueChange={(next) => {
+                  setDepositRail(next as DepositRail);
+                  setReference("");
+                }}
+              >
+                <option value="CREDIT">آجل على ذمّة المزوّد (يسجّل مستحقاً للمزوّد في كشف حسابه)</option>
+                <option value="DRAWER">نقداً من درج الوردية المفتوحة</option>
+                <option value="TREASURY">نقداً من الخزينة</option>
+                <option value="TRANSFER">تحويل بنكي / بطاقة</option>
+              </AppSelect>
+            ) : (
+              <AppSelect
+                id="wm-method"
+                value={withdrawMethod}
+                onValueChange={(next) => {
+                  setWithdrawMethod(next as "CASH" | "TRANSFER");
+                  setReference("");
+                }}
+              >
+                <option value="CASH">نقداً إلى الخزينة</option>
+                <option value="TRANSFER">تحويل بنكي</option>
+              </AppSelect>
+            )}
           </div>
-          {method !== "CASH" && (
+          {((isDep && (depositRail === "TRANSFER" || depositRail === "CREDIT")) ||
+            (!isDep && withdrawMethod !== "CASH")) && (
             <div className="space-y-1">
-              <label className="text-sm font-medium" htmlFor="wm-reference">مرجع الحوالة <span className="text-destructive">*</span></label>
+              <label className="text-sm font-medium" htmlFor="wm-reference">
+                {isDep && depositRail === "CREDIT" ? "مرجع شحن المزوّد (اختياري)" : "مرجع الحوالة"}{" "}
+                {!(isDep && depositRail === "CREDIT") && <span className="text-destructive">*</span>}
+              </label>
               <Input
                 id="wm-reference"
                 dir="ltr"
                 value={reference}
                 onChange={(e) => setReference(e.target.value)}
                 maxLength={100}
-                placeholder="رقم الحوالة كما في كشف البنك"
+                placeholder={
+                  isDep && depositRail === "CREDIT"
+                    ? "رقم إيصال أو حركة الشحن من المزوّد"
+                    : "رقم الحوالة كما في كشف البنك"
+                }
               />
-              <p className="text-2xs text-muted-foreground">يُحفَظ على السند ليُطابَق بكشف البنك.</p>
             </div>
           )}
           <div className="space-y-1">
             <label htmlFor="wo-move-notes" className="text-sm font-medium">ملاحظات (اختياري)</label>
-            <Input id="wo-move-notes" aria-label="ملاحظات الإيداع أو السحب" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="رقم الحوالة، اسم المستلم…" dir="auto" />
+            <Input id="wo-move-notes" aria-label="ملاحظات الإيداع أو السحب" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="ملاحظات إضافية…" dir="auto" />
           </div>
         </div>
         <DialogFooter>
           <Button variant="outline" size="sm" onClick={onClose}>إلغاء</Button>
-          <Button size="sm" onClick={submit} disabled={!digitalAccess.can(`digitalCards.wallets.${isDep ? "deposit" : "withdraw"}`) || busy}>{busy ? "جارٍ التنفيذ…" : isDep ? "إيداع" : "سحب"}</Button>
+          <Button size="sm" onClick={submit} disabled={!digitalAccess.can(`digitalCards.wallets.${isDep ? "deposit" : "withdraw"}`) || busy}>{busy ? "جارٍ التنفيذ…" : isDep ? "تنفيذ الشحن" : "سحب"}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -161,17 +255,40 @@ export function WalletMoveDialog({
 export function WalletAdjustDialog({ wallet, onClose }: { wallet: WalletRow | null; onClose: () => void }) {
   const digitalAccess = useDigitalGiftOperationAccess();
   const utils = trpc.useUtils();
+  const me = trpc.auth.me.useQuery();
+  const isOwner = me.data?.isOwner === true;
   const [amount, setAmount] = useState("");
   const [direction, setDirection] = useState<"IN" | "OUT">("OUT");
   const [reason, setReason] = useState("");
+  const pendingQ = digitalAccess.query(
+    "digitalCards.wallets.pendingAdjustments",
+    trpc.digitalCards.wallets.pendingAdjustments.useQuery(
+      { walletId: wallet?.id ?? 0 },
+      { enabled: digitalAccess.can("digitalCards.wallets.pendingAdjustments") && wallet != null },
+    ),
+  );
+  const existingPending = pendingQ.data ?? [];
+
+  useEffect(() => {
+    setAmount("");
+    setDirection("OUT");
+    setReason("");
+  }, [wallet?.id]);
 
   const req = trpc.digitalCards.wallets.requestAdjustment.useMutation({
     onSuccess: (res) => {
       void utils.digitalCards.wallets.statement.invalidate();
       void utils.digitalCards.wallets.list.invalidate();
+      void utils.digitalCards.wallets.pendingAdjustments.invalidate();
+      void utils.digitalCards.wallets.reconciliations.invalidate();
       setAmount(""); setReason("");
-      if ((res as { autoApproved?: boolean })?.autoApproved) {
-        notify.ok("تم تنفيذ التعديل واعتماده فوراً", "تحدّث رصيد المحفظة مباشرةً بصلاحية المالك.");
+      if (res?.autoApproved) {
+        notify.ok(
+          res.reconciliationClosed
+            ? "اعتُمد تصحيح الرصيد وأُغلق فرق المطابقة فوراً"
+            : "تم اعتماد وتصحيح رصيد المحفظة فوراً",
+          "تحدّث الرصيد مباشرةً بصلاحية المالك.",
+        );
       } else {
         notify.ok("سُجّل طلب التعديل", "لن يتغيّر الرصيد قبل اعتماد مديرٍ آخر.");
       }
@@ -190,6 +307,18 @@ export function WalletAdjustDialog({ wallet, onClose }: { wallet: WalletRow | nu
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
+          {existingPending.length > 0 && (
+            <div className="rounded-md border border-primary/30 bg-primary/5 p-2.5 text-xs">
+              <p className="font-semibold">
+                {existingPending.length === 1
+                  ? `يوجد طلب تعديل معلّق سابق (#${existingPending[0].id})`
+                  : `توجد ${existingPending.length} طلبات تعديل معلّقة سابقة (${existingPending.map((p) => `#${p.id}`).join("، ")})`}
+              </p>
+              <p className="mt-0.5 text-muted-foreground">
+                عند الإرسال ستُلغى الطلبات المعلّقة القديمة تلقائياً دون أثر مالي وتُستبدل بهذا التصحيح.
+              </p>
+            </div>
+          )}
           <div className="space-y-1">
             <label className="text-sm font-medium" htmlFor="wa-dir">اتجاه التعديل</label>
             <AppSelect id="wa-dir" value={direction} onValueChange={(next) => setDirection(next as "IN" | "OUT")}>
@@ -215,10 +344,17 @@ export function WalletAdjustDialog({ wallet, onClose }: { wallet: WalletRow | nu
               if (!wallet) return;
               if (!amount || Number(amount) <= 0) return notify.err("أدخِل مبلغاً أكبر من صفر");
               if (reason.trim().length < 3) return notify.err("اكتب سبباً واضحاً للتعديل");
-              req.mutate({ walletId: wallet.id, amount, direction, reason: reason.trim(), clientRequestId: crypto.randomUUID() });
+              req.mutate({
+                walletId: wallet.id,
+                amount,
+                direction,
+                reason: reason.trim(),
+                clientRequestId: crypto.randomUUID(),
+                supersedePending: existingPending.length > 0,
+              });
             }}
           >
-            {req.isPending ? ACTION_LABELS.sending : "إرسال للاعتماد"}
+            {req.isPending ? ACTION_LABELS.sending : isOwner ? "اعتماد وتصحيح الرصيد فوراً" : "إرسال للاعتماد"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -231,15 +367,22 @@ export function WalletReconcileDialog({ wallet, onClose }: { wallet: WalletRow |
   const digitalAccess = useDigitalGiftOperationAccess();
   const utils = trpc.useUtils();
   const [actual, setActual] = useState("");
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(() => todayBaghdadYmd());
   const [notes, setNotes] = useState("");
+
+  useEffect(() => {
+    setActual("");
+    setDate(todayBaghdadYmd());
+    setNotes("");
+  }, [wallet?.id]);
 
   const rec = trpc.digitalCards.wallets.reconcile.useMutation({
     onSuccess: (r) => {
       void utils.digitalCards.wallets.reconciliations.invalidate();
+      void utils.digitalCards.wallets.list.invalidate();
       setActual(""); setNotes("");
       if (r.status === "MATCHED") notify.ok("مطابقة تامّة — لا فرق");
-      else notify.warn(`فرقٌ مفتوح ${fmtAr(r.variance)}`, "الرصيد لم يُعدَّل. عالِج الفرق بطلب تعديل يعتمده مديرٌ آخر.");
+      else notify.warn(`فرقٌ مفتوح ${fmtAr(r.variance)}`, "الرصيد لم يُعدَّل. عالِج الفرق من شاشة «عمليات تحتاج معالجة».");
       onClose();
     },
     onError: (e) => notify.err(e),
@@ -290,26 +433,63 @@ export function WalletReconcileDialog({ wallet, onClose }: { wallet: WalletRow |
   );
 }
 
-/** كشف حساب المحفظة + اعتماد/رفض طلبات التعديل المعلّقة. */
+/** كشف حساب المحفظة + اعتماد/رفض/سحب طلبات التعديل المعلّقة مع فلتر التاريخ ورقم الحركة. */
 export function WalletStatementDialog({ wallet, onClose }: { wallet: WalletRow | null; onClose: () => void }) {
   const digitalAccess = useDigitalGiftOperationAccess();
   const utils = trpc.useUtils();
   const me = trpc.auth.me.useQuery();
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
+  const [rejectingId, setRejectingId] = useState<number | null>(null);
+  const [rejectReason, setRejectReason] = useState("");
+
+  useEffect(() => {
+    setFromDate("");
+    setToDate("");
+    setRejectingId(null);
+    setRejectReason("");
+  }, [wallet?.id]);
+
   const q = digitalAccess.query("digitalCards.wallets.statement", trpc.digitalCards.wallets.statement.useQuery(
-    { walletId: wallet?.id ?? 0 },
+    {
+      walletId: wallet?.id ?? 0,
+      ...(fromDate ? { from: fromDate } : {}),
+      ...(toDate ? { to: toDate } : {}),
+    },
     { enabled: digitalAccess.can("digitalCards.wallets.statement") && (wallet != null) },
   ));
 
   function refresh() {
     void utils.digitalCards.wallets.statement.invalidate();
     void utils.digitalCards.wallets.list.invalidate();
+    void utils.digitalCards.wallets.pendingAdjustments.invalidate();
+    void utils.digitalCards.wallets.reconciliations.invalidate();
   }
   const approve = trpc.digitalCards.wallets.approveAdjustment.useMutation({
-    onSuccess: (r) => { refresh(); notify.ok(`اعتُمد التعديل — الرصيد ${fmtAr(r.balanceAfter)}`); },
+    onSuccess: (r) => {
+      refresh();
+      notify.ok(
+        r.reconciliationClosed
+          ? `اعتُمد التعديل وأُغلق فرق المطابقة — الرصيد ${fmtAr(r.balanceAfter)}`
+          : `اعتُمد التعديل — الرصيد ${fmtAr(r.balanceAfter)}`,
+      );
+    },
     onError: (e) => notify.err(e),
   });
   const reject = trpc.digitalCards.wallets.rejectAdjustment.useMutation({
-    onSuccess: () => { refresh(); notify.ok("رُفض التعديل — لم يتغيّر الرصيد"); },
+    onSuccess: () => {
+      setRejectingId(null);
+      setRejectReason("");
+      refresh();
+      notify.ok("رُفض التعديل وحُفظ السبب — لم يتغيّر الرصيد");
+    },
+    onError: (e) => notify.err(e),
+  });
+  const withdraw = trpc.digitalCards.wallets.withdrawAdjustment.useMutation({
+    onSuccess: () => {
+      refresh();
+      notify.ok("سُحب طلب التعديل المعلّق — يمكنك إنشاء طلب جديد");
+    },
     onError: (e) => notify.err(e),
   });
 
@@ -317,6 +497,13 @@ export function WalletStatementDialog({ wallet, onClose }: { wallet: WalletRow |
 
   // أعمدة كشف الحساب — داخل المكوّن لأنّ عمود الإجراء يستدعي الطفرات وحالة المستخدم الحالي.
   const statementColumns = useMemo<ColumnDef<WalletTxRow, unknown>[]>(() => [
+    {
+      id: "id",
+      header: "#",
+      accessorFn: (r) => `#${r.id}`,
+      meta: { kind: "code", width: "id" },
+      cell: ({ row }) => <span className="font-mono text-xs font-semibold">#{row.original.id}</span>,
+    },
     { id: "type", header: "النوع", accessorFn: (r) => TX_TYPE[r.type] ?? r.type, cell: ({ row }) => TX_TYPE[row.original.type] ?? row.original.type },
     {
       id: "amount",
@@ -382,9 +569,34 @@ export function WalletStatementDialog({ wallet, onClose }: { wallet: WalletRow |
         const r = row.original;
         if (r.status !== "PENDING_APPROVAL") return "—";
         if (r.type !== "ADJUSTMENT") {
-          return <span className="text-2xs font-medium text-muted-foreground">عبر سندات الصرف</span>;
+          const isDepositMaker = Number(r.createdBy) === Number(me.data?.id);
+          const canWithdrawDeposit =
+            r.type === "DEPOSIT" &&
+            (isDepositMaker ||
+              me.data?.isOwner === true ||
+              me.data?.role === "admin" ||
+              me.data?.role === "manager");
+          if (!canWithdrawDeposit) {
+            return <span className="text-2xs font-medium text-muted-foreground">عبر سندات الصرف</span>;
+          }
+          return (
+            <RowActions
+              mode="inline"
+              actions={[
+                {
+                  key: "withdrawDeposit",
+                  kind: "reverse",
+                  label: "سحب الإيداع",
+                  disabled: withdraw.isPending,
+                  disabledReason: "جارٍ سحب الإيداع المعلّق",
+                  onSelect: () => withdraw.mutate({ transactionId: r.id, reason: "سحب طلب إيداع محفظة معلّق قبل صرفه" }),
+                },
+              ]}
+            />
+          );
         }
-        const selfRequest = !me.data?.isOwner && Number(r.createdBy) === Number(me.data?.id);
+        const isMaker = Number(r.createdBy) === Number(me.data?.id);
+        const selfBlocked = !me.data?.isOwner && isMaker;
         return (
           <RowActions
             mode="inline"
@@ -392,13 +604,23 @@ export function WalletStatementDialog({ wallet, onClose }: { wallet: WalletRow |
               {
                 key: "approve",
                 kind: "approve",
-                label: "اعتماد",
+                label: me.data?.isOwner ? "اعتماد وتصحيح الرصيد فوراً" : "اعتماد",
                 hidden: !digitalAccess.can("digitalCards.wallets.approveAdjustment"),
                 gate: digitalAccess.canonical ? undefined : { roles: ["manager"], module: "digital_cards", level: "FULL" },
-                disabled: approve.isPending || selfRequest,
-                disabledReason: selfRequest ? "طلبك يحتاج مديراً آخر؛ مالك النظام وحده مستثنى" : "جارٍ اعتماد الحركة",
+                disabled: approve.isPending || selfBlocked,
+                disabledReason: selfBlocked ? "طلبك يحتاج مديراً آخر؛ مالك النظام وحده مستثنى" : "جارٍ اعتماد الحركة",
                 onSelect: () => approve.mutate({ transactionId: r.id }),
               },
+              ...(isMaker
+                ? [{
+                    key: "withdraw",
+                    kind: "reverse" as const,
+                    label: "سحب طلبي",
+                    disabled: withdraw.isPending,
+                    disabledReason: "جارٍ سحب الطلب",
+                    onSelect: () => withdraw.mutate({ transactionId: r.id }),
+                  }]
+                : []),
               {
                 key: "reject",
                 kind: "reverse",
@@ -408,24 +630,68 @@ export function WalletStatementDialog({ wallet, onClose }: { wallet: WalletRow |
                 gate: digitalAccess.canonical ? undefined : { roles: ["manager"], module: "digital_cards", level: "FULL" },
                 disabled: reject.isPending,
                 disabledReason: "جارٍ رفض الحركة",
-                onSelect: () => reject.mutate({ transactionId: r.id }),
+                onSelect: () => {
+                  setRejectingId(r.id);
+                  setRejectReason("");
+                },
               },
             ]}
           />
         );
       },
     },
-  ], [approve, reject, me.data?.isOwner, me.data?.id, digitalAccess]);
+  ], [approve, reject, withdraw, me.data?.isOwner, me.data?.id, digitalAccess]);
 
   return (
     <Dialog open={wallet != null} onOpenChange={(o) => { if (!o) onClose(); }}>
-      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-3xl">
+      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-4xl">
         <DialogHeader>
           <DialogTitle>كشف حساب — {wallet?.name}</DialogTitle>
           <DialogDescription>
             سجل حركات المحفظة والرصيد بعد كل حركة نافذة.
           </DialogDescription>
         </DialogHeader>
+        <div className="flex flex-wrap items-end gap-2 rounded-md border bg-muted/20 p-2.5 text-xs">
+          <div className="space-y-1">
+            <label htmlFor="ws-from" className="font-medium">من تاريخ</label>
+            <Input id="ws-from" type="date" dir="ltr" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="h-8 w-36" />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="ws-to" className="font-medium">إلى تاريخ</label>
+            <Input id="ws-to" type="date" dir="ltr" value={toDate} onChange={(e) => setToDate(e.target.value)} className="h-8 w-36" />
+          </div>
+          {(fromDate || toDate) && (
+            <Button size="sm" variant="ghost" onClick={() => { setFromDate(""); setToDate(""); }}>
+              مسح الفترة
+            </Button>
+          )}
+        </div>
+        {rejectingId != null && (
+          <div className="flex flex-wrap items-center gap-2 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm">
+            <span className="font-medium">سبب رفض الطلب #{rejectingId}:</span>
+            <Input
+              aria-label="سبب رفض طلب تعديل المحفظة"
+              value={rejectReason}
+              onChange={(e) => setRejectReason(e.target.value)}
+              placeholder="اكتب سبب الرفض (3 محارف فأكثر)…"
+              className="h-8 min-w-56 flex-1"
+            />
+            <Button
+              size="sm"
+              variant="destructive"
+              disabled={reject.isPending}
+              onClick={() => {
+                if (rejectReason.trim().length < 3) return notify.err("اكتب سبب الرفض بوضوح");
+                reject.mutate({ transactionId: rejectingId, reason: rejectReason.trim() });
+              }}
+            >
+              تأكيد الرفض
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setRejectingId(null)}>
+              تراجع
+            </Button>
+          </div>
+        )}
         {/*
           * مُضمَّن داخل حوار: العنوان في رأس الحوار، والحوار نفسه يمرّر عمودياً
           * (`max-h-[85vh] overflow-y-auto`) ⇒ `bounded={false}` بلا حاويتَي تمرير متداخلتين،
@@ -442,7 +708,84 @@ export function WalletStatementDialog({ wallet, onClose }: { wallet: WalletRow |
           errorState={{ isError: q.isError, message: q.error?.message, onRetry: () => q.refetch() }}
           emptyText="لا حركات بعد."
         />
-        <DialogFooter>
+        <DialogFooter className="flex-wrap gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!wallet || rows.length === 0}
+            onClick={() => {
+              if (!wallet) return;
+              const ok = printReportDoc({
+                title: `كشف حساب محفظة — ${wallet.name}`,
+                orientation: "landscape",
+                headerExtra: [
+                  { label: "الرمز", value: wallet.code },
+                  { label: "المزوّد", value: wallet.providerName },
+                  { label: "الفرع", value: wallet.branchName },
+                  { label: "الرصيد الحالي", value: fmtAr(wallet.currentBalance) },
+                  { label: "المعلّق", value: fmtAr(wallet.reservedBalance) },
+                ],
+                columns: [
+                  { key: "id", label: "#" },
+                  { key: "date", label: "التاريخ والوقت" },
+                  { key: "type", label: "النوع" },
+                  { key: "amount", label: "المبلغ", align: "left", numeric: true },
+                  { key: "balanceAfter", label: "الرصيد بعدها", align: "left", numeric: true },
+                  { key: "status", label: "الحالة", align: "center" },
+                  { key: "actor", label: "من قام بها" },
+                  { key: "notes", label: "ملاحظة" },
+                ],
+                rows: rows.map((r) => ({
+                  id: `#${r.id}`,
+                  date: fmtDateTime(r.createdAt),
+                  type: TX_TYPE[r.type] ?? r.type,
+                  amount: `${r.direction === "IN" ? "+" : "−"}${fmtAr(r.amount)}`,
+                  balanceAfter: r.status === "PENDING_APPROVAL" ? "—" : fmtAr(r.balanceAfter),
+                  status: TX_STATUS[r.status] ?? r.status,
+                  actor: r.createdByName || `حساب #${r.createdBy}`,
+                  notes: r.notes || "—",
+                })),
+                emptyText: "لا حركات بعد.",
+              });
+              if (!ok) notify.err("تعذّر فتح نافذة الطباعة — تحقّق من مانع النوافذ المنبثقة");
+            }}
+          >
+            <Printer aria-hidden className="size-4" /> طباعة الكشف A4
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!wallet}
+            onClick={() => {
+              if (!wallet) return;
+              void printDoc({
+                kind: "opening",
+                title: `ملخص محفظة — ${wallet.name}`,
+                meta: [
+                  `الرمز: ${wallet.code}`,
+                  `المزوّد: ${wallet.providerName}`,
+                  `الفرع: ${wallet.branchName}`,
+                  `الرصيد الحالي: ${fmtAr(wallet.currentBalance)}`,
+                  `المعلّق للبيع: ${fmtAr(wallet.reservedBalance)}`,
+                  `المتاح للبيع: ${fmtAr(D(wallet.currentBalance).minus(D(wallet.reservedBalance)).toFixed(2))}`,
+                ],
+                ...(rows.length > 0
+                  ? {
+                      columns: ["النوع", "المبلغ", "الرصيد"],
+                      rows: rows.slice(0, 10).map((r) => [
+                        TX_TYPE[r.type] ?? r.type,
+                        `${r.direction === "IN" ? "+" : "−"}${fmtAr(r.amount)}`,
+                        r.status === "PENDING_APPROVAL" ? "معلّق" : fmtAr(r.balanceAfter),
+                      ]),
+                    }
+                  : {}),
+              }).then((res) => {
+                if (!res.ok) notify.err("تعذّر الطباعة الحرارية — تحقّق من الطابعة أو مانع النوافذ المنبثقة");
+              }).catch((e) => notify.err(e));
+            }}
+          >
+            <Printer aria-hidden className="size-4" /> إيصال 80مم
+          </Button>
           <Button variant="outline" size="sm" onClick={onClose}>إغلاق</Button>
         </DialogFooter>
       </DialogContent>

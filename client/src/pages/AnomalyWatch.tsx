@@ -533,6 +533,7 @@ export default function AnomalyWatch() {
       summary: kpis.slice(0, 6).map((k, idx, arr) => ({
         label: k.label,
         value: String(k.value),
+        currency: /خسارة/.test(k.label),
         large: idx === arr.length - 1,
         bold: idx === arr.length - 1,
       })),

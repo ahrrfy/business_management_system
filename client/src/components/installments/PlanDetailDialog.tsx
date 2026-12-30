@@ -2,10 +2,14 @@ import { useState } from "react";
 import { Ban, CircleDollarSign, Printer, Undo2, UserCheck } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { notify } from "@/lib/notify";
+import { fmtBaghdadDate } from "@/lib/date";
 import { D, fmt } from "@/lib/money";
 import { printPlanScheduleReport } from "./installmentReportPrint";
+import { printDoc } from "@/lib/printing/print";
 import { LoadingState, ErrorState } from "@/components/PageState";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { MoneyInput } from "@/components/form/MoneyInput";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -46,6 +50,7 @@ export function PlanDetailDialog({
 }: PlanDetailDialogProps) {
   const plan = trpc.installments.get.useQuery({ planId });
   const adoptionAllowed = useOperationPermission("installments.adoptLegacyHistory").allowed;
+  const rescheduleAllowed = useOperationPermission("installments.reschedule").allowed;
   const adopt = trpc.installments.adoptLegacyHistory.useMutation({
     onSuccess: async () => {
       notify.ok("تمت مطابقة السجل التاريخي مع السندات الأصلية");
@@ -59,6 +64,10 @@ export function PlanDetailDialog({
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState("");
   const [cancelClientRequestId, setCancelClientRequestId] = useState(() => crypto.randomUUID());
+  const [rescheduleOpen, setRescheduleOpen] = useState(false);
+  const [rescheduleReason, setRescheduleReason] = useState("");
+  const [rescheduleLines, setRescheduleLines] = useState<Array<{ dueDate: string; amount: string }>>([]);
+  const [rescheduleRequestId, setRescheduleRequestId] = useState(() => crypto.randomUUID());
 
   const bounce = trpc.installments.bounce.useMutation({
     onSuccess: async (res) => {
@@ -78,6 +87,16 @@ export function PlanDetailDialog({
       await onChanged();
     },
     onError: (e) => notify.err(e.message || "تعذّر إلغاء الخطة"),
+  });
+  const reschedule = trpc.installments.reschedule.useMutation({
+    onSuccess: async () => {
+      notify.ok("أُعيدت جدولة الأقساط غير المسدّدة بنجاح");
+      setRescheduleOpen(false);
+      setRescheduleReason("");
+      await plan.refetch();
+      await onChanged();
+    },
+    onError: (e) => notify.err(e.message || "تعذّر إعادة جدولة الأقساط"),
   });
 
   const p = plan.data;
@@ -224,7 +243,77 @@ export function PlanDetailDialog({
             </ScrollTableShell>
 
             {p.status === "ACTIVE" && (
-              <div className="flex justify-end">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    const totalPlanD = p.lines.reduce((acc, l) => acc.plus(D(l.amount)), D(0));
+                    const totalRemD = p.lines.reduce((acc, l) => acc.plus(D(l.remainingAmount)), D(0));
+                    const totalPaidD = totalPlanD.minus(totalRemD).clamp(0, Infinity);
+                    void printDoc({
+                      kind: "receipt",
+                      title: "ملخص خطة أقساط",
+                      subtitle: `#${p.id}`,
+                      meta: [
+                        `العميل: ${p.customerName}`,
+                        ...(p.customerPhone ? [`الهاتف: ${p.customerPhone}`] : []),
+                        `عدد الأقساط: ${p.lines.length}`,
+                      ],
+                      columns: ["#", "الاستحقاق", "القسط", "المتبقي"],
+                      rows: p.lines.map((l) => [
+                        String(l.seq),
+                        fmtBaghdadDate(l.dueDate),
+                        fmt(l.amount),
+                        D(l.remainingAmount).lte(0) ? "مسدّد" : fmt(l.remainingAmount),
+                      ]),
+                      totals: [
+                        { label: "إجمالي الخطة", value: `${fmt(totalPlanD.toFixed(2))} د.ع` },
+                        { label: "المسدّد", value: `${fmt(totalPaidD.toFixed(2))} د.ع` },
+                        { label: "المتبقي الكلي", value: `${fmt(totalRemD.toFixed(2))} د.ع`, emphasize: true },
+                      ],
+                    }).then((res) => {
+                      if (!res.ok) notify.err("تعذّر الطباعة الحرارية — تحقّق من الطابعة أو مانع النوافذ المنبثقة");
+                    });
+                  }}
+                >
+                  <Printer aria-hidden className="size-3.5" /> ملخص 80مم
+                </Button>
+                {rescheduleAllowed && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={p.reconciliationRequired}
+                    title={
+                      p.reconciliationRequired
+                        ? "أكمل مطابقة السجل التاريخي أولاً قبل إعادة الجدولة"
+                        : undefined
+                    }
+                    onClick={() => {
+                      const unpaid = p.lines
+                        .filter(
+                          (l) =>
+                            D(l.paidAmount).lte(0) &&
+                            (l.status === "PENDING" || l.status === "BOUNCED"),
+                        )
+                        .map((l) => ({
+                          dueDate: String(l.dueDate).slice(0, 10),
+                          amount: D(l.remainingAmount).toFixed(2),
+                        }));
+                      if (unpaid.length === 0) {
+                        notify.err("لا توجد أقساط معلّقة أو مرتجعة قابلة لإعادة الجدولة");
+                        return;
+                      }
+                      setRescheduleLines(unpaid);
+                      setRescheduleRequestId(crypto.randomUUID());
+                      setRescheduleOpen(true);
+                    }}
+                  >
+                    إعادة جدولة المتبقي
+                  </Button>
+                )}
                 <Button
                   variant="ghost"
                   className="gap-1 text-destructive"
@@ -265,6 +354,61 @@ export function PlanDetailDialog({
                 onClick={() => bounceTarget && bounce.mutate({ lineId: bounceTarget.id, note: bounceNote.trim() || undefined })}
               >
                 {bounce.isPending ? ACTION_LABELS.processing : "تسجيل الارتجاع"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        {/* حوار إعادة الجدولة */}
+        <Dialog open={rescheduleOpen} onOpenChange={(o) => { if (!o) setRescheduleOpen(false); }}>
+          <DialogContent className="z-[100] sm:max-w-lg">
+            <DialogHeader>
+              <DialogTitle>إعادة جدولة الأقساط المتبقية #{planId}</DialogTitle>
+              <DialogDescription>عدّل تواريخ ومبالغ الأقساط غير المسدّدة مع الحفاظ على تطابق الإجمالي المتبقي.</DialogDescription>
+            </DialogHeader>
+            <div className="space-y-2 max-h-60 overflow-y-auto">
+              {rescheduleLines.map((row, idx) => (
+                <div key={idx} className="grid grid-cols-2 gap-2">
+                  <Input
+                    type="date"
+                    dir="ltr"
+                    value={row.dueDate}
+                    onChange={(e) =>
+                      setRescheduleLines((prev) =>
+                        prev.map((item, i) => (i === idx ? { ...item, dueDate: e.target.value } : item)),
+                      )
+                    }
+                  />
+                  <MoneyInput
+                    ariaLabel={`مبلغ القسط ${idx + 1}`}
+                    value={row.amount}
+                    onChange={(val) =>
+                      setRescheduleLines((prev) =>
+                        prev.map((item, i) => (i === idx ? { ...item, amount: val } : item)),
+                      )
+                    }
+                  />
+                </div>
+              ))}
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="plan-reschedule-reason">سبب إعادة الجدولة</Label>
+              <Textarea id="plan-reschedule-reason" value={rescheduleReason} onChange={(e) => setRescheduleReason(e.target.value)} rows={2} maxLength={500} placeholder="اختياري" />
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setRescheduleOpen(false)}>تراجع</Button>
+              <Button
+                disabled={reschedule.isPending || rescheduleLines.length === 0}
+                onClick={() =>
+                  reschedule.mutate({
+                    planId,
+                    reason: rescheduleReason.trim() || undefined,
+                    clientRequestId: rescheduleRequestId,
+                    lines: rescheduleLines,
+                  })
+                }
+              >
+                {reschedule.isPending ? ACTION_LABELS.processing : "حفظ الجدولة"}
               </Button>
             </DialogFooter>
           </DialogContent>

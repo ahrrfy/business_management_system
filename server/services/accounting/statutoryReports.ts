@@ -823,11 +823,12 @@ export function getStatutoryAccountLedger(input: StatutoryAccountLedgerInput) {
 }
 
 export function getStatutoryAccountLedgerExport(
-  input: Omit<StatutoryAccountLedgerInput, "limit" | "offset">,
+  input: Omit<StatutoryAccountLedgerInput, "limit">,
 ) {
   const database = requireDb();
+  const offset = Math.max(input.offset ?? 0, 0);
   return database.transaction(
-    (tx) => queryStatutoryAccountLedger({ ...input, limit: 10_000, offset: 0 }, 10_000, tx),
+    (tx) => queryStatutoryAccountLedger({ ...input, limit: 10_000, offset }, 10_000, tx),
     { isolationLevel: "repeatable read", accessMode: "read only" },
   );
 }
@@ -934,10 +935,11 @@ export function getStatutoryGeneralJournal(input: StatutoryGeneralJournalInput) 
 }
 
 export function getStatutoryGeneralJournalExport(
-  input: Omit<StatutoryGeneralJournalInput, "limit" | "offset">,
+  input: Omit<StatutoryGeneralJournalInput, "limit">,
 ) {
+  const offset = Math.max(input.offset ?? 0, 0);
   return queryStatutoryGeneralJournal(
-    { ...input, limit: 10_000, offset: 0 },
+    { ...input, limit: 10_000, offset },
     10_000,
     requireDb(),
   );

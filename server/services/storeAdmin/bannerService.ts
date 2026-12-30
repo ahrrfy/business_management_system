@@ -3,6 +3,8 @@
  * القراءة العلنية (listActiveBanners) آمنة: حقول عرض فقط، ضمن النافذة الزمنية + الفرع + مفعّلة.
  * مستقلّة عن بنرات «عروض اليوم» المشتقّة من promotions (تُعرَض بجانبها في المتجر).
  */
+import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import {
   branchStock,
@@ -404,6 +406,50 @@ export async function createBanner(input: BannerInput, userId: number): Promise<
 
 export async function updateBanner(id: number, input: Partial<BannerInput>): Promise<{ id: number }> {
   return withTx(async (tx) => {
+    if (input.effectiveFrom !== undefined || input.effectiveTo !== undefined) {
+      const existing = (
+        await tx
+          .select({
+            effectiveFrom: storeBanners.effectiveFrom,
+            effectiveTo: storeBanners.effectiveTo,
+          })
+          .from(storeBanners)
+          .where(eq(storeBanners.id, id))
+          .limit(1)
+      )[0];
+      if (!existing) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: appErrorMessage({
+            what: "البنر المطلوب تعديله غير موجود",
+            why: `لم يُعثر على بنر بالمعرّف #${id}`,
+            doThis: "حدّث قائمة البنرات ثم أعد المحاولة",
+          }),
+        });
+      }
+      const nextFrom =
+        input.effectiveFrom !== undefined
+          ? input.effectiveFrom || null
+          : existing.effectiveFrom
+            ? String(existing.effectiveFrom).slice(0, 10)
+            : null;
+      const nextTo =
+        input.effectiveTo !== undefined
+          ? input.effectiveTo || null
+          : existing.effectiveTo
+            ? String(existing.effectiveTo).slice(0, 10)
+            : null;
+      if (nextFrom && nextTo && nextFrom > nextTo) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "تاريخ انتهاء البنر أقدم من تاريخ بدايته",
+            why: `تاريخ البداية (${nextFrom}) يتجاوز تاريخ الانتهاء (${nextTo})`,
+            doThis: "اختر تاريخ انتهاء يساوي أو يلي تاريخ البداية ثم أعد الحفظ",
+          }),
+        });
+      }
+    }
     const patch: Record<string, unknown> = {};
     if (input.title !== undefined) patch.title = input.title.trim();
     if (input.subtitle !== undefined) patch.subtitle = input.subtitle ?? null;

@@ -55,6 +55,10 @@ import { openShiftIdTx } from "../shiftService";
 import { withTx } from "../tx";
 import type { Tx } from "../../db";
 import { nextConsignmentNumber } from "./numbering";
+import {
+  resolveEffectiveGovernorate,
+  resolveGovernorateTariffFeeTx,
+} from "./dispatchInvoice";
 import { assertFloatLimitTx, assertNoStaleOpenParcelsTx } from "./parties";
 import { assertSiblingsReady } from "../workOrder/siblings";
 import type { DeliveryTxActor } from "./types";
@@ -326,9 +330,23 @@ async function runWorkOrderDispatchTx(
       .from(workOrders)
       .where(eq(workOrders.id, input.workOrderId))
       .limit(1);
-    const previewCollection = (input.feeCollection ??
-      woPreview?.deliveryFeeCollection ??
-      "COURIER") as "COURIER" | "COUNTER" | "SHOP";
+    const [invPreview] =
+      woPreview?.invoiceId != null
+        ? await tx
+            .select({
+              deliveryFree: invoices.deliveryFree,
+              deliveryWaivedAmount: invoices.deliveryWaivedAmount,
+              deliveryGovernorate: invoices.deliveryGovernorate,
+            })
+            .from(invoices)
+            .where(eq(invoices.id, Number(woPreview.invoiceId)))
+            .limit(1)
+        : [undefined];
+    const previewCollection = (
+      invPreview?.deliveryFree === true && input.feeCollection == null
+        ? "SHOP"
+        : (input.feeCollection ?? woPreview?.deliveryFeeCollection ?? "COURIER")
+    ) as "COURIER" | "COUNTER" | "SHOP";
     if (woPreview && previewCollection === "COUNTER") {
       const [partyPreview] = await tx
         .select({ defaultFee: deliveryParties.defaultFee })
@@ -601,17 +619,127 @@ async function runWorkOrderDispatchTx(
   if (!prepareOnly && woExtraUnpaid.gt(0)) {
     codAmount = round2(codAmount.plus(woExtraUnpaid));
   }
-  const fee = round2(money(input.deliveryFee ?? party.defaultFee ?? "0"));
+  const [woLinkedInv] =
+    wo.invoiceId != null
+      ? await tx
+          .select({
+            deliveryFree: invoices.deliveryFree,
+            deliveryWaivedAmount: invoices.deliveryWaivedAmount,
+            deliveryGovernorate: invoices.deliveryGovernorate,
+          })
+          .from(invoices)
+          .where(eq(invoices.id, Number(wo.invoiceId)))
+          .limit(1)
+      : [undefined];
+  const preHeldCheckRow =
+    !prepareOnly && woLinkedInv?.deliveryFree === true
+      ? (
+          await tx
+            .select({
+              v: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'IN' THEN ${receipts.amount} ELSE -${receipts.amount} END), 0)`,
+            })
+            .from(receipts)
+            .where(
+              and(
+                wo.invoiceId != null
+                  ? or(
+                      and(
+                        eq(receipts.workOrderId, Number(wo.id)),
+                        eq(receipts.referenceNumber, `DLV-FEE-WO-${wo.id}`),
+                      ),
+                      and(
+                        eq(receipts.invoiceId, Number(wo.invoiceId)),
+                        eq(receipts.referenceNumber, `DLV-FEE-INV-${wo.invoiceId}`),
+                      ),
+                    )
+                  : and(
+                      eq(receipts.workOrderId, Number(wo.id)),
+                      eq(receipts.referenceNumber, `DLV-FEE-WO-${wo.id}`),
+                    ),
+                eq(receipts.status, "COMPLETED"),
+              ),
+            )
+        )[0]
+      : undefined;
+  const preExistingHeldD = round2(money(preHeldCheckRow?.v ?? "0"));
+  const isWoInvoiceFreeWithoutHeld =
+    woLinkedInv?.deliveryFree === true &&
+    preExistingHeldD.lte(0) &&
+    !(input.feeCollection === "COUNTER" && input.deliveryFeeTender != null);
+
+  const resolvedGovernorate = resolveEffectiveGovernorate(
+    input.governorate,
+    woLinkedInv?.deliveryGovernorate,
+    input.deliveryAddress ?? wo.deliveryAddress,
+  );
+  const explicitWoInputFee =
+    input.deliveryFee != null ? round2(money(input.deliveryFee)) : null;
+  const govTariffD = await resolveGovernorateTariffFeeTx(
+    tx,
+    resolvedGovernorate,
+    Number(wo.branchId),
+  );
+  const partyDefaultD = round2(money(party.defaultFee ?? "0"));
+  const savedWoDeliveryCostD = round2(money(wo.deliveryCost ?? "0"));
+  const autoShopForPrepaidWo =
+    !prepareOnly &&
+    input.feeCollection == null &&
+    (wo.deliveryFeeCollection == null ||
+      wo.deliveryFeeCollection === "SHOP" ||
+      (wo.deliveryFeeCollection === "COURIER" && !savedWoDeliveryCostD.gt(0))) &&
+    preExistingHeldD.lte(0) &&
+    woPaymentMode !== "CREDIT" &&
+    codAmount.isZero() &&
+    (Boolean(explicitWoInputFee?.gt(0)) ||
+      savedWoDeliveryCostD.gt(0) ||
+      govTariffD.gt(0) ||
+      partyDefaultD.gt(0));
+
+  let fee: Decimal;
+  if (
+    isWoInvoiceFreeWithoutHeld &&
+    (explicitWoInputFee == null || explicitWoInputFee.isZero())
+  ) {
+    const waivedD = round2(money(woLinkedInv?.deliveryWaivedAmount ?? "0"));
+    fee = waivedD.gt(0)
+      ? waivedD
+      : savedWoDeliveryCostD.gt(0)
+        ? savedWoDeliveryCostD
+        : govTariffD.gt(0)
+          ? govTariffD
+          : partyDefaultD;
+  } else if (
+    autoShopForPrepaidWo &&
+    (explicitWoInputFee == null || explicitWoInputFee.isZero())
+  ) {
+    fee = savedWoDeliveryCostD.gt(0)
+      ? savedWoDeliveryCostD
+      : govTariffD.gt(0)
+        ? govTariffD
+        : partyDefaultD;
+  } else {
+    fee = round2(
+      money(
+        input.deliveryFee ??
+          (savedWoDeliveryCostD.gt(0) ? wo.deliveryCost : null) ??
+          (govTariffD.gt(0) ? govTariffD.toFixed(2) : null) ??
+          party.defaultFee ??
+          "0",
+      ),
+    );
+  }
   if (fee.lt(0)) {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: "أجرة التوصيل لا تصحّ أن تكون سالبة",
     });
   }
-  // مَن قبض الأجرة: يتبع المُمرَّر صراحةً أو ما ثُبِّت على أمر الشغل في الاستقبال (COURIER افتراضياً).
-  const feeCollection = (input.feeCollection ??
-    wo.deliveryFeeCollection ??
-    "COURIER") as "COURIER" | "COUNTER" | "SHOP";
+  // مَن قبض الأجرة: عند التوصيل المجاني أو الطلب المدفوع مقدماً بلا أمانة COUNTER تكون الأجرة على المكتبة (SHOP).
+  const feeCollection = (
+    isWoInvoiceFreeWithoutHeld || autoShopForPrepaidWo
+      ? "SHOP"
+      : (input.feeCollection ?? wo.deliveryFeeCollection ?? "COURIER")
+  ) as "COURIER" | "COUNTER" | "SHOP";
   let heldDeliveryFeeD = money(0);
   let absorbedHeldFeeDifference = money(0);
   let collectedFeeD = money(0);
@@ -956,6 +1084,12 @@ async function runWorkOrderDispatchTx(
         notes: `توصيل طلب خدمة ${wo.orderNumber}: ${wo.title}`,
         contactName: wo.contactName ?? null,
         contactPhone: wo.deliveryPhone ?? wo.contactPhone ?? null,
+        hasDelivery: true,
+        deliveryAddress: input.deliveryAddress ?? wo.deliveryAddress ?? null,
+        deliveryPhone: input.recipientPhone ?? wo.deliveryPhone ?? null,
+        deliveryGovernorate: resolvedGovernorate,
+        plannedDeliveryFee: toDbMoney(fee),
+        deliveryFeeCollection: feeCollection,
         salespersonNameSnapshot,
         createdBy: sellerUserId,
         salesRepId: salespersonNameSnapshot ? sellerUserId : null,
@@ -1143,7 +1277,7 @@ async function runWorkOrderDispatchTx(
         recipientName: input.recipientName ?? null,
         recipientPhone: input.recipientPhone ?? wo.deliveryPhone ?? null,
         deliveryAddress: input.deliveryAddress ?? wo.deliveryAddress ?? null,
-        governorate: input.governorate ?? reusableCn.governorate ?? null,
+        governorate: resolvedGovernorate ?? reusableCn.governorate ?? null,
         externalTrackingRef,
         notes: input.notes ?? reusableCn.notes ?? null,
         feeCollection,
@@ -1197,7 +1331,7 @@ async function runWorkOrderDispatchTx(
         // أدناه؛ يمنع مندوباً يُرسَل بلا وسيلة اتصال بالزبون حين لا يُدخِل الموظّف رقماً صريحاً هنا.
         recipientPhone: input.recipientPhone ?? wo.deliveryPhone ?? null,
         deliveryAddress: input.deliveryAddress ?? wo.deliveryAddress ?? null,
-        governorate: input.governorate ?? null,
+        governorate: resolvedGovernorate,
         notes: input.notes ?? null,
         feeCollection,
         feeSettledAt: null,
@@ -1330,7 +1464,7 @@ async function runWorkOrderDispatchTx(
       name: input.recipientName ?? null,
       phone: input.recipientPhone ?? wo.deliveryPhone ?? null,
       address: input.deliveryAddress ?? wo.deliveryAddress ?? null,
-      governorate: input.governorate ?? null,
+      governorate: resolvedGovernorate,
     },
     money: {
       codAmount: codAmount.toFixed(2),
@@ -1386,7 +1520,7 @@ async function runWorkOrderDispatchTx(
     .update(workOrders)
     .set({
       invoiceId,
-      ...(input.feeCollection != null
+      ...(input.feeCollection != null || isWoInvoiceFreeWithoutHeld
         ? { deliveryFeeCollection: feeCollection, deliveryCost: toDbMoney(fee) }
         : {}),
     })
@@ -1397,7 +1531,7 @@ async function runWorkOrderDispatchTx(
       hasDelivery: true,
       deliveryAddress: input.deliveryAddress ?? wo.deliveryAddress ?? null,
       deliveryPhone: input.recipientPhone ?? wo.deliveryPhone ?? wo.contactPhone ?? null,
-      deliveryGovernorate: input.governorate ?? null,
+      deliveryGovernorate: input.governorate ?? woLinkedInv?.deliveryGovernorate ?? null,
       plannedDeliveryFee: toDbMoney(fee),
       deliveryFeeCollection: feeCollection,
     })

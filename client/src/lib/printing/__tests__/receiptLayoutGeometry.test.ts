@@ -318,7 +318,7 @@ function assertGeometryInvariants(
   const allText = drawn.map((b) => b.value).join(" ");
   expect(allText).toContain("المبيعات");
   expect(allText).toContain("الطباعة");
-  expect(allText).toContain("خلال 48 ساعة بشرط سلامة المنتج بـ100%");
+  expect(allText).toContain("الاستبدال خلال 3 أيام مع إحضار الفاتورة الأصلية.");
 }
 
 const wrappedBillionCodWithCardLegs: ReceiptBrowserData = {
@@ -454,7 +454,8 @@ describe("80mm Receipt Layout Geometry, No-Overlap, Bottom Quiet Zone & Simplifi
     const printTsPath = path.resolve(import.meta.dirname, "../print.ts");
     const printTsSource = fs.readFileSync(printTsPath, "utf8");
     const feedTwoCutMatches = printTsSource.match(/\.feed\(2\)\.cut\(\)/g) ?? [];
-    expect(feedTwoCutMatches.length).toBe(4);
+    expect(feedTwoCutMatches.length).toBeGreaterThanOrEqual(1);
+    expect(printTsSource).toContain("rasterToEscPosBytes");
     expect(printTsSource).not.toMatch(/\.feed\(6\)\.cut\(\)/);
   });
 

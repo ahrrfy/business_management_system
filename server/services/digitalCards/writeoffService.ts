@@ -26,6 +26,7 @@ import {
   digitalProviders,
   digitalSaleIntentItems,
   digitalSaleIntents,
+  digitalSaleReviewResolutions,
   digitalWalletReservations,
   digitalWalletTransactions,
   digitalWallets,
@@ -121,6 +122,26 @@ export async function requestWriteoff(
     throw new TRPCError({
       code: "CONFLICT",
       message: "الشطب لا يكون إلا لنيّةٍ تحت المراجعة — لا تُشطب نيّةٌ مثبَّتة أو ملغاة",
+    });
+  }
+  const [pendingRes] = await tx
+    .select({ id: digitalSaleReviewResolutions.id })
+    .from(digitalSaleReviewResolutions)
+    .where(
+      and(
+        eq(digitalSaleReviewResolutions.intentId, input.intentId),
+        eq(digitalSaleReviewResolutions.status, "PENDING"),
+      ),
+    )
+    .limit(1);
+  if (pendingRes) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: "تعذّر تقديم طلب الشطب",
+        why: `يوجد قرار مراجعة معلّق (#${pendingRes.id}) على هذه النية`,
+        doThis: "اعتمد أو ارفض قرار المراجعة المعلّق أولاً قبل فتح طلب شطب جديد",
+      }),
     });
   }
 

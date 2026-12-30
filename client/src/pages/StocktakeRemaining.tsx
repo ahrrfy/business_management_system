@@ -13,8 +13,10 @@ import { ErrorState, LoadingState } from "@/components/PageState";
 import { DataTable } from "@/components/data-table/DataTable";
 import type { ColumnDef } from "@tanstack/react-table";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
+import { fmtBaghdadDateTime } from "@/lib/date";
 import { exportRows } from "@/lib/export";
 import { printReportDoc } from "@/lib/printing/reportDoc";
+import { releaseReservedPrintWindow, reservePrintWindow } from "@/lib/printing/brand";
 import { notify } from "@/lib/notify";
 import { fmtInt } from "@/lib/money";
 import { variantDisplayName, variantDescriptor } from "@shared/variantDisplay";
@@ -176,9 +178,15 @@ export default function StocktakeRemaining() {
   }
 
   async function printRemaining() {
-    const printableItems = await fetchAll();
-    const opened = printReportDoc({
+    if (!reservePrintWindow()) {
+      notify.err("لم تُفتح نافذة الطباعة — افسح مانع النوافذ المنبثقة وأعد المحاولة.");
+      return;
+    }
+    try {
+      const printableItems = await fetchAll();
+      const opened = printReportDoc({
       title: "كشف المنتجات المتبقية في الجرد",
+      notifyOnBlock: false,
       docNum: session.code,
       headerExtra: [
         { label: "الجلسة", value: session.name },
@@ -187,7 +195,7 @@ export default function StocktakeRemaining() {
         { label: "إجمالي النطاق", value: progress ? fmtInt(progress.total) : "—" },
         { label: "المعدود", value: progress ? fmtInt(progress.counted) : "—" },
         { label: "العدد المتبقي", value: fmtInt(total) },
-        { label: "وقت الإنشاء", value: generatedAt.toLocaleString("ar-IQ-u-nu-latn") },
+        { label: "وقت الإنشاء", value: fmtBaghdadDateTime(generatedAt) },
       ],
       note: "قائمة عمل ميدانية عمياء: لا تتضمن الرصيد الدفتري أو التكلفة. ضع علامة أمام المنتج بعد جرده ثم سجّل العدّ في النظام.",
       columns: [
@@ -207,8 +215,15 @@ export default function StocktakeRemaining() {
         worker: `${r.assignmentName}${r.zone ? ` — ${r.zone}` : ""}`,
       })),
       orientation: "landscape",
-    });
-    if (!opened) notify.err("حجب المتصفح نافذة الطباعة — اسمح بالنوافذ المنبثقة ثم أعد المحاولة.");
+      });
+      if (!opened) {
+        releaseReservedPrintWindow();
+        notify.err("حجب المتصفح نافذة الطباعة — اسمح بالنوافذ المنبثقة ثم أعد المحاولة.");
+      }
+    } catch (err) {
+      releaseReservedPrintWindow();
+      notify.err(err);
+    }
   }
 
   return (

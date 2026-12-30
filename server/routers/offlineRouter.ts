@@ -549,6 +549,11 @@ export const offlineRouter = router({
                 .string()
                 .regex(/^\d+(\.\d{1,4})?$/, "كمية غير صالحة"),
               unitPriceOverride: nonNegMoneyString,
+              discountPercent: z
+                .string()
+                .regex(/^\d+(\.\d{1,2})?$/, "نسبة خصم غير صالحة")
+                .optional(),
+              discountAmount: nonNegMoneyString.optional(),
               recipeSelections: recipeSelectionsSchema.optional(),
             }),
           )
@@ -679,6 +684,11 @@ export const offlineRouter = router({
                     .string()
                     .regex(/^\d+(\.\d{1,4})?$/, "كمية غير صالحة"),
                   unitPriceOverride: nonNegMoneyString,
+                  discountPercent: z
+                    .string()
+                    .regex(/^\d+(\.\d{1,2})?$/, "نسبة خصم غير صالحة")
+                    .optional(),
+                  discountAmount: nonNegMoneyString.optional(),
                   recipeSelections: recipeSelectionsSchema.optional(),
                 }),
               )

@@ -231,10 +231,11 @@ async function lookupInvoiceByCode(db: AppDatabase, cleanCode: string): Promise<
       money(row.returnedTotal ?? "0").gte(money(row.total ?? "0"));
     const isDead =
       row.status === "CANCELLED" ||
+      row.status === "SUPERSEDED" ||
       row.status === "RETURNED" ||
       fullyReturned;
     const effectiveStatus =
-      fullyReturned && row.status !== "CANCELLED"
+      fullyReturned && row.status !== "CANCELLED" && row.status !== "SUPERSEDED"
         ? "RETURNED"
         : (row.status ?? undefined);
     return {

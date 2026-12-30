@@ -124,7 +124,7 @@ export const fulfillmentAftercareRouter = router({
     .query(async ({ input, ctx }) =>
       listAftercareCases(
         { ...input, branchId: ctx.scopedBranchId ?? input.branchId },
-        await resolveAftercareActor(ctx.user, input),
+        await resolveAftercareActor(ctx.user, { ...input, allowAllBranches: true }),
       ),
     ),
   get: deliveryReadProcedure
@@ -148,7 +148,7 @@ export const fulfillmentAftercareRouter = router({
     .query(async ({ input, ctx }) =>
       previewAftercareSource(
         input,
-        await resolveAftercareActor(ctx.user, input),
+        await resolveAftercareActor(ctx.user, { ...input, allowAllBranches: true }),
       ),
     ),
   products: deliveryReadProcedure

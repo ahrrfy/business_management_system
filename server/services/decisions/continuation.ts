@@ -23,6 +23,11 @@ export const DECISION_SOURCE_CONTINUATIONS: Readonly<Record<string, string>> = {
   "payroll.run": "/hr?tab=payroll",
   "stocktake.session": "/inventory?tab=stocktakes",
   "digitalCards.lossRefund": "/invoices",
+  "digitalCards.wallet.adjustment": "/digital-cards?tab=review",
+  "digitalCards.reviewResolution": "/digital-cards?tab=review",
+  "digitalCards.intentWriteoff": "/digital-cards?tab=review",
+  "digitalCards.pricing.mismatch": "/digital-cards?tab=pricing",
+  "digitalCards.pricing.bigChange": "/digital-cards?tab=pricing",
   "hrEnterprise.penalty": "/hr?tab=employees",
   "hrEnterprise.contract": "/hr?tab=employees",
 };

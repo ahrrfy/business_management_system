@@ -87,6 +87,9 @@ export const documentDeliveryRouter = router({
     }),
 
   sendStatus: invoiceViewProcedure
+    .use(requireAtomicPermission("delivery.document_delivery.view"))
     .input(z.object({ outboxId: z.number().int().positive() }))
-    .query(({ input, ctx }) => getDocumentOutboxStatus(input.outboxId, ctx.scopedBranchId)),
+    .query(({ input, ctx }) =>
+      getDocumentOutboxStatus(input.outboxId, ctx.scopedBranchId, ctx.scopedOwnerId ?? null),
+    ),
 });

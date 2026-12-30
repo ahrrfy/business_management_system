@@ -17,16 +17,19 @@
 //     **بلا قيد دفتر ولا أثر ماليّ** حتى يعتمده مديرٌ آخر (SOD)؛ عدّه كان سيَخصم من البطاقة مالاً لم يخرج.
 //     (في مسار الدرج يُستبعَد ضمناً لأنّ السند المعلَّق يأخذ shiftId=NULL؛ البطاقة ليست مربوطة بوردية
 //      فنُصرّح بالشرط.) الأصل REVERSED يبقى approvalStatus='APPROVED' فيَتصافى مع تعويضيّه — سليم.
-import { and, inArray, sql, type SQL } from "drizzle-orm";
+import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
 import { getDb } from "../db";
 import { cardReconciliations, receipts } from "../../drizzle/schema";
 import { extractInsertId } from "../lib/insertId";
 import { escLike } from "../lib/sqlLike";
+import { withTxNamedLock } from "../lib/mysqlNamedLock";
 import { money, toDateStr, toDbMoney } from "./money";
 import { withTx } from "./tx";
 import { utcTodayStart } from "./businessDay";
+import { resolveApprovalActor } from "./approval/ownerGate";
+import { computeSignature, nextVoucherNumber } from "./voucher/helpers";
 import {
   assertCashOutAvailable,
   assertNonPhysicalOutReceipt,
@@ -597,6 +600,7 @@ export async function createCardReconciliation(
 
 export interface SettleCardBatchInput {
   branchId?: number;
+  accountKind?: CardAccountKind;
   grossAmount: string;
   feeAmount?: string;
   referenceNote?: string;
@@ -689,10 +693,15 @@ export async function settleCardBatchToTreasury(
       }),
     });
   }
+  const accountKind: CardAccountKind = input.accountKind ?? "CARD";
+  const accountRole = accountKind === "TELECOM" ? "TELECOM_BALANCE" : "CARD_BANK";
+  const accountLabelAr = accountKind === "TELECOM" ? "رصيد شركات الاتصال (زين كاش)" : "حساب البطاقة المصرفية (الماستر)";
+  const refPrefix = accountKind === "TELECOM" ? "TBS" : "CBS";
   const normalizedNote = input.referenceNote?.trim() ?? "";
   const noteSuffix = normalizedNote ? ` — ${normalizedNote}` : "";
   const payloadHash = idempotencyHash({
     branchId,
+    accountKind,
     grossAmount: toDbMoney(gross),
     feeAmount: toDbMoney(fee),
     referenceNote: normalizedNote,
@@ -731,7 +740,7 @@ export async function settleCardBatchToTreasury(
           SELECT id, referenceNumber, CAST(amount AS CHAR) AS amount
           FROM receipts
           WHERE branchId = ${storedBranchId}
-            AND paymentMethod = 'CARD'
+            AND paymentMethod = ${accountKind}
             AND direction = 'OUT'
             AND referenceNumber IN (${ref}, ${`${ref}-FEE`})
         `),
@@ -761,7 +770,7 @@ export async function settleCardBatchToTreasury(
         await tx.execute(sql`
           SELECT CAST(COALESCE(SUM(${SIGNED}), 0) AS CHAR) AS bal
           FROM receipts r
-          WHERE ${accountWhere("CARD")} AND r.branchId = ${storedBranchId}
+          WHERE ${accountWhere(accountKind)} AND r.branchId = ${storedBranchId}
         `),
       );
       const cardBalAfter = toDbMoney(money(balRows[0]?.bal ?? 0));
@@ -783,194 +792,286 @@ export async function settleCardBatchToTreasury(
     const earlyReplay = await loadReplayIfRecorded();
     if (earlyReplay) return earlyReplay;
 
-    await assertPeriodOpen(tx, new Date());
     await lockCashSourceForUpdate(tx, { branchId, cashBucket: "TREASURY" });
+    await assertPeriodOpen(tx, new Date());
 
-    const lockedReplay = await loadReplayIfRecorded();
-    if (lockedReplay) return lockedReplay;
-
-    const beforeRows = rowsOf(
-      await tx.execute(sql`
-        SELECT CAST(COALESCE(SUM(${SIGNED}), 0) AS CHAR) AS bal
-        FROM receipts r
-        WHERE ${accountWhere("CARD")} AND r.branchId = ${branchId}
-        FOR UPDATE
-      `),
-    );
-    const cardBalanceBefore = money(beforeRows[0]?.bal ?? 0);
-    if (cardBalanceBefore.lt(gross)) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: appErrorMessage({
-          what: "رصيد البطاقة المصرفية غير كافٍ للتصفية",
-          why: `المطلوب تصفيته ${toDbMoney(gross)} د.ع بينما الرصيد المتاح حالياً في حساب البطاقة للفرع هو ${toDbMoney(cardBalanceBefore)} د.ع`,
-          doThis: "راجع حركات البطاقة أو صفِّ الرصيد المتاح الفعلي فقط",
-        }),
-      });
-    }
-
-    const ymd = toDateStr().replace(/-/g, "");
-    const seq = await nextCounterValue(tx, `card_batch_settle_${branchId}_${ymd}`);
-    const settlementReference = `CBS-${branchId}-${ymd}-${String(seq).padStart(4, "0")}`;
-
-    // ١) خروج الصافي من حساب البطاقة المصرفية (CARD_BANK) إلى وسيط التسوية اللحظي.
-    assertNonPhysicalOutReceipt({
-      classification: "NON_CASH_METHOD",
-      paymentMethod: "CARD",
-      cashBucket: null,
-      operation: "تصفية حساب البطاقة المصرفية (الماستر)",
-    });
-    const cardOutRes = await tx.insert(receipts).values({
-      branchId,
-      shiftId: null,
-      direction: "OUT",
-      amount: toDbMoney(net),
-      paymentMethod: "CARD",
-      cashBucket: null,
-      referenceNumber: settlementReference,
-      status: "COMPLETED",
-      approvalStatus: "APPROVED",
-      partyType: "OTHER",
-      description: `تصفية حساب البطاقة المصرفية (الماستر) إلى الخزينة (${settlementReference})${noteSuffix}`,
-      createdBy: actor.userId,
-    });
-    const cardOutReceiptId = extractInsertId(cardOutRes);
-
-    const cardOutComponents: PostingSourceComponents = {
-      roleDebits: { OTHER_LIABILITY: toDbMoney(net) },
-      roleCredits: { CARD_BANK: toDbMoney(net) },
-    };
-    await postEntry(tx, {
-      entryType: "PAYMENT_OUT",
-      branchId,
-      receiptId: cardOutReceiptId,
-      amount: net,
-      paymentMethod: "CARD",
-      postingIntent: createPostingIntent(
-        "PAYMENT_OUT_OTHER",
-        "PAYMENT_OUT",
-        [debitLine("OTHER_LIABILITY", net), creditLine("CARD_BANK", net)],
-        cardOutComponents,
-      ),
-      postingSourceComponents: cardOutComponents,
-      dedupeKey: `CARD_BATCH_OUT:${settlementReference}`,
-      createdBy: actor.userId,
-      notes: `تصفية البطاقة المصرفية إلى خزينة الفرع${noteSuffix}`,
-    });
-
-    // ٢) دخول الصافي نقداً إلى خزينة الفرع (TREASURY_CASH) وإقفال وسيط التسوية صفرياً.
-    const treasuryInRes = await tx.insert(receipts).values({
-      branchId,
-      shiftId: null,
-      direction: "IN",
-      amount: toDbMoney(net),
-      paymentMethod: "CASH",
-      cashBucket: "TREASURY",
-      referenceNumber: settlementReference,
-      status: "COMPLETED",
-      approvalStatus: "APPROVED",
-      partyType: "OTHER",
-      description: `استلام نقد تصفية البطاقة المصرفية (الماستر) (${settlementReference})${noteSuffix}`,
-      createdBy: actor.userId,
-    });
-    const treasuryInReceiptId = extractInsertId(treasuryInRes);
-
-    const treasuryInComponents: PostingSourceComponents = {
-      roleDebits: { TREASURY_CASH: toDbMoney(net) },
-      roleCredits: { OTHER_LIABILITY: toDbMoney(net) },
-    };
-    await postEntry(tx, {
-      entryType: "PAYMENT_IN",
-      branchId,
-      receiptId: treasuryInReceiptId,
-      amount: net,
-      paymentMethod: "CASH",
-      postingIntent: createPostingIntent(
-        "PAYMENT_IN_OTHER",
-        "PAYMENT_IN",
-        [debitLine("TREASURY_CASH", net), creditLine("OTHER_LIABILITY", net)],
-        treasuryInComponents,
-      ),
-      postingSourceComponents: treasuryInComponents,
-      dedupeKey: `CARD_BATCH_TREASURY_IN:${settlementReference}`,
-      createdBy: actor.userId,
-      notes: `إيداع صافي تصفية البطاقة المصرفية في الخزينة${noteSuffix}`,
-    });
-
-    // ٣) عمولة المصرف (MDR) عند وجودها: مصروف تشغيلي مقابل حساب البطاقة المصرفية.
-    let feeReceiptId: number | null = null;
-    if (fee.gt(0)) {
-      const feeRes = await tx.insert(receipts).values({
-        branchId,
-        shiftId: null,
-        direction: "OUT",
-        amount: toDbMoney(fee),
-        paymentMethod: "CARD",
-        cashBucket: null,
-        referenceNumber: `${settlementReference}-FEE`,
-        status: "COMPLETED",
-        approvalStatus: "APPROVED",
-        partyType: "OTHER",
-        description: `عمولة مصرفية (MDR) — تصفية البطاقة المصرفية (${settlementReference})${noteSuffix}`,
-        createdBy: actor.userId,
-      });
-      feeReceiptId = extractInsertId(feeRes);
-
-      const feeComponents: PostingSourceComponents = {
-        roleDebits: { OPERATING_EXPENSE: toDbMoney(fee) },
-        roleCredits: { CARD_BANK: toDbMoney(fee) },
-      };
-      await postEntry(tx, {
-        entryType: "PAYMENT_OUT",
-        branchId,
-        receiptId: feeReceiptId,
-        amount: fee,
-        cost: fee,
-        profit: fee.negated(),
-        paymentMethod: "CARD",
-        postingIntent: createPostingIntent(
-          "PAYMENT_OUT_EXPENSE",
-          "PAYMENT_OUT",
-          [debitLine("OPERATING_EXPENSE", fee), creditLine("CARD_BANK", fee)],
-          feeComponents,
-        ),
-        postingSourceComponents: feeComponents,
-        dedupeKey: `CARD_BATCH_FEE:${settlementReference}`,
-        createdBy: actor.userId,
-        notes: `عمولة المصرف (MDR) لتصفية البطاقة ${settlementReference}${noteSuffix}`,
-      });
-    }
-
-    await recordIdempotencyKey(
+    return withTxNamedLock(
       tx,
-      "cardAccount.settleBatch",
-      clientRequestId,
-      treasuryInReceiptId,
-      payloadHash,
-    );
+      `card-account-settle:${branchId}:${accountKind}`,
+      10,
+      () => {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "عملية تصفية أخرى قيد التنفيذ على نفس الحساب",
+            why: "يجري حالياً تنفيذ تصفية متزامنة على هذا الحساب للفرع نفسه",
+            doThis: "انتظر لحظات ثم حدّث الرصيد وأعد المحاولة",
+          }),
+        });
+      },
+      async () => {
+        const lockedReplay = await loadReplayIfRecorded();
+        if (lockedReplay) return lockedReplay;
 
-    const afterRows = rowsOf(
-      await tx.execute(sql`
-        SELECT CAST(COALESCE(SUM(${SIGNED}), 0) AS CHAR) AS bal
-        FROM receipts r
-        WHERE ${accountWhere("CARD")} AND r.branchId = ${branchId}
-      `),
-    );
-    const cardBalanceAfter = toDbMoney(money(afterRows[0]?.bal ?? 0));
-    const treasuryBalanceAfter = toDbMoney(await getTreasuryBalance(tx, branchId));
+        // بدون FOR UPDATE على جدول receipts بالكامل: التسلسل مضمون بقفل الخزينة والقفل المسمّى للحساب
+        const beforeRows = rowsOf(
+          await tx.execute(sql`
+            SELECT CAST(COALESCE(SUM(${SIGNED}), 0) AS CHAR) AS bal
+            FROM receipts r
+            WHERE ${accountWhere(accountKind)} AND r.branchId = ${branchId}
+          `),
+        );
+        const cardBalanceBefore = money(beforeRows[0]?.bal ?? 0);
+        if (cardBalanceBefore.lt(gross)) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: `رصيد ${accountLabelAr} غير كافٍ للتصفية`,
+              why: `المطلوب تصفيته ${toDbMoney(gross)} د.ع بينما الرصيد المتاح حالياً للفرع هو ${toDbMoney(cardBalanceBefore)} د.ع`,
+              doThis: "راجع حركات الحساب أو صفِّ الرصيد المتاح الفعلي فقط",
+            }),
+          });
+        }
 
-    return {
-      settlementReference,
-      branchId,
-      grossAmount: toDbMoney(gross),
-      feeAmount: toDbMoney(fee),
-      netTreasuryAmount: toDbMoney(net),
-      cardOutReceiptId,
-      treasuryInReceiptId,
-      feeReceiptId,
-      cardBalanceAfter,
-      treasuryBalanceAfter,
-    };
+        const now = new Date();
+        const voucherDate = toDateStr(now);
+        const voucherDateObj = new Date(`${voucherDate}T00:00:00.000Z`);
+        const ymd = voucherDate.replace(/-/g, "");
+        const seq = await nextCounterValue(
+          tx,
+          `${accountKind === "TELECOM" ? "telecom" : "card"}_batch_settle_${branchId}_${ymd}`,
+        );
+        const settlementReference = `${refPrefix}-${branchId}-${ymd}-${String(seq).padStart(4, "0")}`;
+
+        // ١) خروج الصافي من الحساب (CARD_BANK أو TELECOM_BALANCE) إلى وسيط التسوية اللحظي.
+        assertNonPhysicalOutReceipt({
+          classification: "NON_CASH_METHOD",
+          paymentMethod: accountKind,
+          cashBucket: null,
+          operation: `تصفية ${accountLabelAr}`,
+        });
+        const cardOutVoucherNo = await nextVoucherNumber(tx, "PAYMENT", branchId);
+        const cardOutRes = await tx.insert(receipts).values({
+          branchId,
+          shiftId: null,
+          direction: "OUT",
+          amount: toDbMoney(net),
+          paymentMethod: accountKind,
+          cashBucket: null,
+          voucherNumber: cardOutVoucherNo,
+          voucherDate: voucherDateObj,
+          referenceNumber: settlementReference,
+          status: "COMPLETED",
+          approvalStatus: "APPROVED",
+          approvedBy: actor.userId,
+          approvedAt: now,
+          partyType: "OTHER",
+          description: `تصفية ${accountLabelAr} إلى الخزينة (${settlementReference})${noteSuffix}`,
+          internalNote: `CARD_BATCH_SETTLE:${settlementReference}`,
+          createdBy: actor.userId,
+        });
+        const cardOutReceiptId = extractInsertId(cardOutRes);
+        await tx
+          .update(receipts)
+          .set({
+            signatureHash: computeSignature({
+              id: cardOutReceiptId,
+              amount: toDbMoney(net),
+              partyType: "OTHER",
+              partyId: null,
+              paymentMethod: accountKind,
+              voucherDate,
+              voucherNumber: cardOutVoucherNo,
+              createdBy: actor.userId,
+              approvedBy: actor.userId,
+              branchId,
+            }),
+          })
+          .where(eq(receipts.id, cardOutReceiptId));
+
+        const cardOutComponents: PostingSourceComponents = {
+          roleDebits: { OTHER_LIABILITY: toDbMoney(net) },
+          roleCredits: { [accountRole]: toDbMoney(net) },
+        };
+        await postEntry(tx, {
+          entryType: "PAYMENT_OUT",
+          branchId,
+          receiptId: cardOutReceiptId,
+          amount: net,
+          paymentMethod: accountKind,
+          postingIntent: createPostingIntent(
+            "PAYMENT_OUT_OTHER",
+            "PAYMENT_OUT",
+            [debitLine("OTHER_LIABILITY", net), creditLine(accountRole, net)],
+            cardOutComponents,
+          ),
+          postingSourceComponents: cardOutComponents,
+          dedupeKey: `CARD_BATCH_OUT:${settlementReference}`,
+          createdBy: actor.userId,
+          notes: `تصفية ${accountLabelAr} إلى خزينة الفرع${noteSuffix}`,
+        });
+
+        // ٢) دخول الصافي نقداً إلى خزينة الفرع (TREASURY_CASH) وإقفال وسيط التسوية صفرياً.
+        const treasuryInVoucherNo = await nextVoucherNumber(tx, "RECEIPT", branchId);
+        const treasuryInRes = await tx.insert(receipts).values({
+          branchId,
+          shiftId: null,
+          direction: "IN",
+          amount: toDbMoney(net),
+          paymentMethod: "CASH",
+          cashBucket: "TREASURY",
+          voucherNumber: treasuryInVoucherNo,
+          voucherDate: voucherDateObj,
+          referenceNumber: settlementReference,
+          status: "COMPLETED",
+          approvalStatus: "APPROVED",
+          approvedBy: actor.userId,
+          approvedAt: now,
+          partyType: "OTHER",
+          description: `استلام نقد تصفية ${accountLabelAr} (${settlementReference})${noteSuffix}`,
+          internalNote: `CARD_BATCH_SETTLE:${settlementReference}`,
+          createdBy: actor.userId,
+        });
+        const treasuryInReceiptId = extractInsertId(treasuryInRes);
+        await tx
+          .update(receipts)
+          .set({
+            signatureHash: computeSignature({
+              id: treasuryInReceiptId,
+              amount: toDbMoney(net),
+              partyType: "OTHER",
+              partyId: null,
+              paymentMethod: "CASH",
+              voucherDate,
+              voucherNumber: treasuryInVoucherNo,
+              createdBy: actor.userId,
+              approvedBy: actor.userId,
+              branchId,
+            }),
+          })
+          .where(eq(receipts.id, treasuryInReceiptId));
+
+        const treasuryInComponents: PostingSourceComponents = {
+          roleDebits: { TREASURY_CASH: toDbMoney(net) },
+          roleCredits: { OTHER_LIABILITY: toDbMoney(net) },
+        };
+        await postEntry(tx, {
+          entryType: "PAYMENT_IN",
+          branchId,
+          receiptId: treasuryInReceiptId,
+          amount: net,
+          paymentMethod: "CASH",
+          postingIntent: createPostingIntent(
+            "PAYMENT_IN_OTHER",
+            "PAYMENT_IN",
+            [debitLine("TREASURY_CASH", net), creditLine("OTHER_LIABILITY", net)],
+            treasuryInComponents,
+          ),
+          postingSourceComponents: treasuryInComponents,
+          dedupeKey: `CARD_BATCH_TREASURY_IN:${settlementReference}`,
+          createdBy: actor.userId,
+          notes: `إيداع صافي تصفية ${accountLabelAr} في الخزينة${noteSuffix}`,
+        });
+
+        // ٣) عمولة المصرف/المزوّد (MDR) عند وجودها: مصروف تشغيلي مقابل الحساب.
+        let feeReceiptId: number | null = null;
+        if (fee.gt(0)) {
+          const feeVoucherNo = await nextVoucherNumber(tx, "PAYMENT", branchId);
+          const feeRes = await tx.insert(receipts).values({
+            branchId,
+            shiftId: null,
+            direction: "OUT",
+            amount: toDbMoney(fee),
+            paymentMethod: accountKind,
+            cashBucket: null,
+            voucherNumber: feeVoucherNo,
+            voucherDate: voucherDateObj,
+            referenceNumber: `${settlementReference}-FEE`,
+            status: "COMPLETED",
+            approvalStatus: "APPROVED",
+            approvedBy: actor.userId,
+            approvedAt: now,
+            partyType: "OTHER",
+            description: `عمولة تصفية (MDR) — ${accountLabelAr} (${settlementReference})${noteSuffix}`,
+            internalNote: `CARD_BATCH_SETTLE:${settlementReference}`,
+            createdBy: actor.userId,
+          });
+          feeReceiptId = extractInsertId(feeRes);
+          await tx
+            .update(receipts)
+            .set({
+              signatureHash: computeSignature({
+                id: feeReceiptId,
+                amount: toDbMoney(fee),
+                partyType: "OTHER",
+                partyId: null,
+                paymentMethod: accountKind,
+                voucherDate,
+                voucherNumber: feeVoucherNo,
+                createdBy: actor.userId,
+                approvedBy: actor.userId,
+                branchId,
+              }),
+            })
+            .where(eq(receipts.id, feeReceiptId));
+
+          const feeComponents: PostingSourceComponents = {
+            roleDebits: { OPERATING_EXPENSE: toDbMoney(fee) },
+            roleCredits: { [accountRole]: toDbMoney(fee) },
+          };
+          await postEntry(tx, {
+            entryType: "PAYMENT_OUT",
+            branchId,
+            receiptId: feeReceiptId,
+            amount: fee,
+            cost: fee,
+            profit: fee.negated(),
+            paymentMethod: accountKind,
+            postingIntent: createPostingIntent(
+              "PAYMENT_OUT_EXPENSE",
+              "PAYMENT_OUT",
+              [debitLine("OPERATING_EXPENSE", fee), creditLine(accountRole, fee)],
+              feeComponents,
+            ),
+            postingSourceComponents: feeComponents,
+            dedupeKey: `CARD_BATCH_FEE:${settlementReference}`,
+            createdBy: actor.userId,
+            notes: `عمولة التصفية (MDR) للحركة ${settlementReference}${noteSuffix}`,
+          });
+        }
+
+        await recordIdempotencyKey(
+          tx,
+          "cardAccount.settleBatch",
+          clientRequestId,
+          treasuryInReceiptId,
+          payloadHash,
+        );
+
+        const afterRows = rowsOf(
+          await tx.execute(sql`
+            SELECT CAST(COALESCE(SUM(${SIGNED}), 0) AS CHAR) AS bal
+            FROM receipts r
+            WHERE ${accountWhere(accountKind)} AND r.branchId = ${branchId}
+          `),
+        );
+        const cardBalanceAfter = toDbMoney(money(afterRows[0]?.bal ?? 0));
+        const treasuryBalanceAfter = toDbMoney(await getTreasuryBalance(tx, branchId));
+
+        return {
+          settlementReference,
+          branchId,
+          grossAmount: toDbMoney(gross),
+          feeAmount: toDbMoney(fee),
+          netTreasuryAmount: toDbMoney(net),
+          cardOutReceiptId,
+          treasuryInReceiptId,
+          feeReceiptId,
+          cardBalanceAfter,
+          treasuryBalanceAfter,
+        };
+      },
+    );
   });
 }
 
@@ -1005,18 +1106,23 @@ export async function reverseCardBatchSettlement(
   const clientRequestId = input.clientRequestId.trim();
 
   if (
-    !/^CBS-\d+-\d{8}-\d+$/.test(settlementReference) ||
-    settlementReference.startsWith("CBS-REV-")
+    !/^(CBS|TBS)-\d+-\d{8}-\d+$/.test(settlementReference) ||
+    settlementReference.startsWith("CBS-REV-") ||
+    settlementReference.startsWith("TBS-REV-")
   ) {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: appErrorMessage({
-        what: "مرجع تصفية البطاقة غير صالح للعكس",
-        why: `المرجع المُرسل (${settlementReference || "فارغ"}) لا يطابق صيغة تصفية دفعة بطاقة مصرفية (CBS-*)`,
-        doThis: "اختر حركة تصفية أصلية صالحة من جدول حركات حساب البطاقة ثم أعد المحاولة",
+        what: "مرجع التصفية غير صالح للعكس",
+        why: `المرجع المُرسل (${settlementReference || "فارغ"}) لا يطابق صيغة تصفية دفعة بطاقة أو زين كاش (CBS-* أو TBS-*)`,
+        doThis: "اختر حركة تصفية أصلية صالحة من جدول الحركات ثم أعد المحاولة",
       }),
     });
   }
+  const accountKind: CardAccountKind = settlementReference.startsWith("TBS-")
+    ? "TELECOM"
+    : "CARD";
+  const accountRole = accountKind === "TELECOM" ? "TELECOM_BALANCE" : "CARD_BANK";
   if (reason.length < 5) {
     throw new TRPCError({
       code: "BAD_REQUEST",
@@ -1066,13 +1172,13 @@ export async function reverseCardBatchSettlement(
       );
       const cardInRow = revRows.find(
         (r) =>
-          String(r.paymentMethod) === "CARD" &&
+          String(r.paymentMethod) === accountKind &&
           String(r.direction) === "IN" &&
           String(r.referenceNumber) === reversalReference,
       );
       const feeRevRow = revRows.find(
         (r) =>
-          String(r.paymentMethod) === "CARD" &&
+          String(r.paymentMethod) === accountKind &&
           String(r.direction) === "IN" &&
           String(r.referenceNumber) === `${reversalReference}-FEE`,
       );
@@ -1094,7 +1200,7 @@ export async function reverseCardBatchSettlement(
         await tx.execute(sql`
           SELECT CAST(COALESCE(SUM(${SIGNED}), 0) AS CHAR) AS bal
           FROM receipts r
-          WHERE ${accountWhere("CARD")} AND r.branchId = ${storedBranchId}
+          WHERE ${accountWhere(accountKind)} AND r.branchId = ${storedBranchId}
         `),
       );
       return {
@@ -1142,15 +1248,15 @@ export async function reverseCardBatchSettlement(
     const branchId = Number(origPreviewRows[0].branchId);
     resolveBranch(actor, branchId);
 
-    await assertPeriodOpen(tx, new Date());
     await lockCashSourceForUpdate(tx, { branchId, cashBucket: "TREASURY" });
+    await assertPeriodOpen(tx, new Date());
 
     const lockedReplay = await loadReplay();
     if (lockedReplay) return lockedReplay;
 
     const origRows = rowsOf(
       await tx.execute(sql`
-        SELECT id, branchId, paymentMethod, cashBucket, direction, receiptStatus, receiptApprovalStatus, referenceNumber, CAST(amount AS CHAR) AS amount
+        SELECT id, branchId, paymentMethod, cashBucket, direction, receiptStatus, receiptApprovalStatus, referenceNumber, createdBy, CAST(amount AS CHAR) AS amount
         FROM receipts
         WHERE branchId = ${branchId}
           AND referenceNumber IN (${settlementReference}, ${`${settlementReference}-FEE`})
@@ -1159,7 +1265,7 @@ export async function reverseCardBatchSettlement(
     );
     const cardOutOrig = origRows.find(
       (r) =>
-        String(r.paymentMethod) === "CARD" &&
+        String(r.paymentMethod) === accountKind &&
         String(r.direction) === "OUT" &&
         String(r.referenceNumber) === settlementReference,
     );
@@ -1172,7 +1278,7 @@ export async function reverseCardBatchSettlement(
     );
     const feeOrig = origRows.find(
       (r) =>
-        String(r.paymentMethod) === "CARD" &&
+        String(r.paymentMethod) === accountKind &&
         String(r.direction) === "OUT" &&
         String(r.referenceNumber) === `${settlementReference}-FEE`,
     );
@@ -1181,9 +1287,29 @@ export async function reverseCardBatchSettlement(
       throw new TRPCError({
         code: "CONFLICT",
         message: appErrorMessage({
-          what: `بيانات تصفية البطاقة ${settlementReference} غير مكتملة`,
-          why: "تعذّر مطابقة طرفي التصفية (خروج البطاقة وإيداع الخزينة) بشكل سليم",
+          what: `بيانات تصفية ${settlementReference} غير مكتملة`,
+          why: "تعذّر مطابقة طرفي التصفية (خروج الحساب وإيداع الخزينة) بشكل سليم",
           doThis: "راجع حركات التصفية مع المحاسب ولا تنفّذ عكساً آلياً على مرجع ناقص",
+        }),
+      });
+    }
+    const resolvedActor = await resolveApprovalActor(tx, {
+      userId: actor.userId,
+      role: actor.role,
+      branchId: actor.branchId ?? 0,
+      isOwner: actor.isOwner === true,
+    });
+    if (
+      !resolvedActor.isOwner &&
+      treasuryInOrig.createdBy != null &&
+      Number(treasuryInOrig.createdBy) === actor.userId
+    ) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "لا يجوز عكس تصفية نفّذتها بنفسك",
+          why: "فصل المهام يمنع منشئ تصفية البطاقة/المحفظة من عكسها وعكس مصروف عمولتها بنفسه (المالك مستثنى)",
+          doThis: "اطلب من المالك أو مدير/محاسب آخر مراجعة وعكس التصفية",
         }),
       });
     }
@@ -1243,6 +1369,10 @@ export async function reverseCardBatchSettlement(
     });
 
     // ١) سحب الصافي من خزينة الفرع (عكس الإيداع النقدي للتصفية).
+    const now = new Date();
+    const voucherDate = toDateStr(now);
+    const voucherDateObj = new Date(`${voucherDate}T00:00:00.000Z`);
+    const treasuryOutVoucherNo = await nextVoucherNumber(tx, "PAYMENT", branchId);
     const treasuryOutRes = await tx.insert(receipts).values({
       branchId,
       shiftId: null,
@@ -1250,17 +1380,39 @@ export async function reverseCardBatchSettlement(
       amount: toDbMoney(net),
       paymentMethod: "CASH",
       cashBucket: "TREASURY",
+      voucherNumber: treasuryOutVoucherNo,
+      voucherDate: voucherDateObj,
       referenceNumber: reversalReference,
       status: "COMPLETED",
       approvalStatus: "APPROVED",
+      approvedBy: actor.userId,
+      approvedAt: now,
       partyType: "OTHER",
-      description: `عكس تصفية حساب البطاقة المصرفية (${settlementReference}) — ${reason}`.slice(
+      description: `عكس تصفية حساب (${settlementReference}) — ${reason}`.slice(
         0,
         255,
       ),
+      internalNote: `CARD_BATCH_REVERSAL:${settlementReference}`,
       createdBy: actor.userId,
     });
     const treasuryOutReceiptId = extractInsertId(treasuryOutRes);
+    await tx
+      .update(receipts)
+      .set({
+        signatureHash: computeSignature({
+          id: treasuryOutReceiptId,
+          amount: toDbMoney(net),
+          partyType: "OTHER",
+          partyId: null,
+          paymentMethod: "CASH",
+          voucherDate,
+          voucherNumber: treasuryOutVoucherNo,
+          createdBy: actor.userId,
+          approvedBy: actor.userId,
+          branchId,
+        }),
+      })
+      .where(eq(receipts.id, treasuryOutReceiptId));
 
     const treasuryOutComponents: PostingSourceComponents = {
       roleDebits: { OTHER_LIABILITY: toDbMoney(net) },
@@ -1281,31 +1433,54 @@ export async function reverseCardBatchSettlement(
       postingSourceComponents: treasuryOutComponents,
       dedupeKey: `CARD_BATCH_REV_TREASURY_OUT:${settlementReference}`,
       createdBy: actor.userId,
-      notes: `عكس إيداع صافي تصفية البطاقة ${settlementReference}: ${reason}`,
+      notes: `عكس إيداع صافي التصفية ${settlementReference}: ${reason}`,
     });
 
-    // ٢) إعادة الصافي إلى حساب البطاقة المصرفية (CARD_BANK) وإقفال وسيط التسوية صفرياً.
+    // ٢) إعادة الصافي إلى الحساب (CARD_BANK أو TELECOM_BALANCE) وإقفال وسيط التسوية صفرياً.
+    const cardInVoucherNo = await nextVoucherNumber(tx, "RECEIPT", branchId);
     const cardInRes = await tx.insert(receipts).values({
       branchId,
       shiftId: null,
       direction: "IN",
       amount: toDbMoney(net),
-      paymentMethod: "CARD",
+      paymentMethod: accountKind,
       cashBucket: null,
+      voucherNumber: cardInVoucherNo,
+      voucherDate: voucherDateObj,
       referenceNumber: reversalReference,
       status: "COMPLETED",
       approvalStatus: "APPROVED",
+      approvedBy: actor.userId,
+      approvedAt: now,
       partyType: "OTHER",
-      description: `استرداد صافي عكس تصفية البطاقة المصرفية (${settlementReference}) — ${reason}`.slice(
+      description: `استرداد صافي عكس التصفية (${settlementReference}) — ${reason}`.slice(
         0,
         255,
       ),
+      internalNote: `CARD_BATCH_REVERSAL:${settlementReference}`,
       createdBy: actor.userId,
     });
     const cardInReceiptId = extractInsertId(cardInRes);
+    await tx
+      .update(receipts)
+      .set({
+        signatureHash: computeSignature({
+          id: cardInReceiptId,
+          amount: toDbMoney(net),
+          partyType: "OTHER",
+          partyId: null,
+          paymentMethod: accountKind,
+          voucherDate,
+          voucherNumber: cardInVoucherNo,
+          createdBy: actor.userId,
+          approvedBy: actor.userId,
+          branchId,
+        }),
+      })
+      .where(eq(receipts.id, cardInReceiptId));
 
     const cardInComponents: PostingSourceComponents = {
-      roleDebits: { CARD_BANK: toDbMoney(net) },
+      roleDebits: { [accountRole]: toDbMoney(net) },
       roleCredits: { OTHER_LIABILITY: toDbMoney(net) },
     };
     await postEntry(tx, {
@@ -1313,43 +1488,66 @@ export async function reverseCardBatchSettlement(
       branchId,
       receiptId: cardInReceiptId,
       amount: net,
-      paymentMethod: "CARD",
+      paymentMethod: accountKind,
       postingIntent: createPostingIntent(
         "PAYMENT_IN_OTHER",
         "PAYMENT_IN",
-        [debitLine("CARD_BANK", net), creditLine("OTHER_LIABILITY", net)],
+        [debitLine(accountRole, net), creditLine("OTHER_LIABILITY", net)],
         cardInComponents,
       ),
       postingSourceComponents: cardInComponents,
       dedupeKey: `CARD_BATCH_REV_CARD_IN:${settlementReference}`,
       createdBy: actor.userId,
-      notes: `عكس سحب البطاقة المصرفية للتصفية ${settlementReference}: ${reason}`,
+      notes: `عكس سحب التصفية ${settlementReference}: ${reason}`,
     });
 
-    // ٣) عكس عمولة المصرف (MDR) عند وجودها.
+    // ٣) عكس عمولة المصرف/المزوّد (MDR) عند وجودها.
     let feeReversalReceiptId: number | null = null;
     if (fee.gt(0)) {
+      const feeRevVoucherNo = await nextVoucherNumber(tx, "RECEIPT", branchId);
       const feeRevRes = await tx.insert(receipts).values({
         branchId,
         shiftId: null,
         direction: "IN",
         amount: toDbMoney(fee),
-        paymentMethod: "CARD",
+        paymentMethod: accountKind,
         cashBucket: null,
+        voucherNumber: feeRevVoucherNo,
+        voucherDate: voucherDateObj,
         referenceNumber: `${reversalReference}-FEE`,
         status: "COMPLETED",
         approvalStatus: "APPROVED",
+        approvedBy: actor.userId,
+        approvedAt: now,
         partyType: "OTHER",
-        description: `عكس عمولة مصرفية (MDR) — تصفية البطاقة (${settlementReference}) — ${reason}`.slice(
+        description: `عكس عمولة (MDR) — التصفية (${settlementReference}) — ${reason}`.slice(
           0,
           255,
         ),
+        internalNote: `CARD_BATCH_REVERSAL:${settlementReference}`,
         createdBy: actor.userId,
       });
       feeReversalReceiptId = extractInsertId(feeRevRes);
+      await tx
+        .update(receipts)
+        .set({
+          signatureHash: computeSignature({
+            id: feeReversalReceiptId,
+            amount: toDbMoney(fee),
+            partyType: "OTHER",
+            partyId: null,
+            paymentMethod: accountKind,
+            voucherDate,
+            voucherNumber: feeRevVoucherNo,
+            createdBy: actor.userId,
+            approvedBy: actor.userId,
+            branchId,
+          }),
+        })
+        .where(eq(receipts.id, feeReversalReceiptId));
 
       const feeRevComponents: PostingSourceComponents = {
-        roleDebits: { CARD_BANK: toDbMoney(fee) },
+        roleDebits: { [accountRole]: toDbMoney(fee) },
         roleCredits: { OPERATING_EXPENSE: toDbMoney(fee) },
       };
       await postEntry(tx, {
@@ -1359,17 +1557,17 @@ export async function reverseCardBatchSettlement(
         amount: fee,
         cost: fee.negated(),
         profit: fee,
-        paymentMethod: "CARD",
+        paymentMethod: accountKind,
         postingIntent: createPostingIntent(
           "PAYMENT_IN_OTHER",
           "PAYMENT_IN",
-          [debitLine("CARD_BANK", fee), creditLine("OPERATING_EXPENSE", fee)],
+          [debitLine(accountRole, fee), creditLine("OPERATING_EXPENSE", fee)],
           feeRevComponents,
         ),
         postingSourceComponents: feeRevComponents,
         dedupeKey: `CARD_BATCH_REV_FEE_IN:${settlementReference}`,
         createdBy: actor.userId,
-        notes: `عكس عمولة المصرف (MDR) للتصفية ${settlementReference}: ${reason}`,
+        notes: `عكس عمولة (MDR) للتصفية ${settlementReference}: ${reason}`,
       });
     }
 
@@ -1396,7 +1594,7 @@ export async function reverseCardBatchSettlement(
       await tx.execute(sql`
         SELECT CAST(COALESCE(SUM(${SIGNED}), 0) AS CHAR) AS bal
         FROM receipts r
-        WHERE ${accountWhere("CARD")} AND r.branchId = ${branchId}
+        WHERE ${accountWhere(accountKind)} AND r.branchId = ${branchId}
       `),
     );
 
@@ -1412,6 +1610,71 @@ export async function reverseCardBatchSettlement(
       feeReversalReceiptId,
       cardBalanceAfter: toDbMoney(money(afterRows[0]?.bal ?? 0)),
       treasuryBalanceAfter: toDbMoney(await getTreasuryBalance(tx, branchId)),
+    };
+  });
+}
+
+/** حذف/إبطال لقطة مطابقة بطاقة أو زين كاش أُدخلت برصيد كشف خاطئ (لا تمس القيود ولا الإيصالات). */
+export async function deleteCardReconciliation(
+  input: { id: number; reason: string },
+  actor: CardScope & { userId: number },
+): Promise<{ id: number; branchId: number; asOfDate: string }> {
+  const reason = input.reason.trim();
+  if (reason.length < 5) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "سبب حذف لقطة المطابقة قصير جداً",
+        why: "يجب تدوين سبب تدقيقي لا يقل عن 5 أحرف قبل حذف لقطة مطابقة",
+        doThis: "أدخل سبب الخطأ في اللقطة ثم أعد المحاولة",
+      }),
+    });
+  }
+  return withTx(async (tx) => {
+    const [row] = await tx
+      .select()
+      .from(cardReconciliations)
+      .where(eq(cardReconciliations.id, input.id))
+      .for("update")
+      .limit(1);
+    if (!row) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "لقطة المطابقة غير موجودة",
+          why: `لم يُعثر على سجل مطابقة بالمعرّف #${input.id}`,
+          doThis: "حدّث سجل المطابقات ثم أعد المحاولة",
+        }),
+      });
+    }
+    const branchId = Number(row.branchId);
+    resolveBranch(actor, branchId);
+    const resolvedActor = await resolveApprovalActor(tx, {
+      userId: actor.userId,
+      role: actor.role,
+      branchId: actor.branchId ?? 0,
+      isOwner: actor.isOwner === true,
+    });
+    if (
+      !resolvedActor.isOwner &&
+      actor.role !== "admin" &&
+      row.createdBy != null &&
+      Number(row.createdBy) !== actor.userId
+    ) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "لا تملك صلاحية حذف لقطة مطابقة أنشأها مستخدم آخر",
+          why: "حذف لقطات الآخرين محصور بالمالك أو مدير النظام",
+          doThis: "اطلب من المالك أو منشئ اللقطة حذفها ثم أعد الإدخال الصحيح",
+        }),
+      });
+    }
+    await tx.delete(cardReconciliations).where(eq(cardReconciliations.id, input.id));
+    return {
+      id: input.id,
+      branchId,
+      asOfDate: String(row.asOfDate ?? "").slice(0, 10),
     };
   });
 }

@@ -416,7 +416,7 @@ export async function refundWorkOrderDepositPartialInTx(
       });
     } else {
       const [openShift] = await tx
-        .select({ id: shifts.id })
+        .select({ id: shifts.id, userId: shifts.userId })
         .from(shifts)
         .where(
           and(
@@ -437,6 +437,22 @@ export async function refundWorkOrderDepositPartialInTx(
             what: "تعذّر صرف رد العربون من الدرج",
             why: "لا توجد وردية استقبال (RECEPTION) مفتوحة مطابقة للصرف من الدرج",
             doThis: "افتح وردية استقبال أو اطلب من المالك الصرف من الخزينة الإدارية",
+          }),
+        });
+      }
+      if (
+        input.refundShiftId != null &&
+        actor.role !== "admin" &&
+        actor.role !== "manager" &&
+        actor.isOwner !== true &&
+        Number(openShift.userId) !== Number(actor.userId)
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "لا يمكنك الصرف من درج وردية موظف آخر",
+            why: `الوردية #${openShift.id} مفتوحة باسم موظف آخر`,
+            doThis: "اختر ورديتك المفتوحة للصرف أو اطلب اعتماد المدير",
           }),
         });
       }

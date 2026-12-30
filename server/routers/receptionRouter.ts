@@ -25,6 +25,7 @@ import {
   convertHandoverInvoiceToCredit,
   commitDraft,
   getDraft,
+  getReceptionInvoiceBranchId,
   listDraftPayments,
   listDrafts,
   listReceptionInvoices,
@@ -132,6 +133,7 @@ const draftHeaderSchema = z.object({
     recipientPhone: z.string().trim().max(32).nullish(),
     recipientName: z.string().trim().max(255).nullish(),
     address: z.string().trim().max(500).nullish(),
+    governorate: z.string().trim().max(40).nullish(),
     externalTrackingRef: z.string().trim().max(100).nullish(),
   }).nullish(),
   customerId: z.number().int().positive().nullish(),
@@ -499,10 +501,13 @@ export const receptionRouter = router({
     .mutation(async ({ input, ctx }) => {
       let approvedByManagerId: number | null = null;
       if (input.managerApproval) {
+        const targetBranchId = await getReceptionInvoiceBranchId(input.invoiceId);
         const effectiveBranchId =
-          ctx.user.role === "admin"
-            ? (ctx.user.branchId ?? undefined)
-            : (ctx.user.branchId ?? 1);
+          targetBranchId != null
+            ? targetBranchId
+            : ctx.user.role === "admin"
+              ? (ctx.user.branchId ?? undefined)
+              : (ctx.user.branchId ?? 1);
         approvedByManagerId = await verifyManagerApproval(
           input.managerApproval,
           ctx,
@@ -876,6 +881,7 @@ export const receptionRouter = router({
         recipientName: z.string().trim().max(255).nullish(),
         recipientPhone: z.string().trim().max(32).nullish(),
         address: z.string().trim().max(500).nullish(),
+        governorate: z.string().trim().max(40).nullish(),
         externalTrackingRef: z.string().trim().max(100).nullish(),
       }).nullish(),
       // ملاحظة ١.٨: الكوبون **مرفوض** على مسار التثبيت في v1 — يُطبَّق داخل createSaleInTx

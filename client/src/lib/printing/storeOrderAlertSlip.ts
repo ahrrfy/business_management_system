@@ -1,9 +1,10 @@
 import { docBarcode } from "@shared/documentNumber";
-import { fmtInt } from "@/lib/money";
+import { fmtInt, moneyInput } from "@/lib/money";
 import { isPublicHost, isPublicPath } from "@/lib/siteHosts";
 import { code128Svg } from "./barcode";
-import { CAIRO_FONT, FONT_ORIGIN, esc, openPrintWindow } from "./brand";
+import { CAIRO_FONT, FONT_ORIGIN, esc } from "./brand";
 import { EscPos, imageDataToRaster, type Raster } from "./escpos";
+import { activeReceiptWidth } from "./receiptLayout";
 import { isServerBridgeEnabled, sendRawToServer } from "./serverBridge";
 import {
   isPaired,
@@ -26,11 +27,13 @@ function formatAlertDate(raw: Date | string | null | undefined): string {
   const date = raw instanceof Date ? raw : raw ? new Date(raw) : new Date();
   if (Number.isNaN(date.getTime())) return "—";
   const d = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Baghdad",
     day: "2-digit",
     month: "2-digit",
     year: "2-digit",
   }).format(date);
   const t = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Baghdad",
     hour: "2-digit",
     minute: "2-digit",
     hour12: false,
@@ -51,7 +54,7 @@ export function buildStoreOrderAlertHtml(
   const autoScript = opts?.autoScript !== false;
   const dateStr = formatAlertDate(d.createdAt);
   const countStr = formatAlertItemsCount(d.itemsCount);
-  const totalStr = `${fmtInt(Number(d.totalAmount || 0))} د.ع`;
+  const totalStr = `${fmtInt(moneyInput(d.totalAmount).toDecimalPlaces(0).toString())} د.ع`;
   const barcodeCode = docBarcode("ORD", d.orderNumber);
   let barcodeSvg = "";
   try {
@@ -209,8 +212,9 @@ export async function renderStoreOrderAlertRaster(
     /* المتصفح يرسم بالخط الاحتياطي عند تعذّر تحميل الخطوط */
   }
 
-  const width = SLIP_WIDTH_PX;
-  const height = 740; // ~9.2 سم مطبوعة + تغذية قص ≈ 10 سم
+  const width = activeReceiptWidth();
+  const is58 = width <= 384;
+  const height = is58 ? 620 : 740;
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
@@ -219,21 +223,22 @@ export async function renderStoreOrderAlertRaster(
 
   ctx.fillStyle = "#fff";
   ctx.fillRect(0, 0, width, height);
+  ctx.direction = "rtl";
 
-  const pad = 16;
+  const pad = is58 ? 10 : 16;
   const innerW = width - pad * 2;
-  let y = 16;
+  let y = is58 ? 12 : 16;
 
   // ١) رأس عريض بارز بحجم كبير جداً
-  const bannerH = 148;
+  const bannerH = is58 ? 112 : 148;
   ctx.fillStyle = "#000";
   ctx.fillRect(pad, y, innerW, bannerH);
   ctx.fillStyle = "#fff";
-  ctx.font = "900 58px Cairo, sans-serif";
+  ctx.font = `900 ${is58 ? 40 : 58}px Cairo, sans-serif`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText("طلب متجر جديد", width / 2, y + bannerH / 2 + 2);
-  y += bannerH + 22;
+  y += bannerH + (is58 ? 16 : 22);
 
   // ٢) جدول منظم: رقم الطلب | التاريخ | عدد الأصناف
   const tableH = 114;
@@ -320,12 +325,18 @@ export async function renderStoreOrderAlertRaster(
   ctx.fillStyle = "#000";
   ctx.fillRect(pad, y, innerW, 4);
   y += 16;
-  ctx.font = "800 24px Cairo, sans-serif";
+  ctx.font = `800 ${is58 ? 18 : 24}px Cairo, sans-serif`;
   ctx.fillText("قيمة الطلب", width / 2, y + 16);
-  y += 38;
-  ctx.font = "900 56px Cairo, sans-serif";
-  ctx.fillText(`${fmtInt(Number(d.totalAmount || 0))} د.ع`, width / 2, y + 36);
-  y += 74;
+  y += is58 ? 30 : 38;
+  const totalText = `${fmtInt(moneyInput(d.totalAmount).toDecimalPlaces(0).toString())} د.ع`;
+  let totalFontPx = is58 ? 38 : 56;
+  ctx.font = `900 ${totalFontPx}px Cairo, sans-serif`;
+  while (totalFontPx > 20 && ctx.measureText(totalText).width > innerW - 8) {
+    totalFontPx -= 2;
+    ctx.font = `900 ${totalFontPx}px Cairo, sans-serif`;
+  }
+  ctx.fillText(totalText, width / 2, y + 36);
+  y += is58 ? 58 : 74;
   ctx.fillRect(pad, y, innerW, 4);
 
   const imgData = ctx.getImageData(0, 0, width, height);
@@ -359,9 +370,10 @@ export async function printStoreOrderAlertSilent(
   if (await isServerBridgeEnabled()) {
     if (signal?.aborted) return "lease_lost";
     try {
-      await sendRawToServer(bytes);
+      await sendRawToServer(bytes, { signal });
       return "printed";
     } catch (err) {
+      if (signal?.aborted) return "lease_lost";
       console.warn("[store-order-alert] server bridge print failed:", err);
     }
   }
@@ -426,24 +438,6 @@ export function shouldRunStoreOrderAutoPrintOnRoute(
     return false;
   }
   return true;
-}
-
-export function readStoreOrderAutoPrintStationSetting(): boolean {
-  return true;
-}
-
-export function setStoreOrderAutoPrintStationSetting(_enabled: boolean | null): void {
-  if (typeof window === "undefined") return;
-  try {
-    if (window.localStorage.getItem(STORE_ORDER_AUTOPRINT_STATION_KEY) === "0") {
-      window.localStorage.removeItem(STORE_ORDER_AUTOPRINT_STATION_KEY);
-    }
-    window.dispatchEvent(
-      new CustomEvent(STORE_ORDER_AUTOPRINT_STATION_EVENT, { detail: { enabled: true } }),
-    );
-  } catch {
-    /* ignore storage error */
-  }
 }
 
 export interface StoreOrderAlertTimingPolicyInput {
@@ -598,10 +592,6 @@ export async function printStoreOrderAlertAuto(
   return silentRes;
 }
 
-export function previewOrPrintStoreOrderAlertBrowser(d: StoreOrderAlertData): boolean {
-  return openPrintWindow(buildStoreOrderAlertHtml(d), "width=380,height=480");
-}
-
 export interface StoreOrderAlertClaimResult {
   claimed: boolean;
   alreadyPrinted?: boolean;
@@ -699,18 +689,38 @@ export function createStoreOrderAlertCoordinator(deps: {
   const activePrintAborts = new Set<AbortController>();
   const activeLeaseReleases = new Map<number, () => void>();
 
-  const boundSet = (set: Set<number>, keep: number) => {
-    if (set.size > 200) {
-      set.clear();
-      set.add(keep);
+  const boundSet = (set: Set<number>, _keep: number) => {
+    while (set.size > 200) {
+      const oldest = set.values().next().value;
+      if (oldest === undefined) break;
+      set.delete(oldest);
     }
   };
 
-  const boundMap = <V>(map: Map<number, V>, keepKey: number, keepVal: V) => {
-    if (map.size > 200) {
-      map.clear();
-      map.set(keepKey, keepVal);
+  const boundMap = <V>(map: Map<number, V>, _keepKey: number, _keepVal: V) => {
+    while (map.size > 200) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) break;
+      map.delete(oldest);
     }
+  };
+
+  const confirmWithRetry = (orderId: number, tokenToConfirm: string | null) => {
+    if (!deps.confirm) return Promise.resolve();
+    const backoffMs = [1_000, 2_000, 4_000] as const;
+    const attemptConfirm = async (idx: number): Promise<void> => {
+      try {
+        await deps.confirm!(orderId, tokenToConfirm);
+      } catch {
+        if (disposed || idx >= backoffMs.length) return;
+        const retryHandle = schedule(() => {
+          auxTimers.delete(retryHandle);
+          void attemptConfirm(idx + 1);
+        }, backoffMs[idx]!);
+        auxTimers.add(retryHandle);
+      }
+    };
+    return attemptConfirm(0);
   };
 
   const clearPendingTimer = (orderId: number) => {
@@ -915,20 +925,7 @@ export function createStoreOrderAlertCoordinator(deps: {
         boundSet(printedOrderIds, orderId);
         recoveryStepByOrder.delete(orderId);
         failedCooldownUntil.delete(orderId);
-        if (deps.confirm) {
-          const tokenToConfirm = activeLeaseToken;
-          try {
-            await deps.confirm(orderId, tokenToConfirm);
-          } catch {
-            if (!disposed) {
-              const retryHandle = schedule(() => {
-                auxTimers.delete(retryHandle);
-                void deps.confirm?.(orderId, tokenToConfirm).catch(() => {});
-              }, 2_000);
-              auxTimers.add(retryHandle);
-            }
-          }
-        }
+        await confirmWithRetry(orderId, activeLeaseToken);
         return;
       }
 
@@ -1006,18 +1003,7 @@ export function createStoreOrderAlertCoordinator(deps: {
           boundSet(printedOrderIds, orderId);
           recoveryStepByOrder.delete(orderId);
           failedCooldownUntil.delete(orderId);
-          if (deps.confirm) {
-            const tokenToConfirm = activeLeaseToken;
-            try {
-              await deps.confirm(orderId, tokenToConfirm);
-            } catch {
-              const retryHandle = schedule(() => {
-                auxTimers.delete(retryHandle);
-                void deps.confirm?.(orderId, tokenToConfirm).catch(() => {});
-              }, 2_000);
-              auxTimers.add(retryHandle);
-            }
-          }
+          await confirmWithRetry(orderId, activeLeaseToken);
         };
 
         const retryOrRelease = async () => {

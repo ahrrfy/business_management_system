@@ -70,7 +70,7 @@ export function usePOSKeyboardShortcuts(params: UsePOSKeyboardShortcutsParams) {
           if (onReprintReceipt) {
             onReprintReceipt(receipt);
           } else {
-            void printReceipt(buildBrandedReceipt(receipt)).then((printed) => {
+            void printReceipt(buildBrandedReceipt(receipt), { openDrawer: false }).then((printed) => {
               if (!printed.ok) notify.err("تعذّرت الطباعة", "حجب المتصفح نافذة الطباعة البديلة؛ اسمح بالنوافذ المنبثقة ثم أعد المحاولة");
             }).catch((error) => notify.err(error));
           }
@@ -105,7 +105,7 @@ export function usePOSKeyboardShortcuts(params: UsePOSKeyboardShortcutsParams) {
             if (onReprintReceipt) {
               onReprintReceipt(target);
             } else {
-              void printReceipt(buildBrandedReceipt(target)).then((printed) => {
+              void printReceipt(buildBrandedReceipt(target), { openDrawer: false }).then((printed) => {
                 if (!printed.ok) notify.err("تعذّرت الطباعة", "حجب المتصفح نافذة الطباعة البديلة؛ اسمح بالنوافذ المنبثقة ثم أعد المحاولة");
               }).catch((error) => notify.err(error));
             }

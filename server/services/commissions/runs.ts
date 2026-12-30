@@ -63,6 +63,7 @@ import {
   UPSTREAM_REOPENED_NEEDS_RECOMPUTE_MARKER,
 } from "./plans";
 import { assertPeriodOpen } from "../periodLockService";
+import { loadEligible } from "./engine";
 import { requireDb, withTx, type Actor } from "../tx";
 
 export async function listRuns(scopedBranchId: number | null = null) {
@@ -340,6 +341,34 @@ export async function approveRunInTx(
     throw new TRPCError({ code: "CONFLICT", message: "تغيّرت فترة تشغيلة العمولات أثناء الاعتماد." });
   }
   if (run.status !== "draft") throw new TRPCError({ code: "CONFLICT", message: "التشغيلة معتمدة فعلاً." });
+  const allEligible = await loadEligible(tx, run.period);
+  if (allEligible.length > 0) {
+    const activeEmps = await tx
+      .select({ id: employees.id })
+      .from(employees)
+      .where(
+        and(
+          inArray(
+            employees.id,
+            allEligible.map((e) => e.employeeId),
+          ),
+          ne(employees.employmentStatus, "terminated"),
+        ),
+      );
+    const activeIds = new Set(activeEmps.map((e) => Number(e.id)));
+    const coveredIds = new Set(previewLines.map((l) => Number(l.employeeId)));
+    const missingIds = Array.from(activeIds).filter((eid) => !coveredIds.has(eid));
+    if (missingIds.length > 0) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن اعتماد تشغيلة عمولات ناقصة الفروع",
+          why: `المسودة الحالية لا تشمل ${missingIds.length} موظفاً مؤهلاً للعمولة في فروع أخرى (أُنشئت بحساب فرعي جزئي)`,
+          doThis: "أعد احتساب تشغيلة العمولات على مستوى الشركة بالكامل ثم اعتمدها",
+        }),
+      });
+    }
+  }
   const [olderDraft] = await tx
     .select({ id: commissionRuns.id, period: commissionRuns.period })
     .from(commissionRuns)
@@ -768,7 +797,11 @@ export async function reopenOrReverseRun(
       const advEmpIds = Array.from(new Set(clawbackAdvances.map((a) => Number(a.employeeId))));
       const [settlements, repayments] = await Promise.all([
         tx
-          .select({ advanceId: advanceSettlements.advanceId, direction: advanceSettlements.direction })
+          .select({
+            advanceId: advanceSettlements.advanceId,
+            direction: advanceSettlements.direction,
+            amount: advanceSettlements.amount,
+          })
           .from(advanceSettlements)
           .where(inArray(advanceSettlements.advanceId, advIds)),
         tx
@@ -780,7 +813,10 @@ export async function reopenOrReverseRun(
           .from(employeeAdvanceRepaymentRequests)
           .where(
             or(
-              inArray(employeeAdvanceRepaymentRequests.targetAdvanceId, advIds),
+              and(
+                inArray(employeeAdvanceRepaymentRequests.targetAdvanceId, advIds),
+                eq(employeeAdvanceRepaymentRequests.status, "PENDING"),
+              ),
               and(
                 inArray(employeeAdvanceRepaymentRequests.employeeId, advEmpIds),
                 eq(employeeAdvanceRepaymentRequests.status, "PENDING"),
@@ -793,22 +829,28 @@ export async function reopenOrReverseRun(
         const advId = Number(adv.id);
         const origAmt = round2(money(adv.amount));
         const remAmt = round2(money(adv.remaining));
-        const hasActiveSettlement = settlements.some(
-          (s) => Number(s.advanceId) === advId && s.direction !== "REVERSE",
-        );
-        const hasActiveRepayment = repayments.some(
+        const netSettled = settlements
+          .filter((s) => Number(s.advanceId) === advId)
+          .reduce(
+            (sum, s) =>
+              s.direction === "REVERSE"
+                ? sum.minus(money(s.amount))
+                : sum.plus(money(s.amount)),
+            money(0),
+          );
+        const hasActiveSettlement = round2(netSettled).gt(0);
+        const hasPendingRepayment = repayments.some(
           (r) =>
-            r.status !== "REJECTED" &&
+            r.status === "PENDING" &&
             (Number(r.targetAdvanceId) === advId ||
               (r.targetAdvanceId == null &&
-                Number(r.employeeId) === Number(adv.employeeId) &&
-                r.status === "PENDING")),
+                Number(r.employeeId) === Number(adv.employeeId))),
         );
         if (
           adv.status !== "ACTIVE" ||
           !remAmt.eq(origAmt) ||
           hasActiveSettlement ||
-          hasActiveRepayment
+          hasPendingRepayment
         ) {
           throw new TRPCError({
             code: "PRECONDITION_FAILED",

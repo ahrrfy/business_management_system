@@ -14,7 +14,8 @@ import { z } from "zod";
 import { protectedProcedure, requireModule, router, sellingStationProcedure } from "../trpc";
 import { withTx } from "../services/tx";
 import { getDb } from "../db";
-import { branches, creditApprovals, customers, invoices, users } from "../../drizzle/schema";
+import { branches, creditApprovals, customers, invoices, users, workOrders } from "../../drizzle/schema";
+import { canCrossBranches } from "../lib/branchAuthority";
 import {
   createApproval,
   getActiveApprovalsForCustomer,
@@ -34,15 +35,15 @@ const creditManagerProcedure = protectedProcedure.use(requireModule("collections
 // بلا consumedByInvoiceId — نفس أثر «مُستهلَكة» أمنياً: single-use تحترمه validateApproval).
 const approvalStatusFilter = z.enum(["ACTIVE", "EXPIRED", "CONSUMED", "CANCELLED"]).optional();
 
-type ApprovalActor = { id: number; role: string; branchId: number | null };
+type ApprovalActor = { id: number; role: string; branchId: number | null; isOwner?: boolean | null };
 
-/** نطاق الفرع مصدره الجلسة للمدير؛ الأدمن يختاره صراحة عند الكتابة. */
+/** نطاق الفرع مصدره الجلسة للمدير؛ الأدمن والمالك يختارانه صراحة عند الكتابة. */
 export function resolveCreditApprovalBranch(
   actor: ApprovalActor,
   requestedBranchId: number | undefined,
   required: boolean,
 ): number | undefined {
-  if (actor.role === "admin") {
+  if (canCrossBranches(actor)) {
     if (required && requestedBranchId == null) {
       throw new TRPCError({ code: "BAD_REQUEST", message: "اختر الفرع الذي سيُستخدم فيه قرار الائتمان" });
     }
@@ -166,17 +167,21 @@ export const creditApprovalRouter = router({
       const branchId = resolveCreditApprovalBranch(ctx.user, input.branchId, true)!;
       const db = getDb();
       if (!db) return { branchId, rows: [] };
-      const conditions = [eq(customers.isActive, true)];
+      const conditions = [eq(customers.isActive, true), isNull(customers.deletedAt)];
       if (input.q) {
         const q = `%${escLike(input.q)}%`;
         conditions.push(sql`(${customers.name} LIKE ${q} ESCAPE '!' OR COALESCE(${customers.phone}, '') LIKE ${q} ESCAPE '!' OR COALESCE(${customers.whatsapp}, '') LIKE ${q} ESCAPE '!')` as any);
       }
-      // لا توجد ملكية فرع مباشرة على customers؛ نعدّ العميل جديداً إن لم يملك أي فاتورة،
-      // وإلا لا يظهر لمدير الفرع إلا إن كانت له معاملة في الفرع المطلوب.
-      conditions.push(sql`(
-        NOT EXISTS (SELECT 1 FROM ${invoices} ia WHERE ia.customerId = ${customers.id})
-        OR EXISTS (SELECT 1 FROM ${invoices} ib WHERE ib.customerId = ${customers.id} AND ib.branchId = ${branchId})
-      )` as any);
+      // مدير الفرع المقيّد يرى العملاء الجدد أو المرتبطين بفرعه (فواتير أو أوامر شغل)؛
+      // بينما المالك/الأدمن العابر للفروع يمكنه اختيار أي عميل نشط لإصدار موافقة في أي فرع.
+      if (!canCrossBranches(ctx.user)) {
+        conditions.push(sql`(
+          (NOT EXISTS (SELECT 1 FROM ${invoices} ia WHERE ia.customerId = ${customers.id})
+            AND NOT EXISTS (SELECT 1 FROM ${workOrders} wa WHERE wa.customerId = ${customers.id}))
+          OR EXISTS (SELECT 1 FROM ${invoices} ib WHERE ib.customerId = ${customers.id} AND ib.branchId = ${branchId})
+          OR EXISTS (SELECT 1 FROM ${workOrders} wb WHERE wb.customerId = ${customers.id} AND wb.branchId = ${branchId})
+        )` as any);
+      }
       const rows = await db
         .select({
           id: customers.id,
@@ -203,7 +208,7 @@ export const creditApprovalRouter = router({
   activeForCustomer: sellingStationProcedure
     .input(z.object({ customerId: z.number().int().positive(), branchId: z.number().int().positive().optional() }))
     .query(async ({ input, ctx }) => {
-      const elevated = ctx.user.role === "admin";
+      const elevated = canCrossBranches(ctx.user);
       let branchId: number | null;
       if (elevated) {
         branchId = input.branchId ?? (ctx.user.branchId != null ? Number(ctx.user.branchId) : null);
@@ -331,7 +336,9 @@ export const creditApprovalRouter = router({
           });
         }
         const reason = input.reason?.trim();
-        const notes = reason ? `${row.notes ? `${row.notes}\n` : ""}أُلغيت: ${reason}` : row.notes;
+        const notes = reason
+          ? `${row.notes ? `${row.notes}\n` : ""}أُلغيت: ${reason}`.slice(0, 255)
+          : row.notes;
         await tx.update(creditApprovals).set({ consumedAt: new Date(), notes }).where(eq(creditApprovals.id, input.id));
         return { id: input.id };
       });

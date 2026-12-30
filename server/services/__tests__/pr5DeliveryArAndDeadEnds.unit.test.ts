@@ -1,9 +1,21 @@
 import { describe, expect, it } from "vitest";
+import Decimal from "decimal.js";
+import { MySqlDialect } from "drizzle-orm/mysql-core";
 import {
   COD_TRANSIT_GRACE_DAYS,
   classifyInTransitCodExposure,
 } from "../delivery/inTransitCodExposure";
-import { computeMissingDeliveryArCredit } from "../delivery/reconcileDeliveryAr";
+import {
+  computeMissingDeliveryArCredit,
+  consignmentLedgerEvidenceSelection,
+} from "../delivery/reconcileDeliveryAr";
+import { consignmentCustomerCreditDedupeFilter } from "../delivery/consignmentCreditKeys";
+import { canWithholdFeeWithinCapacity } from "../delivery/feeWithholdingPolicy";
+import {
+  counterDiffUnpaidQueryParts,
+  feeWithholdingQuoteFromPreview,
+} from "../delivery/fees";
+import { commissionPreviewerFromRows } from "../delivery/commissionRules";
 import { buildCashVariancePostingPlan } from "../cashVarianceService";
 import { resolveCashVarianceCounterAccountRole } from "@shared/cashVariance";
 import { purchaseOrderControlTrigger } from "@shared/approvalTriggers";
@@ -84,5 +96,123 @@ describe("PR #5 — Delivery-to-AR & Cross-Module Dead-Ends", () => {
     expect(PURCHASE_ORDER_STATUSES).toContain("SHORT_CLOSED");
     expect(purchaseOrderControlTrigger("SHORT_CLOSE", true)).toBe("ERASE_EFFECT");
     expect(purchaseOrderControlTrigger("SHORT_CLOSE", false)).toBeNull();
+  });
+
+  it("Remittance Reversal & Undo AR Parity: excludes reversed PAYMENT_IN:REMIT:* and nets REMIT_REV ledger keys", () => {
+    const dialect = new MySqlDialect();
+    const creditFilterQuery = dialect.sqlToQuery(
+      consignmentCustomerCreditDedupeFilter(77, {
+        invoiceId: 120,
+        includeFulfillmentCharges: true,
+        includeExcess: true,
+      }),
+    );
+    expect(creditFilterQuery.sql).toContain("REV:PAYMENT_IN:");
+    expect(creditFilterQuery.sql).toContain("NOT EXISTS");
+    expect(creditFilterQuery.params).toContain(
+      "PAYMENT!_IN:COURIER!_DELIVERY!_UNDO:77:U%",
+    );
+    expect(creditFilterQuery.params).toContain(
+      "FULFILLMENT!_CHARGE!_CUSTODY!_UNDO:77:%",
+    );
+
+    const evidenceSel = consignmentLedgerEvidenceSelection();
+    const netCustodySql = dialect.sqlToQuery(evidenceSel.netCustody).sql;
+    const remittedSql = dialect.sqlToQuery(evidenceSel.remittedOrWrittenOff).sql;
+    expect(netCustodySql).toContain("%:COD_COLLECTED:REMIT_REV:%");
+    expect(netCustodySql).toContain("%:REMIT_REV:%");
+    expect(remittedSql).toContain("%:COD_COLLECTED:REMIT_REV:%");
+
+    const counterDiffParts = counterDiffUnpaidQueryParts(77);
+    const counterDiffSumSql = dialect.sqlToQuery(counterDiffParts.sumSql).sql;
+    const counterDiffWhereSql = dialect.sqlToQuery(counterDiffParts.whereSql).sql;
+    expect(counterDiffSumSql).toContain("REV:FEE:%");
+    expect(counterDiffWhereSql).toContain("REV:FEE:%");
+    expect(counterDiffWhereSql).toContain("SUBSTRING_INDEX");
+  });
+
+  it("Fee Withholding Policy & Specificity: defers indivisible commission exceeding COD capacity and respects branch/date rule windows", () => {
+    // Indivisible commission (1000 < 1500 due) exceeds 500 COD capacity => deferred (false), never throws!
+    expect(
+      canWithholdFeeWithinCapacity(
+        new Decimal(1500),
+        new Decimal(1000),
+        new Decimal(500),
+      ),
+    ).toBe(false);
+    // Simple fee (1500 == 1500 due) with 500 COD capacity => allowed partial offset (true)
+    expect(
+      canWithholdFeeWithinCapacity(
+        new Decimal(1500),
+        new Decimal(1500),
+        new Decimal(500),
+      ),
+    ).toBe(true);
+    // Boundary zero/negative values => false
+    expect(
+      canWithholdFeeWithinCapacity(
+        new Decimal(0),
+        new Decimal(0),
+        new Decimal(500),
+      ),
+    ).toBe(false);
+    expect(
+      canWithholdFeeWithinCapacity(
+        new Decimal(1500),
+        new Decimal(1500),
+        new Decimal(0),
+      ),
+    ).toBe(false);
+
+    // Branch + effectiveFrom/effectiveTo specificity via commissionPreviewerFromRows
+    const preview = commissionPreviewerFromRows([
+      {
+        id: 1,
+        partyId: 5,
+        branchId: null,
+        ruleType: "FLAT_PER_DELIVERY",
+        flatAmount: "3000.00",
+        percentValue: null,
+        minGuarantee: null,
+        maxCap: null,
+        isActive: true,
+        effectiveFrom: new Date("2026-01-01T00:00:00Z"),
+        effectiveTo: null,
+        notes: null,
+        createdAt: new Date("2026-01-01T00:00:00Z"),
+        updatedAt: new Date("2026-01-01T00:00:00Z"),
+      },
+      {
+        id: 2,
+        partyId: 5,
+        branchId: 2,
+        ruleType: "FLAT_PER_DELIVERY",
+        flatAmount: "2000.00",
+        percentValue: null,
+        minGuarantee: null,
+        maxCap: null,
+        isActive: true,
+        effectiveFrom: new Date("2026-06-01T00:00:00Z"),
+        effectiveTo: new Date("2026-06-30T23:59:59Z"),
+        notes: null,
+        createdAt: new Date("2026-06-01T00:00:00Z"),
+        updatedAt: new Date("2026-06-01T00:00:00Z"),
+      },
+    ]);
+    const quoteFee = feeWithholdingQuoteFromPreview(preview);
+    // Branch 2 in June 2026 => wins branch-specific rule (2000)
+    expect(
+      quoteFee(new Decimal(5000), new Decimal(20000), {
+        branchId: 2,
+        deliveryDate: "2026-06-15T12:00:00Z",
+      }).toFixed(2),
+    ).toBe("2000.00");
+    // Branch 2 in August 2026 (outside effectiveTo) => falls back to global rule (3000)
+    expect(
+      quoteFee(new Decimal(5000), new Decimal(20000), {
+        branchId: 2,
+        deliveryDate: "2026-08-15T12:00:00Z",
+      }).toFixed(2),
+    ).toBe("3000.00");
   });
 });

@@ -494,6 +494,7 @@ export const promotionsV2Router = router({
             }),
           });
         }
+        assertAllowBelowCostAuthorized(ctx.user, Boolean(promotion.allowBelowCost));
         await tx.update(promotions).set({ isActive: true }).where(eq(promotions.id, input.promotionId));
       });
       await logAudit(ctx, {
@@ -562,6 +563,9 @@ export const promotionsV2Router = router({
             }),
           });
         }
+        const effectiveAllowBelowCost =
+          patch.allowBelowCost !== undefined ? patch.allowBelowCost === true : Boolean(promotion.allowBelowCost);
+        assertAllowBelowCostAuthorized(ctx.user, effectiveAllowBelowCost);
         if (ownBranch != null && (promotion.branchId == null || Number(promotion.branchId) !== ownBranch)) {
           throw new TRPCError({
             code: "FORBIDDEN",

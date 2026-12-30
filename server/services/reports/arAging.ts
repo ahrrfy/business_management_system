@@ -53,6 +53,8 @@ export function invoiceCorrectionArMovement(
   const chargeCourierCancel = "FULFILLMENT_CHARGE_COURIER_CANCEL:";
   const chargeShortfallCancel = "FULFILLMENT_CHARGE_SHORTFALL_CANCEL:";
   const woDepositCarryover = "WO_REISSUE_DEPOSIT_CARRYOVER:";
+  const legacyReclassSettle = "LEGACY_RECLASS_SETTLE:";
+  const noReceiptCredit = "NO-RECEIPT-CREDIT:";
   return sql`((${entryType} = 'ADJUST' AND (
       LEFT(${dedupeKey}, ${reclass.length}) = ${reclass}
       OR LEFT(${dedupeKey}, ${chargeReclass.length}) = ${chargeReclass}
@@ -64,6 +66,8 @@ export function invoiceCorrectionArMovement(
       OR LEFT(${dedupeKey}, ${chargeCourierCancel.length}) = ${chargeCourierCancel}
       OR LEFT(${dedupeKey}, ${chargeShortfallCancel.length}) = ${chargeShortfallCancel}
       OR LEFT(${dedupeKey}, ${woDepositCarryover.length}) = ${woDepositCarryover}
+      OR LEFT(${dedupeKey}, ${legacyReclassSettle.length}) = ${legacyReclassSettle}
+      OR LEFT(${dedupeKey}, ${noReceiptCredit.length}) = ${noReceiptCredit}
     ))
     OR (${entryType} = 'DELIVERY_REMIT' AND LEFT(${dedupeKey}, ${custody.length}) = ${custody}))`;
 }

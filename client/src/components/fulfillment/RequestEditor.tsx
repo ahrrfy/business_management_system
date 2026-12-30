@@ -13,8 +13,9 @@ import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
 import { SubmitButton } from "@/components/ui/SubmitButton";
 import { Button } from "@/components/ui/button";
 import { notify } from "@/lib/notify";
-import { fmtAr } from "@/lib/money";
+import { D, fmtAr } from "@/lib/money";
 import { newClientRequestId } from "@/lib/countQueue";
+import { GOVERNORATES, deliveryFeeFor } from "@shared/governorates";
 
 type Detail = RouterOutputs["delivery"]["fulfillment"]["requests"]["get"];
 type Candidate =
@@ -111,6 +112,16 @@ export function RequestEditor({
           notes: "",
         },
   );
+  const [governorate, setGovernorate] = useState<string>(() => {
+    const addr = detail?.request.deliveryAddress?.trim() ?? "";
+    const sorted = [...GOVERNORATES].sort((a, b) => b.name.length - a.name.length);
+    for (const g of sorted) {
+      if (addr.startsWith(`${g.name} -`) || addr.startsWith(`${g.name} —`) || addr === g.name) {
+        return g.id;
+      }
+    }
+    return "";
+  });
   const [search, setSearch] = useState("");
   const [chargeOnly, setChargeOnly] = useState(detail?.items.length === 0);
   const [selected, setSelected] = useState<Candidate[]>(() =>
@@ -164,12 +175,17 @@ export function RequestEditor({
     if (row) {
       hydratedContext.current = true;
       setSelected([row]);
+      const isPrepaidRow = D(row.total ?? 0).minus(row.paidAmount ?? 0).lte(0);
       setHeader((h) => ({
         ...h,
         customerId: h.customerId ?? row.customerId,
         recipientName: h.recipientName || row.customerName || "",
         recipientPhone: h.recipientPhone || row.recipientPhone || "",
         deliveryAddress: h.deliveryAddress || row.deliveryAddress || "",
+        feeCollection:
+          isPrepaidRow && h.feeCollection === "COURIER" && D(h.deliveryFee || 0).lte(0)
+            ? "SHOP"
+            : h.feeCollection,
       }));
     }
   }, [context.data, contextInvoiceId, contextWorkOrderId, detail]);
@@ -395,7 +411,28 @@ export function RequestEditor({
               onChange={(value) => change("recipientPhone", value)}
             />
           </label>
-          <label className="space-y-1 text-sm sm:col-span-2">
+          <label className="space-y-1 text-sm">
+            المحافظة / المنطقة
+            <AppSelect
+              value={governorate}
+              onValueChange={(nextGov) => {
+                setGovernorate(nextGov);
+                if (nextGov && D(header.deliveryFee || 0).lte(0)) {
+                  const quote = deliveryFeeFor(nextGov);
+                  if (quote > 0) change("deliveryFee", D(quote).toFixed(2));
+                }
+                setKey(newClientRequestId());
+              }}
+            >
+              <option value="">اختيار المحافظة</option>
+              {GOVERNORATES.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+            </AppSelect>
+          </label>
+          <label className="space-y-1 text-sm">
             العنوان
             <Textarea
               value={header.deliveryAddress}
@@ -512,8 +549,17 @@ export function RequestEditor({
                 ? { invoiceId: r.invoiceId }
                 : { workOrderId: r.workOrderId! },
             );
+            const govRow = governorate
+              ? GOVERNORATES.find((g) => g.id === governorate)
+              : null;
+            const trimmedAddr = header.deliveryAddress.trim();
+            const normalizedAddress =
+              govRow && trimmedAddr && !trimmedAddr.startsWith(govRow.name)
+                ? `${govRow.name} - ${trimmedAddr}`
+                : header.deliveryAddress;
             const payload = {
               ...header,
+              deliveryAddress: normalizedAddress,
               branchId,
               sources,
               clientRequestId: key,

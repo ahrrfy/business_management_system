@@ -11,7 +11,7 @@ import type { Actor } from "../tx";
 import { checkoutRequestFingerprint } from "./mixedCartService";
 import type { PrepareInput } from "./intentService";
 import { loadDigitalIntentScopeTx, assertDigitalIntentScope } from "./intentOperationScope";
-import { isCapturedReceptionCash } from "./receptionSource";
+import { isCapturedReceptionCash, parseReceptionSource } from "./receptionSource";
 
 function invalid(): never {
   throw new TRPCError({ code: "PRECONDITION_FAILED", message: appErrorMessage({what:"تعذّر ربط القبض قبل قبول البيع الرقمي",why:"إثبات القبض أو الجهاز أو صاحب الوردية لا يطابق الأمر المحفوظ",doThis:"استعد أمر البيع من الجهاز والحساب الأصليين؛ لا تُعد القبض أو الإصدار"}) });
@@ -24,12 +24,17 @@ export async function prepareCapturedDigitalSale(tx: Tx, input: PrepareInput, ac
   const capture = input.capturedDigitalPayment;
   const reception = input.sourceType === "RECEPTION";
   const posCard = input.sourceType === "POS" && input.paymentMethod === "CARD";
-  if ((!reception && !posCard) || !capture?.confirmed || !capture.deviceId?.trim() || capture.deviceId.length > 64 ||
+  const invoiceCard = input.sourceType === "INVOICE" && input.paymentMethod === "CARD";
+  if ((!reception && !posCard && !invoiceCard) || !capture?.confirmed || !capture.deviceId?.trim() || capture.deviceId.length > 64 ||
       !/^\d+(?:\.\d{1,2})?$/.test(capture.amount) || money(capture.amount).lt(0) || !input.lines.length ||
       !["CARD","CASH"].includes(input.paymentMethod)) invalid();
   // Serialize identical commands BEFORE a consistent snapshot is established under REPEATABLE READ.
-  const [shift] = await tx.select().from(shifts).where(eq(shifts.id, input.shiftId)).for("update").limit(1);
-  if (!shift || shift.branchId !== input.branchId || shift.userId !== actor.userId || shift.shiftType !== (reception ? "RECEPTION" : "RETAIL")) invalid();
+  if (input.shiftId != null) {
+    const [shift] = await tx.select().from(shifts).where(eq(shifts.id, input.shiftId)).for("update").limit(1);
+    if (!shift || shift.branchId !== input.branchId || shift.userId !== actor.userId || (!invoiceCard && shift.shiftType !== (reception ? "RECEPTION" : "RETAIL"))) invalid();
+  } else if (input.paymentMethod === "CASH") {
+    invalid();
+  }
   const authority = await loadDigitalIntentScopeTx(tx, actor, "digitalCards.sales.prepare");
   assertDigitalIntentScope(authority, { createdBy: actor.userId, branchId: input.branchId });
   const [prior] = await tx.select().from(digitalSaleIntents).where(eq(digitalSaleIntents.clientRequestId,input.clientRequestId)).for("update").limit(1);
@@ -60,7 +65,7 @@ export async function prepareCapturedDigitalSale(tx: Tx, input: PrepareInput, ac
           expectedTotal: toDbMoney(capture.amount),
           checkoutSnapshot: {
             version: 1, requestFingerprint, customerId: input.customerId ?? null, priceTier: input.priceTier ?? "RETAIL",
-            sourceType: reception ? "RECEPTION" : "POS", sourcePayload: input.sourcePayload, regularLines: [], expectedSubtotal: "0.00",
+            sourceType: reception ? "RECEPTION" : invoiceCard ? "INVOICE" : "POS", sourcePayload: input.sourcePayload, regularLines: [], expectedSubtotal: "0.00",
             unadmittedCapture: { deviceId: capture.deviceId, reason: "late-confirmed-capture-after-close", command },
           },
         }).where(eq(digitalSaleIntents.id, prior.id));
@@ -68,7 +73,15 @@ export async function prepareCapturedDigitalSale(tx: Tx, input: PrepareInput, ac
       }
       return { intentId: Number(prior.id), replay: true, expiresAt: prior.expiresAt };
     }
-    if (Number(prior.createdBy) !== actor.userId || !money(prior.expectedTotal).eq(capture.amount) ||
+    const priorReceptionSource =
+      prior.checkoutSnapshot?.sourceType === "RECEPTION" && prior.checkoutSnapshot.sourcePayload
+        ? parseReceptionSource(prior.checkoutSnapshot.sourcePayload, prior.paymentMethod)
+        : null;
+    const expectedCapturedForPrior =
+      priorReceptionSource?.paymentMode === "COD" && priorReceptionSource.depositAmount != null
+        ? priorReceptionSource.depositAmount
+        : prior.expectedTotal;
+    if (Number(prior.createdBy) !== actor.userId || !money(expectedCapturedForPrior).eq(capture.amount) ||
         (input.paymentMethod === "CARD" && input.externalPaymentDeviceId !== capture.deviceId)) invalid();
     return admit(tx, true);
   }
@@ -91,7 +104,7 @@ export async function prepareCapturedDigitalSale(tx: Tx, input: PrepareInput, ac
       externalPaymentAttemptId:input.externalPaymentAttemptId ?? null, externalPaymentDeviceId:input.externalPaymentDeviceId ?? null,
       status:"NEEDS_REVIEW", expectedTotal:toDbMoney(capture.amount), expiresAt,
       checkoutSnapshot:{ version:1, requestFingerprint, customerId:input.customerId ?? null, priceTier:input.priceTier ?? "RETAIL",
-        sourceType:reception ? "RECEPTION" : "POS", sourcePayload:input.sourcePayload, regularLines:[], expectedSubtotal:"0.00",
+        sourceType:reception ? "RECEPTION" : invoiceCard ? "INVOICE" : "POS", sourcePayload:input.sourcePayload, regularLines:[], expectedSubtotal:"0.00",
         unadmittedCapture:{ deviceId:capture.deviceId, reason:error.message.slice(0,500), command } } });
     return { intentId:extractInsertId(inserted), expiresAt, replay:false };
   }
@@ -102,12 +115,15 @@ export async function prepareCapturedDigitalSale(tx: Tx, input: PrepareInput, ac
 export async function closeRejectedDigitalSale(tx: Tx, input: PrepareInput, actor: Actor, fingerprint: string,
   admit: (inner: Tx) => Promise<{ intentId: number; replay: boolean; expiresAt: Date }>) {
   const validSourceMethod =
-    (input.sourceType === "POS" && ["CASH", "CARD"].includes(input.paymentMethod)) ||
-    (input.sourceType === "RECEPTION" && ["CASH", "CARD"].includes(input.paymentMethod)) ||
-    (input.sourceType === "INVOICE" && ["CASH", "CREDIT"].includes(input.paymentMethod));
+    ["POS", "RECEPTION", "INVOICE"].includes(input.sourceType ?? "POS") &&
+    ["CASH", "CARD", "CREDIT"].includes(input.paymentMethod);
   if (input.capturedDigitalPayment || input.externalPaymentAttemptId || input.externalPaymentDeviceId || !validSourceMethod) invalid();
-  const [shift] = await tx.select().from(shifts).where(eq(shifts.id,input.shiftId)).for("update").limit(1);
-  if (!shift || shift.branchId !== input.branchId || shift.userId !== actor.userId) invalid();
+  if (input.shiftId != null) {
+    const [shift] = await tx.select().from(shifts).where(eq(shifts.id,input.shiftId)).for("update").limit(1);
+    if (!shift || shift.branchId !== input.branchId || shift.userId !== actor.userId) invalid();
+  } else if (input.paymentMethod === "CASH") {
+    invalid();
+  }
   const authority = await loadDigitalIntentScopeTx(tx,actor,"digitalCards.sales.prepare");
   assertDigitalIntentScope(authority,{createdBy:actor.userId,branchId:input.branchId});
   const [prior] = await tx.select().from(digitalSaleIntents).where(eq(digitalSaleIntents.clientRequestId,input.clientRequestId)).for("update").limit(1);

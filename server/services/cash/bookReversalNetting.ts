@@ -6,6 +6,8 @@ const SALE_CORRECTION_REVERSAL_PREFIX = "SALE_CORRECTION_REVERSAL:";
 const SALE_CORRECTION_REVERSAL_RE = /^SALE_CORRECTION_REVERSAL:\d+:(\d+)$/;
 const EXPENSE_CANCEL_REVERSAL_RE = /^EXPENSE_CANCEL_REVERSAL:\d+:(\d+)$/;
 const CASH_DROP_CANCEL_REVERSAL_RE = /^CASH_DROP_CANCEL_REVERSAL:\d+:(\d+)$/;
+const REMIT_REVERSAL_RE = /^(?:REMIT_REVERSAL|STMT_PROOF_REVERSAL):\d+:(\d+)$/;
+const REV_DESC_ORIG_ID_RE = /\(#(\d+)\)/;
 const CORR_REV_REF_RE = /^CORR-REV-(\d+)$/i;
 const CANCEL_VCH_REF_RE = /^CANCEL-VCH-(\d+)$/i;
 const CANCEL_EXP_REF_RE = /^CANCEL-EXP-(\d+)$/i;
@@ -130,6 +132,33 @@ function parseCompensatingTarget(
           origId: Number(dropOutCandidates[0]!.id),
           requireReversedStatus: false,
           expectedOrigDirection: "OUT",
+        };
+      }
+    }
+  }
+
+  // 5) REV-<remittanceNumber> (عكس إيصال توريد مندوب: الأصل IN أو OUT بحالة REVERSED والعكس بالاتجاه المقابل)
+  if (ref.startsWith("REV-") && (row.direction === "IN" || row.direction === "OUT")) {
+    const remitNoteMatch = REMIT_REVERSAL_RE.exec(note);
+    if (remitNoteMatch) {
+      const origId = Number(remitNoteMatch[1]);
+      if (Number.isSafeInteger(origId) && origId > 0) {
+        return {
+          origId,
+          requireReversedStatus: true,
+          expectedOrigDirection: row.direction === "IN" ? "OUT" : "IN",
+        };
+      }
+    }
+    const desc = typeof row.description === "string" ? row.description : "";
+    const descIdMatch = REV_DESC_ORIG_ID_RE.exec(desc);
+    if (descIdMatch) {
+      const origId = Number(descIdMatch[1]);
+      if (Number.isSafeInteger(origId) && origId > 0) {
+        return {
+          origId,
+          requireReversedStatus: true,
+          expectedOrigDirection: row.direction === "IN" ? "OUT" : "IN",
         };
       }
     }
@@ -264,6 +293,7 @@ function buildNotNettedPairSql(
     status: SQL;
     referenceNumber: SQL;
     internalNote: SQL;
+    description: SQL;
     cashEventAt: SQL;
     createdAt: SQL;
     createdBy: SQL;
@@ -278,6 +308,8 @@ function buildNotNettedPairSql(
   const sameDateExpRev = buildSameDateSql("exp_rev", outerRef, dateAxis);
   const sameDateCdOrig = buildSameDateSql("cd_orig", outerRef, dateAxis);
   const sameDateCdRev = buildSameDateSql("cd_rev", outerRef, dateAxis);
+  const sameDateRemitOrig = buildSameDateSql("remit_orig", outerRef, dateAxis);
+  const sameDateRemitRev = buildSameDateSql("remit_rev", outerRef, dateAxis);
 
   return sql`NOT (
     (
@@ -486,6 +518,126 @@ function buildNotNettedPairSql(
           ${sameDateCdRev}
       )
     )
+    OR (
+      ${outerRef.referenceNumber} LIKE 'REV-%'
+      AND (
+        (
+          ${outerRef.internalNote} LIKE 'REMIT_REVERSAL:%'
+          AND EXISTS (
+            SELECT 1
+            FROM receipts remit_orig
+            WHERE remit_orig.id = CAST(SUBSTRING_INDEX(${outerRef.internalNote}, ':', -1) AS UNSIGNED)
+              AND ${outerRef.internalNote} LIKE CONCAT('REMIT_REVERSAL:%:', remit_orig.id)
+              AND remit_orig.direction != ${outerRef.direction}
+              AND remit_orig.receiptStatus = 'REVERSED'
+              AND remit_orig.receiptApprovalStatus = 'APPROVED'
+              AND remit_orig.branchId <=> ${outerRef.branchId}
+              AND remit_orig.shiftId <=> ${outerRef.shiftId}
+              AND remit_orig.cashBucket <=> ${outerRef.cashBucket}
+              AND remit_orig.paymentMethod = ${outerRef.paymentMethod}
+              AND remit_orig.amount = ${outerRef.amount}
+              ${sameDateRemitOrig}
+          )
+          AND (
+            SELECT COUNT(*)
+            FROM receipts remit_cnt
+            WHERE remit_cnt.referenceNumber LIKE 'REV-%'
+              AND remit_cnt.receiptStatus IN ('COMPLETED', 'REVERSED')
+              AND remit_cnt.receiptApprovalStatus = 'APPROVED'
+              AND (
+                remit_cnt.internalNote LIKE CONCAT('REMIT_REVERSAL:%:', CAST(SUBSTRING_INDEX(${outerRef.internalNote}, ':', -1) AS UNSIGNED))
+                OR (
+                  (remit_cnt.internalNote IS NULL OR remit_cnt.internalNote NOT LIKE 'REMIT_REVERSAL:%')
+                  AND LOCATE('(#', remit_cnt.description) > 0
+                  AND LOCATE(')', remit_cnt.description, LOCATE('(#', remit_cnt.description) + 2) > 0
+                  AND SUBSTRING_INDEX(SUBSTRING(remit_cnt.description, LOCATE('(#', remit_cnt.description) + 2), ')', 1) = SUBSTRING_INDEX(${outerRef.internalNote}, ':', -1)
+                )
+              )
+          ) = 1
+        )
+        OR (
+          (${outerRef.internalNote} IS NULL OR ${outerRef.internalNote} NOT LIKE 'REMIT_REVERSAL:%')
+          AND LOCATE('(#', ${outerRef.description}) > 0
+          AND LOCATE(')', ${outerRef.description}, LOCATE('(#', ${outerRef.description}) + 2) > 0
+          AND EXISTS (
+            SELECT 1
+            FROM receipts remit_orig
+            WHERE remit_orig.id = CAST(SUBSTRING_INDEX(SUBSTRING(${outerRef.description}, LOCATE('(#', ${outerRef.description}) + 2), ')', 1) AS UNSIGNED)
+              AND SUBSTRING_INDEX(SUBSTRING(${outerRef.description}, LOCATE('(#', ${outerRef.description}) + 2), ')', 1) = CAST(remit_orig.id AS CHAR)
+              AND remit_orig.direction != ${outerRef.direction}
+              AND remit_orig.receiptStatus = 'REVERSED'
+              AND remit_orig.receiptApprovalStatus = 'APPROVED'
+              AND remit_orig.branchId <=> ${outerRef.branchId}
+              AND remit_orig.shiftId <=> ${outerRef.shiftId}
+              AND remit_orig.cashBucket <=> ${outerRef.cashBucket}
+              AND remit_orig.paymentMethod = ${outerRef.paymentMethod}
+              AND remit_orig.amount = ${outerRef.amount}
+              ${sameDateRemitOrig}
+          )
+          AND (
+            SELECT COUNT(*)
+            FROM receipts remit_cnt
+            WHERE remit_cnt.referenceNumber LIKE 'REV-%'
+              AND remit_cnt.receiptStatus IN ('COMPLETED', 'REVERSED')
+              AND remit_cnt.receiptApprovalStatus = 'APPROVED'
+              AND (
+                remit_cnt.internalNote LIKE CONCAT('REMIT_REVERSAL:%:', SUBSTRING_INDEX(SUBSTRING(${outerRef.description}, LOCATE('(#', ${outerRef.description}) + 2), ')', 1))
+                OR remit_cnt.internalNote LIKE CONCAT('STMT_PROOF_REVERSAL:%:', SUBSTRING_INDEX(SUBSTRING(${outerRef.description}, LOCATE('(#', ${outerRef.description}) + 2), ')', 1))
+                OR (
+                  (remit_cnt.internalNote IS NULL OR (remit_cnt.internalNote NOT LIKE 'REMIT_REVERSAL:%' AND remit_cnt.internalNote NOT LIKE 'STMT_PROOF_REVERSAL:%'))
+                  AND LOCATE('(#', remit_cnt.description) > 0
+                  AND LOCATE(')', remit_cnt.description, LOCATE('(#', remit_cnt.description) + 2) > 0
+                  AND SUBSTRING_INDEX(SUBSTRING(remit_cnt.description, LOCATE('(#', remit_cnt.description) + 2), ')', 1) = SUBSTRING_INDEX(SUBSTRING(${outerRef.description}, LOCATE('(#', ${outerRef.description}) + 2), ')', 1)
+                )
+              )
+          ) = 1
+        )
+      )
+    )
+    OR (
+      ${outerRef.status} = 'REVERSED'
+      AND EXISTS (
+        SELECT 1
+        FROM receipts remit_rev
+        WHERE remit_rev.referenceNumber LIKE 'REV-%'
+          AND (
+            remit_rev.internalNote LIKE CONCAT('REMIT_REVERSAL:%:', ${outerRef.id})
+            OR remit_rev.internalNote LIKE CONCAT('STMT_PROOF_REVERSAL:%:', ${outerRef.id})
+            OR (
+              (remit_rev.internalNote IS NULL OR (remit_rev.internalNote NOT LIKE 'REMIT_REVERSAL:%' AND remit_rev.internalNote NOT LIKE 'STMT_PROOF_REVERSAL:%'))
+              AND LOCATE('(#', remit_rev.description) > 0
+              AND LOCATE(')', remit_rev.description, LOCATE('(#', remit_rev.description) + 2) > 0
+              AND SUBSTRING_INDEX(SUBSTRING(remit_rev.description, LOCATE('(#', remit_rev.description) + 2), ')', 1) = CAST(${outerRef.id} AS CHAR)
+            )
+          )
+          AND remit_rev.direction != ${outerRef.direction}
+          AND remit_rev.receiptStatus IN ('COMPLETED', 'REVERSED')
+          AND remit_rev.receiptApprovalStatus = 'APPROVED'
+          AND remit_rev.branchId <=> ${outerRef.branchId}
+          AND remit_rev.shiftId <=> ${outerRef.shiftId}
+          AND remit_rev.cashBucket <=> ${outerRef.cashBucket}
+          AND remit_rev.paymentMethod = ${outerRef.paymentMethod}
+          AND remit_rev.amount = ${outerRef.amount}
+          ${sameDateRemitRev}
+      )
+      AND (
+        SELECT COUNT(*)
+        FROM receipts remit_cnt
+        WHERE remit_cnt.referenceNumber LIKE 'REV-%'
+          AND (
+            remit_cnt.internalNote LIKE CONCAT('REMIT_REVERSAL:%:', ${outerRef.id})
+            OR remit_cnt.internalNote LIKE CONCAT('STMT_PROOF_REVERSAL:%:', ${outerRef.id})
+            OR (
+              (remit_cnt.internalNote IS NULL OR (remit_cnt.internalNote NOT LIKE 'REMIT_REVERSAL:%' AND remit_cnt.internalNote NOT LIKE 'STMT_PROOF_REVERSAL:%'))
+              AND LOCATE('(#', remit_cnt.description) > 0
+              AND LOCATE(')', remit_cnt.description, LOCATE('(#', remit_cnt.description) + 2) > 0
+              AND SUBSTRING_INDEX(SUBSTRING(remit_cnt.description, LOCATE('(#', remit_cnt.description) + 2), ')', 1) = CAST(${outerRef.id} AS CHAR)
+            )
+          )
+          AND remit_cnt.receiptStatus IN ('COMPLETED', 'REVERSED')
+          AND remit_cnt.receiptApprovalStatus = 'APPROVED'
+      ) = 1
+    )
   )`;
 }
 
@@ -507,6 +659,7 @@ export function notNettedSaleCorrectionReversalRawSql(
       status: sql`${a}.receiptStatus`,
       referenceNumber: sql`${a}.referenceNumber`,
       internalNote: sql`${a}.internalNote`,
+      description: sql`${a}.description`,
       cashEventAt: sql`${a}.cashEventAt`,
       createdAt: sql`${a}.createdAt`,
       createdBy: sql`${a}.createdBy`,
@@ -531,6 +684,7 @@ export function notNettedSaleCorrectionReversalDrizzleSql(
       status: sql`${receipts.status}`,
       referenceNumber: sql`${receipts.referenceNumber}`,
       internalNote: sql`${receipts.internalNote}`,
+      description: sql`${receipts.description}`,
       cashEventAt: sql`${receipts.cashEventAt}`,
       createdAt: sql`${receipts.createdAt}`,
       createdBy: sql`${receipts.createdBy}`,

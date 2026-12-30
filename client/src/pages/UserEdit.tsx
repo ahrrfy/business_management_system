@@ -934,16 +934,20 @@ export default function UserEdit() {
         user={detail.data}
         displayName={name || u.email || `#${userId}`}
         branches={(branches.data ?? []).map((b) => ({ id: Number(b.id), name: b.name }))}
-        isSupervisoryApprover={isSupervisoryApproverAccount({
-          baseRole: effectiveBaseRole,
-          isOwner,
-          effectivePolicy: resolveOperationPolicy(
-            effectiveBaseRole,
-            roleBasePerms,
-            inheritedOperationPolicy,
-            operationPolicy,
-          ),
-        })}
+        isSupervisoryApprover={
+          (effectiveBaseRole === "manager" || effectiveBaseRole === "admin" || isOwner) &&
+          selectedCustomRole?.key !== "hr_specialist" &&
+          isSupervisoryApproverAccount({
+            baseRole: effectiveBaseRole,
+            isOwner,
+            effectivePolicy: resolveOperationPolicy(
+              effectiveBaseRole,
+              roleBasePerms,
+              inheritedOperationPolicy,
+              operationPolicy,
+            ),
+          })
+        }
         usageData={usage.data}
         usageLoading={usage.isLoading}
         deletePending={del.isPending}

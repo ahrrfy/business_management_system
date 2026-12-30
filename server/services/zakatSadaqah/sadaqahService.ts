@@ -7,6 +7,7 @@ import {
   eq,
   gte,
   inArray,
+  isNotNull,
   isNull,
   lt,
   ne,
@@ -60,6 +61,7 @@ import { logAuditTx } from "../auditService";
 import type { CashBucket } from "../cash/cashAvailability";
 import { companyBranchScope, isBranchInScope } from "../companyBranchScope";
 import { money, round2, toDateStr, toDbMoney } from "../money";
+import { assertPeriodOpen } from "../periodLockService";
 import { withTx, type Actor } from "../tx";
 import {
   executeCharityDisbursementInTx,
@@ -1773,15 +1775,176 @@ export async function getInvoiceSadaqahSummary(invoiceId: number) {
   };
 }
 
-export async function listSadaqahMonthlyRuns(branchId?: number) {
+/**
+ * إبطال/حذف مسيّر صدقة شهري لم يُصرف منه أي مبلغ (DRAFT أو APPROVED بـ paidAmount = 0):
+ * يفك ارتباط التخصيصات (`settledInRunId = NULL`)، يعيد توازن المرحّل (`syncCarryoversLedgerTx`)،
+ * ويحذف سجل المسيّر العالق حتى يُتاح إعادة توليد الشهر بصورة نظيفة (مثل مسيّر 2027-01 العالق).
+ */
+export async function voidSadaqahRun(
+  input: { runId: number; reason: string },
+  actor: Actor,
+) {
+  const reason = input.reason.trim();
+  if (reason.length < 5) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "سبب إبطال مسيّر الصدقة قصير جداً",
+        why: "يجب إدخال سبب واضح لا يقل عن 5 أحرف لتوثيق الإبطال في سجل التدقيق",
+        doThis: "أدخل سبب إبطال المسيّر ثم أعد المحاولة",
+      }),
+    });
+  }
+  return withTx(async (tx) => {
+    const [run] = await tx
+      .select()
+      .from(sadaqahMonthlyRuns)
+      .where(eq(sadaqahMonthlyRuns.id, input.runId))
+      .for("update")
+      .limit(1);
+    if (!run) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "مسيّر الصدقة غير موجود",
+          why: `لم يُعثر على مسيّر صدقة بالمعرّف #${input.runId}`,
+          doThis: "حدّث قائمة مسيّرات الصدقة",
+        }),
+      });
+    }
+    const scope = companyBranchScope(actor);
+    if (!isBranchInScope(scope, run.branchId)) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "لا يجوز إبطال مسيّر صدقة خارج نطاق فرعك",
+          why: "المسيّر المطلوب يخص الشركة كاملة أو فرعاً آخر",
+          doThis: "اطلب من المالك أو الإدارة العامة إبطال المسيّر",
+        }),
+      });
+    }
+    await assertPeriodOpen(tx, new Date(`${run.month}-01T00:00:00Z`));
+    if (money(run.paidAmount).gt(0)) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذّر إبطال مسيّر صدقة صُرف منه مبلغ فعلي",
+          why: `المصروف الفعلي على المسيّر يساوي ${money(run.paidAmount).toFixed(2)} د.ع`,
+          doThis: "لا يمكن حذف مسيّر عليه صرفيات؛ عالج الصرفيات من مسار العكس المحاسبي المعتمد",
+        }),
+      });
+    }
+    const [anyDisb] = await tx
+      .select({ id: charityDisbursements.id })
+      .from(charityDisbursements)
+      .where(eq(charityDisbursements.sadaqahRunId, Number(run.id)))
+      .limit(1);
+    if (anyDisb) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن حذف مسيّر صدقة ارتبط بسجلات صرف تاريخية",
+          why: `دفعة الصرف #${anyDisb.id} مسجّلة وموثّقة تاريخياً على هذا المسيّر`,
+          doThis: "اترك سجل المسيّر محفوظاً لأغراض التدقيق المحاسبي ولا تحذفه",
+        }),
+      });
+    }
+    const [appliedOrigCarry] = await tx
+      .select({ id: sadaqahCarryovers.id })
+      .from(sadaqahCarryovers)
+      .where(
+        and(
+          eq(sadaqahCarryovers.originRunId, Number(run.id)),
+          isNotNull(sadaqahCarryovers.appliedInRunId),
+        ),
+      )
+      .limit(1);
+    if (appliedOrigCarry) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذّر إبطال مسيّر الصدقة لارتباط مرحّله بمسيّر لاحق",
+          why: `يوجد مرحّل (#${appliedOrigCarry.id}) ناتج عن هذا المسيّر ومُطبّق بالفعل في شهر لاحق`,
+          doThis: "أبطل المسيّر اللاحق الذي طبّق المرحّل أولاً ثم أعد المحاولة",
+        }),
+      });
+    }
+
+    if (run.status === "APPROVED" && run.branchId == null) {
+      await tx
+        .update(sadaqahMonthlyRuns)
+        .set({ status: "DRAFT" })
+        .where(eq(sadaqahMonthlyRuns.id, Number(run.id)));
+      await reconcileCompanyRunInterbranchLedgerTx(tx, Number(run.id), actor.userId);
+    }
+
+    await tx
+      .update(sadaqahCarryovers)
+      .set({ appliedInRunId: null })
+      .where(eq(sadaqahCarryovers.appliedInRunId, Number(run.id)));
+
+    await tx
+      .delete(sadaqahCarryovers)
+      .where(eq(sadaqahCarryovers.originRunId, Number(run.id)));
+
+    await tx
+      .update(sadaqahInvoiceAllocations)
+      .set({ settledInRunId: null })
+      .where(eq(sadaqahInvoiceAllocations.settledInRunId, Number(run.id)));
+
+    await tx
+      .update(sadaqahMonthlyRuns)
+      .set({ carryoverAllocationsJson: [] })
+      .where(eq(sadaqahMonthlyRuns.id, Number(run.id)));
+
+    await tx
+      .delete(sadaqahMonthlyRuns)
+      .where(eq(sadaqahMonthlyRuns.id, Number(run.id)));
+
+    await syncCarryoversLedgerTx(tx);
+
+    const auditBranchId =
+      run.branchId != null
+        ? Number(run.branchId)
+        : Number(actor.branchId ?? 0) > 0
+          ? Number(actor.branchId)
+          : null;
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: auditBranchId },
+      {
+        action: "zakatSadaqah.voidRun",
+        entityType: "sadaqahMonthlyRun",
+        entityId: Number(run.id),
+        branchId: auditBranchId,
+        oldValue: { month: run.month, status: run.status, netPayable: run.netPayable },
+        newValue: { voided: true, reason },
+      },
+    );
+
+    return {
+      runId: Number(run.id),
+      month: run.month,
+      voided: true as const,
+    };
+  });
+}
+
+export async function listSadaqahMonthlyRuns(
+  branchId?: number,
+  opts?: { limit?: number; offset?: number },
+) {
   const db = getDb();
   if (!db) return [];
+  const limit = Math.min(Math.max(opts?.limit ?? 100, 1), 500);
+  const offset = Math.max(opts?.offset ?? 0, 0);
   const rows = await db
     .select()
     .from(sadaqahMonthlyRuns)
     .where(branchId != null ? eq(sadaqahMonthlyRuns.branchId, branchId) : undefined)
     .orderBy(desc(sadaqahMonthlyRuns.month), desc(sadaqahMonthlyRuns.id))
-    .limit(48);
+    .limit(limit)
+    .offset(offset);
 
   return rows.map((r) => ({
     id: Number(r.id),

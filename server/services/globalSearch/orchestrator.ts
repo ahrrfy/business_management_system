@@ -44,7 +44,7 @@ import {
 
 function resolveBranchScope(input: GlobalSearchInput): number | null {
   // عبور الفروع صفة الإدارة الثابتة؛ OWN يقيّد سجلات النتائج بصورة مستقلة.
-  if (input.role === "admin") return null;
+  if (input.role === "admin" || input.operationUser?.isOwner === true) return null;
   if (input.branchId == null) {
     throw new TRPCError({
       code: "FORBIDDEN",
@@ -173,9 +173,13 @@ export async function executeGlobalSearch(
         ownerForType("WORK_ORDER"),
       ),
     );
+  const allowCost = input.operationUser
+    ? canSeeCostForUser(input.operationUser)
+    : canSeeCost(input.role);
+
   if (requested.has("PURCHASE_ORDER"))
     tasks.push(
-      searchPurchaseOrders(db, kind, query, perEntityLimit, scopedBranchId),
+      searchPurchaseOrders(db, kind, query, perEntityLimit, scopedBranchId, allowCost),
     );
   if (requested.has("ONLINE_ORDER"))
     tasks.push(
@@ -185,9 +189,6 @@ export async function executeGlobalSearch(
     tasks.push(
       searchDeliveryConsignments(db, kind, query, perEntityLimit, scopedBranchId),
     );
-  const allowCost = input.operationUser
-    ? canSeeCostForUser(input.operationUser)
-    : canSeeCost(input.role);
 
   if (requested.has("SUPPLIER_INVOICE"))
     tasks.push(

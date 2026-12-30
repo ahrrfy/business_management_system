@@ -12,10 +12,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SubmitButton } from "@/components/ui/SubmitButton";
 import { useSaveShortcuts } from "@/hooks/useSaveShortcuts";
-import { fmtDate } from "@/lib/date";
+import { fmtBaghdadDate, fmtDate } from "@/lib/date";
 import { fmtAr } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { printReportDoc } from "@/lib/printing/reportDoc";
+import { formatArabicMoneyWords } from "@shared/tafqit";
+import { printDoc } from "@/lib/printing/print";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { ReverseCharityDisbursementButton } from "./ZakatOwnerReversalButtons";
 import { ACTION_LABELS } from "@shared/actionLabels";
@@ -220,6 +222,87 @@ export function BeneficiariesAndLedgerView({
             {row.original.executedByName ?? "—"}
           </span>
         ),
+      },
+      {
+        id: "printReceipt",
+        header: "السند",
+        cell: ({ row }: { row: { original: DisbursementRow } }) => {
+          const d = row.original;
+          const vNo = d.voucherNumber ?? `#${d.receiptId}`;
+          const kindLabel = d.kind === "ZAKAT_ASSESSMENT" ? "زكاة رأس المال" : "صدقة جارية";
+          const isRev = d.receiptStatus === "REVERSED";
+          return (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                className="text-xs text-muted-foreground hover:text-foreground inline-flex items-center gap-0.5"
+                onClick={() => {
+                  printReportDoc({
+                    title: isRev ? "سند صرف خيري (معكوس — لا يُعدّ سند صرف نافذاً)" : "سند تسليم زكاة / صدقة",
+                    docNum: vNo,
+                    docDate: fmtBaghdadDate(d.executedAt),
+                    ...(isRev ? { note: "معكوس — لا يُعدّ سند صرف نافذاً" } : {}),
+                    meta: [
+                      {
+                        title: "بيانات المستفيد والصرف",
+                        variant: isRev ? "gray" : "green",
+                        fields: [
+                          { label: "المستفيد", value: d.beneficiaryName },
+                          { label: "النوع", value: kindLabel },
+                          { label: "وسيلة الصرف", value: charityPaymentMethodCompact(d.paymentMethod) },
+                          ...(isRev ? [{ label: "حالة السند", value: "معكوس — لا يُعدّ سند صرف نافذاً" }] : []),
+                        ],
+                      },
+                    ],
+                    columns: [{ key: "desc", label: "البيان" }, { key: "amount", label: "المبلغ (د.ع)", align: "left" }],
+                    rows: [{ desc: `${kindLabel} — ${d.beneficiaryName}`, amount: fmtAr(d.amount) }],
+                    summary: [{ label: isRev ? "إجمالي المبلغ (معكوس)" : "إجمالي المبلغ المصروف", value: `${fmtAr(d.amount)} د.ع`, large: true, bold: true }],
+                    tafqit: formatArabicMoneyWords(d.amount),
+                    ...(isRev
+                      ? {}
+                      : {
+                          signatures: [
+                            { label: "توقيع المسلّم", name: d.executedByName ?? undefined },
+                            { label: "توقيع وبصمة المستفيد" },
+                          ],
+                        }),
+                  });
+                }}
+              >
+                <Printer aria-hidden className="size-3" /> A4
+              </button>
+              <button
+                type="button"
+                className="text-xs text-muted-foreground hover:text-foreground inline-flex items-center gap-0.5"
+                onClick={() => {
+                  void printDoc({
+                    kind: "receipt",
+                    title: isRev ? "معكوس — لا يُعدّ سند صرف نافذاً" : "سند تسليم زكاة / صدقة",
+                    subtitle: vNo,
+                    meta: [
+                      `المستفيد: ${d.beneficiaryName}`,
+                      `النوع: ${kindLabel}`,
+                      `التاريخ: ${fmtBaghdadDate(d.executedAt)}`,
+                      `الوسيلة: ${charityPaymentMethodCompact(d.paymentMethod)}`,
+                      ...(isRev ? ["الحالة: معكوس — لا يُعدّ سند صرف نافذاً"] : []),
+                    ],
+                    columns: ["البيان", "المبلغ"],
+                    rows: [[kindLabel, `${fmtAr(d.amount)} د.ع`]],
+                    totals: [
+                      { label: isRev ? "المبلغ (معكوس)" : "الصافي المصروف", value: `${fmtAr(d.amount)} د.ع`, emphasize: true },
+                      { label: "تفقيط", value: formatArabicMoneyWords(d.amount) },
+                    ],
+                    footer: isRev ? "معكوس — لا يُعدّ سند صرف نافذاً" : "توقيع المستفيد: ____________________",
+                  }).then((res) => {
+                    if (!res.ok) notify.err("تعذّر الطباعة الحرارية — تحقّق من الطابعة أو مانع النوافذ المنبثقة");
+                  });
+                }}
+              >
+                80مم
+              </button>
+            </div>
+          );
+        },
       },
       ...(isOwner
         ? [

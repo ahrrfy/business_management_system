@@ -138,7 +138,7 @@ describe("Milestone 4: Challenger 1 Adversarial & Empirical Stress Suite", () =>
       expect(doc.meta).toContain("الزبون: شركة الرافدين للتجارة");
       expect(doc.meta).toContain("الهاتف: 07701234567");
       expect(doc.meta).toContain("نوع الإهداء: ترضية تأخير طباعة");
-      expect(doc.meta).toContain("صالحة لغاية: 2026-12-31");
+      expect(doc.meta).toContain("صالحة لغاية: 31/12/2026");
       expect(doc.footer).toBe("تُخصم لمرة واحدة على أي فاتورة");
       expect(doc.totals[0].value).toContain("25,000 د.ع");
     });

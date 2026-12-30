@@ -2,11 +2,11 @@ import {
   purchaseTenderLabel,
   type PurchaseTenderInput,
 } from "@shared/purchaseTender";
-import { D, fmtAr, formatQuantity, round2, toUnitPriceStr } from "@/lib/money";
-import { fmtDate, type DateInput } from "@/lib/date";
-import { printReportDoc } from "@/lib/printing/reportDoc";
+import { D, round2, toUnitPriceStr } from "@/lib/money";
+import { fmtBaghdadDate, type DateInput } from "@/lib/date";
+import { printPurchaseInvoiceV2 } from "@/lib/printing/printTemplatesV2";
 import { calcLineTotal, type InvoiceLine } from "@/components/invoice";
-import { priceDecimalsFor, type PriceCurrency } from "@shared/moneyPrecision";
+import { type PriceCurrency } from "@shared/moneyPrecision";
 import { getPurchaseSettlementIntentLabel } from "@shared/purchaseSettlement";
 import { notify } from "@/lib/notify";
 import {
@@ -44,7 +44,6 @@ export interface PrintPurchaseOrderOptions {
 }
 
 export function printPurchaseOrderDoc({
-  title = "أمر شراء",
   docNum,
   statusLabel,
   docDate,
@@ -70,186 +69,78 @@ export function printPurchaseOrderDoc({
     return;
   }
   const usd = currency === "USD";
-  const priceSym = usd ? "$" : "د.ع";
   const rate = safeMoney(agreedRate);
 
   if (usd && !rate.gt(0)) {
     notify.warn("أدخل سعر الصرف المثبت للفاتورة قبل الطباعة.");
     return;
   }
-  const showIqdEquivalent = usd && rate.gt(0);
 
-  const priceDp = priceDecimalsFor(currency);
-  const fmtPrice = (v: string) =>
-    Number(
-      toUnitPriceStr(safeMoney(v).toString(), currency as PriceCurrency),
-    ).toLocaleString("ar-IQ-u-nu-latn", { maximumFractionDigits: priceDp });
+  const fmtPriceDecimal = (v: string) =>
+    toUnitPriceStr(safeMoney(v).toString(), currency as PriceCurrency);
 
-  const rows = items.map((l) => {
-    const lineTotal = calcLineTotal(l);
-    return {
-      barcode: l.barcode ?? "—",
-      name: l.name,
-      unit: l.unit || "—",
-      price: fmtPrice(l.price),
-      qty: formatQuantity(l.qty),
-      total: fmtAr(lineTotal),
-      iqd: showIqdEquivalent
-        ? fmtAr(round2(D(lineTotal).times(rate)).toFixed(2))
-        : "",
-    };
-  });
+  const noteParts = [
+    notes.trim(),
+    (terms ?? "").trim() ? `الشروط والأحكام: ${(terms ?? "").trim()}` : "",
+    landed.hasLanded && landed.hasBase
+      ? "الشحن والكمرك لا يُضافان إلى ذمّة المورّد ولا إلى تكلفة الصنف — يُسجَّلان مصروف نقلٍ على الشركة لحظة الاستلام."
+      : "",
+  ].filter(Boolean);
 
-  const discountAmount = safeMoney(docTotals.discount);
-  const taxAmount = safeMoney(docTotals.tax);
+  const cashSourceLabel =
+    paymentTerms === "CASH" && tender
+      ? [
+          purchaseTenderLabel(tender),
+          tender.previousReceiptId
+            ? `سند #${tender.previousReceiptId}`
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" — ")
+      : null;
 
-  const summary = [
-    {
-      label: `المجموع الفرعي (${priceSym})`,
-      value: fmtAr(docTotals.grossSubtotal || docTotals.subtotal),
-    },
-    ...(discountAmount.gt(0)
-      ? [
-          {
-            label: `خصم فاتورة المورّد (${priceSym})`,
-            value: `− ${fmtAr(discountAmount.toFixed(2))}`,
-          },
-        ]
-      : []),
-    ...(taxAmount.gt(0)
-      ? [
-          {
-            label: `الضريبة (${fmtAr(taxRatePercent || "0")}%) (${priceSym})`,
-            value: fmtAr(taxAmount.toFixed(2)),
-          },
-        ]
-      : []),
-    ...(usd
-      ? [
-          {
-            label: "الإجمالي النهائي ($)",
-            value: `${fmtAr(docTotals.total)} $`,
-          },
-          ...(rate.gt(0)
-            ? [
-                {
-                  label: "سعر التثبيت",
-                  value: `${fmtAr(agreedRate)} د.ع/$`,
-                },
-              ]
-            : []),
-        ]
-      : []),
-    {
-      label: usd ? "التكلفة بالدينار" : "الإجمالي النهائي",
-      value: fmtAr(landed.grand.toFixed(2)),
-      bold: true,
-      large: true,
-    },
-  ];
-
-  const orderFields = [
-    { label: "رقم الأمر", value: docNum || "—" },
-    { label: "الحالة", value: statusLabel },
-    ...(showBranch && branchName
-      ? [{ label: "الفرع", value: branchName }]
-      : []),
-    { label: "العملة", value: usd ? "دولار أمريكي" : "دينار عراقي" },
-    ...(usd && rate.gt(0)
-      ? [{ label: "سعر التثبيت", value: `${fmtAr(agreedRate)} د.ع/$` }]
-      : []),
-    ...(paymentTerms
-      ? [
-          {
-            label: "التسوية",
-            value: getPurchaseSettlementIntentLabel(paymentTerms),
-          },
-        ]
-      : []),
-    ...(paymentTerms === "CASH" && tender
-      ? [
-          { label: "مصدر السداد المعلن", value: purchaseTenderLabel(tender) },
-          ...(tender.previousReceiptId
-            ? [
-                {
-                  label: "الدفعة السابقة المحددة",
-                  value: `سند #${tender.previousReceiptId}`,
-                },
-              ]
-            : []),
-        ]
-      : []),
-    ...(safeMoney(shippingCost).gt(0)
-      ? [
-          {
-            label: "الشحن (خارج الإجمالي)",
-            value: `${fmtAr(shippingCost)} د.ع`,
-          },
-        ]
-      : []),
-    ...(safeMoney(customsCost).gt(0)
-      ? [
-          {
-            label: "الكمرك (خارج الإجمالي)",
-            value: `${fmtAr(customsCost)} د.ع`,
-          },
-        ]
-      : []),
-    ...(notes.trim() ? [{ label: "ملاحظات", value: notes.trim() }] : []),
-    ...((poReference ?? "").trim()
-      ? [{ label: "مرجع أمر الشراء", value: (poReference ?? "").trim() }]
-      : []),
-    ...((terms ?? "").trim()
-      ? [{ label: "الشروط والأحكام", value: (terms ?? "").trim() }]
-      : []),
-  ];
-
-  const ok = printReportDoc({
-    title,
-    docNum: docNum || null,
-    docDate: fmtDate(docDate),
-    note:
-      landed.hasLanded && landed.hasBase
-        ? "الشحن والكمرك لا يُضافان إلى ذمّة المورّد ولا إلى تكلفة الصنف — يُسجَّلان مصروف نقلٍ على الشركة لحظة الاستلام."
-        : undefined,
-    meta: [
-      {
-        title: "معلومات المورد",
-        fields: [{ label: "الاسم", value: supplierName || "—" }],
-      },
-      { title: "تفاصيل الأمر", fields: orderFields },
-    ],
-    columns: [
-      { key: "barcode", label: "الباركود", width: "24mm", align: "center" },
-      { key: "name", label: "المنتج" },
-      { key: "unit", label: "الوحدة", width: "18mm", align: "center" },
-      {
-        key: "price",
-        label: `السعر (${priceSym})`,
-        width: "22mm",
-        align: "left",
-      },
-      { key: "qty", label: "الكمية", width: "16mm", align: "center" },
-      {
-        key: "total",
-        label: `الإجمالي (${priceSym})`,
-        width: "24mm",
-        align: "left",
-      },
-      ...(showIqdEquivalent
-        ? [
-            {
-              key: "iqd",
-              label: "المعادل د.ع",
-              width: "24mm",
-              align: "left" as const,
-            },
-          ]
-        : []),
-    ],
-    rows,
-    summary,
-    showIndex: true,
+  const ok = printPurchaseInvoiceV2({
+    invoiceNumber: docNum || "مسودة",
+    invoiceDate: fmtBaghdadDate(docDate),
+    statusLabel,
+    supplierName: supplierName || "—",
+    warehouseName: showBranch && branchName ? branchName : null,
+    paymentMethod: paymentTerms
+      ? getPurchaseSettlementIntentLabel(paymentTerms)
+      : null,
+    cashSourceLabel,
+    linkedPO: (poReference ?? "").trim() || null,
+    agreedCurrency: usd ? "USD" : "IQD",
+    agreedRate: usd && rate.gt(0) ? rate.toFixed(4) : null,
+    usdTotal: usd ? round2(safeMoney(docTotals.total)).toFixed(2) : null,
+    shippingCost: safeMoney(shippingCost).gt(0)
+      ? round2(safeMoney(shippingCost)).toFixed(2)
+      : null,
+    customsCost: safeMoney(customsCost).gt(0)
+      ? round2(safeMoney(customsCost)).toFixed(2)
+      : null,
+    notes: noteParts.length ? noteParts.join("\n") : null,
+    subtotal: round2(
+      safeMoney(docTotals.grossSubtotal || docTotals.subtotal),
+    ).toFixed(2),
+    discountAmount: safeMoney(docTotals.discount).gt(0)
+      ? round2(safeMoney(docTotals.discount)).toFixed(2)
+      : null,
+    taxAmount: safeMoney(docTotals.tax).gt(0)
+      ? round2(safeMoney(docTotals.tax)).toFixed(2)
+      : null,
+    taxRate: taxRatePercent ? D(taxRatePercent).toNumber() : null,
+    total: usd
+      ? round2(safeMoney(docTotals.total)).toFixed(2)
+      : round2(landed.grand).toFixed(2),
+    items: items.map((l) => ({
+      productName: l.name,
+      unitName: l.unit || "—",
+      quantity: l.qty,
+      unitPrice: fmtPriceDecimal(l.price),
+      total: round2(D(calcLineTotal(l))).toFixed(2),
+      barcode: l.barcode ?? null,
+    })),
   });
 
   if (!ok) {

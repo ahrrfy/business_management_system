@@ -1,7 +1,7 @@
 import { DeliverySourceLink } from "./DeliverySourceLink";
-import { Check, RotateCcw } from "lucide-react";
+import { AlertTriangle, Check, RotateCcw } from "lucide-react";
 import { ScrollTableShell } from "@/components/table/ScrollTableShell";
-import { D, fmt } from "@/lib/money";
+import { D, fmt, round2 } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import type { RouterOutputs } from "@/lib/trpc";
 import {
@@ -47,17 +47,29 @@ export function DeliveryConsignmentsTable({
       : remainingOf(c);
 
   const isRemittable = (c: OpenConsignment) =>
-    (c.moneyStatus === "UNSETTLED" || c.moneyStatus === "PARTIAL") &&
-    ((c.parcelStatus === "DELIVERED" &&
-      (c.cashInCourierCustody == null || D(c.cashInCourierCustody).gt(0)) &&
-      remainingOf(c) > 0) ||
-      (Boolean(c.physicalReturnReceived) && D(c.cashInCourierCustody ?? 0).gt(0)));
+    ((c.moneyStatus === "UNSETTLED" || c.moneyStatus === "PARTIAL") &&
+      ((c.parcelStatus === "DELIVERED" &&
+        (c.cashInCourierCustody == null || D(c.cashInCourierCustody).gt(0)) &&
+        remainingOf(c) > 0) ||
+        (Boolean(c.physicalReturnReceived) && D(c.cashInCourierCustody ?? 0).gt(0)))) ||
+    (c.parcelStatus === "DELIVERED" &&
+      !c.feeSettledAt &&
+      D(c.feeWithholdingCash ?? "0").gt(0));
 
-  const isStatementConfirmable = (c: OpenConsignment) =>
-    c.status === "DISPATCHED" &&
-    c.parcelStatus !== "CANCELLED" &&
-    c.parcelStatus !== "RETURNED" &&
-    (c.moneyStatus === "UNSETTLED" || c.moneyStatus === "PARTIAL" || c.moneyStatus === "NOT_APPLICABLE");
+  const isStatementConfirmable = (c: OpenConsignment) => {
+    const st = (c as { consignmentStatus?: string | null }).consignmentStatus ?? c.status;
+    return (
+      c.sourceType !== "AFTERCARE_EXECUTION" &&
+      c.returnDeclaredAt == null &&
+      c.parcelStatus !== "CANCELLED" &&
+      c.parcelStatus !== "RETURNED" &&
+      (((st === "DISPATCHED" || st === "PARTIAL") &&
+        (c.moneyStatus === "UNSETTLED" || c.moneyStatus === "PARTIAL" || c.moneyStatus === "NOT_APPLICABLE")) ||
+        (c.parcelStatus === "DELIVERED" &&
+          !c.feeSettledAt &&
+          D(c.feeWithholdingCash ?? "0").gt(0)))
+    );
+  };
 
   const isSettleable = (c: OpenConsignment) => isRemittable(c) || (statementMode && isStatementConfirmable(c));
 
@@ -134,36 +146,55 @@ export function DeliveryConsignmentsTable({
                 </td>
                 <td className="p-3 text-left tabular-nums" dir="ltr">{fmt(String(remaining))}</td>
                 <td className="p-3 text-right text-xs">
-                  {c.feeCollection === "SHOP" ? (
-                    <div className="space-y-0.5">
-                      <span className="inline-block rounded border border-primary/40 bg-primary/10 px-1.5 py-0.5 font-extrabold text-primary">
-                        على المكتبة · <span dir="ltr" className="tabular-nums">{fmt(c.deliveryFee ?? "0")}</span>
-                      </span>
-                      {D(c.feeWithholdingCash ?? 0).gt(0) ? (
-                        <div className="text-2xs font-bold text-[var(--sem-pos)]">
-                          تستقطع من التوريد: <span dir="ltr">{fmt(c.feeWithholdingCash)}</span>
-                        </div>
-                      ) : c.feeSettledAt != null ? (
-                        <div className="text-2xs font-bold text-[var(--sem-pos)]">سويت مسبقا</div>
-                      ) : feeDue > 0 ? (
-                        <div className="text-2xs font-bold text-[var(--sem-warn)]">
-                          مستحقة صرف: <span dir="ltr">{fmt(String(feeDue))}</span>
-                        </div>
-                      ) : (
-                        <div className="text-2xs text-muted-foreground">قيد التوصيل</div>
-                      )}
-                    </div>
-                  ) : c.feeCollection === "COUNTER" ? (
-                    <span>أمانة استقبال · <span dir="ltr" className="tabular-nums">{fmt(c.deliveryFee ?? "0")}</span></span>
-                  ) : (
-                    <span className="text-muted-foreground">من الزبون · <span dir="ltr" className="tabular-nums">{fmt(c.deliveryFee ?? "0")}</span></span>
-                  )}
+                  {(() => {
+                    const isFree = Boolean((c as { deliveryFree?: boolean | null }).deliveryFree);
+                    const isFreeCourierMismatch = isFree && c.feeCollection === "COURIER";
+                    const withholdDec = round2(D(c.feeWithholdingCash ?? 0));
+                    return (
+                      <div className="space-y-0.5">
+                        {isFreeCourierMismatch && (
+                          <span className="inline-flex items-center gap-1 rounded border border-destructive/40 bg-destructive/10 px-1.5 py-0.5 text-2xs font-bold text-destructive">
+                            <AlertTriangle aria-hidden className="size-3" />
+                            توصيل مجاني مسجّل «من الزبون»
+                          </span>
+                        )}
+                        {isFree || c.feeCollection === "SHOP" ? (
+                          <span className="inline-block rounded border border-primary/40 bg-primary/10 px-1.5 py-0.5 font-extrabold text-primary">
+                            {isFree ? "توصيل مجاني (على المكتبة)" : "على المكتبة"} ·{" "}
+                            <span dir="ltr" className="tabular-nums">{fmt(c.deliveryFee ?? "0")}</span>
+                          </span>
+                        ) : c.feeCollection === "COUNTER" ? (
+                          <span className="inline-block rounded border bg-muted/50 px-1.5 py-0.5 font-bold">
+                            أمانة استقبال · <span dir="ltr" className="tabular-nums">{fmt(c.deliveryFee ?? "0")}</span>
+                          </span>
+                        ) : (
+                          <span className="text-muted-foreground">
+                            من الزبون · <span dir="ltr" className="tabular-nums">{fmt(c.deliveryFee ?? "0")}</span>
+                          </span>
+                        )}
+                        {withholdDec.gt(0) ? (
+                          <div className="text-2xs font-bold text-[var(--sem-pos)]">
+                            تستقطع من التوريد: <span dir="ltr">{fmt(withholdDec.toFixed(2))}</span>
+                          </div>
+                        ) : c.feeSettledAt != null && (isFree || c.feeCollection === "SHOP" || c.feeCollection === "COUNTER") ? (
+                          <div className="text-2xs font-bold text-[var(--sem-pos)]">سويت مسبقا</div>
+                        ) : feeDue > 0 ? (
+                          <div className="text-2xs font-bold text-[var(--sem-warn)]">
+                            مستحقة صرف: <span dir="ltr">{fmt(String(feeDue))}</span>
+                          </div>
+                        ) : (isFree || c.feeCollection === "SHOP") ? (
+                          <div className="text-2xs text-muted-foreground">قيد التوصيل</div>
+                        ) : null}
+                      </div>
+                    );
+                  })()}
                 </td>
                 <td className="p-3 text-center">
                   <div className="inline-flex gap-1">
                     {remittable && (
                       <button
                         type="button"
+                        aria-pressed={st.outcome === "COLLECTED"}
                         className={cn("rounded px-2 py-1 text-xs font-bold", st.outcome === "COLLECTED" ? "bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]" : "bg-muted text-muted-foreground")}
                         onClick={() => onOutcomeToggle(c.id, st.outcome, remaining)}
                         title={st.outcome === "COLLECTED" ? "المندوب قبض هذا الطرد بالكامل — انقر لإلغاء" : "انقر لتأكيد أنّ المندوب قبض هذا الطرد بالكامل"}
@@ -200,9 +231,32 @@ export function DeliveryConsignmentsTable({
                   </div>
                 </td>
                 <td className="p-3 text-left">
-                  {remittable ? (
-                    <output className="tabular-nums" dir="ltr">{st.outcome === "COLLECTED" ? (statementMode ? (parseStatementAmount(st.collected) ? fmt(st.collected) : "—") : fmt(String(remaining))) : "—"}</output>
-                  ) : "—"}
+                  {remittable ? (() => {
+                    const grossDec = st.outcome === "COLLECTED"
+                      ? (statementMode ? parseStatementAmount(st.collected) : round2(D(remaining)))
+                      : null;
+                    const withholdDec = round2(D(c.feeWithholdingCash ?? 0));
+                    const netDec = grossDec != null ? round2(grossDec.minus(withholdDec)) : null;
+                    return (
+                      <div className="space-y-0.5">
+                        <output className="block tabular-nums" dir="ltr">
+                          {grossDec != null ? fmt(grossDec.toFixed(2)) : "—"}
+                        </output>
+                        {grossDec != null && withholdDec.gt(0) && netDec != null && (
+                          <span
+                            className={cn(
+                              "block text-2xs font-bold tabular-nums",
+                              netDec.isNegative() ? "text-[var(--sem-warn)]" : "text-[var(--sem-pos)]",
+                            )}
+                          >
+                            {netDec.isNegative()
+                              ? `مستحق للجهة: ${fmt(netDec.abs().toFixed(2))}`
+                              : `صافي: ${fmt(netDec.toFixed(2))}`}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })() : "—"}
                 </td>
               </tr>
             );

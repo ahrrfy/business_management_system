@@ -497,10 +497,10 @@ export default function WhatsappHubReport() {
         rows: rows.map((r) => ({ score: `${r.score} / 5`, count: fmtAr(r.count) })),
         summary: d
           ? [
-              { label: "طُلب تقييمها", value: fmtAr(d.requested) },
-              { label: "أُجيبت", value: fmtAr(d.answered) },
-              { label: "معدّل الاستجابة", value: fmtPctStr(d.responseRatePct) },
-              { label: "متوسط الدرجة", value: d.average ? `${d.average} / 5` : "—", large: true, bold: true },
+              { label: "طُلب تقييمها", value: fmtAr(d.requested), currency: false },
+              { label: "أُجيبت", value: fmtAr(d.answered), currency: false },
+              { label: "معدّل الاستجابة", value: fmtPctStr(d.responseRatePct), currency: false },
+              { label: "متوسط الدرجة", value: d.average ? `${d.average} / 5` : "—", large: true, bold: true, currency: false },
             ]
           : undefined,
         emptyText: "لا استطلاعات رضا مطلوبة في هذا النطاق.",

@@ -49,6 +49,7 @@ export type DigitalRefundContext = {
   branchId: number; invoiceId: number | null; intentId: number | null; originalAttemptId: number | null;
   originalMethod: "CASH" | "CARD" | "CREDIT"; operationKey: string; amount: string;
   detailIds: number[]; reason: string; customerId: number | null;
+  openDrawerShiftId?: number | null;
   outcome: "REVERSAL" | "LOSS_REFUND" | null;
   returnAmount?: string; roundingAdjustment?: string; fullyReturned?: boolean;
   replayedZeroReturn?: boolean;
@@ -190,26 +191,54 @@ export async function invoiceDigitalRefundContext(tx: Tx, input: {
     prior?.id ?? null,
   );
   let method: "CASH" | "CARD" | "CREDIT";
-  if (invoice.paymentMethod === "CARD") {
-    method = "CARD";
-  } else if (invoice.paidAmount === "0.00") {
+  if (!amount.gt(0) || money(invoice.paidAmount).lte(0)) {
     method = "CREDIT";
-  } else if (invoice.paymentMethod === "MIXED" && amount.gt(0)) {
-    if (cardCap.gte(amount)) {
-      method = "CARD";
-    } else if (cashCap.gte(amount)) {
-      method = "CASH";
-    } else {
-      refundError(
-        "لا يمكن صرف حصة البطاقة من فاتورة مختلطة نقداً؛ نفّذ رد كل بند بما يطابق سكة قبضه أو راجع الإدارة",
-      );
-    }
-  } else {
+  } else if (cardCap.gte(amount) && cashCap.lt(amount)) {
+    method = "CARD";
+  } else if (cashCap.gte(amount) && cardCap.lt(amount)) {
     method = "CASH";
+  } else if (invoice.paymentMethod === "CARD" && cardCap.gte(amount)) {
+    method = "CARD";
+  } else if (cashCap.gte(amount)) {
+    method = "CASH";
+  } else if (cardCap.gte(amount)) {
+    method = "CARD";
+  } else if (invoice.paymentMethod === "MIXED") {
+    refundError(
+      "لا يمكن صرف حصة البطاقة من فاتورة مختلطة نقداً؛ نفّذ رد كل بند بما يطابق سكة قبضه أو اختر إشعار دائن لحساب العميل",
+    );
+  } else {
+    method = invoice.paymentMethod === "CARD" ? "CARD" : "CASH";
   }
+
+  let openDrawerShiftId: number | null = null;
+  if (method === "CASH") {
+    const branchIdNum = Number(invoice.branchId);
+    if (invoice.shiftId != null) {
+      const [invShift] = await tx
+        .select({ id: shifts.id, status: shifts.status, branchId: shifts.branchId })
+        .from(shifts)
+        .where(eq(shifts.id, Number(invoice.shiftId)))
+        .limit(1);
+      if (invShift && invShift.status === "OPEN" && Number(invShift.branchId) === branchIdNum) {
+        openDrawerShiftId = Number(invShift.id);
+      }
+    }
+    if (!openDrawerShiftId) {
+      const branchOpenShifts = await tx
+        .select({ id: shifts.id, userId: shifts.userId })
+        .from(shifts)
+        .where(and(eq(shifts.branchId, branchIdNum), eq(shifts.status, "OPEN")));
+      const ownOpen = branchOpenShifts.find((s) => Number(s.userId) === actor.userId);
+      if (ownOpen) openDrawerShiftId = Number(ownOpen.id);
+      else if (branchOpenShifts.length === 1) openDrawerShiftId = Number(branchOpenShifts[0]!.id);
+    }
+  }
+
   return { branchId: Number(invoice.branchId), invoiceId: input.invoiceId, intentId: null,
     originalAttemptId: attempt ? Number(attempt.id) : heldSource?.attemptId ?? null, originalMethod: prior?.originalMethod ?? method,
     operationKey, amount: toDbMoney(amount), detailIds: ids, reason: input.reason, customerId: invoice.customerId ?? null,
+    openDrawerShiftId,
     outcome: input.kind === "REVERSED" ? "REVERSAL" : "LOSS_REFUND", replayedZeroReturn, ...financialReturn };
 }
 
@@ -224,7 +253,7 @@ export async function intentDigitalRefundContext(tx: Tx, intentId: number, actor
 }
 
 function referenceOf(tender: DigitalRefundTender) {
-  if (tender.method === "CASH") return null;
+  if (tender.method === "CASH" || tender.method === "CUSTOMER_CREDIT") return null;
   const reference = tender.reference.trim().toUpperCase();
   if (!tender.confirmed || !reference || reference.length > 100) refundError("مرجع نجاح رد البطاقة وتأكيده مطلوبان");
   return reference;
@@ -239,13 +268,14 @@ function assertMatches(row: typeof digitalRefundPayments.$inferSelect, context: 
 
 async function reserveRefund(tx: Tx, context: DigitalRefundContext, tender: DigitalRefundTender, actor: Actor, allowCreate: boolean) {
   assertBranch(context.branchId, actor);
-  if (!digitalRefundMethodAllowed(context.originalMethod, tender.method) || !money(context.amount).gt(0)) refundError("طريقة الرد أو مبلغه لا يطابقان أصل القبض");
+  if (!digitalRefundMethodAllowed(context.originalMethod, tender.method, context.customerId != null) || !money(context.amount).gt(0)) refundError("طريقة الرد أو مبلغه لا يطابقان أصل القبض");
   const reference = referenceOf(tender);
   const [existing] = await tx.select().from(digitalRefundPayments).where(eq(digitalRefundPayments.operationKey, context.operationKey)).for("update").limit(1);
   if (existing) {
     if (existing.status === "RESERVED") refundError("المبلغ محجوز فقط؛ احفظ إثبات نجاح الرد الفعلي قبل الاعتماد المالي");
     assertMatches(existing, context, tender); return existing;
   }
+  if (tender.method === "CUSTOMER_CREDIT") refundError("إشعار الدائن لحساب العميل يُنفَّذ محاسبياً ولا يسجّل حجز رد نقدي/بطاقة");
   if (!allowCreate) refundError("لم يُحفظ إثبات نجاح رد البطاقة؛ اضغط تأكيد الرد أولاً ثم أعد الاعتماد بنفس العملية");
   const inserted = await tx.insert(digitalRefundPayments).values({ branchId: context.branchId,
     invoiceId: context.invoiceId, intentId: context.intentId, originalAttemptId: context.originalAttemptId,
@@ -319,8 +349,15 @@ export async function releaseDigitalCardRefund(tx: Tx, context: DigitalRefundCon
   if (!input.noRefundConfirmed || input.reason.trim().length < 5 || !row || row.status !== "RESERVED" || row.method !== "CARD"
     || row.normalizedReference != null || row.confirmedAt != null || row.receiptId != null) refundError("لا يمكن تحرير رد مؤكد أو غير محسوم؛ يلزم إثبات أن الرد لم يُنفّذ مطلقاً أو فشل يقيناً");
   assertMatches(row, context, { method: "CARD", reference: "reserved", confirmed: true }, true);
-  if (Number(row.requestedBy) !== actor.userId && !(await resolveApprovalActor(tx, actor, { current: true })).isOwner) refundError("يلزم الموظف الذي حجز الرد أو المالك لتأكيد عدم تنفيذه");
-  if (row.reservationExpiresAt != null && row.reservationExpiresAt.getTime() > Date.now() && input.grantToken !== row.reservationToken) {
+  const leaseExpired =
+    row.reservationExpiresAt != null && row.reservationExpiresAt.getTime() <= Date.now();
+  const resolvedActor = await resolveApprovalActor(tx, actor, { current: true });
+  const canReleaseExpiredLease =
+    leaseExpired && (actor.role === "admin" || actor.role === "manager" || resolvedActor.isOwner);
+  if (Number(row.requestedBy) !== actor.userId && !resolvedActor.isOwner && !canReleaseExpiredLease) {
+    refundError("يلزم الموظف الذي حجز الرد أو المالك لتأكيد عدم تنفيذه (أو مدير فرع بعد انتهاء مهلة الـ 120 ثانية)");
+  }
+  if (!leaseExpired && row.reservationExpiresAt != null && input.grantToken !== row.reservationToken) {
     refundError("نافذة تنفيذ الرد الأصلية ما زالت نشطة؛ انتظر انتهاء مهلة الحجز ثم طابق الجهاز قبل تحريره");
   }
   const claims = await tx.select().from(digitalRefundItems).where(eq(digitalRefundItems.refundId, row.id)).for("update");
@@ -378,6 +415,12 @@ export async function recordDigitalRefundEvidence(tx: Tx, context: DigitalRefund
 /** Caller has locked its source and computed the amount. Does not post RETURN or change invoice balances. */
 export async function executeDigitalRefund(tx: Tx, context: DigitalRefundContext, tender: DigitalRefundTender, actor: Actor,
   liabilityRole: "AR" | "OTHER_LIABILITY" = "AR") {
+  if (tender.method === "CUSTOMER_CREDIT") {
+    if (context.customerId == null) {
+      refundError("إشعار الدائن لحساب العميل يتطلّب أن تكون الفاتورة مرتبطة بعميل مسجّل");
+    }
+    return null;
+  }
   if (money(context.amount).isZero()) return null;
   if (tender.method === "CASH" && (tender.cashBucket ?? "TREASURY") === "DRAWER" && context.originalMethod !== "CASH") {
     throw new TRPCError({
@@ -398,7 +441,7 @@ export async function executeDigitalRefund(tx: Tx, context: DigitalRefundContext
   if (tender.method === "CASH") {
     const requestedBucket = tender.cashBucket ?? "TREASURY";
     if (requestedBucket === "DRAWER") {
-      let targetShiftId = tender.shiftId ?? null;
+      let targetShiftId = tender.shiftId ?? context.openDrawerShiftId ?? null;
       if (!targetShiftId && context.intentId != null) {
         const [intentRow] = await tx
           .select({ shiftId: digitalSaleIntents.shiftId })

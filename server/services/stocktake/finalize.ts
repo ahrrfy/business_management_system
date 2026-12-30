@@ -12,6 +12,7 @@ import {
   stocktakeDecisions,
   stocktakeItems,
   stocktakeSessions,
+  stocktakeUnknownScans,
   suppliers,
 } from "../../../drizzle/schema";
 import { hashPassword, verifyPassword } from "../../auth/password";
@@ -617,7 +618,21 @@ export async function approveStocktake(
         });
     }
 
-    // (٨) ختم الجلسة.
+    // (٨) ختم الجلسة وإغلاق أي مسوحات مجهولة معلّقة تلقائياً لمنع بقائها يتيمة بعد الاعتماد.
+    await tx
+      .update(stocktakeUnknownScans)
+      .set({
+        status: "DISMISSED",
+        resolvedBy: actor.userId,
+        resolvedAt: now,
+        resolutionNote: "أُغلق تلقائياً مع اعتماد جلسة الجرد",
+      })
+      .where(
+        and(
+          eq(stocktakeUnknownScans.sessionId, sessionId),
+          eq(stocktakeUnknownScans.status, "PENDING"),
+        ),
+      );
     await tx
       .update(stocktakeSessions)
       .set({ status: "APPROVED", approvedBy: actor.userId, approvedAt: now })
@@ -703,12 +718,36 @@ export async function cancelStocktakeSession(
     const notes = args.reason?.trim()
       ? `${s.notes ? `${s.notes}\n` : ""}سبب الإلغاء: ${args.reason.trim()}`
       : s.notes;
+    const cancelledAt = new Date();
+    await tx
+      .update(stocktakeUnknownScans)
+      .set({
+        status: "DISMISSED",
+        resolvedBy: actor.userId,
+        resolvedAt: cancelledAt,
+        resolutionNote: "أُغلق تلقائياً مع إلغاء جلسة الجرد",
+      })
+      .where(
+        and(
+          eq(stocktakeUnknownScans.sessionId, args.sessionId),
+          eq(stocktakeUnknownScans.status, "PENDING"),
+        ),
+      );
+    await tx
+      .update(stocktakeItems)
+      .set({ recountStatus: null })
+      .where(
+        and(
+          eq(stocktakeItems.sessionId, args.sessionId),
+          eq(stocktakeItems.recountStatus, "PENDING"),
+        ),
+      );
     await tx
       .update(stocktakeSessions)
       .set({
         status: "CANCELLED",
         cancelledBy: actor.userId,
-        cancelledAt: new Date(),
+        cancelledAt,
         notes,
       })
       .where(eq(stocktakeSessions.id, args.sessionId));

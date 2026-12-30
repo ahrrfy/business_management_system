@@ -1,5 +1,6 @@
 import type { DeliveryDepartureData } from "@/components/delivery/DeliveryDepartureOverlay";
 import type { CartLine } from "@/components/reception/cartMath";
+import { formatAddressWithGovernorate } from "@shared/governorates";
 
 export interface BuildDepartureInput {
   dispatched: { consignmentNumber: string; codAmount: string };
@@ -12,6 +13,7 @@ export interface BuildDepartureInput {
   receiptPhone: string;
   orderDelivery: {
     address?: string | null;
+    governorate?: string | null;
     partyName?: string | null;
     fee?: string | number | null;
     feeCollection?: "COURIER" | "COUNTER" | "SHOP" | null;
@@ -29,7 +31,10 @@ export function buildReceptionDepartureData(input: BuildDepartureInput): Deliver
     title: result.workOrders[0] ? `طلب #${result.workOrders[0].orderNumber}` : (cart[0]?.custom?.title ?? "طلب من الاستقبال"),
     customerName: orderDelivery.recipientName?.trim() || customerName,
     customerPhone: orderDelivery.recipientPhone?.trim() || receiptPhone,
-    deliveryAddress: orderDelivery.address,
+    deliveryAddress: formatAddressWithGovernorate(
+      orderDelivery.governorate,
+      orderDelivery.address,
+    ),
     courierName: orderDelivery.partyName ?? "جهة التوصيل",
     courierPhone,
     codAmount: dispatched.codAmount,

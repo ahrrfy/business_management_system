@@ -268,11 +268,12 @@ export function MultiRecipeMaterialsSummary({
           consumedQty={Number(selectedMaterialForSub.totalRequiredBase)}
           branchId={branchId ?? null}
           defaultScope="adhoc"
+          allowBundleWide
           currentSubstitution={currentSub}
           onApplyAdHoc={(sub) => {
             onApplySubstitution?.({
               ...sub,
-              recipeId: sub.recipeId ?? selectedMaterialForSub.recipeId ?? undefined,
+              recipeId: sub.recipeId === null ? null : (sub.recipeId ?? selectedMaterialForSub.recipeId ?? undefined),
             });
             setIsSubDialogOpen(false);
             setSelectedMaterialForSub(null);

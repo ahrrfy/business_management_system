@@ -64,19 +64,34 @@ describe("طابور كشف شركة التوصيل بالباركود", () => {
       { consignmentId: 1, collectedAmount: "0.00", expectedDue: "100.00", expectedProven: "0.00", zeroDeliveryConfirmed: true, shortfallResponsibility: "CUSTOMER" },
     ]);
   });
-  it("projects a zero-cash owner's fee only onto the same shipment's cash", () => {
+  it("pools shipment fees across the batch while surfacing per-shipment coverage and explicit feeWithholdingBlocked", () => {
     const rows = [
       { ...candidate(1, "1"), shipmentLeaderConsignmentId: 1, remainingDue: "100", feeWithholdingCash: "5", sourceType: "ONLINE_ORDER", feeCollection: "SHOP" },
-      { ...candidate(2, "1"), shipmentLeaderConsignmentId: 1, remainingDue: "100", feeWithholdingCash: "0" },
+      { ...candidate(2, "1"), shipmentLeaderConsignmentId: 1, remainingDue: "100", feeWithholdingCash: "   " },
       { ...candidate(3, "3"), shipmentLeaderConsignmentId: 3, remainingDue: "100", feeWithholdingCash: "10", sourceType: "ONLINE_ORDER", feeCollection: "SHOP" },
     ];
     const preview = statementShipmentFees(rows, { 1: "0", 2: "100", 3: "100" });
     expect(preview.total.toFixed(2)).toBe("15.00");
-    expect(preview.insufficient).toBe(false);
+    expect(preview.batchInsufficient).toBe(false);
+    expect(preview.perShipmentInsufficient).toBe(false);
+    expect(preview.netDue.toFixed(2)).toBe("185.00");
+    expect(preview.netDirection).toBe("COLLECT_FROM_COMPANY");
     expect(D("200").minus(preview.total).toFixed(2)).toBe("185.00");
     expect(D("100").minus(statementShipmentFees(rows.slice(0, 2), { 1: "0", 2: "100" }).total).toFixed(2)).toBe("95.00");
-    expect(statementShipmentFees(rows, { 1: "0", 2: "3", 3: "100" }).insufficient).toBe(true);
-    expect(statementShipmentFees([{ ...rows[0], remainingDue: "0" }, ...rows.slice(1)], { 1: "0", 2: "100", 3: "100" }).needsExplicit).toBe(true);
+
+    const pooledCrossShipment = statementShipmentFees(rows, { 1: "0", 2: "3", 3: "100" });
+    expect(pooledCrossShipment.perShipmentInsufficient).toBe(true);
+    expect(pooledCrossShipment.batchInsufficient).toBe(false);
+    expect(pooledCrossShipment.insufficient).toBe(false);
+    expect(pooledCrossShipment.payoutFees.toFixed(2)).toBe("0.00");
+    expect(pooledCrossShipment.netDue.toFixed(2)).toBe("88.00");
+
+    expect(
+      statementShipmentFees([{ ...rows[0], remainingDue: "0" }, ...rows.slice(1)], { 1: "0", 2: "100", 3: "100" }).needsExplicit,
+    ).toBe(false);
+    expect(
+      statementShipmentFees([{ ...rows[0], feeWithholdingBlocked: true }, ...rows.slice(1)], { 1: "0", 2: "100", 3: "100" }).needsExplicit,
+    ).toBe(true);
 
     const overflowRows = [
       { ...candidate(10, "10"), shipmentLeaderConsignmentId: 10, remainingDue: "2000", feeWithholdingCash: "2000", sourceType: "ONLINE_ORDER", feeCollection: "SHOP" },
@@ -84,7 +99,79 @@ describe("طابور كشف شركة التوصيل بالباركود", () => {
     ];
     const overflowPreview = statementShipmentFees(overflowRows, { 10: "1000", 11: "25000" });
     expect(overflowPreview.total.toFixed(2)).toBe("5000.00");
-    expect(overflowPreview.insufficient).toBe(false);
+    expect(overflowPreview.batchInsufficient).toBe(false);
+  });
+  it("calculates standalone COD=0 free-delivery, mixed COD>0 + COD=0, and net-negative batches with breakdown", () => {
+    const standaloneFree: CompanyStatementQueueCandidate[] = [
+      {
+        ...candidate(31, "FREE-31"),
+        codAmount: "0.00",
+        remainingDue: "0.00",
+        deliveryFee: "5000.00",
+        feeWithholdingCash: "5000.00",
+        feeCollection: "SHOP",
+        deliveryFree: true,
+      },
+    ];
+    const freeOnlyPreview = statementShipmentFees(standaloneFree, { 31: "0" });
+    expect(freeOnlyPreview.total.toFixed(2)).toBe("5000.00");
+    expect(freeOnlyPreview.collected.toFixed(2)).toBe("0.00");
+    expect(freeOnlyPreview.netDue.toFixed(2)).toBe("-5000.00");
+    expect(freeOnlyPreview.payoutFees.toFixed(2)).toBe("5000.00");
+    expect(freeOnlyPreview.netDirection).toBe("PAY_TO_COMPANY");
+    expect(freeOnlyPreview.batchInsufficient).toBe(true);
+    expect(freeOnlyPreview.needsExplicit).toBe(false);
+    expect(freeOnlyPreview.breakdown.shopFreeDelivery.toFixed(2)).toBe("5000.00");
+
+    const mixedBatch: CompanyStatementQueueCandidate[] = [
+      ...standaloneFree,
+      {
+        ...candidate(32, "PAID-32"),
+        codAmount: "25000.00",
+        remainingDue: "25000.00",
+        deliveryFee: "4000.00",
+        feeWithholdingCash: "4000.00",
+        feeCollection: "COUNTER",
+      },
+      {
+        ...candidate(33, "COMM-33"),
+        codAmount: "15000.00",
+        remainingDue: "15000.00",
+        deliveryFee: "5000.00",
+        feeWithholdingCash: "1500.00",
+        feeCollection: "SHOP",
+      },
+    ];
+    const mixedPreview = statementShipmentFees(mixedBatch, { 31: "0", 32: "25000", 33: "15000" });
+    expect(mixedPreview.total.toFixed(2)).toBe("10500.00");
+    expect(mixedPreview.collected.toFixed(2)).toBe("40000.00");
+    expect(mixedPreview.netDue.toFixed(2)).toBe("29500.00");
+    expect(mixedPreview.payoutFees.toFixed(2)).toBe("0.00");
+    expect(mixedPreview.netDirection).toBe("COLLECT_FROM_COMPANY");
+    expect(mixedPreview.batchInsufficient).toBe(false);
+    expect(mixedPreview.perShipmentInsufficient).toBe(true);
+    expect(mixedPreview.breakdown.shopFreeDelivery.toFixed(2)).toBe("5000.00");
+    expect(mixedPreview.breakdown.counterEscrow.toFixed(2)).toBe("4000.00");
+    expect(mixedPreview.breakdown.commission.toFixed(2)).toBe("1500.00");
+
+    const netNegativeBatch: CompanyStatementQueueCandidate[] = [
+      ...standaloneFree,
+      {
+        ...candidate(34, "LOW-34"),
+        codAmount: "3000.00",
+        remainingDue: "3000.00",
+        deliveryFee: "5000.00",
+        feeWithholdingCash: "5000.00",
+        feeCollection: "SHOP",
+      },
+    ];
+    const netNegPreview = statementShipmentFees(netNegativeBatch, { 31: "0", 34: "3000" });
+    expect(netNegPreview.total.toFixed(2)).toBe("10000.00");
+    expect(netNegPreview.collected.toFixed(2)).toBe("3000.00");
+    expect(netNegPreview.netDue.toFixed(2)).toBe("-7000.00");
+    expect(netNegPreview.payoutFees.toFixed(2)).toBe("7000.00");
+    expect(netNegPreview.netDirection).toBe("PAY_TO_COMPANY");
+    expect(netNegPreview.batchInsufficient).toBe(true);
   });
   it("uses the server's current due instead of rebuilding a historical COD claim", () => {
     expect(statementQueueRemaining({ ...candidate(1, "1"), remainingDue: "1250.10" }).toFixed(2)).toBe("1250.10");

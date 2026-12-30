@@ -14,7 +14,11 @@ import { PaymentReferenceField } from "@/components/pos/PaymentReferenceField";
 import { D, fmt, moneyInput, positiveDiff, round2 } from "@/lib/money";
 import { newClientRequestId } from "@/lib/countQueue";
 import { getDeviceCode } from "@/lib/offline/outbox";
-import { GOVERNORATES, deliveryFeeFor } from "@shared/governorates";
+import {
+  GOVERNORATES,
+  deliveryFeeFor,
+  stripLeadingGovernoratePrefixes,
+} from "@shared/governorates";
 import { DELIVERY_FEE_COLLECTION_DISPATCH_LABEL_AR, canUserWaiveDeliveryFee } from "@shared/deliveryFeeCollection";
 import { hasModuleAccess, type PermissionMap } from "@shared/permissions";
 import { notify } from "@/lib/notify";
@@ -22,6 +26,7 @@ import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
 import { deliveryDriverOptions, requiresDeliveryDriver } from "./driverOptions";
 import { CreditCollectionChoice } from "./CreditCollectionChoice";
+import { TrackingBarcodeInput } from "./TrackingBarcodeInput";
 
 export interface DispatchableOrder {
   id: number;
@@ -268,12 +273,27 @@ function DispatchDialogContent({
     if (order) {
       sessionReqRef.current = newClientRequestId();
       setPartyId("");
-      setFee(D(order.deliveryCost).toFixed(2));
-      setFeeCollection(order.deliveryFeeCollection ?? "COURIER");
+      const parsedAddr = stripLeadingGovernoratePrefixes(order.deliveryAddress ?? "");
+      const initGov = order.governorate?.trim() || parsedAddr.detectedGov;
+      const initGovQuote = initGov ? deliveryFeeFor(initGov) : 0;
+      const savedCostD = D(order.deliveryCost);
+      const isPrepaidOrder =
+        positiveDiff(order.salePrice, order.deposit).isZero() &&
+        order.paymentMode !== "CREDIT";
+      setFee(
+        savedCostD.gt(0)
+          ? savedCostD.toFixed(2)
+          : initGovQuote > 0
+            ? D(initGovQuote).toFixed(2)
+            : "0.00",
+      );
+      setFeeCollection(
+        order.deliveryFeeCollection ?? (isPrepaidOrder ? "SHOP" : "COURIER"),
+      );
       setRecipientName(order.customerName?.trim() || "");
       setRecipientPhone(order.deliveryPhone?.trim() || order.customerPhone?.trim() || "");
-      setDeliveryAddress(order.deliveryAddress?.trim() || "");
-      setGovernorate(order.governorate?.trim() || "");
+      setDeliveryAddress(parsedAddr.cleanAddress || order.deliveryAddress?.trim() || "");
+      setGovernorate(initGov);
       setNotes(order.notes?.trim() || "");
       setAssignedUserId("");
       setExternalTrackingRef("");
@@ -481,6 +501,7 @@ function DispatchDialogContent({
       <div
         role="dialog"
         aria-modal="true"
+        data-state="open"
         aria-labelledby="dispatch-dialog-title"
         className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border border-border/80 bg-card p-6 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
@@ -715,7 +736,9 @@ function DispatchDialogContent({
           >
             <CheckCircle2 aria-hidden className="mt-0.5 size-4 shrink-0" />
             <span>
-              الطلب مشمول بعرض التوصيل المجاني — التوصيل 0 د.ع على الزبون، وأجرة المندوب على المكتبة
+              {cod.isZero()
+                ? "الطلب مسدّد مسبقاً — ضُبطت أجرة التوصيل على المكتبة لحفظ حق جهة التوصيل دون مطالبة الزبون"
+                : "التوصيل مجاني للزبون — التوصيل 0 د.ع على الزبون، وأجرة المندوب على المكتبة"}
             </span>
           </div>
         )}
@@ -726,8 +749,17 @@ function DispatchDialogContent({
               id="dispatch-gov"
               value={governorate}
               onValueChange={(value) => {
+                const prevQuote = governorate ? deliveryFeeFor(governorate) : 0;
+                const partyDef = round2(D(selectedParty?.defaultFee ?? 0));
+                const curFeeD = moneyInput(fee);
+                const matchesPrevQuote = prevQuote > 0 && curFeeD.eq(prevQuote);
+                const matchesPartyDef = partyDef.gt(0) && curFeeD.eq(partyDef);
                 setGovernorate(value);
-                if (value && !fixedOnlineFee && moneyInput(fee).lte(0)) {
+                if (
+                  value &&
+                  !fixedOnlineFee &&
+                  (curFeeD.lte(0) || matchesPrevQuote || matchesPartyDef)
+                ) {
                   const quote = deliveryFeeFor(value);
                   if (quote > 0) setFee(D(quote).toFixed(2));
                 }
@@ -787,15 +819,14 @@ function DispatchDialogContent({
               رقم تتبّع / بوليصة الشركة
               <span className="mr-1.5 text-destructive">*</span>
             </label>
-            <Input
+            <TrackingBarcodeInput
               id="dispatch-tracking-ref"
               aria-label="رقم تتبع أو بوليصة الشركة"
               value={externalTrackingRef}
-              onChange={(e) => setExternalTrackingRef(e.target.value)}
+              onChange={setExternalTrackingRef}
               placeholder="امسح باركود بوليصة الشركة أو أدخل الرقم…"
               maxLength={100}
-              className="h-9 text-sm font-mono"
-              dir="ltr"
+              inputClassName="h-9 text-sm font-mono"
             />
           </div>
         )}

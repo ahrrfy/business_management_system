@@ -8,10 +8,14 @@ import { Input } from "@/components/ui/input";
 import { FilterField, ListToolbar, RowActions } from "@/components/list";
 import { confirm } from "@/lib/confirm";
 import { fetchAllPaged } from "@/lib/fetchAllRows";
-import { fmtDate } from "@/lib/date";
+import { fmtBaghdadDate, fmtDate } from "@/lib/date";
 import { D, fmt, round2 } from "@/lib/money";
 import { notify } from "@/lib/notify";
-import { printQuotation } from "@/lib/printing/printTemplates";
+import { COMPANY_SETTINGS } from "@/lib/printing/docs/v2DocumentAdapters";
+import { printQuotationV2 } from "@/lib/printing/printTemplatesV2";
+import { qrCodeSvgSync } from "@/lib/printing/qr";
+import { printQuotationThermal } from "@/lib/printing/thermalAdminReceipts";
+import { publicVerificationOrigin } from "@/lib/siteHosts";
 import { variantDisplayName } from "@shared/variantDisplay";
 import { allocateLineTax } from "@/components/invoice";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
@@ -28,6 +32,7 @@ import { buildQuotationMessage } from "@/lib/whatsapp";
 import { CustomerDossierDrawer } from "@/components/crm/CustomerDossierDrawer";
 import { WhatsAppShare } from "@/components/WhatsAppShare";
 import { printReportDoc } from "@/lib/printing/reportDoc";
+import { releaseReservedPrintWindow, reservePrintWindow } from "@/lib/printing/brand";
 
 const STATUS: Record<string, string> = {
   DRAFT: "مسوّدة",
@@ -131,61 +136,100 @@ export default function Quotations() {
     onError: (e) => notify.err(e),
   });
 
-  // طباعة العرض الرسمية من القائمة: نجلب التفاصيل ثم نطبع عبر printReportDoc
+  // طباعة العرض الرسمية من القائمة: نجلب التفاصيل ثم نطبع عبر printQuotationV2
   async function printOfficialQuoteDoc(quotationId: number) {
+    if (!reservePrintWindow()) {
+      notify.err("لم تُفتح نافذة الطباعة — افسح مانع النوافذ المنبثقة وأعد المحاولة.");
+      return;
+    }
     try {
       const d = await utils.quotations.get.fetch({ quotationId });
       if (!d) {
+        releaseReservedPrintWindow();
         notify.err("تعذّر جلب تفاصيل عرض السعر");
         return;
       }
-      const opened = printReportDoc({
-        title: "عرض أسعار رسمي معتمد",
-        docNum: d.quoteNumber,
-        docDate: d.quoteDate ? fmtDate(d.quoteDate) : undefined,
-        headerExtra: [
-          { label: "حالة العرض", value: STATUS[d.status] ?? d.status },
-          { label: "صالح لغاية", value: d.validUntil ? fmtDate(d.validUntil) : "—" },
-        ],
-        meta: [
-          {
-            title: "بيانات العميل والمشروع",
-            fields: [
-              { label: "اسم العميل", value: d.customerName ?? "—" },
-              { label: "الهاتف", value: d.customerPhone ?? "—" },
-              { label: "ملاحظات", value: d.notes ?? "—" },
-            ],
-          },
-        ],
-        columns: [
-          { key: "item", label: "المادة والمواصفات", align: "right" },
-          { key: "unit", label: "الوحدة", align: "center" },
-          { key: "qty", label: "الكمية", align: "center" },
-          { key: "price", label: "سعر الوحدة", align: "left" },
-          { key: "total", label: "المجموع", align: "left" },
-        ],
-        rows: d.items.map((it) => ({
-          item: variantDisplayName({ ...it, productName: it.productName ?? "" }),
-          unit: it.unitName ?? "—",
-          qty: String(it.quantity),
-          price: `${fmt(it.unitPrice)} د.ع`,
-          total: `${fmt(it.total)} د.ع`,
+      const afterDisc = round2(
+        D(d.subtotal).minus(D(d.discountAmount ?? "0")),
+      ).toFixed(2);
+      const shares = allocateLineTax(
+        d.items.map((it) => ({ total: String(it.total) })),
+        String(d.taxAmount ?? "0"),
+        afterDisc,
+      );
+      const origin = publicVerificationOrigin(
+        typeof window !== "undefined" ? window.location.origin : "",
+      );
+      const qrTarget = origin
+        ? `${origin}/verify?ref=${encodeURIComponent(d.quoteNumber)}`
+        : `/verify?ref=${encodeURIComponent(d.quoteNumber)}`;
+      const qrSvg = qrCodeSvgSync(qrTarget, { size: 88, margin: 1 }) || null;
+      const opened = printQuotationV2({
+        qrSvg,
+        quoteNumber: d.quoteNumber,
+        quoteDate: d.quoteDate ? fmtBaghdadDate(d.quoteDate) : null,
+        validUntil: d.validUntil ? fmtBaghdadDate(d.validUntil) : null,
+        customerName: d.customerName ?? null,
+        customerPhone: d.customerPhone ?? null,
+        items: d.items.map((it, idx) => ({
+          productName: variantDisplayName({ ...it, productName: it.productName ?? "" }),
+          unitName: it.unitName ?? null,
+          quantity: it.quantity,
+          unitPrice: it.unitPrice,
+          taxAmount: shares[idx] ?? null,
+          total: it.total,
+          barcode: (it as { barcode?: string | null }).barcode ?? it.sku ?? null,
         })),
-        summary: [
-          { label: "المجموع الفرعي", value: `${fmt(d.subtotal)} د.ع` },
-          ...(D(d.discountAmount ?? "0").gt(0)
-            ? [{ label: "الخصم", value: `${fmt(d.discountAmount ?? "0")} د.ع` }]
-            : []),
-          ...(D(d.taxAmount ?? "0").gt(0)
-            ? [{ label: "الضريبة", value: `${fmt(d.taxAmount ?? "0")} د.ع` }]
-            : []),
-          { label: "الإجمالي النهائي", value: `${fmt(d.total)} د.ع`, large: true, bold: true },
-        ],
+        subtotal: d.subtotal,
+        discountAmount: d.discountAmount ?? null,
+        taxAmount: d.taxAmount ?? null,
+        total: d.total,
+        terms: d.notes ?? null,
+        settings: COMPANY_SETTINGS,
       });
       if (!opened) {
+        releaseReservedPrintWindow();
         notify.err("تعذّر فتح نافذة الطباعة الرسمية");
       }
     } catch (e) {
+      releaseReservedPrintWindow();
+      notify.err(e);
+    }
+  }
+
+  async function printQuoteThermalRow(quotationId: number) {
+    reservePrintWindow("width=420,height=760");
+    try {
+      const d = await utils.quotations.get.fetch({ quotationId });
+      if (!d) {
+        releaseReservedPrintWindow();
+        return;
+      }
+      const res = await printQuotationThermal({
+        quotationNumber: d.quoteNumber,
+        date: d.quoteDate ? fmtBaghdadDate(d.quoteDate) : "—",
+        validUntil: d.validUntil ? fmtBaghdadDate(d.validUntil) : null,
+        statusLabel: STATUS[d.status] ?? d.status,
+        customerName: d.customerName ?? "—",
+        customerPhone: d.customerPhone ?? null,
+        notes: d.notes ?? null,
+        items: d.items.map((it) => ({
+          name: variantDisplayName({ ...it, productName: it.productName ?? "" }),
+          quantity: it.quantity,
+          unitPrice: it.unitPrice,
+          total: it.total,
+        })),
+        subtotal: d.subtotal,
+        discount: d.discountAmount ?? null,
+        tax: d.taxAmount ?? null,
+        total: d.total,
+      });
+      if (!res.ok) {
+        releaseReservedPrintWindow();
+        notify.err("تعذّر الطباعة الحرارية — تحقّق من الطابعة أو مانع النوافذ المنبثقة");
+      }
+    } catch (e) {
+      releaseReservedPrintWindow();
       notify.err(e);
     }
   }
@@ -382,6 +426,13 @@ export default function Quotations() {
                 },
               },
               { key: "print", kind: "print", label: "طباعة رسمية (A4)", onSelect: () => void printOfficialQuoteDoc(qr.id), gate: { module: "sales", level: "READ" } },
+              {
+                key: "print-80mm",
+                kind: "print",
+                label: "إيصال 80مم",
+                onSelect: () => void printQuoteThermalRow(qr.id),
+                gate: { module: "sales", level: "READ" },
+              },
               {
                 key: "download-pdf",
                 kind: "export",

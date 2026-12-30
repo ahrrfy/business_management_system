@@ -1,7 +1,11 @@
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
+import { normalizeSearchText } from "@shared/searchNormalize";
 import { z } from "zod";
 import { and, desc, eq, inArray, isNull, like, lt, or, sql, type SQL } from "drizzle-orm";
 import { nanoid } from "nanoid";
+import { escLike } from "../lib/sqlLike";
+import { phoneSuffix10 } from "../lib/phone";
 import { channelIntegrations, conversationMessages, conversations, customers, users, waOutbox } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { branchScopedProcedure, cashierProcedure, requireModule, router } from "../trpc";
@@ -119,13 +123,29 @@ export const conversationRouter = router({
       if (input?.channel) conds.push(eq(conversations.channel, input.channel));
       const q = input?.q?.trim();
       if (q) {
-        const pat = `%${q}%`;
-        conds.push(or(
+        const pat = `%${escLike(q)}%`;
+        const norm = normalizeSearchText(q);
+        const suffix = phoneSuffix10(q);
+        const qConds: (SQL | undefined)[] = [
           like(conversations.displayName, pat),
           like(conversations.channelHandle, pat),
           like(customers.name, pat),
           like(customers.phone, pat),
-        ));
+          like(customers.phone2, pat),
+          like(customers.phone3, pat),
+          like(customers.whatsapp, pat),
+        ];
+        if (norm) qConds.push(like(customers.searchNorm, `%${escLike(norm)}%`));
+        if (suffix) {
+          qConds.push(
+            sql`RIGHT(REGEXP_REPLACE(COALESCE(${conversations.channelHandle}, ''), '[^0-9]', ''), 10) = ${suffix}`,
+            sql`RIGHT(REGEXP_REPLACE(COALESCE(${customers.phone}, ''), '[^0-9]', ''), 10) = ${suffix}`,
+            sql`RIGHT(REGEXP_REPLACE(COALESCE(${customers.phone2}, ''), '[^0-9]', ''), 10) = ${suffix}`,
+            sql`RIGHT(REGEXP_REPLACE(COALESCE(${customers.phone3}, ''), '[^0-9]', ''), 10) = ${suffix}`,
+            sql`RIGHT(REGEXP_REPLACE(COALESCE(${customers.whatsapp}, ''), '[^0-9]', ''), 10) = ${suffix}`,
+          );
+        }
+        conds.push(or(...qConds));
       }
       const cursor = input?.cursor;
       if (cursor) {
@@ -221,13 +241,17 @@ export const conversationRouter = router({
    *  getConversationMessages مِن conversationService، القاصِرة عن الحُقول الجَديدة) — نَمط
    *  assertConversationBranch القائم في هَذا المِلَفّ. */
   messages: channelsRead
-    .input(z.object({ conversationId: z.number().int().positive() }))
+    .input(z.object({
+      conversationId: z.number().int().positive(),
+      limit: z.number().int().min(1).max(500).optional(),
+    }))
     .query(async ({ input, ctx }) => {
       await assertConversationBranch(input.conversationId, ctx.scopedBranchId);
       const db = getDb();
       if (!db) return [];
 
-      const real = await db
+      const pageLimit = Math.min(Math.max(input.limit ?? 100, 1), 500);
+      const realNewest = await db
         .select({
           id: conversationMessages.id,
           direction: conversationMessages.direction,
@@ -246,7 +270,9 @@ export const conversationRouter = router({
         .from(conversationMessages)
         .leftJoin(users, eq(conversationMessages.authorUserId, users.id))
         .where(eq(conversationMessages.conversationId, input.conversationId))
-        .orderBy(conversationMessages.createdAt);
+        .orderBy(desc(conversationMessages.createdAt), desc(conversationMessages.id))
+        .limit(pageLimit);
+      const real = realNewest.reverse();
 
       // kind IN (SESSION_TEXT, TEMPLATE) — T4.3: مُنتَقي القَوالِب في الوارِد يَجب أَن يَظهر كَصَفّ OUT
       // مُعَلَّق ثُم SENT/FAILED مِثل النَصّ الحُرّ حَرفياً (كان مَقصوراً عَلى SESSION_TEXT فَقط قَبل
@@ -394,12 +420,26 @@ export const conversationRouter = router({
       if (input.direction === "OUT" && conv.channel === "WHATSAPP") {
         await assertConversationCustomerNotOptedOut(conv.customerId, conv.channelHandle);
         const integration = await getActiveWaIntegration(conv.branchId);
-        if (integration && input.body?.trim() && !input.mediaUrl) {
+        if (integration) {
+          if (input.mediaUrl) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: appErrorMessage({
+                what: "إرسال الوسائط المباشر عبر واتساب غير مدعوم من صندوق الوارد",
+                why: "قناة واتساب السحابية تدعم هنا الرسائل النصية والقوالب المعتمدة، بينما تُرسَل ملفات PDF الرسمية عبر أزرار إرسال الفاتورة/عرض السعر",
+                doThis: "أرسل رداً نصياً للعميل أو استخدم زر إرسال المستند الرسمي كملف PDF",
+              }),
+            });
+          }
           const windowOpen = conv.lastInboundAt != null && Date.now() - conv.lastInboundAt.getTime() < 24 * 3600 * 1000;
           if (!windowOpen) {
             throw new TRPCError({
               code: "BAD_REQUEST",
-              message: "نافذة المحادثة مغلقة (٢٤ ساعة) — الإرسال متاح بقالب معتمد فقط، تفعيلها في شريحة القوالب.",
+              message: appErrorMessage({
+                what: "نافذة المحادثة الحرة مغلقة (٢٤ ساعة)",
+                why: "مرّت أكثر من ٢٤ ساعة على آخر رسالة واردة من العميل، وسياسة واتساب لا تسمح بنص حر بعد إغلاق النافذة",
+                doThis: "استخدم منتقي القوالب المعتمدة في صندوق المحادثة لإرسال رسالة قالب",
+              }),
             });
           }
           const dedupeKey = `CHAT:${input.conversationId}:${input.clientRequestId?.trim() || nanoid()}`;
@@ -410,7 +450,7 @@ export const conversationRouter = router({
             conversationId: input.conversationId,
             toPhoneE164,
             kind: "SESSION_TEXT",
-            payloadJson: { text: input.body.trim() },
+            payloadJson: { text: (input.body ?? "").trim() },
             createdBy: Number(ctx.user.id),
           });
           return { queued: true as const, outboxId };
@@ -612,16 +652,16 @@ export const conversationRouter = router({
       return markConversationRead(input.conversationId, { userId: Number(ctx.user.id), branchId: scopedBranchId ?? 0 });
     }),
 
-  /** تَأرشيف/إغلاق مُحادثة. */
+  /** تَأرشيف/إغلاق/إعادة فتح مُحادثة. */
   setStatus: channelsWrite
     .input(z.object({
       conversationId: z.number().int().positive(),
-      status: z.enum(["OPEN", "ARCHIVED"]),
+      status: z.enum(["OPEN", "ARCHIVED", "CLOSED"]),
     }))
     .mutation(async ({ input, ctx }) => {
       await assertConversationBranch(input.conversationId, deriveScopedBranchId(ctx.user));
       const res = await setConversationStatus(input.conversationId, input.status);
-      if (input.status === "ARCHIVED") {
+      if (input.status === "ARCHIVED" || input.status === "CLOSED") {
         await maybeTriggerCsatOnResolve(input.conversationId);
       }
       return res;

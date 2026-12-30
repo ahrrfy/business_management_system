@@ -265,21 +265,28 @@ export function tryReconnectPrinter(role: PrinterRole = "receipt"): Promise<bool
   return runUsbExclusive(() => tryReconnectPrinterUnlocked(role));
 }
 
+function assertTransferOk(res: unknown): void {
+  const status = (res as { status?: unknown } | null | undefined)?.status;
+  if (typeof status === "string" && status !== "ok") {
+    throw new Error(`فشل نقل البيانات للطابعة (${status})`);
+  }
+}
+
 async function sendBytesUnlocked(bytes: Uint8Array, role: PrinterRole): Promise<void> {
   const s = slots[role];
   if (!s.device || s.endpointOut == null) throw new Error("لا توجد طابعة حرارية مربوطة");
   try {
     // تجزئة الحزم <= 16KB لمنع امتلاء مخزن USB المؤقت وقص الإيصالات وتقارير Z الطويلة.
     if (bytes.byteLength <= USB_TRANSFER_CHUNK_BYTES) {
-      await s.device.transferOut(s.endpointOut, bytes);
+      assertTransferOk(await s.device.transferOut(s.endpointOut, bytes));
     } else {
       for (let offset = 0; offset < bytes.byteLength; offset += USB_TRANSFER_CHUNK_BYTES) {
         const end = Math.min(offset + USB_TRANSFER_CHUNK_BYTES, bytes.byteLength);
-        await s.device.transferOut(s.endpointOut, bytes.subarray(offset, end));
+        assertTransferOk(await s.device.transferOut(s.endpointOut, bytes.subarray(offset, end)));
       }
     }
   } catch (e) {
-    // فشل النقل (غالباً جهاز مفصول) ⇒ صفّر الدور ليعكس isPaired الواقع ويُعاد الربط.
+    // فشل النقل (غالباً جهاز مفصول أو حالة stall/babble) ⇒ صفّر الدور ليعكس isPaired الواقع ويُعاد الربط.
     resetSlotsForDevice(s.device);
     throw e;
   }

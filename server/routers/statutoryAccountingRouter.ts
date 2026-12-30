@@ -4,6 +4,7 @@ import { logAuditTx } from "../services/auditService";
 import {
   approveStatutoryProfile,
   createStatutoryProfile,
+  deleteDraftStatutoryProfileTx,
   getStatutoryActivationReadiness,
   getStatutoryProfileDetail,
   listStatutoryProfiles,
@@ -151,13 +152,30 @@ export const statutoryAccountingRouter = router({
     ),
   accountLedgerExport: reportViewerProcedure
     .use(requireAtomicPermission("treasury.statutory_accounting.export"))
-    .input(accountLedgerPeriod)
+    .input(
+      z.intersection(
+        accountLedgerPeriod,
+        z.object({
+          offset: z.number().int().min(0).optional(),
+        }),
+      ),
+    )
     .query(async ({ input, ctx }) => {
       const report = await getStatutoryAccountLedgerExport({
         ...input,
         branchId: companyBranchScope(ctx.user).branchId,
       });
       if (!report.available) return report;
+      if (input.offset != null) {
+        return {
+          ...report,
+          export: {
+            complete: !report.pagination.hasMore,
+            rowLimit: STATUTORY_EXPORT_ROW_LIMIT,
+            offset: input.offset,
+          },
+        };
+      }
       return requireCompleteExport(report, "كشف الحساب");
     }),
   generalJournal: reportViewerProcedure
@@ -305,7 +323,7 @@ export const statutoryAccountingRouter = router({
     )
     .mutation(({ input, ctx }) =>
       withTx(async (tx) => {
-        const result = await approveStatutoryProfile(tx, input, ctx.user.id);
+        const result = await approveStatutoryProfile(tx, input, ctx.user.id, { enforceSoD: true });
         await logAuditTx(tx, ctx, {
           action: "statutory.profile.approve",
           entityType: "statutoryAccountingProfile",
@@ -319,4 +337,9 @@ export const statutoryAccountingRouter = router({
         return result;
       }),
     ),
+
+  deleteDraftProfile: reportsAdminProcedure
+    .use(requireAtomicPermission("treasury.statutory_accounting.edit_account"))
+    .input(z.object({ profileId: z.number().int().positive() }))
+    .mutation(({ input, ctx }) => deleteDraftStatutoryProfileTx(input.profileId, ctx)),
 });

@@ -5,7 +5,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { trpc } from "@/lib/trpc";
 import { D, fmt } from "@/lib/money";
 import { fmtDate } from "@/lib/date";
-import { ExternalLink, FileText, FileWarning, HandCoins, Printer, RotateCcw, User } from "lucide-react";
+import { CreditCard, ExternalLink, FileText, FileWarning, HandCoins, Printer, RotateCcw, User } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -20,6 +20,13 @@ import {
 import { invoiceStatusBadgeVariant, invoiceStatusLabel, isDeadInvoiceStatus } from "@shared/invoiceStatus";
 import { sourceTypeLabel } from "@/lib/labels";
 import { paymentMethodLabel } from "@/lib/paymentMethod";
+import {
+  hasAnyDigitalInvoiceLine,
+  isPureDigitalInvoice,
+  mapSaleDetailsToDigitalReceiptDetails,
+  type DigitalReceiptDetail,
+  type DigitalSaleDetailRowLike,
+} from "@/lib/printing/digitalReceiptLines";
 import { CardBrandLogos } from "@/components/ui/CardBrandLogos";
 import { BadDebtWriteOffDialog } from "./BadDebtWriteOffDialog";
 import { QuickSalesPaymentDialog } from "./QuickSalesPaymentDialog";
@@ -42,6 +49,13 @@ export interface InvoiceDetailDrawerProps {
   onPrintThermal?: (id: number) => void;
   onPrintA4?: (id: number) => void;
 }
+
+const useDrawerDigitalPrintDetails =
+  trpc.digitalCards?.sales?.printDetails?.useQuery ??
+  (() => ({ data: undefined as DigitalReceiptDetail[] | undefined }));
+const useDrawerDigitalSaleDetails =
+  trpc.digitalCards?.sales?.saleDetails?.useQuery ??
+  (() => ({ data: undefined as DigitalSaleDetailRowLike[] | undefined }));
 
 export function InvoiceDetailDrawer({
   invoiceId,
@@ -80,7 +94,25 @@ export function InvoiceDetailDrawer({
     canCancelUnpaidCodInvoice,
     canReverseWorkOrder,
     canRecordPayment,
+    canReadDigital,
+    canReadDigitalSaleDetails,
   } = useInvoiceActionPermissions(me.data);
+  const targetInvoiceId = currentInvoiceId ?? invoiceId ?? 0;
+  const digitalPrint = useDrawerDigitalPrintDetails(
+    { invoiceId: targetInvoiceId },
+    { enabled: isOpen && canReadDigital, retry: false },
+  );
+  const digitalSaleFallback = useDrawerDigitalSaleDetails(
+    { invoiceId: targetInvoiceId },
+    { enabled: isOpen && !canReadDigital && canReadDigitalSaleDetails, retry: false },
+  );
+  const resolvedDigitalDetails =
+    digitalPrint.data ??
+    (digitalSaleFallback.data?.length
+      ? mapSaleDetailsToDigitalReceiptDetails(digitalSaleFallback.data, inv?.invoiceDate)
+      : undefined);
+  const allLinesDigital = isPureDigitalInvoice(inv, resolvedDigitalDetails);
+  const hasDigitalLines = hasAnyDigitalInvoiceLine(inv, resolvedDigitalDetails);
 
   const hasRemainingExtra = Boolean((inv as { hasRemainingExtraCharges?: boolean } | undefined)?.hasRemainingExtraCharges);
   const isInvoiceFullyReturned = Boolean(
@@ -92,13 +124,15 @@ export function InvoiceDetailDrawer({
   // Extra-charge recovery on an already-RETURNED invoice goes exclusively through `returns.create` (`canReturn`),
   // never `canCancel` or `canReverseWo`, keeping `RETURNED` vs `CANCELLED` status transitions clean.
   const canReturn = Boolean(
-    canReturnInvoice &&
+    !allLinesDigital &&
+      canReturnInvoice &&
       (isNotDeadStatus || (inv?.status === "RETURNED" && hasRemainingExtra)) &&
       inv?.sourceType !== "WORKORDER" &&
       !isInvoiceFullyReturned,
   );
   const canCancel = Boolean(
-    isNotDeadStatus &&
+    !hasDigitalLines &&
+      isNotDeadStatus &&
       inv?.sourceType !== "WORKORDER" &&
       inv?.consignmentStatus !== "DELIVERED" &&
       inv?.consignmentStatus !== "PARTIAL" &&
@@ -236,7 +270,13 @@ export function InvoiceDetailDrawer({
                   <div className="text-xs text-muted-foreground">طريقة الدفع</div>
                   <div className="inline-flex items-center gap-1.5 font-medium">
                     {inv.paymentMethod === "CARD" && <CardBrandLogos size="xs" />}
-                    <span>{inv.paymentMethod ? paymentMethodLabel(inv.paymentMethod) : "—"}</span>
+                    <span>
+                      {inv.paymentMethod
+                        ? paymentMethodLabel(inv.paymentMethod)
+                        : inv.paymentMode === "CREDIT" && !inv.collectCreditOnDelivery
+                          ? paymentMethodLabel("CREDIT")
+                          : "—"}
+                    </span>
                   </div>
                 </div>
               </CardContent>
@@ -301,6 +341,14 @@ export function InvoiceDetailDrawer({
                   <Button size="sm" variant="outline" onClick={() => setPayOpen(true)}>
                     <HandCoins aria-hidden className="size-4 text-primary" />
                     {hasRecovery ? "استرداد دفعة سابقة" : "تسديد دفعة"}
+                  </Button>
+                ) : null}
+                {allLinesDigital ? (
+                  <Button asChild size="sm" variant="outline">
+                    <Link href={`/invoices/${inv.id}#invoice-digital-cards-section`} onClick={onClose}>
+                      <CreditCard aria-hidden className="size-4 text-primary" />
+                      قسم الكروت والبطاقات والاشتراكات
+                    </Link>
                   </Button>
                 ) : null}
                 {canReturn ? (

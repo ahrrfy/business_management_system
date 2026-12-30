@@ -364,9 +364,9 @@ describe("Forensic Wave 1 Printing Remediation (P-01 .. P-05)", () => {
       expect(capturedDoc).not.toBeNull();
 
       // Primary amount row has emphasize: true; signature hash does not
-      const amountLabelDraw = harness.draws.find((d) => d.text === "المبلغ (IQD)");
+      const amountLabelDraw = harness.draws.find((d) => d.text === "المبلغ (د.ع)");
       const amountValDraws = harness.draws.filter((d) => d.text.includes("125,450,000"));
-      const hashLabelDraw = harness.draws.find((d) => d.text === "بصمة #");
+      const hashLabelDraw = harness.draws.find((d) => d.text === "بصمة التحقق");
 
       expect(amountLabelDraw).toBeDefined();
       expect(parseFontPx(amountLabelDraw!.font)).toBe(44);
@@ -384,7 +384,7 @@ describe("Forensic Wave 1 Printing Remediation (P-01 .. P-05)", () => {
 
       // HTML fallback also highlights the emphasized amount row rather than signature hash
       const html = await docToHtml(capturedDoc!);
-      expect(html).toContain('background:#000;color:#fff;font-weight:900">\n                <td style="width:55%;padding:3px;font-weight:900;border:1px solid #000">المبلغ (IQD)</td>');
+      expect(html).toContain('background:#000;color:#fff;font-weight:900">\n                <td style="width:55%;padding:3px;font-weight:900;border:1px solid #000">المبلغ (د.ع)</td>');
 
       // Backward compatibility: when no row sets emphasize: true, last row still defaults to 44px
       harness.draws.length = 0;
@@ -551,16 +551,19 @@ describe("Forensic Wave 1 Printing Remediation (P-01 .. P-05)", () => {
       });
 
       expect(capturedHtml).toHaveLength(3);
-      for (const html of capturedHtml) {
+      for (const html of capturedHtml.slice(0, 2)) {
         expect(html).not.toContain("margin-top:-4mm");
-        expect(html).toContain("margin-top:0;margin-bottom:4mm");
+        expect(html).toContain("<tfoot>");
       }
+      expect(capturedHtml[2]).not.toContain("margin-top:-4mm");
+      expect(capturedHtml[2]).toContain("margin-top:0;margin-bottom:4mm");
     });
 
     it("protects Arabic cursive shaping, keeps qty columns nowrap, and applies @media print @page margin on standard A4 docs", () => {
       const a4Html = wrapA4Doc("فاتورة مبيعات", "<div>محتوى</div>");
       expect(a4Html).toContain("@page{size:A4 portrait;margin:0}");
-      expect(a4Html).toContain("@media print { @page { margin: 8mm 0; }");
+      expect(a4Html).toContain("@media print { @page { margin: 8mm 0 12mm;");
+      expect(a4Html).toContain("@bottom-center");
 
       const payslipHtml = wrapA4Doc("قسيمة راتب", "<div>راتب</div>", { layout: "payslip" });
       expect(payslipHtml).not.toContain("@page { margin: 8mm 0; }");

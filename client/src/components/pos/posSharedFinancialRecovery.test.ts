@@ -5,6 +5,7 @@ import {ReceiptOverlay} from "./ReceiptOverlay";
 import {describe,it,expect,vi,beforeAll,afterAll} from "vitest";
 beforeAll(()=>vi.stubGlobal("React",React));
 afterAll(()=>vi.unstubAllGlobals());
+import {paymentMethodLabel} from "@/lib/paymentMethod";
 import {buildBrandedReceipt,buildSaleLine,digitalRecoveredReceiptMoney,type CartItem} from "./posShared";
 function receipt(method:string,overrides:Record<string,unknown>={}) {
  const sale={total:"10000",paidAmount:"10000",paymentMethod:method,returnedTotal:"0",invoiceStatus:"PAID",cashRoundingAdjustment:"0",
@@ -13,7 +14,9 @@ function receipt(method:string,overrides:Record<string,unknown>={}) {
 }
 describe("recovered digital receipt actual print contract",()=>{
  it.each(["CASH","CARD"])("does not print another change after a settled %s refund",method=>{
-   expect(receipt(method)).toMatchObject({paid:10000,change:null,paymentMethod:method,total:10000,returnedTotal:"0",status:"PAID"});
+   const recovered=digitalRecoveredReceiptMoney({total:"10000",paidAmount:"10000",paymentMethod:method,returnedTotal:"0",invoiceStatus:"PAID",cashRoundingAdjustment:"0",settledCapture:{capturedAmount:"20000",refundAmount:"10000"}},"20000");
+   expect(recovered.methodCode).toBe(method);
+   expect(receipt(method)).toMatchObject({paid:10000,change:null,paymentMethod:paymentMethodLabel(method),total:10000,returnedTotal:"0",status:"PAID"});
  });
  it("keeps full-success cash tender and change",()=>expect(receipt("CASH",{settledCapture:null})).toMatchObject({paid:20000,change:10000}));
  it("never prints card tender as change",()=>expect(receipt("CARD",{settledCapture:null})).toMatchObject({paid:10000,change:null}));

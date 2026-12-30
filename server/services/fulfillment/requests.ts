@@ -20,6 +20,7 @@ import { money, toDbMoney } from "../money";
 import { withTx, type Actor } from "../tx";
 import type { Tx } from "../../db";
 import { validateDeliveryDriverTx } from "../delivery/driverValidation";
+import { resolveEffectiveGovernorate } from "../delivery/dispatchInvoice";
 import { assertOperationAuthorityTx } from "../authorization/operationAuthority";
 import {
   assertFulfillmentBranch,
@@ -880,6 +881,11 @@ export async function releaseFulfillmentRequestInTx(
           recipientName: request.recipientName,
           recipientPhone: request.recipientPhone,
           deliveryAddress: request.deliveryAddress,
+          governorate: resolveEffectiveGovernorate(
+            null,
+            null,
+            request.deliveryAddress,
+          ),
           clientRequestId: input.clientRequestId,
           partialDispatchConfirmed: partial,
           externalTrackingRef: input.externalTrackingRef,
@@ -971,6 +977,8 @@ export async function reassignFulfillmentRequestInTx(
     partyId?: number;
     externalTrackingRef?: string;
     assignedUserId?: number;
+    deliveryFee?: string;
+    feeCollection?: "COURIER" | "COUNTER" | "SHOP";
   },
   actor: Actor,
   serviceContext: {
@@ -1122,6 +1130,8 @@ export async function reassignFulfillmentRequestInTx(
     if (rows.some((r) => !r.ready))
       throw fulfillmentError("أحد مستندات الدفعة ليس جاهزاً لإعادة الإسناد");
   }
+  const effectiveDeliveryFee = input.deliveryFee ?? leader.deliveryFee;
+  const effectiveFeeCollection = input.feeCollection ?? leader.feeCollection;
   const shipment = invoiceIds.length
     ? await dispatchInvoiceShipmentInTx(
         tx,
@@ -1131,11 +1141,16 @@ export async function reassignFulfillmentRequestInTx(
           fulfillmentRequestId: request.id,
           partyId,
           collectCreditOnDelivery: await preservedCreditCollectionChoiceTx(tx, members),
-          deliveryFee: leader.deliveryFee,
-          feeCollection: leader.feeCollection,
+          deliveryFee: effectiveDeliveryFee,
+          feeCollection: effectiveFeeCollection,
           recipientName: request.recipientName,
           recipientPhone: request.recipientPhone,
           deliveryAddress: request.deliveryAddress,
+          governorate: resolveEffectiveGovernorate(
+            null,
+            leader.governorate,
+            request.deliveryAddress,
+          ),
           externalTrackingRef: effectiveTrackingRef ?? undefined,
           assignedUserId: input.assignedUserId,
           clientRequestId: input.clientRequestId,
@@ -1150,8 +1165,8 @@ export async function reassignFulfillmentRequestInTx(
         {
           ...request,
           partyId,
-          deliveryFee: leader.deliveryFee,
-          feeCollection: leader.feeCollection,
+          deliveryFee: effectiveDeliveryFee,
+          feeCollection: effectiveFeeCollection,
         },
         {
           ...input,

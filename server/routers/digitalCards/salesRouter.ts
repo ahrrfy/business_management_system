@@ -10,16 +10,21 @@ import { finalizeService, intentService, reviewResolutionService, writeoffServic
 import { withTx } from "../../services/tx";
 import { VERIFIED_DIGITAL_PRICE_APPROVAL } from "../../services/digitalCards/mixedCartService";
 import {
+  branchScopedProcedure,
   canSeeCostForUser,
   digitalCardsAdminReadProcedure,
   digitalCardsManagerProcedure,
   digitalCardsPosProcedure,
+  requireModule,
   router,
 } from "../../trpc";
 import { actorOf, digitalRefundActionFields, digitalRefundControl, digitalRefundTender, requireDb, scopedBranchOf } from "./shared";
 import { verifyManagerApproval } from "../saleRouter";
 import { managerApprovalSchema } from "@shared/managerApproval";
 import { recipeSelectionsSchema } from "@shared/recipeVariantSelection";
+
+const digitalCardsFullWrite = branchScopedProcedure.use(requireModule("digital_cards", "FULL"));
+const digitalCardsReadAny = branchScopedProcedure.use(requireModule("digital_cards", "READ"));
 
 const studentSnapshotSchema = z.object({
   studentName: z.string().min(1).max(200),
@@ -37,7 +42,7 @@ export const salesRouter = router({
       z.object({
         clientRequestId: z.string().min(8).max(80),
         branchId: z.number().int().positive(),
-        shiftId: z.number().int().positive(),
+        shiftId: z.number().int().positive().nullish(),
         paymentMethod: z.string().min(1).max(20),
         externalPaymentAttemptId: z.number().int().positive().optional(),
         externalPaymentDeviceId: z.string().trim().min(1).max(64).optional(),
@@ -73,13 +78,16 @@ export const salesRouter = router({
               offeringId: z.number().int().positive(),
               priceVersionId: z.number().int().positive(),
               expectedSellPrice: nonNegMoneyString,
-              providerReference: z.string().min(1).max(120),
+              providerReference: z.string().max(120),
               student: studentSnapshotSchema.nullish(),
             }),
           )
           .min(1)
           .max(50),
       }).superRefine((input, ctx) => {
+        if (input.paymentMethod === "CASH" && input.shiftId == null) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["shiftId"], message: "يلزم فتح وردية عند الدفع النقدي" });
+        }
         if (input.paymentMethod === "CARD" && !input.externalPaymentAttemptId && !input.closeRejectedWithoutPayment) {
           ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["externalPaymentAttemptId"], message: "أكّد دفع البطاقة قبل إعداد الكروت" });
         }
@@ -262,7 +270,7 @@ export const salesRouter = router({
       intentId: z.number().int().positive(),
       decision: z.enum(["CANCEL_NO_ISSUE", "FINALIZE_SALE", "WRITEOFF_LOSS", "SETTLE_PARTIAL"]),
       reason: z.string().min(5).max(500),
-      settlement: z.object({ captureConfirmed: z.literal(true), refundMethod: z.enum(["CASH", "CARD"]), regularDisposition: z.enum(["SELL", "RELEASE"]), recovery: z.object({postingShiftId:z.number().int().positive(),cashCustodyReceiptId:z.number().int().positive().optional(),reason:z.string().trim().min(5).max(500)}).strict().optional() }).strict().optional(),
+      settlement: z.object({ captureConfirmed: z.literal(true), refundMethod: z.enum(["CASH", "CARD"]), regularDisposition: z.enum(["SELL", "RELEASE"]), recovery: z.object({postingShiftId:z.number().int().positive().nullish(),cashCustodyReceiptId:z.number().int().positive().optional(),reason:z.string().trim().min(5).max(500)}).strict().optional() }).strict().optional(),
       items: z.array(z.object({
         intentItemId: z.number().int().positive(),
         outcome: z.enum(["ISSUED", "NOT_ISSUED"]),
@@ -341,9 +349,44 @@ export const salesRouter = router({
         includeCost: canSeeCostForUser(ctx.user),
       })),
 
-  /** إعادة طباعة (§١٢.١-٤): لقطات الكرت من الخادم — بلا حصة مزوّد ولا ربح، فالكاشير يراها. */
-  printDetails: digitalCardsPosProcedure
+  /** إعادة طباعة (§١٢.١-٤): لقطات الكرت من الخادم — بلا حصة مزوّد ولا ربح، فالكاشير والمحاسب والمدقّق يرونها. */
+  printDetails: digitalCardsReadAny
     .input(z.object({ invoiceId: z.number().int().positive() }))
     .query(async ({ input, ctx }) =>
       finalizeService.reprintDetails(requireDb(), input.invoiceId, scopedBranchOf(ctx))),
+
+  /** تعديل غير مالي لبيانات المشترك أو الرقم المرجعي بعد الإصدار مع حفظ سجل التدقيق. */
+  updateDetailMetadata: digitalCardsFullWrite
+    .input(
+      z.object({
+        detailId: z.number().int().positive(),
+        invoiceId: z.number().int().positive(),
+        studentName: z.string().max(200).nullish(),
+        studentPhone: z.string().max(25).nullish(),
+        providerReference: z.string().max(120).nullish(),
+        reason: z.string().trim().min(3).max(300),
+      }),
+    )
+    .mutation(async ({ input, ctx }) =>
+      finalizeService.updateDetailMetadataWithTx(input, actorOf(ctx), scopedBranchOf(ctx)),
+    ),
+
+  /** سجل الاشتراكات والبطاقات الصادرة لمتابعة الصلاحية والتجديد بنقرة واحدة (بلا تسريب تكلفة). */
+  listSubscriptions: digitalCardsPosProcedure
+    .input(
+      z.object({
+        branchId: z.number().int().positive().optional(),
+        status: z.enum(["ALL", "ACTIVE", "EXPIRING_SOON", "EXPIRED", "REVERSED"]).optional(),
+        subscriptionsOnly: z.boolean().optional(),
+        q: z.string().max(120).optional(),
+        limit: z.number().int().min(1).max(300).optional(),
+      }).optional(),
+    )
+    .query(async ({ input, ctx }) => {
+      const scoped = scopedBranchOf(ctx);
+      return finalizeService.listSubscriptionsWithDb({
+        ...input,
+        branchId: scoped ?? input?.branchId ?? null,
+      });
+    }),
 });

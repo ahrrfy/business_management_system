@@ -1,5 +1,6 @@
 // تعديل بيانات أصل قائم (لا يشمل العهدة/الحالة/الاستبعاد — لها مساراتها).
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import Decimal from "decimal.js";
 import { eq, like, sql } from "drizzle-orm";
 import { accountingEntries, fixedAssets } from "../../../drizzle/schema";
@@ -51,20 +52,48 @@ export async function updateAsset(
 ) {
   if (input.category === "land") {
     if (input.usefulLifeYears !== 0) {
-      throw new Error("الأراضي لا تخضع للإهلاك ويجب أن يكون عمرها الإنتاجي 0");
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "الأراضي لا تخضع للإهلاك ويجب أن يكون عمرها الإنتاجي 0",
+          why: "الأراضي أصول غير قابلة للإهلاك محاسبياً ولا يُسمح بعمر إنتاجي موجب",
+          doThis: "اضبط العمر الإنتاجي على 0 للأراضي ثم أعد الحفظ",
+        }),
+      });
     }
   } else if (!(input.usefulLifeYears > 0)) {
-    throw new Error("العمر الإنتاجي يجب أن يكون أكبر من صفر");
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "العمر الإنتاجي غير صالح",
+        why: "يجب أن يكون العمر الإنتاجي أكبر من صفر للأصول القابلة للإهلاك",
+        doThis: "أدخل عمراً إنتاجياً موجباً بالسنوات ثم أعد الحفظ",
+      }),
+    });
   }
   const scope = companyBranchScope(actor);
 
   await withTx(async (tx) => {
     const asset = await loadForUpdate(tx, id, scope);
     if (asset.status === "disposed") {
-      throw new Error("لا يمكن تعديل أصل مُستبعَد");
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "لا يمكن تعديل أصل مستبعد",
+          why: "الأصل تم استبعاده وإخراج قيمته من الدفتر",
+          doThis: "اعكس مستند الاستبعاد أولاً إن كان الإخراج قد تم بالخطأ",
+        }),
+      });
     }
     if (asset.status === "retired") {
-      throw new Error("لا يمكن تعديل أصل خارج الخدمة بعد إلغاء الاعتراف به؛ يلزم تصحيح مستند الإخراج أولاً");
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "لا يمكن تعديل أصل خارج الخدمة",
+          why: "تم إلغاء الاعتراف بالأصل عند إخراجه من الخدمة",
+          doThis: "استخدم مسار عكس الإخراج أولاً لإعادة الأصل إلى الخدمة قبل تعديله",
+        }),
+      });
     }
     if (asset.isActive === false) {
       throw new TRPCError({

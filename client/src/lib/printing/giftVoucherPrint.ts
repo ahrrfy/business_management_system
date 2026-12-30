@@ -4,7 +4,7 @@
  */
 
 import { fmtAr } from "@/lib/money";
-import { fmtDate } from "@/lib/date";
+import { fmtBaghdadDate, fmtBaghdadDateTime } from "@/lib/date";
 import { printDoc } from "@/lib/printing/print";
 import { isPaired } from "@/lib/printing/thermal";
 import { reservePrintWindow, releaseReservedPrintWindow } from "@/lib/printing/brand";
@@ -84,16 +84,11 @@ function formatCurrencyAmount(amount: string | number | null | undefined): strin
 function formatValidUntil(val: string | Date | null | undefined): string | null {
   if (!val) return null;
   if (val instanceof Date) {
-    return new Intl.DateTimeFormat("en-CA", {
-      timeZone: "Asia/Baghdad",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).format(val);
+    return fmtBaghdadDate(val);
   }
   const str = String(val).trim();
   if (!str || str === "—") return null;
-  return str;
+  return fmtBaghdadDate(str);
 }
 
 export function giftVoucherToPrintDoc(data: GiftVoucherPrintData): PrintDoc {
@@ -134,7 +129,7 @@ export function giftVoucherToPrintDoc(data: GiftVoucherPrintData): PrintDoc {
     title: percentDiscount || data.discountScope === "per_unit" ? "قسيمة خصم ترويجي" : "قسيمة هدية وترضية",
     subtitle: "المكتبة العربية للطباعة والقرطاسية",
     meta: [
-      `التاريخ: ${fmtDate(now)}`,
+      `التاريخ: ${fmtBaghdadDateTime(now)}`,
       `رمز الكوبون: ${code}`,
       `الزبون: ${data.customerName}`,
       ...(data.customerPhone ? [`الهاتف: ${data.customerPhone}`] : []),
@@ -149,6 +144,15 @@ export function giftVoucherToPrintDoc(data: GiftVoucherPrintData): PrintDoc {
       },
     ],
     totals: [{ label: totalLabel, value: totalValue }],
+    ...(/^[\x20-\x7E]+$/.test(code)
+      ? {
+          barcodeSet: {
+            barcode128: code,
+            qrPayload: "",
+            displayLabel: `رمز القسيمة: ${code}`,
+          },
+        }
+      : {}),
     footer:
       data.terms ||
       "تُستخدم القسيمة لمرة واحدة عند المحاسبة • نعتز بثقتكم ونسعى لخدمتكم بأفضل معايير الجودة",
@@ -162,7 +166,7 @@ export async function printGiftVoucher(data: GiftVoucherPrintData) {
   try {
     const doc = giftVoucherToPrintDoc(data);
     const res = await printDoc(doc);
-    if (res.ok && res.via !== "browser") {
+    if (reserved && (!res.ok || res.via !== "browser")) {
       releaseReservedPrintWindow();
     }
     return res;

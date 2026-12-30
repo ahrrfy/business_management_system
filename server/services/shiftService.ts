@@ -49,6 +49,7 @@ import {
 import {
   filterNettedSameBucketCorrectionReceipts,
   isSaleCorrectionBookReversalNote,
+  notNettedSaleCorrectionReversalDrizzleSql,
 } from "./cash/bookReversalNetting";
 import { findIdempotentRefId, recordIdempotencyKey } from "./idempotency";
 import { logAuditTx } from "./auditService";
@@ -457,12 +458,25 @@ export async function closeShift(
         and(
           eq(digitalSaleIntents.shiftId, input.shiftId),
           or(
-            notInArray(digitalSaleIntents.status, [
-              "FINALIZED",
-              "CANCELLED",
-              "EXPIRED",
-              "WRITTEN_OFF",
-            ]),
+            and(
+              notInArray(digitalSaleIntents.status, [
+                "FINALIZED",
+                "CANCELLED",
+                "EXPIRED",
+                "WRITTEN_OFF",
+                "WRITEOFF_PENDING",
+              ]),
+              or(
+                ne(digitalSaleIntents.status, "NEEDS_REVIEW"),
+                and(
+                  sql`JSON_EXTRACT(${digitalSaleIntents.checkoutSnapshot}, '$.releasedToReview') IS NULL`,
+                  sql`NOT EXISTS (
+                    SELECT 1 FROM digitalSaleReviewResolutions dsrr
+                    WHERE dsrr.intentId = ${digitalSaleIntents.id}
+                  )`,
+                ),
+              ),
+            ),
             sql`EXISTS (
               SELECT 1
               FROM digitalSaleIntentItems dsi
@@ -470,6 +484,17 @@ export async function closeShift(
                 ON dsec.intentItemId = dsi.id
               WHERE dsi.intentId = ${digitalSaleIntents.id}
                 AND dsec.completedAt IS NULL
+                AND (
+                  ${digitalSaleIntents.status} <> 'NEEDS_REVIEW'
+                  OR dsec.expiresAt > CURRENT_TIMESTAMP(3)
+                  OR (
+                    JSON_EXTRACT(${digitalSaleIntents.checkoutSnapshot}, '$.releasedToReview') IS NULL
+                    AND NOT EXISTS (
+                      SELECT 1 FROM digitalSaleReviewResolutions dsrr
+                      WHERE dsrr.intentId = ${digitalSaleIntents.id}
+                    )
+                  )
+                )
             )`,
           ),
         ),
@@ -2453,17 +2478,18 @@ export async function getShiftReport(
   };
 
   // توصيل (١٠/٨) + OP-06 — إفصاح Z: فصل توريدات المناديب النقدية (التي تدخل معادلة الدرج)
-  // عن توريدات/تسويات المناديب غير النقدية (البطاقة) كي لا تلتبس بموجودات الدرج النقدية.
+  // عن توريدات/تسويات المناديب غير النقدية (البطاقة) كي لا تلتبس بموجودات الدرج النقدية،
+  // مع استبعاد أزواج التوريدات المعكوسة وإعادة تصنيف أمانة التوصيل عند التحول لاستلام حضوري.
   const dlvRows = await db
     .select({
       inCount: sql<number>`SUM(CASE WHEN ${receipts.paymentMethod} = 'CASH' AND ${receipts.direction} = 'IN' AND (${receipts.referenceNumber} LIKE 'DR-%' OR ${receipts.referenceNumber} LIKE 'DLV-SETTLE-%' OR ${receipts.referenceNumber} LIKE 'DLV-RECOVER-%') THEN 1 ELSE 0 END)`,
       inTotal: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.paymentMethod} = 'CASH' AND ${receipts.direction} = 'IN' AND (${receipts.referenceNumber} LIKE 'DR-%' OR ${receipts.referenceNumber} LIKE 'DLV-SETTLE-%' OR ${receipts.referenceNumber} LIKE 'DLV-RECOVER-%') THEN ${receipts.amount} ELSE 0 END), 0)`,
-      outCount: sql<number>`SUM(CASE WHEN ${receipts.paymentMethod} = 'CASH' AND ${receipts.direction} = 'OUT' AND (${receipts.referenceNumber} LIKE 'DR-%' OR ${receipts.referenceNumber} LIKE 'CN-%' OR ${receipts.referenceNumber} LIKE 'DLV-FEE-%') THEN 1 ELSE 0 END)`,
-      outTotal: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.paymentMethod} = 'CASH' AND ${receipts.direction} = 'OUT' AND (${receipts.referenceNumber} LIKE 'DR-%' OR ${receipts.referenceNumber} LIKE 'CN-%' OR ${receipts.referenceNumber} LIKE 'DLV-FEE-%') THEN ${receipts.amount} ELSE 0 END), 0)`,
+      outCount: sql<number>`SUM(CASE WHEN ${receipts.paymentMethod} = 'CASH' AND ${receipts.direction} = 'OUT' AND (${receipts.referenceNumber} LIKE 'DR-%' OR ${receipts.referenceNumber} LIKE 'CN-%' OR ${receipts.referenceNumber} LIKE 'DLV-FEE-%' OR ${receipts.referenceNumber} LIKE 'DLV-FEES-%') THEN 1 ELSE 0 END)`,
+      outTotal: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.paymentMethod} = 'CASH' AND ${receipts.direction} = 'OUT' AND (${receipts.referenceNumber} LIKE 'DR-%' OR ${receipts.referenceNumber} LIKE 'CN-%' OR ${receipts.referenceNumber} LIKE 'DLV-FEE-%' OR ${receipts.referenceNumber} LIKE 'DLV-FEES-%') THEN ${receipts.amount} ELSE 0 END), 0)`,
       cardInCount: sql<number>`SUM(CASE WHEN ${receipts.paymentMethod} <> 'CASH' AND ${receipts.direction} = 'IN' AND (${receipts.referenceNumber} LIKE 'DR-%' OR ${receipts.referenceNumber} LIKE 'DLV-SETTLE-%' OR ${receipts.referenceNumber} LIKE 'DLV-RECOVER-%') THEN 1 ELSE 0 END)`,
       cardInTotal: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.paymentMethod} <> 'CASH' AND ${receipts.direction} = 'IN' AND (${receipts.referenceNumber} LIKE 'DR-%' OR ${receipts.referenceNumber} LIKE 'DLV-SETTLE-%' OR ${receipts.referenceNumber} LIKE 'DLV-RECOVER-%') THEN ${receipts.amount} ELSE 0 END), 0)`,
-      cardOutCount: sql<number>`SUM(CASE WHEN ${receipts.paymentMethod} <> 'CASH' AND ${receipts.direction} = 'OUT' AND (${receipts.referenceNumber} LIKE 'DR-%' OR ${receipts.referenceNumber} LIKE 'CN-%' OR ${receipts.referenceNumber} LIKE 'DLV-FEE-%') THEN 1 ELSE 0 END)`,
-      cardOutTotal: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.paymentMethod} <> 'CASH' AND ${receipts.direction} = 'OUT' AND (${receipts.referenceNumber} LIKE 'DR-%' OR ${receipts.referenceNumber} LIKE 'CN-%' OR ${receipts.referenceNumber} LIKE 'DLV-FEE-%') THEN ${receipts.amount} ELSE 0 END), 0)`,
+      cardOutCount: sql<number>`SUM(CASE WHEN ${receipts.paymentMethod} <> 'CASH' AND ${receipts.direction} = 'OUT' AND (${receipts.referenceNumber} LIKE 'DR-%' OR ${receipts.referenceNumber} LIKE 'CN-%' OR ${receipts.referenceNumber} LIKE 'DLV-FEE-%' OR ${receipts.referenceNumber} LIKE 'DLV-FEES-%') THEN 1 ELSE 0 END)`,
+      cardOutTotal: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.paymentMethod} <> 'CASH' AND ${receipts.direction} = 'OUT' AND (${receipts.referenceNumber} LIKE 'DR-%' OR ${receipts.referenceNumber} LIKE 'CN-%' OR ${receipts.referenceNumber} LIKE 'DLV-FEE-%' OR ${receipts.referenceNumber} LIKE 'DLV-FEES-%') THEN ${receipts.amount} ELSE 0 END), 0)`,
     })
     .from(receipts)
     .where(
@@ -2471,6 +2497,13 @@ export async function getShiftReport(
         eq(receipts.shiftId, shiftId),
         inArray(receipts.status, MATERIALIZED_RECEIPT_STATUSES),
         eq(receipts.approvalStatus, "APPROVED"),
+        notNettedSaleCorrectionReversalDrizzleSql(),
+        sql`(${receipts.referenceNumber} IS NULL OR ${receipts.referenceNumber} NOT LIKE 'REV-%')`,
+        sql`NOT EXISTS (
+          SELECT 1 FROM accountingEntries ae_wk
+          WHERE ae_wk.receiptId = ${receipts.id}
+            AND ae_wk.dedupeKey LIKE 'DELIVERY_FEE_HELD_WALKIN_RELEASE:%'
+        )`,
       ),
     );
   const dlv = dlvRows[0];

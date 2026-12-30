@@ -15,6 +15,7 @@ import { orderStatusLabel } from "@shared/onlineOrderStatus";
 import { mysqlCodeFrom } from "@shared/errorMap.ar";
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, like, lt, ne, or, sql, type SQL } from "drizzle-orm";
 import { ARABIC_FOLD_PAIRS, normalizeSearchText } from "@shared/searchNormalize";
+import { hasModuleAccess, type AccessLevel } from "@shared/permissions";
 import { phoneSuffix10 } from "../../lib/phone";
 import { REALTIME_EVENT_TYPES } from "@shared/realtimeEvents";
 import { publishRealtimeEvent } from "../../realtime";
@@ -36,6 +37,7 @@ import {
   productImages,
   products,
   promotions,
+  roles,
   shifts,
   storeSettings as storeSettingsTable,
   users,
@@ -1317,13 +1319,31 @@ export async function updateOnlineOrder(
               });
             },
             async () => {
+              const normSuffix = phoneSuffix10(normalizedPhone);
+              const phoneLookupCond = normSuffix
+                ? or(
+                    eq(customers.phone, normalizedPhone),
+                    eq(customers.phone2, normalizedPhone),
+                    eq(customers.phone3, normalizedPhone),
+                    eq(customers.whatsapp, normalizedPhone),
+                    sql`RIGHT(REGEXP_REPLACE(COALESCE(${customers.phone}, ''), '[^0-9]', ''), 10) = ${normSuffix}`,
+                    sql`RIGHT(REGEXP_REPLACE(COALESCE(${customers.phone2}, ''), '[^0-9]', ''), 10) = ${normSuffix}`,
+                    sql`RIGHT(REGEXP_REPLACE(COALESCE(${customers.phone3}, ''), '[^0-9]', ''), 10) = ${normSuffix}`,
+                    sql`RIGHT(REGEXP_REPLACE(COALESCE(${customers.whatsapp}, ''), '[^0-9]', ''), 10) = ${normSuffix}`,
+                  )
+                : or(
+                    eq(customers.phone, normalizedPhone),
+                    eq(customers.phone2, normalizedPhone),
+                    eq(customers.phone3, normalizedPhone),
+                    eq(customers.whatsapp, normalizedPhone),
+                  );
               const [currentByPhone] = await tx
                 .select({
                   id: customers.id,
                   isActive: customers.isActive,
                 })
                 .from(customers)
-                .where(and(eq(customers.phone, normalizedPhone), isNull(customers.deletedAt)))
+                .where(and(phoneLookupCond, isNull(customers.deletedAt)))
                 .orderBy(desc(customers.isActive), desc(customers.id))
                 .limit(1)
                 .for("update");
@@ -1340,8 +1360,10 @@ export async function updateOnlineOrder(
                 }
                 targetCustomerId = Number(currentByPhone.id);
               } else {
+                const insertedName = trimmedNewName || existingCustomer?.name || "عميل متجر";
                 const [inserted] = await tx.insert(customers).values({
-                  name: trimmedNewName || existingCustomer?.name || "عميل متجر",
+                  name: insertedName,
+                  searchNorm: normalizeSearchText(insertedName) || null,
                   phone: normalizedPhone,
                   customerType: "فرد",
                   defaultPriceTier: "RETAIL",
@@ -1371,7 +1393,10 @@ export async function updateOnlineOrder(
         if (!isVerifiedStorefrontAccount && !otherOrder && !otherInvoice) {
           await tx
             .update(customers)
-            .set({ name: trimmedNewName })
+            .set({
+              name: trimmedNewName,
+              searchNorm: normalizeSearchText(trimmedNewName) || null,
+            })
             .where(eq(customers.id, currentCustomerId));
         } else {
           throw new TRPCError({
@@ -1584,14 +1609,38 @@ export async function updateOnlineOrder(
       const offerFree = Boolean(
         offerFreeShipping && !thresholdFree && retainedDeactivatedZoneFee.gt(0),
       );
-      const couponFree = Boolean(
-        couponShipping?.freeShipping && !thresholdFree && !offerFree && retainedDeactivatedZoneFee.gt(0),
+      const couponFullFree = Boolean(
+        couponShipping?.freeShipping && !thresholdFree && !offerFree && !preserveEarnedFreeShipping && retainedDeactivatedZoneFee.gt(0),
       );
+      const partialShipDisc =
+        !thresholdFree &&
+        !offerFree &&
+        !preserveEarnedFreeShipping &&
+        !couponFullFree &&
+        retainedDeactivatedZoneFee.gt(0) &&
+        couponShipping &&
+        money(couponShipping.shippingDiscountAmount ?? "0").gt(0)
+          ? round2(
+              Decimal.min(
+                retainedDeactivatedZoneFee,
+                Decimal.max(0, money(couponShipping.shippingDiscountAmount ?? "0")),
+              ),
+            )
+          : round2(money(0));
+      const couponFree =
+        couponFullFree ||
+        (retainedDeactivatedZoneFee.gt(0) && partialShipDisc.gte(retainedDeactivatedZoneFee));
       const deliveryFree =
         thresholdFree || offerFree || couponFree || Boolean(preserveEarnedFreeShipping);
-      const customerDeliveryFee = deliveryFree ? round2(money(0)) : retainedDeactivatedZoneFee;
-      const deliveryWaivedAmount = deliveryFree ? retainedDeactivatedZoneFee : round2(money(0));
-      const couponDeliveryWaivedAmount = couponFree ? retainedDeactivatedZoneFee : round2(money(0));
+      const customerDeliveryFee = deliveryFree
+        ? round2(money(0))
+        : round2(Decimal.max(0, retainedDeactivatedZoneFee.minus(partialShipDisc)));
+      const couponDeliveryWaivedAmount = couponFree
+        ? retainedDeactivatedZoneFee
+        : partialShipDisc;
+      const deliveryWaivedAmount = deliveryFree
+        ? retainedDeactivatedZoneFee
+        : partialShipDisc;
       const total = round2(subtotal.plus(customerDeliveryFee));
       return {
         ...baseQuote,
@@ -1600,7 +1649,7 @@ export async function updateOnlineOrder(
         deliveryWaivedAmount: deliveryWaivedAmount.toFixed(2),
         couponDeliveryWaivedAmount: couponDeliveryWaivedAmount.toFixed(2),
         offerShippingApplied: offerFree,
-        couponShippingApplied: couponFree,
+        couponShippingApplied: couponFree || partialShipDisc.gt(0),
         total: total.toFixed(2),
       };
     };
@@ -1837,8 +1886,11 @@ export async function updateOnlineOrder(
         });
       }
 
+      const hasCouponShippingBenefit = Boolean(
+        couponShipping?.freeShipping || money(couponShipping?.shippingDiscountAmount ?? "0").gt(0),
+      );
       let targetCouponCode = order.couponCode;
-      if (activeReservation && couponShipping?.freeShipping && currentCouponDiscount.lte(0)) {
+      if (activeReservation && hasCouponShippingBenefit && currentCouponDiscount.lte(0)) {
         if (money(quoteTotals.couponDeliveryWaivedAmount).gt(0)) {
           await tx
             .update(couponReservations)
@@ -1933,9 +1985,12 @@ export async function updateOnlineOrder(
       // Do NOT subtract couponDiscount again to prevent double coupon deduction.
       const grandTotal = money(quoteTotals.total);
 
+      const hasCouponShippingBenefit = Boolean(
+        couponShipping?.freeShipping || money(couponShipping?.shippingDiscountAmount ?? "0").gt(0),
+      );
       let targetCouponCode = order.couponCode;
       let detachedShippingCoupon = false;
-      if (activeReservation && couponShipping?.freeShipping && money(order.couponDiscount ?? "0").lte(0)) {
+      if (activeReservation && hasCouponShippingBenefit && money(order.couponDiscount ?? "0").lte(0)) {
         if (money(quoteTotals.couponDeliveryWaivedAmount).gt(0)) {
           await tx
             .update(couponReservations)
@@ -2315,12 +2370,13 @@ export async function reviveAndConfirmOnlineOrder(
       .where(eq(onlineOrders.id, input.id));
 
     // 4. إعادة تثبيت الكوبون إن وجد (أو إعادة حجزه تحت القفل إن كان قد حُرّر عند الإلغاء)
+    // يشمل أيضاً كوبونات خصم الشحن الجزئي (deliveryFree=false و deliveryWaivedAmount>0)
     const confirmedReservations = await confirmCouponReservationForOnlineOrder(tx, input.id);
     if (
       confirmedReservations === 0 &&
       order.couponCode &&
       (money(order.couponDiscount ?? "0").gt(0) ||
-        (order.deliveryFree && money(order.deliveryWaivedAmount ?? "0").gt(0)))
+        money(order.deliveryWaivedAmount ?? "0").gt(0))
     ) {
       const todayYmd = new Intl.DateTimeFormat("en-CA", {
         timeZone: "Asia/Baghdad",
@@ -2716,6 +2772,7 @@ export async function autoAssignRoundRobinOnlineOrders(
         orderNumber: onlineOrders.orderNumber,
         customerId: onlineOrders.customerId,
         status: onlineOrders.status,
+        contactStatus: onlineOrders.contactStatus,
         branchId: onlineOrders.branchId,
         createdAt: onlineOrders.createdAt,
       })
@@ -2728,7 +2785,9 @@ export async function autoAssignRoundRobinOnlineOrders(
       return { assignedCount: 0, assignments: [] };
     }
 
-    // 2. التحقق من الموظفين أصحاب الورديات المفتوحة حصراً في الفرع (Shift-Aware)
+    // 2. التحقق من الموظفين المخوّلين لتجهيز المتجر (store: FULL):
+    //    - أصحاب الورديات المفتوحة في الفرع المخوّلين بـ store: FULL
+    //    - بالإضافة إلى مندوبي المبيعات النشطين في الفرع (sales_rep لا يفتحون وردية كاشير)
     const shiftConds = [
       eq(shifts.status, "OPEN"),
       eq(users.isActive, true),
@@ -2736,17 +2795,79 @@ export async function autoAssignRoundRobinOnlineOrders(
     if (scopedBranchId != null) {
       shiftConds.push(eq(shifts.branchId, scopedBranchId));
     }
-    const eligibleStaff = await tx
+    const shiftCandidates = await tx
       .select({
         id: users.id,
         name: users.name,
+        role: users.role,
+        customRoleId: users.customRoleId,
+        customRoleActive: roles.isActive,
+        customRolePermissions: roles.permissions,
+        permissionsOverride: users.permissionsOverride,
         branchId: shifts.branchId,
       })
       .from(shifts)
       .innerJoin(users, eq(shifts.userId, users.id))
+      .leftJoin(roles, eq(users.customRoleId, roles.id))
       .where(and(...shiftConds))
-      .groupBy(users.id, users.name, shifts.branchId)
+      .groupBy(
+        users.id,
+        users.name,
+        users.role,
+        users.customRoleId,
+        roles.isActive,
+        roles.permissions,
+        users.permissionsOverride,
+        shifts.branchId,
+      )
       .orderBy(asc(users.id));
+
+    const repConds = [
+      eq(users.isActive, true),
+      eq(users.role, "sales_rep"),
+      isNotNull(users.branchId),
+    ];
+    if (scopedBranchId != null) {
+      repConds.push(eq(users.branchId, scopedBranchId));
+    }
+    const repCandidates = await tx
+      .select({
+        id: users.id,
+        name: users.name,
+        role: users.role,
+        customRoleId: users.customRoleId,
+        customRoleActive: roles.isActive,
+        customRolePermissions: roles.permissions,
+        permissionsOverride: users.permissionsOverride,
+        branchId: users.branchId,
+      })
+      .from(users)
+      .leftJoin(roles, eq(users.customRoleId, roles.id))
+      .where(and(...repConds))
+      .orderBy(asc(users.id));
+
+    const seenStaffBranch = new Set<string>();
+    const eligibleStaff: Array<{ id: number; name: string | null; branchId: number }> = [];
+    for (const candidate of [...shiftCandidates, ...repCandidates]) {
+      const bId = candidate.branchId == null ? 0 : Number(candidate.branchId);
+      if (bId <= 0) continue;
+      if (candidate.customRoleId != null && candidate.customRoleActive !== true) continue;
+      const rolePerms = (candidate.customRolePermissions ?? null) as Record<string, AccessLevel> | null;
+      const userOverride = (candidate.permissionsOverride ?? null) as Record<string, AccessLevel> | null;
+      const mergedOverride =
+        rolePerms || userOverride
+          ? ({ ...(rolePerms ?? {}), ...(userOverride ?? {}) } as Record<string, AccessLevel>)
+          : null;
+      if (!hasModuleAccess(candidate.role, mergedOverride, "store", "FULL")) continue;
+      const dedupeKey = `${Number(candidate.id)}:${bId}`;
+      if (seenStaffBranch.has(dedupeKey)) continue;
+      seenStaffBranch.add(dedupeKey);
+      eligibleStaff.push({
+        id: Number(candidate.id),
+        name: candidate.name,
+        branchId: bId,
+      });
+    }
 
     if (eligibleStaff.length === 0) {
       return { assignedCount: 0, assignments: [] };
@@ -2814,7 +2935,9 @@ export async function autoAssignRoundRobinOnlineOrders(
 
       staffLoads.set(selectedStaff.id, minLoad + 1);
 
-      if (order.status === "PENDING") {
+      const shouldConfirmOrder =
+        order.status === "PENDING" && order.contactStatus === "CALLED_CONFIRMED";
+      if (shouldConfirmOrder) {
         await confirmCouponReservationForOnlineOrder(tx, order.id);
       }
 
@@ -2823,7 +2946,7 @@ export async function autoAssignRoundRobinOnlineOrders(
         .set({
           claimedByUserId: selectedStaff.id,
           claimedAt: assignTime,
-          status: order.status === "PENDING" ? "CONFIRMED" : order.status,
+          status: shouldConfirmOrder ? "CONFIRMED" : order.status,
         })
         .where(eq(onlineOrders.id, order.id));
 

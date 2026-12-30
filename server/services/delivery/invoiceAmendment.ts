@@ -213,7 +213,7 @@ export async function invoiceDeliveryAmendmentTx(tx: Tx, invoiceId: number) {
         eq(receipts.status, "COMPLETED"),
         eq(receipts.approvalStatus, "APPROVED"),
         sql`(${receipts.internalNote} IS NULL OR ${receipts.internalNote} NOT LIKE 'SALE_CORRECTION_REVERSAL:%')`,
-        sql`NOT EXISTS (SELECT 1 FROM accountingEntries ae WHERE ae.receiptId=${receipts.id} AND ae.entryType='DELIVERY_FEE_HELD')`,
+        sql`NOT EXISTS (SELECT 1 FROM accountingEntries ae WHERE ae.receiptId=${receipts.id} AND ae.entryType IN ('DELIVERY_FEE_HELD', 'DELIVERY_FEE'))`,
         sql`NOT EXISTS (SELECT 1 FROM fulfillmentChargePayments fcp WHERE fcp.receiptId = ${receipts.id})`,
       ),
     )
@@ -455,10 +455,10 @@ export async function rebindCorrectedInvoiceDeliveryTx(
         eq(receipts.approvalStatus, "APPROVED"),
       retainedRefundIds.length ? sql`${receipts.id} NOT IN (${sql.join(retainedRefundIds.map(id => sql`${id}`), sql`, `)})` : undefined,
         sql`(${receipts.internalNote} IS NULL OR ${receipts.internalNote} NOT LIKE 'SALE_CORRECTION_REVERSAL:%')`,
-        sql`NOT EXISTS (SELECT 1 FROM accountingEntries ae WHERE ae.receiptId=${receipts.id} AND ae.entryType='DELIVERY_FEE_HELD')`,
+        sql`NOT EXISTS (SELECT 1 FROM accountingEntries ae WHERE ae.receiptId=${receipts.id} AND ae.entryType IN ('DELIVERY_FEE_HELD', 'DELIVERY_FEE'))`,
       ),
     );
-  // نقل أمانة أجرة التوصيل (DELIVERY_FEE_HELD) للفاتورة المصححة مع بقاء رقم المرجع الأصلي ثابتاً.
+  // نقل أمانة وأجور التوصيل (DELIVERY_FEE_HELD / DELIVERY_FEE) للفاتورة المصححة مع بقاء رقم المرجع الأصلي ثابتاً.
   if (Number(state.cn.invoiceId) !== Number(invoiceId)) {
     await tx
       .update(receipts)
@@ -466,7 +466,7 @@ export async function rebindCorrectedInvoiceDeliveryTx(
       .where(
         and(
           eq(receipts.invoiceId, Number(state.cn.invoiceId)),
-          sql`EXISTS (SELECT 1 FROM accountingEntries ae WHERE ae.receiptId=${receipts.id} AND ae.entryType='DELIVERY_FEE_HELD')`,
+          sql`EXISTS (SELECT 1 FROM accountingEntries ae WHERE ae.receiptId=${receipts.id} AND ae.entryType IN ('DELIVERY_FEE_HELD', 'DELIVERY_FEE'))`,
         ),
       );
     await tx
@@ -475,7 +475,7 @@ export async function rebindCorrectedInvoiceDeliveryTx(
       .where(
         and(
           eq(accountingEntries.invoiceId, Number(state.cn.invoiceId)),
-          eq(accountingEntries.entryType, "DELIVERY_FEE_HELD"),
+          sql`${accountingEntries.entryType} IN ('DELIVERY_FEE_HELD', 'DELIVERY_FEE')`,
         ),
       );
   }

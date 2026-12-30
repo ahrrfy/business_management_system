@@ -15,9 +15,12 @@ import {
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
 import { formatDocumentNumber, stripDocPrefix } from "@shared/documentNumber";
-import { eq } from "drizzle-orm";
+import { formatAddressWithGovernorate } from "@shared/governorates";
+import { desc, eq, gte, sql } from "drizzle-orm";
 import {
+  auditLogs,
   customers,
+  deliveryParties,
   invoices,
   receipts,
   shifts,
@@ -42,7 +45,12 @@ import {
 import { assertPosPaymentMethodEnabled } from "./posPaymentPolicy";
 import type { CreateWorkOrderInput } from "./workOrder/types";
 import { createWorkOrderInTx } from "./workOrder/create";
-import { dispatchInvoiceInTx } from "./delivery/dispatchInvoice";
+import {
+  dispatchInvoiceInTx,
+  resolveEffectiveGovernorate,
+  resolveGovernorateTariffFeeTx,
+} from "./delivery/dispatchInvoice";
+import { normalizeExternalTrackingRef } from "./delivery/trackingRefPolicy";
 import { dispatchInvoiceShipmentInTx } from "./delivery/shipments";
 import { withTx, type Actor } from "./tx";
 import {
@@ -160,6 +168,7 @@ export interface ReceptionCheckoutInput extends CheckoutChargesInput {
     recipientName?: string | null;
     recipientPhone?: string | null;
     address?: string | null;
+    governorate?: string | null;
     externalTrackingRef?: string | null;
   } | null;
   /** أوفلاين (تعميم على كاشير الاستقبال — داخليّ، يضبطه `offline.replayReception` حصراً):
@@ -898,6 +907,25 @@ async function checkoutReceptionCoreInTx(
           ).toFixed(2)
         : "0.50";
 
+    let effectiveActor = actor;
+    if (
+      !completeReplay &&
+      actor.canWaiveShipping === false &&
+      input.delivery?.feeCollection === "SHOP" &&
+      input.priceOverrideApproved === true &&
+      input.priceApprovedBy != null
+    ) {
+      effectiveActor = { ...actor, canWaiveShipping: true };
+    }
+
+    const preResolvedDeliveryGov = input.delivery
+      ? resolveEffectiveGovernorate(
+          input.delivery.governorate,
+          null,
+          input.delivery.address,
+        )
+      : null;
+
     const buildSale = async (basketOthers: string | null) => {
       if (!input.regularSale) return null;
       const res = await createSaleInTx(
@@ -943,12 +971,15 @@ async function checkoutReceptionCoreInTx(
           codDispatchPending: input.delivery != null,
           externalDeliveryContext:
             input.delivery && !input.offlineCapture
-              ? {
+              ? ({
                   partyId: input.delivery.partyId,
                   fee: input.delivery.fee ?? null,
                   feeCollection: input.delivery.feeCollection ?? "COURIER",
                   deliveryFeeHeld: input.deliveryFeeHeld ?? null,
-                }
+                  governorate: preResolvedDeliveryGov,
+                } as NonNullable<
+                  Parameters<typeof createSaleInTx>[1]["externalDeliveryContext"]
+                >)
               : null,
           // م١ (PR-1) — الجذر: `credit.ts` يعبر COD حين يصله `paymentMode` فقط، ولم يكن يُمرَّر من هنا.
           paymentMode: resolvedPaymentMode,
@@ -977,7 +1008,7 @@ async function checkoutReceptionCoreInTx(
               : undefined),
           salesRepId: input.salesRepId ?? input.receptionistUserId,
         },
-        actor,
+        effectiveActor,
       );
       if (!sharedTrackingNumber && res?.invoiceNumber) {
         sharedTrackingNumber = stripDocPrefix(res.invoiceNumber).split("-")[0];
@@ -1028,7 +1059,7 @@ async function checkoutReceptionCoreInTx(
           priceApprovedBy: input.priceApprovedBy ?? null,
           priceOverrideApproved: input.priceOverrideApproved === true,
         },
-        actor,
+        effectiveActor,
         input.offlineCapture != null
           ? OFFLINE_PRINT_REPLAY_CAPABILITY
           : undefined,
@@ -1250,24 +1281,108 @@ async function checkoutReceptionCoreInTx(
     if (input.delivery && !completeReplay) {
       const carrierInvoiceId =
         regularSale?.invoiceId ?? printSale?.invoiceId ?? null;
+      const effectiveGovernorate = preResolvedDeliveryGov;
+      const plannedFeeD = round2(money(input.delivery.fee ?? "0"));
+      const plannedFeeCollection =
+        regularSale?.effectiveDeliveryFeeCollection ??
+        input.delivery.feeCollection ??
+        "COURIER";
+      if (
+        plannedFeeCollection === "SHOP" &&
+        regularSale?.effectiveDeliveryFeeCollection !== "SHOP" &&
+        effectiveActor.canWaiveShipping === false
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "لا تملك صلاحية منح توصيل مجاني على حساب المكتبة",
+            why: "هذا الطلب غير مشمول بعرض توصيل مجاني فعّال، والإعفاء اليدوي من أجرة التوصيل مقيّد بصلاحية الإدارة",
+            doThis:
+              "اطلب اعتماد المدير للتوصيل على حساب المكتبة، أو اختر تحصيل الأجرة عبر المندوب أو في الاستقبال",
+          }),
+        });
+      }
+      const govTariffFallbackD = await resolveGovernorateTariffFeeTx(
+        tx,
+        effectiveGovernorate,
+        input.branchId,
+      );
       const assignedPartyId =
         input.delivery.partyId != null && Number(input.delivery.partyId) > 0
           ? Number(input.delivery.partyId)
           : null;
-      if (carrierInvoiceId != null && assignedPartyId == null) {
-        // القرار ١ (أ): حفظ بيانات التوصيل غير المسندة (partyId=0) في fulfillmentRequests بلا DDL
-        // وبانتظار إسناد المندوب من شاشة التوصيل والإسناد، مع تصفية الأمانة تلقائياً عند الإلغاء.
+      const selectedPartyRow =
+        assignedPartyId != null
+          ? (
+              await tx
+                .select({
+                  id: deliveryParties.id,
+                  partyType: deliveryParties.partyType,
+                  defaultFee: deliveryParties.defaultFee,
+                })
+                .from(deliveryParties)
+                .where(eq(deliveryParties.id, assignedPartyId))
+                .limit(1)
+            )[0] ?? null
+          : null;
+      const fallbackPartyDefD = round2(
+        money(selectedPartyRow?.defaultFee ?? "0"),
+      );
+      const effectivePlannedFeeD =
+        plannedFeeD.gt(0)
+          ? plannedFeeD
+          : plannedFeeCollection === "SHOP"
+            ? fallbackPartyDefD.gt(0)
+              ? fallbackPartyDefD
+              : govTariffFallbackD
+            : plannedFeeD;
+      const createdInvoiceIds = [regularSale?.invoiceId, printSale?.invoiceId].filter(
+        (id): id is number => id != null,
+      );
+      if (createdInvoiceIds.length > 0) {
+        await tx
+          .update(invoices)
+          .set({
+            hasDelivery: true,
+            deliveryAddress: input.delivery.address?.trim() || null,
+            deliveryPhone:
+              (input.delivery.recipientPhone ?? input.contactPhone ?? "").trim() ||
+              null,
+            deliveryGovernorate: effectiveGovernorate,
+            plannedDeliveryFee: toDbMoney(effectivePlannedFeeD),
+            deliveryFeeCollection: plannedFeeCollection,
+            ...(plannedFeeCollection === "SHOP"
+              ? {
+                  deliveryFree: true,
+                  ...(effectivePlannedFeeD.gt(0)
+                    ? { deliveryWaivedAmount: toDbMoney(effectivePlannedFeeD) }
+                    : {}),
+                }
+              : {}),
+          })
+          .where(inArray(invoices.id, createdInvoiceIds));
+      }
+      const normalizedTracking = normalizeExternalTrackingRef(
+        input.delivery.externalTrackingRef,
+      );
+      const deferCompanyWithoutWaybill =
+        selectedPartyRow?.partyType === "COMPANY" && normalizedTracking == null;
+      if (
+        carrierInvoiceId != null &&
+        (assignedPartyId == null || deferCompanyWithoutWaybill)
+      ) {
+        // حفظ خطة التوصيل المؤجلة (partyId=0 أو شركة توصيل قبل مسح البوليصة الورقية عند التغليف) في fulfillmentRequests
         const recipientName =
           (input.delivery.recipientName ?? input.contactName ?? "مستلم غير محدد").trim() || "مستلم غير محدد";
         const recipientPhone =
           (input.delivery.recipientPhone ?? input.contactPhone ?? "").trim() || "-";
         const deliveryAddress =
-          (input.delivery.address ?? "").trim() || "يُحدد عند الإسناد";
-        const reqFee = round2(money(input.delivery.fee ?? "0"));
-        const reqFeeCollection =
-          regularSale?.effectiveDeliveryFeeCollection ??
-          input.delivery.feeCollection ??
-          "COURIER";
+          formatAddressWithGovernorate(
+            effectiveGovernorate,
+            input.delivery.address,
+          ) || "يُحدد عند الإسناد";
+        const reqFee = effectivePlannedFeeD;
+        const reqFeeCollection = plannedFeeCollection;
         const frClientReqId = `${input.clientRequestId}-fr`.slice(0, 80);
         const requestId = extractInsertId(
           await tx.insert(fulfillmentRequests).values({
@@ -1278,7 +1393,7 @@ async function checkoutReceptionCoreInTx(
             recipientName,
             recipientPhone,
             deliveryAddress,
-            partyId: null,
+            partyId: assignedPartyId,
             deliveryFee: toDbMoney(reqFee),
             feeCollection: reqFeeCollection,
             notes: `INV:${carrierInvoiceId}`,
@@ -1286,6 +1401,7 @@ async function checkoutReceptionCoreInTx(
             clientRequestId: frClientReqId,
             sourceHash: idempotencyHash({
               invoiceId: carrierInvoiceId,
+              partyId: assignedPartyId,
               recipientName,
               recipientPhone,
               deliveryAddress,
@@ -1294,13 +1410,7 @@ async function checkoutReceptionCoreInTx(
             }),
           }),
         );
-        const sourceInvoiceIds = Array.from(
-          new Set(
-            [regularSale?.invoiceId, printSale?.invoiceId].filter(
-              (id): id is number => id != null,
-            ),
-          ),
-        );
+        const sourceInvoiceIds = Array.from(new Set(createdInvoiceIds));
         if (sourceInvoiceIds.length > 0) {
           await tx.insert(fulfillmentRequestItems).values(
             sourceInvoiceIds.map((invoiceId) => ({
@@ -1314,21 +1424,19 @@ async function checkoutReceptionCoreInTx(
       } else if (carrierInvoiceId != null && assignedPartyId != null) {
         // Re-read the stored grant before assignment; revocation rolls back the whole checkout.
         // Untouched legacy accounts retain their existing reception delivery behavior.
-        await assertOperationAuthorityTx(tx, actor, "delivery.dispatchInvoice", true);
+        await assertOperationAuthorityTx(tx, effectiveActor, "delivery.dispatchInvoice", true);
         const dispatchPayload = {
           invoiceId: carrierInvoiceId,
           partyId: assignedPartyId,
           assignedUserId: input.delivery.assignedUserId ?? null,
           deliveryFee: input.delivery.fee ?? "0",
-          feeCollection:
-            regularSale?.effectiveDeliveryFeeCollection ??
-            input.delivery.feeCollection ??
-            "COURIER",
+          feeCollection: plannedFeeCollection,
           recipientName:
             input.delivery.recipientName ?? input.contactName ?? null,
           recipientPhone:
             input.delivery.recipientPhone ?? input.contactPhone ?? null,
           deliveryAddress: input.delivery.address ?? null,
+          governorate: effectiveGovernorate,
           externalTrackingRef: input.delivery.externalTrackingRef ?? null,
           extraChargeUnpaid: input.extraChargeExposure?.totalUnpaid ?? null,
           extraChargeTotal: input.extraChargeExposure?.totalCharges ?? null,
@@ -1336,9 +1444,10 @@ async function checkoutReceptionCoreInTx(
           clientRequestId: `${input.clientRequestId}-dispatch`,
         };
         const dispatchActor = {
-          userId: actor.userId,
-          branchId: actor.branchId ?? null,
-          role: actor.role,
+          userId: effectiveActor.userId,
+          branchId: effectiveActor.branchId ?? null,
+          role: effectiveActor.role,
+          canWaiveShipping: effectiveActor.canWaiveShipping,
         } as never;
         const bothSaleAndPrintUnpaid =
           regularSale?.invoiceId != null &&

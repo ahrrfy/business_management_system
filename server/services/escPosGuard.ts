@@ -8,16 +8,24 @@ export function hasDangerousEscPosSequence(bytes: Buffer | Uint8Array): boolean 
   let i = 0;
   while (i < len) {
     const b = bytes[i]!;
-    // GS v 0 m xL xH yL yH <raster data>: تخطّ بيانات الصورة النقطية بالكامل.
+    // GS v 0 m xL xH yL yH <raster data>: تخطّ بيانات الصورة النقطية بالكامل فقط عند mode صالح وطول كامل.
     if (b === 0x1d && i + 7 < len && bytes[i + 1] === 0x76 && bytes[i + 2] === 0x30) {
+      const m = bytes[i + 3]!;
+      const validMode = m <= 3 || (m >= 48 && m <= 51);
       const xBytes = bytes[i + 4]! | (bytes[i + 5]! << 8);
       const yLines = bytes[i + 6]! | (bytes[i + 7]! << 8);
       const dataLen = xBytes * yLines;
-      i += 8 + Math.max(0, dataLen);
-      continue;
+      if (validMode && i + 8 + dataLen <= len) {
+        i += 8 + dataLen;
+        continue;
+      }
+      return true;
     }
-    // FS q (0x1C 0x71): Define NV bit image (flash wear / permanent logo overwrite).
+    // FS q (0x1C 0x71) / FS g 1 (0x1C 0x67 0x31): Define NV bit image / write NV user memory.
     if (b === 0x1c && i + 1 < len && bytes[i + 1] === 0x71) {
+      return true;
+    }
+    if (b === 0x1c && i + 2 < len && bytes[i + 1] === 0x67 && bytes[i + 2] === 0x31) {
       return true;
     }
     // GS ( E / GS ( C / GS ( M: User setup / NV user memory / NV customize writes.

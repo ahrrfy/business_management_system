@@ -26,6 +26,7 @@ export interface InvoiceTotalsPrintInput extends InvoicePrintAmountsInput {
     fee: string | number;
     feeCollection: "COURIER" | "COUNTER" | "SHOP";
   } | null;
+  paymentLegs?: ReadonlyArray<{ method: string; amount: string | number }> | null;
   extraCharges?: InvoiceExtraChargesSummary | null;
 }
 type MoneyFormat = (value: string | number | null | undefined) => string;
@@ -64,12 +65,21 @@ export function salesInvoiceTotals(
   const extraRefunded = D(extra.extraRefunded);
   const after = facts.balanceAfter == null ? null : D(facts.balanceAfter);
   const courier = data.courierDelivery;
+  const effectiveFeeCollection =
+    courier && data.deliveryFree && courier.feeCollection === "COURIER"
+      ? "SHOP"
+      : courier?.feeCollection;
   const fee = D(courier?.fee ?? 0);
   const cashRoundD = D(data.cashRounding ?? data.cashRoundingAdjustment ?? 0);
+  const hasUpfrontPayment =
+    D(extra.combinedPaid ?? 0).gt(0) ||
+    Boolean(data.paymentLegs && data.paymentLegs.length > 0);
   const heldOrCounterFeeD = !facts.dead
-    ? data.heldDeliveryFee != null
+    ? data.heldDeliveryFee !== undefined && data.heldDeliveryFee !== null
       ? D(data.heldDeliveryFee).clamp(0, Infinity)
-      : courier?.feeCollection === "COUNTER"
+      : data.heldDeliveryFee === undefined &&
+          hasUpfrontPayment &&
+          courier?.feeCollection === "COUNTER"
         ? D(courier.fee ?? 0)
             .minus(D(data.deliveryWaivedAmount ?? 0))
             .clamp(0, Infinity)
@@ -112,40 +122,42 @@ export function salesInvoiceTotals(
   const postGrandLines = [
     ...(D(data.deliveryFee ?? 0).isZero() &&
     data.deliveryFree &&
-    !(courier && fee.gt(0) && courier.feeCollection === "SHOP")
+    !(courier && (fee.gt(0) || effectiveFeeCollection === "SHOP") && effectiveFeeCollection === "SHOP")
       ? [
           {
             label: "التوصيل (عرض ترويجي)",
             value: D(data.deliveryWaivedAmount ?? 0).gt(0)
-              ? `مجاناً (قيمته ${money(data.deliveryWaivedAmount)})`
-              : "مجاناً",
+              ? `مجاناً - وفّرت ${money(data.deliveryWaivedAmount)}`
+              : "مجاناً (على حساب المكتبة)",
             color: B.green,
           },
         ]
       : []),
-    ...(courier && (fee.gt(0) || courier.feeCollection === "SHOP") && D(data.deliveryFee ?? 0).isZero()
+    ...(courier && (fee.gt(0) || effectiveFeeCollection === "SHOP") && D(data.deliveryFee ?? 0).isZero()
       ? [
-          data.deliveryFree && courier.feeCollection === "SHOP"
+          data.deliveryFree && effectiveFeeCollection === "SHOP"
             ? {
                 label: `أجرة التوصيل${facts.dead ? "" : ` (${courier.partyName} — على المكتبة / هدية عرض ترويجي)`}`,
-                value: fee.gt(0) ? `مجاناً (قيمته ${money(courier.fee)})` : "مجاناً (تتحمّلها المكتبة)",
+                value: D(data.deliveryWaivedAmount ?? 0).gt(0)
+                  ? `مجاناً - وفّرت ${money(data.deliveryWaivedAmount)}`
+                  : "مجاناً (على حساب المكتبة)",
                 color: B.green,
               }
-            : courier.feeCollection === "SHOP"
+            : effectiveFeeCollection === "SHOP"
               ? {
                   label: `أجرة التوصيل${facts.dead ? "" : ` (${courier.partyName ? `${courier.partyName} — ` : ""}على المكتبة)`}`,
                   value: "مجاناً (تتحمّلها المكتبة)",
                   color: B.green,
                 }
               : {
-                  label: `أجرة التوصيل${facts.dead ? "" : ` (${courier.feeCollection === "COUNTER" ? "مقبوضة في الاستقبال" : `يقبضها ${courier.partyName} من الزبون`})`}`,
+                  label: `أجرة التوصيل${facts.dead ? "" : ` (${effectiveFeeCollection === "COUNTER" ? "مقبوضة في الاستقبال" : `يقبضها ${courier.partyName} من الزبون`})`}`,
                   value: money(courier.fee),
                   sign: "+" as const,
                   color: B.orange,
                 },
           ...(facts.dead
             ? []
-            : courier.feeCollection === "COURIER"
+            : effectiveFeeCollection === "COURIER"
               ? courierGoodsDue.isZero()
                 ? [
                     {

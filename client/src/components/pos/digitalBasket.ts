@@ -70,8 +70,8 @@ export function captureDigitalBasketLines<TCard extends DigitalBasketCard>(
 ): Array<{ card: TCard; digital: DigitalCheckoutLineMeta }> {
   const providerBasketKey = basket.providerBasketKey.trim();
   const providerReference = basket.providerReference.trim();
-  if (!providerBasketKey || !providerReference) {
-    throw new Error("سلة الكروت تفتقد معرّفها أو رقم عملية المزوّد");
+  if (!providerBasketKey) {
+    throw new Error("سلة الكروت تفتقد معرّفها");
   }
 
   return basket.lines.map(({ card, student }) => {
@@ -200,7 +200,7 @@ export function validateDigitalInvoiceCheckout(
   const digitalLines = lines.filter((line) => line.digital);
   if (digitalLines.length === 0) return null;
   if (input.isCorrection) return "لا تُضاف الكروت الرقمية إلى فاتورة تصحيح؛ أنشئ فاتورة بيع جديدة.";
-  if (!input.hasOpenShift) return "يلزم فتح وردية في فرع الفاتورة قبل بيع الكروت والاشتراكات.";
+  if (input.paymentTerms !== "CREDIT" && !input.hasOpenShift) return "يلزم فتح وردية في فرع الفاتورة قبل قبض مبيعات الكروت والاشتراكات.";
   if (input.paymentTerms === "INSTALLMENT") return "الأقساط الجزئية للكروت والاشتراكات تحتاج مسار تسوية مستقل؛ استخدم النقد/البطاقة أو الآجل الكامل.";
   if (input.paymentTerms !== "CASH" && input.paymentTerms !== "CREDIT") return "شروط دفع الكروت والاشتراكات غير مدعومة.";
   if (input.paymentTerms === "CREDIT") {

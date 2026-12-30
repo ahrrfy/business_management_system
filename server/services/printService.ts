@@ -236,12 +236,23 @@ export function sendTcp(
   return new Promise((resolve, reject) => {
     const socket = new net.Socket();
     let settled = false;
+    let drainTimer: NodeJS.Timeout | null = null;
+    const clearDrain = () => {
+      if (drainTimer) {
+        clearTimeout(drainTimer);
+        drainTimer = null;
+      }
+    };
     const finish = (err?: Error) => {
       if (settled) return;
       settled = true;
-      try { socket.destroy(); } catch { /* تجاهل */ }
-      if (err) reject(err);
-      else resolve();
+      clearDrain();
+      if (err) {
+        try { socket.destroy(); } catch { /* تجاهل */ }
+        reject(err);
+      } else {
+        resolve();
+      }
     };
     socket.setTimeout(timeoutMs);
     socket.once("error", (e) => finish(e instanceof Error ? e : new Error(String(e))));
@@ -249,8 +260,13 @@ export function sendTcp(
     socket.connect(port, host, () => {
       socket.write(bytes, (err) => {
         if (err) return finish(err);
-        // أمهِل الطابعة لاستهلاك البيانات ثم أغلق برفق (end يُفرغ المخزن قبل FIN).
-        socket.end(() => finish());
+        // انتظر إغلاق الاتصال بعد end() مع مهلة تصريف قصيرة لئلا نقتل حزمة قيد الإرسال أو نعلق.
+        socket.once("close", () => finish());
+        drainTimer = setTimeout(() => {
+          try { socket.destroy(); } catch { /* تجاهل */ }
+          finish();
+        }, 1500);
+        socket.end();
       });
     });
   });
@@ -337,6 +353,7 @@ if (-not [WinSpoolRaw]::SendFileToPrinter($env:ALROYA_PRINTER_NAME, $env:ALROYA_
       ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", psScript],
       {
         windowsHide: true,
+        timeout: 10_000,
         env: {
           ...process.env,
           ALROYA_PRINTER_NAME: printerName,
@@ -365,15 +382,15 @@ export async function sendWindowsShare(shareName: string, bytes: Buffer): Promis
     const unc = `\\\\localhost\\${shareName}`;
     try {
       // copy /b <file> <printerShare> ⇒ يرسل البايتات خاماً للطابعة المشتركة (datatype RAW).
-      await execFileP("cmd", ["/c", "copy", "/b", tmp, unc], { windowsHide: true });
+      await execFileP("cmd", ["/c", "copy", "/b", tmp, unc], { windowsHide: true, timeout: 10_000 });
     } catch {
       // محاولة بديلة عبر 127.0.0.1 إن تعذّر مسار localhost
       const fallbackUnc = `\\\\127.0.0.1\\${shareName}`;
       try {
-        await execFileP("cmd", ["/c", "copy", "/b", tmp, fallbackUnc], { windowsHide: true });
-      } catch {
-        // تراجع أخير لطابعة Spooler المباشرة
-        await sendWindowsSpooler(shareName, bytes);
+        await execFileP("cmd", ["/c", "copy", "/b", tmp, fallbackUnc], { windowsHide: true, timeout: 10_000 });
+      } catch (fallbackErr) {
+        const detail = fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr);
+        throw new Error(`تعذّر الإرسال إلى مشاركة الطابعة «${shareName}»: ${detail}`);
       }
     }
   } finally {
@@ -413,12 +430,24 @@ export async function sendToPrinter(bytes: Buffer, override?: PrintTarget | null
 export function buildTestTicket(): Buffer {
   const ESC = 0x1b, GS = 0x1d, LF = 0x0a;
   const text = (s: string) => Array.from(Buffer.from(s, "ascii"));
+  const baghdadTs = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Baghdad",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  })
+    .format(new Date())
+    .replace(",", "");
   const bytes: number[] = [
     ESC, 0x40,            // ESC @  تهيئة
     ESC, 0x61, 0x01,      // ESC a 1  توسيط
-    ...text("AL-ROYA ERP\n"),
+    ...text("AL-ARABIYA PRESS\n"),
     ...text("PRINT BRIDGE OK\n"),
-    ...text(new Date().toISOString().replace("T", " ").slice(0, 19) + "\n"),
+    ...text(`${baghdadTs} (Baghdad)\n`),
     LF, LF, LF,
     GS, 0x56, 0x42, 0x00, // GS V B 0  قطع جزئي
   ];

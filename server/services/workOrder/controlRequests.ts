@@ -591,13 +591,17 @@ function normalizedRefundOverride(
    * ومقفولةً في تمهيدٍ سابق؛ تبديلُ رافدٍ واحدٍ فوقها يُفكّ تطابقَها بلا أن يُعيد بناءها.
    * توسيعُه يحتاج شريحتَه، ولا يُقحَم هنا لأنّ الاسم يسمح.
    */
-  if (requestType !== "CANCEL" && requestType !== "REVERSE_DELIVERY") {
+  if (
+    requestType !== "CANCEL" &&
+    requestType !== "REVERSE_DELIVERY" &&
+    requestType !== "COMMERCIAL_EDIT"
+  ) {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: appErrorMessage({
         what: "تعذّر تبديل رافد الردّ عند الاعتماد",
-        why: "تبديلُ رافد الردّ عند الاعتماد متاحٌ لطلبات الإلغاء وعكس التسليم فقط",
-        doThis: "اعتمد طلب التعديل بدون تحديد رافد ردّ مالي بديل",
+        why: "تبديلُ رافد الردّ عند الاعتماد متاحٌ لطلبات الإلغاء وعكس التسليم والتعديل التجاري فقط",
+        doThis: "اعتمد الطلب بدون تحديد رافد ردّ مالي بديل",
       }),
     });
   }
@@ -753,8 +757,19 @@ export async function approveWorkOrderControlRequest(
       requestedByUserId: Number(request.requestedBy),
     };
     if (request.requestType === "COMMERCIAL_EDIT") {
+      const editPayload = request.payload as CommercialEditPayload;
+      const mergedRefundExcess =
+        override && editPayload.refundExcessDeposit
+          ? {
+              ...editPayload.refundExcessDeposit,
+              ...(override.refundRail ? { refundRail: override.refundRail } : {}),
+              ...(override.refundShiftId !== undefined ? { refundShiftId: override.refundShiftId } : {}),
+              ...(override.refundReference !== undefined ? { refundReference: override.refundReference } : {}),
+            }
+          : editPayload.refundExcessDeposit;
       await updateWorkOrderInTx(tx, {
-        ...(request.payload as CommercialEditPayload),
+        ...editPayload,
+        ...(mergedRefundExcess !== undefined ? { refundExcessDeposit: mergedRefundExcess } : {}),
         workOrderId: Number(request.workOrderId),
         expectedVersion: Number(request.baseVersion),
         reason: request.reason,
@@ -837,7 +852,9 @@ export async function approveWorkOrderControlRequest(
           ? {
               refundOverride: override,
               refundRailAsRequested:
-                (request.payload as unknown as CancelControlPayload).refundRail ?? null,
+                request.requestType === "COMMERCIAL_EDIT"
+                  ? ((request.payload as CommercialEditPayload).refundExcessDeposit?.refundRail ?? null)
+                  : ((request.payload as unknown as CancelControlPayload).refundRail ?? null),
             }
           : {}),
       },

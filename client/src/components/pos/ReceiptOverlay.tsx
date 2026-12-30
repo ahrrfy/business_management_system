@@ -534,6 +534,7 @@ export function ReceiptOverlay({ C, receipt, onDismiss, onPrint, onPrintLabel }:
           {/* شريط الإجراءات أسفل الفاتورة */}
           <div style={{ width: "100%", marginTop: 12, display: "flex", flexWrap: "wrap", gap: 8, zIndex: 10 }}>
             <button
+              type="button"
               onClick={handlePrintAndDrawer}
               style={{
                 flex: 1.2, height: 44, background: "#1e293b", border: "1.5px solid #475569",
@@ -542,12 +543,13 @@ export function ReceiptOverlay({ C, receipt, onDismiss, onPrint, onPrintLabel }:
                 justifyContent: "center", gap: 6, boxShadow: "0 4px 12px rgba(0,0,0,0.25)",
               }}
             >
-              <Printer size={16} aria-hidden />
+              <Printer size={16} aria-hidden="true" />
               <span>طباعة إيصال حراري</span>
             </button>
 
             {onPrintLabel && (
               <button
+                type="button"
                 onClick={(e) => { e.stopPropagation(); onPrintLabel(); }}
                 style={{
                   flex: 1.2, height: 44, background: "#1e293b", border: "1.5px solid #475569",
@@ -556,12 +558,13 @@ export function ReceiptOverlay({ C, receipt, onDismiss, onPrint, onPrintLabel }:
                   justifyContent: "center", gap: 6, boxShadow: "0 4px 12px rgba(0,0,0,0.25)",
                 }}
               >
-                <Package size={16} aria-hidden />
+                <Package size={16} aria-hidden="true" />
                 <span>طباعة ليبل</span>
               </button>
             )}
 
             <button
+              type="button"
               onClick={handleOpenDrawer}
               title="فتح درج النقود يدوياً (F10)"
               style={{
@@ -572,11 +575,12 @@ export function ReceiptOverlay({ C, receipt, onDismiss, onPrint, onPrintLabel }:
                 transition: "background 0.2s",
               }}
             >
-              {drawerKicked ? <Check size={16} aria-hidden /> : <Vault size={16} aria-hidden />}
+              {drawerKicked ? <Check size={16} aria-hidden="true" /> : <Vault size={16} aria-hidden="true" />}
               <span>{drawerKicked ? "انفتح الدرج" : "فتح الدرج"}</span>
             </button>
 
             <button
+              type="button"
               onClick={onDismiss}
               style={{
                 flex: 1, height: 44, background: C.primary, border: "none", borderRadius: 8,

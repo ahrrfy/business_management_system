@@ -12,10 +12,11 @@ import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useOperationPermission } from "@/hooks/useOperationPermission";
 import { useUrlFilters } from "@/hooks/useUrlFilters";
 import { fetchAllPaged } from "@/lib/fetchAllRows";
-import { fmtDate } from "@/lib/date";
+import { fmtBaghdadDate, fmtDate } from "@/lib/date";
 import { D, fmt } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { printReportDoc } from "@/lib/printing/reportDoc";
+import { printDoc } from "@/lib/printing/print";
 import { trpc } from "@/lib/trpc";
 import { buildOperationalContactMessage } from "@/lib/whatsapp";
 import { useEffect, useMemo, useState } from "react";
@@ -119,7 +120,7 @@ export default function PurchaseReturns({
     const ok = printReportDoc({
       title: "مستند مرتجع شراء",
       docNum: r.returnNumber ?? `#${r.id}`,
-      docDate: fmtDate(r.entryDate),
+      docDate: fmtBaghdadDate(r.entryDate),
       headerExtra: [
         { label: "المورد", value: supplierName(r.supplierId) },
         { label: "الفرع", value: branchName(r.branchId) },
@@ -271,8 +272,35 @@ export default function PurchaseReturns({
                 {
                   key: "print",
                   kind: "print",
-                  label: "طباعة مستند المرتجع",
+                  label: "مستند A4",
                   onSelect: () => printReturn(r),
+                  gate: {
+                    roles: ["manager", "purchasing"],
+                    module: "purchases",
+                    level: "FULL",
+                  },
+                },
+                {
+                  key: "print-80mm",
+                  kind: "print",
+                  label: "إيصال 80مم",
+                  onSelect: () => {
+                    void printDoc({
+                      kind: "opening",
+                      title: "مرتجع شراء",
+                      meta: [
+                        `الرقم: ${r.returnNumber ?? `#${r.id}`}`,
+                        `التاريخ: ${fmtBaghdadDate(r.entryDate)}`,
+                        `المورد: ${supplierName(r.supplierId)}`,
+                        `الفرع: ${branchName(r.branchId)}`,
+                        ...(r.purchaseOrderId ? [`أمر الشراء: #${r.purchaseOrderId}`] : []),
+                        ...(noteText(r.notes) !== "—" ? [`ملاحظات: ${noteText(r.notes)}`] : []),
+                      ],
+                      totals: [{ label: "إجمالي المرتجع", value: `${fmt(returned(r.amount))} د.ع`, emphasize: true }],
+                    }).then((res) => {
+                      if (!res.ok) notify.err("تعذّر الطباعة الحرارية — تحقّق من الطابعة أو مانع النوافذ المنبثقة");
+                    }).catch((e) => notify.err(e));
+                  },
                   gate: {
                     roles: ["manager", "purchasing"],
                     module: "purchases",
@@ -326,6 +354,34 @@ export default function PurchaseReturns({
             }}
             activeFilterCount={activeFilterCount}
             onResetFilters={resetF}
+            onPrint={() => {
+              const ok = printReportDoc({
+                title: "سجل مرتجعات المشتريات",
+                orientation: "landscape",
+                notifyOnBlock: false,
+                columns: [
+                  { key: "num", label: "رقم المرتجع" },
+                  { key: "date", label: "التاريخ", align: "center" },
+                  { key: "supplier", label: "المورد" },
+                  { key: "branch", label: "الفرع" },
+                  { key: "po", label: "أمر الشراء", align: "center" },
+                  { key: "amount", label: "القيمة", align: "left", numeric: true },
+                  { key: "notes", label: "ملاحظات" },
+                ],
+                rows: visibleRows.map((r) => ({
+                  num: r.returnNumber ?? `#${r.id}`,
+                  date: fmtBaghdadDate(r.entryDate),
+                  supplier: supplierName(r.supplierId),
+                  branch: branchName(r.branchId),
+                  po: r.purchaseOrderId ? `#${r.purchaseOrderId}` : "—",
+                  amount: `${fmt(returned(r.amount))} د.ع`,
+                  notes: noteText(r.notes),
+                })),
+                emptyText: "لا مرتجعات شراء مطابقة.",
+              });
+              if (!ok) notify.err("تعذّر فتح نافذة الطباعة — تحقّق من مانع النوافذ المنبثقة");
+            }}
+            printDisabled={visibleRows.length === 0}
             filters={
               <>
                 {canReadSuppliers && (

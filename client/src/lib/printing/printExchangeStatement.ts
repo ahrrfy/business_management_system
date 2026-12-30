@@ -293,7 +293,7 @@ export function printExchangeHousesListDoc(d: ExchangeHousesListPrintInput): boo
     pageFooter(),
   ].join("");
 
-  return openPrintWindow(wrapA4Doc("تقرير أرصدة الصيرفات", body, { orientation: "portrait" }));
+  return openPrintWindow(wrapA4Doc("تقرير أرصدة الصيرفات", body, { orientation: "landscape" }));
 }
 
 export interface ExchangeReconcilePrintInput {

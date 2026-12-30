@@ -869,7 +869,7 @@ export async function getAnomalyWatch(opts: {
     null,
   );
 
-  // ── D14 (توصيل): توريدات بعجز متكرّرة لنفس الجهة بالفترة — «سلّم أقل» المزمن.
+  // ── D14 (توصيل): توريدات بعجز متكرّرة لنفس الجهة بالفترة — «سلّم أقل» المزمن (باستثناء السندات المعكوسة).
   const deliveryShortP = safe("D14", "توريدات توصيل بعجز متكرر", 
     db.execute(sql`
       SELECT r.partyId AS partyId, p.name AS partyName,
@@ -879,6 +879,7 @@ export async function getAnomalyWatch(opts: {
       FROM deliveryRemittances r
       LEFT JOIN deliveryParties p ON p.id = r.partyId
       WHERE r.receivedAt >= ${fromTs} AND r.receivedAt < ${toTs}
+        AND COALESCE(r.notes, '') NOT LIKE '%[REVERSED:%'
         ${branchId ? sql`AND r.branchId = ${branchId}` : sql``}
       GROUP BY r.partyId, p.name
       HAVING SUM(CASE WHEN r.deliveryRemittanceStatus = 'SHORT' THEN 1 ELSE 0 END) > 0
