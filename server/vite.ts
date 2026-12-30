@@ -28,6 +28,18 @@ const isStorefrontPage = (req: express.Request) => {
   );
 };
 
+// Public catalog HTML without guest-specific query tokens is safe for short edge caching
+// at Cloudflare while keeping browser `Cache-Control: no-cache` and per-request Worker CSP nonces.
+const isCacheablePublicStorefrontHtml = (req: express.Request) => {
+  if (req.method !== "GET" || !isPublicStorefrontHost(req.get("host")) || !isStorefrontPage(req)) {
+    return false;
+  }
+  const queryIndex = req.originalUrl.indexOf("?");
+  if (queryIndex < 0) return true;
+  const params = new URLSearchParams(req.originalUrl.slice(queryIndex + 1));
+  return !params.has("token") && !params.has("cartToken");
+};
+
 /**
  * **`vite.config.ts` يُصدّر دالّةً لا كائناً** (`defineConfig(({ mode }) => …)` — صار كذلك في
  * 9bc2c33d حين احتاج قراءة البيئة عبر `loadEnv`). ونشرُ دالّةٍ بـ`...` يُنتج **كائناً فارغاً**: الدوالّ بلا
@@ -210,6 +222,41 @@ export function serveStatic(app: Express, distPathOverride?: string) {
     getRootStaticHandler(runtimePublicRoot(req, distPath))(req, res, next),
   );
 
+  // تخبئة قالب `index.html` بمفتاح المسار الحقيقي المُحال (`realpath`) + بصمة الملف (`mtimeMs`/`size`)
+  // كي تُلغى قراءة الملف المتكرّرة دون تجميد النسخة القديمة عند تبديل رابط `.runtime/storefront-current`
+  // أثناء تفعيل إصدار جديد أو التراجع عنه بدون إعادة تشغيل العمّال.
+  const MAX_INDEX_HTML_CACHE_ENTRIES = 8;
+  const indexHtmlCache = new Map<
+    string,
+    { mtimeMs: number; size: number; html: string }
+  >();
+  const readIndexHtml = async (indexPath: string): Promise<string> => {
+    const resolvedPath = await fs.promises.realpath(indexPath);
+    const stat = await fs.promises.stat(resolvedPath);
+    const cached = indexHtmlCache.get(resolvedPath);
+    if (
+      cached &&
+      cached.mtimeMs === stat.mtimeMs &&
+      cached.size === stat.size
+    ) {
+      return cached.html;
+    }
+    const html = await fs.promises.readFile(resolvedPath, "utf-8");
+    if (
+      !indexHtmlCache.has(resolvedPath) &&
+      indexHtmlCache.size >= MAX_INDEX_HTML_CACHE_ENTRIES
+    ) {
+      const oldestKey = indexHtmlCache.keys().next().value;
+      if (oldestKey !== undefined) indexHtmlCache.delete(oldestKey);
+    }
+    indexHtmlCache.set(resolvedPath, {
+      mtimeMs: stat.mtimeMs,
+      size: stat.size,
+      html,
+    });
+    return html;
+  };
+
   app.use(
     "*",
     publicResourceHandler(
@@ -225,9 +272,15 @@ export function serveStatic(app: Express, distPathOverride?: string) {
             ),
             "index.html",
           );
-          let html = await fs.promises.readFile(indexPath, "utf-8");
+          let html = await readIndexHtml(indexPath);
           html = await injectStorefrontSeoMeta(html, req);
           res.setHeader("Cache-Control", "no-cache");
+          if (isCacheablePublicStorefrontHtml(req)) {
+            res.setHeader(
+              "Cloudflare-CDN-Cache-Control",
+              "public, max-age=300, stale-while-revalidate=60, stale-if-error=600",
+            );
+          }
           res
             .status(200)
             .set({ "Content-Type": "text/html; charset=utf-8" })
