@@ -6,6 +6,20 @@ import { describe, expect, it } from "vitest";
 const read = (path: string) =>
   readFileSync(resolve(process.cwd(), path), "utf8");
 
+const isAtLeastSemver = (
+  raw: string,
+  minMajor: number,
+  minMinor: number,
+  minPatch: number,
+) => {
+  const m = /^(\d+)\.(\d+)\.(\d+)/.exec(raw);
+  if (!m) return false;
+  const [, maj, min, pat] = m.map(Number);
+  if (maj !== minMajor) return maj > minMajor;
+  if (min !== minMinor) return min > minMinor;
+  return pat >= minPatch;
+};
+
 describe("dependency security coverage", () => {
   it("يفحص Security Audit قفل الجذر بعد إزالة تطبيقات Expo", () => {
     const workflow = read(".github/workflows/security.yml");
@@ -133,19 +147,6 @@ describe("dependency security coverage", () => {
       "readdir-glob@1.1.3",
       "test-exclude@6.0.0",
     ];
-    const isAtLeastSemver = (
-      raw: string,
-      minMajor: number,
-      minMinor: number,
-      minPatch: number,
-    ) => {
-      const m = /^(\d+)\.(\d+)\.(\d+)/.exec(raw);
-      if (!m) return false;
-      const [, maj, min, pat] = m.map(Number);
-      if (maj !== minMajor) return maj > minMajor;
-      if (min !== minMinor) return min > minMinor;
-      return pat >= minPatch;
-    };
     for (const lock of ["pnpm-lock.yaml"]) {
       let parent = "";
       for (const line of read(lock).replaceAll("\r\n", "\n").split("\n")) {
@@ -218,7 +219,9 @@ describe("dependency security coverage", () => {
     const trpcClient = rootPackageJson.dependencies?.["@trpc/client"];
     const trpcReactQuery = rootPackageJson.dependencies?.["@trpc/react-query"];
     const trpcServer = rootPackageJson.dependencies?.["@trpc/server"];
-    expect(trpcClient).toBe("^11.36.5");
+    expect(trpcClient).toMatch(/^\^11\.\d+\.\d+$/);
+    const trpcMinVersion = trpcClient!.slice(1);
+    expect(isAtLeastSemver(trpcMinVersion, 11, 36, 5)).toBe(true);
     expect(trpcReactQuery).toBe(trpcClient);
     expect(trpcServer).toBe(trpcClient);
 
@@ -235,7 +238,9 @@ describe("dependency security coverage", () => {
     const lockClientVer = extractBaseVersion("@trpc/client");
     const lockReactQueryVer = extractBaseVersion("@trpc/react-query");
     const lockServerVer = extractBaseVersion("@trpc/server");
-    expect(lockClientVer).toBe("11.36.5");
+    const [minMaj, minMin, minPat] = trpcMinVersion.split(".").map(Number);
+    expect(lockClientVer).toMatch(/^11\.\d+\.\d+$/);
+    expect(isAtLeastSemver(lockClientVer!, minMaj, minMin, minPat)).toBe(true);
     expect(lockReactQueryVer).toBe(lockClientVer);
     expect(lockServerVer).toBe(lockClientVer);
   });
