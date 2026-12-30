@@ -222,15 +222,39 @@ export function serveStatic(app: Express, distPathOverride?: string) {
     getRootStaticHandler(runtimePublicRoot(req, distPath))(req, res, next),
   );
 
-  // الإصدار الإنتاجي غير قابل للتعديل داخل `.runtime/web-current` ⇒ تخبئة قالب `index.html`
-  // في الذاكرة تُلغي قراءة القرص المتكررة في كل طلب صفحة منتج/قسم.
-  const indexHtmlCache = new Map<string, string>();
+  // تخبئة قالب `index.html` بمفتاح المسار الحقيقي المُحال (`realpath`) + بصمة الملف (`mtimeMs`/`size`)
+  // كي تُلغى قراءة الملف المتكرّرة دون تجميد النسخة القديمة عند تبديل رابط `.runtime/storefront-current`
+  // أثناء تفعيل إصدار جديد أو التراجع عنه بدون إعادة تشغيل العمّال.
+  const MAX_INDEX_HTML_CACHE_ENTRIES = 8;
+  const indexHtmlCache = new Map<
+    string,
+    { mtimeMs: number; size: number; html: string }
+  >();
   const readIndexHtml = async (indexPath: string): Promise<string> => {
-    const cached = indexHtmlCache.get(indexPath);
-    if (cached !== undefined) return cached;
-    const content = await fs.promises.readFile(indexPath, "utf-8");
-    indexHtmlCache.set(indexPath, content);
-    return content;
+    const resolvedPath = await fs.promises.realpath(indexPath);
+    const stat = await fs.promises.stat(resolvedPath);
+    const cached = indexHtmlCache.get(resolvedPath);
+    if (
+      cached &&
+      cached.mtimeMs === stat.mtimeMs &&
+      cached.size === stat.size
+    ) {
+      return cached.html;
+    }
+    const html = await fs.promises.readFile(resolvedPath, "utf-8");
+    if (
+      !indexHtmlCache.has(resolvedPath) &&
+      indexHtmlCache.size >= MAX_INDEX_HTML_CACHE_ENTRIES
+    ) {
+      const oldestKey = indexHtmlCache.keys().next().value;
+      if (oldestKey !== undefined) indexHtmlCache.delete(oldestKey);
+    }
+    indexHtmlCache.set(resolvedPath, {
+      mtimeMs: stat.mtimeMs,
+      size: stat.size,
+      html,
+    });
+    return html;
   };
 
   app.use(

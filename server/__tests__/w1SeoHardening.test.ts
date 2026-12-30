@@ -141,6 +141,64 @@ describe("W1-B: GET / على الدومين العام يمرّ بحقن SEO", (
     expect(orderTokenRes.status).toBe(200);
     expect(orderTokenRes.headers["cloudflare-cdn-cache-control"]).toBeUndefined();
   });
+
+  it("تبديل رابط إصدار المتجر (symlink) يُحدّث قالب index.html فوراً دون إعادة تشغيل الخادم", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "w1-seo-release-"));
+    const relA = path.join(root, "rel-a");
+    const relB = path.join(root, "rel-b");
+    const currentLink = path.join(root, "storefront-current");
+    const nextLink = path.join(root, "storefront-current.next");
+    fs.mkdirSync(relA, { recursive: true });
+    fs.mkdirSync(relB, { recursive: true });
+    fs.writeFileSync(
+      path.join(relA, "index.html"),
+      sampleHtml.replace('<div id="root"></div>', '<div id="root" data-release="rel-a"></div>'),
+      "utf8",
+    );
+    fs.writeFileSync(
+      path.join(relB, "index.html"),
+      sampleHtml.replace('<div id="root"></div>', '<div id="root" data-release="rel-b"></div>'),
+      "utf8",
+    );
+    const linkType = process.platform === "win32" ? "junction" : "dir";
+    fs.symlinkSync(relA, currentLink, linkType);
+
+    const prevRoot = process.env.STOREFRONT_STATIC_ROOT;
+    process.env.STOREFRONT_STATIC_ROOT = currentLink;
+    const app = express();
+    serveStatic(app, dist);
+    const relServer = await new Promise<http.Server>((resolve) => {
+      const s = app.listen(0, "127.0.0.1", () => resolve(s));
+    });
+
+    try {
+      const first = await get(relServer, "/store", "alarabiya.online");
+      expect(first.status).toBe(200);
+      expect(first.body).toContain('data-release="rel-a"');
+
+      // Switch symlink target without restarting the server (mirrors storefront-release.mjs activate/rollback)
+      if (process.platform === "win32") {
+        fs.rmSync(currentLink, { recursive: true, force: true });
+        fs.symlinkSync(relB, currentLink, linkType);
+      } else {
+        fs.symlinkSync(relB, nextLink, linkType);
+        fs.renameSync(nextLink, currentLink);
+      }
+
+      const second = await get(relServer, "/store", "alarabiya.online");
+      expect(second.status).toBe(200);
+      expect(second.body).toContain('data-release="rel-b"');
+      expect(second.body).not.toContain('data-release="rel-a"');
+    } finally {
+      await new Promise<void>((resolve) => relServer.close(() => resolve()));
+      if (prevRoot === undefined) {
+        delete process.env.STOREFRONT_STATIC_ROOT;
+      } else {
+        process.env.STOREFRONT_STATIC_ROOT = prevRoot;
+      }
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("W1-B: بيانات المتجر المنظّمة بلا تقييم مختلق", () => {
