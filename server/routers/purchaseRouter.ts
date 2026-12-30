@@ -35,6 +35,7 @@ import { nextActionTerminalReason } from "@shared/nextAction";
 import { appErrorMessage } from "@shared/errors";
 import { getPurchaseSettlement } from "@shared/purchaseSettlement";
 import { canCrossBranches } from "../lib/branchAuthority";
+import { isElevated } from "../lib/redact";
 
 const REDACT_COST_KEY_RE = /price|cost|total|amount|subtotal|tax|discount|rate|usd|paid|remaining|balance/i;
 
@@ -1159,13 +1160,24 @@ export const purchaseRouter = router({
         blockUninvoicedReceiptsAtClose: z.boolean(),
       }),
     )
-    .mutation(({ input, ctx }) =>
-      updatePurchaseControlSettings(input, {
+    .mutation(({ input, ctx }) => {
+      if (!canCrossBranches(ctx.user) && !isElevated(ctx.user.role)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "لا تملك صلاحية تعديل إعدادات حوكمة المشتريات",
+            why: "تعديل ضوابط وسقوف حوكمة المشتريات محصور بالمدير أو مدير النظام",
+            doThis: "تواصل مع مدير الفرع أو مدير النظام لتحديث إعدادات الحوكمة",
+          }),
+        });
+      }
+      return updatePurchaseControlSettings(input, {
         userId: ctx.user.id,
         branchId: Number(ctx.user.branchId ?? 0),
         role: ctx.user.role,
-      }),
-    ),
+        isOwner: Boolean((ctx.user as { isOwner?: boolean }).isOwner),
+      });
+    }),
 
   /**
    * تقرير سلامة المشتريات: قراءة جنائية محدودة بفرع واحد، ومصدرها القيود المحاسبية لا

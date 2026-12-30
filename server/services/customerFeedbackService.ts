@@ -477,6 +477,32 @@ export async function updateCustomerFeedbackStatus(
       });
     }
 
+    if (!canCrossBranches(actor)) {
+      if (actor.branchId == null || Number(actor.branchId) <= 0) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذر تحديث حالة الشكوى",
+            why: "حسابك غير مرتبط بفرع تشغيلي مسند",
+            doThis: "اطلب من مدير النظام إسناد فرع لحسابك ثم أعد المحاولة",
+          }),
+        });
+      }
+      if (
+        existing.branchId == null ||
+        Number(existing.branchId) !== Number(actor.branchId)
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "لا تملك صلاحية تحديث شكوى لفرع آخر",
+            why: "تحديث حالة الشكاوى لغير الإدارة العامة محصور بفرعك المسند فقط",
+            doThis: "عالج الشكاوى التابعة لفرعك أو اطلب من مدير النظام المتابعة",
+          }),
+        });
+      }
+    }
+
     const isResolved =
       input.issueStatus === "RESOLVED" || input.issueStatus === "CLOSED";
     const now = new Date();

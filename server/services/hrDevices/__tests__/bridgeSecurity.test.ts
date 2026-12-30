@@ -26,10 +26,12 @@ describe("حماية جسر أجهزة الحضور", () => {
     expect(isRemoteAllowed("192.168.11.44", allowlist)).toBe(false);
   });
 
-  it("يقارن سر البوابة بقيمة ثابتة الزمن ويقبل غيابه للتوافق", () => {
+  it("يقارن سر البوابة بقيمة ثابتة الزمن ويفشل مغلقاً عند فراغ أي طرف", () => {
     expect(constantTimeSecretEquals("correct", "correct")).toBe(true);
     expect(constantTimeSecretEquals("wrong", "correct")).toBe(false);
-    expect(constantTimeSecretEquals("", "")).toBe(true);
+    expect(constantTimeSecretEquals("", "")).toBe(false);
+    expect(constantTimeSecretEquals("anything", "")).toBe(false);
+    expect(constantTimeSecretEquals("", "correct")).toBe(false);
   });
 
   it("يحد الطلبات لكل عنوان داخل النافذة", () => {
@@ -69,6 +71,9 @@ describe("حماية جسر أجهزة الحضور", () => {
     });
     expect(productionSecurityFailure(secret, { NODE_ENV: "production" })).toBeNull();
     expect(productionSecurityFailure(open, { NODE_ENV: "development" })).toBeNull();
+    expect(productionSecurityFailure(open, { NODE_ENV: "test" })).toBeNull();
+    expect(productionSecurityFailure(open, { NODE_ENV: "staging" })).toContain("رفض تشغيل");
+    expect(productionSecurityFailure(open, {})).toContain("رفض تشغيل");
   });
 
   it("يرفض الشبكات الشاملة والقيم غير الصالحة حتى مع وجود عامل آخر صالح", () => {

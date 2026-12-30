@@ -253,13 +253,12 @@ export const publicProcedure = auditedProcedure;
 // أي طلب إلى قاعدة البيانات ما لم يحمل الشكل المشفّر الكامل للرمز أحادي الاستخدام.
 // التحقق الحاسم (hash/expiry/replay/attempts) يبقى ذرياً داخل passwordResetService.
 const requirePasswordResetTokenShape = t.middleware(async ({ getRawInput, next }) => {
-  const input = (await getRawInput()) as { token?: unknown } | null;
+  const input = (await getRawInput()) as { token?: unknown; identifier?: unknown } | null;
   const token = typeof input?.token === "string" ? input.token.trim() : "";
-  if (
-    !token ||
-    (!/^PR1-[A-Za-z0-9_-]{16}-[A-Za-z0-9_-]{43}$/.test(token) &&
-      !/^\d{6}$/.test(token))
-  ) {
+  const isPr1 = /^PR1-[A-Za-z0-9_-]{16}-[A-Za-z0-9_-]{43}$/.test(token);
+  const isSixDigit = /^\d{6}$/.test(token);
+  const identifier = typeof input?.identifier === "string" ? input.identifier.trim() : "";
+  if (!token || (!isPr1 && !isSixDigit) || (isSixDigit && !identifier)) {
     throw new TRPCError({
       code: "UNAUTHORIZED",
       message: "تعذّرت إعادة تعيين كلمة المرور. تحقّق من الرمز أو اطلب رمزاً جديداً من المدير.",
@@ -363,6 +362,33 @@ export function assertSessionSecurityReady(
 ): void {
   assertPasswordChanged(user, path);
   assertTwoFactorEnrolled(user, path);
+}
+
+export type StaffSessionReadinessUser = {
+  role: string;
+  openId?: string | null;
+  isActive?: boolean | null;
+  mustChangePassword?: boolean | null;
+  totpEnabledAt?: Date | string | null;
+  roleLockedByInactiveCustomRole?: boolean | null;
+  studioShellOnly?: boolean | null;
+};
+
+/**
+ * هل جلسة الموظف مكتملة الجاهزية الأمنية لتلقّي امتيازات الموظفين في المسارات المختلطة (عام + موظف)؟
+ * تمنع تسرب امتيازات الموظف إلى جلسات قيد تغيير كلمة المرور أو إلزام 2FA أو دور مخصص معطّل أو حسابات المصوّر المؤقتة.
+ */
+export function isReadyStaffSession<T extends StaffSessionReadinessUser>(
+  user: T | null | undefined,
+): user is T {
+  if (!user) return false;
+  if (user.isActive === false) return false;
+  if (user.mustChangePassword) return false;
+  if (twoFactorEnrollmentRequired(user)) return false;
+  if (user.roleLockedByInactiveCustomRole) return false;
+  if (user.studioShellOnly) return false;
+  if (typeof user.openId === "string" && user.openId.startsWith("studio-temp:")) return false;
+  return true;
 }
 
 const requireUser = t.middleware(async ({ ctx, next, path }) => {

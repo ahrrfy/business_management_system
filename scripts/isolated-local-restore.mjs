@@ -20,16 +20,104 @@ export function assertIsolation(c, name, token) {
       c.HostConfig?.Binds?.length || c.Mounts?.some(m => m.Type !== "volume") ||
       c.HostConfig?.RestartPolicy?.Name !== "no") throw new Error("ISOLATION_VIOLATION");
 }
-export function verifySecret(ciphertext, raw) {
-  const key = Buffer.from(raw, /^[0-9a-f]{64}$/i.test(raw) ? "hex" : "base64");
-  const [v, iv, tag, body, extra] = ciphertext.split(":");
-  if (key.length !== 32 || v !== "v1" || extra !== undefined || !body ||
-      Buffer.from(iv, "base64").length !== 12 || Buffer.from(tag, "base64").length !== 16)
+const KEY_ID_RE = /^[a-zA-Z0-9_-]{1,24}$/;
+const STRICT_BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+
+function decodeEncryptionKey(rawValue) {
+  const raw = String(rawValue ?? "").trim();
+  let key;
+  if (/^[0-9a-fA-F]{64}$/.test(raw)) {
+    key = Buffer.from(raw, "hex");
+  } else if (raw.length > 0 && STRICT_BASE64_RE.test(raw)) {
+    key = Buffer.from(raw, "base64");
+  } else {
     throw new Error("INVALID_ENCRYPTED_SECRET");
-  const d = createDecipheriv("aes-256-gcm", key, Buffer.from(iv, "base64"));
-  d.setAuthTag(Buffer.from(tag, "base64"));
-  const plain = Buffer.concat([d.update(Buffer.from(body, "base64")), d.final()]);
+  }
+  if (key.length !== 32) throw new Error("INVALID_ENCRYPTED_SECRET");
+  return key;
+}
+
+function resolveEncryptionKeyring(keyMaterial) {
+  const keys = new Map();
+  const singleRaw =
+    typeof keyMaterial === "string"
+      ? keyMaterial.trim()
+      : typeof keyMaterial?.key === "string"
+        ? keyMaterial.key.trim()
+        : "";
+  const keyringRaw =
+    typeof keyMaterial === "object" && keyMaterial !== null && typeof keyMaterial.keyring === "string"
+      ? keyMaterial.keyring.trim()
+      : "";
+  if (keyringRaw) {
+    for (const entry of keyringRaw.split(",").map(s => s.trim()).filter(Boolean)) {
+      const idx = entry.indexOf(":");
+      if (idx <= 0 || idx === entry.length - 1) throw new Error("INVALID_ENCRYPTED_SECRET");
+      const keyId = entry.slice(0, idx).trim();
+      const rawSecret = entry.slice(idx + 1).trim();
+      if (!KEY_ID_RE.test(keyId)) throw new Error("INVALID_ENCRYPTED_SECRET");
+      keys.set(keyId, decodeEncryptionKey(rawSecret));
+    }
+    if (keys.size === 0) throw new Error("INVALID_ENCRYPTED_SECRET");
+    if (singleRaw && !keys.has("k1")) {
+      keys.set("k1", decodeEncryptionKey(singleRaw));
+    }
+    return keys;
+  }
+  if (!singleRaw) throw new Error("INVALID_ENCRYPTED_SECRET");
+  keys.set("k1", decodeEncryptionKey(singleRaw));
+  return keys;
+}
+
+function decryptAndZero(key, iv, tag, body, aad) {
+  const d = createDecipheriv("aes-256-gcm", key, iv);
+  if (aad !== undefined) d.setAAD(Buffer.from(aad, "utf8"));
+  d.setAuthTag(tag);
+  const plain = Buffer.concat([d.update(body), d.final()]);
   plain.fill(0); // Never return or print recovered credentials.
+}
+
+export function verifySecret(ciphertext, raw, options = {}) {
+  const keys = resolveEncryptionKeyring(raw);
+  const parts = String(ciphertext ?? "").split(":");
+  const version = parts[0];
+  const aad = typeof options?.aad === "string" ? options.aad : "";
+
+  if (version === "v2") {
+    if (parts.length !== 5) throw new Error("INVALID_ENCRYPTED_SECRET");
+    const [, keyId, ivB64, tagB64, bodyB64] = parts;
+    if (!KEY_ID_RE.test(keyId) || !bodyB64) throw new Error("INVALID_ENCRYPTED_SECRET");
+    const key = keys.get(keyId);
+    if (!key) throw new Error("INVALID_ENCRYPTED_SECRET");
+    const iv = Buffer.from(ivB64, "base64");
+    const tag = Buffer.from(tagB64, "base64");
+    const body = Buffer.from(bodyB64, "base64");
+    if (iv.length !== 12 || tag.length !== 16) throw new Error("INVALID_ENCRYPTED_SECRET");
+    decryptAndZero(key, iv, tag, body, aad);
+    return;
+  }
+
+  if (version !== "v1" || parts.length !== 4) throw new Error("INVALID_ENCRYPTED_SECRET");
+  const [, ivB64, tagB64, bodyB64] = parts;
+  if (!bodyB64) throw new Error("INVALID_ENCRYPTED_SECRET");
+  const iv = Buffer.from(ivB64, "base64");
+  const tag = Buffer.from(tagB64, "base64");
+  const body = Buffer.from(bodyB64, "base64");
+  if (iv.length !== 12 || tag.length !== 16) throw new Error("INVALID_ENCRYPTED_SECRET");
+
+  const orderedKeys = [];
+  const defaultKey = keys.get("k1");
+  if (defaultKey) orderedKeys.push(defaultKey);
+  for (const [id, candidate] of keys.entries()) {
+    if (id !== "k1") orderedKeys.push(candidate);
+  }
+  for (const key of orderedKeys) {
+    try {
+      decryptAndZero(key, iv, tag, body);
+      return;
+    } catch { /* try next key in keyring for legacy v1 rows */ }
+  }
+  throw new Error("INVALID_ENCRYPTED_SECRET");
 }
 
 export async function exerciseTargetRollback(sql, directory) {
@@ -84,8 +172,15 @@ export async function main(args = process.argv.slice(2)) {
     : exercise ? {
         BACKUP_GPG_PASSPHRASE: process.env.BACKUP_GPG_PASSPHRASE,
         INTEGRATIONS_ENCRYPTION_KEY: process.env.INTEGRATIONS_ENCRYPTION_KEY,
+        INTEGRATIONS_ENCRYPTION_KEYRING: process.env.INTEGRATIONS_ENCRYPTION_KEYRING,
       } : {};
-  const integrationKey = keys.INTEGRATIONS_ENCRYPTION_KEY;
+  const integrationKeyMaterial = {
+    key: keys.INTEGRATIONS_ENCRYPTION_KEY,
+    keyring: keys.INTEGRATIONS_ENCRYPTION_KEYRING,
+  };
+  const hasIntegrationKey = Boolean(
+    integrationKeyMaterial.key?.trim() || integrationKeyMaterial.keyring?.trim(),
+  );
   let sqlFile = source;
   const context = value("--context");
   const token = randomUUID();
@@ -93,7 +188,7 @@ export async function main(args = process.argv.slice(2)) {
   const password = randomBytes(32).toString("hex");
   const dockerEnv = { ...process.env, MYSQL_ROOT_PASSWORD: password, MYSQL_PWD: password };
   for (const key of ["DOCKER_CONTEXT", "DOCKER_HOST", "DOCKER_TLS", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH",
-    "BACKUP_GPG_PASSPHRASE", "INTEGRATIONS_ENCRYPTION_KEY"]) delete dockerEnv[key];
+    "BACKUP_GPG_PASSPHRASE", "INTEGRATIONS_ENCRYPTION_KEY", "INTEGRATIONS_ENCRYPTION_KEYRING"]) delete dockerEnv[key];
   let endpoint;
   const docker = (a, input) => {
     const flags = a[0] === "context" ? [] : ["--host", endpoint];
@@ -194,14 +289,30 @@ export async function main(args = process.argv.slice(2)) {
     }
     const columns = sql("SELECT TABLE_NAME,COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='erp' AND DATA_TYPE IN ('varchar','text','mediumtext','longtext')").split("\n").map(x => x.split("\t"));
     const identifier = s => { if (!/^[A-Za-z0-9_]+$/.test(s)) throw new Error("INVALID_SCHEMA_IDENTIFIER"); return `\`${s}\``; };
-    report.secrets = { keyAvailable: !!integrationKey, encryptedRows: 0, verified: 0, failed: 0 };
+    report.secrets = { keyAvailable: hasIntegrationKey, encryptedRows: 0, verified: 0, failed: 0 };
     for (const [table, column] of columns) {
       if (/encrypted|ciphertext/i.test(column)) {
-        const values = sql(`SELECT ${identifier(column)} FROM ${identifier(table)} WHERE ${identifier(column)} IS NOT NULL AND ${identifier(column)}<>''`).split("\n").filter(Boolean);
+        const isUsersTotp = table.toLowerCase() === "users" && column === "totpSecretEncrypted";
+        const query = isUsersTotp
+          ? `SELECT \`id\`, ${identifier(column)} FROM ${identifier(table)} WHERE ${identifier(column)} IS NOT NULL AND ${identifier(column)}<>''`
+          : `SELECT ${identifier(column)} FROM ${identifier(table)} WHERE ${identifier(column)} IS NOT NULL AND ${identifier(column)}<>''`;
+        const values = sql(query).split("\n").filter(Boolean);
         report.secrets.encryptedRows += values.length;
-        if (report.secrets.keyAvailable) for (const v of values) {
-          try { verifySecret(v, integrationKey); report.secrets.verified++; }
-          catch { report.secrets.failed++; }
+        if (report.secrets.keyAvailable) for (const row of values) {
+          try {
+            if (isUsersTotp) {
+              const tabIdx = row.indexOf("\t");
+              if (tabIdx <= 0) throw new Error("INVALID_ENCRYPTED_SECRET");
+              const rowId = row.slice(0, tabIdx);
+              const ciphertext = row.slice(tabIdx + 1);
+              verifySecret(ciphertext, integrationKeyMaterial, {
+                aad: `users:totpSecretEncrypted:${rowId}`,
+              });
+            } else {
+              verifySecret(row, integrationKeyMaterial);
+            }
+            report.secrets.verified++;
+          } catch { report.secrets.failed++; }
         }
       }
       if (/^(objectKey|originalKey|url|originalUrl|processedUrl|thumbnailUrl|thumbDataUrl|imageUrl|attachmentUrl|fileUrl)$/i.test(column)) {

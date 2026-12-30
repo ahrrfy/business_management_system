@@ -16,7 +16,8 @@ function isStrongBadgeSecret(raw: string | undefined): boolean {
 
 export function resolveBadgeKey(env: NodeJS.ProcessEnv = process.env): Buffer {
   const trimmed = env.JWT_SECRET?.trim();
-  if (env.NODE_ENV === "production") {
+  const isDevOrTest = env.NODE_ENV === "development" || env.NODE_ENV === "test";
+  if (!isDevOrTest) {
     if (!isStrongBadgeSecret(trimmed)) {
       throw new Error("BADGE_SECRET_MISSING_OR_WEAK_IN_PRODUCTION");
     }

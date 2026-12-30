@@ -2299,6 +2299,7 @@ export async function cancelIntent(
 export async function expireStaleIntents(
   tx: Tx,
   now: Date = new Date(),
+  branchId: number | null = null,
 ): Promise<{ expired: number; needsReview: number }> {
   // **EXECUTED مشمولةٌ عمداً:** نيّةٌ صدرت كل كروتها ثم هُجرت قبل تثبيت الفاتورة (أُغلق المتصفّح،
   // انقطعت الشبكة) هي أخطر الحالات — كروتٌ بيد الزبون بلا فاتورة. لا يجوز تركها معلّقةً للأبد.
@@ -2310,6 +2311,7 @@ export async function expireStaleIntents(
         inArray(digitalSaleIntents.status, ["PREPARED", "EXECUTING", "EXECUTED"]),
         notInArray(digitalSaleIntents.paymentMethod, ["GIFT", "PETTY_CASH"]),
         lt(digitalSaleIntents.expiresAt, now),
+        ...(branchId != null ? [eq(digitalSaleIntents.branchId, branchId)] : []),
       ),
     )
     .orderBy(asc(digitalSaleIntents.id))
@@ -2321,6 +2323,7 @@ export async function expireStaleIntents(
     const intentId = Number(s.id);
     const locked = await lockIntent(tx, intentId);
     if (
+      (branchId != null && Number(locked.branchId) !== branchId) ||
       !["PREPARED", "EXECUTING", "EXECUTED"].includes(locked.status) ||
       locked.expiresAt.getTime() >= now.getTime()
     ) {

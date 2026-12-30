@@ -5,7 +5,7 @@ import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { request as httpRequest } from "node:http";
 import { promisify } from "node:util";
-import { lstat, mkdir, mkdtemp, open, readFile, readdir, rename, rm, rmdir, stat, unlink, utimes, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, open, readFile, readdir, rename, rm, rmdir, stat, unlink, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
@@ -572,7 +572,7 @@ export async function startRestoreDrill(name: string) {
     const env: NodeJS.ProcessEnv = {};
     for (const key of ["PATH", "PATHEXT", "SystemRoot", "WINDIR", "COMSPEC", "ProgramFiles", "USERPROFILE",
       "HOME", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "TMPDIR", "DOCKER_CONFIG", "BACKUP_GPG_PASSPHRASE",
-      "INTEGRATIONS_ENCRYPTION_KEY"]) {
+      "INTEGRATIONS_ENCRYPTION_KEY", "INTEGRATIONS_ENCRYPTION_KEYRING"]) {
       if (process.env[key] !== undefined) env[key] = process.env[key];
     }
     const work = async () => {
@@ -684,15 +684,17 @@ const RESTORE_TICKET_ISSUER = "business-management-system";
 const RESTORE_TICKET_AUDIENCE = "restore-upload";
 const RESTORE_LOCK_STALE_MS = 5 * 60 * 1000;
 const RESTORE_LOCK_HEARTBEAT_MS = 60 * 1000;
-const RESTORE_LOCK_PATH = path.join(
-  tmpdir(),
-  `erp-restore-${createHash("sha256").update(process.cwd()).digest("hex").slice(0, 12)}.lock`,
-);
+
+export function restoreLockDir(env: NodeJS.ProcessEnv = process.env): string {
+  const configured = env.ERP_MAINTENANCE_LOCK_DIR?.trim();
+  return configured ? path.resolve(configured) : path.resolve(process.cwd(), ".runtime/locks");
+}
 
 /** Remove only old, exact restore artifacts left by a killed worker. */
 export async function sweepStaleRestoreArtifacts(now = Date.now()): Promise<number> {
   const base = tmpdir();
   const entries = await readdir(base).catch(() => [] as string[]);
+  const currentUid = typeof process.getuid === "function" ? process.getuid() : null;
   let removed = 0;
   for (const name of entries) {
     const isUploadDir = /^erp-restore-(?:upload|decrypted)-[A-Za-z0-9_-]+$/.test(name);
@@ -702,22 +704,41 @@ export async function sweepStaleRestoreArtifacts(now = Date.now()): Promise<numb
     if (path.dirname(target) !== path.resolve(base)) continue;
     const info = await lstat(target).catch(() => null);
     if (!info || info.isSymbolicLink() || now - info.mtimeMs < 24 * 60 * 60 * 1000) continue;
+    if (currentUid !== null && info.uid !== currentUid) continue;
     if (isUploadDir && !info.isDirectory()) continue;
     if (isUsedMarker && !info.isFile()) continue;
-    await rm(target, { recursive: isUploadDir, force: true });
-    removed += 1;
+    try {
+      await rm(target, { recursive: isUploadDir, force: true });
+      removed += 1;
+    } catch {
+      /* skip single entry failure so remaining legitimate artifacts still get cleaned */
+    }
   }
   return removed;
 }
 
-export function restoreLockPath(): string {
-  return RESTORE_LOCK_PATH;
+export function restoreLockPath(env: NodeJS.ProcessEnv = process.env): string {
+  return path.join(
+    restoreLockDir(env),
+    `erp-restore-${createHash("sha256").update(process.cwd()).digest("hex").slice(0, 12)}.lock`,
+  );
 }
 
 async function activeRestoreLease(): Promise<string | undefined> {
-  const info = await lstat(RESTORE_LOCK_PATH).catch(() => null);
-  if (!info?.isFile() || info.size > 1024 || Date.now() - info.mtimeMs > RESTORE_LOCK_STALE_MS) return undefined;
-  return (await readFile(RESTORE_LOCK_PATH, "utf8").catch(() => "")).split("\n", 1)[0] || undefined;
+  const lockPath = restoreLockPath();
+  const info = await lstat(lockPath).catch(() => null);
+  const currentUid = typeof process.getuid === "function" ? process.getuid() : null;
+  if (
+    !info ||
+    info.isSymbolicLink() ||
+    !info.isFile() ||
+    info.size > 1024 ||
+    (currentUid !== null && info.uid !== currentUid) ||
+    Date.now() - info.mtimeMs > RESTORE_LOCK_STALE_MS
+  ) {
+    return undefined;
+  }
+  return (await readFile(lockPath, "utf8").catch(() => "")).split("\n", 1)[0] || undefined;
 }
 
 export class RestoreUploadValidationError extends Error {
@@ -894,15 +915,28 @@ export async function quarantineUploadStream(input: Readable, expectedBytes: num
 
 /** قفل ذري مشترك بين عمال PM2؛ يمنع استعادتي قاعدة متزامنتين. */
 export async function acquireRestoreLock(): Promise<() => Promise<void>> {
+  const lockDir = restoreLockDir();
+  await mkdir(lockDir, { recursive: true, mode: 0o700 });
+  const dirInfo = await lstat(lockDir);
+  if (!dirInfo.isDirectory() || dirInfo.isSymbolicLink()) {
+    throw new RestoreUploadValidationError("مجلد قفل الصيانة غير آمن.");
+  }
+  if (typeof process.getuid === "function" && dirInfo.uid !== process.getuid()) {
+    throw new RestoreUploadValidationError("مجلد قفل الصيانة غير مملوك للعملية الحالية.");
+  }
+  if (process.platform !== "win32" && (dirInfo.mode & 0o777) !== 0o700) {
+    await chmod(lockDir, 0o700);
+  }
+  const lockPath = restoreLockPath();
   const owner = `${process.pid}:${randomUUID()}`;
   const acquire = async () => {
     try {
-      return await open(RESTORE_LOCK_PATH, "wx", 0o600);
+      return await open(lockPath, "wx", 0o600);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      const lockStat = await stat(RESTORE_LOCK_PATH).catch(() => null);
+      const lockStat = await lstat(lockPath).catch(() => null);
       if (lockStat && Date.now() - lockStat.mtimeMs > RESTORE_LOCK_STALE_MS) {
-        console.error(`Stale restore lock requires operator review: ${RESTORE_LOCK_PATH}`);
+        console.error(`Stale restore lock requires operator review: ${lockPath}`);
         // لا نحذف قفلاً stale من داخل طلب ويب: unlink+open بلا CAS يسمح لطلبين متزامنين
         // بحذف قفل بعضهما. موت العملية حالة نادرة ويُعالجها المشغّل بإزالة الملف بعد التحقق
         // من عدم وجود restore، بينما السلامة هنا تفشل مغلقة دائماً.
@@ -920,15 +954,15 @@ export async function acquireRestoreLock(): Promise<() => Promise<void>> {
   // بطيء يتجاوز ساعات لا يُحذف قفله، بينما قفل عملية ماتت يُسترد بعد دقائق قليلة.
   const heartbeat = setInterval(() => {
     const now = new Date();
-    void utimes(RESTORE_LOCK_PATH, now, now).catch(() => {});
+    void utimes(lockPath, now, now).catch(() => {});
   }, RESTORE_LOCK_HEARTBEAT_MS);
   heartbeat.unref();
   const releaseRestore = async () => {
     clearInterval(heartbeat);
     // إن استعاد عامل آخر قفلاً قديماً فلا يحق للمالك القديم حذف القفل الجديد عند انتهائه.
-    const currentOwner = (await readFile(RESTORE_LOCK_PATH, "utf8").catch(() => "")).split("\n", 1)[0];
+    const currentOwner = (await readFile(lockPath, "utf8").catch(() => "")).split("\n", 1)[0];
     if (currentOwner !== owner) return;
-    await unlink(RESTORE_LOCK_PATH).catch(() => {});
+    await unlink(lockPath).catch(() => {});
   };
   // حاجز تزامن مع `.retention.lock` يمنع أي تدوير أو حذف جارٍ من إزالة ملف الاستعادة بعد التحقق منه.
   const bDir = backupsDir();

@@ -130,8 +130,16 @@ describe("cryptoService — AES-256-GCM", () => {
     const rotatedV2 = encryptSecret("new-secret", { aad: "users:totpSecretEncrypted:42" })!;
     expect(rotatedV2.startsWith("v2:k2:")).toBe(true);
     expect(decryptSecret(rotatedV2, { aad: "users:totpSecretEncrypted:42" })).toBe("new-secret");
-    // Legacy v1 remains readable even when caller supplies AAD context
-    expect(decryptSecret(legacyV1, { aad: "users:totpSecretEncrypted:42" })).toBe("legacy-v1-secret");
+    // Strict AAD is now the fail-closed default when caller supplies AAD context
+    expect(() => decryptSecret(legacyV1, { aad: "users:totpSecretEncrypted:42" })).toThrow();
+    // Legacy v1 remains readable when caller explicitly opts into legacy migration fallback
+    expect(
+      decryptSecret(legacyV1, {
+        aad: "users:totpSecretEncrypted:42",
+        allowLegacyEmptyAad: true,
+      }),
+    ).toBe("legacy-v1-secret");
+    expect(decryptSecret(legacyV1)).toBe("legacy-v1-secret");
   });
 
   it("CRYPTO-02: يرفض مفتاح base64 مشوّه يحتوي محارف غير صالحة", () => {

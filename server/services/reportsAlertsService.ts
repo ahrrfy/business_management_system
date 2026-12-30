@@ -92,10 +92,12 @@ const managementAlertsCache = createTtlCache<string, ManagementAlertsResult>({
 export async function getManagementAlerts(opts: {
   branchId?: number;
   isAdmin?: boolean;
+  includeCost?: boolean;
 }): Promise<ManagementAlertsResult> {
   // الاختبارات تتحقّق من محتوى التنبيهات بعد كتاباتها مباشرةً — الكاش يعمى عنها.
   if (process.env.NODE_ENV === "test") return computeManagementAlerts(opts);
-  const key = financialAlertsCacheKey(`${opts.branchId ?? 0}:${opts.isAdmin === true}`);
+  const includeCost = opts.includeCost !== false;
+  const key = financialAlertsCacheKey(`${opts.branchId ?? 0}:${opts.isAdmin === true}:${includeCost}`);
   return managementAlertsCache.get(key, () => computeManagementAlerts(opts));
 }
 
@@ -128,11 +130,13 @@ async function runTasksWithConcurrencyLimit<T extends readonly (() => Promise<un
 async function computeManagementAlerts(opts: {
   branchId?: number;
   isAdmin?: boolean;
+  includeCost?: boolean;
 }): Promise<ManagementAlertsResult> {
   const db = getDb();
   const generatedAt = new Date().toISOString();
   if (!db) return { alerts: [], generatedAt, sourceErrors: ["database"] };
   const branchId = opts.branchId;
+  const includeCost = opts.includeCost !== false;
   const branchInv = branchId ? sql`AND i.branchId = ${branchId}` : sql``;
   const branchWo = branchId ? sql`AND wo.branchId = ${branchId}` : sql``;
   const branchShift = branchId ? sql`AND s.branchId = ${branchId}` : sql``;
@@ -322,50 +326,54 @@ async function computeManagementAlerts(opts: {
     null,
   );
 
-  // ── (و) ذمم الموردين الدائنة (لنا عليهم نقد مستحقّ) — رصيد موجب ──
-  const apP = safe(
-    "supplierPayables",
-    () => getAPAging({ branchId, limit: 10_000 }).then((rows) => {
-      // Preserve the company-wide decision's canonical supplier balance while
-      // using branch-attributable PO ledger balances for a scoped manager.
-      // Supplier.currentBalance has no branch dimension and must never be
-      // serialized into a branch-scoped alert.
-      const amountOf = (row: (typeof rows)[number]) =>
-        money(branchId == null ? row.currentBalance : row.unpaidTotal);
-      const payable = rows.filter((row) => amountOf(row).gt(0));
-      const total = payable.reduce((sum, row) => sum.plus(amountOf(row)), money(0));
-      return [[{ cnt: payable.length, total: toDbMoney(total) }]];
-    }),
-    null,
-  );
+  // ── (و) ذمم الموردين الدائنة (لنا عليهم نقد مستحقّ) — رصيد موجب (مقيّدة بصلاحية التكلفة) ──
+  const apP = includeCost
+    ? safe(
+        "supplierPayables",
+        () => getAPAging({ branchId, limit: 10_000 }).then((rows) => {
+          // Preserve the company-wide decision's canonical supplier balance while
+          // using branch-attributable PO ledger balances for a scoped manager.
+          // Supplier.currentBalance has no branch dimension and must never be
+          // serialized into a branch-scoped alert.
+          const amountOf = (row: (typeof rows)[number]) =>
+            money(branchId == null ? row.currentBalance : row.unpaidTotal);
+          const payable = rows.filter((row) => amountOf(row).gt(0));
+          const total = payable.reduce((sum, row) => sum.plus(amountOf(row)), money(0));
+          return [[{ cnt: payable.length, total: toDbMoney(total) }]];
+        }),
+        null,
+      )
+    : async () => null;
 
-  // ── (ز) مخزون راكد بقيمة عالية (لا بيع منذ ٩٠ يوماً، رصيد موجب) ──
+  // ── (ز) مخزون راكد بقيمة عالية (لا بيع منذ ٩٠ يوماً، رصيد موجب — مقيّد بصلاحية التكلفة) ──
   const branchStk = branchId ? sql`AND bs.branchId = ${branchId}` : sql``;
   const branchSale = branchId ? sql`AND i.branchId = ${branchId}` : sql``;
-  const deadP = safe(
-    "deadStock",
-    () => db.execute(sql`
-      SELECT COUNT(*) AS cnt, CAST(COALESCE(SUM(t.val), 0) AS CHAR) AS total
-      FROM (
-        SELECT v.id, COALESCE(stk.qty, 0) * v.costPrice AS val
-        FROM productVariants v
-        LEFT JOIN (
-          SELECT bs.variantId, SUM(bs.quantity) AS qty
-          FROM branchStock bs WHERE 1 = 1 ${branchStk} GROUP BY bs.variantId
-        ) stk ON stk.variantId = v.id
-        LEFT JOIN (
-          SELECT ii.variantId, MAX(i.invoiceDate) AS lastSale
-          FROM invoiceItems ii
-          JOIN invoices i ON i.id = ii.invoiceId AND i.invoiceStatus NOT IN ('CANCELLED', 'RETURNED') ${branchSale}
-          GROUP BY ii.variantId
-        ) sa ON sa.variantId = v.id
-        WHERE v.isActive = TRUE AND COALESCE(stk.qty, 0) > 0
-          AND (sa.lastSale IS NULL OR DATEDIFF(UTC_DATE(), DATE(sa.lastSale)) >= 90)
-      ) t
-      WHERE t.val > 0
-    `),
-    null,
-  );
+  const deadP = includeCost
+    ? safe(
+        "deadStock",
+        () => db.execute(sql`
+          SELECT COUNT(*) AS cnt, CAST(COALESCE(SUM(t.val), 0) AS CHAR) AS total
+          FROM (
+            SELECT v.id, COALESCE(stk.qty, 0) * v.costPrice AS val
+            FROM productVariants v
+            LEFT JOIN (
+              SELECT bs.variantId, SUM(bs.quantity) AS qty
+              FROM branchStock bs WHERE 1 = 1 ${branchStk} GROUP BY bs.variantId
+            ) stk ON stk.variantId = v.id
+            LEFT JOIN (
+              SELECT ii.variantId, MAX(i.invoiceDate) AS lastSale
+              FROM invoiceItems ii
+              JOIN invoices i ON i.id = ii.invoiceId AND i.invoiceStatus NOT IN ('CANCELLED', 'RETURNED') ${branchSale}
+              GROUP BY ii.variantId
+            ) sa ON sa.variantId = v.id
+            WHERE v.isActive = TRUE AND COALESCE(stk.qty, 0) > 0
+              AND (sa.lastSale IS NULL OR DATEDIFF(UTC_DATE(), DATE(sa.lastSale)) >= 90)
+          ) t
+          WHERE t.val > 0
+        `),
+        null,
+      )
+    : async () => null;
 
   // ── (ط) رقيب الشذوذ — مؤشرات آخر ٧ أيام (دون الكلفة/خصومات/مرتجعات/عجوزات/عكوس/تسلسل) ──
   const anomalyP = (() => {
@@ -506,7 +514,7 @@ async function computeManagementAlerts(opts: {
   if (anomalyRes) {
     const k = anomalyRes.kpis;
 
-    if (k.belowCostLines > 0) {
+    if (includeCost && k.belowCostLines > 0) {
       alerts.push({
         key: "radar-below-cost",
         severity: "critical",

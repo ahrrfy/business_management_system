@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { canViewDrawerCash } from "@shared/workOrderControlAuthority";
 import { positiveMoneyString, positiveRateString } from "../lib/schemas";
 import { listActiveBranches } from "../services/branchService";
 import {
@@ -67,7 +68,9 @@ export const supplierPaymentsRouter = router({
   cashSources: supplierPaymentsSharedQueueProcedure
     .input(z.object({ branchId: z.number().int().positive() }))
     .query(({ input, ctx }) =>
-      listSupplierPaymentCashSources(input.branchId, actor(ctx), { includeBalances: true }),
+      listSupplierPaymentCashSources(input.branchId, actor(ctx), {
+        includeBalances: canViewDrawerCash(ctx.user),
+      }),
     ),
   requestPayment: purchasesManagerProcedure
     .input(

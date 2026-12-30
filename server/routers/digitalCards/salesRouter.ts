@@ -300,9 +300,10 @@ export const salesRouter = router({
       withTx((tx) => reviewResolutionService.rejectResolution(tx, input, { ...actorOf(ctx), operationAuthority: routeOperationAuthority(ctx.user, "digitalCards.sales.rejectReviewResolution") }))),
 
   /** كنّاس النيّات المهجورة — يُشغّله المدير يدوياً حتى تُجدوَل مهمّة دورية. */
-  expireStale: digitalCardsManagerProcedure.mutation(async () =>
-    withTx((tx) => intentService.expireStaleIntents(tx)),
-  ),
+  expireStale: digitalCardsManagerProcedure.mutation(async ({ ctx }) => {
+    const scopedBranchId = scopedBranchOf(ctx);
+    return withTx((tx) => intentService.expireStaleIntents(tx, new Date(), scopedBranchId));
+  }),
 
   /* شطب النيّة العالقة (هجرة 0129): الطلب بلا أثرٍ ماليّ، وكلّ الأثر في الاعتماد
    * الذي يفرض SOD (طالب ≠ معتمِد). الثلاثة مديريّة. */

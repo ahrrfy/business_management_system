@@ -6,7 +6,7 @@
 #    inventoryMovements drift checks and binlog-coordinate skip when idle.
 # 3. Applies MySQL 8.0 NVMe/observability tuning (innodb_flush_method=O_DIRECT persisted,
 #    innodb_io_capacity=2000, innodb_io_capacity_max=4000, innodb_lock_wait_timeout=10,
-#    slow_query_log=ON, long_query_time=0.5, and performance_schema SELECT grant).
+#    slow_query_log=ON, and long_query_time=0.5).
 # 4. Fixes alroya-mdns-alias.service crash loop and raises alroya-binlog-archiver MemoryHigh.
 # 5. Installs standalone root-owned /usr/local/libexec/alroya/media-db-audit/outbox_contract_verifier.py
 #    and verifies alroya-r2-reconcile.service.
@@ -421,9 +421,6 @@ SET PERSIST innodb_lock_wait_timeout = 10;
 SET PERSIST long_query_time = 0.5;
 SET PERSIST slow_query_log = ON;
 SET PERSIST_ONLY innodb_flush_method = 'O_DIRECT';
-SET SESSION sql_log_bin = 0;
-GRANT SELECT ON `performance_schema`.* TO 'erp_app'@'%';
-FLUSH PRIVILEGES;
 SQL
 )"
 

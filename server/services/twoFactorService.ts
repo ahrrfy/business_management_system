@@ -118,7 +118,7 @@ export async function confirmTwoFactorSetup(userId: number, code: string): Promi
     }
     let secret: string | null = null;
     try {
-      secret = decryptSecret(u.totpSecretEncrypted, { aad: totpSecretAad(userId) });
+      secret = decryptSecret(u.totpSecretEncrypted, { aad: totpSecretAad(userId), strictAad: true });
     } catch {
       throw new TRPCError({ code: "PRECONDITION_FAILED", message: CRYPTO_NOT_READY_MSG });
     }
@@ -146,7 +146,7 @@ export async function consumeTotpCode(userId: number, code: string): Promise<boo
     if (!u?.totpEnabledAt || !u.totpSecretEncrypted) return false;
     let secret: string | null = null;
     try {
-      secret = decryptSecret(u.totpSecretEncrypted, { aad: totpSecretAad(userId) });
+      secret = decryptSecret(u.totpSecretEncrypted, { aad: totpSecretAad(userId), strictAad: true });
     } catch (e) {
       // #18 (تدقيق التثبيت): كان فشل فكّ التشفير (مفتاح مفقود/مُدوَّر) يُعامَل كرمز خاطئ ⇒ يُسجَّل
       // كمحاولة دخول فاشلة يقفل الحساب بعد ٥ محاولات — كلّ مستخدمي 2FA يُقفَلون خارج حساباتهم لعطلٍ

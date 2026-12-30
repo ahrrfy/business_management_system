@@ -5,7 +5,7 @@ import { z } from "zod";
 import { nonNegMoneyString } from "../../lib/schemas";
 import { offeringService, pricingService } from "../../services/digitalCards";
 import { withTx } from "../../services/tx";
-import { digitalCardsAdminReadProcedure, digitalCardsManagerProcedure, router } from "../../trpc";
+import { canSeeCostForUser, digitalCardsAdminReadProcedure, digitalCardsManagerProcedure, router } from "../../trpc";
 import { actorOf, idInput, requireDb, scopedBranchOf } from "./shared";
 
 const offeringTypeEnum = z.enum(["TELECOM_CARD", "GLOBAL_CARD", "EDUCATIONAL_SUBSCRIPTION", "OTHER"]);
@@ -32,16 +32,31 @@ export const offeringsRouter = router({
     )
     .query(async ({ input, ctx }) => {
       const scoped = scopedBranchOf(ctx);
-      return offeringService.listOfferings(requireDb(), {
+      const rows = await offeringService.listOfferings(requireDb(), {
         ...(input ?? {}),
         ...(scoped != null ? { branchId: scoped } : {}),
       });
+      if (canSeeCostForUser(ctx.user)) return rows;
+      return rows.map((r) => ({
+        ...r,
+        fixedMargin: null as unknown as string,
+        marginPercent: null as unknown as string,
+        minimumMargin: null as unknown as string,
+      }));
     }),
 
   get: digitalCardsAdminReadProcedure
     .input(idInput)
-    .query(async ({ input, ctx }) =>
-      offeringService.getOffering(requireDb(), input.id, scopedBranchOf(ctx))),
+    .query(async ({ input, ctx }) => {
+      const row = await offeringService.getOffering(requireDb(), input.id, scopedBranchOf(ctx));
+      if (canSeeCostForUser(ctx.user)) return row;
+      return {
+        ...row,
+        fixedMargin: null as unknown as string,
+        marginPercent: null as unknown as string,
+        minimumMargin: null as unknown as string,
+      };
+    }),
 
   create: digitalCardsManagerProcedure
     .input(

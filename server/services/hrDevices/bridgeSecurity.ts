@@ -208,7 +208,7 @@ export function productionSecurityFailure(
   config: BridgeSecurityConfig,
   env: NodeJS.ProcessEnv = process.env,
 ): string | null {
-  if (env.NODE_ENV !== "production") return null;
+  if (env.NODE_ENV === "development" || env.NODE_ENV === "test") return null;
   const globalNetworkFailure = bridgeNetworkPolicyFailure(config.allowlist);
   if (globalNetworkFailure) return globalNetworkFailure;
   if (config.sharedSecret && !isStrongBridgeSecret(config.sharedSecret)) {
@@ -300,7 +300,7 @@ export function isRemoteAllowed(
 }
 
 export function constantTimeSecretEquals(actual: string, expected: string): boolean {
-  if (!expected) return true;
+  if (!expected || !actual) return false;
   const actualDigest = createHash("sha256").update(actual).digest();
   const expectedDigest = createHash("sha256").update(expected).digest();
   return timingSafeEqual(actualDigest, expectedDigest);
@@ -338,7 +338,7 @@ export function isRequestAuthorized(
 ): boolean {
   return (
     isRemoteAllowed(req.socket.remoteAddress, config.allowlist, learnedOrigins) &&
-    constantTimeSecretEquals(requestSecret(req), config.sharedSecret)
+    (!config.sharedSecret || constantTimeSecretEquals(requestSecret(req), config.sharedSecret))
   );
 }
 
@@ -423,22 +423,50 @@ export function enabledDeviceIdentityFailure(
 /** عدّاد نافذة ثابتة محلي للعملية؛ جسر الحضور عملية واحدة، لذلك لا يوجد تباعد بين العمّال. */
 export class PerIpRateLimiter {
   private readonly entries = new Map<string, { windowStartedAt: number; count: number }>();
+  private readonly maxEntries: number;
+  private lastSweepAt: number | null = null;
 
-  constructor(private readonly limit: number, private readonly windowMs = 60_000) {}
+  constructor(
+    private readonly limit: number,
+    private readonly windowMs = 60_000,
+    maxEntries = 10_000,
+  ) {
+    this.maxEntries = Math.max(1, Math.floor(maxEntries));
+  }
+
+  private sweepExpired(now: number): void {
+    if (this.lastSweepAt !== null && now - this.lastSweepAt < this.windowMs) return;
+    this.lastSweepAt = now;
+    this.entries.forEach((entry, key) => {
+      if (now - entry.windowStartedAt >= this.windowMs) {
+        this.entries.delete(key);
+      }
+    });
+  }
 
   allow(address: string | undefined, now = Date.now()): boolean {
     const ip = normalizeRemoteAddress(address) || "unknown";
-    if (this.entries.size > 10_000) {
-      for (const [key, entry] of Array.from(this.entries)) {
-        if (now - entry.windowStartedAt >= this.windowMs) this.entries.delete(key);
-      }
+    if (this.entries.size >= this.maxEntries) {
+      this.sweepExpired(now);
     }
     const current = this.entries.get(ip);
     if (!current || now - current.windowStartedAt >= this.windowMs) {
+      if (current) {
+        this.entries.delete(ip);
+      } else if (this.entries.size >= this.maxEntries) {
+        const oldestKey = this.entries.keys().next().value;
+        if (oldestKey !== undefined) this.entries.delete(oldestKey);
+      }
       this.entries.set(ip, { windowStartedAt: now, count: 1 });
-      return true;
+      return 1 <= this.limit;
     }
     current.count += 1;
+    this.entries.delete(ip);
+    this.entries.set(ip, current);
     return current.count <= this.limit;
+  }
+
+  get size(): number {
+    return this.entries.size;
   }
 }

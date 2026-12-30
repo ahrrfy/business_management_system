@@ -5,6 +5,7 @@ import {
 } from "../../shared/deliveryWorkflow";
 import { nonNegMoneyString, positiveMoneyString } from "../lib/schemas";
 import {
+  canSeeCostForUser,
   deliveryCashierProcedure,
   deliveryReadProcedure,
   storeManagerProcedure,
@@ -85,7 +86,11 @@ export const deliveryWorkflowRouter = router({
     .mutation(({ input, ctx }) => retryOnDeadlock(() => settlePartialDeliveryOutcome(input, actorOf(ctx)))),
   listCustodyReviews: deliveryReadProcedure
     .input(z.object({ consignmentId: z.number().int().positive() }))
-    .query(({ input, ctx }) => listConsignmentCustodyReviewItems(input.consignmentId, actorOf(ctx))),
+    .query(({ input, ctx }) =>
+      listConsignmentCustodyReviewItems(input.consignmentId, actorOf(ctx), {
+        includeCost: canSeeCostForUser(ctx.user),
+      }),
+    ),
   resolveCustodyReview: storeManagerProcedure
     .input(
       z.object({

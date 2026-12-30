@@ -17,9 +17,7 @@ on:
         default: "main"
         type: string
 
-permissions:
-  contents: write
-  pull-requests: write
+permissions: {}
 
 concurrency:
   group: ci-autofix-${{ github.event.pull_request.number || github.event.inputs.ref }}
@@ -28,6 +26,8 @@ concurrency:
 jobs:
   autofix:
     name: Apply deterministic CI fixes
+    permissions:
+      contents: write
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'pull_request_target' &&

@@ -90,8 +90,15 @@ export async function autoSettleCustomerAccountTx(
   tx: Tx,
   customerId: number,
   actor: Actor,
-  options?: { excludeInvoiceIds?: number[] },
+  options?: { excludeInvoiceIds?: number[]; branchId?: number },
 ): Promise<AutoSettleCustomerResult> {
+  const scopedBranchId =
+    options?.branchId != null &&
+    Number.isSafeInteger(options.branchId) &&
+    options.branchId > 0
+      ? options.branchId
+      : undefined;
+
   // 1) قفل الفواتير المفتوحة أولاً بترتيب معرفاتها (invoices -> customers)
   // لمنع تعارض الأقفال التبادلي (ABBA deadlock) مع مسارات سداد الفواتير وسندات القبض المخصصة
   const openInvoices = await tx
@@ -101,6 +108,7 @@ export async function autoSettleCustomerAccountTx(
       and(
         eq(invoices.customerId, customerId),
         sql`${invoices.status} IN ('PENDING', 'PARTIALLY_PAID')`,
+        ...(scopedBranchId != null ? [eq(invoices.branchId, scopedBranchId)] : []),
       ),
     )
     .orderBy(asc(invoices.id))
@@ -334,7 +342,15 @@ export async function autoSettleCustomerAccountTx(
   const trackedCredit = await customerReceiptCreditTotalTx(tx, customerId);
   const allBranchScopes = await computeCustomerBranchScopeTx(tx, {
     customerIds: [customerId],
+    ...(scopedBranchId != null ? { branchId: scopedBranchId } : {}),
   });
+  const scopedBranchLedger =
+    scopedBranchId != null
+      ? allBranchScopes.get(`${customerId}:${scopedBranchId}`)
+      : undefined;
+  const effectiveAccountCredit = scopedBranchLedger
+    ? Decimal.max(totalOpenInvoiceRemaining.minus(scopedBranchLedger.branchLedgerNet), 0)
+    : accountCredit;
   let verifiedHistoricalPool = money(0);
   for (const sc of Array.from(allBranchScopes.values())) {
     verifiedHistoricalPool = verifiedHistoricalPool.plus(
@@ -342,14 +358,14 @@ export async function autoSettleCustomerAccountTx(
     );
   }
   let legacyCredit = Decimal.min(
-    Decimal.max(0, accountCredit.minus(trackedCredit)),
+    Decimal.max(0, effectiveAccountCredit.minus(trackedCredit)),
     verifiedHistoricalPool,
   );
   const deliveryBlocked = await activeDeliveryInvoiceIdsTx(tx, openInvoices.map(inv => inv.id));
   for (const excludedId of options?.excludeInvoiceIds ?? []) {
     deliveryBlocked.add(Number(excludedId));
   }
-  if (accountCredit.gt(0) || trackedCredit.gt(0)) {
+  if (effectiveAccountCredit.gt(0) || trackedCredit.gt(0)) {
     for (const inv of openInvoices) {
       if (isDeadInvoice(inv) || deliveryBlocked.has(inv.id)) continue;
 
@@ -394,7 +410,7 @@ export async function autoSettleCustomerAccountTx(
 
       let interbranchApplied = money(0);
       let neededLeft = Decimal.max(0, needed.minus(sameBranchAllocate));
-      if (neededLeft.gt(0) && legacyCredit.gt(0) && inv.branchId != null) {
+      if (scopedBranchId == null && neededLeft.gt(0) && legacyCredit.gt(0) && inv.branchId != null) {
         const liveScopes = await computeCustomerBranchScopeTx(tx, {
           customerIds: [customerId],
         });
@@ -473,6 +489,7 @@ export async function autoSettleCustomerAccountTx(
         partiallySettledInvoicesCount: partiallySettledCount,
         totalSettledAmount: toDbMoney(totalSettled),
         settledInvoiceNumbers,
+        ...(scopedBranchId != null ? { branchId: scopedBranchId } : {}),
       },
     });
   }
