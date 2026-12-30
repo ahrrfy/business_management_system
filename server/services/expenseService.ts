@@ -1,6 +1,6 @@
 import { lockEconomicInventoryScope, readEconomicVariant } from "./inventory/economicOwnership";
 import { TRPCError } from "@trpc/server";
-import { assertOperationAuthorityTx } from "./authorization/operationAuthority";
+import { assertOperationAuthorityTx, loadOperationUserTx } from "./authorization/operationAuthority";
 import {
   loadCurrentOperationalAuthorityTx,
   type CurrentOperationalAuthority,
@@ -979,20 +979,12 @@ export async function createExpense(input: CreateExpenseInput, actor: Actor) {
         );
       }
       if ((input.source ?? "CASH") === "DIGITAL") {
-        const [currentAuth] = await tx
-          .select({
-            role: users.role,
-            isOwner: users.isOwner,
-            permissionsOverride: users.permissionsOverride,
-          })
-          .from(users)
-          .where(eq(users.id, actor.userId))
-          .limit(1);
+        const currentAuth = await loadOperationUserTx(tx, actor.userId);
         if (
-          !currentAuth?.isOwner &&
+          !currentAuth.isOwner &&
           !canIssueDigitalGiftOrExpense(
-            currentAuth?.role ?? "user",
-            (currentAuth?.permissionsOverride as PermissionMap | null) ?? null,
+            currentAuth.role,
+            currentAuth.permissionsOverride as PermissionMap | null,
           )
         ) {
           throw new TRPCError({
@@ -1215,20 +1207,12 @@ export async function createExpense(input: CreateExpenseInput, actor: Actor) {
     // INSERT المفتاح. القراءة الجديدة بعد rollback تحوّله إلى replay إن كان الأول قد التزم.
     const replay = await withTx(async (tx) => {
       if ((input.source ?? "CASH") === "DIGITAL") {
-        const [currentAuth] = await tx
-          .select({
-            role: users.role,
-            isOwner: users.isOwner,
-            permissionsOverride: users.permissionsOverride,
-          })
-          .from(users)
-          .where(eq(users.id, actor.userId))
-          .limit(1);
+        const currentAuth = await loadOperationUserTx(tx, actor.userId);
         if (
-          !currentAuth?.isOwner &&
+          !currentAuth.isOwner &&
           !canIssueDigitalGiftOrExpense(
-            currentAuth?.role ?? "user",
-            (currentAuth?.permissionsOverride as PermissionMap | null) ?? null,
+            currentAuth.role,
+            currentAuth.permissionsOverride as PermissionMap | null,
           )
         ) {
           throw new TRPCError({

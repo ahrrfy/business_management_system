@@ -8,7 +8,7 @@ import Decimal from "decimal.js";
 import { and, eq, inArray } from "drizzle-orm";
 import { branches, customers, giftCampaigns, giftVoucherLines, giftVouchers, products, productVariants } from "../../../drizzle/schema";
 import { appErrorMessage } from "@shared/errors";
-import { canIssueDigitalGiftOrExpense } from "@shared/permissions";
+import { canIssueDigitalGiftOrExpense, type PermissionMap } from "@shared/permissions";
 import type { Tx } from "../../db";
 import { extractInsertId } from "../../lib/insertId";
 import { applyMovement, applyValuedInboundMovement, convertToBaseQuantity, isBundleVariant, isServiceVariant } from "../inventoryService";
@@ -472,7 +472,14 @@ export async function createDigitalOutboundGift(
   }
 
   const result = await withTx(async (tx) => {
-    if (!actor.isOwner && !canIssueDigitalGiftOrExpense(actor.role)) {
+    const currentAuth = await loadOperationUserTx(tx, actor.userId);
+    if (
+      !currentAuth.isOwner &&
+      !canIssueDigitalGiftOrExpense(
+        currentAuth.role,
+        currentAuth.permissionsOverride as PermissionMap | null,
+      )
+    ) {
       throw new TRPCError({
         code: "FORBIDDEN",
         message: appErrorMessage({
