@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import {
   buildDigitalBlocks, digitalCheckoutReceiptLines, digitalDetailLines, maskPhone, type DigitalReceiptDetail,
@@ -147,6 +148,7 @@ describe("ش١٠ — معيار الخروج: نفس البيانات في ال�
 });
 
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import {
   computeSubscriptionExpiryBaghdad,
   fetchDigitalReceiptDetails,
@@ -572,7 +574,7 @@ describe("الحزمة 6 — هاتف الطالب العراقي وبحث وس�
 
   it("يثبت تسميات عربية طبيعية لصلاحيات digitalCards.* في قاموس المولّد بدلاً من الترجمة الآلية الركيكة", () => {
     const generatorSrc = readFileSync(
-      new URL("../../../../scripts/generate-operation-permissions.mjs", import.meta.url),
+      resolve(process.cwd(), "scripts/generate-operation-permissions.mjs"),
       "utf8",
     );
     expect(generatorSrc).toContain(
@@ -788,8 +790,6 @@ describe("الحزمة 6 — هاتف الطالب العراقي وبحث وس�
   });
 });
 
-// @ts-expect-error jsdom ships without bundled TypeScript declarations in workspace
-import { JSDOM } from "jsdom";
 import React, { act } from "react";
 import type { Root } from "react-dom/client";
 import { afterAll, afterEach, beforeAll, beforeEach, vi } from "vitest";
@@ -1134,56 +1134,31 @@ describe("الجولة الثانية (Round 2 UX) — تعريب رمز الك�
   });
 
   describe("فحص DOM الفعلي لمكوّني StudentDetailsDialog وDigitalCardsPickerDialog", () => {
-    let dom: JSDOM;
     let createRootFn: typeof import("react-dom/client")["createRoot"];
     let host: HTMLDivElement;
     let root: Root;
-    const savedGlobals = new Map<string, PropertyDescriptor | undefined>();
-    const injectedKeys: string[] = [];
+    let prevReact: unknown;
+    let prevActEnv: unknown;
 
     beforeAll(async () => {
-      dom = new JSDOM("<!doctype html><html><body></body></html>", {
-        url: "http://localhost/",
-      });
-      const skip = new Set(["undefined", "NaN", "Infinity", "globalThis", "URL", "URLSearchParams"]);
-      for (const key of Object.getOwnPropertyNames(dom.window)) {
-        if (skip.has(key)) continue;
-        if (
-          !(key in globalThis) ||
-          [
-            "window",
-            "document",
-            "navigator",
-            "Event",
-            "CustomEvent",
-            "EventTarget",
-          ].includes(key)
-        ) {
-          savedGlobals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
-          injectedKeys.push(key);
-          Object.defineProperty(globalThis, key, {
-            configurable: true,
-            writable: true,
-            value: (dom.window as any)[key],
-          });
-        }
-      }
+      prevReact = (globalThis as any).React;
+      prevActEnv = (globalThis as any).IS_REACT_ACT_ENVIRONMENT;
       (globalThis as any).React = React;
       (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
       ({ createRoot: createRootFn } = await import("react-dom/client"));
     });
 
     afterAll(() => {
-      dom.window.close();
-      for (const key of injectedKeys) {
-        const prev = savedGlobals.get(key);
-        if (prev) {
-          Object.defineProperty(globalThis, key, prev);
-        } else {
-          delete (globalThis as any)[key];
-        }
+      if (prevReact === undefined) {
+        delete (globalThis as any).React;
+      } else {
+        (globalThis as any).React = prevReact;
       }
-      savedGlobals.clear();
+      if (prevActEnv === undefined) {
+        delete (globalThis as any).IS_REACT_ACT_ENVIRONMENT;
+      } else {
+        (globalThis as any).IS_REACT_ACT_ENVIRONMENT = prevActEnv;
+      }
     });
 
     beforeEach(() => {
