@@ -22,4 +22,4 @@ reason = "picomatch 4.0.7 is currently the latest version on npm with no upstrea
 [[IgnoredVulns]]
 id = "GHSA-c6wh-w8c3-cv3g"
 ignoreUntil = 2027-02-28
-reason = "all glob >=9 consumers are pinned to 14.0.6; remaining legacy glob@7.2.3 is reached via archiver@8.0.0->archiver-utils@3.0.4, exceljs@4.4.0->archiver@5.3.2->archiver-utils@2.1.0, and rimraf@2 (CJS v7 callback API) on repository/stream-controlled paths only (no untrusted archiver.glob calls) and cannot be major-overridden to ESM v14 without breaking archiver/exceljs"
+reason = "all glob >=9 consumers are pinned to 15.0.20; remaining legacy glob@7.2.3 is reached via archiver@8.0.0->archiver-utils@3.0.4, exceljs@4.4.0->archiver@5.3.2->archiver-utils@2.1.0, and rimraf@2 (CJS v7 callback API) on repository/stream-controlled paths only (no untrusted archiver.glob calls) and cannot be major-overridden to ESM v15 without breaking archiver/exceljs"

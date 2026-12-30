@@ -6,6 +6,20 @@ import { describe, expect, it } from "vitest";
 const read = (path: string) =>
   readFileSync(resolve(process.cwd(), path), "utf8");
 
+const isAtLeastSemver = (
+  raw: string,
+  minMajor: number,
+  minMinor: number,
+  minPatch: number,
+) => {
+  const m = /^(\d+)\.(\d+)\.(\d+)/.exec(raw);
+  if (!m) return false;
+  const [, maj, min, pat] = m.map(Number);
+  if (maj !== minMajor) return maj > minMajor;
+  if (min !== minMinor) return min > minMinor;
+  return pat >= minPatch;
+};
+
 describe("dependency security coverage", () => {
   it("يفحص Security Audit قفل الجذر بعد إزالة تطبيقات Expo", () => {
     const workflow = read(".github/workflows/security.yml");
@@ -38,11 +52,12 @@ describe("dependency security coverage", () => {
     expect(rootOverrides["esbuild@>=0.26.0 <0.28.2"]).toBe("0.28.2");
     expect(rootOverrides["@imgly/background-removal>zod"]).toBeUndefined();
     expect(rootOverrides["cross-spawn@<7.1.1"]).toBe("7.1.1");
-    expect(rootOverrides["glob@>=9.0.0 <14.0.6"]).toBe("14.0.6");
+    expect(rootOverrides["glob@>=9.0.0 <15.0.20"]).toBe("15.0.20");
     expect(rootOverrides["@eslint/config-array>minimatch"]).toBe("11.0.25");
     expect(rootOverrides["minimatch@>=9.0.0 <11.0.25"]).toBe("11.0.25");
     expect(rootOverrides["unzipper@<0.12.5"]).toBe("0.12.5");
     expect(rootOverrides["parse5@<8.1.1"]).toBe("8.1.1");
+    expect(rootOverrides["js-yaml@>=4.0.0 <4.3.3"]).toBe("4.3.3");
     expect(rootOverrides.deepmerge).toBe("npm:@stackline/deepmerge@1.1.0");
 
     const osvConfig = read("osv-scanner.toml");
@@ -133,19 +148,6 @@ describe("dependency security coverage", () => {
       "readdir-glob@1.1.3",
       "test-exclude@6.0.0",
     ];
-    const isAtLeastSemver = (
-      raw: string,
-      minMajor: number,
-      minMinor: number,
-      minPatch: number,
-    ) => {
-      const m = /^(\d+)\.(\d+)\.(\d+)/.exec(raw);
-      if (!m) return false;
-      const [, maj, min, pat] = m.map(Number);
-      if (maj !== minMajor) return maj > minMajor;
-      if (min !== minMinor) return min > minMinor;
-      return pat >= minPatch;
-    };
     for (const lock of ["pnpm-lock.yaml"]) {
       let parent = "";
       for (const line of read(lock).replaceAll("\r\n", "\n").split("\n")) {
@@ -154,7 +156,11 @@ describe("dependency security coverage", () => {
         if (nodeForge) expect(nodeForge).toBe("1.4.3");
         const globVer = /^      glob:\s*(.+)$/.exec(line)?.[1]?.trim();
         if (globVer && !globVer.startsWith("7.")) {
-          expect(isAtLeastSemver(globVer, 14, 0, 6)).toBe(true);
+          expect(isAtLeastSemver(globVer, 15, 0, 20)).toBe(true);
+        }
+        const jsYamlVer = /^      js-yaml:\s*(.+)$/.exec(line)?.[1]?.trim();
+        if (jsYamlVer && jsYamlVer.startsWith("4.")) {
+          expect(isAtLeastSemver(jsYamlVer, 4, 3, 3)).toBe(true);
         }
         const mmVer = /^      minimatch:\s*(.+)$/.exec(line)?.[1]?.trim();
         if (mmVer && !isAtLeastSemver(mmVer, 11, 0, 25)) {
@@ -218,7 +224,9 @@ describe("dependency security coverage", () => {
     const trpcClient = rootPackageJson.dependencies?.["@trpc/client"];
     const trpcReactQuery = rootPackageJson.dependencies?.["@trpc/react-query"];
     const trpcServer = rootPackageJson.dependencies?.["@trpc/server"];
-    expect(trpcClient).toBe("^11.36.5");
+    expect(trpcClient).toMatch(/^\^11\.\d+\.\d+$/);
+    const trpcMinVersion = trpcClient!.slice(1);
+    expect(isAtLeastSemver(trpcMinVersion, 11, 36, 5)).toBe(true);
     expect(trpcReactQuery).toBe(trpcClient);
     expect(trpcServer).toBe(trpcClient);
 
@@ -235,7 +243,9 @@ describe("dependency security coverage", () => {
     const lockClientVer = extractBaseVersion("@trpc/client");
     const lockReactQueryVer = extractBaseVersion("@trpc/react-query");
     const lockServerVer = extractBaseVersion("@trpc/server");
-    expect(lockClientVer).toBe("11.36.5");
+    const [minMaj, minMin, minPat] = trpcMinVersion.split(".").map(Number);
+    expect(lockClientVer).toMatch(/^11\.\d+\.\d+$/);
+    expect(isAtLeastSemver(lockClientVer!, minMaj, minMin, minPat)).toBe(true);
     expect(lockReactQueryVer).toBe(lockClientVer);
     expect(lockServerVer).toBe(lockClientVer);
   });

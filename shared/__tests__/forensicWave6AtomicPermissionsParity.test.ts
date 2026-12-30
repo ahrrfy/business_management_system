@@ -245,23 +245,41 @@ describe("Forensic Wave 6 — Atomic permissions declarative parity & dead packa
       existsSync(resolve(process.cwd(), "scripts/fetch-imgly-assets.mjs")),
     ).toBe(false);
 
-    expect(pkg.dependencies?.["@trpc/client"]).toBe("^11.36.5");
-    expect(pkg.dependencies?.["@trpc/react-query"]).toBe("^11.36.5");
-    expect(pkg.dependencies?.["@trpc/server"]).toBe("^11.36.5");
+    const trpcClient = pkg.dependencies?.["@trpc/client"];
+    expect(trpcClient).toMatch(/^\^11\.\d+\.\d+$/);
+    const [trpcMaj, trpcMin, trpcPat] = trpcClient!
+      .slice(1)
+      .split(".")
+      .map(Number);
+    expect(
+      trpcMaj > 11 ||
+        (trpcMaj === 11 && (trpcMin > 36 || (trpcMin === 36 && trpcPat >= 5))),
+    ).toBe(true);
+    expect(pkg.dependencies?.["@trpc/react-query"]).toBe(trpcClient);
+    expect(pkg.dependencies?.["@trpc/server"]).toBe(trpcClient);
 
     const lock = readRepoFile("pnpm-lock.yaml").replaceAll("\r\n", "\n");
     expect(lock).not.toContain("@imgly/background-removal");
-    for (const trpcPkg of [
+    const escapedSpec = trpcClient!.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const lockVersions = [
       "@trpc/client",
       "@trpc/react-query",
       "@trpc/server",
-    ]) {
+    ].map((trpcPkg) => {
       const escaped = trpcPkg.replace("/", "\\/");
-      const ver = new RegExp(
-        `^      '${escaped}':\\n        specifier: \\^11\\.36\\.5\\n        version: (\\d+\\.\\d+\\.\\d+)`,
+      return new RegExp(
+        `^      '${escaped}':\\n        specifier: ${escapedSpec}\\n        version: (\\d+\\.\\d+\\.\\d+)`,
         "m",
       ).exec(lock)?.[1];
-      expect(ver).toBe("11.36.5");
-    }
+    });
+    expect(lockVersions[0]).toMatch(/^11\.\d+\.\d+$/);
+    const [lockMaj, lockMin, lockPat] = lockVersions[0]!.split(".").map(Number);
+    expect(
+      lockMaj > trpcMaj ||
+        (lockMaj === trpcMaj &&
+          (lockMin > trpcMin || (lockMin === trpcMin && lockPat >= trpcPat))),
+    ).toBe(true);
+    expect(lockVersions[1]).toBe(lockVersions[0]);
+    expect(lockVersions[2]).toBe(lockVersions[0]);
   });
 });
