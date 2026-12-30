@@ -52,7 +52,7 @@ describe("wrapMultiA4Doc", () => {
     expect(html).toContain('data-page-index="1"');
     expect(html).toContain('data-page-index="2"');
     expect(html).toContain("page-break-after:always !important");
-    expect(html).toContain("طباعة / حفظ PDF");
+    expect(html).toContain("حفظ PDF");
     expect(html).toContain("طباعة المستند");
     expect(html).toContain('id="doc-pages-container"');
     expect(html).toContain('id="doc-btn-print"');

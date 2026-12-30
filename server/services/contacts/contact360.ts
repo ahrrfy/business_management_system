@@ -17,25 +17,34 @@ export interface Contact360Input {
  *  branchId منطقياً فتبقى عابرة للفروع كما كانت). */
 export interface Contact360Ctx {
   scopedBranchId: number | null;
+  includeInvoices?: boolean;
 }
 
-async function customer360(id: number, scopedBranchId: number | null) {
+async function customer360(
+  id: number,
+  scopedBranchId: number | null,
+  includeInvoices = true,
+) {
   const db = requireDb();
   const customer = (await db.select().from(customers).where(eq(customers.id, id)).limit(1))[0];
   if (!customer) throw new TRPCError({ code: "NOT_FOUND", message: "العميل غير موجود" });
 
-  const recentInvoices = await db
-    .select({
-      id: invoices.id,
-      invoiceNumber: invoices.invoiceNumber,
-      invoiceDate: invoices.invoiceDate,
-      total: invoices.total,
-      status: invoices.status,
-    })
-    .from(invoices)
-    .where(eq(invoices.customerId, id))
-    .orderBy(desc(invoices.id))
-    .limit(5);
+  const invConds = [eq(invoices.customerId, id)];
+  if (scopedBranchId != null) invConds.push(eq(invoices.branchId, scopedBranchId));
+  const recentInvoices = includeInvoices
+    ? await db
+        .select({
+          id: invoices.id,
+          invoiceNumber: invoices.invoiceNumber,
+          invoiceDate: invoices.invoiceDate,
+          total: invoices.total,
+          status: invoices.status,
+        })
+        .from(invoices)
+        .where(and(...invConds))
+        .orderBy(desc(invoices.id))
+        .limit(5)
+    : [];
 
   const woConds = [
     eq(workOrders.customerId, id),
@@ -140,5 +149,7 @@ async function supplier360(id: number, scopedBranchId: number | null) {
 }
 
 export async function contact360(input: Contact360Input, ctx: Contact360Ctx) {
-  return input.kind === "customer" ? customer360(input.id, ctx.scopedBranchId) : supplier360(input.id, ctx.scopedBranchId);
+  return input.kind === "customer"
+    ? customer360(input.id, ctx.scopedBranchId, ctx.includeInvoices !== false)
+    : supplier360(input.id, ctx.scopedBranchId);
 }

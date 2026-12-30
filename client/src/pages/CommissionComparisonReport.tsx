@@ -14,7 +14,7 @@
  * ⚠️ الفرق تقديريّ لا محقَّق: يعتمد على القاعدة الحاليّة، وتغييرُها يُغيّره أثراً رجعياً.
  */
 import { useState } from "react";
-import { Banknote, Info, TrendingUp } from "lucide-react";
+import { Banknote, Info, Printer, TrendingUp } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -24,6 +24,7 @@ import { ErrorState } from "@/components/PageState";
 import { Button } from "@/components/ui/button";
 import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from "@/components/ui/table";
 import { D, fmt } from "@/lib/money";
+import { printReportDoc } from "@/lib/printing/reportDoc";
 import { trpc } from "@/lib/trpc";
 import { baghdadTodayYmd } from "@shared/hr";
 import { ACTION_LABELS as L } from "@shared/actionLabels";
@@ -58,6 +59,46 @@ export default function CommissionComparisonReport() {
         title="مقارنة الأجرة والعمولة"
         description="مقارنة أجرة التوصيل المدفوعة لكل جهة مقابل العمولة التقديرية عند التفعيل (الفرق الموجب = وفر متوقع — التوقيت الموحّد)."
         icon={<TrendingUp className="size-5" aria-hidden />}
+        actions={
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={rows.length === 0}
+            onClick={() => {
+              printReportDoc({
+                title: "تقرير مقارنة أجرة التوصيل والعمولة",
+                orientation: "landscape",
+                headerExtra: [{ label: "الفترة", value: `${fromDate} — ${toDate}` }],
+                columns: [
+                  { key: "party", label: "جهة التوصيل" },
+                  { key: "enabled", label: "نظام العمولة", align: "center" },
+                  { key: "count", label: "عدد التوريدات", align: "left" },
+                  { key: "fees", label: "الأجرة المدفوعة (د.ع)", align: "left" },
+                  { key: "commission", label: "العمولة التقديرية (د.ع)", align: "left" },
+                  { key: "delta", label: "الفرق (د.ع)", align: "left" },
+                ],
+                rows: rows.map((r) => ({
+                  party: r.partyName,
+                  enabled: r.effectiveActive ? "مُفعَّل" : r.useCommissionFlag && !r.hasActiveRule ? "مطلوب قاعدة" : "خامل",
+                  count: String(r.consignmentCount),
+                  fees: fmt(r.feesTotal),
+                  commission: fmt(r.commissionTotal),
+                  delta: fmt(r.delta),
+                })),
+                summary: [
+                  { label: "إجمالي التوريدات", value: `${totals.count} توريد`, currency: false },
+                  { label: "إجمالي الأجرة المدفوعة", value: fmt(totals.fees.toFixed(2)) },
+                  { label: "إجمالي العمولة التقديرية", value: fmt(totals.commission.toFixed(2)) },
+                  { label: "صافي الفرق التقديري", value: fmt(totals.delta.toFixed(2)), large: true, bold: true },
+                ],
+              });
+            }}
+          >
+            <Printer aria-hidden className="size-4" />
+            طباعة A4
+          </Button>
+        }
       />
 
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-3 py-2">

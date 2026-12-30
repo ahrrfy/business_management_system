@@ -1103,19 +1103,53 @@ export async function cancelEmployeePenalty(
       });
     }
 
-    const [allocation] = await tx
-      .select({ id: payrollPenaltyAllocations.id })
-      .from(payrollPenaltyAllocations)
-      .where(eq(payrollPenaltyAllocations.penaltyId, id))
-      .for("share")
-      .limit(1);
+    if (p.status === "CANCELLED") {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "العقوبة ملغاة مسبقاً",
+          why: `قرار العقوبة #${id} يحمل حالة (CANCELLED) بالفعل`,
+          doThis: "حدّث قائمة العقوبات لعرض الحالة المحدّثة",
+        }),
+      });
+    }
 
-    if (p.status === "APPLIED" || p.payrollRunId != null || allocation) {
+    const allocRows = await tx
+      .select({
+        id: payrollPenaltyAllocations.id,
+        direction: payrollPenaltyAllocations.direction,
+        amount: payrollPenaltyAllocations.amount,
+        terminationId: payrollPenaltyAllocations.terminationId,
+        runStatus: payrollRuns.status,
+      })
+      .from(payrollPenaltyAllocations)
+      .leftJoin(payrollRuns, eq(payrollRuns.id, payrollPenaltyAllocations.runId))
+      .where(eq(payrollPenaltyAllocations.penaltyId, id))
+      .for("share");
+
+    const netActiveAllocated = allocRows
+      .filter(
+        (a) =>
+          a.terminationId != null ||
+          a.runStatus === "draft" ||
+          a.runStatus === "approved" ||
+          a.runStatus === "paid",
+      )
+      .reduce(
+        (sum, a) =>
+          a.direction === "REVERSE"
+            ? sum.minus(money(a.amount))
+            : sum.plus(money(a.amount)),
+        money(0),
+      );
+    const hasActiveAllocation = round2(netActiveAllocated).gt(0);
+
+    if (p.status === "APPLIED" || p.payrollRunId != null || hasActiveAllocation) {
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: appErrorMessage({
           what: "لا يمكن إلغاء العقوبة",
-          why: "للقرار تخصيص محفوظ ضمن مسيّر رواتب أو استقطاع سابق",
+          why: "للقرار تخصيص محفوظ ضمن مسيّر رواتب أو استقطاع فعّال",
           doThis:
             "إذا كان مسودة جديدة فاحذفها أولاً، وإلا راجع مسار التصحيح المالي الموثق",
         }),

@@ -34,7 +34,7 @@ beforeEach(() => {
   window.history.replaceState(null, "", "/print-studio?doc=invalid");
   state.build
     .mockReset()
-    .mockResolvedValue("<html><body>current preview</body></html>");
+    .mockResolvedValue("<html><body>current preview<script>window.__toolbar=1;</script></body></html>");
   state.print.mockClear().mockReturnValue(true);
   state.error.mockClear();
   container = document.createElement("div");
@@ -55,13 +55,20 @@ const togglePayment = () =>
     (button) => button.textContent === "دفع عند الاستلام",
   )!;
 describe("print studio preview and popup contract", () => {
-  it("falls back from unknown document types and synchronously prints the built preview", async () => {
+  it("falls back from unknown document types, keeps preview stripped, and synchronously prints full printable HTML", async () => {
     await act(async () => root.render(<PrintStudio />));
     expect(state.build).toHaveBeenCalledOnce();
     expect(printButton().disabled).toBe(false);
-    const html = container.querySelector("iframe")!.getAttribute("srcdoc");
+    const previewHtml = container.querySelector("iframe")!.getAttribute("srcdoc")!;
+    expect(previewHtml).toContain('data-preview-only="1"');
+    expect(previewHtml).not.toContain("<script>");
     act(() => printButton().click());
-    expect(state.print).toHaveBeenCalledWith(html, "width=900,height=1100");
+    expect(state.print).toHaveBeenCalledWith(
+      expect.stringContaining("<script>window.__toolbar=1;</script>"),
+      "width=420,height=760",
+    );
+    const printedArg = (state.print.mock.calls[0] as unknown as [string, string])[0];
+    expect(printedArg).not.toContain('data-preview-only="1"');
     expect(state.build).toHaveBeenCalledOnce();
   });
   it("prevents printing the old preview while its replacement is still building", async () => {
@@ -80,7 +87,7 @@ describe("print studio preview and popup contract", () => {
     act(() => printButton().click());
     expect(state.print).toHaveBeenCalledWith(
       expect.stringContaining("<p>updated preview</p>"),
-      "width=900,height=1100",
+      "width=420,height=760",
     );
   });
   it("reports generation and popup failures without reusing a stale document", async () => {

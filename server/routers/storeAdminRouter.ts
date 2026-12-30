@@ -29,7 +29,10 @@ import {
   updateOnlineOrder,
   updateOnlineOrderContact,
 } from "../services/storeAdmin/orderFulfillmentService";
-import { dispatchOnlineOrder } from "../services/storeAdmin/dispatchOnlineOrder";
+import {
+  completeOnlineOrderCounterPickup,
+  dispatchOnlineOrder,
+} from "../services/storeAdmin/dispatchOnlineOrder";
 import { listDeliveryParties } from "../services/deliveryService";
 import { isDupEntry } from "@shared/errorMap.ar";
 // رموز مناطق التوصيل الديناميكية (deliveryZones.code) تُتحقّق في updateOnlineOrder لا بـ enum ثابت.
@@ -394,6 +397,7 @@ const ordersRouter = router({
         latitude: z.string().nullish(),
         longitude: z.string().nullish(),
         notes: z.string().trim().max(500).nullish(),
+        preserveFreeShippingOnShortage: z.boolean().optional(),
         items: z.array(
           z.object({
             productUnitId: z.number().int().positive(),
@@ -416,6 +420,7 @@ const ordersRouter = router({
           latitude: input.latitude,
           longitude: input.longitude,
           notes: input.notes,
+          preserveFreeShippingOnShortage: input.preserveFreeShippingOnShortage,
           items: input.items,
         },
         ctx.user.id
@@ -437,6 +442,47 @@ const ordersRouter = router({
 
   /** جهات التوصيل النشطة (لمنتقي الإسناد عند الإرسال). */
   parties: storeReadProcedure.query(({ ctx }) => listDeliveryParties({ branchId: ctx.scopedBranchId, activeOnly: true })),
+
+  /** إنهاء طلب متجر مؤكد أو قيد التجهيز كاستلام حضوري من الكاونتر بإصدار فاتورة وتحصيلها ذرياً. */
+  completeCounterPickup: deliveryCashierProcedure
+    .input(
+      z.object({
+        id: z.number().int().positive(),
+        paymentMethod: z.enum(["CASH", "CARD", "TRANSFER", "WALLET", "CREDIT"]),
+        shiftId: z.number().int().positive().nullish(),
+        referenceNumber: z.string().trim().max(100).nullish(),
+        notes: z.string().trim().max(500).nullish(),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const res = await completeOnlineOrderCounterPickup(
+        {
+          onlineOrderId: input.id,
+          paymentMethod: input.paymentMethod,
+          shiftId: input.shiftId ?? null,
+          referenceNumber: input.referenceNumber ?? null,
+          notes: input.notes ?? null,
+        },
+        {
+          userId: ctx.user.id,
+          branchId: ctx.user.branchId ?? 0,
+          role: ctx.user.role,
+          isOwner: ctx.user.isOwner === true,
+        },
+      );
+      await logAudit(ctx, {
+        action: "store.order.completeCounterPickup",
+        entityType: "onlineOrder",
+        entityId: input.id,
+        newValue: {
+          invoiceId: res.invoiceId,
+          invoiceNumber: res.invoiceNumber,
+          paymentMethod: input.paymentMethod,
+          total: res.total,
+        },
+      });
+      return res;
+    }),
 
   /** إرسال طلب مؤكَّد ⇒ فاتورة (خصم مخزون + قيد) + إسناد لجهة توصيل، مع إبقاء حدّ
    *  ائتمان العميل نافذاً ومنع الموافقة الذاتية من مُنفّذ الإرسال. */
@@ -628,7 +674,19 @@ const bannersRouter = router({
     return r;
   }),
   update: storeGlobalAdminProcedure
-    .input(z.object({ id: z.number().int().positive() }).and(bannerInputFields.partial()))
+    .input(
+      z
+        .object({ id: z.number().int().positive() })
+        .and(
+          bannerInputFields.partial().refine(
+            (v) => !v.effectiveFrom || !v.effectiveTo || v.effectiveFrom <= v.effectiveTo,
+            {
+              message: "تاريخ انتهاء البنر أقدم من تاريخ بدايته",
+              path: ["effectiveTo"],
+            },
+          ),
+        ),
+    )
     .mutation(async ({ input, ctx }) => {
       const { id, ...rest } = input;
       assertSafeBannerInput(rest);

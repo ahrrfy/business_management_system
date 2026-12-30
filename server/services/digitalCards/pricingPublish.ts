@@ -1,5 +1,6 @@
 /** أسعار بداية اليوم (ش٤) — النشر (الخطوات ١١ في §٧.٤ من وثيقة التصميم). */
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import {
   digitalCurrentPrices,
@@ -71,10 +72,44 @@ export async function publish(
   const now = new Date();
 
   // ٣: كل البطاقات الفعّالة للمزوّد في هذا الفرع.
-  const offerings = await activeOfferings(tx, branchId, providerId);
-  if (!offerings.length) {
+  const allOfferings = await activeOfferings(tx, branchId, providerId);
+  if (!allOfferings.length) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "لا بطاقات فعّالة لهذا المزوّد في هذا الفرع" });
   }
+
+  const draftLines = await tx
+    .select({
+      id: digitalPriceVersions.id,
+      offeringId: digitalPriceVersions.offeringId,
+      providerShare: digitalPriceVersions.providerShare,
+      sellPrice: digitalPriceVersions.sellPrice,
+      createdBy: digitalPriceVersions.createdBy,
+    })
+    .from(digitalPriceVersions)
+    .where(eq(digitalPriceVersions.batchId, input.batchId));
+  const draftByOffering = new Map(draftLines.map((l) => [Number(l.offeringId), l]));
+
+  // عند اعتماد بلاغ تغيّر سعر بطاقة واحدة (mismatchApprovedOfferingId)، قد توجد بطاقة شقيقة جديدة
+  // أُضيفت مؤخّراً ولم تُسعَّر بعد في الدفعة السابقة؛ لا نمنع تحديث البطاقة المسعّرة بسبب شقيقتها غير المسعّرة بعد.
+  const isSingleMismatchApproval = input.mismatchApprovedOfferingId != null;
+  const offerings = isSingleMismatchApproval
+    ? allOfferings.filter(
+        (o) =>
+          draftByOffering.has(o.offeringId) ||
+          o.offeringId === Number(input.mismatchApprovedOfferingId),
+      )
+    : allOfferings;
+  if (!offerings.length) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "البطاقة المراد اعتماد سعرها غير فعّالة في هذا الفرع",
+        why: "تعذّر العثور على ربط نشط للبطاقة المبلّغ عنها ضمن هذا الفرع",
+        doThis: "فعّل البطاقة للفرع أولاً من شاشة البطاقات والاشتراكات أو ارفض البلاغ",
+      }),
+    });
+  }
+
   if (input.expectedOfferingIds) {
     const expected = new Set(input.expectedOfferingIds);
     const active = new Set(offerings.map((o) => o.offeringId));
@@ -91,18 +126,6 @@ export async function publish(
     }
   }
 
-  const draftLines = await tx
-    .select({
-      id: digitalPriceVersions.id,
-      offeringId: digitalPriceVersions.offeringId,
-      providerShare: digitalPriceVersions.providerShare,
-      sellPrice: digitalPriceVersions.sellPrice,
-      createdBy: digitalPriceVersions.createdBy,
-    })
-    .from(digitalPriceVersions)
-    .where(eq(digitalPriceVersions.batchId, input.batchId));
-  const draftByOffering = new Map(draftLines.map((l) => [Number(l.offeringId), l]));
-
   // ٤: لا سعر مفقود.
   const missing = offerings.filter((o) => !draftByOffering.has(o.offeringId));
   if (missing.length) {
@@ -113,7 +136,7 @@ export async function publish(
     });
   }
   // سطرٌ لبطاقة لم تعد فعّالة ⇒ يُحذف بدل نشره (لا نُثبّت سعراً لبطاقة معطَّلة).
-  const activeIds = new Set(offerings.map((o) => o.offeringId));
+  const activeIds = new Set(allOfferings.map((o) => o.offeringId));
   const stale = draftLines.filter((l) => !activeIds.has(Number(l.offeringId)));
   if (stale.length) {
     await tx.delete(digitalPriceVersions).where(

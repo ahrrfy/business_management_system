@@ -60,7 +60,11 @@ import { adjustCustomerBalance, adjustDeliveryBalance, computeInvoiceStatus, pos
 import { appendDeliveryEvent, appendDeliveryLedgerEntry } from "../../delivery/lifecycle";
 import { deliveryCustomerCollectionIntent, deliveryDispatchMemoIntent } from "../../delivery/posting";
 
-export type StatementShortfallResponsibility = "CUSTOMER" | "DELIVERY_PARTY" | "COURIER_CUSTODY";
+export type StatementShortfallResponsibility =
+  | "CUSTOMER"
+  | "DELIVERY_PARTY"
+  | "COURIER_CUSTODY"
+  | "SHIPPING_FEE_ON_SHOP";
 
 export interface CompanyStatementLineInput {
   consignmentId: number;
@@ -73,6 +77,7 @@ export interface CompanyStatementLineInput {
   expectedDue?: string | null;
   expectedProven?: string | null;
   zeroDeliveryConfirmed?: boolean;
+  shippingFeeOnShop?: string | null;
 }
 
 export interface CompanyStatementInput {

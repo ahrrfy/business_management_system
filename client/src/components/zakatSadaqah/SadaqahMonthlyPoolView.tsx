@@ -36,6 +36,7 @@ interface SadaqahMonthlyPoolViewProps {
   canPrepareRun: boolean;
   canApproveRun: boolean;
   canDisburseRun: boolean;
+  isOwner?: boolean;
   onRequestDisburse: (target: DisburseTarget) => void;
 }
 
@@ -46,6 +47,7 @@ export function SadaqahMonthlyPoolView({
   canPrepareRun,
   canApproveRun,
   canDisburseRun,
+  isOwner = false,
   onRequestDisburse,
 }: SadaqahMonthlyPoolViewProps) {
   const utils = trpc.useUtils();
@@ -94,6 +96,18 @@ export function SadaqahMonthlyPoolView({
       );
       await Promise.all([
         utils.zakatSadaqah.overview.invalidate(),
+        utils.zakatSadaqah.listMonthlyRuns.invalidate(),
+      ]);
+    },
+    onError: (err) => notify.err(err),
+  });
+
+  const voidRunMutation = trpc.zakatSadaqah.voidSadaqahRun.useMutation({
+    onSuccess: async () => {
+      notify.ok("تم إلغاء مسيّر الصدقة غير المصروف وتحرير بنوده.");
+      await Promise.all([
+        utils.zakatSadaqah.overview.invalidate(),
+        utils.zakatSadaqah.listAllocations.invalidate(),
         utils.zakatSadaqah.listMonthlyRuns.invalidate(),
       ]);
     },
@@ -194,7 +208,9 @@ export function SadaqahMonthlyPoolView({
             (r.status === "DRAFT" || r.status === "PENDING_APPROVAL");
           const showDisburse =
             canDisburseRun && rem.gt(0) && r.status !== "DISBURSED";
-          if (!showApprove && !showDisburse) return null;
+          const showVoid =
+            isOwner && D(r.paidAmount ?? 0).lte(0) && r.status !== "DISBURSED";
+          if (!showApprove && !showDisburse && !showVoid) return null;
           return (
             <div className="flex items-center justify-center gap-1.5">
               {showApprove && (
@@ -232,12 +248,36 @@ export function SadaqahMonthlyPoolView({
                   صرف الآن
                 </Button>
               )}
+              {showVoid && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="text-destructive"
+                  disabled={voidRunMutation.isPending}
+                  onClick={async () => {
+                    const ok = await confirm({
+                      variant: "danger",
+                      title: `إلغاء مسيّر صدقة ${formatSadaqahMonthAr(r.month)}؟`,
+                      description: "سيتم حذف المسيّر غير المصروف وتحرير فواتيره والترحيلات المرتبطة به.",
+                      confirmText: "إلغاء المسيّر",
+                    });
+                    if (ok) {
+                      voidRunMutation.mutate({
+                        runId: r.id,
+                        reason: `إلغاء مسيّر صدقة ${r.month} قبل الصرف`,
+                      });
+                    }
+                  }}
+                >
+                  إلغاء
+                </Button>
+              )}
             </div>
           );
         },
       },
     ],
-    [approveMutation, canApproveRun, canDisburseRun, onRequestDisburse],
+    [approveMutation, voidRunMutation, canApproveRun, canDisburseRun, onRequestDisburse],
   );
 
   const filteredAllocations = useMemo(() => {

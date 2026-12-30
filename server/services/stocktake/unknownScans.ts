@@ -8,7 +8,7 @@ import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
 import { loadOpeningPurchaseLinkedVariantIds } from "./openingEligibility";
 import { assertNoActiveStocktakeOverlap, withStocktakeScopeTx } from "./overlapGuard";
-import { and, eq, inArray, or, sql } from "drizzle-orm";
+import { and, eq, inArray, ne, or, sql } from "drizzle-orm";
 import {
   branchStock,
   products,
@@ -103,7 +103,14 @@ async function resolveBarcodesToVariants(
     .from(productUnits)
     .innerJoin(productVariants, eq(productUnits.variantId, productVariants.id))
     .innerJoin(products, eq(productVariants.productId, products.id))
-    .where(or(inArray(productUnits.barcode, candidates), normalizedMatchAny(productUnits.barcode, candidates)!));
+    .where(
+      and(
+        eq(products.isActive, true),
+        eq(productVariants.isActive, true),
+        eq(productUnits.isActive, true),
+        or(inArray(productUnits.barcode, candidates), normalizedMatchAny(productUnits.barcode, candidates)!),
+      ),
+    );
   for (const r of primary) {
     remember(r.barcode, {
       variantId: Number(r.variantId),
@@ -128,7 +135,14 @@ async function resolveBarcodesToVariants(
     .innerJoin(productUnits, eq(productUnitBarcodes.productUnitId, productUnits.id))
     .innerJoin(productVariants, eq(productUnits.variantId, productVariants.id))
     .innerJoin(products, eq(productVariants.productId, products.id))
-    .where(or(inArray(productUnitBarcodes.barcode, candidates), normalizedMatchAny(productUnitBarcodes.barcode, candidates)!));
+    .where(
+      and(
+        eq(products.isActive, true),
+        eq(productVariants.isActive, true),
+        eq(productUnits.isActive, true),
+        or(inArray(productUnitBarcodes.barcode, candidates), normalizedMatchAny(productUnitBarcodes.barcode, candidates)!),
+      ),
+    );
   for (const r of alias) {
     remember(r.barcode, {
       variantId: Number(r.variantId),
@@ -315,7 +329,12 @@ async function appendVariantToStocktakeScopeTx(
   const [assignment] = await tx
     .select({ id: stocktakeAssignments.id })
     .from(stocktakeAssignments)
-    .where(eq(stocktakeAssignments.sessionId, session.id))
+    .where(
+      and(
+        eq(stocktakeAssignments.sessionId, session.id),
+        ne(stocktakeAssignments.status, "REMOVED"),
+      ),
+    )
     .limit(1);
   if (!assignment) {
     throw new TRPCError({ code: "PRECONDITION_FAILED", message: "لا تكليف في الجلسة." });
@@ -420,13 +439,16 @@ export async function resolveUnknownScan(
 
   return withStocktakeScopeTx(input.sessionId, async (tx) => {
     const session = await loadSessionForManager(tx, input.sessionId, opts.restrictBranchId);
-    if (session.status === "APPROVED" || session.status === "CANCELLED") {
+    if (
+      (session.status === "APPROVED" || session.status === "CANCELLED") &&
+      input.action !== "DISMISS"
+    ) {
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
         message: appErrorMessage({
-          what: "تعذر معالجة الباركود المجهول",
+          what: "تعذر إضافة الباركود لنطاق الجرد",
           why: `جلسة الجرد بحالة (${session.status}) ومقفلة نهائيا`,
-          doThis: "افتح جلسة جرد جارية لمعالجة الباركودات المعلقة",
+          doThis: "يمكنك استبعاد المسح المجهول فقط بعد إغلاق الجلسة، أو فتح جلسة جرد جارية للإضافة",
         }),
       });
     }

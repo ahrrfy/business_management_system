@@ -184,16 +184,30 @@ async function resolveRunPlan(tx: any, run: NonNullable<CreateProductionInput["r
       unitId: Number(s.substituteProductUnitId),
       variantId: Number(s.substituteVariantId),
     }));
-  if (subUnitsToValidate.length > 0) {
+  const unitFactorMap = new Map<number, Decimal>();
+  const allReferencedUnitIds = Array.from(
+    new Set([
+      ...subUnitsToValidate.map((u) => u.unitId),
+      ...recLines
+        .map((l: any) => (l.inputProductUnitId != null ? Number(l.inputProductUnitId) : null))
+        .filter((id: number | null): id is number => id != null),
+    ]),
+  );
+  if (allReferencedUnitIds.length > 0) {
     const unitRows = await tx
       .select({
         id: productUnits.id,
         variantId: productUnits.variantId,
         isActive: productUnits.isActive,
+        conversionFactor: productUnits.conversionFactor,
       })
       .from(productUnits)
-      .where(inArray(productUnits.id, subUnitsToValidate.map((u) => u.unitId)));
+      .where(inArray(productUnits.id, allReferencedUnitIds));
     const unitMap = new Map<number, any>(unitRows.map((r: any) => [Number(r.id), r]));
+    for (const r of unitRows) {
+      const f = new Decimal(r.conversionFactor ?? "1");
+      if (f.gt(0)) unitFactorMap.set(Number(r.id), f);
+    }
     for (const u of subUnitsToValidate) {
       const row = unitMap.get(u.unitId);
       if (!row || Number(row.variantId) !== u.variantId || !row.isActive) {
@@ -245,10 +259,15 @@ async function resolveRunPlan(tx: any, run: NonNullable<CreateProductionInput["r
     }
 
     const consumed = exactRecipeMaterialQuantity(effectiveQtyPerOutputBase, batch, `مادة الإنتاج «${displayName}»`);
+    const unitFactor = effectiveProductUnitId != null ? unitFactorMap.get(effectiveProductUnitId) : undefined;
+    const displayQty =
+      unitFactor && unitFactor.gt(1)
+        ? new Decimal(consumed).div(unitFactor).toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toFixed(4)
+        : toDbQuantity(consumed);
     return {
       variantId: effectiveVariantId,
       productUnitId: effectiveProductUnitId,
-      quantity: toDbQuantity(consumed),
+      quantity: displayQty,
       baseQuantity: consumed,
       manualSharePct: null,
     };

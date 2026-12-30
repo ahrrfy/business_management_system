@@ -1,3 +1,4 @@
+import { D } from "@/lib/money";
 import { EscPos, type Raster } from "./escpos";
 import { releaseReservedPrintWindow, type PrintWindowOptions } from "./brand";
 import { docToHtml, docToRaster, printHtml, type PrintDoc } from "./render";
@@ -40,11 +41,53 @@ function closeUnusedPrintWindow(options?: PrintWindowOptions): void {
   } catch { /* Hardware success must survive a window already closed by the user. */ }
 }
 
+async function ensureReceiptPrinterReady(): Promise<void> {
+  if (!isPaired() && isWebUsbSupported()) {
+    try {
+      await tryReconnectPrinter();
+    } catch {
+      // safe fallback
+    }
+  }
+}
+
+const NON_CASH_TENDER_RE =
+  /CARD|بطاقة|TRANSFER|تحويل|WALLET|محفظة|CHECK|صك|TELECOM|رصيد|EXCHANGE|صيرفة/i;
+const NON_CASH_ONLY_RE =
+  /CARD|بطاقة|TRANSFER|تحويل|WALLET|محفظة|CHECK|صك|TELECOM|رصيد|EXCHANGE|صيرفة|COD|عند الاستلام|CREDIT|آجل/i;
+
+export function receiptHasCashTender(d: ReceiptBrowserData): boolean {
+  const method = String(d.paymentMethod ?? "").trim();
+  const hasCashKeyword = /CASH|نقد/i.test(method);
+  const hasCashHeldFee =
+    D(d.heldDeliveryFee ?? 0).gt(0) &&
+    (d.heldDeliveryFeeMethod != null
+      ? /CASH|نقد/i.test(d.heldDeliveryFeeMethod)
+      : hasCashKeyword || !NON_CASH_TENDER_RE.test(method));
+  if (d.paymentLegs && d.paymentLegs.length > 0) {
+    return (
+      hasCashHeldFee ||
+      d.paymentLegs.some(
+        (leg) => /CASH|نقد/i.test(leg.method ?? "") && D(leg.amount ?? 0).gt(0),
+      )
+    );
+  }
+  const isNonCashOnly =
+    Boolean(method) && !hasCashKeyword && NON_CASH_ONLY_RE.test(method);
+  if (isNonCashOnly) return hasCashHeldFee;
+  return D(d.paid ?? 0).gt(0) || D(d.change ?? 0).gt(0) || hasCashHeldFee;
+}
+
+function rasterToEscPosBytes(raster: Raster, openDrawer = false): Uint8Array {
+  const command = new EscPos().init().raster(raster).feed(2).cut();
+  if (openDrawer) command.openDrawer();
+  return command.bytes();
+}
+
 /** بناء بايتات ESC/POS من المستند (نقطية Canvas + قطع). يعيد null إن تعذّر الرسم (بلا DOM). */
 async function buildReceiptBytes(doc: PrintDoc): Promise<Uint8Array | null> {
   const raster = await docToRaster(doc); // async: توليد QR وCode128 على Canvas
-  if (!raster) return null;
-  return new EscPos().init().raster(raster).feed(2).cut().bytes();
+  return raster ? rasterToEscPosBytes(raster) : null;
 }
 
 /**
@@ -55,14 +98,7 @@ async function buildReceiptBytes(doc: PrintDoc): Promise<Uint8Array | null> {
  * أي فشل في مستوى أعلى يتدهّور بسلاسة للمستوى التالي ⇒ لا تُسقَط الطباعة أبداً.
  */
 export async function printDoc(doc: PrintDoc, options?: PrintWindowOptions): Promise<PrintResult> {
-  // إعادة ربط صامتة تلقائية بالطابعة الحرارية المتصلة عبر WebUSB (Zadig WinUSB) إن لم تكن مربوطة في الذاكرة
-  if (!isPaired() && isWebUsbSupported()) {
-    try {
-      await tryReconnectPrinter();
-    } catch {
-      // safe fallback
-    }
-  }
+  await ensureReceiptPrinterReady();
 
   // ١) جسر الخادم (الأولوية حين يكون مفعّلاً ومضبوطاً).
   if (await isServerBridgeEnabled()) {
@@ -80,13 +116,7 @@ export async function printDoc(doc: PrintDoc, options?: PrintWindowOptions): Pro
   }
 
   // ٢) WebUSB (طابعة USB حرارية مربوطة عبر Zadig WinUSB أو WebUSB مباشر).
-  if (!isPaired() && isWebUsbSupported()) {
-    try {
-      await tryReconnectPrinter();
-    } catch {
-      // safe fallback
-    }
-  }
+  await ensureReceiptPrinterReady();
 
   if (isPaired()) {
     const bytes = await buildReceiptBytes(doc);
@@ -126,14 +156,7 @@ export async function printReceipt(
     throw new Error("قالب الإيصال يرفض حمولةً بلا رقم مستندٍ حقيقيّ — مسوّدة الطلب تُطبَع بقالب المسوّدة");
   }
 
-  // إعادة ربط صامتة مسبقة لضمان جاهزية الطابعة الحرارية المتصلة عبر WebUSB (Zadig WinUSB)
-  if (!isPaired() && isWebUsbSupported()) {
-    try {
-      await tryReconnectPrinter();
-    } catch {
-      // The browser print dialog below remains the safe final fallback.
-    }
-  }
+  await ensureReceiptPrinterReady();
 
   const bridgeEnabled = await isServerBridgeEnabled();
 
@@ -141,9 +164,10 @@ export async function printReceipt(
   if (bridgeEnabled || isPaired()) {
     const raster = await receiptToRaster(d);
     if (raster) {
-      const command = new EscPos().init().raster(raster).feed(2).cut();
-      if (options.openDrawer !== false) command.openDrawer();
-      const bytes = command.bytes();
+      const shouldOpenDrawer =
+        options.openDrawer !== false &&
+        (options.openDrawer === true || receiptHasCashTender(d));
+      const bytes = rasterToEscPosBytes(raster, shouldOpenDrawer);
       if (bridgeEnabled) {
         try {
           await sendRawToServer(bytes);
@@ -153,13 +177,7 @@ export async function printReceipt(
           console.warn("[print] فشل جسر الخادم، نتراجع للبديل:", e);
         }
       }
-      if (!isPaired() && isWebUsbSupported()) {
-        try {
-          await tryReconnectPrinter();
-        } catch {
-          // safe fallback
-        }
-      }
+      await ensureReceiptPrinterReady();
       if (isPaired()) {
         try {
           await sendBytes(bytes);
@@ -181,9 +199,7 @@ export async function printReceipt(
  * فتح درج النقود يدوياً عبر إرسال نبضة ESC/POS لطابعة الإيصالات الحرارية.
  */
 export async function openCashDrawer(): Promise<{ ok: boolean; via?: "thermal" | "server" }> {
-  if (!isPaired() && isWebUsbSupported()) {
-    try { await tryReconnectPrinter(); } catch { /* ignore */ }
-  }
+  await ensureReceiptPrinterReady();
   const bytes = new EscPos().init().openDrawer().bytes();
   if (await isServerBridgeEnabled()) {
     try {
@@ -193,9 +209,7 @@ export async function openCashDrawer(): Promise<{ ok: boolean; via?: "thermal" |
       console.warn("[drawer] فشل فتح الدرج عبر جسر الخادم:", e);
     }
   }
-  if (!isPaired() && isWebUsbSupported()) {
-    try { await tryReconnectPrinter(); } catch { /* ignore */ }
-  }
+  await ensureReceiptPrinterReady();
   if (isPaired()) {
     try {
       await sendBytes(bytes);
@@ -255,23 +269,19 @@ export async function printLabel(
 export async function printWorkOrderReceipt(
   d: WorkOrderReceiptData,
   options?: PrintWindowOptions,
-): Promise<{ via: "server" | "thermal" | "browser" }> {
-  // إعادة ربط صامتة لطابعة الإيصالات إن لم تكن مربوطة في الذاكرة (مثلاً الطباعة من لوحة
-  // طلبات خدمة العملاء أو تفاصيلها بلا فتح الكاشير أوّلاً) ⇒ تجربة الكاشير نفسها: WebUSB صامت
-  // بلا نافذة المتصفّح. مطابق لما يفعله printLabel للملصقات.
-  if (!isPaired() && isWebUsbSupported()) {
-    try { await tryReconnectPrinter(); } catch { /* تجاهل — نتراجع للبدائل */ }
-  }
+): Promise<PrintResult> {
+  await ensureReceiptPrinterReady();
 
-  if ((await isServerBridgeEnabled()) || isPaired()) {
+  const bridgeEnabled = await isServerBridgeEnabled();
+  if (bridgeEnabled || isPaired()) {
     const raster = await workOrderToRaster(d);
     if (raster) {
-      const bytes = new EscPos().init().raster(raster).feed(2).cut().bytes();
-      if (await isServerBridgeEnabled()) {
+      const bytes = rasterToEscPosBytes(raster);
+      if (bridgeEnabled) {
         try {
           await sendRawToServer(bytes);
           closeUnusedPrintWindow(options);
-          return { via: "server" };
+          return { via: "server", ok: true };
         } catch (e) {
           console.warn("[print] فشل جسر الخادم (WO)، نتراجع للبديل:", e);
         }
@@ -280,70 +290,63 @@ export async function printWorkOrderReceipt(
         try {
           await sendBytes(bytes);
           closeUnusedPrintWindow(options);
-          return { via: "thermal" };
+          return { via: "thermal", ok: true };
         } catch (e) {
           console.warn("[print] فشل WebUSB (WO)، نتراجع لنافذة المتصفّح:", e);
         }
       }
     }
   }
-  printBrowserWorkOrderReceipt(d, options);
-  return { via: "browser" };
+  return printBrowserWorkOrderReceipt(d, options)
+    ? { via: "browser", ok: true }
+    : { via: "browser", ok: false, reason: "popup-blocked" };
 }
 
 export type { ShiftOpenData, ShiftCloseData };
 
-/**
- * طباعة إيصال الوردية (فتح/إغلاق) بنفس ترتيب أولوية إيصال الكاشير تماماً:
- *  ١) جسر الخادم  ٢) WebUSB (نقطية التصميم المُعلَّم عبر shiftRaster)  ٣) نافذة المتصفّح بالتصميم المُعلَّم (تطبع تلقائياً).
- * التصميم المُعلَّم نفسه على النواقل الثلاثة (raster على Canvas = قالب المتصفّح) ⇒ لا يتفاوت الشكل.
- * يعالج علّة «إيصالات الوردية لا تُطبع»: كانت تفتح نافذة متصفّح فقط بلا مسار حراري، فلا تصل
- * لطابعة الكاشير (المربوطة WinUSB عبر WebUSB) بينما الفواتير تطبع لأنها تمرّ بهذا المسار.
- */
 async function printShiftRaster(
   buildRaster: () => Promise<Raster | null>,
-  browserFallback: () => void,
+  browserFallback: () => boolean,
   options?: PrintWindowOptions,
-): Promise<{ via: "server" | "thermal" | "browser" }> {
-  // إعادة ربط صامتة لطابعة الإيصالات إن لم تكن مربوطة (مطابق لـ printWorkOrderReceipt).
-  if (!isPaired() && isWebUsbSupported()) {
-    try { await tryReconnectPrinter(); } catch { /* تجاهل — نتراجع للبدائل */ }
-  }
+): Promise<PrintResult> {
+  await ensureReceiptPrinterReady();
 
-  if ((await isServerBridgeEnabled()) || isPaired()) {
+  const bridgeEnabled = await isServerBridgeEnabled();
+  if (bridgeEnabled || isPaired()) {
     const raster = await buildRaster();
     if (raster) {
-      const bytes = new EscPos().init().raster(raster).feed(2).cut().bytes();
-      if (await isServerBridgeEnabled()) {
+      const bytes = rasterToEscPosBytes(raster);
+      if (bridgeEnabled) {
         try {
           await sendRawToServer(bytes);
           closeUnusedPrintWindow(options);
-          return { via: "server" };
+          return { via: "server", ok: true };
         } catch (e) { console.warn("[print] فشل جسر الخادم (وردية)، نتراجع للبديل:", e); }
       }
       if (isPaired()) {
         try {
           await sendBytes(bytes);
           closeUnusedPrintWindow(options);
-          return { via: "thermal" };
+          return { via: "thermal", ok: true };
         } catch (e) { console.warn("[print] فشل WebUSB (وردية)، نتراجع لنافذة المتصفّح:", e); }
       }
     }
   }
-  browserFallback();
-  return { via: "browser" };
+  return browserFallback()
+    ? { via: "browser", ok: true }
+    : { via: "browser", ok: false, reason: "popup-blocked" };
 }
 
 export function printShiftOpen(
   d: ShiftOpenData,
   options?: PrintWindowOptions,
-): Promise<{ via: "server" | "thermal" | "browser" }> {
+): Promise<PrintResult> {
   return printShiftRaster(() => shiftOpenToRaster(d), () => printShiftOpenBrowser(d, options), options);
 }
 
 export function printShiftClose(
   d: ShiftCloseData,
   options?: PrintWindowOptions,
-): Promise<{ via: "server" | "thermal" | "browser" }> {
+): Promise<PrintResult> {
   return printShiftRaster(() => shiftCloseToRaster(d), () => printShiftCloseBrowser(d, options), options);
 }

@@ -39,6 +39,7 @@ type InvoicePrintRecord = {
   shiftId: number | null;
   shiftType: string | null;
   workOrderCreatedBy: number | null;
+  isShiftlessPrintService?: boolean;
 };
 
 function deny(why: string): never {
@@ -84,7 +85,10 @@ export function assertInvoicePrintScope(
       )
         deny("الفاتورة خارج قناة خدمة العملاء المصرح بها");
     } else if (actor.invoiceScope === "print") {
-      if (invoice.shiftType !== "PRINT_SERVICES")
+      if (
+        invoice.shiftType !== "PRINT_SERVICES" &&
+        !(invoice.shiftId == null && invoice.sourceType === "POS" && invoice.isShiftlessPrintService === true)
+      )
         deny("الفاتورة خارج محطة كاشير الطباعة");
     } else if (
       actor.scopedOwnerId != null &&
@@ -151,12 +155,26 @@ export async function authorizeInvoicePrint(
         .from(workOrders)
         .where(eq(workOrders.invoiceId, head.id))
         .limit(1);
+      let isShiftlessPrintService = false;
+      if (head.shiftId == null && head.sourceType === "POS" && typeof tx.execute === "function") {
+        const svcCheck = await tx.execute(sql`
+          SELECT 1 AS hit
+          FROM invoiceItems ii
+          INNER JOIN productVariants pv ON pv.id = ii.variantId
+          INNER JOIN products p ON p.id = pv.productId
+          WHERE ii.invoiceId = ${head.id} AND p.isService = 1
+          LIMIT 1
+        `);
+        const svcRows = (((svcCheck as unknown as [unknown[]])[0] ?? svcCheck) as unknown[]) ?? [];
+        isShiftlessPrintService = svcRows.length > 0;
+      }
       assertInvoicePrintScope(
         actor,
         {
           ...head,
           shiftType: shift?.shiftType ?? null,
           workOrderCreatedBy: workOrder?.createdBy ?? null,
+          isShiftlessPrintService,
         },
         input.purpose,
       );
@@ -205,6 +223,7 @@ export async function authorizeInvoicePrint(
               eq(auditLogs.entityType, "invoice"),
               eq(auditLogs.entityId, String(head.id)),
               eq(auditLogs.action, action),
+              sql`JSON_UNQUOTE(JSON_EXTRACT(${auditLogs.newValue}, '$.purpose')) = ${input.purpose}`,
             ),
           )
           .limit(1);

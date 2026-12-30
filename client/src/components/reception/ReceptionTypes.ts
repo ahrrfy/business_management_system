@@ -6,5 +6,6 @@ export type OrderDeliveryValue = {
   recipientPhone: string | null;
   recipientName: string | null;
   address: string | null;
+  governorate?: string | null;
   externalTrackingRef: string | null;
 };

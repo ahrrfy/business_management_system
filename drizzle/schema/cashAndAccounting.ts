@@ -1235,12 +1235,13 @@ export const expenses = mysqlTable(
       .notNull(),
     // cash-treasury-mode: مرآة receipts.cashBucket — DRAWER=درج كاشير، TREASURY=خزينة إدارية.
     cashBucket: mysqlEnum("expenseCashBucket", ["DRAWER", "TREASURY"]),
-    // production-slice: مصدر الصرف — CASH=نقدي (الموجود، يخصم الصندوق)، STOCK=صرف من المخزون بالكلفة (نثرية/تلف، بلا صندوق).
-    source: mysqlEnum("expenseSource", ["CASH", "STOCK", "ACCRUAL"])
+    // production-slice + 0454: مصدر الصرف — CASH=نقدي، STOCK=صرف مخزني بالكلفة، ACCRUAL=استحقاق، DIGITAL=بطاقة/اشتراك رقمي بالكلفة بلا حركة نقدية.
+    source: mysqlEnum("expenseSource", ["CASH", "STOCK", "ACCRUAL", "DIGITAL"])
       .default("CASH")
       .notNull(),
-    // مع source=STOCK فقط: INTERNAL_USE=نثرية داخلية (مصروف)، WASTAGE=تلف (خسارة). NULL لـCASH.
+    // مع source=STOCK/DIGITAL: INTERNAL_USE=نثرية داخلية (مصروف)، WASTAGE=تلف (خسارة). NULL لـCASH.
     stockReason: mysqlEnum("expenseStockReason", ["INTERNAL_USE", "WASTAGE"]),
+    digitalIntentId: bigint("digitalIntentId", { mode: "number" }),
     description: text("description"),
     referenceNumber: varchar("referenceNumber", { length: 100 }),
     // v3-add-screens: جهة الصرف + مركز التكلفة + علم متكرّر + دورية التكرار.

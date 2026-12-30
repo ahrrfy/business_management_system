@@ -12,7 +12,7 @@ describe("printShelfQrDocument", () => {
 
     const opts: ShelfQrPrintOptions = {
       template: "shelf-strip",
-      qrDataUrl: "data:image/png;base64,FAKE_QR",
+      qrDataUrl: "data:image/png;base64,iVBORw0KGgo=",
       targetUrl: "https://alarabiya.online/shelf-lookup?branch=1",
       branchName: "الفرع الرئيسي",
       title: "مكتبة ومطبعة العربية",
@@ -24,7 +24,7 @@ describe("printShelfQrDocument", () => {
     expect(capturedHtml).toContain("shelf-strip-card");
     expect(capturedHtml).toContain("الفرع الرئيسي");
     expect(capturedHtml).toContain("امسح لمعرفة السعر");
-    expect(capturedHtml).toContain("data:image/png;base64,FAKE_QR");
+    expect(capturedHtml).toContain("data:image/png;base64,iVBORw0KGgo=");
     expect(capturedHtml).toContain("60mm 35mm");
   });
 
@@ -37,7 +37,7 @@ describe("printShelfQrDocument", () => {
 
     const opts: ShelfQrPrintOptions = {
       template: "a4-sheet",
-      qrDataUrl: "data:image/png;base64,FAKE_QR",
+      qrDataUrl: "data:image/png;base64,iVBORw0KGgo=",
       targetUrl: "https://alarabiya.online/shelf-lookup",
       branchName: null,
       title: "مكتبة ومطبعة العربية",
@@ -62,7 +62,7 @@ describe("printShelfQrDocument", () => {
 
     const opts: ShelfQrPrintOptions = {
       template: "table-stand",
-      qrDataUrl: "data:image/png;base64,FAKE_QR",
+      qrDataUrl: "data:image/png;base64,iVBORw0KGgo=",
       targetUrl: "https://alarabiya.online/shelf-lookup?branch=2",
       branchName: "فرع الكرادة",
       title: "قارئ الأسعار الذكي",
@@ -87,7 +87,7 @@ describe("printShelfQrDocument", () => {
 
     const opts: ShelfQrPrintOptions = {
       template: "poster-a4",
-      qrDataUrl: "data:image/png;base64,FAKE_QR",
+      qrDataUrl: "data:image/png;base64,iVBORw0KGgo=",
       targetUrl: "https://alarabiya.online/shelf-lookup",
       branchName: null,
       title: "قارئ الأسعار الفوري",
@@ -99,5 +99,25 @@ describe("printShelfQrDocument", () => {
     expect(capturedHtml).toContain("poster-page");
     expect(capturedHtml).toContain("poster-qr-card");
     expect(capturedHtml).toContain("قارئ الأسعار الفوري");
+  });
+
+  it("يحذف وسم <img> من بوستر A4 عندما يكون qrDataUrl غير صالح أو svg+xml", () => {
+    let capturedHtml = "";
+    vi.spyOn(brandModule, "openPrintWindow").mockImplementation((html) => {
+      capturedHtml = html;
+      return true;
+    });
+
+    printShelfQrDocument({
+      template: "poster-a4",
+      qrDataUrl: "data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9ImFsZXJ0KDEpIi8+",
+      targetUrl: "https://alarabiya.online/shelf-lookup",
+      branchName: null,
+      title: "قارئ الأسعار الفوري",
+      subtitle: "اختبار أمان",
+    });
+
+    expect(capturedHtml).not.toContain('alt="رمز المسح"');
+    expect(capturedHtml).not.toContain('src=""');
   });
 });

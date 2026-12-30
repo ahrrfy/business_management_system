@@ -1,6 +1,6 @@
 // قراءة قائمة سندات الهدايا (بعزل الفرع) — الصادرة والواردة معاً مع اسم الطرف.
-import { and, desc, eq, like, or, sql } from "drizzle-orm";
-import { customers, giftCampaigns, giftVoucherLines, giftVouchers, productUnits, productVariants, products, suppliers } from "../../../drizzle/schema";
+import { and, asc, desc, eq, like, or, sql } from "drizzle-orm";
+import { customers, digitalOfferings, digitalSaleIntentItems, digitalSaleIntents, giftCampaigns, giftVoucherLines, giftVouchers, productUnits, productVariants, products, suppliers } from "../../../drizzle/schema";
 import { money, round2 } from "../money";
 import { requireDb } from "../tx";
 import type { GiftDirection, GiftStatus } from "./helpers";
@@ -115,11 +115,13 @@ export async function getGiftVoucher(scope: GiftListScope, giftId: number) {
   }
   const rawLines = await db
     .select({
+      variantId: giftVoucherLines.variantId,
       productName: products.name,
       sku: productVariants.sku,
       unitName: productUnits.unitName,
       quantity: giftVoucherLines.quantity,
       baseQuantity: giftVoucherLines.baseQuantity,
+      lineCost: giftVoucherLines.lineCost,
       liveCostPrice: productVariants.costPrice,
     })
     .from(giftVoucherLines)
@@ -127,9 +129,33 @@ export async function getGiftVoucher(scope: GiftListScope, giftId: number) {
     .innerJoin(products, eq(products.id, productVariants.productId))
     .innerJoin(productUnits, eq(productUnits.id, giftVoucherLines.productUnitId))
     .where(eq(giftVoucherLines.giftVoucherId, giftId));
+  const [digitalIntent] = await db
+    .select({ id: digitalSaleIntents.id })
+    .from(digitalSaleIntents)
+    .where(eq(digitalSaleIntents.clientRequestId, `GIFT_VOUCHER:${giftId}`))
+    .limit(1);
+  const digitalItems = digitalIntent
+    ? await db
+        .select({
+          variantId: digitalOfferings.variantId,
+          providerReference: digitalSaleIntentItems.providerReference,
+          studentName: digitalSaleIntentItems.studentNameSnapshot,
+          studentPhone: digitalSaleIntentItems.studentPhoneSnapshot,
+          subscriptionDurationDays: digitalOfferings.subscriptionDurationDays,
+        })
+        .from(digitalSaleIntentItems)
+        .innerJoin(digitalOfferings, eq(digitalSaleIntentItems.offeringId, digitalOfferings.id))
+        .where(eq(digitalSaleIntentItems.intentId, Number(digitalIntent.id)))
+        .orderBy(asc(digitalSaleIntentItems.id))
+    : [];
   const liveVoucherCost = round2(
     rawLines.reduce(
-      (sum, line) => sum.plus(money(line.liveCostPrice ?? "0").times(line.baseQuantity)),
+      (sum, line) =>
+        sum.plus(
+          digitalIntent
+            ? money(line.lineCost ?? "0")
+            : money(line.liveCostPrice ?? "0").times(line.baseQuantity),
+        ),
       money(0),
     ),
   );
@@ -139,7 +165,20 @@ export async function getGiftVoucher(scope: GiftListScope, giftId: number) {
       gv.status === "PENDING_APPROVAL" &&
       money(campaignSpent ?? "0").plus(liveVoucherCost).gt(money(gv.campaignBudgetCost)),
   );
-  const lines = rawLines.map(({ liveCostPrice: _c, ...rest }) => rest);
+  const createdBase = gv.createdAt instanceof Date ? gv.createdAt : new Date(String(gv.createdAt));
+  const lines = rawLines.map(({ liveCostPrice: _c, lineCost: _lc, variantId: _vid, ...rest }, idx) => {
+    const dig = digitalItems[idx];
+    const dur = dig?.subscriptionDurationDays != null && dig.subscriptionDurationDays > 0 ? Number(dig.subscriptionDurationDays) : null;
+    const expiresAt = dur != null ? new Date(createdBase.getTime() + dur * 86_400_000).toISOString().slice(0, 10) : null;
+    return {
+      ...rest,
+      providerReference: dig?.providerReference ?? null,
+      studentName: dig?.studentName ?? null,
+      studentPhone: dig?.studentPhone ?? null,
+      subscriptionDurationDays: dur,
+      expiresAt,
+    };
+  });
   const { totalCost: rawTotalCost, campaignBudgetCost: rawBudgetCost, ...gvBase } = gv;
   const costFields: {
     totalCost?: string | null;

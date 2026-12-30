@@ -147,10 +147,21 @@ describe("PR3 — Printing Hierarchy, Confidentiality, Baghdad Timezone & Docume
     expect(draftHtml).not.toContain("إقرار المخالصة الشاملة وإبراء الذمة القانوني");
     expect(draftHtml).not.toContain("مكان البصمة والتوقيع الحي");
 
+    const unpaidApprovedHtml = terminationSettlementHtml({
+      ...baseInput,
+      status: "معتمد",
+      isPaid: false,
+      evidenceNote: "معتمد بانتظار الصرف",
+      snapshotHash: "hash123456",
+    });
+    expect(unpaidApprovedHtml).not.toContain("إقرار المخالصة الشاملة وإبراء الذمة القانوني");
+    expect(unpaidApprovedHtml).not.toContain("مكان البصمة والتوقيع الحي");
+
     const finalHtml = terminationSettlementHtml({
       ...baseInput,
       status: "معتمد",
-      evidenceNote: "معتمد للصرف",
+      isPaid: true,
+      evidenceNote: "معتمد ومصروف",
       snapshotHash: "hash123456",
     });
     expect(finalHtml).toContain("إقرار المخالصة الشاملة وإبراء الذمة القانوني");

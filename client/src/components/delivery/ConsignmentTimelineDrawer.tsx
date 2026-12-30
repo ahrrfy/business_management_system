@@ -37,6 +37,7 @@ import { deliveryLedgerEntryLabel, deliveryLedgerEntrySign } from "@shared/deliv
 import { ShipmentDetailsPanel } from "./ShipmentDetailsPanel";
 import { PartialDeliverySettlementButton } from "./PartialDeliverySettlementButton";
 import { CreditCollectionTermsEditor } from "./CreditCollectionTermsEditor";
+import { TrackingBarcodeInput } from "./TrackingBarcodeInput";
 
 /** لون النقطة الزمنية بحسب نوع الحدث — يقود العين للأخطر. */
 function eventDot(eventType: string): string {
@@ -73,8 +74,18 @@ function TrackingRefEditor({ consignmentId, current }: { consignmentId: number; 
     );
   }
   return (
-    <form className="flex gap-1.5" onSubmit={(e) => { e.preventDefault(); update.mutate({ consignmentId, externalTrackingRef: value.trim() || null }); }}>
-      <Input aria-label="رقم التتبع الخارجي" value={value} onChange={(e) => setValue(e.target.value)} maxLength={100} className="h-7 w-44 text-xs font-mono" dir="ltr" autoFocus />
+    <form className="flex items-center gap-1.5" onSubmit={(e) => { e.preventDefault(); update.mutate({ consignmentId, externalTrackingRef: value.trim() || null }); }}>
+      <div className="w-52">
+        <TrackingBarcodeInput
+          aria-label="رقم التتبع الخارجي"
+          value={value}
+          onChange={setValue}
+          maxLength={100}
+          size="compact"
+          inputClassName="h-7 text-xs"
+          autoFocus
+        />
+      </div>
       <Button type="submit" size="sm" variant="default" className="h-7 px-2 text-xs" disabled={update.isPending}>حفظ</Button>
       <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setEditing(false)}>إلغاء</Button>
     </form>

@@ -14,10 +14,14 @@
  * الأسعار والتكاليف تُقرأ من **النيّة المقفولة** في القاعدة حصراً — لا رقم من العميل.
  */
 import { TRPCError } from "@trpc/server";
-import { routeOperationAuthority, type ServiceOperationActor } from "../authorization/operationAuthority";
+import { assertOperationAuthorityTx, routeOperationAuthority, type ServiceOperationActor } from "../authorization/operationAuthority";
 import { resolveApprovalActor } from "../approval/ownerGate";
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, ne, notInArray, or, sql } from "drizzle-orm";
 import {
+  branches,
+  customers,
+  deliveryConsignments,
+  deliveryParties,
   digitalOfferingBranches,
   digitalOfferings,
   digitalProviders,
@@ -31,19 +35,31 @@ import {
   invoiceItems,
   productUnits,
   products,
+  suppliers,
   users,
 } from "../../../drizzle/schema";
-import { DIGITAL_BASKET_REFERENCE_LABEL, digitalOfferingDescription, digitalSaleReferenceLabel } from "../../../shared/digitalSale";
+import { fulfillmentRequestItems, fulfillmentRequests } from "../../../drizzle/fulfillmentSchema";
+import { DIGITAL_BASKET_REFERENCE_LABEL, digitalOfferingDescription, digitalSaleReferenceLabel, normalizeDigitalSaleReference } from "../../../shared/digitalSale";
 import { appErrorMessage } from "../../../shared/errors";
 import type { DB, Tx } from "../../db";
 import { extractInsertId } from "../../lib/insertId";
+import { normalizeIraqPhoneE164, phoneSuffix10 } from "../../lib/phone";
 import { adjustSupplierBalance, postEntry } from "../ledgerService";
 import { createApproval } from "../creditApprovalService";
 import { createPostingIntent, creditLine, debitLine } from "../accounting/postingEngine";
-import { money, sumMoney, toDbMoney } from "../money";
+import { dispatchInvoiceInTx, resolveEffectiveGovernorate } from "../delivery/dispatchInvoice";
+import {
+  prelockDeliveryFeeTenderTx,
+  recordDeliveryFeeHeldInTx,
+  type DeliveryFeeTender,
+  type PrelockedDeliveryFeeTender,
+} from "../delivery/feeHeld";
+import { normalizeExternalTrackingRef } from "../delivery/trackingRefPolicy";
+import { idempotencyHash } from "../idempotency";
+import { money, round2, sumMoney, toDbMoney } from "../money";
 import { DIGITAL_SALE_CAPABILITY, VERIFIED_DIGITAL_CREDIT_PREFLIGHT } from "../sale/create";
 import type { PaymentMethod } from "../sale/types";
-import type { Actor } from "../tx";
+import { requireDb as requireServiceDb, withTx, type Actor } from "../tx";
 import {
   assertDigitalIntentScope,
   digitalIntentCanRecover,
@@ -99,6 +115,8 @@ export interface DigitalPrintDetail {
   studentPhone: string | null;
   guardianPhone: string | null;
   studentAddress: string | null;
+  fulfillmentStatus?: "ISSUED" | "REVERSED" | "LOSS_REFUND_PENDING" | "LOSS_REFUND";
+  createdAt?: Date | string | null;
 }
 
 export interface FinalizeResult {
@@ -118,6 +136,8 @@ export interface FinalizeResult {
   returnedTotal: string;
   invoiceStatus: string;
   settledCapture: {capturedAmount:string;refundAmount:string} | null;
+  consignmentId?: number | null;
+  consignmentNumber?: string | null;
 }
 
 export interface DigitalReceiptLine {
@@ -201,6 +221,14 @@ export async function finalize(
       doThis: "استعد النيّة المحفوظة بعميلها الأصلي؛ لا تُعِد إصدار الكروت",
     }) });
   }
+  const intentShiftId = intent.shiftId == null ? null : Number(intent.shiftId);
+  const isReceptionCod = receptionSource?.paymentMode === "COD";
+  const expectedUpfrontPayment =
+    input.paymentMethod === "CREDIT"
+      ? "0.00"
+      : isReceptionCod
+        ? toDbMoney(money(receptionSource?.depositAmount ?? "0"))
+        : intent.expectedTotal;
   if (input.paymentMethod === "CREDIT" && !money(input.paymentAmount).eq(0)) {
     throw new TRPCError({ code: "BAD_REQUEST", message: appErrorMessage({
       what: "تعذّر تثبيت فاتورة الكروت الآجلة",
@@ -208,11 +236,13 @@ export async function finalize(
       doThis: "أعد التثبيت بمقبوض صفر، أو غيّر شروط الدفع إلى نقد أو بطاقة قبل إصدار الكروت",
     }) });
   }
-  if (input.paymentMethod !== "CREDIT" && !money(input.paymentAmount).eq(money(intent.expectedTotal))) {
+  if (input.paymentMethod !== "CREDIT" && !money(input.paymentAmount).eq(money(expectedUpfrontPayment))) {
     throw new TRPCError({ code: "BAD_REQUEST", message: appErrorMessage({
-      what: "المقبوض لا يطابق إجمالي الكروت والأصناف",
-      why: `إجمالي النيّة المحفوظة ${intent.expectedTotal}؛ لا بيع رقميّ جزئيّ`,
-      doThis: "حصّل إجمالي السلة المحفوظة كاملاً قبل التثبيت، ولا تُعد تمرير البطاقة إن تم قبض المبلغ",
+      what: isReceptionCod
+        ? "المقبوض لا يطابق عربون الاستقبال المحفوظ لطلب الكروت"
+        : "المقبوض لا يطابق إجمالي الكروت المحفوظ",
+      why: `المبلغ المطلوب تحصيله الآن ${expectedUpfrontPayment} د.ع بينما المرسل ${input.paymentAmount} د.ع`,
+      doThis: "حصّل المبلغ المحفوظ للنيّة قبل التثبيت، ولا تُعد تمرير البطاقة إن تم قبض المبلغ",
     }) });
   }
   const boundExternalAttemptId = intent.externalPaymentAttemptId == null ? null : Number(intent.externalPaymentAttemptId);
@@ -220,7 +250,7 @@ export async function finalize(
   if (invoicePayload) {
     assertInvoiceSourceEnvelope(invoicePayload, {
       branchId: Number(intent.branchId),
-      shiftId: Number(intent.shiftId),
+      shiftId: intentShiftId,
       customerId: checkout?.customerId ?? null,
       priceTier: checkout?.priceTier ?? null,
       clientRequestId: intent.clientRequestId,
@@ -290,6 +320,11 @@ export async function finalize(
         digitalSaleIntentId: input.intentId,
       }, actor);
     }
+    const [replayConsignment] = await tx
+      .select({ id: deliveryConsignments.id, consignmentNumber: deliveryConsignments.consignmentNumber })
+      .from(deliveryConsignments)
+      .where(eq(deliveryConsignments.invoiceId, Number(intent.invoiceId)))
+      .limit(1);
     return {
       intentId: input.intentId,
       invoiceId: Number(intent.invoiceId),
@@ -305,6 +340,8 @@ export async function finalize(
       cashRoundingAdjustment: inv.cashRoundingAdjustment ?? "0.00",
       returnedTotal: inv.returnedTotal ?? "0.00", invoiceStatus: inv.status,
       settledCapture: storedSettlement?.status === "COMPLETED" ? {capturedAmount:storedSettlement.capturedAmount,refundAmount:storedSettlement.refundAmount} : null,
+      consignmentId: replayConsignment ? Number(replayConsignment.id) : null,
+      consignmentNumber: replayConsignment?.consignmentNumber ?? null,
     };
   }
 
@@ -341,12 +378,35 @@ export async function finalize(
     throw new TRPCError({ code: "CONFLICT", message: `${notSuccess.length} كرت لم ينجح تنفيذه — لا تُنشأ فاتورة` });
   }
 
-  let expectedTotal = money(receptionIntentTotal(toDbMoney(sumMoney(items.map((i) => i.sellPriceSnapshot)).plus(money(checkout?.expectedSubtotal ?? "0"))), receptionSource));
+  const digitalSellTotalD = sumMoney(items.map((i) => i.sellPriceSnapshot));
+  let expectedTotal = money(receptionIntentTotal(toDbMoney(digitalSellTotalD.plus(money(checkout?.expectedSubtotal ?? "0"))), receptionSource));
   if (!invoicePayload && !money(settlement?.saleAmount ?? intent.expectedTotal).eq(expectedTotal)) {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: appErrorMessage({ what: "تعذّر تثبيت إجمالي السلة", why: "إجمالي النيّة لا يطابق لقطات بنودها", doThis: "أوقف التثبيت وراجِع العملية مع مسؤول النظام دون إعادة إصدار الكروت" }),
     });
+  }
+  if (isReceptionCod && !settlement) {
+    if (boundCustomerId == null) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذّر تثبيت بيع الكروت بالدفع عند الاستلام",
+          why: "الفاتورة لا تحمل عميلاً مسجّلاً لمتابعة ذمّة التوصيل",
+          doThis: "راجِع العملية مع مسؤول النظام دون إعادة إصدار الكروت",
+        }),
+      });
+    }
+    if (money(input.paymentAmount).lt(digitalSellTotalD)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "عربون الطلب أقل من قيمة الكروت والاشتراكات الصادرة",
+          why: `إجمالي سعر بيع الكروت (${toDbMoney(digitalSellTotalD)} د.ع) والمقبوض مقدماً (${input.paymentAmount} د.ع)`,
+          doThis: "يجب أن يغطي العربون المدفوع مقدماً قيمة الكروت بالكامل قبل التثبيت بالدفع عند الاستلام",
+        }),
+      });
+    }
   }
 
   /* معلومات العروض والمزوّدين والمحافظ (من القاعدة، لا من العميل). */
@@ -535,9 +595,16 @@ export async function finalize(
     creditPreflight.branchId === Number(intent.branchId) &&
     money(creditPreflight.amount).eq(expectedTotal) &&
     expectedTotal.gt(0);
+  const hasPositivePayment = input.paymentMethod !== "CREDIT" && !settlement && money(input.paymentAmount).gt(0);
+  const recoveryPostingShiftId =
+    settlement && intent.checkoutSnapshot?.captureRecovery?.postingShiftId != null
+      ? Number(intent.checkoutSnapshot.captureRecovery.postingShiftId)
+      : null;
+  const effectiveSaleShiftId = recoveryPostingShiftId ?? intentShiftId;
   const salePayload = {
     branchId: Number(intent.branchId),
-    shiftId: Number(intent.shiftId),
+    ...(effectiveSaleShiftId != null ? { shiftId: effectiveSaleShiftId } : {}),
+    ...(receptionSource ? { allowNonRetailShift: true } : {}),
     customerId: checkout?.customerId ?? null,
     salesRepId: invoicePayload?.salesRepId,
     contactName: receptionSource?.contactName ?? null,
@@ -551,6 +618,16 @@ export async function finalize(
     clientRequestId: `DIGITAL_INTENT:${input.intentId}`,
     creditApproved: checkout?.creditApprovalId != null,
     creditApprovalId: checkout?.creditApprovalId ?? undefined,
+    ...(isReceptionCod ? { paymentMode: "COD" as const } : {}),
+    ...(receptionSource?.delivery ? {
+      codDispatchPending: true,
+      externalDeliveryContext: {
+        partyId: receptionSource.delivery.partyId ?? null,
+        fee: receptionSource.delivery.fee ?? null,
+        feeCollection: receptionSource.delivery.feeCollection ?? "COURIER",
+        deliveryFeeHeld: receptionSource.deliveryFeeHeld ?? null,
+      },
+    } : {}),
     ...(admittedCredit ? {
       digitalCreditPreflight: {
         capability: VERIFIED_DIGITAL_CREDIT_PREFLIGHT,
@@ -560,13 +637,13 @@ export async function finalize(
         amount: creditPreflight!.amount,
       },
     } : {}),
-    payment: input.paymentMethod === "CREDIT" || settlement ? undefined : {
+    payment: hasPositivePayment ? {
       amount: input.paymentAmount,
       method: input.paymentMethod,
       externalPaymentAttemptId: boundExternalAttemptId,
       externalPaymentIntentId: input.intentId,
-    },
-    requireExternalPaymentAttempt: input.paymentMethod === "CARD" && !settlement,
+    } : undefined,
+    requireExternalPaymentAttempt: input.paymentMethod === "CARD" && hasPositivePayment,
     preCollected: settlement ? { amount: settlement.saleAmount, receiptIds: [], method: intent.paymentMethod as "CASH" | "CARD" } : undefined,
     formalReservationExemptions: inventoryExemptions,
     deviceId: boundExternalDeviceId,
@@ -597,10 +674,89 @@ export async function finalize(
     ],
   };
 
+  const canWaiveShopShipping =
+    actor.canWaiveShipping === true ||
+    (actor.canWaiveShipping !== false &&
+      (actor.isOwner === true || actor.role === "admin" || actor.role === "manager")) ||
+    checkout?.priceOverrideApproved === true;
+  if (
+    receptionSource?.delivery &&
+    !settlement &&
+    receptionSource.delivery.feeCollection === "SHOP" &&
+    !canWaiveShopShipping
+  ) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "التوصيل على حساب المكتبة يتطلب صلاحية الإعفاء أو اعتماد مدير",
+        why: "لا يملك حسابك صلاحية إعفاء أجرة التوصيل (delivery.fee.waive_shipping) ولم يُرفق اعتماد مدير",
+        doThis: "اطلب اعتماد المدير قبل تثبيت خطة التوصيل على حساب المكتبة، أو غيّر التحصيل إلى على المندوب",
+      }),
+    });
+  }
+
+  const receptionFeeHeldD =
+    receptionSource?.delivery && !settlement
+      ? round2(money(receptionSource.deliveryFeeHeld ?? "0"))
+      : money(0);
+  let receptionFeeTender: DeliveryFeeTender | null = null;
+  let prelockedReceptionFeeTender: PrelockedDeliveryFeeTender | null = null;
+  if (receptionFeeHeldD.gt(0)) {
+    const rawFeeTender =
+      receptionSource?.deliveryFeeTender ??
+      (input.paymentMethod === "CASH" ? { method: "CASH" as const } : null);
+    if (!rawFeeTender) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذّر توثيق أمانة أجرة التوصيل",
+          why: "وسيلة قبض أجرة التوصيل غير محددة ولا يمكن تسجيلها نقداً تلقائياً مع دفع بالبطاقة",
+          doThis: "حدّد وسيلة قبض أجرة التوصيل الفعلية وإثباتها ثم أعد العملية",
+        }),
+      });
+    }
+    if (
+      rawFeeTender.externalPaymentAttemptId != null &&
+      boundExternalAttemptId != null &&
+      Number(rawFeeTender.externalPaymentAttemptId) === Number(boundExternalAttemptId)
+    ) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذّر توثيق أمانة أجرة التوصيل",
+          why: "لا يمكن مشاركة إثبات الدفع نفسه بين قيمة الكروت وأمانة أجرة التوصيل دون إثبات منفصل للأجرة",
+          doThis: "سجّل إثبات دفع منفصل لأمانة أجرة التوصيل أو اقبضها نقداً بوسيلتها الصريحة",
+        }),
+      });
+    }
+    const feeChannel = digitalPaymentChannel(checkout?.sourceType);
+    const feeTenderObj: DeliveryFeeTender = {
+      method: rawFeeTender.method,
+      shiftId:
+        rawFeeTender.method === "CASH"
+          ? (rawFeeTender.shiftId ?? intentShiftId)
+          : null,
+      reference: rawFeeTender.reference ?? null,
+      externalPaymentAttemptId: rawFeeTender.externalPaymentAttemptId ?? null,
+      externalPaymentDeviceId: rawFeeTender.externalPaymentDeviceId ?? null,
+      channel: feeChannel,
+    };
+    receptionFeeTender = feeTenderObj;
+    prelockedReceptionFeeTender = await prelockDeliveryFeeTenderTx(tx, {
+      branchId: Number(intent.branchId),
+      amount: receptionFeeHeldD,
+      tender: feeTenderObj,
+      actor: { ...actor, branchId: Number(intent.branchId) },
+      defaultChannel: feeChannel,
+      preferredShiftType: "RECEPTION",
+      requireDrawer: feeTenderObj.method === "CASH",
+    });
+  }
+
   sale = await createConfirmedPosSaleInTx(
     tx,
     salePayload as any,
-    actor,
+    { ...actor, canWaiveShipping: canWaiveShopShipping },
     DIGITAL_SALE_CAPABILITY,
     digitalPaymentChannel(checkout?.sourceType),
   );
@@ -624,6 +780,127 @@ export async function finalize(
   // حركات الفاتورة استعملت إعفاء النية نفسها. لا نُنقص reservationStock قبل نجاحها؛
   // الاستهلاك هنا في المعاملة ذاتها، وأي فشل لاحق يعيد الفاتورة والحجز معاً.
   await consumeIntentInventory(tx, input.intentId);
+
+  let createdConsignmentId: number | null = null;
+  let createdConsignmentNumber: string | null = null;
+  if (receptionSource?.delivery && !settlement) {
+    const dlv = receptionSource.delivery;
+    if (receptionFeeHeldD.gt(0) && receptionFeeTender && prelockedReceptionFeeTender) {
+      await recordDeliveryFeeHeldInTx(tx, {
+        branchId: Number(intent.branchId),
+        shiftId: prelockedReceptionFeeTender.shiftId,
+        invoiceId: sale.invoiceId,
+        amount: receptionFeeHeldD,
+        actorUserId: actor.userId,
+        tender: receptionFeeTender,
+        prelockedTender: prelockedReceptionFeeTender,
+        description: "أجرة توصيل مقبوضة أمانةً للمندوب — طلب استقبال كروت",
+      });
+    }
+    const effectiveGovernorate = resolveEffectiveGovernorate(
+      dlv.governorate ?? null,
+      null,
+      dlv.address ?? null,
+    );
+    const plannedFeeD = round2(money(dlv.fee ?? "0"));
+    const plannedFeeCollection = dlv.feeCollection ?? "COURIER";
+    await tx
+      .update(invoices)
+      .set({
+        hasDelivery: true,
+        deliveryAddress: dlv.address?.trim() || null,
+        deliveryPhone: (dlv.recipientPhone ?? receptionSource.contactPhone ?? "").trim() || null,
+        deliveryGovernorate: effectiveGovernorate,
+        plannedDeliveryFee: toDbMoney(plannedFeeD),
+        deliveryFeeCollection: plannedFeeCollection,
+        ...(plannedFeeCollection === "SHOP"
+          ? {
+              deliveryFree: true,
+              ...(plannedFeeD.gt(0) ? { deliveryWaivedAmount: toDbMoney(plannedFeeD) } : {}),
+            }
+          : {}),
+      })
+      .where(eq(invoices.id, sale.invoiceId));
+
+    const assignedPartyId = dlv.partyId != null && Number(dlv.partyId) > 0 ? Number(dlv.partyId) : null;
+    const [selectedPartyRow] = assignedPartyId != null
+      ? await tx
+          .select({ id: deliveryParties.id, partyType: deliveryParties.partyType, defaultFee: deliveryParties.defaultFee })
+          .from(deliveryParties)
+          .where(eq(deliveryParties.id, assignedPartyId))
+          .limit(1)
+      : [];
+    const normalizedTracking = normalizeExternalTrackingRef(dlv.externalTrackingRef ?? null);
+    const deferCompanyWithoutWaybill = selectedPartyRow?.partyType === "COMPANY" && normalizedTracking == null;
+    if (assignedPartyId == null || deferCompanyWithoutWaybill) {
+      const recipientName = (dlv.recipientName ?? receptionSource.contactName ?? "مستلم غير محدد").trim() || "مستلم غير محدد";
+      const recipientPhone = (dlv.recipientPhone ?? receptionSource.contactPhone ?? "-").trim() || "-";
+      const deliveryAddress = (dlv.address ?? "يُحدد عند الإسناد").trim() || "يُحدد عند الإسناد";
+      const fallbackPartyDefD = round2(money(selectedPartyRow?.defaultFee ?? "0"));
+      const reqFee = plannedFeeD.gt(0)
+        ? plannedFeeD
+        : plannedFeeCollection === "SHOP" && fallbackPartyDefD.gt(0)
+          ? fallbackPartyDefD
+          : plannedFeeD;
+      const frClientReqId = `DIG-INT-${input.intentId}-fr`.slice(0, 80);
+      const requestId = extractInsertId(
+        await tx.insert(fulfillmentRequests).values({
+          branchId: Number(intent.branchId),
+          customerId: boundCustomerId,
+          requestNumber: `FR-INV-${sale.invoiceId}`,
+          status: "READY",
+          recipientName,
+          recipientPhone,
+          deliveryAddress,
+          partyId: assignedPartyId,
+          deliveryFee: toDbMoney(reqFee),
+          feeCollection: plannedFeeCollection,
+          notes: `INV:${sale.invoiceId}`,
+          createdBy: actor.userId,
+          clientRequestId: frClientReqId,
+          sourceHash: idempotencyHash({
+            invoiceId: sale.invoiceId,
+            partyId: assignedPartyId,
+            recipientName,
+            recipientPhone,
+            deliveryAddress,
+            deliveryFee: toDbMoney(reqFee),
+            feeCollection: plannedFeeCollection,
+          }),
+        }),
+      );
+      await tx.insert(fulfillmentRequestItems).values([
+        { requestId, invoiceId: sale.invoiceId, status: "READY" as const, isActive: true },
+      ]);
+    } else {
+      await assertOperationAuthorityTx(tx, actor, "delivery.dispatchInvoice", true);
+      const dispatched = await dispatchInvoiceInTx(
+        tx,
+        {
+          invoiceId: sale.invoiceId,
+          partyId: assignedPartyId,
+          assignedUserId: dlv.assignedUserId ?? null,
+          deliveryFee: dlv.fee ?? "0",
+          feeCollection: plannedFeeCollection,
+          recipientName: dlv.recipientName ?? receptionSource.contactName ?? null,
+          recipientPhone: dlv.recipientPhone ?? receptionSource.contactPhone ?? null,
+          deliveryAddress: dlv.address ?? null,
+          governorate: effectiveGovernorate,
+          externalTrackingRef: dlv.externalTrackingRef ?? null,
+          clientRequestId: `DIG-INT-${input.intentId}-dispatch`.slice(0, 80),
+        },
+        {
+          userId: actor.userId,
+          branchId: Number(intent.branchId),
+          role: actor.role ?? "reception",
+          isOwner: actor.isOwner === true,
+          canWaiveShipping: canWaiveShopShipping,
+        },
+      );
+      createdConsignmentId = dispatched.consignmentId;
+      createdConsignmentNumber = dispatched.consignmentNumber;
+    }
+  }
 
   /* ٩. استهلاك الحجوزات: خصم PREPAID، أو رفع ذمّة المزوّد للآجل. */
   const walletTxByWallet = new Map<number, number>();
@@ -797,6 +1074,7 @@ export async function finalize(
       studentPhoneSnapshot: it.studentPhoneSnapshot,
       guardianPhoneSnapshot: it.guardianPhoneSnapshot,
       studentAddressSnapshot: it.studentAddressSnapshot,
+      subscriptionDurationDaysSnapshot: m.subscriptionDurationDays ?? null,
       walletTransactionId: walletTxId,
     });
 
@@ -833,12 +1111,14 @@ export async function finalize(
     printDetails: await buildPrintDetails(tx, sale.invoiceId),
     receiptLines: await buildReceiptLines(tx, sale.invoiceId),
     customerId: boundCustomerId,
-    shiftId: Number(intent.shiftId),
+    shiftId: intentShiftId,
     paymentMethod: input.paymentMethod,
     paidAmount: receiptInvoice!.paidAmount,
     cashRoundingAdjustment: receiptInvoice?.cashRoundingAdjustment ?? "0.00",
     returnedTotal: receiptInvoice!.returnedTotal ?? "0.00", invoiceStatus: receiptInvoice!.status,
     settledCapture: settlement ? {capturedAmount:settlement.capturedAmount,refundAmount:settlement.refundAmount} : null,
+    consignmentId: createdConsignmentId,
+    consignmentNumber: createdConsignmentNumber,
   };
 }
 
@@ -950,12 +1230,22 @@ export async function recoverNeedsReview(tx: Tx, intentId: number, actor: Actor 
       };
     }
   }
+  const recoveredReception =
+    intent.checkoutSnapshot?.sourceType === "RECEPTION" && intent.checkoutSnapshot.sourcePayload
+      ? parseReceptionSource(intent.checkoutSnapshot.sourcePayload, intent.paymentMethod)
+      : null;
+  const recoveredPaymentAmount =
+    intent.paymentMethod === "CREDIT"
+      ? "0"
+      : recoveredReception?.paymentMode === "COD" && recoveredReception.depositAmount != null
+        ? recoveredReception.depositAmount
+        : intent.expectedTotal;
   return finalize(
     tx,
     {
       intentId,
       clientRequestId: intent.clientRequestId,
-      paymentAmount: intent.paymentMethod === "CREDIT" ? "0" : intent.expectedTotal,
+      paymentAmount: recoveredPaymentAmount,
       paymentMethod: intent.paymentMethod,
       externalPaymentAttemptId: intent.externalPaymentAttemptId == null ? null : Number(intent.externalPaymentAttemptId),
       deviceId: intent.externalPaymentDeviceId,
@@ -1003,6 +1293,8 @@ async function buildPrintDetails(runner: DB | Tx, invoiceId: number, branchId?: 
       studentPhone: digitalSaleDetails.studentPhoneSnapshot,
       guardianPhone: digitalSaleDetails.guardianPhoneSnapshot,
       studentAddress: digitalSaleDetails.studentAddressSnapshot,
+      fulfillmentStatus: digitalSaleDetails.fulfillmentStatus,
+      createdAt: digitalSaleDetails.createdAt,
     })
     .from(digitalSaleDetails)
     .innerJoin(invoices, eq(digitalSaleDetails.invoiceId, invoices.id))
@@ -1027,6 +1319,8 @@ async function buildPrintDetails(runner: DB | Tx, invoiceId: number, branchId?: 
     studentPhone: r.studentPhone,
     guardianPhone: r.guardianPhone,
     studentAddress: r.studentAddress,
+    fulfillmentStatus: r.fulfillmentStatus,
+    createdAt: r.createdAt,
   }));
 }
 
@@ -1058,6 +1352,8 @@ export async function getSaleDetails(
       fulfillmentStatus: digitalSaleDetails.fulfillmentStatus,
       studentName: digitalSaleDetails.studentNameSnapshot,
       studentPhone: digitalSaleDetails.studentPhoneSnapshot,
+      subscriptionDurationDays: digitalOfferings.subscriptionDurationDays,
+      createdAt: digitalSaleDetails.createdAt,
       walletTransactionId: digitalSaleDetails.walletTransactionId,
     })
     .from(digitalSaleDetails)
@@ -1104,4 +1400,523 @@ export async function assertDetailsBalanced(db: DB, invoiceId: number): Promise<
     .where(eq(digitalSaleDetails.invoiceId, invoiceId));
   if (!row) return true;
   return money(row.share).plus(money(row.profit)).eq(money(row.sell));
+}
+
+function isDuplicateKeyErr(error: unknown): boolean {
+  const err = error as { code?: string; errno?: number; cause?: { code?: string; errno?: number } };
+  return (
+    err?.code === "ER_DUP_ENTRY" ||
+    err?.errno === 1062 ||
+    err?.cause?.code === "ER_DUP_ENTRY" ||
+    err?.cause?.errno === 1062
+  );
+}
+
+/**
+ * تعديل غير مالي لبيانات المشترك أو الرقم المرجعي للبطاقة/الاشتراك بعد البيع.
+ * لا يمس الفاتورة ولا قيود الأستاذ ولا المحفظة، ويحافظ على قيد الفرادة (refKey) وسجل التدقيق.
+ */
+export async function updateDetailMetadata(
+  tx: Tx,
+  input: {
+    detailId: number;
+    invoiceId: number;
+    studentName?: string | null;
+    studentPhone?: string | null;
+    providerReference?: string | null;
+    reason: string;
+  },
+  actor: Actor,
+  scopedBranchId?: number | null,
+): Promise<{ ok: true }> {
+  await assertInvoiceBranch(tx, input.invoiceId, scopedBranchId);
+  const [row] = await tx
+    .select({
+      id: digitalSaleDetails.id,
+      invoiceId: digitalSaleDetails.invoiceId,
+      intentItemId: digitalSaleDetails.intentItemId,
+      offeringId: digitalSaleDetails.offeringId,
+      providerId: digitalSaleDetails.providerId,
+      fulfillmentStatus: digitalSaleDetails.fulfillmentStatus,
+      providerReference: digitalSaleDetails.providerReference,
+      studentName: digitalSaleDetails.studentNameSnapshot,
+      studentPhone: digitalSaleDetails.studentPhoneSnapshot,
+      requiresStudentData: digitalOfferings.requiresStudentData,
+      referencePolicy: digitalProviders.referencePolicy,
+    })
+    .from(digitalSaleDetails)
+    .innerJoin(digitalOfferings, eq(digitalSaleDetails.offeringId, digitalOfferings.id))
+    .innerJoin(digitalProviders, eq(digitalSaleDetails.providerId, digitalProviders.id))
+    .where(
+      and(
+        eq(digitalSaleDetails.id, input.detailId),
+        eq(digitalSaleDetails.invoiceId, input.invoiceId),
+      ),
+    )
+    .for("update")
+    .limit(1);
+
+  if (!row) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: appErrorMessage({
+        what: "سجل البطاقة الرقمية غير موجود في هذه الفاتورة",
+        why: `تعذّر العثور على سجل البطاقة #${input.detailId} ضمن الفاتورة #${input.invoiceId}`,
+        doThis: "حدّث تفاصيل الفاتورة وتحقق من البطاقة المطلوبة قبل التعديل",
+      }),
+    });
+  }
+  if (row.fulfillmentStatus === "REVERSED") {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: "لا يمكن تعديل بيانات بطاقة أو اشتراك معكوس",
+        why: "حالة البطاقة الحالية معكوسة نهائياً في السجل المالي",
+        doThis: "أصدر بطاقة أو اشتراكاً جديداً بالبيانات الصحيحة عند الحاجة",
+      }),
+    });
+  }
+
+  let nextStudentName = row.studentName;
+  let nextStudentPhone = row.studentPhone;
+  if (input.studentName !== undefined || input.studentPhone !== undefined) {
+    if (!row.requiresStudentData && (input.studentName?.trim() || input.studentPhone?.trim())) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذّر حفظ بيانات المشترك على هذه البطاقة",
+          why: "هذه البطاقة ليست اشتراكاً يتطلّب بيانات طالب أو مشترك",
+          doThis: "اترك حقول المشترك فارغة واكتفِ بتعديل الرقم المرجعي عند الحاجة",
+        }),
+      });
+    }
+    if (row.requiresStudentData) {
+      const cleanName = (input.studentName ?? row.studentName ?? "").trim();
+      if (!cleanName) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "اسم الطالب/المشترك مطلوب",
+            why: "الاشتراك التعليمي يتطلّب حفظ اسم المشترك الفعلي",
+            doThis: "أدخل اسم الطالب أو المشترك ثم أعد حفظ التعديل",
+          }),
+        });
+      }
+      const normalizedPhone = normalizeIraqPhoneE164(input.studentPhone ?? row.studentPhone ?? "");
+      if ((phoneSuffix10(normalizedPhone) ?? "").length < 10) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "هاتف الطالب غير صالح",
+            why: "رقم الهاتف المدخل لا يطابق صيغة رقم الموبايل العراقي المعتمد",
+            doThis: "أدخل رقماً عراقياً كاملاً يبدأ بـ 07 أو +9647 ثم أعد الحفظ",
+          }),
+        });
+      }
+      nextStudentName = cleanName;
+      nextStudentPhone = normalizedPhone;
+    } else {
+      nextStudentName = null;
+      nextStudentPhone = null;
+    }
+  }
+
+  let nextProviderRef = row.providerReference;
+  if (input.providerReference !== undefined) {
+    const policy = row.referencePolicy ?? "REQUIRED";
+    const cleanRef = policy === "NONE" ? "" : normalizeDigitalSaleReference(input.providerReference ?? "");
+    if (policy === "REQUIRED" && !cleanRef) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "الرقم المرجعي لعملية المزوّد مطلوب",
+          why: "سياسة المزوّد تلزم بوجود رقم مرجعي فريد ولا تسمح بتفريغه",
+          doThis: "أدخل الرقم المرجعي الظاهر في إيصال جهاز المزوّد ثم أعد الحفظ",
+        }),
+      });
+    }
+    if (cleanRef.length > 120) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "الرقم المرجعي طويل جداً",
+          why: `طول الرقم المرجعي (${cleanRef.length}) يتجاوز الحد الأقصى المسموح (120 محرفاً)`,
+          doThis: "أدخل الرقم المرجعي الصحيح دون نصوص إضافية ثم أعد الحفظ",
+        }),
+      });
+    }
+    nextProviderRef = cleanRef || null;
+  }
+
+  if (row.intentItemId != null) {
+    const [intentItem] = await tx
+      .select({
+        id: digitalSaleIntentItems.id,
+        intentId: digitalSaleIntentItems.intentId,
+        providerBasketKey: digitalSaleIntentItems.providerBasketKey,
+        referenceOwnerItemId: digitalSaleIntentItems.referenceOwnerItemId,
+      })
+      .from(digitalSaleIntentItems)
+      .where(eq(digitalSaleIntentItems.id, Number(row.intentItemId)))
+      .for("update")
+      .limit(1);
+
+    if (intentItem) {
+      const ownerId = intentItem.referenceOwnerItemId != null ? Number(intentItem.referenceOwnerItemId) : Number(intentItem.id);
+      if (nextProviderRef !== row.providerReference && nextProviderRef) {
+        const [dup] = await tx
+          .select({ id: digitalSaleIntentItems.id })
+          .from(digitalSaleIntentItems)
+          .where(
+            and(
+              eq(digitalSaleIntentItems.providerId, Number(row.providerId)),
+              eq(digitalSaleIntentItems.providerReference, nextProviderRef),
+              ne(digitalSaleIntentItems.id, ownerId),
+              ...(intentItem.providerBasketKey
+                ? [
+                    or(
+                      ne(digitalSaleIntentItems.intentId, Number(intentItem.intentId)),
+                      sql`${digitalSaleIntentItems.providerBasketKey} IS NULL`,
+                      ne(digitalSaleIntentItems.providerBasketKey, intentItem.providerBasketKey),
+                    ),
+                  ]
+                : []),
+            ),
+          )
+          .limit(1);
+        if (dup) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: appErrorMessage({
+              what: "الرقم المرجعي مستخدم مسبقاً",
+              why: `الرقم المرجعي «${nextProviderRef}» مسجّل مسبقاً لدى المزوّد نفسه`,
+              doThis: "تحقق من رقم العملية الفعلي في إيصال جهاز المزوّد ثم أعد المحاولة",
+            }),
+          });
+        }
+      }
+      try {
+        if (intentItem.providerBasketKey) {
+          const basketItemRows = await tx
+            .select({ id: digitalSaleIntentItems.id })
+            .from(digitalSaleIntentItems)
+            .where(
+              and(
+                eq(digitalSaleIntentItems.intentId, Number(intentItem.intentId)),
+                eq(digitalSaleIntentItems.providerBasketKey, intentItem.providerBasketKey),
+              ),
+            );
+          const basketItemIds = Array.from(
+            new Set([ownerId, ...basketItemRows.map((bi) => Number(bi.id))]),
+          );
+          await tx
+            .update(digitalSaleIntentItems)
+            .set({ providerReference: nextProviderRef })
+            .where(eq(digitalSaleIntentItems.id, ownerId));
+          await tx
+            .update(digitalSaleIntentItems)
+            .set({ providerReference: nextProviderRef })
+            .where(
+              and(
+                eq(digitalSaleIntentItems.intentId, Number(intentItem.intentId)),
+                eq(digitalSaleIntentItems.providerBasketKey, intentItem.providerBasketKey),
+                ne(digitalSaleIntentItems.id, ownerId),
+              ),
+            );
+          await tx
+            .update(digitalSaleDetails)
+            .set({ providerReference: nextProviderRef })
+            .where(
+              and(
+                eq(digitalSaleDetails.invoiceId, input.invoiceId),
+                inArray(digitalSaleDetails.intentItemId, basketItemIds),
+              ),
+            );
+        } else {
+          await tx
+            .update(digitalSaleIntentItems)
+            .set({
+              providerReference: nextProviderRef,
+              studentNameSnapshot: nextStudentName,
+              studentPhoneSnapshot: nextStudentPhone,
+            })
+            .where(eq(digitalSaleIntentItems.id, Number(intentItem.id)));
+        }
+        if (intentItem.providerBasketKey) {
+          await tx
+            .update(digitalSaleIntentItems)
+            .set({
+              studentNameSnapshot: nextStudentName,
+              studentPhoneSnapshot: nextStudentPhone,
+            })
+            .where(eq(digitalSaleIntentItems.id, Number(intentItem.id)));
+        }
+      } catch (error) {
+        if (isDuplicateKeyErr(error)) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: appErrorMessage({
+              what: "الرقم المرجعي مستخدم مسبقاً",
+              why: `الرقم المرجعي «${nextProviderRef}» مسجّل مسبقاً لدى المزوّد نفسه`,
+              doThis: "تحقق من رقم العملية الفعلي في إيصال جهاز المزوّد ثم أعد المحاولة",
+            }),
+          });
+        }
+        throw error;
+      }
+    }
+  }
+
+  await tx
+    .update(digitalSaleDetails)
+    .set({
+      providerReference: nextProviderRef,
+      studentNameSnapshot: nextStudentName,
+      studentPhoneSnapshot: nextStudentPhone,
+    })
+    .where(eq(digitalSaleDetails.id, input.detailId));
+
+  await logAuditTx(
+    tx,
+    { userId: actor.userId, branchId: actor.branchId },
+    {
+      action: "digitalCards.detail.metadataUpdated",
+      entityType: "digitalSaleDetail",
+      entityId: String(input.detailId),
+      oldValue: {
+        invoiceId: input.invoiceId,
+        providerReference: row.providerReference,
+        studentName: row.studentName,
+        studentPhone: row.studentPhone,
+      },
+      newValue: {
+        invoiceId: input.invoiceId,
+        providerReference: nextProviderRef,
+        studentName: nextStudentName,
+        studentPhone: nextStudentPhone,
+        reason: input.reason.trim(),
+      },
+    },
+  );
+
+  return { ok: true };
+}
+
+export async function updateDetailMetadataWithTx(
+  input: Parameters<typeof updateDetailMetadata>[1],
+  actor: Actor,
+  scopedBranchId?: number | null,
+): Promise<{ ok: true }> {
+  return withTx((tx) => updateDetailMetadata(tx, input, actor, scopedBranchId));
+}
+
+export async function listSubscriptionsWithDb(
+  input: Parameters<typeof listSubscriptions>[1],
+): Promise<DigitalSubscriptionLogRow[]> {
+  return listSubscriptions(requireServiceDb(), input);
+}
+
+export type SubscriptionLifecycleStatus = "ACTIVE" | "EXPIRING_SOON" | "EXPIRED" | "REVERSED";
+
+export interface DigitalSubscriptionLogRow {
+  detailId: number;
+  invoiceId: number;
+  invoiceNumber: string;
+  branchId: number;
+  branchName: string;
+  customerId: number | null;
+  customerName: string | null;
+  offeringId: number;
+  offeringName: string;
+  offeringType: string;
+  providerId: number;
+  providerName: string;
+  sellPrice: string;
+  providerReference: string | null;
+  studentName: string | null;
+  studentPhone: string | null;
+  subscriptionDurationDays: number | null;
+  issuedAt: string;
+  expiresAt: string | null;
+  daysRemaining: number | null;
+  status: SubscriptionLifecycleStatus;
+}
+
+export async function listSubscriptions(
+  db: DB,
+  input: {
+    branchId?: number | null;
+    status?: SubscriptionLifecycleStatus | "ALL";
+    subscriptionsOnly?: boolean;
+    q?: string | null;
+    limit?: number;
+  },
+): Promise<DigitalSubscriptionLogRow[]> {
+  const conds = [];
+  if (input.branchId != null) {
+    conds.push(eq(invoices.branchId, input.branchId));
+  }
+  if (input.subscriptionsOnly !== false) {
+    conds.push(
+      sql`(${digitalOfferings.offeringType} = 'EDUCATIONAL_SUBSCRIPTION' OR ${digitalSaleDetails.subscriptionDurationDaysSnapshot} IS NOT NULL OR ${digitalSaleDetails.studentNameSnapshot} IS NOT NULL)`,
+    );
+  }
+  const needle = (input.q ?? "").trim();
+  if (needle) {
+    const escaped = `%${needle.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
+    conds.push(
+      sql`(
+        COALESCE(${digitalSaleDetails.providerReference}, '') LIKE ${escaped}
+        OR COALESCE(${digitalSaleDetails.studentNameSnapshot}, '') LIKE ${escaped}
+        OR COALESCE(${digitalSaleDetails.studentPhoneSnapshot}, '') LIKE ${escaped}
+        OR COALESCE(${customers.name}, '') LIKE ${escaped}
+        OR COALESCE(${invoices.invoiceNumber}, '') LIKE ${escaped}
+        OR COALESCE(${products.name}, '') LIKE ${escaped}
+        OR COALESCE(${suppliers.name}, '') LIKE ${escaped}
+      )`,
+    );
+  }
+  const nowMs = Date.now();
+  const nowDate = new Date(nowMs);
+  const soonCutoff = new Date(nowMs + 7 * 86_400_000);
+  const reversedStatuses = ["REVERSED", "LOSS_REFUND", "LOSS_REFUND_PENDING"] as const;
+  const baseDateSql = sql`COALESCE(${digitalSaleDetails.createdAt}, ${invoices.invoiceDate})`;
+  const expiresAtSql = sql`DATE_ADD(${baseDateSql}, INTERVAL ${digitalSaleDetails.subscriptionDurationDaysSnapshot} DAY)`;
+  if (input.status === "REVERSED") {
+    conds.push(inArray(digitalSaleDetails.fulfillmentStatus, [...reversedStatuses]));
+  } else if (input.status === "EXPIRED") {
+    conds.push(
+      notInArray(digitalSaleDetails.fulfillmentStatus, [...reversedStatuses]),
+      sql`${digitalSaleDetails.subscriptionDurationDaysSnapshot} IS NOT NULL AND ${digitalSaleDetails.subscriptionDurationDaysSnapshot} > 0`,
+      sql`${expiresAtSql} <= ${nowDate}`,
+    );
+  } else if (input.status === "EXPIRING_SOON") {
+    conds.push(
+      notInArray(digitalSaleDetails.fulfillmentStatus, [...reversedStatuses]),
+      sql`${digitalSaleDetails.subscriptionDurationDaysSnapshot} IS NOT NULL AND ${digitalSaleDetails.subscriptionDurationDaysSnapshot} > 0`,
+      sql`${expiresAtSql} > ${nowDate}`,
+      sql`${expiresAtSql} <= ${soonCutoff}`,
+    );
+  } else if (input.status === "ACTIVE") {
+    conds.push(
+      notInArray(digitalSaleDetails.fulfillmentStatus, [...reversedStatuses]),
+      sql`(${digitalSaleDetails.subscriptionDurationDaysSnapshot} IS NULL OR ${digitalSaleDetails.subscriptionDurationDaysSnapshot} <= 0 OR ${expiresAtSql} > ${soonCutoff})`,
+    );
+  }
+
+  const sqlLimit = Math.min(Math.max(input.limit ?? 150, 1), 300);
+  const rows = await db
+    .select({
+      detailId: digitalSaleDetails.id,
+      invoiceId: digitalSaleDetails.invoiceId,
+      invoiceNumber: invoices.invoiceNumber,
+      invoiceDate: invoices.invoiceDate,
+      createdAt: digitalSaleDetails.createdAt,
+      branchId: invoices.branchId,
+      branchName: branches.name,
+      customerId: invoices.customerId,
+      customerName: customers.name,
+      offeringId: digitalSaleDetails.offeringId,
+      offeringName: products.name,
+      offeringType: digitalOfferings.offeringType,
+      subscriptionDurationDays: digitalSaleDetails.subscriptionDurationDaysSnapshot,
+      providerId: digitalSaleDetails.providerId,
+      providerName: suppliers.name,
+      sellPrice: digitalSaleDetails.sellPriceSnapshot,
+      providerReference: digitalSaleDetails.providerReference,
+      studentName: digitalSaleDetails.studentNameSnapshot,
+      studentPhone: digitalSaleDetails.studentPhoneSnapshot,
+      fulfillmentStatus: digitalSaleDetails.fulfillmentStatus,
+    })
+    .from(digitalSaleDetails)
+    .innerJoin(invoices, eq(digitalSaleDetails.invoiceId, invoices.id))
+    .innerJoin(branches, eq(invoices.branchId, branches.id))
+    .leftJoin(customers, eq(invoices.customerId, customers.id))
+    .innerJoin(digitalOfferings, eq(digitalSaleDetails.offeringId, digitalOfferings.id))
+    .innerJoin(products, eq(digitalOfferings.productId, products.id))
+    .innerJoin(digitalProviders, eq(digitalSaleDetails.providerId, digitalProviders.id))
+    .innerJoin(suppliers, eq(digitalProviders.supplierId, suppliers.id))
+    .where(conds.length ? and(...conds) : undefined)
+    .orderBy(desc(digitalSaleDetails.id))
+    .limit(sqlLimit);
+
+  const needleLower = needle.toLowerCase();
+
+  const mapped: DigitalSubscriptionLogRow[] = [];
+  for (const r of rows) {
+    if (needleLower) {
+      const hay = [
+        r.providerReference ?? "",
+        r.studentName ?? "",
+        r.studentPhone ?? "",
+        r.customerName ?? "",
+        r.invoiceNumber ?? "",
+        r.offeringName ?? "",
+        r.providerName ?? "",
+      ]
+        .join(" ")
+        .toLowerCase();
+      if (!hay.includes(needleLower)) continue;
+    }
+
+    const baseDate = r.createdAt instanceof Date
+      ? r.createdAt
+      : r.invoiceDate instanceof Date
+        ? r.invoiceDate
+        : new Date(String(r.createdAt ?? r.invoiceDate));
+    const issuedAt = baseDate.toISOString();
+    const duration = r.subscriptionDurationDays != null && r.subscriptionDurationDays > 0
+      ? Number(r.subscriptionDurationDays)
+      : null;
+    const expiresDate = duration != null ? new Date(baseDate.getTime() + duration * 86_400_000) : null;
+    const expiresAt = expiresDate ? expiresDate.toISOString() : null;
+    const daysRemaining = expiresDate ? Math.ceil((expiresDate.getTime() - nowMs) / 86_400_000) : null;
+
+    let status: SubscriptionLifecycleStatus;
+    if (
+      r.fulfillmentStatus === "REVERSED" ||
+      r.fulfillmentStatus === "LOSS_REFUND" ||
+      r.fulfillmentStatus === "LOSS_REFUND_PENDING"
+    ) {
+      status = "REVERSED";
+    } else if (daysRemaining == null) {
+      status = "ACTIVE";
+    } else if (daysRemaining <= 0) {
+      status = "EXPIRED";
+    } else if (daysRemaining <= 7) {
+      status = "EXPIRING_SOON";
+    } else {
+      status = "ACTIVE";
+    }
+
+    if (input.status && input.status !== "ALL" && status !== input.status) {
+      continue;
+    }
+
+    mapped.push({
+      detailId: Number(r.detailId),
+      invoiceId: Number(r.invoiceId),
+      invoiceNumber: r.invoiceNumber,
+      branchId: Number(r.branchId),
+      branchName: r.branchName,
+      customerId: r.customerId != null ? Number(r.customerId) : null,
+      customerName: r.customerName ?? null,
+      offeringId: Number(r.offeringId),
+      offeringName: r.offeringName,
+      offeringType: r.offeringType,
+      providerId: Number(r.providerId),
+      providerName: r.providerName,
+      sellPrice: r.sellPrice,
+      providerReference: r.providerReference,
+      studentName: r.studentName,
+      studentPhone: r.studentPhone,
+      subscriptionDurationDays: duration,
+      issuedAt,
+      expiresAt,
+      daysRemaining,
+      status,
+    });
+  }
+
+  return mapped;
 }

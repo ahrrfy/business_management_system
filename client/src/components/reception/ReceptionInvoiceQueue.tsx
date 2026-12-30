@@ -7,7 +7,6 @@ import {
   FileWarning,
   HandCoins,
   PencilLine,
-  Printer,
   Receipt,
   RotateCcw,
   Truck,
@@ -159,8 +158,9 @@ export function ReceptionInvoiceQueue({
   }
 
   async function printA4(row: Row) {
-    if (!actions.canReadInvoice || (!canFirstPrint && !canReprint)) return;
+    if (printingId != null || !actions.canReadInvoice || (!canFirstPrint && !canReprint)) return;
     reservePrintWindow();
+    setPrintingId(Number(row.id));
     try {
       const d = await utils.sales.get.fetch({ invoiceId: Number(row.id) });
       if (!d) { notify.err("تعذّر جلب الفاتورة"); return; }
@@ -173,6 +173,7 @@ export function ReceptionInvoiceQueue({
       notify.err(e);
     } finally {
       releaseReservedPrintWindow();
+      setPrintingId(null);
     }
   }
 
@@ -417,11 +418,29 @@ export function ReceptionInvoiceQueue({
                             إلغاء
                           </Button>
                         )}
-                        <Button size="sm" variant="outline" className="h-7 px-1.5" title="إعادة طباعة حرارية" aria-label={`إعادة طباعة الفاتورة ${row.invoiceNumber}`} disabled={printingId != null || !canRetryThermal(Number(row.id))} onClick={() => void reprintThermal(row)}>
-                          <Printer aria-hidden className="size-3" />
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-7 gap-1 px-2 text-2xs font-bold"
+                          title="إعادة طباعة حرارية 80مم"
+                          aria-label={`إعادة طباعة حرارية 80مم للفاتورة ${row.invoiceNumber}`}
+                          disabled={printingId != null || !canRetryThermal(Number(row.id))}
+                          onClick={() => void reprintThermal(row)}
+                        >
+                          <Receipt aria-hidden="true" className="size-3" />
+                          <span>80مم</span>
                         </Button>
-                        <Button size="sm" variant="outline" className="h-7 px-1.5" title="طباعة A4" aria-label={`طباعة A4 للفاتورة ${row.invoiceNumber}`} disabled={!canFirstPrint && !canReprint} onClick={() => void printA4(row)}>
-                          <FileText aria-hidden className="size-3" />
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-7 gap-1 px-2 text-2xs font-bold"
+                          title="طباعة A4"
+                          aria-label={`طباعة A4 للفاتورة ${row.invoiceNumber}`}
+                          disabled={printingId != null || (!canFirstPrint && !canReprint)}
+                          onClick={() => void printA4(row)}
+                        >
+                          <FileText aria-hidden="true" className="size-3" />
+                          <span>A4</span>
                         </Button>
                         {canCorrect && isLiveRow && !isWorkOrderInvoice && (
                           <a

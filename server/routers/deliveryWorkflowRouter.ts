@@ -191,7 +191,7 @@ export const deliveryWorkflowRouter = router({
       z.object({
         source,
         branchId,
-        action: z.enum(["cancelAssignment", "reassign", "declareReturn"]),
+        action: z.enum(["cancelAssignment", "reassign", "declareReturn", "retractDeclaredReturn"]),
         reason: z.string().trim().min(3).max(500),
         clientRequestId,
         partyId: z.number().int().positive().optional(),

@@ -1,7 +1,7 @@
-import { and, desc, eq, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
-import { branches, employeeTransfers, employees, shifts, users } from "../../drizzle/schema";
+import { branches, employeeTransfers, employees, hrDeviceUsers, hrFingerprintDevices, shifts, users } from "../../drizzle/schema";
 import { getDb, type Tx } from "../db";
 import { enqueuePostCommit, withTx, type Actor, type MaybeScopedActor } from "./tx";
 import { baghdadToday } from "./businessDay";
@@ -157,14 +157,18 @@ export async function approveEmployeeTransfer(
 ) {
   return withTx(async (tx) => {
     const currentActor = await resolveHrActorTx(tx, actor, "hrEnterprise.transfers.approve");
-    const [tr] = await tx
-      .select()
+    const [preview] = await tx
+      .select({
+        id: employeeTransfers.id,
+        employeeId: employeeTransfers.employeeId,
+        fromBranchId: employeeTransfers.fromBranchId,
+        toBranchId: employeeTransfers.toBranchId,
+      })
       .from(employeeTransfers)
       .where(eq(employeeTransfers.id, id))
-      .for("update")
       .limit(1);
 
-    if (!tr) {
+    if (!preview) {
       throw new TRPCError({
         code: "NOT_FOUND",
         message: appErrorMessage({
@@ -175,8 +179,34 @@ export async function approveEmployeeTransfer(
       });
     }
 
-    const emp = await lockHrEmployeeTx(tx, currentActor, tr.employeeId, tr.fromBranchId);
+    const emp = await lockHrEmployeeTx(tx, currentActor, preview.employeeId, preview.fromBranchId);
+    const [tr] = await tx
+      .select()
+      .from(employeeTransfers)
+      .where(eq(employeeTransfers.id, id))
+      .for("update")
+      .limit(1);
+    if (!tr) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر اعتماد أمر النقل",
+          why: "أمر النقل المطلوب غير موجود في سجلات النظام",
+          doThis: "تحقّق من رقم القرار من القائمة وأعد المحاولة",
+        }),
+      });
+    }
     assertHrBranch(currentActor, tr.toBranchId);
+    if (emp.employmentStatus === "terminated") {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "لا يمكن اعتماد أمر نقل لموظف منتهي الخدمة",
+          why: "الموظف يحمل حالة منتهي الخدمة (terminated)",
+          doThis: "ألغِ طلب النقل المعلّق بدلاً من اعتماده",
+        }),
+      });
+    }
     assertNotSelfBeneficiary(
       { userId: currentActor.userId, isOwner: currentActor.isOwner === true },
       emp.userId,
@@ -300,13 +330,13 @@ export async function cancelEmployeeTransfer(
         }),
       });
     }
-    if (tr.status !== "PENDING") {
+    if (tr.status !== "PENDING" && tr.status !== "APPROVED") {
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
         message: appErrorMessage({
           what: "لا يمكن إلغاء أمر النقل",
-          why: `حالة أمر النقل الحالية هي (${tr.status}) ولا يُلغى إلا الطلب المعلّق`,
-          doThis: "يمكن إلغاء أوامر النقل المعلقة (PENDING) فقط قبل اعتمادها",
+          why: `حالة أمر النقل الحالية هي (${tr.status}) ولا يُلغى إلا الطلب المعلّق أو المجدول قبل نفاذه`,
+          doThis: "يمكن إلغاء أوامر النقل المعلقة (PENDING) أو المجدولة (APPROVED) فقط قبل دخولها حيز التنفيذ",
         }),
       });
     }
@@ -475,17 +505,25 @@ export async function executeTransferInTx(
   },
 ) {
   const [emp] = await tx
-    .select({ id: employees.id, userId: employees.userId, branchId: employees.branchId })
+    .select({
+      id: employees.id,
+      userId: employees.userId,
+      branchId: employees.branchId,
+      employmentStatus: employees.employmentStatus,
+    })
     .from(employees)
     .where(eq(employees.id, transfer.employeeId))
     .for("update")
     .limit(1);
 
-  if (!emp || (transfer.fromBranchId !== undefined && emp.branchId !== transfer.fromBranchId)) {
+  if (!emp || emp.employmentStatus === "terminated" || (transfer.fromBranchId !== undefined && emp.branchId !== transfer.fromBranchId)) {
     throw new TRPCError({ code: "CONFLICT", message: appErrorMessage({
       what: "تعذّر تنفيذ أمر النقل",
-      why: "تغيّر فرع الموظف منذ إصدار القرار أو لم يعد الموظف موجوداً",
-      doThis: "راجع بطاقة الموظف وأصدر قرار نقل يطابق فرعه الحالي",
+      why:
+        emp?.employmentStatus === "terminated"
+          ? "الموظف أصبح منتهي الخدمة ولا يجوز تعديل فرعه أو منصبه"
+          : "تغيّر فرع الموظف منذ إصدار القرار أو لم يعد الموظف موجوداً",
+      doThis: "راجع بطاقة الموظف وألغِ أو أصدر قرار نقل مطابق لوضعه الحالي",
     }) });
   }
 
@@ -497,6 +535,10 @@ export async function executeTransferInTx(
       transfer.toBranchId,
     );
 
+    const branchChanged =
+      transfer.toBranchId != null &&
+      Number(transfer.toBranchId) !== Number(emp.branchId ?? 0);
+
     await tx
       .update(employees)
       .set({
@@ -506,13 +548,33 @@ export async function executeTransferInTx(
       })
       .where(eq(employees.id, transfer.employeeId));
 
+    if (branchChanged && emp.branchId != null) {
+      const oldBranchDevices = await tx
+        .select({ id: hrFingerprintDevices.id })
+        .from(hrFingerprintDevices)
+        .where(eq(hrFingerprintDevices.branchId, Number(emp.branchId)));
+      const oldDeviceIds = oldBranchDevices.map((d) => Number(d.id));
+      if (oldDeviceIds.length > 0) {
+        await tx
+          .update(hrDeviceUsers)
+          .set({ effectiveTo: baghdadToday() })
+          .where(
+            and(
+              eq(hrDeviceUsers.employeeId, transfer.employeeId),
+              inArray(hrDeviceUsers.deviceId, oldDeviceIds),
+              isNull(hrDeviceUsers.effectiveTo),
+            ),
+          );
+      }
+    }
+
     if (emp.userId && transfer.toBranchId) {
       const linkedUserId = Number(emp.userId);
-      const branchChanged = Number(transfer.toBranchId) !== Number(emp.branchId ?? 0);
       await tx
         .update(users)
         .set({
           branchId: transfer.toBranchId,
+          ...(branchChanged ? { sessionsValidFrom: new Date() } : {}),
         })
         .where(eq(users.id, linkedUserId));
       if (branchChanged) {
@@ -543,38 +605,52 @@ export async function executePendingTransfers(actor?: MaybeScopedActor) {
     why: "لم يتم تحديد حساب مخوّل لتنفيذ الأوامر المستحقة",
     doThis: "نفّذ الإجراء من حساب الموارد البشرية المخوّل",
   }) });
-  return withTx(async (tx) => {
-    const currentActor = await resolveHrActorTx(tx, actor, "hrEnterprise.transfers.executePending");
-    const today = baghdadToday();
-    const pendingApproved = await tx
-      .select()
-      .from(employeeTransfers)
-      .where(
-        and(
-          eq(employeeTransfers.status, "APPROVED"),
-          sql`${employeeTransfers.effectiveDate} <= ${today}`,
-          ...(canCrossBranches(currentActor) ? [] : [
-            eq(employeeTransfers.fromBranchId, currentActor.branchId ?? 0),
-            eq(employeeTransfers.toBranchId, currentActor.branchId ?? 0),
-          ]),
-        ),
-      )
-      .for("update");
+  const db = getDb();
+  if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
+  const today = baghdadToday();
+  const candidates = await db
+    .select({ id: employeeTransfers.id, employeeId: employeeTransfers.employeeId, fromBranchId: employeeTransfers.fromBranchId, toBranchId: employeeTransfers.toBranchId })
+    .from(employeeTransfers)
+    .where(and(eq(employeeTransfers.status, "APPROVED"), sql`${employeeTransfers.effectiveDate} <= ${today}`))
+    .orderBy(employeeTransfers.employeeId, employeeTransfers.id);
 
-    let executedCount = 0;
-    for (const tr of pendingApproved) {
-      await lockHrEmployeeTx(tx, currentActor, tr.employeeId, tr.fromBranchId);
-      assertHrBranch(currentActor, tr.toBranchId);
-      await executeTransferInTx(tx, tr);
-      executedCount++;
+  const executedIds: number[] = [];
+  for (const cand of candidates) {
+    try {
+      const ran = await withTx(async (tx) => {
+        const currentActor = await resolveHrActorTx(tx, actor, "hrEnterprise.transfers.executePending");
+        if (!canCrossBranches(currentActor)) {
+          if (
+            Number(cand.fromBranchId ?? 0) !== Number(currentActor.branchId ?? 0) ||
+            Number(cand.toBranchId ?? 0) !== Number(currentActor.branchId ?? 0)
+          ) {
+            return false;
+          }
+        }
+        await lockHrEmployeeTx(tx, currentActor, cand.employeeId, cand.fromBranchId);
+        const [tr] = await tx
+          .select()
+          .from(employeeTransfers)
+          .where(and(eq(employeeTransfers.id, cand.id), eq(employeeTransfers.status, "APPROVED")))
+          .for("update")
+          .limit(1);
+        if (!tr || tr.effectiveDate > today) return false;
+        assertHrBranch(currentActor, tr.toBranchId);
+        await executeTransferInTx(tx, tr);
+        return true;
+      });
+      if (ran) executedIds.push(Number(cand.id));
+    } catch (err) {
+      rethrowIfTransactionFatal(err);
+      logger.warn({ err, transferId: cand.id }, "Skipping blocked scheduled transfer in executePendingTransfers");
     }
+  }
 
-    return {
-      success: true,
-      executedCount,
-      transferIds: pendingApproved.map((t) => t.id),
-    };
-  });
+  return {
+    success: true,
+    executedCount: executedIds.length,
+    transferIds: executedIds,
+  };
 }
 
 export async function applyDueEmployeeTransfersTx(

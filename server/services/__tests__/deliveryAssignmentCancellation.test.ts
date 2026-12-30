@@ -689,7 +689,7 @@ describe("dispatchInvoiceToDelivery — إعادة تنشيط السجل الم�
       recipientName: "المستلم الجديد",
       recipientPhone: "07711111111",
       deliveryAddress: "العنوان الجديد",
-      governorate: "بغداد",
+      governorate: "baghdad",
       cancellationReason: null,
       cancelledBy: null,
     });

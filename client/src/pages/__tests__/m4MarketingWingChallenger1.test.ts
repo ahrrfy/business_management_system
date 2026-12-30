@@ -60,7 +60,7 @@ describe("Milestone 4 Challenger 1: Marketing, Loyalty & Coupons Forensic Audit"
       expect(metaString).toContain("أحمد العراقي");
       expect(metaString).toContain("07701234567");
       expect(metaString).toContain("قسيمة ترضية وهدية فورية");
-      expect(metaString).toContain("2026-12-31");
+      expect(metaString).toContain("31/12/2026");
 
       // Items and Totals
       expect(doc.itemBlocks).toBeDefined();

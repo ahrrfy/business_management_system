@@ -24,45 +24,77 @@ import {
 } from "./printTemplatesV2";
 import { getActivePrintDesign } from "./printDesignStore";
 import { voucherPrintToV2Data, type VoucherPrintData } from "./voucherPrint";
-import { fmtDate } from "../date";
+import { fmtBaghdadDate as fmtDate } from "../date";
 import { D } from "@/lib/money";
 import { fmtQty } from "@shared/quantityFormat";
 import { invoiceStatusLabel } from "@shared/invoiceStatus";
 import { purchaseOrderStatusLabel } from "@shared/purchaseOrderEventType";
+import { resolvePrintedExtraChargesTotals } from "@shared/checkoutCharges";
 import { paymentMethodLabel } from "@/lib/paymentMethod";
+import { invoicePrintAmounts } from "./receiptLayoutInvoiceAmounts";
 
 export interface BatchInvoiceItem {
   id: number;
   documentNumber: string;
   date: string | Date;
+  customerName?: string | null;
+  customerPhone?: string | null;
+  customerAddress?: string | null;
+  customerTaxId?: string | null;
+  customerBalanceBefore?: string | number | null;
+  customerBalanceAfter?: string | number | null;
+  salesRep?: string | null;
+  workOrderNumber?: string | null;
   branchId?: number | null;
   branchName?: string | null;
   status?: string | null;
+  statusLabel?: string | null;
+  statusColor?: string | null;
   paymentMethod?: string | null;
   paymentMode?: string | null;
   collectCreditOnDelivery?: boolean | null;
+  paymentLegs?: SalesInvoiceV2Data["paymentLegs"];
   currency?: string | null;
   agreedRate?: string | number | null;
   usdTotal?: string | number | null;
   subtotal: string | number;
   discountAmount?: string | number | null;
   taxAmount?: string | number | null;
+  taxRate?: number | null;
+  cashRoundingAdjustment?: string | number | null;
+  heldDeliveryFee?: string | number | null;
+  deliveryFee?: string | number | null;
+  deliveryFree?: boolean | null;
+  deliveryWaivedAmount?: string | number | null;
+  courierDelivery?: SalesInvoiceV2Data["courierDelivery"];
+  extraCharges?: SalesInvoiceV2Data["extraCharges"];
+  promoSummary?: SalesInvoiceV2Data["promoSummary"];
   total: string | number;
+  currentTotal?: string | number | null;
   paidAmount?: string | number | null;
   returnedTotal?: string | number | null;
   remainingAmount?: string | number | null;
   notes?: string | null;
   createdByName?: string | null;
   approvedByName?: string | null;
+  qrSvg?: string | null;
+  companyTaxId?: string | null;
   items: Array<{
     id?: number;
     productName: string;
+    specText?: string | null;
     unitName?: string | null;
+    baseUnitName?: string | null;
+    baseQuantity?: string | number | null;
     sku?: string | null;
     quantity: string | number;
     unitPrice: string | number;
+    taxAmount?: string | number | null;
     discount?: string | number | null;
     total: string | number;
+    isGift?: boolean | null;
+    barcode?: string | null;
+    barcodeSvg?: string | null;
   }>;
 }
 
@@ -98,6 +130,47 @@ function fmtMoneyVal(v: string | number | Decimal | null | undefined): string {
   return fmt(d.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2));
 }
 
+function resolveCoverRowAmounts(isCustomer: boolean, inv: BatchInvoiceItem) {
+  if (!isCustomer) {
+    const totalD = D(inv.total);
+    const paidD = D(inv.paidAmount ?? 0);
+    const remD = inv.remainingAmount != null ? D(inv.remainingAmount) : Decimal.max(0, totalD.minus(paidD));
+    return { totalD, paidD, remD, statusText: inv.status ? purchaseOrderStatusLabel(inv.status) : "مكتملة" };
+  }
+  const facts = invoicePrintAmounts({
+    total: inv.total,
+    paidAmount: inv.paidAmount,
+    returnedTotal: inv.returnedTotal,
+    currentTotal: inv.currentTotal,
+    remainingAmount: inv.remainingAmount,
+    status: inv.status,
+    paymentMode: inv.paymentMode,
+    collectCreditOnDelivery: inv.collectCreditOnDelivery,
+    extraCharges: inv.extraCharges,
+  });
+  const extra = resolvePrintedExtraChargesTotals({
+    goodsTotal: inv.total,
+    goodsCurrentTotal: facts.currentTotal,
+    goodsPaid: inv.paidAmount,
+    goodsRemaining: facts.remainingAmount,
+    courierGoodsDue: facts.courierGoodsDue,
+    paymentMode: inv.paymentMode,
+    collectCreditOnDelivery: inv.collectCreditOnDelivery,
+    isDead: facts.dead,
+    paymentMethod: inv.paymentMethod,
+    paymentLegs: inv.paymentLegs,
+    extraCharges: inv.extraCharges,
+    formatMethod: paymentMethodLabel,
+  });
+  const heldFeeD = facts.dead ? D(0) : Decimal.max(0, D(inv.heldDeliveryFee ?? 0));
+  return {
+    totalD: D(extra.combinedCurrentTotal).plus(heldFeeD),
+    paidD: D(extra.combinedPaid).plus(heldFeeD),
+    remD: D(extra.combinedRemaining),
+    statusText: inv.statusLabel ?? (inv.status ? invoiceStatusLabel(inv.status) : facts.statusLabel),
+  };
+}
+
 function buildInvoicesCoverBody(opts: BatchInvoicesPrintOptions, list: BatchInvoiceItem[]): string {
   const isCustomer = opts.partyType === "CUSTOMER";
   const coverSurface = isCustomer ? getActivePrintDesign().a4 : getActivePrintDesign().purchaseA4;
@@ -106,11 +179,15 @@ function buildInvoicesCoverBody(opts: BatchInvoicesPrintOptions, list: BatchInvo
   let totalSum = D(0);
   let paidSum = D(0);
   let remainingSum = D(0);
-  for (const inv of list) {
-    totalSum = totalSum.plus(D(inv.total));
-    paidSum = paidSum.plus(D(inv.paidAmount ?? 0));
-    remainingSum = remainingSum.plus(D(inv.remainingAmount ?? 0));
-  }
+  const resolvedRows = list.map((inv) => {
+    const r = resolveCoverRowAmounts(isCustomer, inv);
+    totalSum = totalSum.plus(r.totalD);
+    paidSum = paidSum.plus(r.paidD);
+    remainingSum = remainingSum.plus(r.remD);
+    return { inv, ...r };
+  });
+
+  const hasPerRowCustomer = isCustomer && list.some((inv) => inv.customerName !== undefined);
 
   const header = pageHeader(
     {
@@ -147,21 +224,23 @@ function buildInvoicesCoverBody(opts: BatchInvoicesPrintOptions, list: BatchInvo
   ]);
 
   const cols: DocTableCol[] = [
-    { key: "number", label: "رقم الفاتورة", width: 105 },
-    { key: "date", label: "التاريخ", width: 78 },
-    { key: "status", label: "الحالة", width: 85 },
-    { key: "total", label: "الإجمالي", width: 88 },
-    { key: "paid", label: "المدفوع", width: 88, color: B.green },
-    { key: "remaining", label: "المتبقي", width: 88, color: B.alert },
+    { key: "number", label: "رقم الفاتورة", width: 100 },
+    ...(hasPerRowCustomer ? [{ key: "customer", label: "العميل", width: 110 }] : []),
+    { key: "date", label: "التاريخ", width: 76 },
+    { key: "status", label: "الحالة", width: 82 },
+    { key: "total", label: "الإجمالي", width: 86 },
+    { key: "paid", label: "المدفوع", width: 86, color: B.green },
+    { key: "remaining", label: "المتبقي", width: 86, color: B.alert },
   ];
 
-  const rows = list.map((inv) => ({
+  const rows = resolvedRows.map(({ inv, totalD, paidD, remD, statusText }) => ({
     number: inv.documentNumber,
+    customer: inv.customerName?.trim() || "عميل نقدي",
     date: fmtDate(inv.date),
-    status: inv.status ? (isCustomer ? invoiceStatusLabel(inv.status) : purchaseOrderStatusLabel(inv.status)) : "مكتملة",
-    total: fmtMoneyVal(inv.total),
-    paid: fmtMoneyVal(inv.paidAmount ?? 0),
-    remaining: fmtMoneyVal(inv.remainingAmount ?? 0),
+    status: statusText,
+    total: fmtMoneyVal(totalD),
+    paid: fmtMoneyVal(paidD),
+    remaining: fmtMoneyVal(remD),
   }));
 
   const summaryTable = docTableV2(cols, rows, {
@@ -180,8 +259,10 @@ function buildInvoicesCoverBody(opts: BatchInvoicesPrintOptions, list: BatchInvo
       ? list
           .map((inv) => {
             if (!inv.items.length) return "";
+            const partySuffix =
+              inv.customerName !== undefined ? ` · ${inv.customerName?.trim() || "عميل نقدي"}` : "";
             return `<div style="margin-top:8px;padding:6px 10px;border:1px solid ${B.border};border-radius:4px;font-size:9.5px;break-inside:avoid">
-              <div style="font-weight:800;color:${B.greenDark};margin-bottom:3px">${esc(inv.documentNumber)} · ${esc(fmtDate(inv.date))}</div>
+              <div style="font-weight:800;color:${B.greenDark};margin-bottom:3px">${esc(inv.documentNumber)}${esc(partySuffix)} · ${esc(fmtDate(inv.date))}</div>
               <div style="display:flex;flex-wrap:wrap;gap:6px 14px;color:${B.ink}">
                 ${inv.items
                   .map(
@@ -199,33 +280,80 @@ function buildInvoicesCoverBody(opts: BatchInvoicesPrintOptions, list: BatchInvo
 }
 
 function toSalesV2Data(opts: BatchInvoicesPrintOptions, inv: BatchInvoiceItem): SalesInvoiceV2Data {
+  const facts = invoicePrintAmounts({
+    total: inv.total,
+    paidAmount: inv.paidAmount,
+    returnedTotal: inv.returnedTotal,
+    currentTotal: inv.currentTotal,
+    remainingAmount: inv.remainingAmount,
+    status: inv.status,
+    paymentMode: inv.paymentMode,
+    collectCreditOnDelivery: inv.collectCreditOnDelivery,
+    customerBalanceBefore: inv.customerBalanceBefore,
+    customerBalanceAfter: inv.customerBalanceAfter,
+    extraCharges: inv.extraCharges,
+  });
+  const resolvedCustomerName =
+    inv.customerName !== undefined ? inv.customerName : opts.partyName;
+  const resolvedCustomerPhone =
+    inv.customerPhone !== undefined ? inv.customerPhone : (opts.partyPhone ?? null);
+  const resolvedSettings = inv.companyTaxId
+    ? { ...opts.settings, taxId: inv.companyTaxId }
+    : opts.settings;
+
   return {
     invoiceNumber: inv.documentNumber,
     invoiceDate: inv.date,
-    statusLabel: inv.status ? invoiceStatusLabel(inv.status) : null,
+    statusLabel: inv.statusLabel ?? facts.statusLabel,
+    statusColor: inv.statusColor ?? facts.statusColor,
     status: inv.status ?? null,
-    customerName: opts.partyName,
-    customerPhone: opts.partyPhone ?? null,
+    customerName: resolvedCustomerName,
+    customerPhone: resolvedCustomerPhone,
+    customerAddress: inv.customerAddress ?? null,
+    customerTaxId: inv.customerTaxId ?? null,
+    customerBalanceBefore: facts.balanceBefore,
+    customerBalanceAfter: facts.balanceAfter,
+    salesRep: inv.salesRep ?? inv.createdByName ?? null,
+    workOrderNumber: inv.workOrderNumber ?? null,
     branchName: inv.branchName ?? null,
     notes: inv.notes ?? null,
     paymentMode: inv.paymentMode ?? null,
     collectCreditOnDelivery: inv.collectCreditOnDelivery ?? null,
     paymentMethod: inv.paymentMethod ? paymentMethodLabel(inv.paymentMethod) : null,
+    paymentLegs: inv.paymentLegs ?? null,
+    promoSummary: inv.promoSummary ?? null,
+    deliveryFee: inv.deliveryFee ?? null,
+    deliveryFree: inv.deliveryFree ?? null,
+    deliveryWaivedAmount: inv.deliveryWaivedAmount ?? null,
+    courierDelivery: inv.courierDelivery ?? null,
     subtotal: inv.subtotal,
     discountAmount: inv.discountAmount ?? null,
     taxAmount: inv.taxAmount ?? null,
+    taxRate: inv.taxRate ?? null,
+    cashRounding: inv.cashRoundingAdjustment ?? null,
+    heldDeliveryFee: inv.heldDeliveryFee ?? null,
     total: inv.total,
+    currentTotal: facts.currentTotal,
     paidAmount: inv.paidAmount ?? null,
-    returnedTotal: inv.returnedTotal ?? null,
-    remainingAmount: inv.remainingAmount ?? null,
+    returnedTotal: facts.returnedTotal,
+    remainingAmount: facts.remainingAmount,
+    extraCharges: inv.extraCharges ?? null,
+    qrSvg: inv.qrSvg ?? null,
     items: inv.items.map((it) => ({
       productName: D(it.discount ?? 0).gt(0) ? `${it.productName} (خصم: ${fmtMoneyVal(it.discount)})` : it.productName,
+      specText: it.specText ?? null,
       unitName: it.unitName ?? null,
+      baseUnitName: it.baseUnitName ?? null,
+      baseQuantity: it.baseQuantity ?? null,
       quantity: it.quantity,
       unitPrice: it.unitPrice,
+      taxAmount: it.taxAmount ?? null,
       total: it.total,
+      isGift: it.isGift ?? null,
+      barcode: it.barcode ?? null,
+      barcodeSvg: it.barcodeSvg ?? null,
     })),
-    settings: opts.settings,
+    settings: resolvedSettings,
   };
 }
 
@@ -311,7 +439,11 @@ export async function printInvoicesBatch(opts: BatchInvoicesPrintOptions): Promi
 
   let openedAny = false;
   for (const doc of documents) {
-    if (openPrintWindow(doc.html)) openedAny = true;
+    if (openPrintWindow(doc.html)) {
+      openedAny = true;
+    } else if (downloadSplitDocHtml(doc)) {
+      openedAny = true;
+    }
   }
   return { ok: openedAny, count: list.length, documents };
 }

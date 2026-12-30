@@ -250,6 +250,49 @@ describe("server/services/barcodePdfService", () => {
       expect(Math.round(page1.getHeight())).toBe(842);
     });
 
+    it("يمنع تداخل الباركود وأرقام HRI مع سطر السعر في مقاسات 50×25 و40×25 و30×20 ويحترم أبعاد a4_grid", async () => {
+      const text = vi.spyOn(PDFPage.prototype, "drawText");
+      const rect = vi.spyOn(PDFPage.prototype, "drawRectangle");
+      try {
+        for (const [widthMm, heightMm] of [
+          [50, 25],
+          [40, 25],
+          [30, 20],
+        ] as const) {
+          text.mockClear();
+          rect.mockClear();
+          await generateBarcodePdf({
+            barcode: "LONG-CODE-1234567890",
+            productName: "اسم منتج طويل جداً جداً لاختبار الاقتطاع التلقائي داخل حدود الملصق",
+            retailPrice: "2500",
+            widthMm,
+            heightMm,
+          });
+          const barRects = rect.mock.calls.slice(1).map(([r]) => r!);
+          const barBottom = Math.min(...barRects.map((r) => r.y!));
+          const hriCall = text.mock.calls.find(([t]) => String(t).includes("LONG-CODE-1234567890"));
+          expect(hriCall).toBeDefined();
+          const hriY = hriCall![1]!.y!;
+          const hriSize = hriCall![1]!.size!;
+          expect(barBottom).toBeGreaterThanOrEqual(hriY + hriSize);
+          expect(hriY).toBeGreaterThan(4 + 5 + 1);
+        }
+
+        const customGrid = await generateBarcodeBatchPdf({
+          items: [{ barcode: "2001112223334", productName: "منتج 40×25", count: 30 }],
+          layout: "a4_grid",
+          widthMm: 40,
+          heightMm: 25,
+        });
+        const gridDoc = await PDFDocument.load(customGrid.pdfBytes);
+        // 40×25مم داخل هامش 20مم ⇒ 4 أعمدة × 10 صفوف = 40 ملصقاً/صفحة ⇒ صفحة واحدة لـ 30 ملصقاً
+        expect(gridDoc.getPageCount()).toBe(1);
+      } finally {
+        text.mockRestore();
+        rect.mockRestore();
+      }
+    });
+
     it("يرمي خطأ صريحاً عند تمرير عناصر فارغة", async () => {
       await expect(generateBarcodeBatchPdf({ items: [] })).rejects.toThrow(
         "لا توجد عناصر بباركود صالح لتوليد دفعة الملصقات",

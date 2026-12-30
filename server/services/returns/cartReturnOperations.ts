@@ -36,7 +36,7 @@ import {
   salesControlRequests,
   shifts,
 } from "../../../drizzle/schema";
-import type { Tx } from "../../db";
+import { getDb, type Tx } from "../../db";
 import { canCrossBranches } from "../../lib/branchAuthority";
 import { retryOnDup } from "../../lib/retryDup";
 import {
@@ -601,7 +601,8 @@ export async function executeSalesReturnCartOperation(
   actor: SalesReturnCartActor,
   hooks: SalesReturnCartHooks,
 ) {
-  if (actor.branchId == null) {
+  const isCompanyWideAdmin = actor.role === "admin" || (actor as { isOwner?: boolean }).isOwner === true;
+  if (actor.branchId == null && !isCompanyWideAdmin) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: appErrorMessage({
@@ -612,7 +613,44 @@ export async function executeSalesReturnCartOperation(
       }),
     });
   }
-  const actorBranchId = Number(actor.branchId);
+  let resolvedActorBranchId = actor.branchId != null ? Number(actor.branchId) : null;
+  if (resolvedActorBranchId == null && isCompanyWideAdmin) {
+    const db = getDb();
+    const firstInvId = (input as { invoiceId?: number | null }).invoiceId ?? null;
+    const firstInvoiceItemId =
+      input.items.find((it) => it.invoiceItemId != null)?.invoiceItemId ?? null;
+    if (db && firstInvId != null) {
+      const [invRow] = await db
+        .select({ branchId: invoices.branchId })
+        .from(invoices)
+        .where(eq(invoices.id, Number(firstInvId)))
+        .limit(1);
+      if (invRow?.branchId != null) {
+        resolvedActorBranchId = Number(invRow.branchId);
+      }
+    } else if (db && firstInvoiceItemId != null) {
+      const [itemRow] = await db
+        .select({ branchId: invoices.branchId })
+        .from(invoiceItems)
+        .innerJoin(invoices, eq(invoices.id, invoiceItems.invoiceId))
+        .where(eq(invoiceItems.id, Number(firstInvoiceItemId)))
+        .limit(1);
+      if (itemRow?.branchId != null) {
+        resolvedActorBranchId = Number(itemRow.branchId);
+      }
+    }
+    if (resolvedActorBranchId == null) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذر تحديد فرع تنفيذ المرتجع",
+          why: "حساب الإدارة غير مقيد بفرع محدد ولم تتضمن السلة فاتورة مرجعية لتحديد الفرع",
+          doThis: "اربط بند المرتجع بفاتورته الأصلية أو نفّذ المرتجع من حساب فرع محدد",
+        }),
+      });
+    }
+  }
+  const actorBranchId = Number(resolvedActorBranchId);
   const clientRequestId = input.clientRequestId?.trim() || null;
   const requestFingerprint = clientRequestId ? idempotencyHash(input) : null;
 
@@ -656,7 +694,7 @@ export async function executeSalesReturnCartOperation(
         const currentOperationalAuthority =
           await loadCurrentOperationalAuthorityTx(tx, actor.id);
         if (
-          currentOperationalAuthority.branchId !== actorBranchId ||
+          (!isCompanyWideAdmin && currentOperationalAuthority.branchId !== actorBranchId) ||
           currentOperationalAuthority.role !== actor.role
         ) {
           throw new TRPCError({

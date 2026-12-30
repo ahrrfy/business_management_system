@@ -20,7 +20,7 @@ export interface ManagerBadgeData {
 
 export function buildManagerBadgeCardHtml(data: ManagerBadgeData): string {
   const barcodeRes = code128Svg(data.badgeBarcode, { moduleWidth: 1.4, height: 42, showText: true });
-  const qrSvg = qrCodeSvgSync(data.badgeBarcode, { size: 90 });
+  const qrSvg = qrCodeSvgSync(data.badgeBarcode, { size: 68 });
 
   return `<!DOCTYPE html>
 <html dir="rtl" lang="ar">
@@ -146,7 +146,9 @@ export function buildManagerBadgeCardHtml(data: ManagerBadgeData): string {
     }
     .barcode-wrap svg {
       max-width: 100%;
-      height: 38px;
+      width: auto;
+      height: auto;
+      max-height: 44px;
       display: block;
     }
     @media print {
@@ -287,7 +289,7 @@ export function buildManagerBadgeThermalHtml(
     }
     .mgr-meta {
       font-size: ${is58 ? "9px" : "10px"};
-      color: #334155;
+      color: ${is58 ? "#000000" : "#334155"};
       margin-top: 2px;
       margin-bottom: 8px;
     }
@@ -303,13 +305,15 @@ export function buildManagerBadgeThermalHtml(
     }
     .barcode-wrap svg {
       max-width: 100%;
-      height: ${barcodeHeight}px;
+      width: auto;
+      height: auto;
+      max-height: ${barcodeHeight}px;
     }
     .footer-note {
-      font-size: ${is58 ? "8px" : "9px"};
-      color: #475569;
+      font-size: ${is58 ? "9.5px" : "9.5px"};
+      color: #000000;
       margin-top: 8px;
-      border-top: 1px dashed #cbd5e1;
+      border-top: 1px dashed #000000;
       padding-top: 4px;
     }
     @media print {

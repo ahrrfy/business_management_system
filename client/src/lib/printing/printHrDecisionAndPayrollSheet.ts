@@ -62,7 +62,7 @@ export function printHrDecisionNotice(input: HrDecisionNoticePrintInput): boolea
     barcode: resolveDecisionBarcode(input),
     docDate: input.decisionDate,
     headerExtra: [
-      { label: "الموظف", value: `${input.employeeName} (EMP-${input.employeeId})` },
+      { label: "الموظف", value: `${input.employeeName} (رقم وظيفي: ${input.employeeId})` },
       ...(input.branchName ? [{ label: "الفرع", value: input.branchName }] : []),
       ...(input.jobTitle ? [{ label: "الوظيفة", value: input.jobTitle }] : []),
       ...(input.payrollPeriod ? [{ label: "شهر الأثر الراتبي", value: input.payrollPeriod }] : []),
@@ -113,7 +113,7 @@ export function buildHrDecisionThermalDoc(input: HrDecisionNoticePrintInput): Pr
   const meta: string[] = [
     `رقم القرار: ${input.decisionNumber}`,
     `التاريخ: ${input.decisionDate}`,
-    `الموظف: ${input.employeeName} (EMP-${input.employeeId})`,
+    `الموظف: ${input.employeeName} (رقم وظيفي: ${input.employeeId})`,
     ...(input.branchName ? [`الفرع: ${input.branchName}`] : []),
     ...(input.jobTitle ? [`الوظيفة: ${input.jobTitle}`] : []),
     ...(input.payrollPeriod ? [`شهر الأثر: ${input.payrollPeriod}`] : []),
@@ -219,7 +219,7 @@ export function printPayrollSignatureSheet(input: PayrollSignatureSheetInput): b
       { label: "شهر المسيّر", value: input.period },
       { label: "الحالة", value: input.statusLabel },
       { label: "الفرع", value: input.branchLabel || "كل الفروع" },
-      { label: "عدد الموظفين الفعالين", value: active.length.toLocaleString("ar-IQ-u-nu-latn") },
+      { label: "عدد الموظفين الفعالين", value: fmt(active.length) },
     ],
     columns: [
       { key: "employee", label: "الموظف والوظيفة" },
@@ -239,7 +239,7 @@ export function printPayrollSignatureSheet(input: PayrollSignatureSheetInput): b
     ],
     tafqit: formatArabicMoneyWords(totalPaidFixed),
     tafqitLabel: "تفقيط الإجمالي:",
-    note: "يُستثنى من هذا الكشف أي بند راتب معكوس استحقاقه (ACCRUAL_REVERSAL). توقيع الموظف في الخانة المخصصة إقرار باستلام صافي راتبه وتسوية سلفه واستقطاعاته للشهر المذكور.",
+    note: "يُستثنى من هذا الكشف أي بند راتب معكوس استحقاقه (عكس استحقاق سابق). توقيع الموظف في الخانة المخصصة إقرار باستلام صافي راتبه وتسوية سلفه واستقطاعاته للشهر المذكور.",
     signatures: [
       { label: "أمين الصندوق / المحاسب" },
       { label: "مراجعة الموارد البشرية" },

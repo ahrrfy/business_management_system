@@ -1,12 +1,15 @@
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
 import {
+  canonicalizeTrackingRef,
   normalizeBarcodeScannerInput,
   normalizeKnownSystemBarcode,
   stripTrackingLeadingZeros,
+  trackingCoreKey,
   unwrapBarcodeScanEnvelope,
 } from "@shared/barcodeScanner";
 import { docBarcode, stripDocPrefix } from "@shared/documentNumber";
+export { sqlTrackingCoreKey } from "./trackingRefPolicy";
 
 export type DeliveryBarcodeNamespace =
   | "CONSIGNMENT"
@@ -39,7 +42,9 @@ export interface PreparedDeliveryBarcodeLookup extends DeliveryBarcodeLookup {
   systemCode: string;
   trackingCode: string;
   strippedTrackingCode: string;
+  trackingCore: string;
   documentCode: string;
+  strippedDocumentCode: string;
 }
 
 function unwrapBarcodeEnvelope(raw: string): string {
@@ -82,6 +87,7 @@ export function prepareDeliveryBarcodeLookup(raw: string): PreparedDeliveryBarco
   const systemCode = normalizeKnownSystemBarcode(unwrapped);
   const trackingCode = normalizeBarcodeScannerInput(unwrapped);
   const strippedTrackingCode = stripTrackingLeadingZeros(trackingCode);
+  const trackingCore = trackingCoreKey(trackingCode);
   const systemLookup = classifyDeliveryBarcode(systemCode);
   const lookup = systemLookup.namespace === "REFERENCE"
     ? classifyDeliveryBarcode(trackingCode)
@@ -89,7 +95,80 @@ export function prepareDeliveryBarcodeLookup(raw: string): PreparedDeliveryBarco
   const documentCode = stripDocPrefix(
     systemLookup.namespace === "REFERENCE" ? lookup.code : systemCode,
   ).replace(/^CNS-/i, "CN-");
-  return { ...lookup, systemCode, trackingCode, strippedTrackingCode, documentCode };
+  const strippedDocumentCode = /^\d+(?:-\d+)*$/.test(documentCode)
+    ? documentCode.replace(/^0+(?=\d)/, "")
+    : documentCode;
+  return {
+    ...lookup,
+    systemCode,
+    trackingCode,
+    strippedTrackingCode,
+    trackingCore,
+    documentCode,
+    strippedDocumentCode,
+  };
+}
+
+export interface ConsignmentBarcodeCandidateRow {
+  id: number;
+  status: string;
+  consignmentNumber: string;
+  externalTrackingRef?: string | null;
+}
+
+const DEAD_CONSIGNMENT_STATUSES = new Set(["CANCELLED", "RETURNED", "WRITTEN_OFF"]);
+
+/**
+ * يفضّل التطابق الحرفي الكامل لبوليصة شركة التوصيل على التطابق المجرد من الأصفار البادئة عبر الشركات،
+ * ويفضّل الشحنات الحية على الملغاة/المرتجعة عند وجود شحنة حية مطابقة.
+ */
+export function prioritizeConsignmentBarcodeMatches<
+  T extends ConsignmentBarcodeCandidateRow,
+>(
+  rows: readonly T[],
+  lookup: Pick<
+    PreparedDeliveryBarcodeLookup,
+    "systemCode" | "documentCode" | "strippedDocumentCode" | "trackingCode" | "trackingCore"
+  >,
+): Array<T & { tier: number }> {
+  if (rows.length === 0) return [];
+  const exactDocSet = new Set(
+    [lookup.systemCode, lookup.documentCode, docBarcode("CN", lookup.documentCode)]
+      .filter(Boolean)
+      .map((v) => v.toLowerCase()),
+  );
+  const strippedDocSet = new Set(
+    [lookup.strippedDocumentCode, docBarcode("CN", lookup.strippedDocumentCode)]
+      .filter(Boolean)
+      .map((v) => v.toLowerCase()),
+  );
+  const trackingLower = lookup.trackingCode.toLowerCase();
+
+  const ranked = rows.map((row) => {
+    const cnLower = row.consignmentNumber.toLowerCase();
+    const refCanon = canonicalizeTrackingRef(row.externalTrackingRef).toLowerCase();
+    const refCore = trackingCoreKey(row.externalTrackingRef);
+    const tier = exactDocSet.has(cnLower)
+      ? 0
+      : strippedDocSet.has(cnLower)
+        ? 1
+        : trackingLower.length > 0 && refCanon === trackingLower
+          ? 2
+          : lookup.trackingCore.length > 0 && refCore === lookup.trackingCore
+            ? 3
+            : 4;
+    const dead = DEAD_CONSIGNMENT_STATUSES.has(row.status);
+    return { row, tier, dead };
+  });
+
+  const pool = ranked.some((r) => !r.dead)
+    ? ranked.filter((r) => !r.dead)
+    : ranked;
+  const bestTier = pool.reduce((min, r) => Math.min(min, r.tier), 4);
+  return pool
+    .filter((r) => r.tier === bestTier)
+    .sort((a, b) => b.row.id - a.row.id)
+    .map((r) => ({ ...r.row, tier: r.tier }));
 }
 
 

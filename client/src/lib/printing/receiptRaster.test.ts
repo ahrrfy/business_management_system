@@ -1,6 +1,10 @@
 // اختبارات لفّ نص أسماء الأصناف في الراسم الحراري المُعلَّم (الجزء النقي — بلا Canvas حقيقي)
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { receiptToCanvas, wrapLines } from "./receiptRaster";
+import { defaultPrintDesignConfig } from "@shared/printDesignConfig";
+import { labelToCanvas } from "./labelRaster";
+import { setActivePrintDesign } from "./printDesignStore";
+import { receiptToCanvas, resolveItemColumnGeometry, wrapLines } from "./receiptRaster";
+import { workOrderToCanvas } from "./workOrderRaster";
 import { buildBrandedReceipt } from "@/components/pos/posShared";
 
 /** قياس زائف: عرض كل محرف = 10px ⇒ maxW=100 يستوعب 10 محارف */
@@ -37,7 +41,10 @@ describe("wrapLines — لفّ أسماء الأصناف", () => {
   });
 });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  setActivePrintDesign(defaultPrintDesignConfig(), { broadcast: false });
+  vi.unstubAllGlobals();
+});
 
 describe("compact 80mm receipt", () => {
   function canvasFixture() {
@@ -99,9 +106,10 @@ describe("compact 80mm receipt", () => {
     expect(fixture.images.some((image) => image.width >= 135 && image.width <= 150 && image.width === image.height && !image.smooth)).toBe(true);
     expect(fixture.text.find((entry) => entry.value === "دفتر")!.font).toContain("22px");
     const { RECEIPT_PHONES } = await import("./brand");
+    const values = fixture.text.map((entry) => entry.value);
     for (const contact of RECEIPT_PHONES) {
-      expect(fixture.text.map((entry) => entry.value)).toContain(contact.n);
-      expect(fixture.text.map((entry) => entry.value)).toContain(contact.l);
+      expect(values.some((v) => v.includes(`\u2066${contact.n}\u2069`))).toBe(true);
+      expect(values.some((v) => v.includes(contact.l))).toBe(true);
     }
   });
   it("marks reprinted invoice copies on the silent thermal raster", async () => {
@@ -333,6 +341,170 @@ describe("receiptToCanvas — سعة الإيصال", () => {
     expect(loadedSrcs).toContain("/visa-mastercard.png");
     expect(fillTextCalls).toContain("طريقة الدفع:");
     expect(fillTextCalls).toContain("بطاقة");
+  });
+
+  it("يطبق الخط وترتيب الأعمدة وحجم QR ونمط الإجمالي والعلامة المائية وترتيب الكتل عبر روسم Canvas 2D", async () => {
+    const def = defaultPrintDesignConfig();
+    const geomReordered = resolveItemColumnGeometry(
+      576,
+      true,
+      ["total", "price", "qty", "name"],
+      false,
+    );
+    // في RTL: العمود الأول (total) أقصى اليمين والعمود الأخير (name) أقصى اليسار
+    expect(geomReordered.totalSlot.right).toBeGreaterThan(geomReordered.nameSlot.right);
+    expect(geomReordered.priceSlot!.left).toBeGreaterThan(geomReordered.qtySlot.left);
+
+    setActivePrintDesign(
+      {
+        ...def,
+        thermal80: {
+          ...def.thermal80,
+          fontFamily: "ibm",
+          tableColOrder: ["total", "price", "qty", "name"],
+          qrSizeMm: 20,
+          totalsGrandFontSize: 22,
+          totalsBoxStyle: "outlined",
+          watermarkEnabled: true,
+          watermarkText: "مسودة {{invoiceNumber}}",
+          autoStatusWatermark: true,
+          blocks: [
+            def.thermal80.blocks[0]!, // brand_header
+            def.thermal80.blocks[2]!, // meta_grid قبل doc_barcode
+            def.thermal80.blocks[1]!, // doc_barcode
+            {
+              id: "promo_top",
+              kind: "custom_promo",
+              label: "عرض",
+              visible: true,
+              align: "center",
+              text: "عرض خاص قبل الأصناف",
+            },
+            ...def.thermal80.blocks.slice(3),
+          ],
+        },
+        workOrder80: { ...def.workOrder80, fontFamily: "ibm" },
+        barcodeLabel: { ...def.barcodeLabel, fontFamily: "mono" },
+      },
+      { broadcast: false },
+    );
+
+    const draws: Array<{ text: string; x: number; y: number; font: string }> = [];
+    const imgs: Array<{ w: number; h: number }> = [];
+    const context = {
+      save: vi.fn(),
+      restore: vi.fn(),
+      translate: vi.fn(),
+      rotate: vi.fn(),
+      strokeRect: vi.fn(),
+      fillRect: vi.fn((x: number, y: number) => {
+        if (x === 0 && y === 0) {
+          draws.length = 0;
+          imgs.length = 0;
+        }
+      }),
+      drawImage: vi.fn((_img: unknown, _x: number, _y: number, w: number, h: number) =>
+        imgs.push({ w, h }),
+      ),
+      fillText: vi.fn((text: string, x: number, y: number) =>
+        draws.push({ text: String(text), x, y, font: context.font }),
+      ),
+      setLineDash: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      stroke: vi.fn(),
+      arcTo: vi.fn(),
+      closePath: vi.fn(),
+      measureText: (s: string) => ({ width: String(s).length * 8 }),
+      fillStyle: "",
+      strokeStyle: "",
+      lineWidth: 1,
+      textAlign: "start",
+      font: "",
+      textBaseline: "alphabetic",
+      direction: "rtl",
+      imageSmoothingEnabled: true,
+    };
+    const canvas = { width: 0, height: 0, getContext: () => context };
+    vi.stubGlobal("document", {
+      fonts: { load: () => Promise.resolve([]) },
+      createElement: () => canvas,
+    });
+    vi.stubGlobal(
+      "Image",
+      class {
+        onload: (() => void) | null = null;
+        set src(_v: string) {
+          queueMicrotask(() => this.onload?.());
+        }
+      },
+    );
+
+    await receiptToCanvas({
+      receiptNumber: "INV-PARITY-5",
+      date: "2026-12-28",
+      time: "14:00",
+      cashierName: "أحمد",
+      items: [{ name: "دفتر جامعي", quantity: 2, price: "3000", total: "6000" }],
+      subtotal: "6000",
+      total: "6000",
+      paid: "1000",
+      credit: "5000",
+      paymentMode: "CREDIT",
+      paymentMethod: "آجل",
+    });
+
+    // 1) الخط IBM Plex Sans Arabic مطبّق
+    expect(draws.some((d) => d.font.includes("IBM Plex Sans Arabic"))).toBe(true);
+    // 2) حجم QR = 20mm * 8 = 160px
+    expect(imgs.some((im) => im.w === 160 && im.h === 160)).toBe(true);
+    // 3) حجم خط الإجمالي النهائي مكبّر فوق 38px (22 * 38/18.5 = 45px)
+    const grandValDraw = draws.find((d) => d.text === "6,000 د.ع");
+    expect(grandValDraw?.font).toContain("45px");
+    // 4) العلامة المائية المخصّصة وعلامة الحالة التلقائية
+    expect(draws.some((d) => d.text === "مسودة INV-PARITY-5")).toBe(true);
+    expect(draws.some((d) => d.text === "فاتورة آجلة — يوجد متبقٍّ")).toBe(true);
+    // 5) ترتيب الكتل: meta_grid و promo_top قبل جدول الأصناف
+    const metaY = draws.find((d) => d.text.includes("INV-PARITY-5") && !d.text.startsWith("مسودة"))!.y;
+    const promoY = draws.find((d) => d.text === "عرض خاص قبل الأصناف")!.y;
+    const tableHeaderY = draws.find((d) => d.text === "المنتج")!.y;
+    expect(metaY).toBeLessThan(promoY);
+    expect(promoY).toBeLessThan(tableHeaderY);
+
+    // 6) تراجع آمن إلى الترتيب القياسي عندما تكون design.blocks فارغة
+    setActivePrintDesign(
+      { ...def, thermal80: { ...def.thermal80, blocks: [] }, workOrder80: { ...def.workOrder80, fontFamily: "ibm" }, barcodeLabel: { ...def.barcodeLabel, fontFamily: "mono" } },
+      { broadcast: false },
+    );
+    await receiptToCanvas({
+      receiptNumber: "INV-EMPTY-BLKS",
+      date: "2026-12-28",
+      items: [{ name: "قلم", quantity: 1, price: "1000", total: "1000" }],
+      subtotal: "1000",
+      total: "1000",
+      paid: "1000",
+      paymentMethod: "نقدي",
+    });
+    expect(draws.some((d) => d.text === "قلم")).toBe(true);
+    expect(draws.some((d) => d.text === "1,000 د.ع")).toBe(true);
+
+    // 7) workOrderRaster و labelRaster يحترمان fontFamily
+    draws.length = 0;
+    await workOrderToCanvas({
+      orderNumber: "WO-FONT-1",
+      jobTitle: "طباعة كارتات",
+      quantity: 100,
+      total: 25000,
+    });
+    expect(draws.some((d) => d.font.includes("IBM Plex Sans Arabic"))).toBe(true);
+
+    draws.length = 0;
+    await labelToCanvas(
+      { name: "ملصق اختبار", barcode: "6291041500213", price: 2500 },
+      { widthMm: 40, heightMm: 30 },
+    );
+    expect(draws.some((d) => d.font.includes("ui-monospace"))).toBe(true);
   });
 });
 

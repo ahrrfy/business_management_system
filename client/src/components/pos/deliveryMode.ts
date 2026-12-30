@@ -10,6 +10,7 @@
  */
 import { GOVERNORATES, deliveryFeeFor } from "@shared/governorates";
 import { type DeliveryFeeCollection } from "@shared/deliveryFeeCollection";
+import type { ManagerApprovalInput } from "@shared/managerApproval";
 import Decimal from "decimal.js";
 
 export interface DeliveryDraft {
@@ -40,6 +41,11 @@ export interface DeliveryDraft {
   autoFreeShippingOwned?: boolean;
   autoFreeShippingPrevCollection?: DeliveryFeeCollection;
   autoFreeShippingPromoName?: string | null;
+  /** خيار تأجيل تعيين جهة التوصيل أو بوليصة الشركة إلى محطة التجهيز (لا يكسر العقد الافتراضي للكاشير). */
+  deferCarrierAssignment?: boolean;
+  /** اعتماد مدير لحظي لخيار «على المكتبة» من داخل حقول التوصيل. */
+  shopManagerOverrideApproved?: boolean;
+  shopManagerApproval?: ManagerApprovalInput | null;
 }
 
 /** عقد `sales.create` ⇒ `input.delivery` (PR-1 م١-خادم): يُسنِد داخل نفس المعاملة. */
@@ -132,14 +138,14 @@ export function normalizeFee(raw: string): string | null {
 
 export function validateDeliveryDraft(d: DeliveryDraft): DeliveryDraftIssue[] {
   const issues: DeliveryDraftIssue[] = [];
-  if (d.partyId == null || d.partyId <= 0) issues.push("NO_PARTY");
-  if (d.driverRequired && (d.assignedUserId == null || !Number.isSafeInteger(d.assignedUserId) || d.assignedUserId <= 0)) issues.push("NO_DRIVER");
+  if (!d.deferCarrierAssignment && (d.partyId == null || d.partyId <= 0)) issues.push("NO_PARTY");
+  if (!d.deferCarrierAssignment && d.driverRequired && (d.assignedUserId == null || !Number.isSafeInteger(d.assignedUserId) || d.assignedUserId <= 0)) issues.push("NO_DRIVER");
   if (!d.address.trim()) issues.push("NO_ADDRESS");
-  if (d.partyType === "COMPANY" && !d.externalTrackingRef.trim()) issues.push("NO_COMPANY_TRACKING");
+  if (!d.deferCarrierAssignment && d.partyType === "COMPANY" && !d.externalTrackingRef.trim()) issues.push("NO_COMPANY_TRACKING");
   const fee = normalizeFee(d.fee);
   if (fee == null) issues.push("BAD_FEE");
   else if (d.feeCollection === "COUNTER" && Number(fee) <= 0) issues.push("COUNTER_FEE_REQUIRED");
-  else if (d.feeCollection === "SHOP" && Number(fee) <= 0) issues.push("SHOP_FEE_REQUIRED");
+  else if (d.feeCollection === "SHOP" && (!d.deferCarrierAssignment || d.partyId != null || Number(fee) > 0) && Number(fee) <= 0) issues.push("SHOP_FEE_REQUIRED");
   return issues;
 }
 
@@ -148,7 +154,7 @@ export function buildDeliveryPayload(d: DeliveryDraft): DeliveryPayload | null {
   if (validateDeliveryDraft(d).length > 0) return null;
   const fee = normalizeFee(d.fee)!;
   return {
-    partyId: d.partyId!,
+    partyId: d.partyId ?? 0,
     ...(d.assignedUserId != null ? { assignedUserId: d.assignedUserId } : {}),
     fee,
     feeCollection: d.feeCollection,

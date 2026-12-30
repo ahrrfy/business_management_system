@@ -3,6 +3,7 @@ import {
   deliveryPhoneDigits,
   deliverySearchTerms,
   normalizeDeliverySearch,
+  stripCompactRefLeadingZeros,
 } from "@shared/deliverySearch";
 import { ARABIC_NORMALIZATION_PAIRS } from "@shared/storefrontSearchNormalize";
 import { escLike } from "../../lib/sqlLike";
@@ -45,16 +46,22 @@ export function deliverySearchSql(
   const scores: SQL[] = [];
   for (const term of deliverySearchTerms(query)) {
     const compact = term.replace(NON_REFERENCE_CHARACTER, "");
+    const core = stripCompactRefLeadingZeros(compact);
     const compactRefs = refs.map(
       (ref) => sql`REGEXP_REPLACE(${ref}, '[^[:alnum:]]', '')`,
+    );
+    const coreRefs = compactRefs.map(
+      (cRef) => sql`REGEXP_REPLACE(${cRef}, '^([[:alpha:]]*)0+(?=[[:alnum:]])', '$1')`,
     );
     const exactRef = or(
       exact(refs, term),
       compact ? exact(compactRefs, compact) : sql`FALSE`,
     )!;
+    const coreRef = core ? exact(coreRefs, core) : sql`FALSE`;
     const partialRef = or(
       contains(refs, term),
       compact ? contains(compactRefs, compact) : sql`FALSE`,
+      core.length >= 2 ? contains(coreRefs, core) : sql`FALSE`,
     )!;
     const phone = /^\+?\d[\d-]*$/.test(term) ? deliveryPhoneDigits(term) : "";
     const exactPhone = phone ? exact(phones, phone) : sql`FALSE`;
@@ -62,10 +69,10 @@ export function deliverySearchSql(
     const exactText = exact(texts, term);
     const partialText = contains(texts, term);
     matches.push(
-      or(exactRef, exactPhone, partialPhone, partialRef, partialText)!,
+      or(exactRef, coreRef, exactPhone, partialPhone, partialRef, partialText)!,
     );
     scores.push(
-      sql`CASE WHEN ${exactRef} THEN 1000 WHEN ${exactPhone} THEN 800 WHEN ${exactText} THEN 500 WHEN ${partialPhone} THEN 300 WHEN ${partialRef} THEN 200 WHEN ${partialText} THEN 100 ELSE 0 END`,
+      sql`CASE WHEN ${exactRef} THEN 1000 WHEN ${coreRef} THEN 950 WHEN ${exactPhone} THEN 800 WHEN ${exactText} THEN 500 WHEN ${partialPhone} THEN 300 WHEN ${partialRef} THEN 200 WHEN ${partialText} THEN 100 ELSE 0 END`,
     );
   }
   if (!scores.length) return { where: undefined, score: sql<number>`0` };

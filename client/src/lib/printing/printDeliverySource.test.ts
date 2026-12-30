@@ -8,7 +8,9 @@ import {
   type DispatchSlipData,
 } from "./printDeliveryDispatchSlip";
 import { buildDeliveryManifestDoc, printDeliverySlip, printReadyOrderLabel } from "./deliveryDocs";
+import { buildCompanyStatementReceiptDoc } from "./printCompanyStatementReceipt";
 import { buildRemittanceReceiptDoc } from "@/components/delivery/printRemittanceReceipt";
+import { printWoShippingLabel } from "@/components/workOrders/workOrderTypes";
 import { docToHtml } from "./render";
 import {
   resolveShippingLabelPaymentState,
@@ -277,5 +279,191 @@ describe("unified delivery documents", () => {
     expect(html).toContain("تحقق من المطالبة الحالية قبل التسليم");
     expect(html).not.toContain("تحصيل نقدي إلزامي");
     expect(html).not.toContain('class="bc-qr"');
+  });
+
+  it("keeps 5,000 courier fee on CREDIT + COURIER dispatch when opts.cod is 0.00 and does not assume COUNTER fee paid without heldDeliveryFee", async () => {
+    printed.label.mockClear();
+    printed.label.mockResolvedValue({ ok: true });
+
+    await printReadyOrderLabel(
+      {
+        orderNumber: "WO-770",
+        title: "مطبوعات",
+        quantity: 1,
+        salePrice: "60000.00",
+        deposit: "0.00",
+        paymentMode: "CREDIT",
+        collectCreditOnDelivery: false,
+        customerName: "عميل آجل",
+        customerPhone: "07801112233",
+        deliveryAddress: "الكرادة",
+        deliveryCost: "5000.00",
+        deliveryFeeCollection: "COURIER",
+      },
+      { trackingNumber: "CN-770", cod: "0.00" },
+    );
+    expect(printed.label).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        total: "5000.00",
+        creditAmount: "60000.00",
+        paymentState: "COD",
+      }),
+      undefined,
+    );
+
+    await printReadyOrderLabel({
+      orderNumber: "WO-771",
+      title: "مطبوعات",
+      quantity: 1,
+      salePrice: "40000.00",
+      deposit: "0.00",
+      customerName: "عميل",
+      customerPhone: null,
+      deliveryAddress: null,
+      deliveryCost: "5000.00",
+      deliveryFeeCollection: "COUNTER",
+    });
+    expect(printed.label).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        total: "40000.00",
+        paidShippingFee: null,
+      }),
+      undefined,
+    );
+
+    await printReadyOrderLabel({
+      orderNumber: "WO-772",
+      title: "مطبوعات",
+      quantity: 1,
+      salePrice: "40000.00",
+      deposit: "0.00",
+      customerName: "عميل",
+      customerPhone: null,
+      deliveryAddress: null,
+      deliveryCost: "5000.00",
+      heldDeliveryFee: "5000.00",
+      deliveryFeeCollection: "COUNTER",
+    });
+    expect(printed.label).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        total: "40000.00",
+        paidShippingFee: "5000.00",
+      }),
+      undefined,
+    );
+  });
+
+  it("handles workOrderTypes printWoShippingLabel governorate, deliveryFree, collectCreditOnDelivery, and hasDelivery=false guard", () => {
+    printed.label.mockClear();
+    printed.label.mockResolvedValue({ ok: true });
+
+    // hasDelivery === false does not print a shipping label
+    printWoShippingLabel({
+      orderNumber: "WO-PICKUP-1",
+      customerName: "عميل فرع",
+      customerPhone: null,
+      salePrice: "25000.00",
+      deposit: "0.00",
+      quantity: 1,
+      title: "كرت شخصي",
+      createdAt: "2026-10-25T12:00:00Z",
+      hasDelivery: false,
+      deliveryCost: "5000.00",
+    });
+    expect(printed.label).not.toHaveBeenCalled();
+
+    // deliveryFree === true never charges customer even if deliveryFeeCollection was COURIER, and forwards governorate
+    printWoShippingLabel({
+      orderNumber: "WO-FREE-1",
+      customerName: "عميل مجاني",
+      customerPhone: "07701234567",
+      governorate: "basra",
+      salePrice: "25000.00",
+      deposit: "0.00",
+      quantity: 2,
+      title: "دفتر ملاحظات",
+      createdAt: "2026-10-25T12:00:00Z",
+      hasDelivery: true,
+      deliveryFree: true,
+      deliveryCost: "5000.00",
+      deliveryFeeCollection: "COURIER",
+    });
+    expect(printed.label).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        governorate: "basra",
+        total: "25000.00",
+        feeCollection: "SHOP",
+        freeShippingPromo: true,
+      }),
+    );
+
+    // CREDIT with collectCreditOnDelivery === true collects goods + courier fee at door
+    printWoShippingLabel({
+      orderNumber: "WO-CREDIT-COD",
+      customerName: "عميل آجل عند الباب",
+      customerPhone: "07701234567",
+      deliveryGovernorate: "baghdad",
+      salePrice: "30000.00",
+      deposit: "0.00",
+      quantity: 1,
+      title: "فولدر",
+      createdAt: "2026-10-25T12:00:00Z",
+      hasDelivery: true,
+      paymentMode: "CREDIT",
+      collectCreditOnDelivery: true,
+      deliveryCost: "5000.00",
+      deliveryFeeCollection: "COURIER",
+    });
+    expect(printed.label).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        governorate: "baghdad",
+        total: "35000.00",
+        creditAmount: null,
+        paymentState: "COD",
+      }),
+    );
+  });
+
+  it("prints separate feesTotal, extraDeductionsTotal, remainingFeeDueToCompany, and COD=0 free-delivery lines on company statement receipt, plus CARD/SPLIT reprint breakdown on remittance receipt", () => {
+    const stmtDoc = buildCompanyStatementReceiptDoc({
+      companyName: "شركة البرق",
+      statementNumber: "STMT-FREE-9",
+      remittanceNumber: "REM-9",
+      deliveriesConfirmed: 2,
+      collectedTotal: "25000.00",
+      feesTotal: "8000.00",
+      extraDeductionsTotal: "1500.00",
+      remainingFeeDueToCompany: "2000.00",
+      netRemitted: "15500.00",
+      lines: [
+        { reference: "INV-1", customerName: "سارة", codAmount: "0.00", feeAmount: "5000.00", isFreeDelivery: true },
+        { reference: "INV-2", customerName: "علي", codAmount: "25000.00", feeAmount: "5000.00", isFreeDelivery: false },
+      ],
+    });
+    const stmtDump = JSON.stringify(stmtDoc);
+    expect(stmtDump).toContain("أجور الشحنات المحتسبة");
+    expect(stmtDump).toContain("8,000 د.ع");
+    expect(stmtDump).toContain("استقطاعات/فروقات إضافية");
+    expect(stmtDump).toContain("1,500 د.ع");
+    expect(stmtDump).toContain("أجور متبقية لذمة الشركة");
+    expect(stmtDump).toContain("2,000 د.ع");
+    expect(stmtDump).toContain("INV-1");
+    expect(stmtDump).toContain("توصيل مجاني (على المكتبة)");
+
+    const splitReprint = buildRemittanceReceiptDoc("شركة البرق", {
+      remittanceNumber: "REM-REPRINT-5",
+      companyStatementNumber: "STMT-55",
+      isReversed: true,
+      collectedTotal: "50000.00",
+      feesTotal: "5000.00",
+      netRemitted: "45000.00",
+      shortfallTotal: "0.00",
+      cashReceived: "15000.00",
+    });
+    expect(splitReprint?.title).toContain("معكوس");
+    expect(splitReprint?.meta.join(" | ")).toContain("STMT-55");
+    expect(splitReprint?.meta.join(" | ")).toContain("مقسّم (نقدي + بطاقة)");
+    expect(JSON.stringify(splitReprint?.totals)).toContain("15,000 د.ع");
+    expect(JSON.stringify(splitReprint?.totals)).toContain("30,000 د.ع");
   });
 });

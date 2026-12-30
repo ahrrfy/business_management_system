@@ -1,13 +1,23 @@
 import { lockEconomicInventoryScope, readEconomicVariant } from "./inventory/economicOwnership";
 import { TRPCError } from "@trpc/server";
-import { assertOperationAuthorityTx } from "./authorization/operationAuthority";
+import { assertOperationAuthorityTx, loadOperationUserTx } from "./authorization/operationAuthority";
 import {
   loadCurrentOperationalAuthorityTx,
   type CurrentOperationalAuthority,
 } from "./authorization/currentOperationalAuthority";
 import { isExpenseWithinCap } from "@shared/atomicPermissions";
 import { appErrorMessage } from "@shared/errors";
-import { moduleAccessAllowed, type PermissionMap } from "@shared/permissions";
+import {
+  canIssueDigitalGiftOrExpense,
+  moduleAccessAllowed,
+  type PermissionMap,
+} from "@shared/permissions";
+import {
+  issueOrReserveDigitalNonSaleTx,
+  resolveDigitalNonSaleLinesTx,
+  reverseDigitalNonSaleTx,
+  type DigitalNonSaleLineInput,
+} from "./digitalCards/nonSaleIssuanceService";
 import { and, asc, desc, eq, gte, inArray, lte, ne, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/mysql-core";
 import { paginateKeyset } from "../lib/paginateKeyset";
@@ -171,8 +181,8 @@ export type RecurringFrequency =
   | "QUARTERLY"
   | "YEARLY";
 
-/** production-slice: مصدر الصرف. CASH=نقدي (الموجود)؛ STOCK=صرف من المخزون بالكلفة (نثرية/تلف). */
-export type ExpenseSource = "CASH" | "STOCK" | "ACCRUAL";
+/** production-slice + 0454: مصدر الصرف. CASH=نقدي؛ STOCK=صرف من المخزون بالكلفة؛ DIGITAL=نثرية بطاقات واشتراكات رقمية بالكلفة بلا حركة نقدية. */
+export type ExpenseSource = "CASH" | "STOCK" | "DIGITAL" | "ACCRUAL";
 export type ExpenseStockReason = "INTERNAL_USE" | "WASTAGE";
 export type ExpenseCashSource = "OWN_DRAWER" | "TREASURY";
 export type ExpenseExecutionSource = ExpenseCashSource | "NON_CASH";
@@ -181,6 +191,7 @@ export type ExpenseFundingKind =
   | "TREASURY"
   | "NON_CASH"
   | "STOCK"
+  | "DIGITAL"
   | "ACCRUED_UNPAID"
   | "ACCRUED_PAID"
   | "UNKNOWN";
@@ -222,10 +233,11 @@ export interface CreateExpenseInput {
   costCenter?: string | null;
   isRecurring?: boolean | null;
   recurringFrequency?: RecurringFrequency | null;
-  // production-slice: مصدر الصرف + (مع STOCK) نوعه وأصنافه.
+  // production-slice: مصدر الصرف + (مع STOCK) نوعه وأصنافه + (مع DIGITAL) بنود البطاقات والاشتراكات.
   source?: ExpenseSource | null; // default CASH
-  stockReason?: ExpenseStockReason | null; // STOCK only
+  stockReason?: ExpenseStockReason | null; // STOCK/DIGITAL only
   items?: ExpenseStockItemInput[]; // STOCK only
+  digitalItems?: DigitalNonSaleLineInput[]; // DIGITAL only
   /** idempotency: نقرة مزدوجة/إعادة شبكة بنفس المفتاح ⇒ مصروف واحد (لا صرف نقدي مزدوج). */
   clientRequestId?: string | null;
 }
@@ -291,7 +303,9 @@ function assertExpenseFundingInput(input: CreateExpenseInput) {
   }
   if (
     input.cashSource &&
-    ((input.source ?? "CASH") === "STOCK" || input.paymentMethod !== "CASH")
+    ((input.source ?? "CASH") === "STOCK" ||
+      (input.source ?? "CASH") === "DIGITAL" ||
+      input.paymentMethod !== "CASH")
   ) {
     throw new TRPCError({
       code: "BAD_REQUEST",
@@ -351,6 +365,21 @@ function expenseCreatePayloadHash(input: CreateExpenseInput, actor: Actor) {
       ...shared,
       stockReason: input.stockReason ?? null,
       items,
+    });
+  }
+  if (source === "DIGITAL") {
+    const digitalItems = (input.digitalItems ?? []).map((item) => ({
+      offeringId: item.offeringId,
+      priceVersionId: item.priceVersionId,
+      providerReference: item.providerReference?.trim() || null,
+      providerBasketKey: item.providerBasketKey?.trim().toLowerCase() || null,
+      studentName: item.student?.studentName?.trim() || null,
+      studentPhone: item.student?.studentPhone?.trim() || null,
+    }));
+    return idempotencyHash({
+      ...shared,
+      stockReason: "INTERNAL_USE",
+      digitalItems,
     });
   }
   return idempotencyHash({
@@ -759,15 +788,163 @@ async function createStockExpenseTx(
   return { expenseId, receiptId: null };
 }
 
-/** Record a daily expense: CASH ⇒ receipt(OUT)+PAYMENT_OUT ; STOCK ⇒ صرف مخزون بالكلفة (نثرية/تلف، بلا صندوق). */
+/** صرف بطاقات واشتراكات رقمية كنثرية تشغيلية بالكلفة (حصة المزوّد) بلا حركة نقدية في الصندوق أو الدرج. */
+async function createDigitalExpenseTx(
+  tx: any,
+  input: CreateExpenseInput,
+  actor: Actor,
+  payloadHash: string,
+  resolvedExpenseDate: string,
+) {
+  if (!input.digitalItems?.length) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تعذّر تسجيل نثرية البطاقات الرقمية",
+        why: "لم تُحدَّد أي بطاقة رقمية أو اشتراك للصرف التشغيلي",
+        doThis: "اختر بطاقة رقمية أو اشتراكاً واحداً على الأقل ثم أعد الحفظ",
+      }),
+    });
+  }
+  if (input.category === "OTHER" && !input.description?.trim()) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "وصف المصروف مطلوب لفئة «أخرى»",
+        why: "تتطلّب فئة «أخرى» بياناً واضحاً لطبيعة النثرية التشغيلية",
+        doThis: "أدخل بيان أو وصف النثرية في حقل الوصف ثم أعد الحفظ",
+      }),
+    });
+  }
+
+  const { resolved, totalProviderShare, totalSellPrice } =
+    await resolveDigitalNonSaleLinesTx(tx, input.branchId, input.digitalItems);
+
+  const resolvedDescription = (
+    input.description?.trim() ||
+    `نثرية بطاقات رقمية: ${resolved.map((r) => r.name).join("، ")}`
+  ).slice(0, 1000);
+  const amount = round2(money(totalProviderShare));
+
+  const eRes = await tx.insert(expenses).values({
+    branchId: input.branchId,
+    shiftId: null,
+    cashBucket: null,
+    expenseDate: new Date(resolvedExpenseDate),
+    category: input.category,
+    expenseCategoryId: input.expenseCategoryId ?? null,
+    amount: amount.toFixed(2),
+    paymentMethod: input.paymentMethod ?? "CASH",
+    source: "DIGITAL",
+    stockReason: "INTERNAL_USE",
+    description: resolvedDescription,
+    referenceNumber: input.referenceNumber?.trim() || null,
+    payee: input.payee?.trim() || null,
+    costCenter: input.costCenter?.trim() || null,
+    isRecurring: false,
+    recurringFrequency: null,
+    receiptId: null,
+    status: "ACTIVE",
+    createdBy: actor.userId,
+  });
+  const expenseId = extractInsertId(eRes);
+
+  if (input.clientRequestId) {
+    await recordIdempotencyKey(
+      tx,
+      "expense.create.DIGITAL",
+      input.clientRequestId,
+      expenseId,
+      payloadHash,
+    );
+  }
+
+  const { intentId } = await issueOrReserveDigitalNonSaleTx(tx, {
+    kind: "EXPENSE",
+    branchId: input.branchId,
+    documentKey: `EXPENSE_DIGITAL:${expenseId}`,
+    documentLabel: `نثرية رقمية #${expenseId}`,
+    resolved,
+    totalSellPrice,
+    reserveOnly: false,
+    entryDate: new Date(resolvedExpenseDate),
+    actor,
+  });
+
+  await tx
+    .update(expenses)
+    .set({ digitalIntentId: intentId })
+    .where(eq(expenses.id, expenseId));
+
+  for (const r of resolved) {
+    const unitCost = round2(money(r.providerShare));
+    await tx.insert(expenseStockItems).values({
+      expenseId,
+      variantId: r.variantId,
+      productUnitId: r.productUnitId,
+      quantity: "1.0000",
+      baseQuantity: 1,
+      unitCost: unitCost.toFixed(2),
+      lineCost: unitCost.toFixed(2),
+    });
+  }
+
+  if (amount.gt(0)) {
+    const internalUseRole = expenseRole(input.category);
+    const digitalSourceComponents: PostingSourceComponents = {
+      roleDebits: { [internalUseRole]: amount },
+      roleCredits: { INVENTORY: amount },
+    };
+    await postEntry(tx, {
+      entryType: "INTERNAL_USE",
+      branchId: input.branchId,
+      cost: amount,
+      amount,
+      revenue: money(0),
+      profit: round2(money(0).minus(amount)),
+      postingIntent: createPostingIntent(
+        "INTERNAL_USE_INVENTORY",
+        "INTERNAL_USE",
+        signedPostingLines(internalUseRole, "INVENTORY", amount),
+        digitalSourceComponents,
+      ),
+      postingSourceComponents: digitalSourceComponents,
+      dedupeKey: `INTERNAL_USE:${expenseId}`,
+      entryDate: new Date(resolvedExpenseDate),
+      notes: `نثرية بطاقات رقمية: ${resolvedDescription}`,
+      createdBy: actor.userId,
+    });
+  }
+
+  await insertExpenseAudit(
+    tx,
+    actor,
+    expenseId,
+    input.branchId,
+    "expense.create.digital",
+    null,
+    {
+      source: "DIGITAL",
+      digitalIntentId: intentId,
+      amount: amount.toFixed(2),
+      itemCount: resolved.length,
+    },
+  );
+
+  return { expenseId, receiptId: null, digitalIntentId: intentId, amount: amount.toFixed(2) };
+}
+
+/** Record a daily expense: CASH ⇒ receipt(OUT)+PAYMENT_OUT ; STOCK ⇒ صرف مخزون بالكلفة ; DIGITAL ⇒ نثرية بطاقات رقمية بالكلفة بلا صندوق. */
 export async function createExpense(input: CreateExpenseInput, actor: Actor) {
   // تُفحص العلاقات البنيوية قبل الـhash/replay حتى لا يخفي مفتاح قديم طلباً غير صالح.
   assertExpenseFundingInput(input);
-  // G4: CASH/STOCK منفصلان، والـhash يشمل المنشئ وكل الحقول المؤثرة.
+  // G4: CASH/STOCK/DIGITAL منفصلة، والـhash يشمل المنشئ وكل الحقول المؤثرة.
   const opKey =
     (input.source ?? "CASH") === "STOCK"
       ? "expense.create.STOCK"
-      : "expense.create.CASH";
+      : (input.source ?? "CASH") === "DIGITAL"
+        ? "expense.create.DIGITAL"
+        : "expense.create.CASH";
   const payloadHash = expenseCreatePayloadHash(input, actor);
   const resolvedExpenseDate = assertValidExpenseDate(input.expenseDate);
   try {
@@ -800,6 +977,25 @@ export async function createExpense(input: CreateExpenseInput, actor: Actor) {
             ["manager", "warehouse"],
           ),
         );
+      }
+      if ((input.source ?? "CASH") === "DIGITAL") {
+        const currentAuth = await loadOperationUserTx(tx, actor.userId);
+        if (
+          !currentAuth.isOwner &&
+          !canIssueDigitalGiftOrExpense(
+            currentAuth.role,
+            currentAuth.permissionsOverride as PermissionMap | null,
+          )
+        ) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: appErrorMessage({
+              what: "صلاحية غير كافية لصرف نثرية البطاقات الرقمية",
+              why: "صرف البطاقات والاشتراكات الرقمية كنثرية محصور بصلاحية محاسب فما فوق",
+              doThis: "اطلب من المحاسب أو مدير الفرع أو المالك تسجيل سند النثرية الرقمية",
+            }),
+          });
+        }
       }
       const replayId = await checkIdempotency(
         tx,
@@ -840,6 +1036,15 @@ export async function createExpense(input: CreateExpenseInput, actor: Actor) {
       // production-slice: صرف من المخزون (نثرية/تلف) — مسار منفصل لا يلمس الصندوق النقدي.
       if ((input.source ?? "CASH") === "STOCK") {
         return await createStockExpenseTx(
+          tx,
+          input,
+          actor,
+          payloadHash,
+          resolvedExpenseDate,
+        );
+      }
+      if ((input.source ?? "CASH") === "DIGITAL") {
+        return await createDigitalExpenseTx(
           tx,
           input,
           actor,
@@ -1001,6 +1206,25 @@ export async function createExpense(input: CreateExpenseInput, actor: Actor) {
     // المكرر النقدي قد ينتظر قفل الدرج حتى يصرف الأول الرصيد، فيرى حارس السيولة قبل
     // INSERT المفتاح. القراءة الجديدة بعد rollback تحوّله إلى replay إن كان الأول قد التزم.
     const replay = await withTx(async (tx) => {
+      if ((input.source ?? "CASH") === "DIGITAL") {
+        const currentAuth = await loadOperationUserTx(tx, actor.userId);
+        if (
+          !currentAuth.isOwner &&
+          !canIssueDigitalGiftOrExpense(
+            currentAuth.role,
+            currentAuth.permissionsOverride as PermissionMap | null,
+          )
+        ) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: appErrorMessage({
+              what: "صلاحية غير كافية لصرف نثرية البطاقات الرقمية",
+              why: "صرف البطاقات والاشتراكات الرقمية كنثرية محصور بصلاحية محاسب فما فوق",
+              doThis: "اطلب من المحاسب أو مدير الفرع أو المالك تسجيل سند النثرية الرقمية",
+            }),
+          });
+        }
+      }
       const replayId = await checkIdempotency(
         tx,
         opKey,
@@ -2402,6 +2626,7 @@ export async function cancelExpense(expenseId: number, actor: Actor) {
     let closedExpenseShiftFallbackToTreasury = false;
     if (
       expensePreview.source !== "STOCK" &&
+      expensePreview.source !== "DIGITAL" &&
       expensePreview.paymentMethod === "CASH" &&
       (expensePreview.cashBucket === "DRAWER" || expensePreview.cashBucket === "TREASURY")
     ) {
@@ -2600,6 +2825,57 @@ export async function cancelExpense(expenseId: number, actor: Actor) {
         notes: `إلغاء ${reason === "WASTAGE" ? "تلف" : "نثرية"} #${expenseId}`,
         createdBy: actor.userId,
       });
+      return { expenseId, status: "CANCELLED" };
+    }
+
+    if (exp.source === "DIGITAL") {
+      await reverseDigitalNonSaleTx(tx, {
+        kind: "EXPENSE",
+        documentKey: `EXPENSE_DIGITAL:${expenseId}`,
+        documentLabel: `نثرية رقمية #${expenseId}`,
+        branchId: Number(exp.branchId),
+        reason: "إلغاء مصروف نثرية بطاقات رقمية",
+        actor,
+      });
+      await tx
+        .update(expenses)
+        .set({ status: "CANCELLED" })
+        .where(eq(expenses.id, expenseId));
+      const absDigitalAmount = round2(money(exp.amount).abs());
+      if (absDigitalAmount.gt(0)) {
+        const internalUseRole = expenseRole(exp.category as ExpenseCategory);
+        const digitalRevComponents: PostingSourceComponents = {
+          roleDebits: { INVENTORY: absDigitalAmount },
+          roleCredits: { [internalUseRole]: absDigitalAmount },
+        };
+        await postEntry(tx, {
+          entryType: "INTERNAL_USE",
+          branchId: Number(exp.branchId),
+          cost: money(exp.amount).neg(),
+          amount: money(exp.amount).neg(),
+          revenue: money(0),
+          profit: round2(money(exp.amount)),
+          postingIntent: createPostingIntent(
+            "INTERNAL_USE_INVENTORY",
+            "INTERNAL_USE",
+            signedPostingLines(internalUseRole, "INVENTORY", money(exp.amount).neg()),
+            digitalRevComponents,
+          ),
+          postingSourceComponents: digitalRevComponents,
+          dedupeKey: null,
+          notes: `إلغاء نثرية بطاقات رقمية #${expenseId}`,
+          createdBy: actor.userId,
+        });
+      }
+      await insertExpenseAudit(
+        tx,
+        actor,
+        expenseId,
+        Number(exp.branchId),
+        "expense.cancel.digital",
+        { status: "ACTIVE", amount: exp.amount },
+        { status: "CANCELLED" },
+      );
       return { expenseId, status: "CANCELLED" };
     }
 
@@ -2850,6 +3126,8 @@ export interface ListExpensesInput {
   shiftId?: number;
   /** مبلغ مطابق تماماً (decimal 15,2). */
   amount?: string;
+  /** حماية عرض الكلفة عند الاستعلام من مستخدم بلا صلاحية purchaseCost. */
+  canSeeCost?: boolean;
   limit?: number;
   /** إزاحة للتصفّح/التصدير الشامل (fetchAllPaged) — totals تبقى على كامل المطابق. */
   offset?: number;
@@ -3136,7 +3414,8 @@ const recognizedRefundedCancellationSql = sql`COALESCE((
 ), FALSE)`;
 
 const missingPayeeSql = sql`(
-  TRIM(COALESCE(${expenses.payee}, '')) = ''
+  ${expenses.source} <> 'DIGITAL'
+  AND TRIM(COALESCE(${expenses.payee}, '')) = ''
   AND NOT (
     ${recognizedUnsettledCancellationSql}
     AND TRIM(COALESCE(${receipts.counterpartyName}, '')) <> ''
@@ -3275,6 +3554,7 @@ function fundingKindOf(row: {
     return row.settlementStatus === "PAID" ? "ACCRUED_PAID" : "ACCRUED_UNPAID";
   }
   if (row.source === "STOCK") return "STOCK";
+  if (row.source === "DIGITAL") return "DIGITAL";
   if (row.paymentMethod !== "CASH") return "NON_CASH";
   if (row.cashBucket === "DRAWER") return "DRAWER";
   if (row.cashBucket === "TREASURY") return "TREASURY";
@@ -3293,11 +3573,12 @@ function integrityWarningsOf(row: any): string[] {
   if (!row.description?.trim()) warnings.push("DESCRIPTION_MISSING");
   if (
     row.source !== "STOCK" &&
+    row.source !== "DIGITAL" &&
     !row.payee?.trim() &&
     !(recognizedUnsettledCancellation && row.receiptCounterpartyName?.trim())
   )
     warnings.push("PAYEE_MISSING");
-  if (row.source === "STOCK") {
+  if (row.source === "STOCK" || row.source === "DIGITAL") {
     if (row.receiptId != null || row.linkedReceiptId != null)
       warnings.push("STOCK_HAS_RECEIPT");
     if (row.shiftId != null || row.cashBucket != null)
@@ -3454,6 +3735,7 @@ function buildExpenseConditions(input: ListExpensesInput) {
   if (input.source) conds.push(eq(expenses.source, input.source));
   if (input.amount != null) conds.push(eq(expenses.amount, input.amount));
   if (input.fundingKind === "STOCK") conds.push(eq(expenses.source, "STOCK"));
+  if (input.fundingKind === "DIGITAL") conds.push(eq(expenses.source, "DIGITAL"));
   if (input.fundingKind === "ACCRUED_UNPAID") {
     conds.push(eq(expenses.source, "ACCRUAL"));
     conds.push(sql`${accrualObligations.status} <> 'PAID'`);
@@ -3518,9 +3800,9 @@ const financialIntegritySql = sql`(
         AND (${accrualSettlementReceiptSql} IS NOT NULL OR ${accrualSettlementEntrySql} IS NOT NULL))
     ))
     OR
-    (${expenses.source} = 'STOCK' AND (${expenses.receiptId} IS NOT NULL OR ${expenses.shiftId} IS NOT NULL OR ${expenses.cashBucket} IS NOT NULL))
+    (${expenses.source} IN ('STOCK', 'DIGITAL') AND (${expenses.receiptId} IS NOT NULL OR ${expenses.shiftId} IS NOT NULL OR ${expenses.cashBucket} IS NOT NULL))
     OR
-    (${expenses.source} NOT IN ('STOCK','ACCRUAL') AND (
+    (${expenses.source} NOT IN ('STOCK','DIGITAL','ACCRUAL') AND (
     ${expenses.receiptId} IS NULL OR ${receipts.id} IS NULL
     OR ${receipts.direction} <> 'OUT'
     OR NOT (${expenses.amount} <=> ${receipts.amount})
@@ -3615,16 +3897,21 @@ export async function listExpenses(input: ListExpensesInput = {}) {
     db
       .select({
         active: sql<string>`COALESCE(SUM(CASE WHEN ${expenses.status} = 'ACTIVE' THEN ${expenses.amount} ELSE 0 END), 0)`,
+        activeVisibleCost: sql<string>`COALESCE(SUM(CASE WHEN ${expenses.status} = 'ACTIVE' AND ${expenses.source} NOT IN ('STOCK','DIGITAL') THEN ${expenses.amount} ELSE 0 END), 0)`,
         pendingApproval: sql<string>`COALESCE(SUM(CASE WHEN ${expenses.status} = 'PENDING_APPROVAL' THEN ${expenses.amount} ELSE 0 END), 0)`,
+        pendingApprovalVisibleCost: sql<string>`COALESCE(SUM(CASE WHEN ${expenses.status} = 'PENDING_APPROVAL' AND ${expenses.source} NOT IN ('STOCK','DIGITAL') THEN ${expenses.amount} ELSE 0 END), 0)`,
         rejected: sql<string>`COALESCE(SUM(CASE WHEN ${expenses.status} = 'REJECTED' THEN ${expenses.amount} ELSE 0 END), 0)`,
-        drawer: sql<string>`COALESCE(SUM(CASE WHEN ${expenses.status} = 'ACTIVE' AND ${expenses.source} <> 'STOCK' AND ${expenses.paymentMethod} = 'CASH' AND ${expenses.cashBucket} = 'DRAWER' THEN ${expenses.amount} ELSE 0 END), 0)`,
-        treasury: sql<string>`COALESCE(SUM(CASE WHEN ${expenses.status} = 'ACTIVE' AND ${expenses.source} <> 'STOCK' AND ${expenses.paymentMethod} = 'CASH' AND ${expenses.cashBucket} = 'TREASURY' THEN ${expenses.amount} ELSE 0 END), 0)`,
-        nonCash: sql<string>`COALESCE(SUM(CASE WHEN ${expenses.status} = 'ACTIVE' AND ${expenses.source} NOT IN ('STOCK','ACCRUAL') AND ${expenses.paymentMethod} <> 'CASH' THEN ${expenses.amount} ELSE 0 END), 0)`,
+        rejectedVisibleCost: sql<string>`COALESCE(SUM(CASE WHEN ${expenses.status} = 'REJECTED' AND ${expenses.source} NOT IN ('STOCK','DIGITAL') THEN ${expenses.amount} ELSE 0 END), 0)`,
+        drawer: sql<string>`COALESCE(SUM(CASE WHEN ${expenses.status} = 'ACTIVE' AND ${expenses.source} NOT IN ('STOCK','DIGITAL') AND ${expenses.paymentMethod} = 'CASH' AND ${expenses.cashBucket} = 'DRAWER' THEN ${expenses.amount} ELSE 0 END), 0)`,
+        treasury: sql<string>`COALESCE(SUM(CASE WHEN ${expenses.status} = 'ACTIVE' AND ${expenses.source} NOT IN ('STOCK','DIGITAL') AND ${expenses.paymentMethod} = 'CASH' AND ${expenses.cashBucket} = 'TREASURY' THEN ${expenses.amount} ELSE 0 END), 0)`,
+        nonCash: sql<string>`COALESCE(SUM(CASE WHEN ${expenses.status} = 'ACTIVE' AND ${expenses.source} NOT IN ('STOCK','DIGITAL','ACCRUAL') AND ${expenses.paymentMethod} <> 'CASH' THEN ${expenses.amount} ELSE 0 END), 0)`,
         stock: sql<string>`COALESCE(SUM(CASE WHEN ${expenses.status} = 'ACTIVE' AND ${expenses.source} = 'STOCK' THEN ${expenses.amount} ELSE 0 END), 0)`,
+        digital: sql<string>`COALESCE(SUM(CASE WHEN ${expenses.status} = 'ACTIVE' AND ${expenses.source} = 'DIGITAL' THEN ${expenses.amount} ELSE 0 END), 0)`,
         accruedUnpaid: sql<string>`COALESCE(SUM(CASE WHEN ${expenses.status} = 'ACTIVE' AND ${expenses.source} = 'ACCRUAL' AND ${accrualObligations.status} <> 'PAID' THEN ${expenses.amount} ELSE 0 END), 0)`,
         accruedPaid: sql<string>`COALESCE(SUM(CASE WHEN ${expenses.status} = 'ACTIVE' AND ${expenses.source} = 'ACCRUAL' AND ${accrualObligations.status} = 'PAID' THEN ${expenses.amount} ELSE 0 END), 0)`,
         cancelled: sql<string>`COALESCE(SUM(CASE WHEN ${expenses.status} = 'CANCELLED' THEN ${expenses.amount} ELSE 0 END), 0)`,
-        unknown: sql<string>`COALESCE(SUM(CASE WHEN ${expenses.status} = 'ACTIVE' AND ${expenses.source} <> 'STOCK' AND ${expenses.paymentMethod} = 'CASH' AND ${expenses.cashBucket} IS NULL THEN ${expenses.amount} ELSE 0 END), 0)`,
+        cancelledVisibleCost: sql<string>`COALESCE(SUM(CASE WHEN ${expenses.status} = 'CANCELLED' AND ${expenses.source} NOT IN ('STOCK','DIGITAL') THEN ${expenses.amount} ELSE 0 END), 0)`,
+        unknown: sql<string>`COALESCE(SUM(CASE WHEN ${expenses.status} = 'ACTIVE' AND ${expenses.source} NOT IN ('STOCK','DIGITAL','ACCRUAL') AND ${expenses.paymentMethod} = 'CASH' AND ${expenses.cashBucket} IS NULL THEN ${expenses.amount} ELSE 0 END), 0)`,
         needsAudit: sql<number>`COALESCE(SUM(CASE WHEN ${needsAuditSql} THEN 1 ELSE 0 END), 0)`,
         missingDescription: sql<number>`COALESCE(SUM(CASE WHEN TRIM(COALESCE(${expenses.description}, '')) = '' THEN 1 ELSE 0 END), 0)`,
         missingPayee: sql<number>`COALESCE(SUM(CASE WHEN ${missingPayeeSql} THEN 1 ELSE 0 END), 0)`,
@@ -3639,9 +3926,16 @@ export async function listExpenses(input: ListExpensesInput = {}) {
       .then((rows) => rows[0]),
   ]);
 
-  const enrichedRows = pageResult.rows.map(enrichExpenseRow);
+  const hideCost = input.canSeeCost === false;
+  const enrichedRows = pageResult.rows.map((rawRow) => {
+    const r = enrichExpenseRow(rawRow);
+    if (hideCost && (r.source === "DIGITAL" || r.source === "STOCK")) {
+      return { ...r, amount: "0.00" };
+    }
+    return r;
+  });
   const stockExpenseIds = enrichedRows
-    .filter((r) => r.source === "STOCK")
+    .filter((r) => r.source === "STOCK" || r.source === "DIGITAL")
     .map((r) => Number(r.id))
     .filter((id) => id > 0);
 
@@ -3667,9 +3961,13 @@ export async function listExpenses(input: ListExpensesInput = {}) {
       list.push({
         id: it.id,
         label: it.name || "مادة مخزنية مستهلكة",
-        amount: toDbMoney(money(it.lineCost ?? 0)),
+        amount: hideCost ? "0.00" : toDbMoney(money(it.lineCost ?? 0)),
         quantity: it.quantity != null ? Number(it.quantity) : undefined,
-        unitPrice: it.unitCost != null ? toDbMoney(money(it.unitCost)) : undefined,
+        unitPrice: hideCost
+          ? undefined
+          : it.unitCost != null
+            ? toDbMoney(money(it.unitCost))
+            : undefined,
         type: "stock_item",
       });
       stockItemMap.set(expId, list);
@@ -3765,16 +4063,17 @@ export async function listExpenses(input: ListExpensesInput = {}) {
   return {
     rows: rowsWithProvenance,
     totals: {
-      active: totalsRow?.active ?? "0.00",
-      pendingApproval: totalsRow?.pendingApproval ?? "0.00",
-      rejected: totalsRow?.rejected ?? "0.00",
+      active: hideCost ? (totalsRow?.activeVisibleCost ?? "0.00") : (totalsRow?.active ?? "0.00"),
+      pendingApproval: hideCost ? (totalsRow?.pendingApprovalVisibleCost ?? "0.00") : (totalsRow?.pendingApproval ?? "0.00"),
+      rejected: hideCost ? (totalsRow?.rejectedVisibleCost ?? "0.00") : (totalsRow?.rejected ?? "0.00"),
       drawer: totalsRow?.drawer ?? "0.00",
       treasury: totalsRow?.treasury ?? "0.00",
       nonCash: totalsRow?.nonCash ?? "0.00",
-      stock: totalsRow?.stock ?? "0.00",
+      stock: hideCost ? "0.00" : (totalsRow?.stock ?? "0.00"),
+      digital: hideCost ? "0.00" : (totalsRow?.digital ?? "0.00"),
       accruedUnpaid: totalsRow?.accruedUnpaid ?? "0.00",
       accruedPaid: totalsRow?.accruedPaid ?? "0.00",
-      cancelled: totalsRow?.cancelled ?? "0.00",
+      cancelled: hideCost ? (totalsRow?.cancelledVisibleCost ?? "0.00") : (totalsRow?.cancelled ?? "0.00"),
       unknown: totalsRow?.unknown ?? "0.00",
       needsAudit: Number(totalsRow?.needsAudit ?? 0),
       missingDescription: Number(totalsRow?.missingDescription ?? 0),
@@ -3791,6 +4090,7 @@ export async function listExpenses(input: ListExpensesInput = {}) {
 export interface ExpenseTraceScope {
   branchId?: number;
   createdBy?: number | null;
+  canSeeCost?: boolean;
 }
 
 /** أثر مصروف واحد: صف العقد الكامل + بنود المخزون + القيد + أحداث التدقيق وسندات التعويض. */
@@ -3837,13 +4137,20 @@ export async function getExpenseTrace(
       ? inArray(accountingEntries.id, obligationEntryIds)
       : raw.receiptId != null
       ? eq(accountingEntries.receiptId, Number(raw.receiptId))
-      : raw.source === "STOCK" && raw.stockReason
+      : (raw.source === "STOCK" || raw.source === "DIGITAL") && raw.stockReason
         ? eq(accountingEntries.dedupeKey, `${raw.stockReason}:${expenseId}`)
         : eq(accountingEntries.id, -1);
 
+  const hideTraceCost =
+    scope.canSeeCost === false &&
+    (raw.source === "STOCK" || raw.source === "DIGITAL");
+  if (hideTraceCost) {
+    expense.amount = "0.00" as any;
+  }
+
   const [stockItems, ledgerEntries, auditTrail, reversalReceipts, correctionRequests] =
     await Promise.all([
-      raw.source === "STOCK"
+      raw.source === "STOCK" || raw.source === "DIGITAL"
         ? db
             .select({
               id: expenseStockItems.id,
@@ -3858,8 +4165,15 @@ export async function getExpenseTrace(
             .from(expenseStockItems)
             .where(eq(expenseStockItems.expenseId, expenseId))
             .orderBy(expenseStockItems.id)
+            .then((rows) =>
+              hideTraceCost
+                ? rows.map((r) => ({ ...r, unitCost: "0.00", lineCost: "0.00" }))
+                : rows,
+            )
         : Promise.resolve([]),
-      db
+      hideTraceCost
+        ? Promise.resolve([])
+        : db
         .select({
           id: accountingEntries.id,
           entryType: accountingEntries.entryType,
@@ -3900,7 +4214,38 @@ export async function getExpenseTrace(
           ),
         )
         .orderBy(desc(auditLogs.id))
-        .limit(25),
+        .limit(25)
+        .then((rows) => {
+          if (!hideTraceCost) return rows;
+          const COST_KEYS = new Set([
+            "amount",
+            "unitCost",
+            "lineCost",
+            "cost",
+            "totalCost",
+            "providerCost",
+            "providerShare",
+            "providerShareSnapshot",
+            "margin",
+            "marginSnapshot",
+          ]);
+          const redact = (value: unknown): unknown => {
+            if (Array.isArray(value)) return value.map(redact);
+            if (value && typeof value === "object") {
+              const out: Record<string, unknown> = {};
+              for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+                out[k] = COST_KEYS.has(k) ? null : redact(v);
+              }
+              return out;
+            }
+            return value;
+          };
+          return rows.map((row) => ({
+            ...row,
+            oldValue: redact(row.oldValue) as typeof row.oldValue,
+            newValue: redact(row.newValue) as typeof row.newValue,
+          }));
+        }),
       db
         .select({
           id: receipts.id,

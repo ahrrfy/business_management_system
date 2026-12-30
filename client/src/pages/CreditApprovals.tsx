@@ -22,12 +22,13 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { confirm } from "@/lib/confirm";
-import { fmtDateTime } from "@/lib/date";
+import { fmtBaghdadDateTime, fmtDateTime } from "@/lib/date";
 import { fmtAr } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { buildOperationalContactMessage } from "@/lib/whatsapp";
-import { Check, History, Plus, X } from "lucide-react";
+import { Check, History, Plus, Printer, X } from "lucide-react";
+import { printReportDoc } from "@/lib/printing/reportDoc";
 import { useEffect, useState } from "react";
 
 type Tab = "create" | "log";
@@ -62,7 +63,7 @@ function deriveStatus(r: { expiresAt: string | Date; consumedAt: string | Date |
 export default function CreditApprovalsPage() {
   const utils = trpc.useUtils();
   const me = trpc.auth.me.useQuery();
-  const canPickBranch = me.data?.role === "admin";
+  const canPickBranch = me.data?.role === "admin" || me.data?.isOwner === true;
   const branches = trpc.branches.list.useQuery(undefined, { enabled: canPickBranch });
   const [pickedBranchId, setPickedBranchId] = useState<number | null>(null);
   const effectiveBranchId = me.data?.branchId != null ? Number(me.data.branchId) : pickedBranchId;
@@ -489,6 +490,41 @@ function ApprovalsLog() {
               <X className="size-3.5" aria-hidden /> إلغاء فلتر العميل
             </Button>
           )}
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={rows.length === 0}
+            onClick={() => {
+              const ok = printReportDoc({
+                title: "سجل موافقات الائتمان المسبقة",
+                orientation: "landscape",
+                notifyOnBlock: false,
+                headerExtra: [{ label: "الحالة", value: status ? STATUS_LABEL[status].label : "كل الحالات" }],
+                columns: [
+                  { key: "id", label: "#", align: "center" },
+                  { key: "customer", label: "العميل" },
+                  { key: "maxAmount", label: "السقف", align: "left", numeric: true },
+                  { key: "approvedBy", label: "أنشأها" },
+                  { key: "expiresAt", label: "ينتهي", align: "center" },
+                  { key: "status", label: "الحالة", align: "center" },
+                  { key: "notes", label: "ملاحظات" },
+                ],
+                rows: rows.map((r) => ({
+                  id: String(r.id),
+                  customer: r.customerName,
+                  maxAmount: fmtAr(r.maxAmount),
+                  approvedBy: r.approvedByName ?? "—",
+                  expiresAt: fmtBaghdadDateTime(r.expiresAt),
+                  status: STATUS_LABEL[deriveStatus(r)].label,
+                  notes: r.notes ?? "—",
+                })),
+                emptyText: "لا موافقات ائتمان مطابقة.",
+              });
+              if (!ok) notify.err("تعذّر فتح نافذة الطباعة — تحقّق من مانع النوافذ المنبثقة");
+            }}
+          >
+            <Printer aria-hidden className="size-4" /> طباعة A4
+          </Button>
         </div>
       </CardHeader>
       <CardContent className="p-0">

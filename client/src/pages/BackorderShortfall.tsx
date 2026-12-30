@@ -33,6 +33,8 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { exportRows } from "@/lib/export";
+import { printReportDoc } from "@/lib/printing/reportDoc";
+import { Printer } from "lucide-react";
 import { fmt, fmtInt } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
@@ -314,6 +316,39 @@ export default function BackorderShortfall() {
               className="h-9"
               wrapperClassName="w-52"
             />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={rows.length === 0}
+              onClick={() => {
+                printReportDoc({
+                  title: "قائمة الأصناف المطلوب توريدها (البيع بالطلب)",
+                  orientation: "landscape",
+                  columns: [
+                    { key: "product", label: "الصنف" },
+                    { key: "sku", label: "رمز المادة", align: "center" },
+                    { key: "branch", label: "الفرع" },
+                    { key: "unit", label: "الوحدة", align: "center" },
+                    { key: "shortfall", label: "مُباع لم يُورَّد", align: "left" },
+                    { key: "onOrder", label: "قيد الشراء", align: "left" },
+                    { key: "netNeeded", label: "الصافي المطلوب", align: "left" },
+                  ],
+                  rows: rows.map((r) => ({
+                    product: itemLabel(r),
+                    sku: r.sku,
+                    branch: r.branchName,
+                    unit: r.baseUnitName,
+                    shortfall: String(r.shortfallBase),
+                    onOrder: String(r.onOrderBase),
+                    netNeeded: String(r.netNeededBase),
+                  })),
+                  summary: [{ label: "عدد الأصناف", value: `${rows.length} صنف`, large: true, bold: true, currency: false }],
+                });
+              }}
+            >
+              <Printer aria-hidden className="size-4" /> طباعة A4
+            </Button>
             <Button
               type="button"
               variant="outline"

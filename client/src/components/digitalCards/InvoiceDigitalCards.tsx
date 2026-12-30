@@ -9,6 +9,7 @@ import { useDigitalGiftOperationAccess } from "@/lib/digitalGiftOperationAccess"
 //  • عكسٌ مؤكَّد — المزوّد أعاد الحصة ⇒ الصافي صفريّ (إيراد يزول، حصة تعود، محفظة/ذمّة تنعكس).
 //  • ردّ خسارة — لم يُعِدها ⇒ الإيراد يزول والحصة تبقى تكلفةً ⇒ خسارةٌ ظاهرةٌ بمقدار الحصة.
 import { LoadingState, TableEmptyRow } from "@/components/PageState";
+import { IntlPhoneInput } from "@/components/form/IntlPhoneInput";
 import { ScrollTableShell } from "@/components/table/ScrollTableShell";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -21,7 +22,7 @@ import { notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
 import { canUseDigitalCardsSellingStation, moduleAccessAllowed, type PermissionMap, type RoleKey } from "@shared/permissions";
 import { digitalSaleReferenceLabel } from "@shared/digitalSale";
-import { RotateCcw } from "lucide-react";
+import { Pencil, RotateCcw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { DigitalRefundTenderFields } from "./DigitalRefundTenderFields";
 import type { DigitalRefundMethod, DigitalRefundTender } from "@shared/digitalPaymentSettlement";
@@ -82,6 +83,18 @@ export function InvoiceDigitalCards({
   const details = canReadAdmin ? adminDetails : posDetails;
 
   const [reversing, setReversing] = useState(false);
+  const [editingRow, setEditingRow] = useState<{
+    id: number;
+    offeringName: string;
+    offeringType: "TELECOM_CARD" | "GLOBAL_CARD" | "EDUCATIONAL_SUBSCRIPTION" | "OTHER";
+    providerReference: string | null;
+    studentName: string | null;
+    studentPhone: string | null;
+  } | null>(null);
+  const canEditMeta = canReadAdmin && digitalAccess.can(
+    "digitalCards.sales.updateDetailMetadata",
+    !!me.data?.role && moduleAccessAllowed(role, override, "digital_cards", "FULL", ["manager", "accountant"]),
+  );
 
   const lineSalePriceByItemId = new Map<number, string>();
   for (const li of invoiceItems ?? []) {
@@ -131,7 +144,7 @@ export function InvoiceDigitalCards({
         profit: null,
         providerReference: item.providerReference ?? null,
         referenceLabel: item.referenceLabel,
-        fulfillmentStatus: "ISSUED",
+        fulfillmentStatus: item.fulfillmentStatus ?? "ISSUED",
         studentName: item.studentName ?? null,
         studentPhone: item.studentPhone ?? null,
       }));
@@ -167,6 +180,7 @@ export function InvoiceDigitalCards({
                   <th className="p-2 text-start">الطالب</th>
                   <th className="p-2 text-start">هاتف الطالب</th>
                   <th className="p-2 text-center">الحالة</th>
+                  {canEditMeta && <th className="p-2 text-center">إجراء</th>}
                 </tr>
               </thead>
               <tbody>
@@ -196,9 +210,34 @@ export function InvoiceDigitalCards({
                         {FULFILLMENT[r.fulfillmentStatus] ?? r.fulfillmentStatus}
                       </span>
                     </td>
+                    {canEditMeta && (
+                      <td className="p-2 text-center">
+                        {r.fulfillmentStatus === "ISSUED" ? (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label={`تعديل بيانات ${r.offeringName}`}
+                            onClick={() =>
+                              setEditingRow({
+                                id: r.id,
+                                offeringName: r.offeringName,
+                                offeringType: r.offeringType,
+                                providerReference: r.providerReference,
+                                studentName: r.studentName,
+                                studentPhone: r.studentPhone,
+                              })
+                            }
+                          >
+                            <Pencil className="size-3.5" />
+                          </Button>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">—</span>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 ))}
-                {details.isLoading && <tr><td colSpan={showCost ? 9 : 7}><LoadingState /></td></tr>}
+                {details.isLoading && <tr><td colSpan={(showCost ? 9 : 7) + (canEditMeta ? 1 : 0)}><LoadingState /></td></tr>}
               </tbody>
             </table>
           </ScrollTableShell>
@@ -208,7 +247,131 @@ export function InvoiceDigitalCards({
       {canReverse && (
         <ReversalDialog open={reversing} invoiceId={invoiceId} onClose={() => setReversing(false)} />
       )}
+      {editingRow && (
+        <EditDigitalDetailDialog
+          invoiceId={invoiceId}
+          detail={editingRow}
+          onClose={() => setEditingRow(null)}
+        />
+      )}
     </>
+  );
+}
+
+function EditDigitalDetailDialog({
+  invoiceId,
+  detail,
+  onClose,
+}: {
+  invoiceId: number;
+  detail: {
+    id: number;
+    offeringName: string;
+    offeringType: "TELECOM_CARD" | "GLOBAL_CARD" | "EDUCATIONAL_SUBSCRIPTION" | "OTHER";
+    providerReference: string | null;
+    studentName: string | null;
+    studentPhone: string | null;
+  };
+  onClose: () => void;
+}) {
+  const utils = trpc.useUtils();
+  const [providerReference, setProviderReference] = useState(detail.providerReference ?? "");
+  const [studentName, setStudentName] = useState(detail.studentName ?? "");
+  const [studentPhone, setStudentPhone] = useState(detail.studentPhone ?? "");
+  const [reason, setReason] = useState("");
+  const isEducational = detail.offeringType === "EDUCATIONAL_SUBSCRIPTION" || detail.studentName != null;
+
+  const updateMut = trpc.digitalCards.sales.updateDetailMetadata.useMutation({
+    onSuccess: () => {
+      void utils.digitalCards.sales.saleDetails.invalidate({ invoiceId });
+      void utils.digitalCards.sales.printDetails.invalidate({ invoiceId });
+      void utils.digitalCards.sales.listSubscriptions.invalidate();
+      notify.ok("تم تحديث بيانات البطاقة وحفظ التعديل في سجل التدقيق");
+      onClose();
+    },
+    onError: (e) => notify.err(e),
+  });
+
+  return (
+    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>تعديل بيانات البطاقة — {detail.offeringName}</DialogTitle>
+          <DialogDescription>
+            تعديل إداري غير مالي لتصحيح الرقم المرجعي أو بيانات المشترك دون عكس الفاتورة، مع توثيق السبب في سجل التدقيق.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-3">
+          <div className="space-y-1">
+            <label className="text-sm font-medium" htmlFor="edit-dig-ref">
+              {digitalSaleReferenceLabel(detail.offeringType)}
+            </label>
+            <Input
+              id="edit-dig-ref"
+              dir="ltr"
+              value={providerReference}
+              maxLength={120}
+              onChange={(e) => setProviderReference(e.target.value)}
+            />
+          </div>
+          {isEducational && (
+            <>
+              <div className="space-y-1">
+                <label className="text-sm font-medium" htmlFor="edit-dig-student">اسم المشترك / الطالب</label>
+                <Input
+                  id="edit-dig-student"
+                  value={studentName}
+                  maxLength={200}
+                  onChange={(e) => setStudentName(e.target.value)}
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-sm font-medium" htmlFor="edit-dig-phone">هاتف المشترك / الطالب</label>
+                <IntlPhoneInput
+                  id="edit-dig-phone"
+                  value={studentPhone}
+                  onChange={setStudentPhone}
+                  ariaLabel="هاتف المشترك / الطالب"
+                />
+              </div>
+            </>
+          )}
+          <div className="space-y-1">
+            <label className="text-sm font-medium" htmlFor="edit-dig-reason">سبب التعديل (إلزامي)</label>
+            <Input
+              id="edit-dig-reason"
+              value={reason}
+              maxLength={300}
+              placeholder="تصحيح خطأ إملائي في اسم المشترك أو الرقم المرجعي…"
+              onChange={(e) => setReason(e.target.value)}
+            />
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" size="sm" onClick={onClose}>إلغاء</Button>
+          <Button
+            size="sm"
+            disabled={updateMut.isPending || reason.trim().length < 3}
+            onClick={() =>
+              updateMut.mutate({
+                detailId: detail.id,
+                invoiceId,
+                providerReference: providerReference.trim(),
+                ...(isEducational
+                  ? {
+                      studentName: studentName.trim(),
+                      studentPhone: studentPhone.trim(),
+                    }
+                  : {}),
+                reason: reason.trim(),
+              })
+            }
+          >
+            {updateMut.isPending ? "جارٍ الحفظ…" : "حفظ التعديل"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -222,6 +385,7 @@ function ReversalDialog({
   const [reason, setReason] = useState("");
   const [selectedKind, setSelectedKind] = useState<"REVERSED" | "LOSS_REFUND">("REVERSED");
   const [refundMethod, setRefundMethod] = useState<DigitalRefundMethod>("CASH");
+  const [cashBucket, setCashBucket] = useState<"DRAWER" | "TREASURY">("DRAWER");
   const [refundReference, setRefundReference] = useState("");
   const [refundConfirmed, setRefundConfirmed] = useState(false);
   const [bankGrant, setBankGrant] = useState<{ refundId: number; token: string } | null>(null);
@@ -233,10 +397,33 @@ function ReversalDialog({
   const evidence = quote?.evidence;
   const evidenced = evidence != null && evidence.status !== "RESERVED";
   const grantToken = evidence && bankGrant?.refundId === evidence.refundId ? bankGrant.token : null;
-  useEffect(() => { setSelected([]); setReason(""); setRefundMethod("CASH"); setRefundReference(""); setRefundConfirmed(false); setBankGrant(null); }, [invoiceId, open]);
-  useEffect(() => { if (evidence) { setRefundMethod(evidence.method); setRefundReference(evidence.reference ?? ""); setRefundConfirmed(evidence.status !== "RESERVED"); } }, [evidence?.method, evidence?.reference, evidence?.status]);
-  function refundTender(): DigitalRefundTender { return refundMethod === "CARD"
-    ? { method: "CARD", reference: refundReference.trim(), confirmed: true } : { method: "CASH" }; }
+  useEffect(() => { setSelected([]); setReason(""); setRefundMethod("CASH"); setCashBucket("DRAWER"); setRefundReference(""); setRefundConfirmed(false); setBankGrant(null); }, [invoiceId, open]);
+  useEffect(() => {
+    if (evidence) {
+      setRefundMethod(evidence.method);
+      setRefundReference(evidence.reference ?? "");
+      setRefundConfirmed(evidence.status !== "RESERVED");
+      return;
+    }
+    if (quote) {
+      setRefundMethod(
+        quote.requiresCustomerCreditOnly
+          ? "CUSTOMER_CREDIT"
+          : quote.originalMethod === "CARD"
+            ? "CARD"
+            : "CASH",
+      );
+      setCashBucket(quote.openDrawerShiftId != null ? "DRAWER" : "TREASURY");
+    }
+  }, [evidence?.method, evidence?.reference, evidence?.status, quote?.originalMethod, quote?.openDrawerShiftId, quote?.requiresCustomerCreditOnly]);
+  function refundTender(): DigitalRefundTender {
+    if (refundMethod === "CUSTOMER_CREDIT") return { method: "CUSTOMER_CREDIT" };
+    if (refundMethod === "CARD") return { method: "CARD", reference: refundReference.trim(), confirmed: true };
+    const useDrawer = cashBucket === "DRAWER" && quote?.openDrawerShiftId != null && quote.originalMethod === "CASH";
+    return useDrawer
+      ? { method: "CASH", cashBucket: "DRAWER", shiftId: quote.openDrawerShiftId! }
+      : { method: "CASH", cashBucket: "TREASURY" };
+  }
   function refundControlSaved(result: { stage: string; refundId?: number; newReservation?: boolean; grantToken?: string | null }) {
     if (result.stage === "RESERVE" && result.newReservation && result.grantToken && result.refundId) setBankGrant({ refundId: result.refundId, token: result.grantToken });
     if (result.stage !== "RESERVE") setBankGrant(null);
@@ -341,7 +528,11 @@ function ReversalDialog({
                         setSelectedKind(kind);
                         setSelected((prev) => !e.target.checked ? prev.filter((x) => x !== r.id) : r.pendingRefund?.detailIds ?? (kind === selectedKind ? [...prev, r.id] : [r.id]));
                         setRefundConfirmed(false);
-                        setRefundReference(""); setRefundMethod(r.pendingRefund?.method ?? "CASH");
+                        setRefundReference("");
+                        setRefundMethod(
+                          r.pendingRefund?.method ??
+                            (r.originalPaymentMethod === "CARD" ? "CARD" : "CASH"),
+                        );
                         if (r.pendingRefund) setReason(r.pendingRefund.reason);
                       }}
                     />
@@ -372,7 +563,10 @@ function ReversalDialog({
         {q.error && <p role="alert" className="text-sm text-destructive">{q.error.message}</p>}
         {evidence?.status === "COMPLETED" && <p role="status" className="border p-3 text-sm">الرد واعتماده المالي مسجلان بالفعل؛ حدّث الفاتورة دون دفع جديد.</p>}
         {quote && evidence?.status !== "COMPLETED" && <DigitalRefundTenderFields originalMethod={quote.originalMethod} amount={quote.amount} method={refundMethod}
-          onMethod={setRefundMethod} reference={refundReference} onReference={(value) => { setRefundReference(value); setRefundConfirmed(false); }}
+          onMethod={setRefundMethod} cashBucket={cashBucket} onCashBucket={setCashBucket}
+          openDrawerShiftId={quote.openDrawerShiftId} allowCustomerCredit={quote.customerId != null}
+          customerCreditOnly={quote.requiresCustomerCreditOnly === true}
+          reference={refundReference} onReference={(value) => { setRefundReference(value); setRefundConfirmed(false); }}
           confirmed={refundConfirmed} onConfirmed={setRefundConfirmed} reserved={!!evidence} evidenced={evidenced} busy={busy || q.isFetching || ownPendingSelected}
           grantToken={grantToken} reservationExpiresAt={evidence?.reservationExpiresAt}
           onReserve={() => {

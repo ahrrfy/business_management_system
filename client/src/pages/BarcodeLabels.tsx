@@ -352,15 +352,23 @@ export default function BarcodeLabels() {
         const rows = await utils.catalog.labelsByUnitIds.fetch({ branchId: bId, tier, productUnitIds: ids });
         if (cancelled) return;
         const byUnit = new Map(rows.map((r) => [r.productUnitId, r]));
+        let missingCount = 0;
         setQueue((prev) =>
-          prev.map((q) => {
-            if (q.pricedTier === tier) return q;
-            const r = byUnit.get(q.productUnitId);
-            return r
-              ? { ...q, price: r.price, promoPrice: r.promotionEffectivePrice, promotionName: r.promotionName, pricedTier: tier }
-              : q;
-          })
+          prev
+            .map((q) => {
+              if (q.pricedTier === tier) return q;
+              const r = byUnit.get(q.productUnitId);
+              if (r) {
+                return { ...q, price: r.price, promoPrice: r.promotionEffectivePrice, promotionName: r.promotionName, pricedTier: tier };
+              }
+              missingCount += 1;
+              return null;
+            })
+            .filter((q): q is QueueItem => q !== null)
         );
+        if (missingCount > 0) {
+          setError(`تم استبعاد ${missingCount} صنف معطّل أو محذوف من قائمة الطباعة المحفوظة.`);
+        }
       } catch {
         if (!cancelled) setError("تعذّر إعادة تسعير بعض المنتجات لهذه الفئة — بدّل الفئة ثانيةً لإعادة المحاولة.");
       }
@@ -698,16 +706,28 @@ export default function BarcodeLabels() {
     }
   }
 
+  const stripDuplicateUnit = (name: string | null | undefined, unit: string | null | undefined) => {
+    const u = (unit ?? "").trim();
+    if (!u) return undefined;
+    const n = (name ?? "").trim();
+    if (!n) return u;
+    const escaped = u.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(?:^|[\\s·.,،\\-—_/\\\\|()[\\]])${escaped}(?:$|[\\s·.,،\\-—_/\\\\|()[\\]])`).test(n)
+      ? undefined
+      : u;
+  };
+
   const batchPdfItems = useMemo(
     () =>
       queue
         .filter((q) => Boolean(q.barcode))
         .map((q) => {
           const rendered = renderItemFor(q, tier);
+          const productName = rendered.name ?? variantDisplayName(q);
           return {
             barcode: rendered.barcode,
-            productName: rendered.name ?? variantDisplayName(q),
-            unitName: q.unitName,
+            productName,
+            unitName: stripDuplicateUnit(productName, q.unitName) ?? null,
             price: rendered.price != null ? String(rendered.price) : null,
             sku: q.sku,
             count: q.count,
@@ -1092,7 +1112,7 @@ export default function BarcodeLabels() {
                           <BarcodePdfButton
                             barcode={q.barcode}
                             productName={renderItemFor(q, tier).name ?? variantDisplayName(q)}
-                            unitName={q.unitName}
+                            unitName={stripDuplicateUnit(renderItemFor(q, tier).name ?? variantDisplayName(q), q.unitName)}
                             retailPrice={(hasActivePromo ? q.promoPrice : q.price) ?? undefined}
                             sku={q.sku}
                             showName={showName}

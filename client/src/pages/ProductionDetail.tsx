@@ -166,16 +166,12 @@ export default function ProductionDetail() {
         outputs: outputs.map((o: any) => ({
           name: lineName(o) || (o.productName ?? "منتج"),
           quantity: o.baseQuantity ?? 0,
-          unitCost: o.unitCost ?? null,
         })),
         materials: inputs.map((i: any) => ({
           name: lineName(i) || (i.productName ?? "مادة"),
           quantity: i.baseQuantity ?? 0,
-          totalCost: i.lineCost ?? null,
         })),
-        totalMaterialCost: doc.materialsCost ?? null,
-        extraCosts: extraCosts ?? doc.laborCost ?? null,
-        grandTotalCost: doc.totalCost ?? null,
+        hideFinancials: true,
         notes: doc.notes ?? null,
       });
       if (!res.ok) {
@@ -212,12 +208,18 @@ export default function ProductionDetail() {
               {statusLabel}
             </span>
           </div>
-          <div><div className="text-xs text-muted-foreground">كلفة المواد</div><div className="tabular-nums text-right" dir="ltr">{fmt(doc.materialsCost)}</div></div>
-          <div><div className="text-xs text-muted-foreground">العمالة</div><div className="tabular-nums text-right" dir="ltr">{fmt(doc.laborCost)}</div></div>
-          {extraCosts != null && Number(extraCosts) > 0 && (
+          {doc.materialsCost != null && (
+            <div><div className="text-xs text-muted-foreground">كلفة المواد</div><div className="tabular-nums text-right" dir="ltr">{fmt(doc.materialsCost)}</div></div>
+          )}
+          {doc.laborCost != null && (
+            <div><div className="text-xs text-muted-foreground">العمالة</div><div className="tabular-nums text-right" dir="ltr">{fmt(doc.laborCost)}</div></div>
+          )}
+          {doc.totalCost != null && extraCosts != null && Number(extraCosts) > 0 && (
             <div><div className="text-xs text-muted-foreground">تكاليف إضافية</div><div className="tabular-nums text-right" dir="ltr">{fmt(extraCosts)}</div></div>
           )}
-          <div><div className="text-xs text-muted-foreground">الكلفة الكلية</div><div className="font-bold text-primary tabular-nums text-right" dir="ltr">{fmt(doc.totalCost)}</div></div>
+          {doc.totalCost != null && (
+            <div><div className="text-xs text-muted-foreground">الكلفة الكلية</div><div className="font-bold text-primary tabular-nums text-right" dir="ltr">{fmt(doc.totalCost)}</div></div>
+          )}
           <div><div className="text-xs text-muted-foreground">التاريخ</div><div className="text-xs">{fmtDateTime(doc.createdAt)}</div></div>
           {doc.recipeName && <div><div className="text-xs text-muted-foreground">وصفة</div><div>{doc.recipeName}</div></div>}
           {doc.notes && <div className="col-span-2"><div className="text-xs text-muted-foreground">ملاحظة</div><div>{doc.notes}</div></div>}
@@ -246,8 +248,12 @@ export default function ProductionDetail() {
             emptyText="لا مدخلات."
             columns={[
               ...lineHeadColumns("المادة"),
-              { id: "unitCost", header: "كلفة الوحدة", accessorFn: (l) => fmt(l.unitCost), meta: { kind: "money" }, cell: ({ row }) => fmt(row.original.unitCost) },
-              { id: "lineCost", header: "كلفة السطر", accessorFn: (l) => fmt(l.lineCost), meta: { kind: "money" }, cell: ({ row }) => fmt(row.original.lineCost) },
+              ...(doc.totalCost != null
+                ? [
+                    { id: "unitCost", header: "كلفة الوحدة", accessorFn: (l: ProductionLine) => fmt(l.unitCost), meta: { kind: "money" as const }, cell: ({ row }: any) => fmt(row.original.unitCost) },
+                    { id: "lineCost", header: "كلفة السطر", accessorFn: (l: ProductionLine) => fmt(l.lineCost), meta: { kind: "money" as const }, cell: ({ row }: any) => fmt(row.original.lineCost) },
+                  ]
+                : []),
             ]}
           />
         </CardContent>
@@ -262,14 +268,18 @@ export default function ProductionDetail() {
             emptyText="لا مخرجات."
             columns={[
               ...lineHeadColumns("المنتَج"),
-              {
-                id: "unitCost",
-                header: "كلفة الوحدة المحتسبة",
-                accessorFn: (l) => fmt(l.unitCost),
-                meta: { kind: "money" },
-                cell: ({ row }) => <span className="text-primary">{fmt(row.original.unitCost)}</span>,
-              },
-              { id: "allocatedCost", header: "الكلفة المُمتصّة", accessorFn: (l) => fmt(l.allocatedCost), meta: { kind: "money" }, cell: ({ row }) => fmt(row.original.allocatedCost) },
+              ...(doc.totalCost != null
+                ? [
+                    {
+                      id: "unitCost",
+                      header: "كلفة الوحدة المحتسبة",
+                      accessorFn: (l: ProductionLine) => fmt(l.unitCost),
+                      meta: { kind: "money" as const },
+                      cell: ({ row }: any) => <span className="text-primary">{fmt(row.original.unitCost)}</span>,
+                    },
+                    { id: "allocatedCost", header: "الكلفة المُمتصّة", accessorFn: (l: ProductionLine) => fmt(l.allocatedCost), meta: { kind: "money" as const }, cell: ({ row }: any) => fmt(row.original.allocatedCost) },
+                  ]
+                : []),
             ]}
           />
         </CardContent>

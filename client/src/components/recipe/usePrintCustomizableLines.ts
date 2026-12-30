@@ -65,7 +65,8 @@ export function buildOfflinePrintPayloadAndReceipt(params: {
     priceTier: "RETAIL",
     lines: toPrintSaleLines(params.cart),
     ...(params.hasInvoiceDiscount ? { invoiceDiscount: params.formattedDiscount } : {}),
-    payment: { amount: params.total.toFixed(2), method: "CASH" },
+    // إرسال المبلغ المقرّب الفعلي المقبوض نقداً (cashTotal) ليطابق roundCashIQD في الخادم عند التقريب للأعلى.
+    payment: { amount: params.cashTotal.toFixed(2), method: "CASH" },
     clientRequestId: params.clientRequestId,
     cashRoundIQD: true,
   };
@@ -80,13 +81,19 @@ export function buildOfflinePrintPayloadAndReceipt(params: {
     customerName: params.customerName,
     customerPhone: params.customerPhone,
     shiftId: params.shiftId,
-    lines: params.cart.map((c) => ({
-      name: c.svc.productName,
-      unit: c.svc.unitName,
-      qty: c.qty,
-      price: c.price,
-      total: c.price * c.qty,
-    })),
+    lines: params.cart.map((c) => {
+      const pct = Math.max(0, Math.min(100, Number(c.discountPercent || 0)));
+      const gross = c.price * c.qty;
+      const net = pct > 0 ? Math.round((gross * (1 - pct / 100)) * 100) / 100 : gross;
+      return {
+        name: c.svc.productName,
+        unit: c.svc.unitName,
+        qty: c.qty,
+        price: c.price,
+        ...(pct > 0 ? { disc: pct } : {}),
+        total: net,
+      };
+    }),
     subtotal: params.rawTotal,
     ...(params.invoiceDiscountAmount > 0 ? { invoiceDiscount: params.invoiceDiscountAmount } : {}),
     cashRounding: params.cashTotal - params.total,
@@ -117,23 +124,40 @@ export function triggerPrintPosShippingLabel(params: {
   const win = preopenShippingLabelWindow();
   const origin = publicVerificationOrigin(typeof window !== "undefined" ? window.location.origin : "");
   const orderRef = receipt.invoiceNumber || receipt.num || "";
-  const deliveryFee = receipt.delivery?.fee ? String(receipt.delivery.fee) : null;
-  void printAuthorizedDocument(receipt.invoiceId ?? 0, "SHIPPING_LABEL", true, async () => {
+  const deliveryFeeNum = receipt.delivery?.fee ? Number(receipt.delivery.fee) : 0;
+  const deliveryFee = deliveryFeeNum > 0 ? deliveryFeeNum.toFixed(2) : null;
+  const remainingGoods = Math.max(0, Number(receipt.total || 0) - Number(receipt.received || 0));
+  const isCredit =
+    receipt.paymentMode === "CREDIT" ||
+    (receipt.isCredit === true && receipt.paymentMode !== "COD");
+  const courierDeliveryFee =
+    receipt.delivery?.feeCollection === "COURIER" && deliveryFeeNum > 0 ? deliveryFeeNum : 0;
+  const codToCollect = isCredit ? courierDeliveryFee : remainingGoods + courierDeliveryFee;
+  const paymentState = resolveShippingLabelPaymentState(codToCollect, { isCredit: isCredit && codToCollect <= 0 });
+  void printAuthorizedDocument(receipt.invoiceId ?? 0, "SHIPPING_LABEL", false, async () => {
     const result = await printShippingLabel(
       {
         orderNumber: orderRef,
         customerName: receipt.customerName || contactName || null,
         customerPhone: receipt.customerPhone || contactPhone || null,
-        governorate:
-          receipt.delivery && "governorate" in receipt.delivery
-            ? String((receipt.delivery as Record<string, unknown>).governorate)
-            : null,
+        governorate: (() => {
+          const rawGov =
+            receipt.delivery && "governorate" in receipt.delivery
+              ? (receipt.delivery as Record<string, unknown>).governorate
+              : null;
+          return rawGov != null && String(rawGov).trim() !== ""
+            ? String(rawGov).trim()
+            : null;
+        })(),
         addressText: receipt.delivery?.address ?? null,
-        total: String(receipt.total),
+        total: codToCollect.toFixed(2),
         subtotal: receipt.subtotal != null ? String(receipt.subtotal) : String(receipt.total),
-        shippingFee: deliveryFee && Number(deliveryFee) > 0 ? deliveryFee : null,
-        paymentState: resolveShippingLabelPaymentState(Math.max(0, receipt.total - receipt.received)),
-        isReprint: true,
+        paidAmount: receipt.received > 0 ? String(receipt.received) : null,
+        shippingFee: deliveryFee,
+        feeCollection: receipt.delivery?.feeCollection ?? null,
+        paymentState,
+        creditAmount: isCredit && remainingGoods > 0 ? remainingGoods.toFixed(2) : null,
+        isReprint: false,
         qrUrl: orderRef && origin ? `${origin}/verify?ref=${encodeURIComponent(orderRef)}` : null,
         items: receipt.lines.map((line) => ({
           productName: line.name,

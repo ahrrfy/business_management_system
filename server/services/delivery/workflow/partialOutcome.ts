@@ -1,3 +1,4 @@
+import Decimal from "decimal.js";
 import { and, asc, eq } from "drizzle-orm";
 import {
   accountingEntries,
@@ -37,6 +38,14 @@ import {
 } from "../courier";
 import { appendDeliveryEvent } from "../lifecycle";
 import { effectiveDeliveryLedgerEntrySql } from "../legacyLedger";
+import { createFeeWithholdingPolicy, verifiedLedgerFeeDue } from "../fees";
+import { canWithholdFeeWithinCapacity } from "../feeWithholdingPolicy";
+import {
+  isWithholdableDeliveryFee,
+  quoteWithholdableDeliveryFee,
+} from "../detachedShipmentFees";
+import { resolveGovernorateTariffFeeTx } from "../dispatchInvoice";
+import { activeShopFeeAutoOffsetAmountTx } from "../shopFeeAutoOffset";
 import {
   lockDeliveryRemittanceCashSourceInTx,
   recordDeliveryRemittanceInTx,
@@ -318,6 +327,83 @@ async function loadPlan(
   const goods = cashAlreadyRecorded
     ? money(priorReceipt!.amount)
     : round2(invoiceRemaining.plus(cashInCustody));
+  let withholdableFee = money(0);
+  const isFree = invoice.deliveryFree === true || cn.feeCollection === "SHOP";
+  const effectiveFeeCollection =
+    isFree && cn.feeCollection === "COURIER" ? "SHOP" : cn.feeCollection;
+  if (
+    !cashAlreadyRecorded &&
+    cn.feeSettledAt == null &&
+    isWithholdableDeliveryFee(
+      { sourceType: cn.sourceType, feeCollection: effectiveFeeCollection },
+      true,
+    )
+  ) {
+    const partyQuery = tx
+      .select({
+        useCommissionForSettlement: deliveryParties.useCommissionForSettlement,
+        defaultFee: deliveryParties.defaultFee,
+      })
+      .from(deliveryParties)
+      .where(eq(deliveryParties.id, Number(cn.partyId)));
+    const [partyRow] = await (lock ? partyQuery.for("share") : partyQuery).limit(1);
+    const existingDue = await verifiedLedgerFeeDue(tx, {
+      id: Number(cn.id),
+      partyId: Number(cn.partyId),
+      branchId: Number(cn.branchId),
+    });
+    let rawDue = existingDue;
+    if (rawDue.lte(0)) {
+      let rawFee = round2(money(cn.deliveryFee ?? "0"));
+      if (rawFee.lte(0) && isFree && effectiveFeeCollection === "SHOP") {
+        const waived = round2(money(invoice.deliveryWaivedAmount ?? "0"));
+        const govTariff = await resolveGovernorateTariffFeeTx(
+          tx,
+          cn.governorate ?? invoice.deliveryGovernorate,
+          Number(cn.branchId),
+        );
+        const partyDefault = round2(money(partyRow?.defaultFee ?? "0"));
+        rawFee = waived.gt(0)
+          ? waived
+          : govTariff.gt(0)
+            ? govTariff
+            : partyDefault;
+      }
+      if (rawFee.gt(0)) {
+        const autoOff = await activeShopFeeAutoOffsetAmountTx(tx, Number(cn.id));
+        rawDue = round2(Decimal.max(0, rawFee.minus(autoOff.offsetAmount)));
+      }
+    }
+    if (rawDue.gt(0)) {
+      const { quoteFee } = await createFeeWithholdingPolicy(
+        tx,
+        Number(cn.partyId),
+        partyRow?.useCommissionForSettlement === true,
+        lock,
+        {
+          branchId: Number(cn.branchId),
+          deliveryDate: cn.courierDeliveredAt ?? cn.dispatchedAt,
+        },
+      );
+      const orderTotal = Decimal.max(
+        0,
+        money(invoice.total).minus(money(invoice.returnedTotal ?? "0")),
+      );
+      const quoted = quoteWithholdableDeliveryFee(
+        { sourceType: cn.sourceType, feeCollection: effectiveFeeCollection },
+        rawDue,
+        orderTotal,
+        (f, o) =>
+          quoteFee(f, o, {
+            branchId: Number(cn.branchId),
+            deliveryDate: cn.courierDeliveredAt ?? cn.dispatchedAt,
+          }),
+      );
+      if (canWithholdFeeWithinCapacity(rawDue, quoted, goods)) {
+        withholdableFee = round2(Decimal.min(quoted, goods));
+      }
+    }
+  }
   const block =
     !["DISPATCHED", "PARTIAL"].includes(cn.status) && !cashAlreadyRecorded
       ? "الإرسالية مغلقة؛ راجع التسوية المثبتة بدلاً من تسجيل نقد جديد"
@@ -388,6 +474,7 @@ async function loadPlan(
     physicalReceipt,
     invoiceRemaining,
     cashInCustody,
+    withholdableFee,
     returnedLines,
     deliveredLines,
     priorRemittance,
@@ -400,7 +487,11 @@ async function loadPlan(
       blockedReason: block,
       goodsAmount: toDbMoney(goods),
       feeAmount: cn.deliveryFee,
-      feeCollection: cn.feeCollection,
+      feeCollection: effectiveFeeCollection,
+      feeWithholdingCash: toDbMoney(withholdableFee),
+      netExpectedCash: toDbMoney(
+        round2(Decimal.max(0, goods.minus(withholdableFee))),
+      ),
       returnedLines,
       deliveredLines,
       cashAlreadyRecorded,
@@ -494,33 +585,70 @@ export function settlePartialDeliveryOutcome(
           idempotentReplay: true,
         };
       }
+      const initial = await loadPlan(tx, input.consignmentId, auth.actor);
       const received = round2(money(input.cashReceivedAmount));
+      const allowZeroNet =
+        !initial.preview.cashAlreadyRecorded && initial.withholdableFee.gt(0);
       if (
         !received.isFinite() ||
-        !received.gt(0) ||
+        (allowZeroNet ? received.lt(0) : !received.gt(0)) ||
         input.evidence.trim().length < 5
       )
         throw fulfillmentError(
           "حدد المبلغ المستلم ودليل التسليم والتحصيل الفعلي",
         );
-      const tenderPlan = normalizeInboundDeliveryTenders(received, input);
-      const requiresCashDrawer = tenderPlan.cashTotal.gt(0);
-      const remitInput = {
-        branchId: identity.branchId,
-        partyId: identity.partyId,
-        lines: [
-          { consignmentId: identity.id, collectedAmount: toDbMoney(received) },
-        ],
-        countedCash: toDbMoney(received),
-        targetShiftId: input.targetShiftId,
-        paymentMethod: input.paymentMethod,
-        reference: input.reference,
-        externalPaymentAttemptId: input.externalPaymentAttemptId,
-        externalPaymentDeviceId: input.externalPaymentDeviceId,
-        payments: input.payments,
-        clientRequestId: `PARTIAL:${input.clientRequestId}`,
+      const buildPartialRemitInput = (p: Awaited<ReturnType<typeof loadPlan>>) => {
+        const goodsAmt = round2(money(p.preview.goodsAmount));
+        let grossCollected = received;
+        let netCounted = received;
+        let settleFeesSeparately = false;
+        if (!p.preview.cashAlreadyRecorded && p.withholdableFee.gt(0)) {
+          const maxNet = round2(Decimal.max(0, goodsAmt.minus(p.withholdableFee)));
+          if (received.lte(maxNet)) {
+            grossCollected = round2(
+              Decimal.min(goodsAmt, received.plus(p.withholdableFee)),
+            );
+            netCounted = received;
+          } else if (received.eq(goodsAmt)) {
+            grossCollected = goodsAmt;
+            netCounted = goodsAmt;
+            settleFeesSeparately = true;
+          } else {
+            throw fulfillmentError(
+              `صافي النقد المتوقع بعد حسم أجرة التوصيل (${p.withholdableFee.toFixed(2)} د.ع) هو ${maxNet.toFixed(2)} د.ع؛ أدخل صافي النقد المستلم فعلياً (حتى ${maxNet.toFixed(2)} د.ع) أو إجمالي البضاعة (${goodsAmt.toFixed(2)} د.ع)`,
+            );
+          }
+        }
+        return {
+          branchId: identity.branchId,
+          partyId: identity.partyId,
+          lines: [
+            {
+              consignmentId: identity.id,
+              collectedAmount: toDbMoney(grossCollected),
+            },
+          ],
+          countedCash: toDbMoney(netCounted),
+          ...(settleFeesSeparately ? { settleFeesSeparately: true } : {}),
+          targetShiftId: input.targetShiftId,
+          paymentMethod: input.paymentMethod,
+          reference: input.reference,
+          externalPaymentAttemptId: input.externalPaymentAttemptId,
+          externalPaymentDeviceId: input.externalPaymentDeviceId,
+          payments: input.payments,
+          clientRequestId: `PARTIAL:${input.clientRequestId}`,
+        };
       };
-      const initial = await loadPlan(tx, input.consignmentId, auth.actor);
+      const initialRemitInput = buildPartialRemitInput(initial);
+      const tenderPlan = normalizeInboundDeliveryTenders(
+        round2(money(initialRemitInput.countedCash)),
+        input,
+      );
+      const requiresCashDrawer =
+        tenderPlan.cashTotal.gt(0) ||
+        (initial.withholdableFee.gt(0) &&
+          tenderPlan.cardTotal.isZero() &&
+          tenderPlan.effectiveMethod === "CASH");
       if (
         !initial.preview.cashAlreadyRecorded &&
         requiresCashDrawer &&
@@ -534,7 +662,7 @@ export function settlePartialDeliveryOutcome(
         ? undefined
         : await lockDeliveryRemittanceCashSourceInTx(
             tx,
-            remitInput,
+            initialRemitInput,
             auth.actor,
           );
       await tx
@@ -626,9 +754,10 @@ export function settlePartialDeliveryOutcome(
           tx,
           { shipmentMember: true, partialOutcomeEventId: correctionId },
         );
+        const lockedRemitInput = buildPartialRemitInput(plan);
         result = await recordDeliveryRemittanceInTx(
           tx,
-          remitInput,
+          lockedRemitInput,
           auth.actor,
           cashSource,
         );

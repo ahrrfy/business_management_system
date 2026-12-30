@@ -215,7 +215,30 @@ function legacyAllowed(
     !operation.roles.includes(role)
   )
     return false;
-  if (operation.authority === "raw-role") return operation.roles.includes(role);
+  if (operation.authority === "raw-role") {
+    if (!operation.roles.includes(role)) return false;
+    const navMods = (operation.navigationModule ?? "").split("|").filter(Boolean);
+    if (
+      override != null &&
+      navMods.length === 1 &&
+      override[navMods[0]!] === "NONE"
+    ) {
+      return false;
+    }
+    return true;
+  }
+  if (operation.path === "cardAccount.createReconciliation") {
+    if (role === "auditor") return false;
+    return (
+      moduleAccessAllowed(role, override, "reports", "READ", [
+        "manager",
+        "accountant",
+      ]) &&
+      (role === "manager" ||
+        role === "accountant" ||
+        levelSatisfies(modules.treasury, "FULL"))
+    );
+  }
   if (operation.procedure === "receptionDuplicateReadProcedure")
     return canCheckReceptionDuplicates(role, override);
   if (
@@ -288,6 +311,16 @@ function legacyAllowed(
     return (
       (allows("sales", "FULL") || allows("workorders", "FULL")) &&
       allows("products", "READ")
+    );
+  }
+  if (operation.procedure === "salesExternalPaymentProcedure") {
+    if (role === "print_operator") return false;
+    return (
+      allows("sales", "FULL") ||
+      (allows("products", "READ") &&
+        (allows("workorders", "FULL") ||
+          allows("reservations", "FULL") ||
+          allows("crm", "FULL")))
     );
   }
   if (operation.procedure === "salesCorrectionComparisonProcedure") {
@@ -492,6 +525,8 @@ export function legacyOperationPolicy(
       recordScopes[operation.key] =
         role === "admin" ||
         role === "manager" ||
+        role === "accountant" ||
+        role === "auditor" ||
         (role === "cashier" &&
           CASHIER_BRANCH_LIFECYCLE_SCOPE_PATHS.has(operation.path)) ||
         (role === "print_operator" &&
@@ -1249,7 +1284,10 @@ export function operationDecision(
         : hasOperationPolicy(user)
           ? "policy"
           : "legacy";
-  let allowed = policy.grants[operation.key] === true;
+  const isUniversalBrandingRead =
+    operation.path === "system.getCompanyProfile" ||
+    operation.path === "system.getPrintDesign";
+  let allowed = isUniversalBrandingRead || policy.grants[operation.key] === true;
   const isNativeAuditorAuditRead =
     user.role === "auditor" &&
     !(user as { customRoleId?: number | null; customRoleKey?: string | null })
@@ -1375,6 +1413,18 @@ export function summarizeOperationModules(
         operation.path === "sales.cancelUnpaidCod") &&
       policy.grants["operation.sales.create"] !== true &&
       policy.grants["operation.quotations.create"] !== true;
+    if (
+      operation.path === "invoicePrinting.authorizeBridge" ||
+      operation.path === "reports.dashboardMetrics" ||
+      operation.path === "system.getOpeningProgress" ||
+      operation.path === "imageStudio.aiConfig" ||
+      operation.path === "branches.list" ||
+      operation.path === "system.getTaxSettings" ||
+      operation.path === "system.getCompanyProfile" ||
+      operation.path === "system.getPrintDesign"
+    ) {
+      continue;
+    }
     if (operation.kind === "mutation" && !isCrossStationSalesHelper) {
       summary[moduleKey] = "FULL";
     } else if (summary[moduleKey] === "NONE") {

@@ -1963,10 +1963,26 @@ export async function readOperationalBalanceSnapshot(
         WHEN ae.dedupeKey LIKE 'DELIVERY_FEE_ACCRUAL:COUNTER_DIFF:%'
           OR ae.dedupeKey LIKE 'DELIVERY_FEE_ACCRUAL_UNDO:COUNTER_DIFF:%' THEN ae.amount
         WHEN ae.dedupeKey LIKE 'DELIVERY_FEE_PAID:COUNTER_DIFF:%'
-          OR ae.dedupeKey LIKE 'DELIVERY_FEE_OFFSET:COUNTER_DIFF:%' THEN -ae.amount
+          OR ae.dedupeKey LIKE 'DELIVERY_FEE_OFFSET:COUNTER_DIFF:%'
+          OR ae.dedupeKey LIKE 'REV:FEE:%' THEN -ae.amount
         ELSE 0 END), 0) AS CHAR) AS netDue
     FROM accountingEntries ae
-    WHERE ae.dedupeKey LIKE 'DELIVERY_FEE_%:COUNTER_DIFF:%'
+    WHERE ae.entryType = 'DELIVERY_FEE'
+      AND (
+        ae.dedupeKey LIKE 'DELIVERY_FEE_%:COUNTER_DIFF:%'
+        OR (
+          ae.dedupeKey LIKE 'REV:FEE:%'
+          AND EXISTS (
+            SELECT 1 FROM accountingEntries ae_orig
+            WHERE ae_orig.id = CAST(SUBSTRING_INDEX(SUBSTRING(ae.dedupeKey, 9), ':', 1) AS UNSIGNED)
+              AND ae_orig.entryType = 'DELIVERY_FEE'
+              AND (
+                ae_orig.dedupeKey LIKE 'DELIVERY_FEE_PAID:COUNTER_DIFF:%'
+                OR ae_orig.dedupeKey LIKE 'DELIVERY_FEE_OFFSET:COUNTER_DIFF:%'
+              )
+          )
+        )
+      )
       AND ae.entryDate <= ${asOf}
     GROUP BY ae.branchId
   `);

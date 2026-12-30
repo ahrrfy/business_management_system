@@ -16,6 +16,7 @@ import { printReportDoc } from "@/lib/printing/reportDoc";
 import { confirm } from "@/lib/confirm";
 import { notify } from "@/lib/notify";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
+import { useOperationPermission } from "@/hooks/useOperationPermission";
 import { AlertTriangle, CloudUpload, ShieldCheck } from "lucide-react";
 import { useMemo, useState } from "react";
 
@@ -46,13 +47,27 @@ export default function OfflineSalesReport() {
   // ورديتها أُغلقت ⇒ خارج الدفتر تماماً. هذا الطابور هو مسار إعادتها إليه.
   const utils = trpc.useUtils();
   const me = trpc.auth.me.useQuery();
+  const canCrossBranch = me.data?.isOwner === true || me.data?.role === "admin";
+  const recoveryPerm = useOperationPermission("offline.recoveryQueue");
+  const canManageRecovery =
+    Boolean(me.data) &&
+    (recoveryPerm.allowed ||
+      me.data?.isOwner === true ||
+      me.data?.role === "admin" ||
+      me.data?.role === "manager");
   const canApproveRecoveryOverride =
     me.data?.isOwner === true ||
     me.data?.role === "admin" ||
     me.data?.role === "manager";
   const [overrideApprovedIds, setOverrideApprovedIds] = useState<Record<number, boolean>>({});
-  const recovery = trpc.offline.recoveryQueue.useQuery(undefined, { refetchInterval: false });
-  const openShifts = trpc.treasury.getOpenShifts.useQuery(undefined, { refetchInterval: false });
+  const recovery = trpc.offline.recoveryQueue.useQuery(undefined, {
+    enabled: canManageRecovery,
+    refetchInterval: false,
+  });
+  const openShifts = trpc.treasury.getOpenShifts.useQuery(undefined, {
+    enabled: canManageRecovery,
+    refetchInterval: false,
+  });
   // الإهمال مسارٌ نادرٌ وخطِر (إسقاط بيعٍ مدفوع) ⇒ لا زرَّ فوريّاً: يُفتح حقلُ سببٍ إلزاميّ أولاً.
   const [discardFor, setDiscardFor] = useState<number | null>(null);
   const [discardReason, setDiscardReason] = useState("");
@@ -76,7 +91,13 @@ export default function OfflineSalesReport() {
 
   const branchName = (id: number) =>
     branches.data?.find((b) => Number(b.id) === id)?.name ?? `فرع #${id}`;
-  const branchLabel = branchId ? branchName(Number(branchId)) : "الكل";
+  const branchLabel = canCrossBranch
+    ? branchId
+      ? branchName(Number(branchId))
+      : "الكل"
+    : me.data?.branchId != null
+      ? branchName(Number(me.data.branchId))
+      : "الفرع المُسنَد";
   const periodLabel = from || to ? `${from || "—"} — ${to || "—"}` : "كل الفترة";
 
   /* الأعمدة تُبنى داخل المكوّن لأنّ عمود الفرع يترجم المعرّف باسمه من استعلام الفروع. */
@@ -245,6 +266,15 @@ export default function OfflineSalesReport() {
               </div>
             </div>
             <div className="text-base font-bold tabular-nums" dir="ltr">{fmtIQD(item.amount)} د.ع</div>
+            {(item as { postable?: boolean }).postable === false ? (
+              <span className="rounded bg-muted px-2 py-1 text-xs text-muted-foreground">
+                سجل تاريخي مُغلق — لا يقبل الترحيل
+              </span>
+            ) : item.channel === "RETURN" && me.data?.isOwner !== true ? (
+              <span className="rounded bg-muted px-2 py-1 text-xs text-muted-foreground">
+                ترحيل المرتجع الأوفلاين محصور بالمالك
+              </span>
+            ) : (
             <AppSelect
               value=""
               onValueChange={(v: string) => {
@@ -306,6 +336,7 @@ export default function OfflineSalesReport() {
                   );
                 })}
             </AppSelect>
+            )}
             {canApproveRecoveryOverride && item.needsExplicitPriceOverride && (
               <Button
                 type="button"
@@ -391,14 +422,16 @@ export default function OfflineSalesReport() {
           <FilterField label="إلى تاريخ">
             <Input aria-label="إلى تاريخ" type="date" value={to} onChange={(e) => setTo(e.target.value)} className="h-9 w-36" />
           </FilterField>
-          <FilterField label="الفرع" className="w-40">
-            <AppSelect aria-label="الفرع" value={branchId ? String(branchId) : ""} onValueChange={(v) => setBranchId(v ? Number(v) : "")}>
-              <option value="">كل الفروع</option>
-              {(branches.data ?? []).map((b) => (
-                <option key={b.id} value={b.id}>{b.name}</option>
-              ))}
-            </AppSelect>
-          </FilterField>
+          {canCrossBranch && (
+            <FilterField label="الفرع" className="w-40">
+              <AppSelect aria-label="الفرع" value={branchId ? String(branchId) : ""} onValueChange={(v) => setBranchId(v ? Number(v) : "")}>
+                <option value="">كل الفروع</option>
+                {(branches.data ?? []).map((b) => (
+                  <option key={b.id} value={b.id}>{b.name}</option>
+                ))}
+              </AppSelect>
+            </FilterField>
+          )}
         </div>
       }
     >

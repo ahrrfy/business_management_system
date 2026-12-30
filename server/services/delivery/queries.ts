@@ -14,7 +14,7 @@ import {
 // لذلك قائمة «المفتوح للتوريد» تقبل branchId وتعرض فقط طرود ذلك الفرع. أما السجل الإداري العام
 // للجهة فيبقى عابراً للفروع لمن يملك صلاحية رؤيتها، وتبقى كل حركة موسومة بفرعها.
 import { effectiveDeliveryLedgerEntrySql } from "./legacyLedger";
-import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, ne, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, ne, notInArray, or, sql, type SQLWrapper } from "drizzle-orm";
 import { alias } from "drizzle-orm/mysql-core";
 import { DEAD_INVOICE_STATUSES } from "@shared/invoiceStatus";
 import { accountingEntries, customers, deliveryConsignments, deliveryEvents, deliveryLedgerEntries, deliveryParties, deliveryRemittanceLines, deliveryRemittances, deliveryShipmentMembers, invoices, onlineOrders, receipts, shifts, users, workOrders } from "../../../drizzle/schema";
@@ -900,6 +900,31 @@ export async function listPartyRemittances(partyId: number, opts?: { from?: stri
   if (dates.start) conds.push(gte(deliveryRemittances.receivedAt, dates.start));
   if (dates.endExclusive) conds.push(
       lt(deliveryRemittances.receivedAt, dates.endExclusive));
+  const cashAmtExpr = remittanceCashReceivedSql();
+  const histReceiptCash = (id: SQLWrapper, direction: "IN" | "OUT") => sql`
+    COALESCE((SELECT r.amount FROM receipts r WHERE r.id = ${id}
+      AND r.branchId = ${deliveryRemittances.branchId} AND r.direction = ${direction}
+      AND r.receiptStatus IN ('COMPLETED', 'REVERSED') AND r.paymentMethod = 'CASH'
+      AND (r.receiptApprovalStatus IS NULL OR r.receiptApprovalStatus = 'APPROVED')), 0)`;
+  const histCashExpr = sql<string>`GREATEST(0, CASE WHEN ${deliveryRemittances.receiptInId} IS NOT NULL
+    THEN (${histReceiptCash(deliveryRemittances.receiptInId, "IN")} - ${histReceiptCash(deliveryRemittances.receiptOutId, "OUT")})
+    ELSE COALESCE((SELECT SUM(drl.cashReceived) FROM deliveryRemittanceLines drl
+      WHERE drl.remittanceId = ${deliveryRemittances.id}), 0) END)`;
+  const histCardExpr = sql<string>`COALESCE((
+    SELECT SUM(rc.amount) FROM receipts rc
+    WHERE rc.branchId = ${deliveryRemittances.branchId}
+      AND rc.referenceNumber = ${deliveryRemittances.remittanceNumber}
+      AND rc.direction = 'IN'
+      AND rc.paymentMethod <> 'CASH'
+      AND rc.receiptStatus IN ('COMPLETED', 'REVERSED')
+      AND (rc.receiptApprovalStatus IS NULL OR rc.receiptApprovalStatus = 'APPROVED')
+  ), 0)`;
+  const hasCardLedgerExpr = sql`EXISTS (
+    SELECT 1 FROM accountingEntries ae_pm
+    WHERE ae_pm.branchId = ${deliveryRemittances.branchId}
+      AND ae_pm.deliveryPartyId = ${deliveryRemittances.partyId}
+      AND ae_pm.dedupeKey LIKE CONCAT('DELIVERY_REMIT:CARD:%:', ${deliveryRemittances.id})
+  )`;
   return db
     .select({
       id: deliveryRemittances.id,
@@ -907,6 +932,8 @@ export async function listPartyRemittances(partyId: number, opts?: { from?: stri
       branchId: deliveryRemittances.branchId,
       collectedTotal: deliveryRemittances.collectedTotal,
       feesTotal: deliveryRemittances.feesTotal,
+      deductionsTotal: deliveryRemittances.deductionsTotal,
+      courierCommissionAmount: deliveryRemittances.courierCommissionAmount,
       netRemitted: deliveryRemittances.netRemitted,
       shortfallTotal: deliveryRemittances.shortfallTotal,
       status: deliveryRemittances.status,
@@ -915,6 +942,8 @@ export async function listPartyRemittances(partyId: number, opts?: { from?: stri
       shiftId: deliveryRemittances.shiftId,
       receiptInId: deliveryRemittances.receiptInId,
       receiptOutId: deliveryRemittances.receiptOutId,
+      companyStatementId: sql<number | null>`(SELECT statementBatch.statementId FROM deliveryCompanyStatementBatches statementBatch
+         WHERE statementBatch.remittanceId = ${deliveryRemittances.id} LIMIT 1)`,
       companyStatementNumber: sql<string | null>`COALESCE(${deliveryRemittances.companyStatementNumber},
         (SELECT originalStatement.statementNumber FROM deliveryCompanyStatementBatches statementBatch
          JOIN deliveryCompanyStatements originalStatement ON originalStatement.id = statementBatch.statementId
@@ -925,7 +954,20 @@ export async function listPartyRemittances(partyId: number, opts?: { from?: stri
       statementAttachmentUrl: sql<string | null>`COALESCE((SELECT originalStatement.attachmentUrl FROM deliveryCompanyStatementBatches statementBatch
          JOIN deliveryCompanyStatements originalStatement ON originalStatement.id = statementBatch.statementId
          WHERE statementBatch.remittanceId = ${deliveryRemittances.id} LIMIT 1), ${deliveryRemittances.statementAttachmentUrl})`,
-      cashReceived: remittanceCashReceivedSql(),
+      cashReceived: cashAmtExpr,
+      cashAmount: sql<string>`CAST(CAST(${histCashExpr} AS DECIMAL(15, 2)) AS CHAR)`,
+      cardAmount: sql<string>`CAST(CAST(${histCardExpr} AS DECIMAL(15, 2)) AS CHAR)`,
+      cashRemitted: sql<string>`CAST(CAST(${histCashExpr} AS DECIMAL(15, 2)) AS CHAR)`,
+      cardRemitted: sql<string>`CAST(CAST(${histCardExpr} AS DECIMAL(15, 2)) AS CHAR)`,
+      cashBucket: sql<"DRAWER" | "TREASURY" | null>`CASE
+        WHEN (${histCashExpr}) > 0 THEN (CASE WHEN ${deliveryRemittances.shiftId} IS NOT NULL THEN 'DRAWER' ELSE 'TREASURY' END)
+        ELSE NULL
+      END`,
+      paymentMethod: sql<"CASH" | "CARD" | "MIXED">`CASE
+        WHEN ((${histCardExpr}) > 0 OR ${hasCardLedgerExpr}) AND (${histCashExpr}) > 0 THEN 'MIXED'
+        WHEN (${histCardExpr}) > 0 OR ${hasCardLedgerExpr} THEN 'CARD'
+        ELSE 'CASH'
+      END`,
       isReversed: sql<boolean>`COALESCE(${deliveryRemittances.notes}, '') LIKE '%[REVERSED:%'`,
     })
     .from(deliveryRemittances)
@@ -1025,6 +1067,8 @@ export async function listPartyShopFeeMovements(
     dueNowTotal: string;
     inTransitTotal: string;
     fulfillmentChargesPayable: string;
+    misclassifiedFreeDeliveryCount?: number;
+    hasMisclassifiedFreeDelivery?: boolean;
   };
 }> {
   const empty = {
@@ -1038,6 +1082,8 @@ export async function listPartyShopFeeMovements(
       dueNowTotal: "0.00",
       inTransitTotal: "0.00",
       fulfillmentChargesPayable: "0.00",
+      misclassifiedFreeDeliveryCount: 0,
+      hasMisclassifiedFreeDelivery: false,
     },
   };
   const db = getDb();
@@ -1061,7 +1107,7 @@ export async function listPartyShopFeeMovements(
   const [aggRow] = await db
     .select({
       count: sql<number>`COUNT(*)`,
-      totalShopFees: sql<string>`COALESCE(SUM(CASE WHEN ${deliveryConsignments.parcelStatus} NOT IN ('CANCELLED','RETURNED') THEN ${deliveryConsignments.deliveryFee} ELSE 0 END), 0)`,
+      totalShopFees: sql<string>`COALESCE(SUM(CASE WHEN ${deliveryConsignments.parcelStatus} NOT IN ('CANCELLED','RETURNED') THEN ${deliveryConsignments.deliveryFee} ELSE GREATEST(${perCnEarnedSql}, 0) END), 0)`,
       offsetTotal: sql<string>`COALESCE(SUM(${perCnOffsetSql}), 0)`,
       cashPaidTotal: sql<string>`COALESCE(SUM(${perCnPaidSql}), 0)`,
       dueNowTotal: sql<string>`COALESCE(SUM(GREATEST(${perCnEarnedSql} - ${perCnOffsetSql} - ${perCnPaidSql}, 0)), 0)`,
@@ -1069,6 +1115,24 @@ export async function listPartyShopFeeMovements(
     })
     .from(deliveryConsignments)
     .where(and(...baseConds));
+
+  const misclassifiedConds = [
+    eq(deliveryConsignments.partyId, partyId),
+    eq(deliveryConsignments.feeCollection, "COURIER"),
+    eq(invoices.deliveryFree, true),
+    notInArray(deliveryConsignments.parcelStatus, ["CANCELLED", "RETURNED"]),
+  ];
+  if (opts?.scopedBranchId != null) {
+    misclassifiedConds.push(eq(deliveryConsignments.branchId, opts.scopedBranchId));
+  }
+  if (dates.start) misclassifiedConds.push(gte(deliveryConsignments.dispatchedAt, dates.start));
+  if (dates.endExclusive) misclassifiedConds.push(lt(deliveryConsignments.dispatchedAt, dates.endExclusive));
+  const [misclassifiedRow] = await db
+    .select({ cnt: sql<number>`COUNT(*)` })
+    .from(deliveryConsignments)
+    .innerJoin(invoices, eq(invoices.id, deliveryConsignments.invoiceId))
+    .where(and(...misclassifiedConds));
+  const misclassifiedFreeDeliveryCount = Number(misclassifiedRow?.cnt ?? 0);
 
   const fcBranchSql =
     opts?.scopedBranchId != null
@@ -1091,6 +1155,8 @@ export async function listPartyShopFeeMovements(
     dueNowTotal: round2(money(aggRow?.dueNowTotal ?? "0")).toFixed(2),
     inTransitTotal: round2(money(aggRow?.inTransitTotal ?? "0")).toFixed(2),
     fulfillmentChargesPayable: round2(money(fcPayableAgg?.payable ?? "0")).toFixed(2),
+    misclassifiedFreeDeliveryCount,
+    hasMisclassifiedFreeDelivery: misclassifiedFreeDeliveryCount > 0,
   };
 
   if (opts?.summaryOnly || Number(aggRow?.count ?? 0) === 0) {
@@ -1118,7 +1184,7 @@ export async function listPartyShopFeeMovements(
       invoiceNumber: invoices.invoiceNumber,
       workOrderNumber: workOrders.orderNumber,
       onlineOrderNumber: onlineOrders.orderNumber,
-      payoutVoucherNumber: sql<string | null>`(SELECT COALESCE(${receipts.voucherNumber}, CONCAT('RCP-', ${receipts.id})) FROM ${accountingEntries} JOIN ${receipts} ON ${receipts.id} = ${accountingEntries.receiptId} WHERE ${accountingEntries.deliveryPartyId} = ${partyId} AND ${accountingEntries.entryType} = 'DELIVERY_FEE' AND ${accountingEntries.notes} LIKE CONCAT('%', ${deliveryConsignments.consignmentNumber}, '%') ORDER BY ${accountingEntries.id} DESC LIMIT 1)`,
+      payoutVoucherNumber: sql<string | null>`(SELECT COALESCE(${receipts.voucherNumber}, CONCAT('RCP-', ${receipts.id})) FROM ${accountingEntries} JOIN ${receipts} ON ${receipts.id} = ${accountingEntries.receiptId} WHERE ${accountingEntries.deliveryPartyId} = ${partyId} AND ${accountingEntries.entryType} = 'DELIVERY_FEE' AND ${accountingEntries.amount} > 0 AND ${receipts.status} = 'COMPLETED' AND (${accountingEntries.dedupeKey} LIKE CONCAT('DELIVERY_FEE_PAID:', ${deliveryConsignments.id}, ':%') OR ${accountingEntries.dedupeKey} LIKE CONCAT('DELIVERY_FEE_PAID:COUNTER_DIFF:', ${deliveryConsignments.id}, ':%')) ORDER BY ${accountingEntries.id} DESC LIMIT 1)`,
     })
     .from(deliveryConsignments)
     .leftJoin(invoices, eq(deliveryConsignments.invoiceId, invoices.id))
@@ -1396,7 +1462,7 @@ export async function getDeliveryPartyStatement(
   to?: string,
   scopedBranchId?: number | null,
 ) {
-  deliveryReportDates(from, to);
+  const dates = deliveryReportDates(from, to);
   const db = getDb();
   if (!db) return null;
   const party = (
@@ -1427,16 +1493,16 @@ export async function getDeliveryPartyStatement(
   const balances = (
     await db
       .select({
-        openingBalance: sql<string>`COALESCE(SUM(CASE WHEN ${from ? sql`${accountingEntries.entryDate} < ${from}` : sql`FALSE`} THEN ${delta} ELSE 0 END),0)`,
-        closingBalance: sql<string>`COALESCE(SUM(CASE WHEN ${to ? sql`${accountingEntries.entryDate} <= ${to}` : sql`TRUE`} THEN ${delta} ELSE 0 END),0)`,
+        openingBalance: sql<string>`COALESCE(SUM(CASE WHEN ${dates.start ? sql`${accountingEntries.entryDate} < ${dates.start}` : sql`FALSE`} THEN ${delta} ELSE 0 END),0)`,
+        closingBalance: sql<string>`COALESCE(SUM(CASE WHEN ${dates.endExclusive ? sql`${accountingEntries.entryDate} < ${dates.endExclusive}` : sql`TRUE`} THEN ${delta} ELSE 0 END),0)`,
         currentBalance: sql<string>`COALESCE(SUM(${delta}),0)`,
       })
       .from(accountingEntries)
       .where(and(...scope))
   )[0];
   const conds = [...scope];
-  if (from) conds.push(sql`${accountingEntries.entryDate} >= ${from}`);
-  if (to) conds.push(sql`${accountingEntries.entryDate} <= ${to}`);
+  if (dates.start) conds.push(gte(accountingEntries.entryDate, dates.start));
+  if (dates.endExclusive) conds.push(lt(accountingEntries.entryDate, dates.endExclusive));
   const entries = await db
     .select({
       id: accountingEntries.id,
@@ -2144,9 +2210,19 @@ export async function predictiveSearchConsignments(
   });
   if (!search.where) return [];
 
-  const effLimit = Math.max(1, Math.min(30, opts.limit ?? 10));
+  const effLimit = Math.max(1, Math.min(50, opts.limit ?? 20));
   const baseConds = [
-    sql`${deliveryConsignments.parcelStatus} NOT IN ('CANCELLED', 'RETURNED')`,
+    sql`(
+      ${deliveryConsignments.parcelStatus} NOT IN ('CANCELLED', 'RETURNED')
+      OR (
+        ${deliveryConsignments.parcelStatus} = 'RETURNED'
+        AND (
+          SELECT COALESCE(SUM(CASE WHEN dle.entryType = 'COD_COLLECTED' THEN dle.amount WHEN dle.entryType IN ('COD_REMITTED','COD_RETURNED','COD_WRITTEN_OFF') THEN -dle.amount ELSE 0 END), 0)
+          FROM deliveryLedgerEntries dle
+          WHERE dle.consignmentId = deliveryConsignments.id AND ${effectiveDeliveryLedgerEntrySql("dle")}
+        ) > 0
+      )
+    )`,
     search.where,
   ];
 

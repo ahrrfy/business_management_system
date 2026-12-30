@@ -1,4 +1,4 @@
-import { fmtDate } from "../../date";
+import { fmtBaghdadDate } from "../../date";
 import { D, moneyInput } from "../../money";
 import { BRAND as B, esc, fmt, fmtC, openPrintWindow } from "../brand";
 import { docFooter, docHeader, docMeta, docTable, wrapA4Doc } from "../docHtml";
@@ -43,7 +43,7 @@ export interface ProductionDocData {
   totalCost: string | number;
   abnormalLoss?: string | number | null;
   unitCost: string | number;
-  /** كلفة المنتج بعد WAVG (مستند الإنتاج بعد الترحيل). */
+  /** كلفة المنتج بعد المتوسط المرجّح (مستند الإنتاج بعد الترحيل). */
   newCost?: string | number | null;
   notes?: string | null;
   printedByName?: string | null;
@@ -53,12 +53,12 @@ export interface ProductionDocData {
 const pctStr = (frac: number) =>
   `${D(frac ?? 0).times(100).toDecimalPlaces(1).toString()}`.replace(/\.0$/, "") + "%";
 
-/** أمر تشغيل (قبل الترحيل: مخطّط + فراغات) أو مستند إنتاج (بعده: أرقام فعلية + WAVG + الهدر). */
+/** أمر تشغيل (قبل الترحيل: مخطّط + فراغات) أو مستند إنتاج (بعده: أرقام فعلية + المتوسط المرجّح + الهدر). */
 export function printProductionDoc(d: ProductionDocData, mode: "order" | "document"): boolean {
   const isOrder = mode === "order";
   const title = isOrder ? "أمر تشغيل" : "مستند إنتاج";
   const blank = "__________";
-  const date = d.date ?? fmtDate(new Date());
+  const date = d.date ?? fmtBaghdadDate(new Date());
 
   const h2 = (t: string) =>
     `<div style="font-size:11px;font-weight:800;color:${B.green};margin:5mm 0 2.5mm;padding-bottom:1.5mm;border-bottom:1px solid ${B.borderLight};">${esc(t)}</div>`;
@@ -140,7 +140,7 @@ export function printProductionDoc(d: ProductionDocData, mode: "order" | "docume
       v: fmtC(d.unitCost),
     },
     ...(!isOrder && d.newCost != null
-      ? [{ l: "كلفة المنتج بعد WAVG", v: fmtC(d.newCost) }]
+      ? [{ l: "كلفة المنتج بعد المتوسط المرجّح", v: fmtC(d.newCost) }]
       : []),
   ]);
 
@@ -172,17 +172,17 @@ export function printProductionDoc(d: ProductionDocData, mode: "order" | "docume
 
   const notesBox = `${h2("ملاحظات التشغيل")}<div style="min-height:18mm;border:1px solid ${B.border};border-radius:4px;margin-bottom:4mm;padding:2.5mm 3mm;font-size:10px;white-space:pre-wrap;">${esc(d.notes?.trim() ?? "")}</div>`;
 
-  const signatures = `<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10mm;margin-top:8mm;">
+  const signatures = `<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10mm;margin-top:8mm;break-inside:avoid;page-break-inside:avoid;">
     ${["المشغّل / المنفّذ", "المشرف", "التاريخ والتوقيع"]
       .map(
         (s) => `<div style="text-align:center;">
-      <div style="border-top:1px solid ${B.borderDk};height:10mm;margin-bottom:2mm;"></div>
-      <span style="font-size:9px;color:${B.textMuted};">${esc(s)}</span></div>`,
+      <div style="height:10mm;"></div>
+      <div style="border-top:1px solid ${B.borderDk};padding-top:2mm;font-size:9.5px;color:${B.textMuted};">${esc(s)}</div></div>`,
       )
       .join("")}
   </div>`;
 
-  const note = `<div style="margin-top:6mm;font-size:8.5px;color:${B.textFaint};text-align:center;border-top:1px solid ${B.borderLight};padding-top:2.5mm;">
+  const note = `<div style="margin-top:6mm;font-size:9.5px;color:${B.textFaint};text-align:center;border-top:1px solid ${B.borderLight};padding-top:2.5mm;">
     مستند تحويل أصل↔أصل — لا قيد ربح/خسارة على الإنتاج نفسه؛ الهدر غير الطبيعي فقط يُسجَّل خسارة. الورق مصدر حقيقة واحد بوحدة «ورقة» ⇒ لا مخزون سالب.
   </div>`;
 
@@ -196,10 +196,7 @@ export function printProductionDoc(d: ProductionDocData, mode: "order" | "docume
     h2("المتطلبات — المواد المُستهلَكة"),
     docTable(cols, rows, false),
     materialsTotalRow,
-    cols2,
-    notesBox,
-    signatures,
-    note,
+    `<div style="break-inside:avoid;page-break-inside:avoid">${cols2}${notesBox}${signatures}${note}</div>`,
     docFooter(),
   ].join("");
 

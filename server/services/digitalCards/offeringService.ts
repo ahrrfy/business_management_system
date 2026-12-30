@@ -749,6 +749,28 @@ export async function updateOffering(
       .limit(1);
     const settlementMode = provider?.settlementMode ?? "POSTPAID";
 
+    const priorAssignments = await tx
+      .select({
+        branchId: digitalOfferingBranches.branchId,
+        isFavorite: digitalOfferingBranches.isFavorite,
+        displayOrder: digitalOfferingBranches.displayOrder,
+      })
+      .from(digitalOfferingBranches)
+      .where(
+        branchScope != null
+          ? and(
+              eq(digitalOfferingBranches.offeringId, input.id),
+              eq(digitalOfferingBranches.branchId, branchScope),
+            )
+          : eq(digitalOfferingBranches.offeringId, input.id),
+      );
+    const priorByBranch = new Map(
+      priorAssignments.map((a) => [
+        Number(a.branchId),
+        { isFavorite: a.isFavorite, displayOrder: a.displayOrder },
+      ]),
+    );
+
     if (branchScope != null) {
       if (input.branches.length === 0) {
         const otherActive = await tx
@@ -784,7 +806,15 @@ export async function updateOffering(
     }
 
     if (input.branches.length > 0) {
-      await insertOfferingBranches(tx, input.id, existing.providerId, input.branches, settlementMode);
+      const mergedBranches: OfferingBranchInput[] = input.branches.map((b) => {
+        const prior = priorByBranch.get(Number(b.branchId));
+        return {
+          ...b,
+          isFavorite: b.isFavorite ?? prior?.isFavorite ?? false,
+          displayOrder: b.displayOrder ?? prior?.displayOrder ?? 0,
+        };
+      });
+      await insertOfferingBranches(tx, input.id, existing.providerId, mergedBranches, settlementMode);
     }
   }
 

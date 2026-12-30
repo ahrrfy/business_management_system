@@ -31,7 +31,12 @@ vi.mock("@/components/data-table/DataTable", () => ({ DataTable: ({ columns, dat
 vi.mock("wouter", () => ({ Link: ({ children }: any) => <span>{children}</span> }));
 vi.mock("@/components/reports/PeriodFilter", () => ({ DEFAULT_PERIOD: () => ({ from: "2026-10-01", to: "2026-10-28" }), PeriodFilter: () => null }));
 vi.mock("@/lib/notify", () => ({ notify: { err: vi.fn() } }));
-vi.mock("@/lib/printing/brand", async original => ({ ...await original<any>(), openPrintWindow: (html: string) => { mock.printed = html; return true; } }));
+vi.mock("@/lib/printing/brand", async original => ({
+  ...await original<any>(),
+  reservePrintWindow: () => true,
+  releaseReservedPrintWindow: () => {},
+  openPrintWindow: (html: string) => { mock.printed = html; return true; },
+}));
 vi.mock("exceljs", async original => {
   const actual = await original<{ default: typeof import("exceljs") }>();
   return { default: { ...actual.default, Workbook: class extends actual.default.Workbook {

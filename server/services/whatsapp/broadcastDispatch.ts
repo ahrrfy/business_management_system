@@ -335,15 +335,18 @@ async function checkCircuitBreaker(broadcastId: number): Promise<CircuitBreakerR
   if (recent.length === 0) return { shouldPause: false, reason: null };
 
   const failed = recent.filter((r) => r.status === "FAILED");
-  const failureRate = failed.length / recent.length;
-  if (failureRate > CIRCUIT_FAILURE_RATE) {
-    return {
-      shouldPause: true,
-      reason: `أُوقفت تلقائياً: تصاعد فشل الإرسال (${failed.length} من ${recent.length} من آخر الرسائل المُرسَلة).`,
-    };
-  }
   if (failed.some((r) => r.errorCode != null && PAUSEWORTHY_ERROR_CODES.has(r.errorCode))) {
     return { shouldPause: true, reason: "أُوقفت تلقائياً: حدّ معدّل/جودة الرسائل من واتساب (Meta) — استأنفها يدوياً بعد أن يهدأ المعدّل." };
+  }
+  const CIRCUIT_MIN_SAMPLE = 10;
+  if (recent.length >= CIRCUIT_MIN_SAMPLE) {
+    const failureRate = failed.length / recent.length;
+    if (failureRate > CIRCUIT_FAILURE_RATE) {
+      return {
+        shouldPause: true,
+        reason: `أُوقفت تلقائياً: تصاعد فشل الإرسال (${failed.length} من ${recent.length} من آخر الرسائل المُرسَلة).`,
+      };
+    }
   }
   return { shouldPause: false, reason: null };
 }

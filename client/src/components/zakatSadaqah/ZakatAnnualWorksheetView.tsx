@@ -186,6 +186,19 @@ export function ZakatAnnualWorksheetView({
     onError: (err) => notify.err(err),
   });
 
+  const deleteDraftMutation = trpc.zakatSadaqah.deleteZakatDraft.useMutation({
+    onSuccess: async () => {
+      setDraftId(null);
+      setViewingCertId(null);
+      notify.ok("تم حذف مسودة شهادة الزكاة غير المعتمدة.");
+      await Promise.all([
+        utils.zakatSadaqah.overview.invalidate(),
+        utils.zakatSadaqah.listZakatAssessments.invalidate(),
+      ]);
+    },
+    onError: (err) => notify.err(err),
+  });
+
   const snap = viewingCert
     ? viewingCert.snapshotJson
     : previewQuery.data?.snapshot;
@@ -419,6 +432,30 @@ export function ZakatAnnualWorksheetView({
               صرف دفعة
             </Button>
           )}
+          {c.status === "DRAFT" && isOwner && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="text-destructive"
+              disabled={deleteDraftMutation.isPending}
+              onClick={async () => {
+                const ok = await confirm({
+                  variant: "danger",
+                  title: `حذف مسودة شهادة الزكاة ${c.assessmentNumber}؟`,
+                  description: "سيتم حذف المسودة غير المعتمدة نهائياً دون أي أثر مالي.",
+                  confirmText: "حذف المسودة",
+                });
+                if (ok) {
+                  deleteDraftMutation.mutate({
+                    assessmentId: c.id,
+                    reason: `حذف مسودة الزكاة ${c.assessmentNumber} قبل الاعتماد`,
+                  });
+                }
+              }}
+            >
+              حذف
+            </Button>
+          )}
           {c.status === "APPROVED" && Number(c.paidAmount ?? 0) <= 0 && isOwner && (
             <VoidZakatAssessmentButton
               assessmentId={c.id}
@@ -434,6 +471,7 @@ export function ZakatAnnualWorksheetView({
     },
     [
       approveMutation,
+      deleteDraftMutation,
       canApprove,
       canDisburse,
       canSaveDraft,

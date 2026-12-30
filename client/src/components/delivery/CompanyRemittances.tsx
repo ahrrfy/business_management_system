@@ -84,6 +84,11 @@ export function RemittancesTab({
   const [shopFeePage, setShopFeePage] = useState(0);
   const [reverseTarget, setReverseTarget] = useState<RemittanceRow | null>(null);
   const [reverseReason, setReverseReason] = useState("");
+  const [reverseProofTarget, setReverseProofTarget] = useState<{
+    statementId: number;
+    statementNumber: string;
+  } | null>(null);
+  const [reverseProofReason, setReverseProofReason] = useState("");
   const me = trpc.auth.me.useQuery();
   const utils = trpc.useUtils();
   const canReverseRemittance = lifecycleActionAllowed(
@@ -96,11 +101,34 @@ export function RemittancesTab({
           me.data.role === "manager"),
     ),
   );
+  const canReverseProof = lifecycleActionAllowed(
+    me.data,
+    "delivery.reverseStatementProof",
+    Boolean(
+      me.data &&
+        (me.data.isOwner === true ||
+          me.data.role === "admin" ||
+          me.data.role === "manager"),
+    ),
+  );
   const reverseMut = trpc.delivery.reverseRemittance.useMutation({
     onSuccess: async () => {
       notify.ok("تم عكس سند التوريد وإعادة الإرساليات إلى حالتها السابقة");
       setReverseTarget(null);
       setReverseReason("");
+      await Promise.all([
+        utils.delivery.invalidate(),
+        utils.sales.invalidate(),
+        utils.shifts.invalidate(),
+      ]);
+    },
+    onError: (e) => notify.err(e),
+  });
+  const reverseProofMut = trpc.delivery.reverseStatementProof.useMutation({
+    onSuccess: async () => {
+      notify.ok("تم عكس إثبات كشف الشركة وتحرير بنوده");
+      setReverseProofTarget(null);
+      setReverseProofReason("");
       await Promise.all([
         utils.delivery.invalidate(),
         utils.sales.invalidate(),
@@ -282,6 +310,14 @@ export function RemittancesTab({
       meta: { kind: "code" },
     },
     {
+      id: "statementNumber",
+      header: "كشف الشركة",
+      accessorFn: (row) =>
+        (row as RemittanceRow & { companyStatementNumber?: string | null })
+          .companyStatementNumber ?? "—",
+      meta: { kind: "code" },
+    },
+    {
       id: "date",
       header: "التاريخ",
       accessorFn: (row) => fmtDateTime(row.receivedAt),
@@ -299,8 +335,16 @@ export function RemittancesTab({
     ),
       moneyCol<RemittanceRow>(
       "fee",
-      "أجور على المكتبة مستقطعة",
-      (row) => row.feesTotal,
+      "أجور واستقطاعات مستقطعة",
+      (row) =>
+        D(row.feesTotal ?? 0)
+          .plus(
+            D(
+              (row as RemittanceRow & { deductionsTotal?: string | null })
+                .deductionsTotal ?? 0,
+            ),
+          )
+          .toFixed(2),
     ),
     moneyCol<RemittanceRow>(
       "net",
@@ -360,8 +404,24 @@ export function RemittancesTab({
             onClick={() =>
               printRemittanceReceipt(party.name, {
                 remittanceNumber: row.original.remittanceNumber,
+                companyStatementNumber: (
+                  row.original as RemittanceRow & {
+                    companyStatementNumber?: string | null;
+                  }
+                ).companyStatementNumber,
+                isReversed: row.original.isReversed,
                 collectedTotal: row.original.collectedTotal,
                 feesTotal: row.original.feesTotal,
+                deductionsTotal: (
+                  row.original as RemittanceRow & {
+                    deductionsTotal?: string | null;
+                  }
+                ).deductionsTotal,
+                feeTopupPaid: (
+                  row.original as RemittanceRow & {
+                    feeTopupPaid?: string | null;
+                  }
+                ).feeTopupPaid,
                 netRemitted: row.original.netRemitted,
                 shortfallTotal: row.original.shortfallTotal,
                 cashReceived: row.original.cashReceived,
@@ -394,6 +454,30 @@ export function RemittancesTab({
               عكس التوريد
             </Button>
           )}
+          {canReverseProof &&
+            !row.original.isReversed &&
+            (row.original as RemittanceRow & { companyStatementId?: number | null }).companyStatementId != null && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-8 gap-1 px-2 text-xs text-destructive hover:text-destructive"
+                disabled={reverseProofMut.isPending}
+                onClick={() => {
+                  const stmtId = Number(
+                    (row.original as RemittanceRow & { companyStatementId?: number | null }).companyStatementId,
+                  );
+                  setReverseProofReason("");
+                  setReverseProofTarget({
+                    statementId: stmtId,
+                    statementNumber: String(row.original.companyStatementNumber ?? stmtId),
+                  });
+                }}
+              >
+                <RotateCcw aria-hidden className="size-3.5" />
+                عكس إثبات الكشف
+              </Button>
+            )}
         </div>
       ),
     },
@@ -633,6 +717,62 @@ export function RemittancesTab({
               }}
             >
               {reverseMut.isPending ? "جارٍ العكس…" : "تأكيد عكس التوريد"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={reverseProofTarget != null}
+        onOpenChange={(open) => {
+          if (!open && !reverseProofMut.isPending) setReverseProofTarget(null);
+        }}
+      >
+        <DialogContent dir="rtl" className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-destructive">
+              عكس إثبات كشف الشركة {reverseProofTarget?.statementNumber ?? ""}
+            </DialogTitle>
+            <DialogDescription>
+              سيتم عكس صرف أجور كشف الإثبات (إن وُجد) وإعادة فتح رقم الكشف لإدخاله بالبيانات الصحيحة.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1.5">
+            <Label htmlFor="reverse-proof-reason">سبب العكس *</Label>
+            <Input
+              id="reverse-proof-reason"
+              value={reverseProofReason}
+              onChange={(e) => setReverseProofReason(e.target.value)}
+              maxLength={500}
+              disabled={reverseProofMut.isPending}
+              placeholder="مثال: خطأ في رقم كشف الإثبات أو أجور الشحن"
+            />
+          </div>
+          <DialogFooter className="gap-2 sm:justify-start">
+            <Button
+              variant="outline"
+              disabled={reverseProofMut.isPending}
+              onClick={() => setReverseProofTarget(null)}
+            >
+              تراجع
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={
+                !reverseProofTarget ||
+                reverseProofReason.trim().length < 3 ||
+                reverseProofMut.isPending
+              }
+              onClick={() => {
+                if (!reverseProofTarget) return;
+                reverseProofMut.mutate({
+                  statementId: reverseProofTarget.statementId,
+                  reason: reverseProofReason.trim(),
+                  clientRequestId: crypto.randomUUID(),
+                });
+              }}
+            >
+              {reverseProofMut.isPending ? "جارٍ العكس…" : "تأكيد عكس الإثبات"}
             </Button>
           </DialogFooter>
         </DialogContent>

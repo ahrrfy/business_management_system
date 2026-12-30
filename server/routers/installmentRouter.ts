@@ -7,6 +7,7 @@
 // treasuryManagerReadProcedure. عزل الفروع بنمط voucherRouter حرفياً: غير الأدمن المُسنَد
 // لفرع يُقيَّد بفرعه قراءةً وكتابةً؛ admin (أو مدير بلا فرع) يعبُر.
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { assertSafeAttachmentUrl } from "@shared/attachmentUrl";
 import { z } from "zod";
 import { logAudit } from "../services/auditService";
@@ -18,6 +19,7 @@ import {
   getPlan,
   listPlans,
   payLine,
+  reschedulePlan,
 } from "../services/installmentService";
 import { listPendingInstallmentExternalPayments } from "../services/installment/payment";
 import { adoptLegacyHistory } from "../services/installment/legacyAdoption";
@@ -40,9 +42,27 @@ const payMethod = z.enum(["CASH", "CARD", "TRANSFER", "WALLET"]);
 
 type CtxUser = { id: number; role: string; branchId?: number | null; isOwner?: boolean | null };
 
-/** نمط voucherRouter: غير العابر للفروع المُسنَد لفرع يُقيَّد بفرعه؛ العابر للفروع (admin/owner) أو مدير بلا فرع يعبُر (null). */
+/** عزل صارم للفرع: العابر للفروع (admin/owner) يعبُر (null)؛ غيره يُقيَّد بفرعه، وبلا فرع يُرفض FORBIDDEN. */
 function restrictionFor(user: CtxUser): number | null {
-  return !canCrossBranches(user) && user.branchId != null ? Number(user.branchId) : null;
+  if (!canCrossBranches(user) && user.branchId != null) return Number(user.branchId);
+  if (canCrossBranches(user)) return null;
+  throw new TRPCError({
+    code: "FORBIDDEN",
+    message: appErrorMessage({
+      what: "لا يوجد فرع مسند لحسابك",
+      why: "إدارة وعرض خطط الأقساط لغير المخوّلين بعبور الفروع يتطلب ارتباط الحساب بفرع محدد",
+      doThis: "اطلب من الإدارة ربط حسابك بالفرع المناسب ثم أعد المحاولة",
+    }),
+  });
+}
+
+function actorOf(user: CtxUser, fallbackBranchId?: number | null) {
+  return {
+    userId: user.id,
+    branchId: Number(user.branchId ?? fallbackBranchId ?? 0),
+    role: user.role,
+    isOwner: user.isOwner === true,
+  };
 }
 
 export const installmentRouter = router({
@@ -50,9 +70,7 @@ export const installmentRouter = router({
   adoptLegacyHistory: treasuryManagerProcedure
     .use(requireAtomicPermission("treasury.installment.edit"))
     .input(z.object({ planId: z.number().int().positive() }))
-    .mutation(({ input, ctx }) => adoptLegacyHistory(input.planId, {
-      userId: ctx.user.id, role: ctx.user.role, branchId: Number(ctx.user.branchId ?? 0),
-    }, restrictionFor(ctx.user))),
+    .mutation(({ input, ctx }) => adoptLegacyHistory(input.planId, actorOf(ctx.user), restrictionFor(ctx.user))),
   /** طابور فرعي لمحاولات التحصيل التي تحتاج موظفاً مستقلاً للتأكيد والسداد. */
   pendingExternalPayments: treasuryManagerReadProcedure
     .use(requireAtomicPermission("treasury.installment.view"))
@@ -65,11 +83,7 @@ export const installmentRouter = router({
     .query(({ input, ctx }) =>
       listPendingInstallmentExternalPayments(
         input ?? {},
-        {
-          userId: ctx.user.id,
-          branchId: Number(ctx.user.branchId ?? input?.branchId ?? 0),
-          role: ctx.user.role,
-        },
+        actorOf(ctx.user, input?.branchId),
         restrictionFor(ctx.user),
       ),
     ),
@@ -100,11 +114,7 @@ export const installmentRouter = router({
           verificationPolicy: "INDEPENDENT_APPROVAL",
           businessBinding: { type: "INSTALLMENT_LINE", id: input.lineId },
         },
-        {
-          userId: ctx.user.id,
-          branchId: Number(ctx.user.branchId ?? input.branchId),
-          role: ctx.user.role,
-        },
+        actorOf(ctx.user, input.branchId),
       );
     }),
 
@@ -131,11 +141,7 @@ export const installmentRouter = router({
           verificationPolicy: "INDEPENDENT_APPROVAL",
           businessBinding: { type: "INSTALLMENT_LINE", id: input.lineId },
         },
-        {
-          userId: ctx.user.id,
-          branchId: Number(ctx.user.branchId ?? input.branchId),
-          role: ctx.user.role,
-        },
+        actorOf(ctx.user, input.branchId),
       );
     }),
 
@@ -172,11 +178,7 @@ export const installmentRouter = router({
       }
       // كل الأقساط الجديدة نقدية (لا صكوك — راجع تعليق payMethod أعلاه).
       const lines = input.lines.map((l) => ({ ...l, kind: "CASH" as const }));
-      const res = await createPlan({ ...input, lines }, {
-        userId: ctx.user.id,
-        branchId: Number(ctx.user.branchId ?? input.branchId),
-        role: ctx.user.role,
-      });
+      const res = await createPlan({ ...input, lines }, actorOf(ctx.user, input.branchId));
       await logAudit(ctx, {
         action: "installment.plan.create",
         entityType: "installmentPlan",
@@ -287,7 +289,7 @@ export const installmentRouter = router({
       }
       const res = await payLine(
         input,
-        { userId: ctx.user.id, branchId: Number(ctx.user.branchId ?? 0), role: ctx.user.role },
+        actorOf(ctx.user),
         restrictionFor(ctx.user),
       );
       await logAudit(ctx, {
@@ -315,7 +317,7 @@ export const installmentRouter = router({
     .mutation(async ({ input, ctx }) => {
       const res = await bounceCheck(
         input,
-        { userId: ctx.user.id, branchId: Number(ctx.user.branchId ?? 0), role: ctx.user.role },
+        actorOf(ctx.user),
         restrictionFor(ctx.user),
       );
       await logAudit(ctx, {
@@ -338,7 +340,7 @@ export const installmentRouter = router({
     .mutation(async ({ input, ctx }) => {
       const res = await cancelPlan(
         input,
-        { userId: ctx.user.id, branchId: Number(ctx.user.branchId ?? 0), role: ctx.user.role },
+        actorOf(ctx.user),
         restrictionFor(ctx.user),
       );
       await logAudit(ctx, {
@@ -346,6 +348,37 @@ export const installmentRouter = router({
         entityType: "installmentPlan",
         entityId: input.planId,
         newValue: { reason: input.reason ?? null },
+      });
+      return res;
+    }),
+
+  /** إعادة جدولة الأقساط المتبقية في خطة نشطة دون المساس بالأقساط المسدَّدة. */
+  reschedule: treasuryManagerProcedure
+    .use(requireAtomicPermission("treasury.installment.edit"))
+    .input(z.object({
+      planId: z.number().int().positive(),
+      reason: z.string().trim().max(500).nullish(),
+      clientRequestId: z.string().uuid(),
+      lines: z
+        .array(z.object({ dueDate: ymd, amount: moneyStr }))
+        .min(1, "قسط واحد على الأقل")
+        .max(60, "٦٠ قسطاً كحدّ أقصى"),
+    }))
+    .mutation(async ({ input, ctx }) => {
+      const res = await reschedulePlan(
+        input,
+        actorOf(ctx.user),
+        restrictionFor(ctx.user),
+      );
+      await logAudit(ctx, {
+        action: "installment.plan.reschedule",
+        entityType: "installmentPlan",
+        entityId: input.planId,
+        newValue: {
+          rescheduledCount: res.rescheduledCount,
+          remainingAmount: res.remainingAmount,
+          reason: input.reason ?? null,
+        },
       });
       return res;
     }),

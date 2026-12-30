@@ -3,7 +3,7 @@ import { fmtDate } from "@/lib/date";
 import { trpc } from "@/lib/trpc";
 import { printDraftTicket } from "@/lib/printing/draftTicket";
 import { reservePrintWindow, releaseReservedPrintWindow } from "@/lib/printing/brand";
-import { lineTotal } from "@/components/reception/cartMath";
+import { formatAddressWithGovernorate } from "@shared/governorates";
 export interface ReceptionDraftTicketInput {
   utils: ReturnType<typeof trpc.useUtils>;
 }
@@ -17,6 +17,17 @@ export async function ReceptionDraftTicket(
       { draftId },
       { staleTime: 0 },
     );
+    const rawOrderDelivery = (d as {
+      orderDelivery?: {
+        partyName?: string | null;
+        fee?: string | number | null;
+        feeCollection?: "COURIER" | "COUNTER" | "SHOP" | null;
+        recipientName?: string | null;
+        recipientPhone?: string | null;
+        address?: string | null;
+        governorate?: string | null;
+      } | null;
+    }).orderDelivery ?? null;
     await printDraftTicket({
       draftNumber: d.draftNumber,
       date: fmtDate(new Date(d.createdAt as unknown as string)),
@@ -29,16 +40,15 @@ export async function ReceptionDraftTicket(
       })),
       total: String(d.total),
       notes: d.notes,
-      orderDelivery: (d as {
-        orderDelivery?: {
-          partyName?: string | null;
-          fee?: string | number | null;
-          feeCollection?: "COURIER" | "COUNTER" | "SHOP" | null;
-          recipientName?: string | null;
-          recipientPhone?: string | null;
-          address?: string | null;
-        } | null;
-      }).orderDelivery ?? null,
+      orderDelivery: rawOrderDelivery
+        ? {
+            ...rawOrderDelivery,
+            address: formatAddressWithGovernorate(
+              rawOrderDelivery.governorate,
+              rawOrderDelivery.address,
+            ),
+          }
+        : null,
     });
   } catch (e) {
     notify.err(e, "تعذّرت طباعة تذكرة المسوّدة");

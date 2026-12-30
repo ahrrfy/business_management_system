@@ -314,7 +314,7 @@ describe("HR & Payroll Official Print Templates (Task 13)", () => {
     expect(bonusOk).toBe(true);
     const bonusHtml = writtenHtml.at(-1) ?? "";
     expect(bonusHtml).toContain("تجريبي");
-    expect(bonusHtml).toContain("أحمد علي (EMP-23)");
+    expect(bonusHtml).toContain("أحمد علي (رقم وظيفي: 23)");
     expect(bonusHtml).toContain("1,000 د.ع");
     expect(bonusHtml).toContain("المبلغ كتابةً (تفقيطاً):");
     expect(bonusHtml).toContain("فقط ألف دينار عراقي لا غير");

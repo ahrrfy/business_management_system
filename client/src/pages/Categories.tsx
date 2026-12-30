@@ -31,6 +31,7 @@ import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { moduleAccessAllowed, type PermissionMap, type RoleKey } from "@shared/permissions";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { CornerDownLeft, Plus } from "lucide-react";
+import { printReportDoc } from "@/lib/printing/reportDoc";
 import { useMemo, useState } from "react";
 
 type CategoryRow = RouterOutputs["catalog"]["categoriesAdmin"][number];
@@ -369,6 +370,22 @@ export default function Categories() {
       <SelectionBar
         count={sel.count}
         onClear={sel.clear}
+        printLabel="طباعة المحدَّد A4"
+        onPrint={() => {
+          if (selectedRows.length === 0) return;
+          printReportDoc({
+            title: "قائمة الفئات المحددة",
+            columns: [
+              { key: "name", label: "الفئة" },
+              { key: "products", label: "عدد المنتجات", align: "center" },
+            ],
+            rows: selectedRows.map((r) => ({
+              name: r.name,
+              products: String(r.productCount ?? "—"),
+            })),
+            summary: [{ label: "عدد الفئات المحددة", value: `${selectedRows.length} فئة`, large: true, bold: true, currency: false }],
+          });
+        }}
         actions={
           <Button variant="outline" size="sm" onClick={openMerge} disabled={!can("catalog.mergeCategories") || sel.count < 2}>
             دمج المحدَّد

@@ -260,6 +260,9 @@ export function ReceptionDialogsHost(props: ReceptionDialogsHostProps) {
         freeShippingPromoName={freeShippingPromoName}
         onClose={() => setDeliveryDialogOpen(false)}
         onSave={setOrderDelivery}
+        onManagerApproved={(appr) => {
+          mgrCredsRef.current = appr;
+        }}
       />
 
       {showCustomization && (
@@ -421,6 +424,10 @@ export function ReceptionDialogsHost(props: ReceptionDialogsHostProps) {
         offline={offline}
         onClose={() => setCardsOpen(false)}
         onPickBasket={addDigitalBasket}
+        selectedCustomer={{
+          name: customer.name,
+          phone: customer.phone || receptionPhone,
+        }}
         existingReferences={cart.flatMap((line) =>
           line.digital
             ? [

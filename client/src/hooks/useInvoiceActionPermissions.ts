@@ -5,7 +5,33 @@ import {
   type PermissionMap,
   type RoleKey,
 } from "@shared/permissions";
-import type { OperationUser } from "@shared/operationPermissions";
+import {
+  hasOperationPolicy,
+  type OperationUser,
+} from "@shared/operationPermissions";
+import {
+  canSeeCostClient,
+  type CostVisibilityClientUser,
+} from "@shared/workOrderInvoiceContract";
+
+function canSeeDigitalCost(user: OperationUser | null | undefined): boolean {
+  if (!user) return false;
+  if (user.isOwner === true) return true;
+  if (!hasOperationPolicy(user)) {
+    const customHolder = user as {
+      customRoleId?: number | null;
+      customRoleKey?: string | null;
+    };
+    if (
+      (typeof customHolder.customRoleId === "number" &&
+        customHolder.customRoleId > 0) ||
+      Boolean(customHolder.customRoleKey)
+    ) {
+      return false;
+    }
+  }
+  return canSeeCostClient(user as CostVisibilityClientUser);
+}
 
 /** Permission decisions only; invoice status and custody checks stay in the page. */
 export function useInvoiceActionPermissions(
@@ -22,6 +48,17 @@ export function useInvoiceActionPermissions(
     legacy("pos", "FULL", ["cashier", "manager", "print_operator"]);
   const manager = legacy("sales", "FULL", ["manager"]);
   const delivery = legacy("store", "FULL", ["manager", "cashier"]);
+  const digitalRead =
+    legacy("digital_cards", "READ", [
+      "admin",
+      "manager",
+      "accountant",
+      "auditor",
+      "cashier",
+      "print_operator",
+    ]) ||
+    (!!user?.role && hasModuleAccess(role, override, "digital_cards", "READ"));
+  const costVisible = canSeeDigitalCost(user);
   const allowed = (path: string, before: boolean) =>
     lifecycleActionAllowed(user, path, before);
   return {
@@ -44,10 +81,18 @@ export function useInvoiceActionPermissions(
     canRecordPayment: allowed("sales.pay", cashier),
     canInitiatePayment: allowed("sales.initiateExternalPayment", cashier),
     canConfirmPayment: allowed("sales.confirmExternalPayment", cashier),
-    canReadDigital: allowed(
-      "digitalCards.sales.printDetails",
-      !!user?.role && hasModuleAccess(role, override, "digital_cards", "READ"),
-    ),
+    canReadDigital: allowed("digitalCards.sales.printDetails", digitalRead),
+    canReadDigitalSaleDetails:
+      costVisible &&
+      allowed(
+        "digitalCards.sales.saleDetails",
+        legacy("digital_cards", "READ", [
+          "admin",
+          "manager",
+          "accountant",
+          "auditor",
+        ]),
+      ),
     canCancelInvoice: allowed("sales.cancel", stationReturnOrCancel),
     canCancelUnpaidCodInvoice: allowed("sales.cancelUnpaidCod", stationReturnOrCancel),
     canDispatch: allowed("delivery.dispatchInvoice", delivery),

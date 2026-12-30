@@ -6,11 +6,14 @@
  * `dueToday` تحترم نطاق المستخدم: المدير يرى فرعه، والمالك/الأدمن يريان الشركة كاملة.
  */
 import { TRPCError } from "@trpc/server";
-import { and, asc, count, desc, eq, gte, lt, lte, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, like, lt, lte, or, sql } from "drizzle-orm";
 import { arReminders, branches, customerNotes, customers, invoices, users } from "../../drizzle/schema";
 import type { CustomerFollowUpKind, CustomerFollowUpOutcome } from "@shared/customerFollowUp";
+import { normalizeSearchText } from "@shared/searchNormalize";
 import { extractInsertId } from "../lib/insertId";
-import { baghdadToday, utcDayStart, utcNextDayStart } from "./businessDay";
+import { escLike } from "../lib/sqlLike";
+import { phoneSuffix10 } from "../lib/phone";
+import { baghdadDayRangeUtc, baghdadToday } from "./businessDay";
 import { companyBranchScope, type CompanyBranchScope } from "./companyBranchScope";
 import { money } from "./money";
 import { requireDb, withTx, type Actor } from "./tx";
@@ -155,8 +158,8 @@ function listCustomerNoteConditions(input: ListCustomerNotesPageInput, scope: Co
   if (!input.includeResolved) conds.push(eq(customerNotes.isResolved, false));
   const q = input.q?.trim();
   if (q) conds.push(sql<boolean>`LOCATE(${q}, ${customerNotes.note}) > 0`);
-  if (input.from) conds.push(gte(customerNotes.createdAt, utcDayStart(input.from)));
-  if (input.to) conds.push(lt(customerNotes.createdAt, utcNextDayStart(input.to)));
+  if (input.from) conds.push(gte(customerNotes.createdAt, baghdadDayRangeUtc(input.from, input.from).start));
+  if (input.to) conds.push(lt(customerNotes.createdAt, baghdadDayRangeUtc(input.to, input.to).endExclusive));
   return conds;
 }
 
@@ -186,7 +189,11 @@ export async function listCustomerNotesPage(input: ListCustomerNotesPageInput, s
       .orderBy(desc(customerNotes.id))
       .limit(limit)
       .offset(offset),
-    db.select({ total: count() }).from(customerNotes).where(where),
+    db
+      .select({ total: count() })
+      .from(customerNotes)
+      .innerJoin(customers, eq(customerNotes.customerId, customers.id))
+      .where(where),
   ]);
   return { rows, total: Number(totals[0]?.total ?? 0) };
 }
@@ -206,7 +213,29 @@ function dueTodayConditions(scope: CompanyBranchScope, today: string, q?: string
   const conds = [eq(customerNotes.isResolved, false), lte(customerNotes.followUpDate, today)];
   if (scope.branchId != null) conds.push(eq(customerNotes.branchId, scope.branchId));
   const query = q?.trim();
-  if (query) conds.push(sql<boolean>`LOCATE(${query}, ${customerNotes.note}) > 0`);
+  if (query) {
+    const pat = `%${escLike(query)}%`;
+    const norm = normalizeSearchText(query);
+    const suffix = phoneSuffix10(query);
+    const qConds = [
+      sql<boolean>`LOCATE(${query}, ${customerNotes.note}) > 0`,
+      like(customers.name, pat),
+      like(customers.phone, pat),
+      like(customers.phone2, pat),
+      like(customers.phone3, pat),
+      like(customers.whatsapp, pat),
+      ...(norm ? [like(customers.searchNorm, `%${escLike(norm)}%`)] : []),
+      ...(suffix
+        ? [
+            sql<boolean>`RIGHT(REGEXP_REPLACE(COALESCE(${customers.phone}, ''), '[^0-9]', ''), 10) = ${suffix}`,
+            sql<boolean>`RIGHT(REGEXP_REPLACE(COALESCE(${customers.phone2}, ''), '[^0-9]', ''), 10) = ${suffix}`,
+            sql<boolean>`RIGHT(REGEXP_REPLACE(COALESCE(${customers.phone3}, ''), '[^0-9]', ''), 10) = ${suffix}`,
+            sql<boolean>`RIGHT(REGEXP_REPLACE(COALESCE(${customers.whatsapp}, ''), '[^0-9]', ''), 10) = ${suffix}`,
+          ]
+        : []),
+    ];
+    conds.push(or(...qConds)!);
+  }
   return conds;
 }
 
@@ -246,7 +275,11 @@ export async function dueTodayCustomerNotesPage(
       .orderBy(asc(customerNotes.followUpDate), asc(customerNotes.id))
       .limit(limit)
       .offset(offset),
-    db.select({ total: count() }).from(customerNotes).where(where),
+    db
+      .select({ total: count() })
+      .from(customerNotes)
+      .innerJoin(customers, eq(customerNotes.customerId, customers.id))
+      .where(where),
   ]);
   return { rows: normalizeDueTodayRows(rows), total: Number(totals[0]?.total ?? 0) };
 }
@@ -294,6 +327,35 @@ export async function updateCustomerNote(input: UpdateCustomerNoteInput, actor: 
     if (Object.keys(patch).length === 0) return { id: input.noteId, changed: false };
 
     await tx.update(customerNotes).set(patch).where(and(...conds));
+    if (existing.followUpDate) {
+      const oldSkipNote = existing.note.slice(0, 255);
+      const oldSkipAll = `[ALL_BRANCHES] ${existing.note}`.slice(0, 255);
+      const newNote = (patch.note as string | undefined) ?? existing.note;
+      const newFollowUp =
+        patch.followUpDate !== undefined
+          ? (patch.followUpDate as string | null)
+          : existing.followUpDate;
+      const reminderWhere = and(
+        eq(arReminders.customerId, existing.customerId),
+        eq(arReminders.branchId, existing.branchId),
+        eq(arReminders.status, "SKIPPED"),
+        eq(arReminders.promisedDate, existing.followUpDate),
+        or(eq(arReminders.skipReason, oldSkipNote), eq(arReminders.skipReason, oldSkipAll)),
+      );
+      if (newFollowUp == null) {
+        await tx.delete(arReminders).where(reminderWhere);
+      } else {
+        const newNoteTrimmed = newNote.slice(0, 255);
+        const newAllTrimmed = `[ALL_BRANCHES] ${newNote}`.slice(0, 255);
+        await tx
+          .update(arReminders)
+          .set({
+            promisedDate: newFollowUp,
+            skipReason: sql`CASE WHEN ${arReminders.skipReason} LIKE '[ALL_BRANCHES] %' THEN ${newAllTrimmed} ELSE ${newNoteTrimmed} END`,
+          })
+          .where(reminderWhere);
+      }
+    }
     return { id: input.noteId, changed: true };
   });
 }
@@ -305,11 +367,27 @@ export async function resolveCustomerNote(noteId: number, isResolved: boolean, a
     const conds = [eq(customerNotes.id, noteId)];
     if (scope.branchId != null) conds.push(eq(customerNotes.branchId, scope.branchId));
     const existing = (
-      await tx.select({ id: customerNotes.id }).from(customerNotes).where(and(...conds)).for("update").limit(1)
+      await tx.select().from(customerNotes).where(and(...conds)).for("update").limit(1)
     )[0];
     if (!existing) throw new TRPCError({ code: "NOT_FOUND", message: "الملاحظة غير موجودة" });
 
     await tx.update(customerNotes).set({ isResolved }).where(and(...conds));
+    if (isResolved && existing.followUpDate) {
+      const oldSkipNote = existing.note.slice(0, 255);
+      const oldSkipAll = `[ALL_BRANCHES] ${existing.note}`.slice(0, 255);
+      await tx
+        .update(arReminders)
+        .set({ promisedDate: null })
+        .where(
+          and(
+            eq(arReminders.customerId, existing.customerId),
+            eq(arReminders.branchId, existing.branchId),
+            eq(arReminders.status, "SKIPPED"),
+            eq(arReminders.promisedDate, existing.followUpDate),
+            or(eq(arReminders.skipReason, oldSkipNote), eq(arReminders.skipReason, oldSkipAll)),
+          ),
+        );
+    }
     return { id: noteId, isResolved };
   });
 }
@@ -321,10 +399,23 @@ export async function deleteCustomerNote(noteId: number, actor: Actor) {
     const conds = [eq(customerNotes.id, noteId)];
     if (scope.branchId != null) conds.push(eq(customerNotes.branchId, scope.branchId));
     const existing = (
-      await tx.select({ id: customerNotes.id }).from(customerNotes).where(and(...conds)).for("update").limit(1)
+      await tx.select().from(customerNotes).where(and(...conds)).for("update").limit(1)
     )[0];
     if (!existing) throw new TRPCError({ code: "NOT_FOUND", message: "الملاحظة غير موجودة" });
 
+    if (existing.followUpDate) {
+      const oldSkipNote = existing.note.slice(0, 255);
+      const oldSkipAll = `[ALL_BRANCHES] ${existing.note}`.slice(0, 255);
+      await tx.delete(arReminders).where(
+        and(
+          eq(arReminders.customerId, existing.customerId),
+          eq(arReminders.branchId, existing.branchId),
+          eq(arReminders.status, "SKIPPED"),
+          eq(arReminders.promisedDate, existing.followUpDate),
+          or(eq(arReminders.skipReason, oldSkipNote), eq(arReminders.skipReason, oldSkipAll)),
+        ),
+      );
+    }
     await tx.delete(customerNotes).where(and(...conds));
     return { id: noteId };
   });

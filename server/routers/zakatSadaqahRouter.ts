@@ -37,9 +37,11 @@ import {
   previewSadaqahRuleImpact,
   upsertCharityBeneficiary,
   upsertSadaqahRule,
+  voidSadaqahRun,
 } from "../services/zakatSadaqah/sadaqahService";
 import {
   approveZakatAssessment,
+  deleteZakatDraft,
   disburseZakatAssessment,
   listZakatAssessments,
   previewZakatWorksheet,
@@ -476,6 +478,34 @@ export const zakatSadaqahRouter = router({
     )
     .mutation(({ input, ctx }) =>
       voidZakatAssessment(input, {
+        ...actorOf(ctx.user),
+        isOwner: ctx.user.isOwner === true,
+      }),
+    ),
+
+  deleteZakatDraft: ownerProcedure
+    .input(
+      z.object({
+        assessmentId: z.number().int().positive(),
+        reason: z.string().trim().min(5).max(500),
+      }),
+    )
+    .mutation(({ input, ctx }) =>
+      deleteZakatDraft(input, {
+        ...actorOf(ctx.user),
+        isOwner: ctx.user.isOwner === true,
+      }),
+    ),
+
+  voidSadaqahRun: ownerProcedure
+    .input(
+      z.object({
+        runId: z.number().int().positive(),
+        reason: z.string().trim().min(5).max(500),
+      }),
+    )
+    .mutation(({ input, ctx }) =>
+      voidSadaqahRun(input, {
         ...actorOf(ctx.user),
         isOwner: ctx.user.isOwner === true,
       }),

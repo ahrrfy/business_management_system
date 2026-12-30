@@ -1,3 +1,4 @@
+import { resolvePrintFontStack, type PrintFontFamily } from "@shared/printDesignConfig";
 import { getActivePrintDesign } from "./printDesignStore";
 import { wrapMeasuredText, type TextMeasureLike } from "./render";
 
@@ -9,6 +10,9 @@ export const resolveReceiptDotsWidth = (paperWidthMm?: number | null): number =>
   paperWidthMm === 58 ? RECEIPT_WIDTH_58 : RECEIPT_WIDTH;
 export const activeReceiptWidth = (): number =>
   resolveReceiptDotsWidth(getActivePrintDesign().thermal80.paperWidthMm);
+export const activeReceiptFontStack = (
+  fontFamily: PrintFontFamily | undefined = getActivePrintDesign().thermal80.fontFamily,
+): string => resolvePrintFontStack(fontFamily) || '"Cairo", sans-serif';
 export const receiptDotsToMm = (dots: number) => (dots * 25.4) / RECEIPT_DPI;
 export const receiptTextLines = (
   ctx: TextMeasureLike,
@@ -44,8 +48,9 @@ export function receiptPair(
 ) {
   const totalAvail = receiptWidth - RECEIPT_PAD * 2 - 16;
   const halfWidth = totalAvail / 2;
-  const labelFont = `${strong ? "900" : "800"} 20px Cairo, sans-serif`;
-  const valueFont = "900 20px Cairo, sans-serif";
+  const fontStack = activeReceiptFontStack();
+  const labelFont = `${strong ? "900" : "800"} 20px ${fontStack}`;
+  const valueFont = `900 20px ${fontStack}`;
   ctx.font = labelFont;
   const rawLabelW = ctx.measureText(label).width;
   ctx.font = valueFont;

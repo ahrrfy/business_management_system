@@ -60,3 +60,59 @@ export function isBaghdadGovernorate(id: string | null | undefined): boolean {
   );
 }
 
+/**
+ * يستخلص أول محافظة بادئة في نص العنوان ويزيل تكرار بادئات المحافظات المتراكمة
+ * (مثل "البصرة - بغداد - الكرادة" -> { detectedGov: "basra", cleanAddress: "الكرادة" }).
+ */
+export function stripLeadingGovernoratePrefixes(addr: string | null | undefined): {
+  detectedGov: string;
+  cleanAddress: string;
+} {
+  let rest = (addr ?? "").trim();
+  let firstDetected = "";
+  const sorted = [...GOVERNORATES].sort((a, b) => b.name.length - a.name.length);
+  const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  while (rest) {
+    let matched: Governorate | undefined;
+    for (const g of sorted) {
+      const aliasParts = g.name.match(/^(.+?)\s*\((.+?)\)$/);
+      const candidates = aliasParts
+        ? [g.name, aliasParts[1]!.trim(), aliasParts[2]!.trim()]
+        : [g.name];
+      for (const label of candidates) {
+        const dashMatch = new RegExp(`^${escapeRe(label)}\\s*[-—،]\\s*`).exec(rest);
+        if (dashMatch) {
+          matched = g;
+          rest = rest.slice(dashMatch[0].length).trim();
+          break;
+        }
+        if (rest === label) {
+          matched = g;
+          rest = "";
+          break;
+        }
+      }
+      if (matched) break;
+    }
+    if (!matched) break;
+    if (!firstDetected) firstDetected = matched.id;
+  }
+  return { detectedGov: firstDetected, cleanAddress: rest };
+}
+
+/** ينسّق العنوان للعرض أو للمستندات التي لا تملك عمود محافظة مستقل دون تكرار اسم المحافظة. */
+export function formatAddressWithGovernorate(
+  governorateId: string | null | undefined,
+  address: string | null | undefined,
+): string | null {
+  const raw = (address ?? "").trim();
+  const parsed = stripLeadingGovernoratePrefixes(raw);
+  const effGovId = governorateId?.trim() || parsed.detectedGov;
+  const govName = effGovId ? governorateById(effGovId)?.name ?? null : null;
+  const clean = parsed.cleanAddress;
+  if (govName && clean) {
+    return clean.startsWith(govName) ? clean : `${govName} - ${clean}`;
+  }
+  return clean || govName || (raw || null);
+}
+

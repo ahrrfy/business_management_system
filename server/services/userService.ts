@@ -494,6 +494,18 @@ export async function updateUser(
     if (input.hiredAt !== undefined) patch.hiredAt = input.hiredAt ? new Date(input.hiredAt) : null;
     if (input.accessExpiryDate !== undefined) {
       const nextExpiry = parseAccessExpiryEndOfDay(input.accessExpiryDate);
+      const prevExpiryMs = existing.accessExpiresAt ? new Date(existing.accessExpiresAt).getTime() : null;
+      const nextExpiryMs = nextExpiry ? nextExpiry.getTime() : null;
+      if (input.userId === actor.userId && actor.isOwner !== true && prevExpiryMs !== nextExpiryMs) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "لا يمكنك تعديل تاريخ انتهاء صلاحية حسابك بنفسك",
+            why: "تمديد أو إلغاء تاريخ الانتهاء الذاتي يجاوز ضوابط الحسابات المؤقتة",
+            doThis: "اطلب من مالك النظام تعديل مدة صلاحية حسابك",
+          }),
+        });
+      }
       const willBeOwner =
         input.isOwner !== undefined
           ? Boolean(input.isOwner)
@@ -617,7 +629,14 @@ export async function updateUser(
           existing.name ?? `#${input.userId}`,
         );
       }
-      if (input.branchId !== undefined) patch.branchId = input.branchId ?? null;
+      if (input.branchId !== undefined) {
+        const nextBranchId = input.branchId ?? null;
+        const prevBranchId = existing.branchId == null ? null : Number(existing.branchId);
+        patch.branchId = nextBranchId;
+        if (nextBranchId !== prevBranchId) {
+          patch.sessionsValidFrom = new Date();
+        }
+      }
     }
     const requestedOverride = input.permissionsOverride === undefined
       ? undefined
@@ -1143,6 +1162,16 @@ export async function resetUserPassword(
     assertPasswordPolicy(newPassword);
     const u = (await tx.select({ id: users.id, role: users.role, isOwner: users.isOwner }).from(users).where(eq(users.id, userId)).for("update").limit(1))[0];
     if (!u) throw new TRPCError({ code: "NOT_FOUND", message: "المستخدم غير موجود" });
+    if (userId === actor.userId && actor.isOwner !== true) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "لا يمكن إعادة تعيين كلمة مرور حسابك من شاشة إدارة المستخدمين",
+          why: "تغيير كلمة المرور الذاتي يتطلب التحقق بكلمة المرور الحالية عبر شاشة «حسابي»",
+          doThis: "استخدم شاشة «حسابي» لتغيير كلمة مرورك الحالية",
+        }),
+      });
+    }
     assertCanAdministerUser(actor, u);
     if (options?.rejectIfOpenShift && typeof (tx as { select?: unknown }).select === "function") {
       const [openShift] = await tx
@@ -1206,8 +1235,18 @@ export async function changePassword(userId: number, oldPassword: string, newPas
   const result = await withTx(async (tx) => {
     const u = (await tx.select().from(users).where(eq(users.id, userId)).for("update").limit(1))[0];
     if (!u) throw new TRPCError({ code: "NOT_FOUND", message: "المستخدم غير موجود" });
+    if (isAccountAuthenticationLocked(u)) {
+      throw new TRPCError({
+        code: "TOO_MANY_REQUESTS",
+        message: appErrorMessage({
+          what: "تعذّر تغيير كلمة المرور حالياً",
+          why: "الحساب مقفل مؤقتاً بسبب تكرار المحاولات الخاطئة",
+          doThis: "انتظر انتهاء فترة القفل المؤقت أو اطلب من مسؤول النظام فك القفل",
+        }),
+      });
+    }
     if (!(await verifyPassword(oldPassword, u.passwordHash))) {
-      throw new TRPCError({ code: "UNAUTHORIZED", message: "كلمة المرور الحالية غير صحيحة." });
+      return { ok: false as const, userId: u.id };
     }
     assertPasswordPolicy(newPassword);
     if (oldPassword === newPassword) {
@@ -1235,10 +1274,15 @@ export async function changePassword(userId: number, oldPassword: string, newPas
           isNull(passwordResetTokens.invalidatedAt),
         ),
       );
-    return { userId, success: true, validFrom };
+    return { ok: true as const, userId, success: true as const, validFrom };
   });
+  if (!result.ok) {
+    await recordAccountAuthenticationFailure(result.userId);
+    invalidateAuthSessionCache(result.userId);
+    throw new TRPCError({ code: "UNAUTHORIZED", message: "كلمة المرور الحالية غير صحيحة." });
+  }
   invalidateAuthSessionCache(userId);
-  return result;
+  return { userId: result.userId, success: result.success, validFrom: result.validFrom };
 }
 
 /**
@@ -1290,6 +1334,16 @@ export async function resetUserTwoFactor(
       .for("update")
       .limit(1))[0];
     if (!target) throw new TRPCError({ code: "NOT_FOUND", message: "المستخدم غير موجود" });
+    if (userId === actor.userId && actor.isOwner !== true) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "لا يمكنك تصفير المصادقة الثنائية لحسابك ذاتياً",
+          why: "التصفير الذاتي يتجاوز سياسة إلزام المصادقة الثنائية للمسؤولين",
+          doThis: "اطلب من مالك النظام تنفيذ تصفير المصادقة الثنائية عند الحاجة",
+        }),
+      });
+    }
     assertCanAdministerUser(actor, target);
     const now = new Date();
     await tx.update(users).set({
@@ -1807,15 +1861,26 @@ export async function setUserPin(
     });
   }
 
+  if (userId === actor.userId && actor.isOwner !== true) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "لا يمكن تعيين رمز PIN لحسابك من شاشة إدارة المستخدمين",
+        why: "تعديل رمز PIN الذاتي يتطلب تأكيد كلمة المرور الحالية من شاشة «حسابي»",
+        doThis: "استخدم شاشة «حسابي» لتعيين أو تغيير رمز PIN الخاص بك",
+      }),
+    });
+  }
   assertCanAdministerUser(actor, target);
 
-  if (target.role !== "manager" && target.role !== "admin" && !target.isOwner) {
+  const pinAuthority = await evaluateManagerApprovalAuthority(target);
+  if (!pinAuthority.eligible) {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: appErrorMessage({
         what: "تعذّر تعيين رمز PIN",
-        why: "رمز PIN مخصص للمديرين والمسؤولين فقط",
-        doThis: "غيّر دور المستخدم إلى مدير أو مسؤول أولاً",
+        why: "رمز PIN مخصص للمديرين والمسؤولين التشغيليين المخولين فقط",
+        doThis: "غيّر دور المستخدم إلى مدير تشغيلي أو مسؤول أولاً",
       }),
     });
   }
@@ -1878,15 +1943,26 @@ export async function generateUserBadgeBarcode(
     });
   }
 
+  if (userId === actor.userId && actor.isOwner !== true) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "لا يمكن إصدار شارة الاعتماد لحسابك من شاشة إدارة المستخدمين",
+        why: "إصدار الشارة الذاتي يتطلب تأكيد كلمة المرور الحالية من شاشة «حسابي»",
+        doThis: "استخدم شاشة «حسابي» لإصدار شارة الاعتماد الخاصة بك",
+      }),
+    });
+  }
   assertCanAdministerUser(actor, target);
 
-  if (target.role !== "manager" && target.role !== "admin" && !target.isOwner) {
+  const badgeAuthority = await evaluateManagerApprovalAuthority(target);
+  if (!badgeAuthority.eligible) {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: appErrorMessage({
         what: "تعذّر إصدار شارة الاعتماد",
-        why: "شارة الاعتماد مخصصة للمديرين والمسؤولين فقط",
-        doThis: "غيّر دور المستخدم إلى مدير أو مسؤول أولاً",
+        why: "شارة الاعتماد مخصصة للمديرين والمسؤولين التشغيليين المخولين فقط",
+        doThis: "غيّر دور المستخدم إلى مدير تشغيلي أو مسؤول أولاً",
       }),
     });
   }
@@ -2095,6 +2171,21 @@ export async function evaluateManagerApprovalAuthority(u: {
       return { eligible: false, reason: "inactive_custom_role" };
     }
     if (roleRow.baseRole === "manager" || roleRow.baseRole === "admin") {
+      if (roleRow.key === "hr_specialist") {
+        return { eligible: false, reason: "not_manager" };
+      }
+      const rolePerms = (roleRow.permissions ?? null) as Record<string, string> | null;
+      const hasOperationalModule =
+        rolePerms == null ||
+        rolePerms.sales === "FULL" ||
+        rolePerms.pos === "FULL" ||
+        rolePerms.workorders === "FULL" ||
+        rolePerms.treasury === "FULL" ||
+        rolePerms.inventory === "FULL" ||
+        rolePerms.purchases === "FULL";
+      if (!hasOperationalModule) {
+        return { eligible: false, reason: "not_manager" };
+      }
       return { eligible: true };
     }
     return { eligible: false, reason: "not_manager" };

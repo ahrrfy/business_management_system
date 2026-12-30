@@ -168,6 +168,6 @@ describe("sales operation choices", () => {
     ).toBeLessThan(list.indexOf("printInvoiceA4(invoiceDetailPrintData("));
     expect(
       list.indexOf("utils.client.invoicePrinting[attempt.mode"),
-    ).toBeLessThan(list.indexOf("printReceipt(invoiceToReceipt(d))"));
+    ).toBeLessThan(list.indexOf("printReceipt(invoiceToReceipt(d),"));
   });
 });

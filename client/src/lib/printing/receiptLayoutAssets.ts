@@ -1,14 +1,19 @@
+import { D, moneyInput } from "@/lib/money";
+import { paymentMethodLabel } from "@/lib/paymentMethod";
+import { resolvePrintedExtraChargesTotals } from "@shared/checkoutCharges";
 import {
   resolvePrintTemplateVars,
+  sanitizeImageSrc,
   type PrintFloatingElement,
   type PrintTemplateContext,
 } from "@shared/printDesignConfig";
 import { code128Svg } from "./barcode";
-import { logoUrl } from "./brand";
+import { fmt, logoUrl } from "./brand";
 import { CARD_BRAND_LOGO_URL, isCardPaymentMethod } from "./cardBrandLogos";
 import { getActivePrintDesign } from "./printDesignStore";
 import type { ReceiptBrowserData } from "./printTemplates";
 import { qrCodeSvgSync } from "./qr";
+import { invoicePrintAmounts } from "./receiptLayoutInvoiceAmounts";
 import { receiptStorefrontPng } from "./receiptStorefront";
 
 export interface ReceiptAssets {
@@ -22,6 +27,31 @@ export interface ReceiptAssets {
 export function buildReceiptTemplateContext(
   data: ReceiptBrowserData,
 ): PrintTemplateContext {
+  const facts = invoicePrintAmounts({
+    total: data.total,
+    paidAmount: data.paid,
+    returnedTotal: data.returnedTotal,
+    currentTotal: data.currentTotal,
+    remainingAmount: data.remainingAmount ?? data.credit,
+    status: data.status,
+    paymentMode: data.paymentMode,
+    collectCreditOnDelivery: data.collectCreditOnDelivery,
+    extraCharges: data.extraCharges,
+  });
+  const extra = resolvePrintedExtraChargesTotals({
+    goodsTotal: data.total,
+    goodsCurrentTotal: facts.currentTotal,
+    goodsPaid: data.paid,
+    goodsRemaining: facts.remainingAmount,
+    courierGoodsDue: facts.courierGoodsDue,
+    paymentMode: data.paymentMode,
+    collectCreditOnDelivery: data.collectCreditOnDelivery,
+    isDead: facts.dead,
+    paymentMethod: data.paymentMethod,
+    paymentLegs: data.paymentLegs,
+    extraCharges: data.extraCharges,
+    formatMethod: paymentMethodLabel,
+  });
   return {
     invoiceNumber: data.receiptNumber,
     date: data.date,
@@ -30,20 +60,46 @@ export function buildReceiptTemplateContext(
     customerPhone: data.customerPhone,
     cashierName: data.cashierName,
     shiftId: data.shiftId,
-    total: String(data.total ?? ""),
+    total: `${fmt(extra.combinedTotal ?? data.total ?? "0")} د.ع`,
     itemCount: data.items.length,
-    hasDiscount: Number(data.discount ?? 0) > 0,
+    hasDiscount: moneyInput(data.discount).gt(0),
     hasDelivery: Boolean(data.delivery),
-    isCredit: Number(data.remainingAmount ?? data.credit ?? 0) > 0,
-    numericTotal: Number(data.total ?? 0) || 0,
+    isCredit: D(extra.combinedRemaining).gt(0),
+    numericTotal: D(extra.combinedTotal).toDecimalPlaces(0).toNumber(),
   };
 }
 
-async function loadImage(src: string): Promise<HTMLImageElement | null> {
+export async function loadImage(src: string, timeoutMs = 3_000): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
     const image = new Image();
-    image.onload = () => resolve(image);
-    image.onerror = () => resolve(null);
+    let settled = false;
+    const finish = (result: HTMLImageElement | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+    const isHttp = /^https?:\/\//i.test(src);
+    if (isHttp) image.crossOrigin = "anonymous";
+    const timer = setTimeout(() => finish(null), timeoutMs);
+    image.onload = () => {
+      try {
+        if (isHttp && typeof document !== "undefined") {
+          const probe = document.createElement("canvas");
+          probe.width = 1;
+          probe.height = 1;
+          const probeCtx = probe.getContext("2d");
+          if (probeCtx && typeof probeCtx.getImageData === "function") {
+            probeCtx.drawImage(image, 0, 0, 1, 1);
+            probeCtx.getImageData(0, 0, 1, 1);
+          }
+        }
+        finish(image);
+      } catch {
+        finish(null);
+      }
+    };
+    image.onerror = () => finish(null);
     image.src = src;
   });
 }
@@ -52,11 +108,11 @@ async function loadSvgImage(svg: string): Promise<HTMLImageElement | null> {
   return loadImage(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`);
 }
 
-async function barcodeImage(number: string): Promise<ReceiptAssets["barcode"]> {
+async function barcodeImage(number: string, heightPx = 48): Promise<ReceiptAssets["barcode"]> {
   try {
     const barcode = code128Svg(number, {
       moduleWidth: 2,
-      height: 42,
+      height: Math.max(48, Math.min(heightPx, 72)),
       showText: false,
     });
     const image = await loadSvgImage(barcode.svg);
@@ -74,7 +130,11 @@ async function loadFloatingElementImage(
 ): Promise<HTMLImageElement | null> {
   try {
     if (el.type === "image") {
-      return await loadImage(el.imageDataUrl || logoUrl());
+      const raw = (el.imageDataUrl ?? "").trim();
+      const safeSrc =
+        raw === "/logo.png" ? logoUrl() : (sanitizeImageSrc(el.imageDataUrl ?? "") || "");
+      if (!safeSrc) return null;
+      return await loadImage(safeSrc);
     }
     if (el.type === "qr") {
       const qrData = resolvePrintTemplateVars(
@@ -137,9 +197,9 @@ export async function receiptAssets(
   const tplCtx = buildReceiptTemplateContext(data);
   const [logo, barcode, storefront, card, floatingImages] = await Promise.all([
     loadImage(logoUrl()),
-    barcodeImage(data.receiptNumber),
+    barcodeImage(data.receiptNumber, Math.max(48, Math.round((design.barcodeHeightPx || 36) * 1.6))),
     receiptStorefrontPng()
-      .then(loadImage)
+      .then((src) => loadImage(src))
       .catch(() => null),
     needsCard ? loadImage(CARD_BRAND_LOGO_URL) : null,
     loadFloatingElementImages(design.floatingElements, tplCtx),

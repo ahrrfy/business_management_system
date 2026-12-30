@@ -188,7 +188,7 @@ export function useDurableDigitalSale(
     const sale = await finalize.mutateAsync({
       intentId: id,
       clientRequestId: saved.envelope.id,
-      paymentAmount: c.amount,
+      paymentAmount: c.prepare.paymentMethod === "CREDIT" ? "0.00" : c.amount,
       paymentMethod: c.prepare.paymentMethod as "CASH" | "CREDIT" | "CARD",
       customerId: c.prepare.customerId,
     });
@@ -282,7 +282,7 @@ export function useDurableDigitalSale(
       c.prepare.clientRequestId !== saved.envelope.id ||
       c.prepare.branchId !== saved.scope.branchId ||
       c.prepare.sourceType !== (invoice ? "INVOICE" : "POS") ||
-      !(invoice ? ["CASH", "CREDIT"] : ["CASH", "CARD"]).includes(c.prepare.paymentMethod)
+      !(invoice ? ["CASH", "CREDIT"] : ["CASH", "CARD", "CREDIT"]).includes(c.prepare.paymentMethod)
     ) {
       throw Error("طريقة الدفع أو هوية أمر البيع المحفوظ غير مدعومة");
     }
@@ -294,6 +294,35 @@ export function useDurableDigitalSale(
     if (c.prepare.paymentMethod === "CARD") {
       const p = c.proof;
       if (invoice || !p || p.requestId !== saved.envelope.id + ":card") throw Error("إثبات قبض البطاقة غير مطابق للأمر");
+      try {
+        await utils.digitalCards.pos?.preflightSale?.fetch?.({
+          branchId: saved.scope.branchId,
+          paymentMethod: "CARD",
+          customerId: c.prepare.customerId ?? null,
+          expectedTotal: c.amount,
+          lines: c.prepare.lines.map((l) => ({
+            offeringId: l.offeringId,
+            priceVersionId: l.priceVersionId,
+            expectedSellPrice: l.expectedSellPrice,
+            providerReference: l.providerReference,
+            providerBasketKey: l.providerBasketKey,
+          })),
+        });
+      } catch (preErr) {
+        if (isDefinitiveIntentRejection(preErr)) {
+          let closed = false;
+          try {
+            closed = await closeUnadmittedOnServer(saved, preErr);
+          } catch {
+            /* Retain durable envelope until server proof succeeds. */
+          }
+          if (closed) {
+            cb.current.onError?.(preErr);
+            return;
+          }
+        }
+        throw preErr;
+      }
       let proof;
       try {
         proof = await initiate.mutateAsync({ branchId: saved.scope.branchId, channel: "POS", method: "CARD", amount: c.amount, ...p });

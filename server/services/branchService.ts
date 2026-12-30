@@ -21,6 +21,7 @@ import {
   receipts,
   shifts,
   storeSettings,
+  users,
 } from "../../drizzle/schema";
 import { getDb, type Tx } from "../db";
 import { extractInsertId } from "../lib/insertId";
@@ -427,6 +428,23 @@ async function assertBranchDeactivationCustodyClearTx(
       .join("، ");
     openItems.push(
       `إرساليات وطرود توصيل مفتوحة غير مسوّاة (${openBranchConsignments.length}: ${nums})`,
+    );
+  }
+
+  // 5) مستخدمون نشطون مسندون إلى هذا الفرع
+  const activeBranchUsers = await tx
+    .select({ id: users.id, name: users.name })
+    .from(users)
+    .where(and(eq(users.branchId, branchId), eq(users.isActive, true)))
+    .for("share");
+
+  if (activeBranchUsers.length > 0) {
+    const names = activeBranchUsers
+      .slice(0, 3)
+      .map((u) => u.name ?? `#${u.id}`)
+      .join("، ");
+    openItems.push(
+      `مستخدمون نشطون ما زالوا مسندين لهذا الفرع (${activeBranchUsers.length}: ${names})`,
     );
   }
 

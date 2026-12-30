@@ -1,7 +1,11 @@
 import { purchasePaymentEvidencePrintText } from "@/components/purchases/PurchasePaymentEvidence";
-import { fmtDate, fmtDateTime } from "@/lib/date";
+import { fmtBaghdadDate, fmtBaghdadDateTime } from "@/lib/date";
 import { D } from "@/lib/money";
 import { notify } from "@/lib/notify";
+import {
+  releaseReservedPrintWindow,
+  reservePrintWindow,
+} from "@/lib/printing/brand";
 import { printPurchaseInvoiceV2 } from "@/lib/printing/printTemplates";
 import { printPurchaseOrderThermal } from "@/lib/printing/thermalAdminReceipts";
 import type { RouterOutputs } from "@/lib/trpc";
@@ -17,6 +21,8 @@ type PurchaseSettlementResult = ReturnType<typeof getPurchaseSettlement>;
 export interface PurchaseOrderDetailPrintContext {
   order: PurchaseOrderDetailData;
   statusLabel: string;
+  statusColor?: string;
+  qrSvg?: string | null;
   costHidden: boolean;
   isUsd: boolean;
   cashSourceLabel: string | null;
@@ -25,11 +31,14 @@ export interface PurchaseOrderDetailPrintContext {
   settlement: PurchaseSettlementResult;
   settlementIqd: PurchaseSettlementResult;
   remainingText: string | null;
+  notifyOnBlock?: boolean;
 }
 
 export function printPurchaseOrderDetailA4({
   order: d,
   statusLabel,
+  statusColor,
+  qrSvg,
   costHidden,
   isUsd,
   cashSourceLabel,
@@ -37,7 +46,8 @@ export function printPurchaseOrderDetailA4({
   settlement,
   settlementIqd,
   remainingText,
-}: PurchaseOrderDetailPrintContext): void {
+  notifyOnBlock = true,
+}: PurchaseOrderDetailPrintContext): boolean {
   const useUsdLines =
     isUsd &&
     (d.items.length === 0 ||
@@ -47,14 +57,21 @@ export function printPurchaseOrderDetailA4({
         .reduce((acc, it) => acc.plus(D(it.usdTotal ?? 0)), D(0))
         .toDecimalPlaces(2)
     : D(0);
-  const usdTax =
+  const rawUsdTax =
     useUsdLines && d.usdTotal != null
-      ? D(d.usdTotal).minus(usdSubtotal).toDecimalPlaces(2)
+      ? D(d.usdTotal)
+          .minus(usdSubtotal)
+          .plus(D(d.usdInvoiceDiscount ?? 0))
+          .toDecimalPlaces(2)
       : D(0);
+  const usdTax = rawUsdTax.gt(0) ? rawUsdTax : D(0);
   const opened = printPurchaseInvoiceV2({
+    qrSvg: qrSvg ?? null,
     invoiceNumber: d.poNumber ?? `#${d.id}`,
     invoiceDate: d.orderDate,
     statusLabel,
+    ...(statusColor ? { statusColor } : {}),
+    hideFinancials: costHidden,
     supplierName: d.supplierName ?? "—",
     paymentMethod: getPurchaseSettlementIntentLabel(d.settlementType),
     cashSourceLabel: costHidden ? null : cashSourceLabel,
@@ -74,7 +91,7 @@ export function printPurchaseOrderDetailA4({
           paymentReceipts: d.paymentReceipts ?? [],
         }),
     printedByName,
-    printRequestedAt: fmtDateTime(new Date()),
+    printRequestedAt: fmtBaghdadDateTime(new Date()),
     items: d.items.map((it) => ({
       productName: variantDisplayName({
         productName: it.productName ?? "",
@@ -111,8 +128,12 @@ export function printPurchaseOrderDetailA4({
       : useUsdLines
         ? usdTax.toFixed(2)
         : (d.taxAmount ?? "0"),
-    taxRate: d.taxRatePercent != null ? Number(d.taxRatePercent) : null,
-    total: costHidden ? "—" : d.total || "0",
+    taxRate: d.taxRatePercent != null ? D(d.taxRatePercent).toNumber() : null,
+    total: costHidden
+      ? "—"
+      : useUsdLines
+        ? (d.usdTotal ?? "0")
+        : (d.total || "0"),
     paidAmount: costHidden
       ? null
       : useUsdLines
@@ -125,12 +146,21 @@ export function printPurchaseOrderDetailA4({
       : useUsdLines
         ? settlement.returnedAmount
         : settlementIqd.returnedAmount,
-    recognizedAmount: costHidden ? null : settlementIqd.invoiceTotalAmount,
-    remainingAmount: remainingText,
+    recognizedAmount: costHidden
+      ? null
+      : useUsdLines
+        ? settlement.invoiceTotalAmount
+        : settlementIqd.invoiceTotalAmount,
+    remainingAmount: costHidden
+      ? null
+      : useUsdLines
+        ? settlement.remainingAmount
+        : remainingText,
   });
-  if (!opened) {
+  if (!opened && notifyOnBlock) {
     notify.err("تعذّر فتح نافذة الطباعة — تحقّق من مانع النوافذ المنبثقة");
   }
+  return opened;
 }
 
 export async function printPurchaseOrderDetailThermal({
@@ -143,16 +173,23 @@ export async function printPurchaseOrderDetailThermal({
   PurchaseOrderDetailPrintContext,
   "order" | "statusLabel" | "costHidden" | "parsedNotesText" | "settlementIqd"
 >): Promise<void> {
-  if (costHidden) return;
+  const isUsd = d.agreedCurrency === "USD";
+  const settlement = !costHidden && isUsd ? getPurchaseSettlement(d) : null;
+  reservePrintWindow("width=420,height=760");
   try {
     const res = await printPurchaseOrderThermal({
       orderNumber: d.poNumber ?? `#${d.id}`,
-      date: fmtDate(d.orderDate),
+      date: fmtBaghdadDate(d.orderDate),
       statusLabel,
       supplierName: d.supplierName ?? "—",
       currency: d.agreedCurrency ?? "IQD",
-      exchangeRate: d.agreedRate ?? null,
-      usdTotal: d.usdTotal ?? null,
+      agreedCurrency: d.agreedCurrency ?? "IQD",
+      exchangeRate: costHidden ? null : (d.agreedRate ?? null),
+      usdTotal: costHidden ? null : (d.usdTotal ?? null),
+      usdDiscount: costHidden ? null : (d.usdInvoiceDiscount ?? null),
+      usdPaidAmount: costHidden || !isUsd ? null : (settlement?.paidAmount ?? null),
+      usdRemainingAmount: costHidden || !isUsd ? null : (settlement?.remainingAmount ?? null),
+      hideFinancials: costHidden,
       notes: parsedNotesText ?? d.notes ?? null,
       items: d.items.map((it) => ({
         name: variantDisplayName({
@@ -163,25 +200,31 @@ export async function printPurchaseOrderDetailThermal({
           variantKind: it.variantKind,
           sku: it.sku,
         }),
+        unitName: it.unitName ?? null,
         quantity: it.quantity,
-        unitCost: it.unitPrice ?? "0",
-        total: it.total ?? "0",
+        unitCost: costHidden ? null : (it.unitPrice ?? "0"),
+        total: costHidden ? null : (it.total ?? "0"),
+        usdUnitPrice: costHidden ? null : (it.usdUnitPrice ?? null),
+        usdTotal: costHidden ? null : (it.usdTotal ?? null),
       })),
-      subtotal: d.subtotal ?? "0",
-      discount: d.invoiceDiscount ?? "0",
-      total: d.total ?? "0",
-      paidAmount:
-        d.settlementType === "CASH"
+      subtotal: costHidden ? null : (d.subtotal ?? "0"),
+      discount: costHidden ? null : (d.invoiceDiscount ?? "0"),
+      total: costHidden ? null : (d.total ?? "0"),
+      paidAmount: costHidden
+        ? null
+        : d.settlementType === "CASH"
           ? d.linkedCashPaidAmount
           : settlementIqd.paidAmount,
-      remainingAmount: settlementIqd.remainingAmount,
+      remainingAmount: costHidden ? null : settlementIqd.remainingAmount,
     });
     if (!res.ok) {
+      releaseReservedPrintWindow();
       notify.err(
         "تعذّر الطباعة الحرارية — تحقّق من الطابعة أو مانع النوافذ المنبثقة",
       );
     }
   } catch (e) {
+    releaseReservedPrintWindow();
     notify.err(e);
   }
 }

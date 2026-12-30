@@ -16,7 +16,7 @@ function computeSignature(parts: {
   amount: string;
   partyType: PartyType;
   partyId: number | null;
-  paymentMethod: PaymentMethod;
+  paymentMethod: PaymentMethod | "TELECOM" | "EXCHANGE";
   voucherDate: string;
   voucherNumber: string;
   createdBy: number;

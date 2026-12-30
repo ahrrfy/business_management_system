@@ -280,7 +280,11 @@ describe("Wave 5C — Purchasing, Inventory, Storefront SRQ, Digital Cards & Mig
     it("dismissVariance closes VARIANCE_OPEN as RESOLVED without GL posting when called by an independent manager or Owner", async () => {
       const now = new Date("2026-12-28T08:00:00.000Z");
       const { tx, updates, inserts } = makeFakeTx([
-        // 1. select digitalWalletReconciliations
+        // 1. preview walletId from digitalWalletReconciliations (canonical parent-first lock order)
+        [{ walletId: 7 }],
+        // 2. lockWallet -> digitalWallets FOR UPDATE
+        [{ id: 7, branchId: 1, isActive: true, currentBalance: "50000.00" }],
+        // 3. select digitalWalletReconciliations FOR UPDATE
         [
           {
             id: 41,
@@ -296,9 +300,9 @@ describe("Wave 5C — Purchasing, Inventory, Storefront SRQ, Digital Cards & Mig
             createdAt: now,
           },
         ],
-        // 2. resolveApprovalActor -> users select
+        // 4. resolveApprovalActor -> users select
         [{ id: 99, role: "manager", isOwner: false, isActive: true }],
-        // 3. pending adjustments check
+        // 5. pending adjustments check
         [],
       ]);
 
@@ -319,6 +323,9 @@ describe("Wave 5C — Purchasing, Inventory, Storefront SRQ, Digital Cards & Mig
     it("voidReconciliation deletes erroneous VARIANCE_OPEN row after writing audit snapshot so day can be recounted", async () => {
       const now = new Date("2026-12-28T08:00:00.000Z");
       const { tx, deletes, inserts } = makeFakeTx([
+        // 1. preview walletId + 2. lockWallet (canonical parent-first lock order)
+        [{ walletId: 7 }],
+        [{ id: 7, branchId: 1, isActive: true, currentBalance: "50000.00" }],
         [
           {
             id: 42,
@@ -354,6 +361,8 @@ describe("Wave 5C — Purchasing, Inventory, Storefront SRQ, Digital Cards & Mig
       const now = new Date("2026-12-28T08:00:00.000Z");
       // Case A: non-owner counter tries to self-dismiss
       const fakeSelf = makeFakeTx([
+        [{ walletId: 7 }],
+        [{ id: 7, branchId: 1, isActive: true, currentBalance: "50000.00" }],
         [
           {
             id: 43,
@@ -381,6 +390,8 @@ describe("Wave 5C — Purchasing, Inventory, Storefront SRQ, Digital Cards & Mig
 
       // Case B: pending adjustment exists on wallet
       const fakePending = makeFakeTx([
+        [{ walletId: 7 }],
+        [{ id: 7, branchId: 1, isActive: true, currentBalance: "50000.00" }],
         [
           {
             id: 44,
@@ -581,7 +592,10 @@ describe("Wave 5C — Purchasing, Inventory, Storefront SRQ, Digital Cards & Mig
       const walletsRouter = readRepoFile("server/routers/digitalCards/walletsRouter.ts");
       expect(walletsRouter).toContain("dismissVariance:");
 
-      const reviewPage = readRepoFile("client/src/pages/digitalCards/DigitalReview.tsx");
+      const reviewPage =
+        readRepoFile("client/src/pages/digitalCards/DigitalReview.tsx") +
+        "\n" +
+        readRepoFile("client/src/components/digitalCards/WalletReviewPanels.tsx");
       expect(reviewPage).toContain("DismissWalletVarianceSection");
 
       const dismissComp = readRepoFile("client/src/components/digitalCards/DismissWalletVarianceSection.tsx");

@@ -56,11 +56,20 @@ function priceLinesKey(lines: PriceLine[]): string {
     .join("|");
 }
 
-/** تاريخ اليوم بصيغة YYYY-MM-DD (توقيت الجهاز — يوم العمل التشغيليّ للمستخدم). */
+/** تاريخ اليوم بصيغة YYYY-MM-DD بتوقيت بغداد (Asia/Baghdad). */
 function todayYmd(): string {
-  const d = new Date();
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  try {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Baghdad",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+  } catch {
+    const d = new Date();
+    const p = (n: number) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  }
 }
 
 function positiveId(value: string | null): number | null {
@@ -92,11 +101,15 @@ export default function DigitalPricing() {
   const [missingTodayOnly, setMissingTodayOnly] = useState<boolean>(
     initialParams.get("filter") === "missingToday",
   );
+  const [filterOfferingId, setFilterOfferingId] = useState<number | null>(
+    positiveId(initialParams.get("offeringId")),
+  );
   useEffect(() => {
     const sp = new URLSearchParams(search);
     if (sp.has("filter")) {
       setMissingTodayOnly(sp.get("filter") === "missingToday");
     }
+    setFilterOfferingId(positiveId(sp.get("offeringId")));
     const b = positiveId(sp.get("branchId"));
     const p = positiveId(sp.get("providerId") ?? sp.get("provider"));
     if (b != null) setBranchId(b);
@@ -183,8 +196,16 @@ export default function DigitalPricing() {
 
   const rows = useMemo(() => sheet.data?.rows ?? [], [sheet.data?.rows]);
   const displayedRows = useMemo(
-    () => (missingTodayOnly ? rows.filter((r) => r.currentSellPrice == null) : rows),
-    [rows, missingTodayOnly],
+    () =>
+      missingTodayOnly
+        ? rows.filter(
+            (r) =>
+              r.currentSellPrice == null ||
+              Boolean((r as { isStale?: boolean }).isStale) ||
+              (filterOfferingId != null && Number(r.offeringId) === filterOfferingId),
+          )
+        : rows,
+    [rows, missingTodayOnly, filterOfferingId],
   );
   const filledPriceLines = useMemo<PriceLine[]>(
     () =>
@@ -316,9 +337,16 @@ export default function DigitalPricing() {
         (item) => item.id === variables.reportId,
       );
       await invalidatePublishedPrices();
+      const effectiveSell =
+        variables.newSellPrice != null && variables.newSellPrice.trim() !== ""
+          ? variables.newSellPrice.trim()
+          : variables.sellPrice;
+      const sellChanged = !D(effectiveSell).eq(D(variables.sellPrice));
       notify.ok(
         `اعتُمد بلاغ ${report?.offeringName ?? `#${variables.reportId}`}`,
-        `${report?.branchName ?? "الفرع المحدد"} — ${report?.providerName ?? "المزوّد المحدد"}. بقي سعر البيع ${fmtAr(variables.sellPrice)} دون تغيير ونُشرت التكلفة الجديدة.`,
+        sellChanged
+          ? `${report?.branchName ?? "الفرع المحدد"} — ${report?.providerName ?? "المزوّد المحدد"}. تحدّث سعر البيع إلى ${fmtAr(effectiveSell)} ونُشرت التكلفة الجديدة.`
+          : `${report?.branchName ?? "الفرع المحدد"} — ${report?.providerName ?? "المزوّد المحدد"}. بقي سعر البيع ${fmtAr(variables.sellPrice)} دون تغيير ونُشرت التكلفة الجديدة.`,
       );
     },
     onError: (e) => notify.err(e),

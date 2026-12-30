@@ -1030,13 +1030,13 @@ export async function splitBaseUnit(
   return withTx(async (tx) => {
     await acquireCatalogBarcodeWriteLock(tx);
     const p = await loadProductForUpdateOrThrow(tx, input.productId);
-    if (p.isService || p.isBundle) {
+    if (p.isService || p.isBundle || p.isConsignment) {
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: appErrorMessage({
-          what: "لا يمكن تفكيك وحدة الأساس لخدمة أو بكج",
-          why: "التفكيك يُعدّل أرصدة وكلف المخزون الفعلي للأصناف المخزنية غير المركّبة فقط",
-          doThis: "استعمل تبويب تصحيح اسم الوحدة أو عدّل مكوّنات البكج المفردة بدلاً من ذلك",
+          what: "لا يمكن تفكيك وحدة الأساس لخدمة أو بكج أو بضاعة أمانة",
+          why: "التفكيك يُعدّل أرصدة وكلف المخزون المملوك للأصناف غير المركّبة فقط ولا يُفكّك أصناف الأمانة المودَعة",
+          doThis: "استعمل تبويب تصحيح اسم الوحدة أو عالج بضاعة الأمانة عبر سندات الإيداع والسحب",
         }),
       });
     }

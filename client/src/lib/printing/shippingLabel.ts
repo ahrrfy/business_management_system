@@ -11,12 +11,13 @@
  */
 import { GOVERNORATES, governorateById } from "@shared/governorates";
 import { publicVerificationOrigin } from "../siteHosts";
-import { fmtDate as formatDate } from "../date";
-import { D, moneyInput, round2 } from "../money";
+import { fmtBaghdadDate as formatDate } from "../date";
+import { moneyInput } from "../money";
 import { code128Svg } from "./barcode";
 import { qrCodeSvg } from "./qr";
 import { CAIRO_FONT, CO, FONT_ORIGIN, esc, fmt, logoUrl } from "./brand";
 import { fmtQty } from "@shared/quantityFormat";
+import { printedItemSummary } from "./printedItemSummary";
 import { formatArabicMoneyWords } from "./tafqit";
 import {
   DEFAULT_SHIPPING_LABEL_SIZE,
@@ -172,9 +173,7 @@ export async function shippingLabelHtml(
   }
 
   const safeItems = Array.isArray(o.items) ? o.items : [];
-  const itemCount = round2(
-    safeItems.reduce((sum, it) => sum.plus(moneyInput(it.quantity)), D(0)),
-  ).toNumber();
+  const itemSummaryText = printedItemSummary(safeItems);
   const isPrepaid = o.paymentState === "PREPAID";
   const isClosed = o.paymentState === "CLOSED";
   const isCredit = o.paymentState === "CREDIT";
@@ -212,7 +211,7 @@ export async function shippingLabelHtml(
             ? "تحصيل نقدي إلزامي قبل تسليم الطرد"
             : "تحقق من المطالبة الحالية قبل التسليم";
   const creditNotice = hasCredit
-    ? `<div style="font-size:${isCompact ? "5.3" : "6"}pt;font-weight:800;margin-top:0.2mm;">رصيد البضاعة آجل؛ لا يحصله المندوب: <span dir="ltr">${fmt(o.creditAmount)} د.ع</span></div>`
+    ? `<div style="font-size:7.5pt;font-weight:800;margin-top:0.2mm;">رصيد البضاعة آجل؛ لا يحصله المندوب: <span dir="ltr">${fmt(o.creditAmount)} د.ع</span></div>`
     : "";
   const waivedShipD = moneyInput(o.waivedShippingAmount);
   const paidShipD = moneyInput(o.paidShippingFee);
@@ -223,11 +222,11 @@ export async function shippingLabelHtml(
     (o.feeCollection === "COUNTER" || paidShipD.gt(0));
   const freeShippingStripRow =
     !isClosed && o.freeShippingPromo
-      ? `<tr data-testid="shipping-label-free-shipping-strip" style="background:#000;color:#fff;"><td colspan="2" style="border-top:1.5px solid #000;padding:0.35mm 0.8mm;text-align:center;font-size:6.2pt;font-weight:900;">عرض التوصيل المجاني${o.promoTitle ? ` (${esc(o.promoTitle)})` : ""} · عرض توصيل مجاني — لا تقبض أجرة توصيل من الزبون${waivedShipD.gt(0) ? ` (وفّر العميل ${fmt(waivedShipD.toFixed(2))} د.ع على حساب المكتبة)` : " (على حساب المكتبة)"}</td></tr>`
+      ? `<tr data-testid="shipping-label-free-shipping-strip" style="background:#000;color:#fff;"><td colspan="2" style="border-top:1.5px solid #000;padding:0.35mm 0.8mm;text-align:center;font-size:7.5pt;font-weight:900;">عرض التوصيل المجاني${o.promoTitle ? ` (${esc(o.promoTitle)})` : ""} · عرض توصيل مجاني — لا تقبض أجرة توصيل من الزبون${waivedShipD.gt(0) ? ` (وفّر العميل ${fmt(waivedShipD.toFixed(2))} د.ع على حساب المكتبة)` : " (على حساب المكتبة)"}</td></tr>`
       : !isClosed && o.shopBorneDelivery
-        ? `<tr data-testid="shipping-label-free-shipping-strip" style="background:#000;color:#fff;"><td colspan="2" style="border-top:1.5px solid #000;padding:0.35mm 0.8mm;text-align:center;font-size:6.2pt;font-weight:900;">التوصيل على حساب المكتبة — لا تُحصَّل أجرة توصيل من الزبون</td></tr>`
+        ? `<tr data-testid="shipping-label-free-shipping-strip" style="background:#000;color:#fff;"><td colspan="2" style="border-top:1.5px solid #000;padding:0.35mm 0.8mm;text-align:center;font-size:7.5pt;font-weight:900;">التوصيل على حساب المكتبة — لا تُحصَّل أجرة توصيل من الزبون</td></tr>`
         : isCounterPaidShip
-          ? `<tr data-testid="shipping-label-counter-paid-strip" style="background:#000;color:#fff;"><td colspan="2" style="border-top:1.5px solid #000;padding:0.35mm 0.8mm;text-align:center;font-size:6.2pt;font-weight:900;">أجرة التوصيل (${fmt((paidShipD.gt(0) ? paidShipD : moneyInput(o.shippingFee)).toFixed(2))} د.ع) مدفوعة مسبقا في المكتبة : لا تطلب أجرة توصيل من الزبون</td></tr>`
+          ? `<tr data-testid="shipping-label-counter-paid-strip" style="background:#000;color:#fff;"><td colspan="2" style="border-top:1.5px solid #000;padding:0.35mm 0.8mm;text-align:center;font-size:7.5pt;font-weight:900;">أجرة التوصيل (${fmt((paidShipD.gt(0) ? paidShipD : moneyInput(o.shippingFee)).toFixed(2))} د.ع) مدفوعة مسبقا في المكتبة : لا تطلب أجرة توصيل من الزبون</td></tr>`
           : "";
   const logo = logoUrl();
 
@@ -267,7 +266,7 @@ export async function shippingLabelHtml(
     : isDense
       ? "0.35mm 0.65mm"
       : "0.5mm 0.8mm";
-  const itemFontPt = isUltraDense ? "6pt" : isDense ? "6.4pt" : "6.8pt";
+  const itemFontPt = "7.5pt";
   const itemCellPad = isDense ? "0.18mm 0.45mm" : "0.25mm 0.6mm";
   const bcHeightMm = isUltraDense ? "5.2mm" : isDense ? "6mm" : "7mm";
   const bcCompactHeightMm = addrLen + notesLen > 60 ? "4.8mm" : "5.8mm";
@@ -289,8 +288,8 @@ export async function shippingLabelHtml(
     (remainingCount > 0
       ? `
     <tr>
-      <td style="border:1px solid #000;text-align:center;font-weight:900;font-size:6.2pt;padding:0.18mm;">[ &nbsp; ]</td>
-      <td style="border:1px solid #000;font-weight:800;padding:0.18mm 0.5mm;font-size:6.2pt;" colspan="2">+ ${remainingCount} صنف إضافي في الفاتورة المرفقة</td>
+      <td style="border:1px solid #000;text-align:center;font-weight:900;font-size:7.5pt;padding:0.18mm;">[ &nbsp; ]</td>
+      <td style="border:1px solid #000;font-weight:800;padding:0.18mm 0.5mm;font-size:7.5pt;" colspan="2">+ ${remainingCount} صنف إضافي في الفاتورة المرفقة</td>
     </tr>
   `
       : "");
@@ -332,7 +331,7 @@ export async function shippingLabelHtml(
     }
     table.grid{width:100%;border-collapse:collapse;border:1.5px solid #000;margin:0;color:#000;background:#fff;page-break-inside:avoid !important;break-inside:avoid !important}
     table.grid th,table.grid td{border:1px solid #000;padding:${gridCellPad};vertical-align:middle;page-break-inside:avoid !important;break-inside:avoid !important}
-    .mono-logo{width:7.5mm;height:7.5mm;object-fit:contain;filter:grayscale(100%) contrast(1000%)}
+    .mono-logo{width:7.5mm;height:7.5mm;object-fit:contain;filter:grayscale(100%)}
     .bc-svg svg{width:100%;height:${bcHeightMm};max-height:7.5mm;display:block}
     .bc-compact-svg svg{max-width:100%;width:auto;height:${bcCompactHeightMm};max-height:6.2mm;display:block;margin:0 auto}
     .qr-svg svg{width:100%;height:100%;display:block}
@@ -370,16 +369,16 @@ export async function shippingLabelHtml(
       <tr>
         <td style="width:58%;border-left:1.5px solid #000;padding:0.6mm 0.8mm;">
           <div style="display:flex;align-items:center;gap:1mm;">
-            <img src="${esc(logo)}" class="mono-logo" alt="" onerror="this.style.display='none'">
+            <img src="${esc(logo)}" class="mono-logo" alt="" data-hide-on-error="true">
             <div>
               <div style="font-weight:900;font-size:8.5pt;line-height:1.1;">${esc(CO.short)}</div>
-              <div style="font-weight:700;font-size:6pt;line-height:1.15;">${esc(CO.address)}</div>
-              <div style="font-weight:900;font-size:6.8pt;direction:ltr;text-align:right;">${esc(CO.phones[1]?.n ?? CO.phones[0]?.n ?? "")}</div>
+              <div style="font-weight:700;font-size:7.5pt;line-height:1.15;">${esc(CO.address)}</div>
+              <div style="font-weight:900;font-size:7.5pt;direction:ltr;text-align:right;">${esc(CO.phones[0]?.n ?? CO.phones[1]?.n ?? "")}</div>
             </div>
           </div>
         </td>
         <td style="width:42%;text-align:center;background:#000;color:#fff;padding:0.6mm 0.8mm;">
-          <div style="font-size:6pt;font-weight:800;line-height:1;">وجهة الشحنة</div>
+          <div style="font-size:7.5pt;font-weight:800;line-height:1;">وجهة الشحنة</div>
           <div style="font-size:13.5pt;font-weight:900;line-height:1.15;letter-spacing:0.5px;">${esc(govName || "غير محددة")}</div>
         </td>
       </tr>
@@ -390,8 +389,8 @@ export async function shippingLabelHtml(
       <tr>
         <td style="padding:0.8mm 1mm;">
           <div style="display:flex;justify-content:space-between;align-items:center;">
-            <span style="background:#000;color:#fff;font-weight:900;font-size:6.5pt;padding:0.2mm 1.2mm;">المستلِم</span>
-            <span style="font-weight:900;font-size:7pt;font-variant-numeric:tabular-nums;">رقم الطلب: #${esc(o.orderNumber)}</span>
+            <span style="background:#000;color:#fff;font-weight:900;font-size:7.5pt;padding:0.2mm 1.2mm;">المستلِم</span>
+            <span style="font-weight:900;font-size:7.5pt;font-variant-numeric:tabular-nums;">رقم الطلب: #${esc(o.orderNumber)}</span>
           </div>
           <div style="font-size:11pt;font-weight:900;line-height:1.2;margin-top:0.3mm;word-break:break-word;">
             ${esc(o.customerName ?? "عميل")}
@@ -405,13 +404,13 @@ export async function shippingLabelHtml(
           `
               : ""
           }
-          <div style="font-size:${isDense ? "6.8" : "7.2"}pt;font-weight:800;line-height:1.2;overflow-wrap:anywhere;word-break:break-word;">
+          <div style="font-size:7.5pt;font-weight:800;line-height:1.2;overflow-wrap:anywhere;word-break:break-word;">
             <b>العنوان:</b> ${esc(o.addressText || "—")}
           </div>
           ${
             o.notes
               ? `
-            <div style="font-size:${isDense ? "6.4" : "6.8"}pt;font-weight:900;border:1px solid #000;padding:0.3mm 0.6mm;margin-top:0.3mm;overflow-wrap:anywhere;word-break:break-word;">
+            <div style="font-size:7.5pt;font-weight:900;border:1px solid #000;padding:0.3mm 0.6mm;margin-top:0.3mm;overflow-wrap:anywhere;word-break:break-word;">
               <b>ملاحظة المندوب:</b> ${esc(o.notes)}
             </div>
           `
@@ -426,12 +425,12 @@ export async function shippingLabelHtml(
       <tr>
         <td style="width:58%;border-left:1.5px solid #000;padding:0.6mm 0.8mm;background:${isPrepaid ? "#000" : "#fff"};color:${isPrepaid ? "#fff" : "#000"};">
           <div style="font-size:7.5pt;font-weight:900;">${collectionTitle}</div>
-          <div style="font-size:6pt;font-weight:800;margin-top:0.2mm;">${collectionInstruction}</div>
+          <div style="font-size:7.5pt;font-weight:800;margin-top:0.2mm;">${collectionInstruction}</div>
           ${creditNotice}
-          ${totalWords ? `<div style="font-size:6.2pt;font-weight:900;margin-top:0.3mm;border-top:1px dashed #000;padding-top:0.2mm;">${totalWords}</div>` : ""}
+          ${totalWords ? `<div style="font-size:7.5pt;font-weight:900;margin-top:0.3mm;border-top:1px dashed #000;padding-top:0.2mm;">${totalWords}</div>` : ""}
         </td>
         <td style="width:42%;text-align:center;padding:0.6mm 0.8mm;vertical-align:middle;">
-          <div style="font-size:6pt;font-weight:800;">المبلغ المطلوب</div>
+          <div style="font-size:7.5pt;font-weight:800;">المبلغ المطلوب</div>
           <div style="font-size:15pt;font-weight:900;direction:ltr;font-variant-numeric:tabular-nums;line-height:1;">
             ${dueAmountText} ${totalKnown || isPrepaid ? '<span style="font-size:8pt;font-weight:900;">د.ع</span>' : ""}
           </div>
@@ -443,14 +442,14 @@ export async function shippingLabelHtml(
     <!-- 4. جدول فحص الأصناف والتجهيز -->
     <table class="grid" style="border-top:none;border-bottom:2px solid #000;">
       <thead>
-        <tr style="background:#000;color:#fff;font-size:6pt;">
+        <tr style="background:#000;color:#fff;font-size:7.5pt;">
           <th style="width:10%;border:1px solid #000;padding:0.3mm;text-align:center;">فحص</th>
-          <th style="border:1px solid #000;padding:0.3mm 0.6mm;text-align:right;">محتويات الطرد (${itemCount} قطعة)</th>
+          <th style="border:1px solid #000;padding:0.3mm 0.6mm;text-align:right;">محتويات الطرد (${esc(itemSummaryText)})</th>
           <th style="width:18%;border:1px solid #000;padding:0.3mm;text-align:center;">الكمية</th>
         </tr>
       </thead>
       <tbody>
-        ${itemsRows || `<tr><td colspan="3" style="text-align:center;font-size:6.8pt;padding:0.5mm;">—</td></tr>`}
+        ${itemsRows || `<tr><td colspan="3" style="text-align:center;font-size:7.5pt;padding:0.5mm;">—</td></tr>`}
       </tbody>
     </table>
 
@@ -473,18 +472,18 @@ export async function shippingLabelHtml(
           qr
             ? `<td style="width:16mm;border-left:1.5px solid #000;padding:0.4mm;text-align:center;vertical-align:middle;">
           <div class="qr-svg" style="width:${qrBoxMm};height:${qrBoxMm};margin:0 auto;">${qr}</div>
-          <div style="font-size:5pt;font-weight:900;margin-top:0.2mm;">${hasMap ? "خرائط Google" : "تتبع الشحنة"}</div>
+          <div style="font-size:7.5pt;font-weight:900;margin-top:0.2mm;">${hasMap ? "خرائط Google" : "تتبع الشحنة"}</div>
         </td>`
             : ""
         }
-        <td style="border-left:1.5px solid #000;padding:0.5mm 0.8mm;vertical-align:top;font-size:6.2pt;line-height:1.2;">
+        <td style="border-left:1.5px solid #000;padding:0.5mm 0.8mm;vertical-align:top;font-size:7.5pt;line-height:1.2;">
           <div><b>تاريخ الإسناد:</b> ${esc(fmtDate(o.createdAt))}</div>
           ${o.printedAt ? `<div><b>تاريخ الطباعة:</b> ${esc(fmtDate(o.printedAt))}</div>` : ""}
           <div><b>شركة الشحن:</b> ${esc(o.deliveryPartyName || "توصيل داخلي")}</div>
           ${o.externalTrackingRef ? `<div><b>المرجع:</b> <span dir="ltr" style="font-weight:900;font-family:monospace">${esc(o.externalTrackingRef)}</span></div>` : ""}
-          ${hasMap ? `<div style="font-size:5.8pt;font-weight:800;margin-top:0.2mm;">إحداثيات: <span dir="ltr">${esc(String(o.latitude).slice(0, 8))},${esc(String(o.longitude).slice(0, 8))}</span></div>` : ""}
+          ${hasMap ? `<div style="font-size:7.5pt;font-weight:800;margin-top:0.2mm;">إحداثيات: <span dir="ltr">${esc(String(o.latitude).slice(0, 8))},${esc(String(o.longitude).slice(0, 8))}</span></div>` : ""}
         </td>
-        <td style="width:18mm;padding:0.5mm;text-align:center;vertical-align:top;font-size:5.8pt;">
+        <td style="width:18mm;padding:0.5mm;text-align:center;vertical-align:top;font-size:7.5pt;">
           <div style="font-weight:900;margin-bottom:${sigGapMm};">توقيع المستلِم</div>
           <div style="border-top:1px solid #000;padding-top:0.2mm;font-weight:800;">الاستلام والتاريخ</div>
         </td>
@@ -501,15 +500,15 @@ export async function shippingLabelHtml(
           <tr>
             <td style="width:58%;border-left:1.5px solid #000;padding:0.8mm;">
               <div style="display:flex;align-items:center;gap:1mm;">
-                <img src="${esc(logo)}" class="mono-logo" alt="" onerror="this.style.display='none'">
+                <img src="${esc(logo)}" class="mono-logo" alt="" data-hide-on-error="true">
                 <div>
                   <div style="font-weight:900;font-size:8.5pt;line-height:1.1;">${esc(CO.short)}</div>
-                  <div style="font-weight:700;font-size:6pt;line-height:1.15;">${esc(CO.address)}</div>
+                  <div style="font-weight:700;font-size:7.5pt;line-height:1.15;">${esc(CO.address)}</div>
                 </div>
               </div>
             </td>
             <td style="width:42%;text-align:center;background:#000;color:#fff;padding:0.8mm;">
-              <div style="font-size:6pt;font-weight:800;">وجهة الشحنة</div>
+              <div style="font-size:7.5pt;font-weight:800;">وجهة الشحنة</div>
               <div style="font-size:12pt;font-weight:900;line-height:1.1;">${esc(govName || "غير محددة")}</div>
             </td>
           </tr>
@@ -519,8 +518,8 @@ export async function shippingLabelHtml(
           <tr>
             <td style="padding:1mm;vertical-align:top;">
               <div style="display:flex;justify-content:space-between;align-items:center;">
-                <span style="background:#000;color:#fff;font-weight:900;font-size:6.5pt;padding:0.2mm 1.2mm;">المستلِم</span>
-                <span style="font-weight:900;font-size:7pt;">#${esc(o.orderNumber)}</span>
+                <span style="background:#000;color:#fff;font-weight:900;font-size:7.5pt;padding:0.2mm 1.2mm;">المستلِم</span>
+                <span style="font-weight:900;font-size:7.5pt;">#${esc(o.orderNumber)}</span>
               </div>
               <div style="font-size:11pt;font-weight:900;line-height:1.15;margin-top:0.3mm;">
                 ${esc(o.customerName ?? "عميل")}
@@ -534,13 +533,13 @@ export async function shippingLabelHtml(
               `
                   : ""
               }
-              <div style="font-size:7.2pt;font-weight:800;line-height:1.2;overflow-wrap:anywhere;word-break:break-word;">
+              <div style="font-size:7.5pt;font-weight:800;line-height:1.2;overflow-wrap:anywhere;word-break:break-word;">
                 <b>العنوان:</b> ${esc(o.addressText || "—")}
               </div>
               ${
                 o.notes
                   ? `
-                <div style="font-size:6.6pt;font-weight:900;border:1px solid #000;padding:0.35mm 0.7mm;margin-top:0.3mm;overflow-wrap:anywhere;word-break:break-word;">
+                <div style="font-size:7.5pt;font-weight:900;border:1px solid #000;padding:0.35mm 0.7mm;margin-top:0.3mm;overflow-wrap:anywhere;word-break:break-word;">
                   <b>الملاحظة:</b> ${esc(o.notes)}
                 </div>
               `
@@ -554,12 +553,12 @@ export async function shippingLabelHtml(
           <tr>
             <td style="width:55%;border-left:1.5px solid #000;padding:0.8mm;background:${isPrepaid ? "#000" : "#fff"};color:${isPrepaid ? "#fff" : "#000"};">
               <div style="font-size:7.5pt;font-weight:900;">${collectionTitle}</div>
-              <div style="font-size:6pt;font-weight:800;">${collectionInstruction}</div>
+              <div style="font-size:7.5pt;font-weight:800;">${collectionInstruction}</div>
               ${creditNotice}
-              ${totalWords ? `<div style="font-size:6.5pt;font-weight:900;margin-top:0.3mm;border-top:1px dashed #000;">${totalWords}</div>` : ""}
+              ${totalWords ? `<div style="font-size:7.5pt;font-weight:900;margin-top:0.3mm;border-top:1px dashed #000;">${totalWords}</div>` : ""}
             </td>
             <td style="width:45%;text-align:center;padding:0.8mm;vertical-align:middle;">
-              <div style="font-size:6.5pt;font-weight:800;">المبلغ المطلوب</div>
+              <div style="font-size:7.5pt;font-weight:800;">المبلغ المطلوب</div>
               <div style="font-size:15pt;font-weight:900;direction:ltr;font-variant-numeric:tabular-nums;line-height:1;">
                 ${dueAmountText} ${totalKnown || isPrepaid ? '<span style="font-size:8pt;">د.ع</span>' : ""}
               </div>
@@ -573,14 +572,14 @@ export async function shippingLabelHtml(
       <div style="display:flex;flex-direction:column;justify-content:space-between;">
         <table class="grid" style="border-bottom:2px solid #000;">
           <thead>
-            <tr style="background:#000;color:#fff;font-size:6.5pt;">
+            <tr style="background:#000;color:#fff;font-size:7.5pt;">
               <th style="width:10%;border:1px solid #000;padding:0.4mm;text-align:center;">فحص</th>
-              <th style="border:1px solid #000;padding:0.4mm 0.8mm;text-align:right;">الأصناف (${itemCount} قطعة)</th>
+              <th style="border:1px solid #000;padding:0.4mm 0.8mm;text-align:right;">الأصناف (${esc(itemSummaryText)})</th>
               <th style="width:18%;border:1px solid #000;padding:0.4mm;text-align:center;">الكمية</th>
             </tr>
           </thead>
           <tbody>
-            ${itemsRows || `<tr><td colspan="3" style="text-align:center;font-size:7pt;padding:0.6mm;">—</td></tr>`}
+            ${itemsRows || `<tr><td colspan="3" style="text-align:center;font-size:7.5pt;padding:0.6mm;">—</td></tr>`}
           </tbody>
         </table>
 
@@ -601,17 +600,17 @@ export async function shippingLabelHtml(
               qr
                 ? `<td style="width:17mm;border-left:1.5px solid #000;padding:0.6mm;text-align:center;vertical-align:middle;">
               <div class="qr-svg" style="width:14mm;height:14mm;margin:0 auto;">${qr}</div>
-              <div style="font-size:5.5pt;font-weight:900;">${hasMap ? "خرائط Google" : "تتبع الشحنة"}</div>
+              <div style="font-size:7.5pt;font-weight:900;">${hasMap ? "خرائط Google" : "تتبع الشحنة"}</div>
             </td>`
                 : ""
             }
-            <td style="border-left:1.5px solid #000;padding:0.8mm;vertical-align:top;font-size:6.5pt;line-height:1.25;">
+            <td style="border-left:1.5px solid #000;padding:0.8mm;vertical-align:top;font-size:7.5pt;line-height:1.25;">
               <div><b>تاريخ الإسناد:</b> ${esc(fmtDate(o.createdAt))}</div>
               ${o.printedAt ? `<div><b>تاريخ الطباعة:</b> ${esc(fmtDate(o.printedAt))}</div>` : ""}
               <div><b>الشحن:</b> ${esc(o.deliveryPartyName || "توصيل")}</div>
               ${o.externalTrackingRef ? `<div><b>المرجع:</b> <span dir="ltr" style="font-weight:900;">${esc(o.externalTrackingRef)}</span></div>` : ""}
             </td>
-            <td style="width:18mm;padding:0.6mm;text-align:center;vertical-align:top;font-size:6pt;">
+            <td style="width:18mm;padding:0.6mm;text-align:center;vertical-align:top;font-size:7.5pt;">
               <div style="font-weight:900;margin-bottom:3.5mm;">استلام الزبون</div>
               <div style="border-top:1px solid #000;padding-top:0.2mm;font-weight:800;">التوقيع</div>
             </td>
@@ -628,15 +627,15 @@ export async function shippingLabelHtml(
       <tr>
         <td style="width:62%;border-left:1.5px solid #000;padding:0.4mm 0.7mm;">
           <div style="display:flex;align-items:center;gap:0.8mm;">
-            <img src="${esc(logo)}" class="mono-logo" alt="" style="width:5.5mm;height:5.5mm;flex-shrink:0;" onerror="this.style.display='none'">
+            <img src="${esc(logo)}" class="mono-logo" alt="" style="width:5.5mm;height:5.5mm;flex-shrink:0;" data-hide-on-error="true">
             <div style="min-width:0;overflow:hidden;">
               <div style="font-weight:900;font-size:7.8pt;line-height:1.05;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(CO.short)}</div>
-              <div style="font-weight:800;font-size:5.6pt;line-height:1.05;direction:ltr;text-align:right;">${esc(CO.phones[1]?.n ?? CO.phones[0]?.n ?? "")}</div>
+              <div style="font-weight:800;font-size:7.5pt;line-height:1.05;direction:ltr;text-align:right;">${esc(CO.phones[0]?.n ?? CO.phones[1]?.n ?? "")}</div>
             </div>
           </div>
         </td>
         <td style="width:38%;text-align:center;background:#000;color:#fff;padding:0.4mm 0.6mm;">
-          <div style="font-size:5.2pt;font-weight:800;line-height:1;">وجهة الشحنة</div>
+          <div style="font-size:7.5pt;font-weight:800;line-height:1;">وجهة الشحنة</div>
           <div style="font-size:10.5pt;font-weight:900;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(govName || "غير محددة")}</div>
         </td>
       </tr>
@@ -650,13 +649,13 @@ export async function shippingLabelHtml(
             <span style="font-weight:900;font-size:9pt;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:56%;">${esc(o.customerName ?? "عميل")}</span>
             <span style="font-weight:900;font-size:10.5pt;line-height:1.15;direction:ltr;font-variant-numeric:tabular-nums;white-space:nowrap;">${esc(o.customerPhone || "")}</span>
           </div>
-          <div style="font-size:6.4pt;font-weight:800;line-height:1.15;margin-top:0.2mm;overflow-wrap:anywhere;word-break:break-word;">
+          <div style="font-size:7.5pt;font-weight:800;line-height:1.15;margin-top:0.2mm;overflow-wrap:anywhere;word-break:break-word;">
             <b>العنوان:</b> ${esc(o.addressText || "—")}
           </div>
           ${
             o.notes
               ? `
-          <div style="font-size:5.8pt;font-weight:900;line-height:1.15;border-top:1px dashed #000;padding-top:0.15mm;margin-top:0.15mm;overflow-wrap:anywhere;word-break:break-word;">
+          <div style="font-size:7.5pt;font-weight:900;line-height:1.15;border-top:1px dashed #000;padding-top:0.15mm;margin-top:0.15mm;overflow-wrap:anywhere;word-break:break-word;">
             <b>ملاحظة:</b> ${esc(o.notes)}
           </div>
           `
@@ -671,11 +670,11 @@ export async function shippingLabelHtml(
       <tr>
         <td ${qr ? "" : 'colspan="2"'} style="${qr ? "border-left:1.5px solid #000;" : ""}padding:0.5mm 0.8mm;text-align:right;vertical-align:middle;background:${isPrepaid ? "#000" : "#fff"};color:${isPrepaid ? "#fff" : "#000"};">
           <div style="display:flex;justify-content:space-between;align-items:baseline;gap:1mm;">
-            <span style="font-size:6pt;font-weight:900;">${isClosed ? "مستند مغلق؛ لا تحصيل" : isCredit ? "آجل — بلا تحصيل" : isPrepaid ? "مدفوع مسبقا" : hasCredit && totalKnown ? "أجرة التوصيل فقط" : totalKnown ? "الدفع عند الاستلام" : "المبلغ غير متاح"}</span>
-            <span style="font-size:5.6pt;font-weight:800;white-space:nowrap;">${esc(o.deliveryPartyName || "توصيل")}${!isClosed && o.freeShippingPromo ? " • توصيل مجاني" : !isClosed && o.shopBorneDelivery ? " • على المكتبة" : ""} • ${itemCount} قطعة</span>
+            <span style="font-size:7.5pt;font-weight:900;">${isClosed ? "مستند مغلق؛ لا تحصيل" : isCredit ? "آجل — بلا تحصيل" : isPrepaid ? "مدفوع مسبقا" : hasCredit && totalKnown ? "أجرة التوصيل فقط" : totalKnown ? "الدفع عند الاستلام" : "المبلغ غير متاح"}</span>
+            <span style="font-size:7.5pt;font-weight:800;white-space:nowrap;">${esc(o.deliveryPartyName || "توصيل")}${!isClosed && o.freeShippingPromo ? " • توصيل مجاني" : !isClosed && o.shopBorneDelivery ? " • على المكتبة" : isCounterPaidShip ? " • الأجرة مدفوعة بالمكتبة" : ""} • ${esc(String(safeItems.length))} صنف</span>
           </div>
           <div style="font-size:12.5pt;font-weight:900;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;line-height:1.05;margin-top:0.2mm;">
-            ${dueAmountText} ${totalKnown || isPrepaid ? '<span style="font-size:7pt;">د.ع</span>' : ""}
+            ${dueAmountText} ${totalKnown || isPrepaid ? '<span style="font-size:7.5pt;">د.ع</span>' : ""}
           </div>
           ${creditNotice}
         </td>
@@ -687,10 +686,11 @@ export async function shippingLabelHtml(
             : ""
         }
       </tr>
+      ${freeShippingStripRow}
       <tr>
         <td colspan="2" style="border-top:1.5px solid #000;padding:0.4mm 0.6mm;text-align:center;vertical-align:middle;">
           ${barcode ? `<div class="bc-compact-svg">${barcode}</div>` : ""}
-          <div style="font-size:6.8pt;font-weight:900;letter-spacing:0.5px;line-height:1.1;margin-top:0.2mm;font-variant-numeric:tabular-nums;">#${esc(o.orderNumber)}${o.isReprint ? " [ إعادة طباعة ]" : ""}</div>
+          <div style="font-size:7.5pt;font-weight:900;letter-spacing:0.5px;line-height:1.1;margin-top:0.2mm;font-variant-numeric:tabular-nums;">#${esc(o.orderNumber)}${o.isReprint ? " [ إعادة طباعة ]" : ""}</div>
         </td>
       </tr>
     </table>

@@ -454,6 +454,8 @@ export default function MonthlyClosePack() {
         { label: "الفترة", value: `${d.period.from} — ${d.period.to}` },
         { label: "الفرع", value: branchLabel },
         { label: "الأساس المحاسبي", value: monthlyAccountingBasisLabel(d.accountingBasis) },
+        { label: "جاهزية الإقفال", value: readinessLabel },
+        { label: "حالة الطلب", value: requestLabel },
       ],
       columns: [
         { key: "section", label: "البند" },

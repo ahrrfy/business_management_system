@@ -160,11 +160,11 @@ describe("printPricing compute — derivedMaterials (0439)", () => {
         finishings: [],
       },
     );
-    // sheets = 25 * 2 = 50
+    // sheets = 25 * ceil(2 / 2) = 25
     expect(linked.derivedMaterials).toEqual([
       {
         variantId: 303,
-        baseQuantity: 50,
+        baseQuantity: 25,
         labelSnapshot: "ورق كوشيه 300غ",
         source: "PRINT_CALCULATOR",
       },

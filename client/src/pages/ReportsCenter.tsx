@@ -20,10 +20,25 @@ import {
   LayoutDashboard, Star, MessageCircle, UserCheck, type LucideIcon,
 } from "lucide-react";
 import { canSeeGate, type RoleGate } from "@/lib/navVisibility";
-import type { RoleKey } from "@shared/permissions";
+import { canSeeCost, type RoleKey } from "@shared/permissions";
+import type { OperationPolicy } from "@shared/operationPermissions";
+
+const COST_GATED_REPORT_HREFS = new Set([
+  "/reports/anomaly-watch",
+  "/reports/profit-loss",
+  "/reports/balance-sheet",
+  "/reports/profitability",
+  "/reports/purchases",
+  "/reports/purchase-register",
+  "/reports/inventory-valuation",
+  "/reports/catalog-anomalies",
+  "/reports/dead-stock",
+  "/reports/stocktake-variance",
+  "/reports/wip",
+  "/closing",
+]);
 
 type Gate = "all" | "manager" | "admin";
-type Status = "ready" | "soon";
 
 interface ReportItem {
   title: string;
@@ -31,7 +46,6 @@ interface ReportItem {
   href: string;
   icon: LucideIcon;
   gate: Gate;
-  status: Status;
   ownerOnly?: boolean;
 }
 interface Section {
@@ -48,8 +62,8 @@ const SECTIONS: Section[] = [
     label: "النظرة التنفيذية",
     icon: TrendingUp,
     items: [
-      { title: "لوحة التحكم", desc: "مؤشّرات اليوم والوردية والتنبيهات", href: "/", icon: Home, gate: "all", status: "ready" },
-      { title: "رقيب الشذوذ", desc: "كواشف تسرّب الأموال: دون الكلفة/خصومات/مرتجعات/عجوزات/عكوس/تسلسل", href: "/reports/anomaly-watch", icon: ShieldCheck, gate: "manager", status: "ready" },
+      { title: "لوحة التحكم", desc: "مؤشّرات اليوم والوردية والتنبيهات", href: "/", icon: Home, gate: "all" },
+      { title: "رقيب الشذوذ", desc: "كواشف تسرّب الأموال: دون الكلفة/خصومات/مرتجعات/عجوزات/عكوس/تسلسل", href: "/reports/anomaly-watch", icon: ShieldCheck, gate: "manager" },
     ],
   },
   {
@@ -57,12 +71,12 @@ const SECTIONS: Section[] = [
     label: "القوائم المالية",
     icon: ScrollText,
     items: [
-      { title: "الأرباح والخسائر", desc: "إيراد − تكلفة المبيعات − مصروفات (مبسّطة، مع مقارنة)", href: "/reports/profit-loss", icon: TrendingUp, gate: "manager", status: "ready" },
-      { title: "ميزان المراجعة", desc: "افتتاح وحركة وختام من القيود المزدوجة مع تحقق التوازن", href: "/reports/trial-balance", icon: Scale, gate: "manager", status: "ready" },
-      { title: "سجل القيود اليومية", desc: "استعراض وتدقيق قيود اليومية والتسويات المحاسبية المتوازنة", href: "/journal", icon: BookOpen, gate: "manager", status: "ready" },
-      { title: "دفتر الأستاذ العام", desc: "حركة حساب ورصيده الجاري مع مستند المصدر", href: "/reports/general-ledger", icon: BookOpen, gate: "manager", status: "ready" },
-      { title: "الميزانية العمومية", desc: "أصول/خصوم/حقوق ملكية (مبسّطة مشتقّة)", href: "/reports/balance-sheet", icon: Landmark, gate: "manager", status: "ready" },
-      { title: "حركة وسائل الدفع", desc: "حركات خارجية وداخلية منفصلة حسب تحقق النقد", href: "/reports/cash-flow", icon: Droplet, gate: "manager", status: "ready" },
+      { title: "الأرباح والخسائر", desc: "إيراد − تكلفة المبيعات − مصروفات (مبسّطة، مع مقارنة)", href: "/reports/profit-loss", icon: TrendingUp, gate: "manager" },
+      { title: "ميزان المراجعة", desc: "افتتاح وحركة وختام من القيود المزدوجة مع تحقق التوازن", href: "/reports/trial-balance", icon: Scale, gate: "manager" },
+      { title: "سجل القيود اليومية", desc: "استعراض وتدقيق قيود اليومية والتسويات المحاسبية المتوازنة", href: "/journal", icon: BookOpen, gate: "manager" },
+      { title: "دفتر الأستاذ العام", desc: "حركة حساب ورصيده الجاري مع مستند المصدر", href: "/reports/general-ledger", icon: BookOpen, gate: "manager" },
+      { title: "الميزانية العمومية", desc: "أصول/خصوم/حقوق ملكية (مبسّطة مشتقّة)", href: "/reports/balance-sheet", icon: Landmark, gate: "manager" },
+      { title: "حركة وسائل الدفع", desc: "حركات خارجية وداخلية منفصلة حسب تحقق النقد", href: "/reports/cash-flow", icon: Droplet, gate: "manager" },
     ],
   },
   {
@@ -70,9 +84,9 @@ const SECTIONS: Section[] = [
     label: "المبيعات والإيرادات",
     icon: ShoppingCart,
     items: [
-      { title: "تقارير المبيعات المُوحَّدة", desc: "٣ زَوايا في صَفحة واحدة (مُلخّص/تَفصيلي/حَسَب البُعد)", href: "/reports/sales-hub", icon: LayoutDashboard, gate: "manager", status: "ready" },
+      { title: "تقارير المبيعات المُوحَّدة", desc: "٣ زَوايا في صَفحة واحدة (مُلخّص/تَفصيلي/حَسَب البُعد)", href: "/reports/sales-hub", icon: LayoutDashboard, gate: "manager" },
       // الملخّص والسجلّ والتوزيع تبويبات داخل المجمّع؛ تبقى مساراتها القديمة في App للروابط المحفوظة فقط.
-      { title: "تحليل الربحية الحقيقي", desc: "ربح وهامش حسب منتج/فئة/عميل/فرع/كاشير + كشف تآكل الهامش", href: "/reports/profitability", icon: TrendingUp, gate: "manager", status: "ready" },
+      { title: "تحليل الربحية الحقيقي", desc: "ربح وهامش حسب منتج/فئة/عميل/فرع/كاشير + كشف تآكل الهامش", href: "/reports/profitability", icon: TrendingUp, gate: "manager" },
     ],
   },
   {
@@ -80,10 +94,10 @@ const SECTIONS: Section[] = [
     label: "ذمم العملاء (مدين)",
     icon: Users,
     items: [
-      { title: "كشف حساب عميل", desc: "فواتير + دفعات + الرصيد الحالي", href: "/customers-statement", icon: FileText, gate: "manager", status: "ready" },
-      { title: "أعمار الذمم المُوحَّدة (مدينة/دائنة)", desc: "مَدينة ودائنة + مُلخَّص/تَفصيل في صَفحة واحدة", href: "/reports/aging-hub", icon: LayoutDashboard, gate: "manager", status: "ready" },
+      { title: "كشف حساب عميل", desc: "فواتير + دفعات + الرصيد الحالي", href: "/crm?tab=statement", icon: FileText, gate: "manager" },
+      { title: "أعمار الذمم المُوحَّدة (مدينة/دائنة)", desc: "مَدينة ودائنة + مُلخَّص/تَفصيل في صَفحة واحدة", href: "/reports/aging-hub", icon: LayoutDashboard, gate: "manager" },
       // الملخّص والتفصيل تبويبات داخل المجمّع؛ لا نكرّرهما كبطاقات مستقلة.
-      { title: "التعرّض الائتماني للعملاء", desc: "أرصدة ومخاطر التحصيل + تصنيف خطر + تذكير واتساب", href: "/reports/credit-exposure", icon: CreditCard, gate: "manager", status: "ready" },
+      { title: "التعرّض الائتماني للعملاء", desc: "أرصدة ومخاطر التحصيل + تصنيف خطر + تذكير واتساب", href: "/reports/credit-exposure", icon: CreditCard, gate: "manager" },
     ],
   },
   {
@@ -91,9 +105,9 @@ const SECTIONS: Section[] = [
     label: "ذمم الموردين (دائن)",
     icon: Truck,
     items: [
-      { title: "كشف حساب مورد", desc: "أوامر شراء + مدفوعات + الرصيد الحالي", href: "/suppliers-statement", icon: FileText, gate: "manager", status: "ready" },
-      { title: "تقرير المشتريات", desc: "بالفترة/المورد + أكبر الموردين", href: "/reports/purchases", icon: Package, gate: "manager", status: "ready" },
-      { title: "سجلّ المشتريات المفصّل", desc: "بنود أوامر الشراء سطر-سطر", href: "/reports/purchase-register", icon: Search, gate: "manager", status: "ready" },
+      { title: "كشف حساب مورد", desc: "أوامر شراء + مدفوعات + الرصيد الحالي", href: "/suppliers?tab=statement", icon: FileText, gate: "manager" },
+      { title: "تقرير المشتريات", desc: "بالفترة/المورد + أكبر الموردين", href: "/reports/purchases", icon: Package, gate: "manager" },
+      { title: "سجلّ المشتريات المفصّل", desc: "بنود أوامر الشراء سطر-سطر", href: "/reports/purchase-register", icon: Search, gate: "manager" },
     ],
   },
   {
@@ -101,14 +115,14 @@ const SECTIONS: Section[] = [
     label: "المخزون والجرد",
     icon: Boxes,
     items: [
-      { title: "حركات المخزون", desc: "سجلّ الإدخال/الإخراج/التحويل/التسوية", href: "/inventory-movements", icon: RefreshCw, gate: "all", status: "ready" },
-      { title: "الجرد والتسوية", desc: "محاضر الجرد ودقّة السجلّ", href: "/stocktakes", icon: ClipboardList, gate: "manager", status: "ready" },
-      { title: "تقييم المخزون", desc: "كمية × كلفة بالفرع/الفئة", href: "/reports/inventory-valuation", icon: Wallet, gate: "manager", status: "ready" },
-      { title: "حالة المخزون وإعادة الطلب", desc: "منخفض/نفد مقابل حدّ الطلب", href: "/reports/stock-status", icon: AlertTriangle, gate: "manager", status: "ready" },
-      { title: "المخزون التشغيلي (قرارات)", desc: "إعادة طلب · راكد · خطر نفاد · فروقات جرد · السوالب (وضع الافتتاح)", href: "/reports/inventory-ops", icon: ClipboardList, gate: "manager", status: "ready" },
-      { title: "تدقيق شذوذ الكتالوج", desc: "٦ عدسات تكشف بيانات مغلوطة (تكلفة/سعر/معامل)، مع أفعال إصلاح/قصديّ/تجاهل", href: "/reports/catalog-anomalies", icon: AlertTriangle, gate: "manager", status: "ready" },
-      { title: "بطاقة المنتج (Kardex)", desc: "حركة منتج زمنياً بالرصيد الحالي", href: "/reports/item-ledger", icon: FolderOpen, gate: "manager", status: "ready" },
-      { title: "تحليل ABC", desc: "تصنيف المنتجات بالقيمة (باريتو)", href: "/reports/abc", icon: ListOrdered, gate: "manager", status: "ready" },
+      { title: "حركات المخزون", desc: "سجلّ الإدخال/الإخراج/التحويل/التسوية", href: "/inventory-movements", icon: RefreshCw, gate: "all" },
+      { title: "الجرد والتسوية", desc: "محاضر الجرد ودقّة السجلّ", href: "/stocktakes", icon: ClipboardList, gate: "manager" },
+      { title: "تقييم المخزون", desc: "كمية × كلفة بالفرع/الفئة", href: "/reports/inventory-valuation", icon: Wallet, gate: "manager" },
+      { title: "حالة المخزون وإعادة الطلب", desc: "منخفض/نفد مقابل حدّ الطلب", href: "/reports/stock-status", icon: AlertTriangle, gate: "manager" },
+      { title: "المخزون التشغيلي (قرارات)", desc: "إعادة طلب · راكد · خطر نفاد · فروقات جرد · السوالب (وضع الافتتاح)", href: "/reports/inventory-ops", icon: ClipboardList, gate: "manager" },
+      { title: "تدقيق شذوذ الكتالوج", desc: "٦ عدسات تكشف بيانات مغلوطة (تكلفة/سعر/معامل)، مع أفعال إصلاح/قصديّ/تجاهل", href: "/reports/catalog-anomalies", icon: AlertTriangle, gate: "manager" },
+      { title: "بطاقة المنتج (Kardex)", desc: "حركة منتج زمنياً بالرصيد الحالي", href: "/reports/item-ledger", icon: FolderOpen, gate: "manager" },
+      { title: "تحليل ABC", desc: "تصنيف المنتجات بالقيمة (باريتو)", href: "/reports/abc", icon: ListOrdered, gate: "manager" },
     ],
   },
   {
@@ -116,11 +130,11 @@ const SECTIONS: Section[] = [
     label: "الخزينة والصندوق",
     icon: Wallet,
     items: [
-      { title: "ملخّص الصندوق اليومي", desc: "قبض/صرف + توزيع طرق الدفع + فروقات الورديات", href: "/reports/treasury", icon: Calculator, gate: "manager", status: "ready" },
-      { title: "مطابقة إقفال اليوم", desc: "المتوقَّع مقابل المعدود مقابل الفرق — لكل وردية وفرع", href: "/reports/day-close", icon: Scale, gate: "manager", status: "ready" },
-      { title: "تدقيق السالب التاريخي", desc: "محاكاة قراءة فقط لنقطة نشوء السالب وتصنيف كل خروج قبل أي معالجة محاسبية", href: "/reports/cash-remediation", icon: SearchCheck, gate: "manager", status: "ready" },
-      { title: "النقد خارج وردية الكاشير", desc: "فصل معاملات الخزينة الادارية عن النقد اليتيم الحقيقي خارج تقارير الورديات", href: "/reports/cash-orphans", icon: AlertTriangle, gate: "manager", status: "ready" },
-      { title: "تقرير المصروفات", desc: "بالفئة/جهة الصرف/الفترة", href: "/reports/expenses", icon: Receipt, gate: "manager", status: "ready" },
+      { title: "ملخّص الصندوق اليومي", desc: "قبض/صرف + توزيع طرق الدفع + فروقات الورديات", href: "/reports/treasury", icon: Calculator, gate: "manager" },
+      { title: "مطابقة إقفال اليوم", desc: "المتوقَّع مقابل المعدود مقابل الفرق — لكل وردية وفرع", href: "/reports/day-close", icon: Scale, gate: "manager" },
+      { title: "تدقيق السالب التاريخي", desc: "محاكاة قراءة فقط لنقطة نشوء السالب وتصنيف كل خروج قبل أي معالجة محاسبية", href: "/reports/cash-remediation", icon: SearchCheck, gate: "manager" },
+      { title: "النقد خارج وردية الكاشير", desc: "فصل معاملات الخزينة الادارية عن النقد اليتيم الحقيقي خارج تقارير الورديات", href: "/reports/cash-orphans", icon: AlertTriangle, gate: "manager" },
+      { title: "تقرير المصروفات", desc: "بالفئة/جهة الصرف/الفترة", href: "/reports/expenses", icon: Receipt, gate: "manager" },
     ],
   },
   {
@@ -128,8 +142,8 @@ const SECTIONS: Section[] = [
     label: "الإنتاج وخدمة العملاء",
     icon: Printer,
     items: [
-      { title: "تقرير الإنتاج", desc: "بالفترة + تفصيل التكلفة + الهدر/المردود", href: "/reports/production", icon: Factory, gate: "manager", status: "ready" },
-      { title: "تقرير أوامر الشغل", desc: "توزيع الحالات + الربحية + أعمار التسليم", href: "/reports/work-orders", icon: FileStack, gate: "manager", status: "ready" },
+      { title: "تقرير الإنتاج", desc: "بالفترة + تفصيل التكلفة + الهدر/المردود", href: "/reports/production", icon: Factory, gate: "manager" },
+      { title: "تقرير أوامر الشغل", desc: "توزيع الحالات + الربحية + أعمار التسليم", href: "/reports/work-orders", icon: FileStack, gate: "manager" },
     ],
   },
   {
@@ -137,7 +151,7 @@ const SECTIONS: Section[] = [
     label: "التواصل مع العملاء (واتساب)",
     icon: MessageCircle,
     items: [
-      { title: "تقارير مركز واتساب", desc: "استجابة/حلّ + أحجام الموظفين + رضا العملاء CSAT + أداء الحملات", href: "/reports/whatsapp-hub", icon: MessageCircle, gate: "manager", status: "ready" },
+      { title: "تقارير مركز واتساب", desc: "استجابة/حلّ + أحجام الموظفين + رضا العملاء CSAT + أداء الحملات", href: "/reports/whatsapp-hub", icon: MessageCircle, gate: "manager" },
     ],
   },
   {
@@ -145,12 +159,12 @@ const SECTIONS: Section[] = [
     label: "الموارد البشرية",
     icon: Briefcase,
     items: [
-      { title: "ملخّص الرواتب", desc: "استحقاق ودفعات وتحويلات قانونية موثقة", href: "/reports/payroll", icon: Banknote, gate: "manager", status: "ready", ownerOnly: true },
-      { title: "تقرير الحضور", desc: "بالموظف/الفترة + الساعات", href: "/reports/attendance", icon: Clock8, gate: "manager", status: "ready" },
-      { title: "الحضور الشهريّ (كل الموظفين)", desc: "ساعات · غياب · إضافيّ · المستحقّ", href: "/reports/attendance-monthly", icon: Clock8, gate: "manager", status: "ready" },
-      { title: "أرصدة الإجازات", desc: "المستحقّ/المستخدَم/المتبقّي", href: "/reports/leaves", icon: Palmtree, gate: "manager", status: "ready" },
-      { title: "الترقيات وإنهاء الخدمات", desc: "سجلّ التغييرات الوظيفية", href: "/reports/hr-changes", icon: TrendingUp, gate: "manager", status: "ready" },
-      { title: "كادر الموظفين", desc: "دليل الموظفين مع تصدير", href: "/hr/employees", icon: User, gate: "manager", status: "ready" },
+      { title: "ملخّص الرواتب", desc: "استحقاق ودفعات وتحويلات قانونية موثقة", href: "/reports/payroll", icon: Banknote, gate: "manager", ownerOnly: true },
+      { title: "تقرير الحضور", desc: "بالموظف/الفترة + الساعات", href: "/reports/attendance", icon: Clock8, gate: "manager" },
+      { title: "الحضور الشهريّ (كل الموظفين)", desc: "ساعات · غياب · إضافيّ · المستحقّ", href: "/reports/attendance-monthly", icon: Clock8, gate: "manager" },
+      { title: "أرصدة الإجازات", desc: "المستحقّ/المستخدَم/المتبقّي", href: "/reports/leaves", icon: Palmtree, gate: "manager" },
+      { title: "الترقيات وإنهاء الخدمات", desc: "سجلّ التغييرات الوظيفية", href: "/reports/hr-changes", icon: TrendingUp, gate: "manager" },
+      { title: "كادر الموظفين", desc: "دليل الموظفين مع تصدير", href: "/hr/employees", icon: User, gate: "manager" },
     ],
   },
   {
@@ -158,9 +172,9 @@ const SECTIONS: Section[] = [
     label: "الأصول الثابتة",
     icon: Server,
     items: [
-      { title: "سجلّ الأصول", desc: "الأصول الثابتة وقيمها", href: "/assets/register", icon: Archive, gate: "manager", status: "ready" },
-      { title: "تقرير العهد", desc: "الأصول بعهدة الموظفين", href: "/assets/custody-report", icon: Handshake, gate: "manager", status: "ready" },
-      { title: "سجلّ الاستبعاد", desc: "الأصول المُستبعَدة/المتقاعدة", href: "/assets/disposal-log", icon: Recycle, gate: "manager", status: "ready" },
+      { title: "سجلّ الأصول", desc: "الأصول الثابتة وقيمها", href: "/assets/register", icon: Archive, gate: "manager" },
+      { title: "تقرير العهد", desc: "الأصول بعهدة الموظفين", href: "/assets/custody-report", icon: Handshake, gate: "manager" },
+      { title: "سجلّ الاستبعاد", desc: "الأصول المُستبعَدة/المتقاعدة", href: "/assets/disposal-log", icon: Recycle, gate: "manager" },
     ],
   },
   {
@@ -168,8 +182,8 @@ const SECTIONS: Section[] = [
     label: "التدقيق والامتثال",
     icon: ShieldCheck,
     items: [
-      { title: "سجلّ التدقيق", desc: "كل العمليات الحسّاسة (من/ماذا/متى)", href: "/audit", icon: ScrollText, gate: "admin", status: "ready" },
-      { title: "تدقيق التوافق المالي", desc: "كشف الانجراف في الأرصدة/المخزون/الدفتر", href: "/reconcile", icon: Microscope, gate: "admin", status: "ready" },
+      { title: "سجلّ التدقيق", desc: "كل العمليات الحسّاسة (من/ماذا/متى)", href: "/audit", icon: ScrollText, gate: "admin" },
+      { title: "تدقيق التوافق المالي", desc: "كشف الانجراف في الأرصدة/المخزون/الدفتر", href: "/reconcile", icon: Microscope, gate: "admin" },
       // الضابط التعويضي لقرار المالك «لا اعتماد ثانٍ بعد المالك» (٣/٩/٢٦، PR #962) —
       // راجع shared/approvalPolicy.ts. مرئيٌّ للمُلّاك فقط (يعتمدون على بعضهم بعضاً).
       // ⛔ gate:"admin" هنا كان يُحوَّل إلى adminOnly:true (resolveGate) — قيدٌ **إضافيّ**
@@ -178,7 +192,7 @@ const SECTIONS: Section[] = [
       // ما دفع القرار كلّه: ملّاكٌ حقيقيون (وليد/شهد/نور) لا يحملون بالضرورة دور admin.
       // gate:"all" يُرجع undefined من resolveGate ⇒ canSeeGate تعيد true دائماً، فيبقى
       // ownerOnly وحده الحارس — يطابق حرفياً RequireOwner على المسار في App.tsx.
-      { title: "الاعتماد الذاتي", desc: "كل فعلٍ ماليّ اعتمده المالك على نفسه — مرتّبٌ بالمبلغ", href: "/reports/self-approvals", icon: UserCheck, gate: "all", status: "ready", ownerOnly: true },
+      { title: "الاعتماد الذاتي", desc: "كل فعلٍ ماليّ اعتمده المالك على نفسه — مرتّبٌ بالمبلغ", href: "/reports/self-approvals", icon: UserCheck, gate: "all", ownerOnly: true },
     ],
   },
 ];
@@ -243,6 +257,19 @@ export default function ReportsCenter() {
   const permsOverride = (me.data?.permissionsOverride ?? null) as
     | import("@shared/permissions").PermissionMap
     | null;
+  const opPolicy = ((me.data as { resolvedOperationPolicy?: OperationPolicy | null } | undefined)
+    ?.resolvedOperationPolicy ?? null) as OperationPolicy | null;
+  const userCanSeeCost =
+    isOwner ||
+    role === "admin" ||
+    (opPolicy != null
+      ? opPolicy.dataVisibility?.purchaseCost === true &&
+        opPolicy.dataVisibility?.profitMargin === true
+      : canSeeCost(role ?? ""));
+  const canSeeReportItem = (it: ReportItem, sectionKey: string) =>
+    (!it.ownerOnly || isOwner) &&
+    (userCanSeeCost || !COST_GATED_REPORT_HREFS.has(it.href)) &&
+    canSeeGate(resolveGate(it.gate, sectionKey), role, permsOverride, opPolicy);
 
   function toggleFav(href: string) {
     setFavs((prev) => {
@@ -263,18 +290,18 @@ export default function ReportsCenter() {
       SECTIONS.filter((s) => selectedCategory === "all" || s.key === selectedCategory)
         .map((s) => ({
           ...s,
-          items: s.items.filter((it) => (!it.ownerOnly || isOwner) && canSeeGate(resolveGate(it.gate, s.key), role, permsOverride) && match(it)),
+          items: s.items.filter((it) => canSeeReportItem(it, s.key) && match(it)),
         })).filter((s) => s.items.length > 0),
-    [needle, role, permsOverride, isOwner, selectedCategory],
+    [needle, role, permsOverride, opPolicy, isOwner, userCanSeeCost, selectedCategory],
   );
 
-  // المفضّلة (الجاهزة فقط ومرئية)
+  // المفضّلة (مرئية)
   const favItems = useMemo(
     () =>
       ALL_ITEMS.filter(
-        (it) => favs.has(it.href) && (!it.ownerOnly || isOwner) && canSeeGate(resolveGate(it.gate, it.sectionKey), role, permsOverride) && it.status === "ready" && match(it),
+        (it) => favs.has(it.href) && canSeeReportItem(it, it.sectionKey) && match(it),
       ),
-    [favs, needle, role, permsOverride, isOwner],
+    [favs, needle, role, permsOverride, opPolicy, isOwner, userCanSeeCost],
   );
 
   return (
@@ -302,7 +329,7 @@ export default function ReportsCenter() {
           const catKeys = [
             "all",
             ...SECTIONS.filter((s) =>
-              s.items.some((it) => (!it.ownerOnly || isOwner) && canSeeGate(resolveGate(it.gate, s.key), role, permsOverride)),
+              s.items.some((it) => canSeeReportItem(it, s.key)),
             ).map((s) => s.key),
           ];
           const idx = catKeys.indexOf(selectedCategory);
@@ -450,38 +477,31 @@ function ReportCard({
   fav: boolean;
   onToggleFav: (href: string) => void;
 }) {
-  const soon = item.status === "soon";
   const ItemIcon = item.icon;
-  const body = (
-    <Card
-      className={cn(
-        // أكثف وأخفّ: نُلغي حشوة Card الافتراضية (py-6/gap-6) ⇒ الارتفاع من CardContent p-3 وحده.
-        // حركة ناعمة بالـtransform فقط (تحترم reduced-motion)، وارتفاع موحَّد.
-        "group relative h-full gap-0 overflow-hidden py-0 transition-all duration-200 ease-out motion-reduce:transition-none",
-        soon
-          ? "opacity-55"
-          : "cursor-pointer hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-md motion-reduce:hover:translate-y-0",
-      )}
-    >
-      {/* اللمسة الإبداعية: شريط لوني على الحافة الأمامية (يمين RTL) يتوهّج عند المرور — يميّز البطاقة بلا صخب */}
-      {!soon && (
+  return (
+    <Link href={item.href}>
+      <Card
+        className={cn(
+          // أكثف وأخفّ: نُلغي حشوة Card الافتراضية (py-6/gap-6) ⇒ الارتفاع من CardContent p-3 وحده.
+          // حركة ناعمة بالـtransform فقط (تحترم reduced-motion)، وارتفاع موحَّد.
+          "group relative h-full cursor-pointer gap-0 overflow-hidden py-0 transition-all duration-200 ease-out hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-md motion-reduce:transition-none motion-reduce:hover:translate-y-0",
+        )}
+      >
+        {/* اللمسة الإبداعية: شريط لوني على الحافة الأمامية (يمين RTL) يتوهّج عند المرور — يميّز البطاقة بلا صخب */}
         <span
           aria-hidden
           className="absolute inset-y-0 start-0 w-[3px] bg-primary/0 transition-colors duration-200 group-hover:bg-primary/60"
         />
-      )}
-      <CardContent className="flex items-center gap-2.5 p-3">
-        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-primary/15 to-primary/5 text-primary ring-1 ring-inset ring-primary/10 transition-transform duration-200 group-hover:scale-[1.04] motion-reduce:group-hover:scale-100">
-          <ItemIcon aria-hidden className="size-[18px]" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
-            <span className="truncate text-sm font-semibold leading-tight" title={item.title}>{item.title}</span>
-            {soon && <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">قريباً</span>}
+        <CardContent className="flex items-center gap-2.5 p-3">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-primary/15 to-primary/5 text-primary ring-1 ring-inset ring-primary/10 transition-transform duration-200 group-hover:scale-[1.04] motion-reduce:group-hover:scale-100">
+            <ItemIcon aria-hidden className="size-[18px]" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5">
+              <span className="truncate text-sm font-semibold leading-tight" title={item.title}>{item.title}</span>
+            </div>
+            <p className="mt-0.5 line-clamp-1 text-xs leading-snug text-muted-foreground" title={item.desc}>{item.desc}</p>
           </div>
-          <p className="mt-0.5 line-clamp-1 text-xs leading-snug text-muted-foreground" title={item.desc}>{item.desc}</p>
-        </div>
-        {!soon && (
           <button
             type="button"
             onClick={(e) => { e.preventDefault(); e.stopPropagation(); onToggleFav(item.href); }}
@@ -494,11 +514,8 @@ function ReportCard({
           >
             <Star aria-hidden className={cn("size-3.5", fav && "fill-current")} />
           </button>
-        )}
-      </CardContent>
-    </Card>
+        </CardContent>
+      </Card>
+    </Link>
   );
-
-  if (soon) return body;
-  return <Link href={item.href}>{body}</Link>;
 }

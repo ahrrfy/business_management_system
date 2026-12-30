@@ -23,7 +23,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { moduleAccessAllowed, type PermissionMap, type RoleKey } from "@shared/permissions";
 import { canLifecycleOperation } from "@/lib/lifecycleOperationAccess";
 import { paymentMethodCompact } from "@shared/terms";
-import { printWoThermalFromCard, printWoShippingLabel } from "@/components/workOrders/workOrderTypes";
+import { printWoFromCard, printWoThermalFromCard, printWoShippingLabel } from "@/components/workOrders/workOrderTypes";
 import { variantDescriptor, variantDisplayName } from "@shared/variantDisplay";
 import { Package, Printer } from "lucide-react";
 import { useRealtimeEvent } from "@/lib/realtime";
@@ -625,14 +625,22 @@ function StationDetail({ id, onChanged, canOperateWorkOrders }: { id: number; on
             </CardContent>
           </Card>
 
-          <div className="grid grid-cols-2 gap-3 mb-4">
-            <Button variant="outline" onClick={() => printWoThermalFromCard(d as unknown as WO)}>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-4">
+            <Button type="button" variant="outline" size="sm" onClick={() => printWoThermalFromCard(d as unknown as WO, { hidePrices: true })}>
               <Printer aria-hidden className="me-1 size-4" />
-              طباعة حرارية
+              ورشة 80مم
             </Button>
-            <Button variant="outline" onClick={() => printWoShippingLabel(d)}>
+            <Button type="button" variant="outline" size="sm" onClick={() => printWoThermalFromCard(d as unknown as WO)}>
+              <Printer aria-hidden className="me-1 size-4" />
+              زبون 80مم
+            </Button>
+            <Button type="button" variant="outline" size="sm" onClick={() => printWoFromCard(d as unknown as WO)}>
+              <Printer aria-hidden className="me-1 size-4" />
+              ورقة A4
+            </Button>
+            <Button type="button" variant="outline" size="sm" onClick={() => printWoShippingLabel(d)}>
               <Package aria-hidden className="me-1 size-4" />
-              طباعة ليبل
+              ليبل شحن
             </Button>
           </div>
 

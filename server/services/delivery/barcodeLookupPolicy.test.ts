@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   collapseLinkedDeliveryBarcodeCandidates,
   prepareDeliveryBarcodeLookup,
+  prioritizeConsignmentBarcodeMatches,
   resolveActiveInvoiceCandidates,
   resolveUniqueDeliveryBarcodeTarget,
 } from "./barcodeLookupPolicy";
@@ -139,22 +140,61 @@ describe("resolveUniqueDeliveryBarcodeTarget", () => {
     });
   });
 
-  it("يجهّز كود التتبع مع نواته بعد إسقاط الأصفار البادئة (0, 00, 000)", () => {
+  it("يجهّز كود التتبع مع نواته بعد إسقاط الأصفار البادئة (0, 00, 000) ويدعم البادئات المرقّمة بأصفار", () => {
     expect(prepareDeliveryBarcodeLookup("0404221")).toMatchObject({
       trackingCode: "0404221",
       strippedTrackingCode: "404221",
+      trackingCore: "404221",
       namespace: "NUMERIC",
     });
     expect(prepareDeliveryBarcodeLookup("00404221")).toMatchObject({
       trackingCode: "00404221",
       strippedTrackingCode: "404221",
+      trackingCore: "404221",
       namespace: "NUMERIC",
     });
-    expect(prepareDeliveryBarcodeLookup("404221")).toMatchObject({
-      trackingCode: "404221",
-      strippedTrackingCode: "404221",
+    expect(prepareDeliveryBarcodeLookup("000")).toMatchObject({
+      trackingCode: "000",
+      strippedTrackingCode: "0",
+      trackingCore: "0",
+      strippedDocumentCode: "0",
       namespace: "NUMERIC",
     });
+    expect(prepareDeliveryBarcodeLookup("INV-00105")).toMatchObject({
+      namespace: "INVOICE",
+      systemCode: "INV-00105",
+      documentCode: "00105",
+      strippedDocumentCode: "105",
+    });
+    expect(prepareDeliveryBarcodeLookup("BG-0468286")).toMatchObject({
+      namespace: "REFERENCE",
+      trackingCode: "BG-0468286",
+      trackingCore: "bg-468286",
+    });
+  });
+
+  it("يفضّل التطابق الحرفي لبوليصة الشركة على التطابق المجرد عبر الشركات ويفضّل الشحنة الحية على الملغاة", () => {
+    const crossCompanyRows = [
+      { id: 101, status: "DISPATCHED", consignmentNumber: "CN-101", externalTrackingRef: "0468286" },
+      { id: 202, status: "DISPATCHED", consignmentNumber: "CN-202", externalTrackingRef: "468286" },
+    ];
+    expect(
+      prioritizeConsignmentBarcodeMatches(crossCompanyRows, prepareDeliveryBarcodeLookup("0468286")).map((r) => r.id),
+    ).toEqual([101]);
+    expect(
+      prioritizeConsignmentBarcodeMatches(crossCompanyRows, prepareDeliveryBarcodeLookup("468286")).map((r) => r.id),
+    ).toEqual([202]);
+    expect(
+      prioritizeConsignmentBarcodeMatches(crossCompanyRows, prepareDeliveryBarcodeLookup("00468286")).map((r) => r.id),
+    ).toEqual([202, 101]);
+
+    const deadExactVsLiveStripped = [
+      { id: 301, status: "CANCELLED", consignmentNumber: "CN-301", externalTrackingRef: "0468286" },
+      { id: 302, status: "DISPATCHED", consignmentNumber: "CN-302", externalTrackingRef: "468286" },
+    ];
+    expect(
+      prioritizeConsignmentBarcodeMatches(deadExactVsLiveStripped, prepareDeliveryBarcodeLookup("0468286")).map((r) => r.id),
+    ).toEqual([302]);
   });
 });
 

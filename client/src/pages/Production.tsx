@@ -17,12 +17,13 @@ import { ListToolbar } from "@/components/list/ListToolbar";
 import { RowActions } from "@/components/list/RowActions";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useUrlFilters } from "@/hooks/useUrlFilters";
-import { fmtDateTime } from "@/lib/date";
+import { fmtBaghdadDateTime, fmtDateTime } from "@/lib/date";
 import { type ExportColumn } from "@/lib/export";
 import { fetchAllPaged } from "@/lib/fetchAllRows";
 import { fmt, fmtInt, formatQuantity } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { printReportDoc } from "@/lib/printing/reportDoc";
+import { releaseReservedPrintWindow, reservePrintWindow } from "@/lib/printing/brand";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { keepPreviousData } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
@@ -118,10 +119,16 @@ export default function Production() {
   }
 
   async function printAll() {
-    const all = await fetchAll();
-    const branchLabel = resolveScopedBranchLabel(me.data, branches.data, f.branch, "الكل");
-    const ok = printReportDoc({
+    if (!reservePrintWindow()) {
+      notify.err("لم تُفتح نافذة الطباعة — افسح مانع النوافذ المنبثقة وأعد المحاولة.");
+      return;
+    }
+    try {
+      const all = await fetchAll();
+      const branchLabel = resolveScopedBranchLabel(me.data, branches.data, f.branch, "الكل");
+      const ok = printReportDoc({
       title: "مستندات الإنتاج والتحويل",
+      notifyOnBlock: false,
       headerExtra: [
         { label: "الفرع", value: branchLabel },
         ...(f.from || f.to ? [{ label: "الفترة", value: `${f.from || "…"} — ${f.to || "…"}` }] : []),
@@ -149,12 +156,19 @@ export default function Production() {
           outputQty: formatQuantity(r.outputQty),
           totalCost: fmt(r.totalCost),
           status: statusLabel(r.status),
-          createdAt: fmtDateTime(r.createdAt),
+          createdAt: fmtBaghdadDateTime(r.createdAt),
         };
       }),
       emptyText: "لا مستندات إنتاج في هذا النطاق.",
-    });
-    if (!ok) notify.err("اسمح بالنوافذ المنبثقة لإتمام الطباعة");
+      });
+      if (!ok) {
+        releaseReservedPrintWindow();
+        notify.err("اسمح بالنوافذ المنبثقة لإتمام الطباعة");
+      }
+    } catch (err) {
+      releaseReservedPrintWindow();
+      notify.err(err);
+    }
   }
   /** أعمدة مستندات الإنتاج. */
   const productionColumns = useMemo<ColumnDef<Row, unknown>[]>(() => [

@@ -16,6 +16,7 @@ import { CopyInline } from "@/components/CopyButton";
 import { EMPLOYMENT_STATUSES, HR_DEPARTMENTS, employmentStatusLabel, fullEmployeeName, payTypeLabel } from "@shared/hr";
 import { moduleAccessAllowed, type PermissionMap, type RoleKey } from "@shared/permissions";
 import { Fingerprint } from "lucide-react";
+import { printReportDoc } from "@/lib/printing/reportDoc";
 import { useEffect, useMemo, useState } from "react";
 import { useLocation } from "wouter";
 import { selectClsSm } from "@/lib/ui/formStyles";
@@ -153,6 +154,35 @@ export default function Employees() {
             pageTitle
             count={total}
             loading={list.isLoading}
+            printDisabled={rows.length === 0}
+            onPrint={() => {
+              printReportDoc({
+                title: "دليل الموظفين",
+                orientation: "landscape",
+                headerExtra: [
+                  ...(f.department ? [{ label: "القسم", value: f.department }] : []),
+                  ...(f.status ? [{ label: "الحالة", value: employmentStatusLabel(f.status) }] : []),
+                  ...(f.q.trim() ? [{ label: "بحث", value: f.q.trim() }] : []),
+                ],
+                columns: [
+                  { key: "fullName", label: "الاسم الكامل" },
+                  { key: "position", label: "المسمى الوظيفي" },
+                  { key: "department", label: "القسم" },
+                  { key: "branch", label: "الفرع" },
+                  { key: "phone", label: "الهاتف", align: "center" },
+                  { key: "status", label: "الحالة", align: "center" },
+                ],
+                rows: rows.map((r) => ({
+                  fullName: r.fullName || fullEmployeeName(r),
+                  position: r.position ?? "—",
+                  department: r.department ?? "—",
+                  branch: r.branchName ?? "—",
+                  phone: r.phone ?? "—",
+                  status: employmentStatusLabel(r.employmentStatus),
+                })),
+                summary: [{ label: "عدد الموظفين المعروضين", value: `${rows.length} موظف`, large: true, bold: true, currency: false }],
+              });
+            }}
             search={{
               value: f.q,
               onChange: (v) => { setF({ q: v }); setPage(0); },

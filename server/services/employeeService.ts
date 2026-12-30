@@ -4,9 +4,9 @@
  * أما حساب الرواتب/الحضور فشرائح لاحقة. المبالغ عبر money.ts (toDbMoney).
  * ========================================================================== */
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, getTableColumns, isNotNull, isNull, like, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, getTableColumns, inArray, isNotNull, isNull, like, ne, or, sql } from "drizzle-orm";
 import { fullEmployeeName, type EmployeeEducation } from "@shared/hr";
-import { branches, employees, employeeTerminations, employeeTransfers, hrDeviceUsers, jobApplicants, roles, users } from "../../drizzle/schema";
+import { branches, employees, employeeTerminations, employeeTransfers, hrDeviceUsers, hrFingerprintDevices, jobApplicants, roles, shifts, users } from "../../drizzle/schema";
 // اليوم التجاريّ ببغداد لا UTC: عند الواحدة ليلاً يكون تاريخ UTC هو **أمس**، فيُحدّ الربط
 // بيومٍ سابقٍ ويضيع يومُ الإنهاء نفسه — وهو عين ما جاء هذا التغيير لينقذه.
 import { baghdadToday } from "./businessDay";
@@ -97,7 +97,7 @@ export async function listEmployees(filters?: EmployeeFilters, scope: CompanyBra
     conds.push(or(...orConds));
   }
   const where = conds.length ? and(...conds) : undefined;
-  const limit = Math.min(filters?.limit ?? 50, 200);
+  const limit = Math.min(filters?.limit ?? 50, 500);
   const offset = filters?.offset ?? 0;
 
   const rows = await db
@@ -691,10 +691,54 @@ export async function updateEmployee(
       });
     }
 
+    const branchChanged =
+      next.branchId !== undefined &&
+      next.branchId !== e.branchId &&
+      next.branchId != null;
+    if (branchChanged && e.userId != null) {
+      const [openShift] = await tx
+        .select({ id: shifts.id })
+        .from(shifts)
+        .where(and(eq(shifts.userId, e.userId), eq(shifts.status, "OPEN")))
+        .limit(1);
+      if (openShift) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "لا يمكن تغيير فرع الموظف أثناء وجود وردية مفتوحة باسمه",
+            why: `المستخدم المرتبط بالموظف يحمل وردية مفتوحة (#${openShift.id}) في الفرع الحالي`,
+            doThis: "أغلق الوردية المفتوحة وسوِّ صندوقها أولاً ثم غيّر فرع الموظف",
+          }),
+        });
+      }
+    }
+
     await tx.update(employees).set(next).where(employeeByIdCondition(id, scope));
-    if (next.branchId !== undefined && next.branchId !== e.branchId && e.userId != null && next.branchId != null) {
+    if (branchChanged && e.branchId != null) {
+      const oldBranchDevices = await tx
+        .select({ id: hrFingerprintDevices.id })
+        .from(hrFingerprintDevices)
+        .where(eq(hrFingerprintDevices.branchId, Number(e.branchId)));
+      const oldDeviceIds = oldBranchDevices.map((d) => Number(d.id));
+      if (oldDeviceIds.length > 0) {
+        await tx
+          .update(hrDeviceUsers)
+          .set({ effectiveTo: baghdadToday() })
+          .where(
+            and(
+              eq(hrDeviceUsers.employeeId, id),
+              inArray(hrDeviceUsers.deviceId, oldDeviceIds),
+              isNull(hrDeviceUsers.effectiveTo),
+            ),
+          );
+      }
+    }
+    if (branchChanged && e.userId != null && next.branchId != null) {
       const linkedUserId = e.userId;
-      await tx.update(users).set({ branchId: next.branchId }).where(eq(users.id, linkedUserId));
+      await tx
+        .update(users)
+        .set({ branchId: next.branchId, sessionsValidFrom: new Date() })
+        .where(eq(users.id, linkedUserId));
       invalidateAuthSessionCache(linkedUserId);
       enqueuePostCommit(tx, () => {
         invalidateAuthSessionCache(linkedUserId);

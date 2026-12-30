@@ -12,10 +12,12 @@ import {
   type TenderBreakdownLeg,
 } from "@shared/tenderBreakdown";
 import { formatArabicMoneyWords } from "@shared/tafqit";
+import { balanceDirectionLabel } from "@shared/balanceTrail";
+import { sanitizePrintAttachmentImageSrc } from "@shared/printDesignConfig";
 import { printDoc, type PrintDoc, type PrintResult } from "./print";
 import { BRAND, CO, fmt, type PrintWindowOptions } from "./brand";
 import { printVoucherV2, type VoucherV2Data } from "./printTemplatesV2";
-import { qrCodeSvg } from "./qr";
+import { qrCodeSvgSync } from "./qr";
 import type { DocHeaderBarcode } from "./docHtml";
 import { fmtBaghdadDateTime } from "@/lib/date";
 import { D } from "@/lib/money";
@@ -145,6 +147,17 @@ function buildVoucherSplitLegRows(
   });
 }
 
+function formatThermalPartyBalance(
+  value: string | number,
+  partyType: VoucherPrintData["partyType"],
+): string {
+  const dec = D(value);
+  const absFormatted = `${fmt(dec.abs().toFixed(2))} د.ع`;
+  if (dec.abs().lt("0.01")) return `${absFormatted} (خالص)`;
+  const kind = partyType === "SUPPLIER" ? "SUPPLIER" : "CUSTOMER";
+  return `${absFormatted} (${balanceDirectionLabel(kind, dec)})`;
+}
+
 export function buildVoucherReceiptDoc(d: VoucherPrintData): PrintDoc {
   const title = d.direction === "IN" ? "سند قبض" : "سند صرف";
   const isReversed = d.status === "REVERSED";
@@ -178,11 +191,16 @@ export function buildVoucherReceiptDoc(d: VoucherPrintData): PrintDoc {
   if (d.branchName) meta.push(`الفرع: ${d.branchName}`);
   if (d.categoryName) meta.push(`الفئة: ${d.categoryName}`);
   meta.push(`الطرف: ${d.partyTypeLabel} — ${d.partyName}`);
-  if (d.partyBalanceBefore != null) meta.push(`الرصيد قبل السند: ${String(d.partyBalanceBefore)}`);
+  const partyKind = inferPartyTypeFromPrintData(d);
+  if (d.partyBalanceBefore != null) {
+    meta.push(`الرصيد قبل السند: ${formatThermalPartyBalance(d.partyBalanceBefore, partyKind)}`);
+  }
   if (d.partyBalance && d.partyBalanceBefore == null && d.partyBalanceAfter == null) {
     meta.push(`رصيد الطرف: ${d.partyBalance}`);
   }
-  if (d.partyBalanceAfter != null) meta.push(`الرصيد بعد السند: ${String(d.partyBalanceAfter)}`);
+  if (d.partyBalanceAfter != null) {
+    meta.push(`الرصيد بعد السند: ${formatThermalPartyBalance(d.partyBalanceAfter, partyKind)}`);
+  }
   if (d.relatedInvoiceNumber) meta.push(`الفاتورة المرتبطة: ${d.relatedInvoiceNumber}`);
   if (d.counterpartyName && d.counterpartyName !== d.partyName) {
     meta.push(`اسم المستفيد: ${d.counterpartyName}`);
@@ -198,14 +216,14 @@ export function buildVoucherReceiptDoc(d: VoucherPrintData): PrintDoc {
   meta.push(`الحالة: ${statusLabel}`);
 
   const totals: { label: string; value: string; emphasize?: boolean }[] = [
-    { label: "المبلغ (IQD)", value: d.amount, emphasize: true },
+    { label: "المبلغ (د.ع)", value: d.amount, emphasize: true },
     { label: "تفقيط المبلغ", value: formatArabicMoneyWords(amountClean) },
     { label: "طريقة الدفع", value: resolvedMethodLabel },
   ];
   if (d.referenceNumber) totals.push({ label: "الرقم المرجعي", value: d.referenceNumber });
   if (d.checkNumber) totals.push({ label: "رقم الصك", value: d.checkNumber });
-  if (d.cardLastFour) totals.push({ label: "البطاقة xxxx", value: d.cardLastFour });
-  if (d.signatureHash) totals.push({ label: "بصمة #", value: shortHash(d.signatureHash) });
+  if (d.cardLastFour) totals.push({ label: "بطاقة تنتهي بـ", value: d.cardLastFour });
+  if (d.signatureHash) totals.push({ label: "بصمة التحقق", value: shortHash(d.signatureHash) });
 
   const explicitBarcode =
     d.barcode === false
@@ -255,8 +273,8 @@ export async function printVoucherReceipt(
 
 export async function voucherPrintToV2Data(d: VoucherPrintData): Promise<VoucherV2Data> {
   const refNumber = d.referenceNumber
-    || (d.checkNumber ? `CHQ-${d.checkNumber}` : null)
-    || (d.cardLastFour ? `xxxx ${d.cardLastFour}` : null);
+    || (d.checkNumber ? `صك #${d.checkNumber}` : null)
+    || (d.cardLastFour ? `بطاقة تنتهي بـ ${d.cardLastFour}` : null);
 
   const isReversed = d.status === 'REVERSED';
   const isIncomplete = Boolean(d.status && d.status !== 'COMPLETED' && !isReversed);
@@ -280,12 +298,10 @@ export async function voucherPrintToV2Data(d: VoucherPrintData): Promise<Voucher
     const qrPayload = d.signatureHash
       ? `VCH:${d.voucherNumber}|H:${shortHash(d.signatureHash)}`
       : `VCH:${d.voucherNumber}`;
-    qrSvg = await qrCodeSvg(qrPayload, { size: 90, margin: 1 });
+    qrSvg = qrCodeSvgSync(qrPayload, { size: 90, margin: 1 }) || null;
   } catch { /* تدهور سلس */ }
 
-  const attachmentImageUrl = d.attachmentUrl && /^data:image\//.test(d.attachmentUrl)
-    ? d.attachmentUrl
-    : null;
+  const attachmentImageUrl = sanitizePrintAttachmentImageSrc(d.attachmentUrl ?? "") || null;
 
   const activeLegs = (d.payments ?? []).filter((leg) => D(leg.amount ?? 0).gt(0));
   const legSummary = activeLegs.length > 0 ? summarizeTenderLegs(activeLegs) : null;
@@ -333,16 +349,11 @@ export async function voucherPrintToV2Data(d: VoucherPrintData): Promise<Voucher
   };
 }
 
-/** بناء HTML سند بحجم A4 (هوية الشركة كاملة) — يفتح نافذة طباعة المتصفّح. */
-export async function printVoucherA4(d: VoucherPrintData): Promise<boolean> {
-  return printVoucherV2(await voucherPrintToV2Data(d));
-}
-
-/** اختيار المسار حسب الرَغبة: thermal (الافتراضي للمَنفذ) أو A4 (للأرشَفة). */
-export async function printVoucherSmart(
+/** بناء HTML سند بحجم A4 (هوية الشركة كاملة) — متزامن عبر qrCodeSvgSync أو يستهلك النافذة المحجوزة دون فتح نافذة مزدوجة. */
+export async function printVoucherA4(
   d: VoucherPrintData,
-  mode: "thermal" | "a4" = "thermal",
-): Promise<{ via: "server" | "thermal" | "browser" } | { ok: boolean }> {
-  if (mode === "a4") return { ok: await printVoucherA4(d) };
-  return printVoucherReceipt(d);
+  options?: PrintWindowOptions,
+): Promise<boolean> {
+  const v2 = await voucherPrintToV2Data(d);
+  return options ? printVoucherV2(v2, options) : printVoucherV2(v2);
 }

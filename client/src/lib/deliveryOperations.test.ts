@@ -1,11 +1,16 @@
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { CompanyStatementImport } from "@/components/delivery/CompanyStatementImport";
 import {
+  canonicalizeStatementHeader,
   filterOperationalRows,
   mergeDisplayedSelection,
   manifestCanPrint,
   previewStatementImport,
   readStatementImportFile,
   selectedShipmentRemittance,
+  sumStatementDeclaredFees,
 } from "./deliveryOperations";
 
 const candidates = [
@@ -113,7 +118,7 @@ describe("company statement preview", () => {
     expect(preview([{ consignmentId: 2, collectedAmount: "21" }])[0].verdict).not.toBe("READY");
     expect(preview([{ consignmentId: 2, collectedAmount: "20" }])[0].verdict).toBe("READY");
   });
-  it("resolves exact IDs/tracking, preserves leading zeros and exact full Decimal amounts", () => {
+  it("resolves exact IDs/tracking, tolerates leading zeros bidirectionally with Tier 1 exact priority, and accepts safe numeric integer cells", () => {
     expect(
       preview([{ externalTrackingRef: "00111", collectedAmount: "١٠٠٫١٠" }])[0],
     ).toMatchObject({
@@ -122,16 +127,55 @@ describe("company statement preview", () => {
       collectedAmount: "100.10",
     });
     expect(
+      preview([{ externalTrackingRef: "111", collectedAmount: "100.10" }])[0],
+    ).toMatchObject({
+      verdict: "READY",
+      candidate: { id: 1 },
+      collectedAmount: "100.10",
+    });
+    expect(
+      preview([{ externalTrackingRef: 111, collectedAmount: "100.10" }])[0],
+    ).toMatchObject({
+      verdict: "READY",
+      candidate: { id: 1 },
+      collectedAmount: "100.10",
+    });
+    // Tier 1 exact match beats Tier 2 leading-zero-stripped match when both exist
+    const tieredCandidates = [
+      { ...candidates[0], id: 1, externalTrackingRef: "0468286", codAmount: "50" },
+      { ...candidates[1], id: 2, externalTrackingRef: "468286", codAmount: "60" },
+    ];
+    expect(
+      previewStatementImport(
+        [{ externalTrackingRef: "0468286", collectedAmount: "50" }],
+        tieredCandidates,
+        7,
+        new Set(),
+      )[0],
+    ).toMatchObject({ verdict: "READY", candidate: { id: 1 } });
+    expect(
+      previewStatementImport(
+        [{ externalTrackingRef: "468286", collectedAmount: "60" }],
+        tieredCandidates,
+        7,
+        new Set(),
+      )[0],
+    ).toMatchObject({ verdict: "READY", candidate: { id: 2 } });
+    expect(
+      previewStatementImport(
+        [{ externalTrackingRef: "00468286", collectedAmount: "50" }],
+        tieredCandidates,
+        7,
+        new Set(),
+      )[0].verdict,
+    ).toBe("AMBIGUOUS");
+    expect(
       preview([{ consignmentId: 2, collectedAmount: "0" }])[0],
     ).toMatchObject({ verdict: "READY", allocations: [{ consignmentId: 2, collectedAmount: "0.00" }] });
-    expect(
-      preview([{ externalTrackingRef: "111", collectedAmount: "1" }])[0]
-        .verdict,
-    ).toBe("UNMATCHED");
     expect(preview([{ consignmentId: 1, collectedAmount: ".5" }])[0].verdict).toBe("READY");
   });
-  it("never interprets file references as scanner HID keys or AIM barcode prefixes", () => {
-    for (const tracking of ["ش", "]C1123", "00123"]) {
+  it("never interprets file references as scanner HID keys or AIM barcode prefixes, and rejects unsafe non-integer tracking values", () => {
+    for (const tracking of ["ش", "]C1123"]) {
       expect(
         previewStatementImport(
           [{ externalTrackingRef: tracking, collectedAmount: "1" }],
@@ -147,8 +191,18 @@ describe("company statement preview", () => {
       ).toBe("UNMATCHED");
     }
     expect(
-      preview([{ externalTrackingRef: 111, collectedAmount: "1" }])[0].verdict,
-    ).toBe("INVALID_REFERENCE");
+      previewStatementImport(
+        [{ externalTrackingRef: "BG-0468286", collectedAmount: "100.10" }],
+        [{ ...candidates[0], externalTrackingRef: "BG-468286" }],
+        7,
+        new Set(),
+      )[0].verdict,
+    ).toBe("READY");
+    for (const badRef of [111.5, -1, Number.NaN, Number.MAX_SAFE_INTEGER + 1, true]) {
+      expect(
+        preview([{ externalTrackingRef: badRef, collectedAmount: "1" }])[0].verdict,
+      ).toBe("INVALID_REFERENCE");
+    }
   });
   it("discloses wrong-party, missing, conflicting, ambiguous and already selected identities", () => {
     expect(
@@ -266,14 +320,15 @@ describe("strict company statement file reader", () => {
       await expect(readStatementImportFile(csv(source))).rejects.toThrow();
     }
   });
-  it("preserves XLSX textual tracking and refuses numeric tracking despite zero-padded display", async () => {
+  it("accepts XLSX textual and numeric integer tracking cells while rejecting fractional numeric tracking", async () => {
     const ExcelJS = (await import("exceljs")).default;
     const workbook = new ExcelJS.Workbook(),
       sheet = workbook.addWorksheet("Statement");
     sheet.addRow(["externalTrackingRef", "collectedAmount"]);
-    sheet.addRow(["00111", 100.1]);
-    sheet.addRow([111, 1]);
-    sheet.getCell("A3").numFmt = "00000";
+    sheet.addRow([111, 100.1]);
+    sheet.getCell("A2").numFmt = "00000";
+    sheet.addRow(["0222", 20]);
+    sheet.addRow([222.5, 20]);
     const bytes = await workbook.xlsx.writeBuffer();
     const parsed = await readStatementImportFile({
       name: "statement.xlsx",
@@ -283,7 +338,26 @@ describe("strict company statement file reader", () => {
       previewStatementImport(parsed.rows, candidates, 7, new Set()).map(
         (row) => row.verdict,
       ),
-    ).toEqual(["READY", "INVALID_REFERENCE"]);
+    ).toEqual(["READY", "READY", "INVALID_REFERENCE"]);
+  });
+  it("maps Arabic column headers and sums declaredFee across READY rows only", async () => {
+    const sheet = await readStatementImportFile(
+      csv("رقم التتبع,المبلغ المحصل,أجرة التوصيل\n0111,100.10,5000\n0222,20,-4000\n999999,50,3000\n"),
+    );
+    expect(canonicalizeStatementHeader("رقم البوليصة")).toBe("externalTrackingRef");
+    expect(canonicalizeStatementHeader("أجرة الشركة")).toBe("deliveryFee");
+    const res = previewStatementImport(sheet.rows, candidates, 7, new Set());
+    expect(res.map((r) => r.verdict)).toEqual(["READY", "READY", "UNMATCHED"]);
+    expect(sumStatementDeclaredFees(res)).toBe("9000.00");
+    expect(sumStatementDeclaredFees([{ verdict: "READY", declaredFee: null }])).toBeNull();
+
+    const malformedFee = previewStatementImport(
+      [{ externalTrackingRef: "0111", collectedAmount: "100.10", deliveryFee: "5,000" }],
+      candidates,
+      7,
+      new Set(),
+    );
+    expect(malformedFee[0]?.verdict).toBe("INVALID_AMOUNT");
   });
   it("rejects XLSX formula identities even when a cached result could match", async () => {
     const ExcelJS = (await import("exceljs")).default;
@@ -298,5 +372,136 @@ describe("strict company statement file reader", () => {
         arrayBuffer: async () => bytes,
       } as File),
     ).rejects.toThrow();
+  });
+
+  it("unwraps XLSX formula/richText cells on amount/fee/net/status columns and tolerates leading zeros on invoice/order refs", async () => {
+    const ExcelJS = (await import("exceljs")).default;
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet("Statement");
+    sheet.addRow([
+      "invoiceNumber",
+      "collectedAmount",
+      "deliveryFee",
+      "netAmount",
+      "status",
+    ]);
+    sheet.addRow([
+      "00105",
+      { formula: "100.10", result: 100.1 },
+      { formula: "5", result: 5 },
+      { formula: "B2-C2", result: 95.1 },
+      { richText: [{ text: "تم " }, { text: "التسليم" }] },
+    ]);
+    const bytes = await workbook.xlsx.writeBuffer();
+    const parsed = await readStatementImportFile({
+      name: "statement.xlsx",
+      arrayBuffer: async () => bytes,
+    } as File);
+    const enrichedCandidates = [
+      { ...candidates[0], invoiceNumber: "INV-105", orderNumber: "ORD-42" },
+      { ...candidates[1], invoiceNumber: "INV-206", orderNumber: "ORD-99" },
+    ];
+    const res = previewStatementImport(
+      parsed.rows,
+      enrichedCandidates,
+      7,
+      new Set(),
+    );
+    expect(res[0]).toMatchObject({
+      verdict: "READY",
+      candidate: { id: 1 },
+      collectedAmount: "100.10",
+      declaredFee: "5.00",
+      declaredNet: "95.10",
+      declaredStatus: "تم التسليم",
+    });
+
+    const orderMatch = previewStatementImport(
+      [{ orderNumber: "00099", collectedAmount: "20" }],
+      enrichedCandidates,
+      7,
+      new Set(),
+    );
+    expect(orderMatch[0]).toMatchObject({
+      verdict: "READY",
+      candidate: { id: 2 },
+      collectedAmount: "20.00",
+    });
+
+    expect(canonicalizeStatementHeader("رقم البوليصة / التتبع")).toBe("externalTrackingRef");
+    expect(canonicalizeStatementHeader("المبلغ المحصّل")).toBe("collectedAmount");
+    expect(canonicalizeStatementHeader("أجرة التوصيل")).toBe("deliveryFee");
+    expect(canonicalizeStatementHeader("أجور الشركة")).toBe("deliveryFee");
+    expect(canonicalizeStatementHeader("أجرة الكشف")).toBe("deliveryFee");
+  });
+
+  it("renders CompanyStatementImport helper copy and missing-header errors in pure Iraqi Arabic without raw camelCase identifiers, and strips RTL bidi marks", async () => {
+    const html = renderToStaticMarkup(
+      React.createElement(CompanyStatementImport, {
+        partyId: 7,
+        candidates,
+        selectedIds: [],
+        disabled: false,
+        onApply: () => {},
+      }),
+    );
+    expect(html).toContain("رقم البوليصة / التتبع");
+    expect(html).toContain("المبلغ المحصّل");
+    expect(html).toContain("أجرة التوصيل");
+    for (const rawId of [
+      "collectedAmount",
+      "externalTrackingRef",
+      "deliveryFee",
+      "consignmentId",
+      "invoiceNumber",
+      "orderNumber",
+      "partyId",
+      "netAmount",
+    ]) {
+      expect(html).not.toContain(rawId);
+    }
+
+    let missingHeaderMessage = "";
+    try {
+      await readStatementImportFile(csv("الزبون,المحافظة\nأحمد,بغداد\n"));
+    } catch (err) {
+      missingHeaderMessage = err instanceof Error ? err.message : String(err);
+    }
+    expect(missingHeaderMessage).toContain("المبلغ المحصّل");
+    expect(missingHeaderMessage).toContain("رقم البوليصة / التتبع");
+    for (const rawId of [
+      "collectedAmount",
+      "externalTrackingRef",
+      "deliveryFee",
+      "consignmentId",
+      "invoiceNumber",
+      "orderNumber",
+    ]) {
+      expect(missingHeaderMessage).not.toContain(rawId);
+    }
+
+    await expect(
+      readStatementImportFile(csv("\u200f,المبلغ المحصّل\n0111,100.10\n")),
+    ).rejects.toThrow("ترويسات الأعمدة يجب أن تكون نصوصاً غير فارغة");
+
+    const bidiSheet = await readStatementImportFile(
+      csv(
+        "\u200fرقم البوليصة \u200e/ التتبع,\u200fالمبلغ المحصّل,\u200fأجور الشركة\n\u200eبغداد-0468286,\u200e100.10,5000\u200f\n",
+      ),
+    );
+    const arabicPrefixedCandidate = [
+      { ...candidates[0], externalTrackingRef: "بغداد-468286" },
+    ];
+    const bidiPreview = previewStatementImport(
+      bidiSheet.rows,
+      arabicPrefixedCandidate,
+      7,
+      new Set(),
+    );
+    expect(bidiPreview[0]).toMatchObject({
+      verdict: "READY",
+      collectedAmount: "100.10",
+      declaredFee: "5000.00",
+    });
   });
 });

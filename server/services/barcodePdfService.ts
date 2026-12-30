@@ -205,6 +205,23 @@ function drawAr(
   }
 }
 
+function measureRtlWidth(font: PDFFont, text: string, size: number): number {
+  return layoutRtlBidiSegments(text).reduce(
+    (sum, p) => sum + (p.text ? font.widthOfTextAtSize(p.text, size) : 0),
+    0,
+  );
+}
+
+function ellipsizeRtl(font: PDFFont, text: string, size: number, maxWidth: number): string {
+  if (maxWidth <= 0) return "";
+  let s = text.trim();
+  if (measureRtlWidth(font, s, size) <= maxWidth) return s;
+  while (s.length > 1 && measureRtlWidth(font, `${s}…`, size) > maxWidth) {
+    s = s.slice(0, -1).trimEnd();
+  }
+  return `${s}…`;
+}
+
 function drawArCentered(
   pg: PDFPage,
   font: PDFFont,
@@ -215,8 +232,7 @@ function drawArCentered(
   color = BLACK,
   bold = false,
 ) {
-  const parts = layoutRtlBidiSegments(text);
-  const width = parts.reduce((sum, p) => sum + (p.text ? font.widthOfTextAtSize(p.text, size) : 0), 0);
+  const width = measureRtlWidth(font, text, size);
   drawAr(pg, font, text, centerX + width / 2, yy, size, color, bold);
 }
 
@@ -284,21 +300,24 @@ function renderSingleLabel(
   const barcodeData = calculateBarcodeBars(input.barcode);
   const centerX = ox + w / 2;
 
-  // 1. أعلى الملصق: اسم المنتج (ديناميكي الحجم لمنع الاقتطاع)
+  // 1. أعلى الملصق: اسم المنتج (ديناميكي الحجم مع اقتطاع بنقاط لمنع تجاوز الحدود)
   const allowName = input.showName !== false;
   const allowPrice = input.showPrice !== false;
-  const name = allowName ? (input.productName || "").trim() : "";
-  const maxTitleWidth = w - 12; // هوامش جانبية 6pt
+  const rawName = allowName ? (input.productName || "").trim() : "";
+  const maxTitleWidth = Math.max(20, w - 12); // هوامش جانبية 6pt
 
   let titleFontSize = h >= 100 ? 10 : h >= 80 ? 8.5 : 7.5;
+  let titleY = oy + h - titleFontSize - (h >= 100 ? 7 : 5);
+  let name = rawName;
   if (name) {
     while (
       titleFontSize > 6 &&
-      ctx.cairo.widthOfTextAtSize(name, titleFontSize) > maxTitleWidth
+      measureRtlWidth(ctx.cairo, name, titleFontSize) > maxTitleWidth
     ) {
       titleFontSize -= 0.5;
     }
-    const titleY = oy + h - titleFontSize - (h >= 100 ? 7 : 5);
+    name = ellipsizeRtl(ctx.cairo, name, titleFontSize, maxTitleWidth);
+    titleY = oy + h - titleFontSize - (h >= 100 ? 7 : 5);
     drawArCentered(
       pg,
       ctx.cairo,
@@ -316,7 +335,7 @@ function renderSingleLabel(
   const brand = allowName ? (input.brand || "").trim() : "";
   const modelName = allowName ? (input.modelName || "").trim() : "";
   const sku = allowName ? (input.sku || "").trim() : "";
-  const extraLine = [
+  const rawExtraLine = [
     unit && unit !== "قطعة" ? `الوحدة: ${unit}` : null,
     brand ? `الماركة: ${brand}` : null,
     modelName ? `الموديل: ${modelName}` : null,
@@ -325,30 +344,81 @@ function renderSingleLabel(
     .filter(Boolean)
     .join("  ·  ");
 
-  let subY = oy + h - titleFontSize - (h >= 100 ? 19 : 14);
-  if (extraLine && h >= 80) {
+  const subY = oy + h - titleFontSize - (h >= 100 ? 19 : 14);
+  const showExtraLine = Boolean(rawExtraLine && h >= 80);
+  if (showExtraLine) {
+    let subFontSize = 6;
+    while (subFontSize > 4.5 && measureRtlWidth(ctx.cairo, rawExtraLine, subFontSize) > maxTitleWidth) {
+      subFontSize -= 0.5;
+    }
+    const extraLine = ellipsizeRtl(ctx.cairo, rawExtraLine, subFontSize, maxTitleWidth);
     drawArCentered(
       pg,
       ctx.cairo,
       extraLine,
       centerX,
       subY,
-      6,
+      subFontSize,
       GRAY_MUTED,
       false,
     );
   }
 
-  // 2. وسط الملصق: الباركود المتجهي
-  // حساب عرض الموديول لملء ~78-85% من عرض الملصق مع صون مناطق الهدوء
+  // 2. تجهيز قياسات التذييل وأرقام HRI قبل حساب موضع القضبان لمنع أي تداخل عمودي
+  const footerY = oy + 4;
+  const priceVal = allowPrice && input.retailPrice ? String(input.retailPrice).trim() : "";
+  let priceText = "";
+  let priceFontSize = 0;
+  let priceWidth = 0;
+  if (priceVal && priceVal !== "0") {
+    const numPrice = Number(priceVal.replace(/[^0-9.]/g, ""));
+    const formattedPrice =
+      !isNaN(numPrice) && numPrice > 0
+        ? `${numPrice.toLocaleString("en-US")} د.ع`
+        : `${priceVal} د.ع`;
+    priceText = `السعر: ${formattedPrice}`;
+    priceFontSize = 6.5;
+    while (priceFontSize > 5 && measureRtlWidth(ctx.cairo, priceText, priceFontSize) > maxTitleWidth) {
+      priceFontSize -= 0.5;
+    }
+    priceWidth = measureRtlWidth(ctx.cairo, priceText, priceFontSize);
+  }
+
+  const fullCompanyLabel = CO.sub || "الرؤية العربية";
+  const shortCompanyLabel = CO.short || "مكتبة العربية";
+  const companyFontSize = 5.8;
+  const minGap = priceWidth > 0 ? 16 : 12;
+  let companyLabel: string | null = fullCompanyLabel;
+  if (priceWidth > 0 && w < 100) {
+    companyLabel = null;
+  } else if (measureRtlWidth(ctx.cairo, fullCompanyLabel, companyFontSize) + priceWidth + minGap > w) {
+    if (measureRtlWidth(ctx.cairo, shortCompanyLabel, companyFontSize) + priceWidth + minGap <= w) {
+      companyLabel = shortCompanyLabel;
+    } else if (priceWidth > 0) {
+      companyLabel = null;
+    } else {
+      companyLabel = shortCompanyLabel;
+    }
+  }
+
+  // 3. أرقام الباركود المقروءة بشرياً (HRI) — تحجيم تلقائي لعرض الملصق (w - 8)
+  const hriText = barcodeData.hriFormatted;
+  let hriFontSize = h >= 100 ? 8 : 7.2;
+  const maxHriWidth = Math.max(20, w - 8);
+  while (hriFontSize > 4.5 && ctx.helvBold.widthOfTextAtSize(hriText, hriFontSize) > maxHriWidth) {
+    hriFontSize -= 0.4;
+  }
+
+  // 4. وسط الملصق: الباركود المتجهي بموضع barY ديناميكي يمنع التصادم مع التذييل أو العنوان
   const targetBarWidth = w * 0.82;
   const moduleWidth = targetBarWidth / barcodeData.totalWidth;
   const actualBarcodeWidth = barcodeData.totalWidth * moduleWidth;
   const barcodeStartX = ox + (w - actualBarcodeWidth) / 2;
 
-  // ارتفاع القضبان
-  const barHeight = Math.max(16, h * 0.35);
-  const barY = oy + (h >= 80 ? 22 : 18);
+  const footerFontMax = Math.max(priceFontSize, companyLabel ? companyFontSize : 0);
+  const barY = Math.max(oy + (h >= 80 ? 22 : 18), footerY + footerFontMax + hriFontSize + 5);
+  const maxBarTop = showExtraLine ? subY - 3 : name ? titleY - 3 : oy + h - 4;
+  const barHeight = Math.max(10, Math.min(Math.max(16, h * 0.35), maxBarTop - barY));
 
   for (const bar of barcodeData.bars) {
     pg.drawRectangle({
@@ -360,10 +430,7 @@ function renderSingleLabel(
     });
   }
 
-  // 3. أرقام الباركود المقروءة بشرياً (HRI) أسفل القضبان
-  const hriFontSize = h >= 100 ? 8 : 7.2;
   const hriY = barY - hriFontSize - 1.5;
-  const hriText = barcodeData.hriFormatted;
   const hriWidth = ctx.helvBold.widthOfTextAtSize(hriText, hriFontSize);
   pg.drawText(hriText, {
     x: centerX - hriWidth / 2,
@@ -373,50 +440,16 @@ function renderSingleLabel(
     color: BLACK,
   });
 
-  // 4. أسفل الملصق: السعر وهوية الشركة
-  const footerY = oy + 4;
-  const priceVal = allowPrice && input.retailPrice ? String(input.retailPrice).trim() : "";
-  let priceWidth = 0;
-  if (priceVal && priceVal !== "0") {
-    // تنسيق السعر بالأرقام اللاتينية مع د.ع
-    const numPrice = Number(priceVal.replace(/[^0-9.]/g, ""));
-    const formattedPrice =
-      !isNaN(numPrice) && numPrice > 0
-        ? `${numPrice.toLocaleString("en-US")} د.ع`
-        : `${priceVal} د.ع`;
-    const priceText = `السعر: ${formattedPrice}`;
-    let priceFontSize = 6.5;
-    while (priceFontSize > 5 && ctx.cairo.widthOfTextAtSize(priceText, priceFontSize) > w - 12) {
-      priceFontSize -= 0.5;
-    }
-    priceWidth = ctx.cairo.widthOfTextAtSize(priceText, priceFontSize);
-    // يمين
+  // 5. أسفل الملصق: السعر وهوية الشركة
+  if (priceText) {
     drawAr(pg, ctx.cairo, priceText, ox + w - 6, footerY, priceFontSize, GRAY_DARK, true);
-  }
-
-  // يسار أسفل: هوية المؤسسة (تُختصر أو تُحجب عند ضيق العرض لمنع التصادم الأفقي مع السعر)
-  const fullCompanyLabel = CO.sub || "الرؤية العربية";
-  const shortCompanyLabel = CO.short || "مكتبة العربية";
-  const companyFontSize = 5.8;
-  const minGap = priceWidth > 0 ? 16 : 12;
-  let companyLabel: string | null = fullCompanyLabel;
-  if (priceWidth > 0 && w < 100) {
-    companyLabel = null;
-  } else if (ctx.cairo.widthOfTextAtSize(fullCompanyLabel, companyFontSize) + priceWidth + minGap > w) {
-    if (ctx.cairo.widthOfTextAtSize(shortCompanyLabel, companyFontSize) + priceWidth + minGap <= w) {
-      companyLabel = shortCompanyLabel;
-    } else if (priceWidth > 0) {
-      companyLabel = null;
-    } else {
-      companyLabel = shortCompanyLabel;
-    }
   }
   if (companyLabel) {
     drawAr(
       pg,
       ctx.cairo,
       companyLabel,
-      ox + ctx.cairo.widthOfTextAtSize(companyLabel, companyFontSize) + 6,
+      ox + measureRtlWidth(ctx.cairo, companyLabel, companyFontSize) + 6,
       footerY,
       companyFontSize,
       GRAY_MUTED,
@@ -625,13 +658,21 @@ export async function generateBarcodeBatchPdf(
   const layout = input.layout ?? "individual_pages";
 
   if (layout === "a4_grid") {
-    // شبكة A4: 3 أعمدة × 8 صفوف = 24 ملصق لكل ورقة A4
+    // شبكة A4 ديناميكية تحترم widthMm/heightMm مع هامش أمان 20مم (50×30 ⇒ 3×8 = 24 ملصقاً لكل ورقة)
     const a4W = 210 * MM_TO_PT;
     const a4H = 297 * MM_TO_PT;
-    const cols = 3;
-    const rows = 8;
-    const labelWPt = 50 * MM_TO_PT;
-    const labelHPt = 30 * MM_TO_PT;
+    const labelWPt = Math.min(
+      a4W - 16 * MM_TO_PT,
+      (input.widthMm && input.widthMm >= 10 ? input.widthMm : 50) * MM_TO_PT,
+    );
+    const labelHPt = Math.min(
+      a4H - 16 * MM_TO_PT,
+      (input.heightMm && input.heightMm >= 10 ? input.heightMm : 30) * MM_TO_PT,
+    );
+    const minMarginPt = 20 * MM_TO_PT;
+    const cols = Math.max(1, Math.floor((a4W - 2 * minMarginPt) / labelWPt));
+    const rows = Math.max(1, Math.floor((a4H - 2 * minMarginPt) / labelHPt));
+    const perPage = cols * rows;
     const totalGridW = cols * labelWPt;
     const totalGridH = rows * labelHPt;
     const marginX = (a4W - totalGridW) / 2;
@@ -640,7 +681,7 @@ export async function generateBarcodeBatchPdf(
     let currentPage: PDFPage | null = null;
 
     for (let i = 0; i < expanded.length; i++) {
-      const idxOnPage = i % 24;
+      const idxOnPage = i % perPage;
       if (idxOnPage === 0) {
         currentPage = pdf.addPage([a4W, a4H]);
       }

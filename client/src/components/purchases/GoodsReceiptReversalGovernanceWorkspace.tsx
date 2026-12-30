@@ -301,7 +301,7 @@ export function GoodsReceiptReversalGovernanceWorkspace({
         </CardHeader>
         <CardContent className="space-y-3">
           <GovernanceRequestNotice>
-            عكس الاستلام يخرج مخزونا ادخل ويمحو التزام GRNI بعد اعتماد مستقل. وبعد اعتماد العكس على امر الشراء المؤكد يمكنك اعادة الاستلام المحكوم للكميات المتبقية او الغاء امر الشراء من شاشة الامر.
+            عكس الاستلام يخرج مخزونا ادخل ويمحو التزام الاستلام غير المفوّتر بعد اعتماد مستقل. وبعد اعتماد العكس على امر الشراء المؤكد يمكنك اعادة الاستلام المحكوم للكميات المتبقية او الغاء امر الشراء من شاشة الامر.
           </GovernanceRequestNotice>
           {documentsError ? (
             <p role="alert" className="text-sm text-destructive">
@@ -405,7 +405,7 @@ export function GoodsReceiptReversalGovernanceWorkspace({
                 ) : null}
                 {(detailAccountingLinks?.length ?? 0) > 0 ? (
                   <div className="mt-2 border-t pt-2 space-y-1 text-xs">
-                    <p className="font-semibold">روابط القيود المحاسبية (GRNI):</p>
+                    <p className="font-semibold">روابط القيود المحاسبية (الاستلام غير المفوّتر):</p>
                     {detailAccountingLinks!.map((lnk) => (
                       <div key={lnk.id} className="flex flex-wrap items-center justify-between gap-2 text-muted-foreground">
                         <span>{lnk.linkType === "GRNI_RECOGNITION" ? "ترحيل استلام" : lnk.linkType === "GRNI_REVERSAL" ? "عكس استلام" : "قيد شراء"}</span>
@@ -468,7 +468,7 @@ export function GoodsReceiptReversalGovernanceWorkspace({
               اعادة استلام البضاعة لامر الشراء {recreateTarget?.poNumber ?? `#${recreateTarget?.purchaseOrderId ?? ""}`}
             </DialogTitle>
             <DialogDescription>
-              ينشئ اذن استلام جديدا للكميات المتبقية على النسخة المعتمدة لامر الشراء بعد عكس الاستلام السابق، مع اثبات مخزون ووسيط GRNI ذريا.
+              ينشئ اذن استلام جديدا للكميات المتبقية على النسخة المعتمدة لامر الشراء بعد عكس الاستلام السابق، مع اثبات مخزون ووسيط الاستلام غير المفوّتر ذريا.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">

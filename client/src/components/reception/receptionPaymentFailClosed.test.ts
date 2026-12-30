@@ -33,14 +33,14 @@ describe("اشتقاق طرق القبض من السياسة في كل شاشا�
       "const preparation = await prepareReceptionSubmission({",
     );
     expect(reception).toMatch(/prepareReceptionSubmission\(\{[^}]*\bmethod\b/);
-    expect(reception).toContain("if (!preparation || !shift) return;");
+    expect(reception).toContain("if (!preparation || (!shift && !isShiftlessDigitalCredit)) return;");
     expect(
       reception.indexOf(
         "const preparation = await prepareReceptionSubmission({",
       ),
-    ).toBeLessThan(reception.indexOf("if (!preparation || !shift) return;"));
+    ).toBeLessThan(reception.indexOf("if (!preparation || (!shift && !isShiftlessDigitalCredit)) return;"));
     expect(
-      reception.indexOf("if (!preparation || !shift) return;"),
+      reception.indexOf("if (!preparation || (!shift && !isShiftlessDigitalCredit)) return;"),
     ).toBeLessThan(reception.indexOf("customerId = await ensureCustomerId()"));
     expect(
       submission.indexOf("if (!isPosPaymentMethodEnabled(String(method)))"),

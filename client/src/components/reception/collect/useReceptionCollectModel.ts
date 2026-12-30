@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RouterInputs } from "@/lib/trpc";
-import { D, moneyInput, round2 } from "@/lib/money";
+import { D, round2 } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
 import { useOperationPermission } from "@/hooks/useOperationPermission";
@@ -12,8 +12,6 @@ import {
   statementQueueRemaining,
   shipmentStatementCandidates,
   statementClaimSnapshot,
-  statementShipmentFees,
-  parseStatementAmount,
   type StatementDecision,
   type CompanyStatementQueueCandidate,
 } from "@/components/delivery/companyStatementQueue";
@@ -23,13 +21,18 @@ import {
   type SelectedCourierShipment,
 } from "@/lib/deliveryOperations";
 import type { WorkflowScanPreview } from "@shared/deliveryWorkflow";
-import type {
-  FinancialRetry,
-  LegacyCodCandidate,
-  PartialCollectionPreview,
-  PartyObligation,
-  PendingCustomerCollectionState,
-  ReceptionCollectSectionProps,
+import {
+  computeCompanyStatementSelectionTotals,
+  isStatementRowConfirmable,
+  mergeCollectPartiesWithObligations,
+  type DeliveryPartyRow,
+  type FinancialRetry,
+  type LegacyCodCandidate,
+  type OpenConsignmentRow,
+  type PartialCollectionPreview,
+  type PartyObligation,
+  type PendingCustomerCollectionState,
+  type ReceptionCollectSectionProps,
 } from "./collectTypesAndHelpers";
 import { useCollectBarcodeScanner } from "./useCollectBarcodeScanner";
 import { useCollectMutations } from "./useCollectMutations";
@@ -135,7 +138,7 @@ export function useReceptionCollectModel(props: ReceptionCollectSectionProps) {
     [selectedPartyId],
   );
 
-  const partiesQ = trpc.delivery.listParties.useQuery({ activeOnly: true }, { staleTime: 60_000 });
+  const partiesQ = trpc.delivery.listParties.useQuery({ activeOnly: false }, { staleTime: 60_000 });
   const obligationsQ = trpc.delivery.obligations.useQuery({ branchId }, { staleTime: 10_000, refetchInterval: false });
   const openConsQ = trpc.delivery.openConsignments.useInfiniteQuery(
     { partyId: selectedPartyId ?? 0, branchId, limit: 500 },
@@ -153,10 +156,15 @@ export function useReceptionCollectModel(props: ReceptionCollectSectionProps) {
   );
   const legacyCandidates = (legacyCandidatesQ.data ?? []) as LegacyCodCandidate[];
 
+  const mergedParties = useMemo<DeliveryPartyRow[]>(
+    () => mergeCollectPartiesWithObligations(partiesQ.data, obligationsQ.data, selectedPartyId),
+    [obligationsQ.data, partiesQ.data, selectedPartyId],
+  );
+
   const selectedParty = (obligationsQ.data ?? []).find((p: PartyObligation) => p.partyId === selectedPartyId);
-  const partyInfo = (partiesQ.data ?? []).find((p) => p.id === selectedPartyId);
-  const isCompany = partyInfo?.partyType === "COMPANY";
-  const allCollectParties = (partiesQ.data ?? []).filter((party) => party.branchId == null || party.branchId === branchId);
+  const partyInfo = mergedParties.find((p) => p.id === selectedPartyId);
+  const isCompany = (partyInfo?.partyType ?? selectedParty?.partyType) === "COMPANY";
+  const allCollectParties = mergedParties.filter((party) => party.branchId == null || party.branchId === branchId);
   const collectIndividualCouriers = allCollectParties.filter((p) => p.partyType === "INDIVIDUAL");
   const collectCompanyCouriers = allCollectParties.filter((p) => p.partyType === "COMPANY");
   const totalObligation = selectedParty ? round2(D(selectedParty.codDueTotal ?? "0")).toNumber() : 0;
@@ -169,19 +177,13 @@ export function useReceptionCollectModel(props: ReceptionCollectSectionProps) {
     Boolean(openConsQ.isLoading) || Boolean(openConsQ.isFetching) || Boolean(openConsQ.hasNextPage) ||
     Boolean(openConsQ.isFetchingNextPage) || Boolean(openConsQ.isError);
 
+  const isStatementConfirmable = useCallback(isStatementRowConfirmable, []);
+
   useEffect(() => {
     if (!pendingCompanySelection || selectedPartyId !== pendingCompanySelection.partyId || openConsStillLoading) return;
     const available = (openConsQ.data?.pages ?? [])
       .flatMap((page) => page.rows)
-      .filter(
-        (row) =>
-          pendingCompanySelection.ids.includes(row.id) &&
-          row.sourceType !== "AFTERCARE_EXECUTION" &&
-          ((row.parcelStatus === "DELIVERED" && (row.moneyStatus === "UNSETTLED" || row.moneyStatus === "PARTIAL")) ||
-            (row.status === "DISPATCHED" && row.returnDeclaredAt == null && row.parcelStatus !== "CANCELLED" &&
-              row.parcelStatus !== "RETURNED" &&
-              (row.moneyStatus === "UNSETTLED" || row.moneyStatus === "PARTIAL" || row.moneyStatus === "NOT_APPLICABLE"))),
-      );
+      .filter((row) => pendingCompanySelection.ids.includes(row.id) && isStatementConfirmable(row));
     if (!available.length) {
       acceptedGroups.current.delete(pendingCompanySelection.groupKey);
       notify.err("لم تظهر فواتير الشحنة المفتوحة؛ حدّث قائمة الشركة وأعد المسح");
@@ -199,17 +201,9 @@ export function useReceptionCollectModel(props: ReceptionCollectSectionProps) {
       setStatementQueueIds((cur) => Array.from(new Set([...cur, ...available.map((row) => row.id)])));
     }
     setPendingCompanySelection(null);
-  }, [pendingCompanySelection, selectedPartyId, openConsStillLoading, openConsQ.data, selectedStatementLines]);
+  }, [pendingCompanySelection, selectedPartyId, openConsStillLoading, openConsQ.data, selectedStatementLines, isStatementConfirmable]);
 
-  const statementRows = openRows
-    .filter((row) => row.sourceType !== "AFTERCARE_EXECUTION")
-    .filter(
-      (row) =>
-        (row.parcelStatus === "DELIVERED" && (row.moneyStatus === "UNSETTLED" || row.moneyStatus === "PARTIAL")) ||
-        (row.status === "DISPATCHED" && row.returnDeclaredAt == null && row.parcelStatus !== "CANCELLED" &&
-          row.parcelStatus !== "RETURNED" &&
-          (row.moneyStatus === "UNSETTLED" || row.moneyStatus === "PARTIAL" || row.moneyStatus === "NOT_APPLICABLE")),
-    );
+  const statementRows = openRows.filter(isStatementConfirmable);
   const displayedStatementRows = filterOperationalRows(statementRows, parcelFilter);
   const displayedStatementGroups = Array.from(
     new Map(displayedStatementRows.flatMap((row) => shipmentStatementCandidates(statementRows, row.id)).map((row) => [row.id, row])).values(),
@@ -246,26 +240,26 @@ export function useReceptionCollectModel(props: ReceptionCollectSectionProps) {
   );
   const remittableTotal = round2(remittableRows.reduce((sum, r) => sum.plus(D(r.cashInCourierCustody ?? "0")), D(0))).toNumber();
 
+  const partyDefaultFee = (partyInfo as { defaultFee?: string | number | null } | undefined)?.defaultFee ?? null;
   const statementSelectedRows = statementRows.filter((r) => selectedStatementLines[r.id]);
-  const statementFeePreview = statementShipmentFees(statementSelectedRows, statementAmounts);
-  const statementFeeBlocked = statementSelectedRows.some((row) => row.feeWithholdingBlocked) || statementFeePreview.insufficient;
-  const statementExpectedTotal = statementSelectedRows.reduce(
-    (sum, row) => sum.plus(statementQueueRemaining(row as CompanyStatementQueueCandidate)),
-    D(0),
-  );
-  const statementSelectedCodTotal = statementSelectedRows.reduce(
-    (sum, row) => sum.plus(parseStatementAmount(statementAmounts[row.id]) ?? D(0)),
-    D(0),
-  );
-  const statementDeductionsNum = moneyInput(statementDeductions);
-  const statementAutomaticFees = statementFeePreview.total;
-  const statementFeeNeedsExplicit = statementFeePreview.needsExplicit && statementDeductionsNum.isZero();
-  const statementFeeMismatch =
-    !statementFeePreview.needsExplicit && statementDeductionsNum.gt(0) && !statementDeductionsNum.eq(statementAutomaticFees);
-  const statementNetRaw = statementSelectedCodTotal.minus(
-    statementDeductionsNum.gt(0) ? statementDeductionsNum : statementAutomaticFees,
-  );
-  const statementNetExpected = statementNetRaw.isNegative() ? D(0) : statementNetRaw;
+  const {
+    statementFeePreview,
+    statementFeeBlocked,
+    statementExpectedTotal,
+    statementSelectedCodTotal,
+    statementAutomaticFees,
+    statementDeductionsNum,
+    statementFeeNeedsExplicit,
+    statementFeeMismatch,
+    statementNetExpected,
+  } = computeCompanyStatementSelectionTotals({
+    selectedRows: statementSelectedRows as Array<OpenConsignmentRow & CompanyStatementQueueCandidate>,
+    statementAmounts,
+    statementDecisions,
+    statementDeductions,
+    partyDefaultFee,
+    useCommissionForSettlement: partyInfo?.useCommissionForSettlement,
+  });
 
   const muts = useCollectMutations({
     branchId, shiftId: shift?.id, selectedParty, partyInfo, acceptedGroups, remittanceRetry, statementRetry,
@@ -295,7 +289,7 @@ export function useReceptionCollectModel(props: ReceptionCollectSectionProps) {
   useWorkflowResetGuard(draftBusyRef.current);
 
   const scanner = useCollectBarcodeScanner({
-    branchId, scannedBarcode, onBarcodeConsumed, onOpenCharge, parties: partiesQ.data ?? [],
+    branchId, scannedBarcode, onBarcodeConsumed, onOpenCharge, parties: mergedParties,
     selectedPartyId, selectedCourierShipments, statementQueueIds, selectedStatementLines, returnedCustodyOnly,
     draftBusyRef, scanSequence, acceptedGroups, scanContextRef, switchCollectParty,
     setScanContext, setPartialCollection, setPendingCustomerCollection, setPendingCompanySelection,
@@ -306,8 +300,8 @@ export function useReceptionCollectModel(props: ReceptionCollectSectionProps) {
     branchId, shift, cashierName: me.data?.name ?? null, canReceiveCash, canReconcileLegacy,
     selectedPartyId, selectedParty, partyInfo, openRows, remittableRows, zeroCodFeeRows, statementRows, statementSelectedRows,
     openConsStillLoading, selectedCourierShipments, selectedStatementLines, statementAmounts, claimSnapshots,
-    statementDecisions, statementNumber, appendToStatement, statementNotes, statementFeeBlocked,
-    statementFeeNeedsExplicit, statementFeeMismatch, statementDeductionsNum, statementExpectedTotal,
+    statementDecisions, statementNumber, appendToStatement, statementDeductions, statementNotes, statementFeeBlocked,
+    statementFeeNeedsExplicit, statementFeeMismatch, statementDeductionsNum, statementAutomaticFees, statementExpectedTotal,
     statementSelectedCodTotal, statementNetExpected, remittanceTender, allowCashRounding, statementTender,
     pendingRemittance, pendingStatement,
     setPendingRemittance, setPendingStatement, scanSequence, remittanceRetry, statementRetry,
@@ -370,7 +364,7 @@ export function useReceptionCollectModel(props: ReceptionCollectSectionProps) {
     selectedParty, partyInfo, isCompany, collectIndividualCouriers, collectCompanyCouriers,
     totalObligation, inTransitAmount, shortfallOwed, feeDue, openRows, statementRows, displayedStatementRows,
     displayedStatementGroups, displayedOpenRows, releaseStatementGroupKeys, remittableRows, zeroCodFeeRows, remittableTotal,
-    statementSelectedRows, statementFeeBlocked, statementFeeNeedsExplicit, statementFeeMismatch,
+    statementSelectedRows, isStatementConfirmable, statementFeePreview, statementFeeBlocked, statementFeeNeedsExplicit, statementFeeMismatch,
     statementDeductionsNum, statementAutomaticFees, statementSelectedCodTotal, statementNetExpected,
     remittanceTender, setRemittanceTender, allowCashRounding, setAllowCashRounding,
     statementTender, setStatementTender, remitSessionNonce, statementSessionNonce,

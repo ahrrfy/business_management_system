@@ -28,7 +28,14 @@ export type SelfApprovalKind =
   | "hrSpotBonusApproval"
   | "hrLoanApproval"
   | "hrTransferApproval"
-  | "hrTerminationRecognition";
+  | "hrTerminationRecognition"
+  | "yearEndClose"
+  | "yearEndReopen"
+  | "missedDailyCountException"
+  | "zakatAssessment"
+  | "sadaqahMonthlyRun"
+  | "creditApproval"
+  | "exchangeUsdDeposit";
 
 export const SELF_APPROVAL_KIND_LABEL_AR: Record<SelfApprovalKind, string> = {
   voucher: "سند مالي",
@@ -55,4 +62,11 @@ export const SELF_APPROVAL_KIND_LABEL_AR: Record<SelfApprovalKind, string> = {
   hrLoanApproval: "اعتماد طلب سلفة",
   hrTransferApproval: "اعتماد نقل موظف",
   hrTerminationRecognition: "إثبات إنهاء خدمة",
+  yearEndClose: "إقفال سنة مالية",
+  yearEndReopen: "إعادة فتح سنة مالية",
+  missedDailyCountException: "استثناء جرد يومي فائت",
+  zakatAssessment: "اعتماد شهادة زكاة",
+  sadaqahMonthlyRun: "اعتماد مسيّر صدقة",
+  creditApproval: "استهلاك موافقة ائتمان",
+  exchangeUsdDeposit: "اعتماد إيداع دولار بالصيرفة",
 };

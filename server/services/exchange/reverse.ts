@@ -6,7 +6,7 @@ import { appErrorMessage } from "@shared/errors";
 import Decimal from "decimal.js";
 import { and, asc, eq, gt, inArray, sql } from "drizzle-orm";
 import { accountingEntries, exchangeHouses, exchangeTransactions, purchaseOrders, receipts, suppliers, supplierBookSettlementSources } from "../../../drizzle/schema";
-import type { Tx } from "../../db";
+import type { DB, Tx } from "../../db";
 import { adjustSupplierBalance, adjustSupplierBalanceUsd, postEntry } from "../ledgerService";
 import {
   createPostingIntent,
@@ -23,6 +23,7 @@ import { assertCashOutAvailable, assertNonPhysicalOutReceipt, assertTreasuryOutE
 import { lockBranchMonthCloseGate } from "../reports/monthCloseGate";
 import { lockHouse, toDbRate } from "./helpers";
 import { postExchangeControlReclassification } from "./controlClassification";
+import { resolveApprovalActor } from "../approval/ownerGate";
 
 function signedSourceComponents(
   debitRole: AccountRole,
@@ -197,6 +198,39 @@ export async function deriveForeignCashUsdPosition(
 }
 
 /**
+ * Durable discriminator for USD-to-IQD dollar-sale deposits: only `sellUsdToIqd`
+ * posts an immutable ledger entry with `dedupeKey = EXFXS:<txnNumber>`. Relying
+ * on this ledger key prevents user-editable `notes` on ordinary USD deposits
+ * from ever being misclassified during replay, reconciliation, or reversal.
+ */
+export async function loadSellUsdToIqdTxnNumbers(
+  dbOrTx: DB | Tx,
+  houseId: number,
+  txnNumbers: readonly string[],
+): Promise<Set<string>> {
+  if (txnNumbers.length === 0) return new Set();
+  const keys = txnNumbers.map((n) => `EXFXS:${n}`);
+  const rows = await dbOrTx
+    .select({ dedupeKey: accountingEntries.dedupeKey })
+    .from(accountingEntries)
+    .where(
+      and(
+        eq(accountingEntries.exchangeHouseId, houseId),
+        inArray(accountingEntries.dedupeKey, keys),
+      ),
+    );
+  return new Set(
+    rows
+      .map((r) =>
+        r.dedupeKey?.startsWith("EXFXS:")
+          ? r.dedupeKey.slice("EXFXS:".length)
+          : null,
+      )
+      .filter((v): v is string => v != null),
+  );
+}
+
+/**
  * يُعيد اشتقاق (balanceIqd, balanceUsd, usdCostRate) للمحفظة من كل عملياتها **النشطة** بالترتيب —
  * يعكس اشتقاق العمليات الأصلية تماماً (الاقتناء يرفع WAVG، الصرف يُنقص الرصيد بالكلفة الجارية بلا
  * تغيير المعدّل). مصدرُ حقيقةٍ واحد ⇒ بلا منطق عكسٍ لكل نوع على حدة.
@@ -215,6 +249,13 @@ export async function recomputeHouseFromLog(tx: Tx, houseId: number): Promise<vo
     // waited and overwrite its wallet effect during recomputation.
     .for("update");
 
+  const sellUsdTxnNumbers = await loadSellUsdToIqdTxnNumbers(
+    tx,
+    houseId,
+    txns
+      .filter((t) => t.type === "DEPOSIT" && t.currency === "USD")
+      .map((t) => t.txnNumber),
+  );
   let iqd = new Decimal(0);
   let usd = new Decimal(0);
   let usdCarrying = new Decimal(0);
@@ -235,8 +276,12 @@ export async function recomputeHouseFromLog(tx: Tx, houseId: number): Promise<vo
       case "DEPOSIT":
         if (t.currency === "USD") {
           if (iqdAmt.lte(0)) throw new TRPCError({ code: "CONFLICT", message: `الإيداع ${t.txnNumber} بلا قيمة دفترية authoritative` });
-          usd = usd.plus(usdAmt);
-          usdCarrying = usdCarrying.plus(iqdAmt).plus(round2(t.fxDiff));
+          if (sellUsdTxnNumbers.has(t.txnNumber)) {
+            iqd = iqd.plus(iqdAmt).plus(round2(t.fxDiff));
+          } else {
+            usd = usd.plus(usdAmt);
+            usdCarrying = usdCarrying.plus(iqdAmt).plus(round2(t.fxDiff));
+          }
         } else iqd = iqd.plus(iqdAmt);
         break;
       case "WITHDRAW":
@@ -355,15 +400,17 @@ export async function reverseExchangeTransaction(
     ) {
       throw new TRPCError({ code: "CONFLICT", message: "تغيّرت أطراف عملية الصيرفة أثناء العكس — أعد المحاولة" });
     }
-    // عزل مدير الفرع (قرار المالك ١٢/٨): المالك/الأدمن فقط يعبُران (owner مُطبَّع ⇒ admin)؛ المدير لا يعكس عملية فرعٍ آخر.
-    if (actor.role !== "admin" && txn.branchId != null && Number(txn.branchId) !== Number(actor.branchId)) {
+    const resolvedActor = await resolveApprovalActor(tx, actor);
+    const canCross = resolvedActor.isOwner || actor.role === "admin";
+    // عزل مدير الفرع: المالك/الأدمن فقط يعبُران الفروع؛ المدير لا يعكس عملية فرعٍ آخر.
+    if (!canCross && txn.branchId != null && Number(txn.branchId) !== Number(actor.branchId)) {
       throw new TRPCError({ code: "FORBIDDEN", message: "عملية الصيرفة تخصّ فرعاً آخر" });
     }
     if (txn.type === "OPENING") {
       throw new TRPCError({ code: "BAD_REQUEST", message: "لا يُعكَس الرصيد الافتتاحي — عدّله بعمليةٍ صريحة" });
     }
-    // فصل المهام (تدقيق ١٧/٧): مُنفِّذ العكس ≠ مُنشئ العملية (admin مُستثنى للتصحيح الإداري).
-    if (actor.role !== "admin" && txn.createdBy != null && Number(txn.createdBy) === actor.userId) {
+    // فصل المهام (تدقيق ١٧/٧): مُنفِّذ العكس ≠ مُنشئ العملية (المالك النشط وحده مستثنى).
+    if (!resolvedActor.isOwner && txn.createdBy != null && Number(txn.createdBy) === actor.userId) {
       throw new TRPCError({
         code: "FORBIDDEN",
         message: "لا يجوز عكس عمليةٍ أنشأتها بنفسك — يلزم شخصٌ آخر (فصل المهام).",
@@ -490,25 +537,42 @@ export async function reverseExchangeTransaction(
       .select()
       .from(accountingEntries)
       .where(and(eq(accountingEntries.exchangeHouseId, houseId), sql`${accountingEntries.dedupeKey} LIKE ${`%:${txn.txnNumber}`}`));
+    const isSellUsdToIqd =
+      txn.type === "DEPOSIT" &&
+      txn.currency === "USD" &&
+      entries.some((e) => e.dedupeKey === `EXFXS:${txn.txnNumber}`);
     for (const e of entries) {
       if (e.entryType === "ADJUST" && e.dedupeKey?.startsWith("EXCTRL:")) continue;
       const reversedAmount = money(e.amount).negated();
-      const exchangeWalletRole = txn.currency === "USD" ? "EXCHANGE_WALLET_USD" as const : "EXCHANGE_WALLET_IQD" as const;
+      const exchangeWalletRole =
+        txn.currency === "USD" && !isSellUsdToIqd
+          ? ("EXCHANGE_WALLET_USD" as const)
+          : ("EXCHANGE_WALLET_IQD" as const);
       let postingIntent: PostingIntent | undefined;
       let postingSourceComponents: PostingSourceComponents | undefined;
       switch (e.entryType) {
         case "EXCHANGE_DEPOSIT":
-          postingSourceComponents = txn.currency === "USD"
-            ? signedSourceComponents("EXCHANGE_WALLET_USD", "FOREIGN_CASH_USD", reversedAmount)
-            : signedSourceComponents("EXCHANGE_WALLET_IQD", "TREASURY_CASH", reversedAmount);
-          postingIntent = createPostingIntent(
-            txn.currency === "USD" ? "EXCHANGE_DEPOSIT_USD_CASH" : "EXCHANGE_DEPOSIT_IQD",
-            "EXCHANGE_DEPOSIT",
-            txn.currency === "USD"
-              ? signedPostingLines("EXCHANGE_WALLET_USD", "FOREIGN_CASH_USD", reversedAmount)
-              : signedPostingLines("EXCHANGE_WALLET_IQD", "TREASURY_CASH", reversedAmount),
-            postingSourceComponents,
-          );
+          if (isSellUsdToIqd) {
+            postingSourceComponents = signedSourceComponents("EXCHANGE_WALLET_IQD", "FOREIGN_CASH_USD", reversedAmount);
+            postingIntent = createPostingIntent(
+              "EXCHANGE_SELL_USD_TO_IQD",
+              "EXCHANGE_DEPOSIT",
+              signedPostingLines("EXCHANGE_WALLET_IQD", "FOREIGN_CASH_USD", reversedAmount),
+              postingSourceComponents,
+            );
+          } else {
+            postingSourceComponents = txn.currency === "USD"
+              ? signedSourceComponents("EXCHANGE_WALLET_USD", "FOREIGN_CASH_USD", reversedAmount)
+              : signedSourceComponents("EXCHANGE_WALLET_IQD", "TREASURY_CASH", reversedAmount);
+            postingIntent = createPostingIntent(
+              txn.currency === "USD" ? "EXCHANGE_DEPOSIT_USD_CASH" : "EXCHANGE_DEPOSIT_IQD",
+              "EXCHANGE_DEPOSIT",
+              txn.currency === "USD"
+                ? signedPostingLines("EXCHANGE_WALLET_USD", "FOREIGN_CASH_USD", reversedAmount)
+                : signedPostingLines("EXCHANGE_WALLET_IQD", "TREASURY_CASH", reversedAmount),
+              postingSourceComponents,
+            );
+          }
           break;
         case "EXCHANGE_WITHDRAW":
           postingSourceComponents = txn.currency === "USD"
@@ -607,11 +671,12 @@ export async function reverseExchangeTransaction(
       .where(eq(exchangeHouses.id, houseId))
       .limit(1);
     if (!recomputedHouse) throw new TRPCError({ code: "CONFLICT", message: "تعذر قراءة رصيد الصيرفة بعد العكس" });
+    const controlCurrency = isSellUsdToIqd ? "IQD" : txn.currency;
     await postExchangeControlReclassification(tx, {
       exchangeHouseId: houseId,
-      currency: txn.currency,
-      beforeSignedIqd: controlBeforeIqd,
-      afterSignedIqd: txn.currency === "USD"
+      currency: controlCurrency,
+      beforeSignedIqd: controlCurrency === "USD" ? lockedHouse.balanceUsdCarryingIqd : lockedHouse.balanceIqd,
+      afterSignedIqd: controlCurrency === "USD"
         ? recomputedHouse.balanceUsdCarryingIqd
         : recomputedHouse.balanceIqd,
       sourceKey: `REV:${txn.txnNumber}`,

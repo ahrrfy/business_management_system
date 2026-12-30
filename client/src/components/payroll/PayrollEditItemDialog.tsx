@@ -20,6 +20,8 @@ import {
 import { PayslipDocument } from "@/components/payroll/PayslipDocument";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { Printer } from "lucide-react";
+import { printPayslipThermal } from "@/lib/printing/printPayslip";
+import { notify } from "@/lib/notify";
 
 export type PayrollRunItemRow =
   NonNullable<RouterOutputs["payroll"]["get"]>["items"][number];
@@ -215,16 +217,33 @@ export function PayrollSlipPreviewDialog({
           <DialogTitle>ورقة دفع راتب الموظف — {dto?.period ?? period}</DialogTitle>
         </DialogHeader>
         {dto && <PayslipDocument dto={dto} />}
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+        <DialogFooter className="gap-2">
+          <Button type="button" variant="outline" onClick={onClose}>
             إغلاق
           </Button>
           <Button
+            type="button"
+            variant="outline"
+            disabled={!!slip?.isReversed || !dto}
+            onClick={() => {
+              if (!dto) return;
+              void printPayslipThermal(dto)
+                .then((res) => {
+                  if (!res.ok) notify.err("تعذّر الطباعة الحرارية — تحقّق من الطابعة أو مانع النوافذ المنبثقة");
+                })
+                .catch((err) => notify.err(err));
+            }}
+            title="طباعة إيصال راتب حراري 80مم"
+          >
+            <Printer aria-hidden className="size-4" /> إيصال 80مم
+          </Button>
+          <Button
+            type="button"
             onClick={onPrint}
             disabled={!!slip?.isReversed}
-            title="طباعة وتحميل كشف الراتب الفردي بصيغة PDF"
+            title="طباعة وتحميل كشف الراتب الفردي بصيغة A4 / PDF"
           >
-            <Printer className="size-4" /> طباعة كشف الراتب (PDF)
+            <Printer aria-hidden className="size-4" /> طباعة A4
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -24,9 +24,10 @@ import { ACTION_LABELS } from "@shared/actionLabels";
 import { cn } from "@/lib/utils";
 import { keepPreviousData } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
-import { Handshake, Paperclip, Plus, Printer, Receipt, RotateCcw, X } from "lucide-react";
-import { fmtDate } from "@/lib/date";
+import { FileText, Handshake, Paperclip, Plus, Receipt, RotateCcw, X } from "lucide-react";
+import { fmtBaghdadDate, fmtDate } from "@/lib/date";
 import { printConsignmentNote } from "@/lib/printing/printConsignmentNote";
+import { printReportDoc } from "@/lib/printing/reportDoc";
 import { printConsignmentThermal } from "@/lib/printing/thermalAdminReceipts";
 import { isPaired } from "@/lib/printing/print";
 import { releaseReservedPrintWindow, reservePrintWindow } from "@/lib/printing/brand";
@@ -57,6 +58,7 @@ export default function ConsignmentNotes() {
   // إزالة «?? 1» (نمط PR #288): بلا فرع مُسنَد يختار المرتفع فرع السند صراحةً — لا إسناد صامت للفرع ١
   // (السند حركة مخزون موقَّعة؛ فرع خاطئ = أرصدة أمانة منحرفة). من له فرع مُسنَد يبقى عليه.
   const [pickedBranch, setPickedBranch] = useState<number | null>(null);
+  const [printingNoteId, setPrintingNoteId] = useState<number | null>(null);
   const assignedBranch = me.data?.branchId != null ? Number(me.data.branchId) : null;
   const formBranchId = assignedBranch ?? pickedBranch;
   const [mode, setMode] = useState<"list" | "new">("list");
@@ -150,20 +152,26 @@ export default function ConsignmentNotes() {
             <Button
               size="sm"
               variant="ghost"
+              className="gap-1 px-2 text-2xs font-bold"
+              disabled={printingNoteId != null}
               aria-label={`طباعة A4 للسند ${row.original.noteNumber}`}
               onClick={() => void printFromNote(row.original.id)}
               title="طباعة A4"
             >
-              <Printer aria-hidden className="size-4" />
+              <FileText aria-hidden="true" className="size-3.5" />
+              <span>A4</span>
             </Button>
             <Button
               size="sm"
               variant="ghost"
+              className="gap-1 px-2 text-2xs font-bold"
+              disabled={printingNoteId != null}
               aria-label={`طباعة حرارية 80مم للسند ${row.original.noteNumber}`}
               onClick={() => void printThermalFromNote(row.original.id)}
               title="طباعة حرارية 80مم"
             >
-              <Receipt aria-hidden className="size-4" />
+              <Receipt aria-hidden="true" className="size-3.5" />
+              <span>80مم</span>
             </Button>
             {!row.original.isVoided && (
               <Button
@@ -194,7 +202,7 @@ export default function ConsignmentNotes() {
         ),
       },
     ],
-    [],
+    [printingNoteId, voidMut.isPending],
   );
 
   const exportColumns: ExportColumn<NoteRow>[] = [
@@ -264,6 +272,33 @@ export default function ConsignmentNotes() {
               onResetFilters={() => { resetF(); setPage(0); }}
               onRefresh={() => list.refetch()}
               refreshing={list.isFetching}
+              onPrint={() => {
+                const ok = printReportDoc({
+                  title: "سجل سندات الأمانة",
+                  orientation: "landscape",
+                  notifyOnBlock: false,
+                  columns: [
+                    { key: "noteNumber", label: "الرقم" },
+                    { key: "noteType", label: "النوع", align: "center" },
+                    { key: "consignor", label: "المودِع" },
+                    { key: "branch", label: "الفرع" },
+                    { key: "noteDate", label: "التاريخ", align: "center" },
+                    { key: "notes", label: "ملاحظات" },
+                  ],
+                  rows: rows.map((n) => ({
+                    noteNumber: n.noteNumber,
+                    noteType: TYPE_META[n.noteType as NoteType]?.label ?? n.noteType,
+                    consignor: n.consignorName ?? "—",
+                    branch: branchesQ.data?.find((b) => b.id === n.branchId)?.name ?? `فرع #${n.branchId}`,
+                    noteDate: fmtBaghdadDate(n.createdAt),
+                    notes: n.notes ?? "—",
+                  })),
+                  emptyText: "لا سندات أمانة مطابقة.",
+                });
+                if (!ok) notify.err("تعذّر فتح نافذة الطباعة — تحقّق من مانع النوافذ المنبثقة");
+              }}
+              printLabel="طباعة القائمة"
+              printDisabled={rows.length === 0}
               exportSpec={{ filename: "سندات-الأمانة", rows, columns: exportColumns, fetchAll }}
               filters={
                 <div className="flex flex-wrap items-end gap-2">
@@ -327,10 +362,12 @@ export default function ConsignmentNotes() {
   );
 
   async function printFromNote(noteId: number) {
+    if (printingNoteId != null) return;
     if (!reservePrintWindow()) {
       notify.err("تعذّر فتح نافذة الطباعة — تحقّق من مانع النوافذ المنبثقة");
       return;
     }
+    setPrintingNoteId(noteId);
     try {
       const note = await utils.consignments.get.fetch({ noteId });
       if (!note) {
@@ -344,15 +381,19 @@ export default function ConsignmentNotes() {
     } catch (e) {
       releaseReservedPrintWindow();
       notify.err(e);
+    } finally {
+      setPrintingNoteId(null);
     }
   }
 
   async function printThermalFromNote(noteId: number) {
+    if (printingNoteId != null) return;
     const needsWindow = !isPaired();
     if (needsWindow && !reservePrintWindow("width=420,height=760")) {
       notify.err("تعذّر فتح نافذة الطباعة — تحقّق من مانع النوافذ المنبثقة");
       return;
     }
+    setPrintingNoteId(noteId);
     try {
       const note = await utils.consignments.get.fetch({ noteId });
       if (!note) {
@@ -378,6 +419,7 @@ export default function ConsignmentNotes() {
       notify.err(e);
     } finally {
       if (needsWindow) releaseReservedPrintWindow();
+      setPrintingNoteId(null);
     }
   }
 }

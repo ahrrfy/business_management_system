@@ -3,6 +3,7 @@
  * يُستخدم في الفواتير المطبوعة (A4 والحرارية) عندما تكون طريقة الدفع بالبطاقة.
  */
 
+import { paymentMethodLabel } from "@/lib/paymentMethod";
 import { FONT_ORIGIN } from "./brand";
 
 export const CARD_BRAND_LOGO_URL = FONT_ORIGIN
@@ -42,7 +43,10 @@ export function formatPaymentMethodPrintHtml(
   opts?: { heightPx?: number },
 ): string {
   const trimmed = String(value ?? "").trim();
-  const displayValue = trimmed.toUpperCase() === "CARD" ? "بطاقة" : trimmed;
+  const displayValue = trimmed.replace(
+    /(?<![A-Za-z0-9_-])(CASH|CARD|CHECK|TRANSFER|WALLET|TELECOM|EXCHANGE|MIXED)(?![A-Za-z0-9_-])/gi,
+    (token) => paymentMethodLabel(token.toUpperCase()),
+  );
   const escaped = escFn(displayValue);
   if (!isCardPaymentMethod(trimmed)) return escaped;
   return `<span style="display:inline-flex;align-items:center;gap:5px;vertical-align:middle;"><span>${escaped}</span>${cardBrandLogosHtml(opts)}</span>`;

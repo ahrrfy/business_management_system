@@ -14,7 +14,7 @@ import { logAudit } from "../services/auditService";
 import { collectionsManagerProcedure, router } from "../trpc";
 
 const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "تاريخ غير صالح");
-const moneyStr = z.string().min(1);
+const moneyStr = z.string().regex(/^\d+(\.\d{1,2})?$/, "مبلغ غير صالح (موجب، منزلتان عشريتان كحد أقصى)");
 /** فرع اختياري في المدخلات — للأدمن حصراً (عبور الفروع)؛ غير الأدمن يُرفَض عند طلب فرع آخر. */
 const optionalBranch = z.number().int().positive().optional();
 

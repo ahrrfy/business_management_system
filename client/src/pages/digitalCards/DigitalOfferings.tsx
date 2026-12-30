@@ -187,15 +187,18 @@ export default function DigitalOfferings() {
   const wallets = digitalAccess.query("digitalCards.wallets.list", trpc.digitalCards.wallets.list.useQuery({ isActive: true }, { enabled: digitalAccess.can("digitalCards.wallets.list") }));
   const search = useSearch();
   const [filterProviderId, setFilterProviderId] = useState<string>("");
+  const [filterOfferingId, setFilterOfferingId] = useState<string>("");
   const [unlinkedOnly, setUnlinkedOnly] = useState<boolean>(false);
   const [orderBranchId, setOrderBranchId] = useState<number | null>(null);
   useEffect(() => {
     const sp = new URLSearchParams(search);
     const b = sp.get("branchId");
     const p = sp.get("providerId") ?? sp.get("provider");
+    const oId = sp.get("offeringId");
     const f = sp.get("filter");
     if (b && /^\d+$/.test(b)) setOrderBranchId(Number(b));
     if (p && /^\d+$/.test(p)) setFilterProviderId(p);
+    setFilterOfferingId(oId && /^\d+$/.test(oId) ? oId : "");
     setUnlinkedOnly(f === "unlinked");
   }, [search]);
   useEffect(() => {
@@ -226,13 +229,22 @@ export default function DigitalOfferings() {
 
   const visibleRows = useMemo(() => {
     const q = query.trim().toLocaleLowerCase("ar");
+    const activeWalletsById = new Map(
+      (wallets.data ?? []).map((w) => [Number(w.id), w]),
+    );
     const filtered = rows.filter((o) => {
+      if (filterOfferingId && String(o.id) !== filterOfferingId) return false;
       if (filterProviderId && String(o.providerId) !== filterProviderId) return false;
-      if (unlinkedOnly) {
-        const hasUnlinked =
+      if (unlinkedOnly && !filterOfferingId) {
+        const hasUnlinkedOrMismatch =
           o.assignments.length === 0 ||
-          (o.settlementMode === "PREPAID" && o.assignments.some((a) => a.walletId == null));
-        if (!hasUnlinked) return false;
+          (o.settlementMode === "PREPAID" &&
+            o.assignments.some((a) => {
+              if (a.walletId == null) return true;
+              const w = activeWalletsById.get(Number(a.walletId));
+              return !w || Number(w.providerId) !== Number(o.providerId) || Number(w.branchId) !== Number(a.branchId);
+            }));
+        if (!hasUnlinkedOrMismatch) return false;
       }
       if (!q) return true;
       return [

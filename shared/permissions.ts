@@ -608,15 +608,43 @@ export function canUseStation(
   return moduleAccessAllowed(role, override ?? null, g.module, "FULL", g.allowedRoles);
 }
 
+export const DIGITAL_ACCOUNTING_ISSUANCE_ROLES: RoleKey[] = [
+  "admin",
+  "manager",
+  "accountant",
+];
+
 /**
- * البطاقات الرقمية منتج بيع، لذا تُتاح في محطتي التجزئة والاستقبال فقط.
+ * صلاحية إصدار البطاقات والاشتراكات بالهدايا وبالنثرية التشغيلية ومن مركز البطاقات:
+ * «محاسب فما فوق» (`accountant`, `manager`, `admin`, `owner`) أو منح صريح `digital_cards = FULL`.
+ */
+export function canIssueDigitalGiftOrExpense(
+  role: string | undefined,
+  override?: PermissionMap | null,
+): boolean {
+  if (!role) return false;
+  return moduleAccessAllowed(
+    role,
+    override ?? null,
+    "digital_cards",
+    "FULL",
+    DIGITAL_ACCOUNTING_ISSUANCE_ROLES,
+  );
+}
+
+/**
+ * البطاقات الرقمية منتج بيع وإصدار، لذا تُتاح في محطتي التجزئة والاستقبال ولصلاحيات محاسب فما فوق.
  * صلاحية وحدة digital_cards نفسها تُفحَص منفصلةً في الخادم؛ هذه الدالة لا تفتح محطة الطباعة.
  */
 export function canUseDigitalCardsSellingStation(
   role: string | undefined,
   override?: PermissionMap | null,
 ): boolean {
-  return canUseStation("RETAIL", role, override) || canUseStation("RECEPTION", role, override);
+  return (
+    canUseStation("RETAIL", role, override) ||
+    canUseStation("RECEPTION", role, override) ||
+    canIssueDigitalGiftOrExpense(role, override)
+  );
 }
 
 /** الأقسام التي يفتحها الحساب فعلاً (بالترتيب الثابت تجزئة→طباعة→استقبال). */

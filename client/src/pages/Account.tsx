@@ -4,7 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
 import { Label } from "@/components/ui/label";
-import { PASSWORD_POLICY_MSG, isStrongPassword } from "@shared/const";
+import { PASSWORD_POLICY_MSG, TWO_FACTOR_REQUIRED_ROLES, isStrongPassword } from "@shared/const";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { trpc } from "@/lib/trpc";
 import { confirm as confirmDialog } from "@/lib/confirm";
@@ -531,6 +531,9 @@ function TwoFactorCard() {
     }
   }
 
+  const meQ = trpc.auth.me.useQuery();
+  const effectiveTwoFactorRole = meQ.data?.isOwner ? "admin" : (meQ.data?.role ?? "");
+  const isTwoFactorMandatory = TWO_FACTOR_REQUIRED_ROLES.includes(effectiveTwoFactorRole);
   const enabled = status.data?.enabled ?? false;
   const cryptoReady = status.data?.cryptoReady ?? false;
   const busy = setupStart.isPending || setupConfirm.isPending || disableMut.isPending || regenMut.isPending;
@@ -586,9 +589,11 @@ function TwoFactorCard() {
                 <Button size="sm" variant="outline" onClick={() => { setOtp(""); setPassword(""); setStep("regen"); }}>
                   إعادة توليد رموز الاسترداد
                 </Button>
-                <Button size="sm" variant="outline" className="text-destructive" onClick={() => { setPassword(""); setOtp(""); setDisableRecovery(""); setUseDisableRecovery(false); setStep("disable"); }}>
-                  <ShieldOff className="size-3.5" aria-hidden /> تعطيل
-                </Button>
+                {!isTwoFactorMandatory && (
+                  <Button size="sm" variant="outline" className="text-destructive" onClick={() => { setPassword(""); setOtp(""); setDisableRecovery(""); setUseDisableRecovery(false); setStep("disable"); }}>
+                    <ShieldOff className="size-3.5" aria-hidden /> تعطيل
+                  </Button>
+                )}
               </div>
             )}
             {step === "regen" && (
@@ -776,7 +781,10 @@ function ManagerBadgeAndPinCard() {
   const u = me.data;
   if (!u) return null;
   const hasBadge = Boolean(u.hasBadgeBarcode || issuedBarcode);
-  const isManagerOrAdmin = u.role === "admin" || u.role === "manager" || u.isOwner || u.hasPin || hasBadge;
+  const isHrOnlyCustomRole = (u as { customRoleKey?: string | null }).customRoleKey === "hr_specialist";
+  const isManagerOrAdmin =
+    !isHrOnlyCustomRole &&
+    (u.role === "admin" || u.role === "manager" || u.isOwner || u.hasPin || hasBadge);
   if (!isManagerOrAdmin) return null;
   const safeBadgeEmail = formatAccountEmail(u.email);
   const badgeUserIdentifier = u.username || (safeBadgeEmail.isInternalOrMissing ? "" : safeBadgeEmail.label);

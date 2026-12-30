@@ -5,8 +5,6 @@ import {
   buildStoreOrderAlertHtml,
   computeStoreOrderAlertTimingPolicy,
   createStoreOrderAlertCoordinator,
-  readStoreOrderAutoPrintStationSetting,
-  setStoreOrderAutoPrintStationSetting,
   shouldRunStoreOrderAutoPrintOnRoute,
   STORE_ORDER_AUTOPRINT_STATION_KEY,
   subscribeServerBridgeAvailability,
@@ -926,24 +924,11 @@ describe("Always-On Store Order Auto-Print — tiered priority, anti-hijack & su
     ).toBe(false);
   });
 
-  it("ignores legacy localStorage '0' disable setting and purges it on write", () => {
-    const store = new Map<string, string>([[STORE_ORDER_AUTOPRINT_STATION_KEY, "0"]]);
-    vi.stubGlobal("window", {
-      localStorage: {
-        getItem: (k: string) => store.get(k) ?? null,
-        setItem: (k: string, v: string) => store.set(k, v),
-        removeItem: (k: string) => store.delete(k),
-      },
-      dispatchEvent: vi.fn(),
-    });
-    try {
-      expect(readStoreOrderAutoPrintStationSetting()).toBe(true);
-      setStoreOrderAutoPrintStationSetting(false);
-      expect(store.has(STORE_ORDER_AUTOPRINT_STATION_KEY)).toBe(false);
-      expect(readStoreOrderAutoPrintStationSetting()).toBe(true);
-    } finally {
-      vi.unstubAllGlobals();
-    }
+  it("keeps station auto-print always-on without removed legacy setter exports", async () => {
+    const mod = await import("../storeOrderAlertSlip");
+    expect("readStoreOrderAutoPrintStationSetting" in mod).toBe(false);
+    expect("setStoreOrderAutoPrintStationSetting" in mod).toBe(false);
+    expect("previewOrPrintStoreOrderAlertBrowser" in mod).toBe(false);
   });
 
   it("gives Reception+thermal immediate priority over Cashier+thermal, fails over on error, and prevents printer-less/owner sessions from claiming", async () => {

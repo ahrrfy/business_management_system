@@ -287,12 +287,12 @@ export function printCommissionStatementV2(d: CommissionStatementV2Data): boolea
             [
               { key: "label", label: "البند الإضافي / الاستقطاع", width: 190, emphasize: true },
               { key: "detail", label: "البيان", width: 280 },
-              { key: "amount", label: "الأثر المالي", width: 130, emphasize: true },
+              { key: "amount", label: "الأثر المالي", width: 130, numeric: true, rawHtml: true },
             ],
             breakdownItems.map((b) => ({
               label: b.label,
               detail: b.detail,
-              amount: b.amount,
+              amount: `<span style="color:${b.color ?? "#000"};font-weight:800">${esc(b.amount)}</span>`,
             })),
             { hideIndex: true },
           )}

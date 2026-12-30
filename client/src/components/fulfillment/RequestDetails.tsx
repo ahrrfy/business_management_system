@@ -4,7 +4,7 @@ import { trpc, type RouterInputs, type RouterOutputs } from "@/lib/trpc";
 import { DataTable } from "@/components/data-table/DataTable";
 import { LiveValue } from "@/components/financial/LiveValue";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { TrackingBarcodeInput } from "@/components/delivery/TrackingBarcodeInput";
 import { Textarea } from "@/components/ui/textarea";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -487,16 +487,19 @@ export function RequestDetails({
                   </label>
                 )}
                 {reassignParty?.partyType === "COMPANY" && (
-                  <label className="space-y-1">
-                    بوليصة الجهة المختارة
-                    <Input
+                  <div className="space-y-1">
+                    <label htmlFor={`request-reassign-tracking-${request.id}`}>
+                      بوليصة الجهة المختارة
+                    </label>
+                    <TrackingBarcodeInput
+                      id={`request-reassign-tracking-${request.id}`}
                       value={reassignTracking}
-                      onChange={(event) => {
-                        setReassignTracking(event.target.value);
+                      onChange={(nextVal) => {
+                        setReassignTracking(nextVal);
                         setKey(newClientRequestId());
                       }}
                     />
-                  </label>
+                  </div>
                 )}
                 {parties.error && (
                   <p role="alert" className="text-destructive">
@@ -611,16 +614,19 @@ export function RequestDetails({
               {parties.error.message}
             </p>
           )}
-          <label className="block space-y-1 text-sm">
-            رقم التتبع الخارجي للشركة
-            <Input
+          <div className="block space-y-1 text-sm">
+            <label htmlFor={`request-release-tracking-${request.id}`}>
+              رقم التتبع الخارجي للشركة
+            </label>
+            <TrackingBarcodeInput
+              id={`request-release-tracking-${request.id}`}
               value={tracking}
-              onChange={(e) => {
-                setTracking(e.target.value);
+              onChange={(nextVal) => {
+                setTracking(nextVal);
                 setKey(newClientRequestId());
               }}
             />
-          </label>
+          </div>
           <label className="flex items-center gap-2 text-sm">
             <Checkbox
               checked={partial}

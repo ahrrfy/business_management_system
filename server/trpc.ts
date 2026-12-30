@@ -254,10 +254,11 @@ export const publicProcedure = auditedProcedure;
 // التحقق الحاسم (hash/expiry/replay/attempts) يبقى ذرياً داخل passwordResetService.
 const requirePasswordResetTokenShape = t.middleware(async ({ getRawInput, next }) => {
   const input = (await getRawInput()) as { token?: unknown } | null;
+  const token = typeof input?.token === "string" ? input.token.trim() : "";
   if (
-    !input ||
-    typeof input.token !== "string" ||
-    !/^PR1-[A-Za-z0-9_-]{16}-[A-Za-z0-9_-]{43}$/.test(input.token.trim())
+    !token ||
+    (!/^PR1-[A-Za-z0-9_-]{16}-[A-Za-z0-9_-]{43}$/.test(token) &&
+      !/^\d{6}$/.test(token))
   ) {
     throw new TRPCError({
       code: "UNAUTHORIZED",
@@ -567,10 +568,16 @@ export function requireModule(moduleKey: string, minLevel: AccessLevel) {
         const stationLevel = map[stationKey] ?? "NONE";
         return stationLevel === "FULL" || stationLevel === "READ";
       });
+    const isGiftCancelByDigitalWriter =
+      moduleKey === "gifts" &&
+      minLevel === "FULL" &&
+      (path === "gifts.cancelGift" || path === "cancelGift") &&
+      (map["digital_cards"] ?? "NONE") === "FULL";
     const allowed =
       level === "FULL" ||
       (minLevel === "READ" && level === "READ") ||
       stationCatalogReadAllowed ||
+      isGiftCancelByDigitalWriter ||
       (isRefundRailPreflight && returnOperationsAllowed(ctx.user));
     if (!allowed) throw new TRPCError({ code: "FORBIDDEN", message: FORBIDDEN_MSG });
     assertSessionSecurityReady(ctx.user, path);
@@ -588,7 +595,7 @@ export function requireModule(moduleKey: string, minLevel: AccessLevel) {
  * ملاحظة أمنية: المنح الصريح FULL يفتح كل إجراءات الوحدة (بما فيها ما كان مديرياً
  * كالإلغاءات) — هذا هو معنى «كامل» المعروض للمالك في المصفوفة، والمنح قرار أدمن.
  */
-function requireModuleGate(allowedRoles: readonly string[], moduleKey: string, minLevel: AccessLevel) {
+export function requireModuleGate(allowedRoles: readonly string[], moduleKey: string, minLevel: AccessLevel) {
   return t.middleware(async ({ ctx, next, path }) => {
     if (!ctx.user) throw new TRPCError({ code: "UNAUTHORIZED", message: UNAUTHED_ERR_MSG });
     if (canonicalOperationAllowed(ctx.user, path)) {
@@ -756,7 +763,10 @@ export const branchScopedProcedure = protectedProcedure.use(({ ctx, next, path }
     !ctx.user.isOwner &&
     operation?.supportsRecordScope === true
       ? operationRecordScope(ctx.user, path) === "BRANCH"
-      : crossBranch || ctx.user.role === "manager";
+      : crossBranch ||
+        ctx.user.role === "manager" ||
+        ctx.user.role === "accountant" ||
+        ctx.user.role === "auditor";
   if (!crossBranch && ctx.user.branchId == null) {
     throw new TRPCError({ code: "FORBIDDEN", message: "لا فرع مُسنَد لهذا المستخدم" });
   }
@@ -1165,8 +1175,40 @@ export function invoiceViewScopeForUser(
   user: OperationUser,
   path = "sales.get",
 ): InvoiceScope | null {
-  if (hasOperationPolicy(user)) return canonicalOperationAllowed(user, path) ? "sales" : null;
-  if (user.role === "admin") return "sales";
+  if (user.role === "admin" || user.isOwner) return "sales";
+  if (hasOperationPolicy(user)) {
+    if (!canonicalOperationAllowed(user, path)) return null;
+    if (
+      canonicalOperationAllowed(user, "sales.get") &&
+      operationRecordScope(user, "sales.get") === "BRANCH"
+    ) {
+      return "sales";
+    }
+    const holder = user as {
+      customRoleKey?: string | null;
+      persistedPermissionsOverride?: Record<string, AccessLevel> | null;
+    };
+    if (
+      user.role === "manager" ||
+      user.role === "accountant" ||
+      user.role === "auditor" ||
+      canonicalOperationAllowed(user, "sales.create") ||
+      canonicalOperationAllowed(user, "reports.salesReport")
+    ) {
+      return "sales";
+    }
+    if (holder.customRoleKey === "reception_clerk") return "reception";
+    if (holder.customRoleKey === "print_cashier") return "print";
+    if (canonicalOperationAllowed(user, "quotations.list")) return "sales";
+    if (
+      canonicalOperationAllowed(user, "workOrders.receptionCheckout") ||
+      canonicalOperationAllowed(user, "workOrders.list")
+    ) {
+      return "reception";
+    }
+    if (canonicalOperationAllowed(user, "printPos.createSale")) return "print";
+    return "sales";
+  }
   const override = user.permissionsOverride as Record<string, AccessLevel> | null | undefined;
   const map = resolvePermissions(user.role as RoleKey, override);
   if (map.sales === "FULL" || map.sales === "READ") return "sales";

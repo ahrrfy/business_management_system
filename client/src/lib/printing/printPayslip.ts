@@ -243,10 +243,20 @@ function renderPayslipDtoHtml(dto: PayslipDto & { settings?: CompanySettings }):
       </div>`
     : "";
 
-  const signatures = `<div style="margin-top:12px;font-size:10px;color:#334155">${esc(vm.legalReceiptClause)}</div>
+  const isDisbursed = dto.statusKey === "paid" || dto.statusKey === "settled_zero_net";
+  const isVoided = dto.statusKey === "cancelled" || dto.statusKey === "reversed";
+  const empSigLabel = isDisbursed
+    ? "توقيع الموظف المستلم"
+    : isVoided
+      ? "قسيمة ملغاة — لا يُوقَّع للاستلام"
+      : "توقيع الموظف (اطلعت)";
+  const voidBannerHtml = isVoided
+    ? `<div style="margin-top:8px;padding:6px 12px;border:2px solid #991B1B;border-radius:4px;background:#FEF2F2;color:#991B1B;text-align:center;font-size:11px;font-weight:900">قسيمة راتب ملغاة / معكوسة — لا تصلح سنداً للصرف</div>`
+    : "";
+  const signatures = `${voidBannerHtml}<div style="margin-top:12px;font-size:10px;color:#334155">${esc(vm.legalReceiptClause)}</div>
   <div style="margin-top:24px;display:flex;justify-content:space-between;gap:32px">
     <div style="flex:1;text-align:center"><div style="height:28px"></div><div style="border-top:1px solid #0F1613;padding-top:5px;font-size:10.5px;font-weight:700">أمين الصندوق / المحاسب</div></div>
-    <div style="flex:1;text-align:center"><div style="height:28px"></div><div style="border-top:1px solid #0F1613;padding-top:5px;font-size:10.5px;font-weight:700">توقيع الموظف المستلم</div></div>
+    <div style="flex:1;text-align:center"><div style="height:28px"></div><div style="border-top:1px solid #0F1613;padding-top:5px;font-size:10.5px;font-weight:700">${empSigLabel}</div></div>
   </div>`;
 
   const priorPayoutsHtml = vm.showPriorDirectPayouts
@@ -396,11 +406,18 @@ function renderLegacyPayslipDataHtml(d: PayslipData): string {
           },
         ])
       : "";
-  const signatures = `<div style="margin-top:24px;display:flex;justify-content:space-between;gap:24px">
-    ${["أمين الصندوق / المحاسب", d.paidAt && !zeroSettlement ? "توقيع الموظف (استلمت)" : "توقيع الموظف (اطلعت)"]
+  const isPaidOrSettled =
+    Boolean(d.paidAt) ||
+    zeroSettlement ||
+    (d.paidAmount != null && D(d.paidAmount).gt(0)) ||
+    /مدفوع|مصروف|مسوّى/.test(d.statusLabel ?? "");
+  const signatures = isPaidOrSettled
+    ? `<div style="margin-top:24px;display:flex;justify-content:space-between;gap:24px">
+    ${["أمين الصندوق / المحاسب", !zeroSettlement ? "توقيع الموظف (استلمت)" : "توقيع الموظف (مسوّى)"]
       .map((l) => `<div style="flex:1;text-align:center"><div style="height:28px"></div><div style="border-top:1px solid #0F1613;padding-top:5px;font-size:10.25px;font-weight:600">${esc(l)}</div></div>`)
       .join("")}
-  </div>`;
+  </div>`
+    : `<div style="margin-top:18px;padding:8px 12px;border:1px dashed #92400E;border-radius:4px;background:#FFFBEB;color:#92400E;text-align:center;font-size:10.5px;font-weight:800">مسودة / غير مصروف — لا يُعدّ إقرار استلام</div>`;
   return `<div class="payslip-frame" data-employee-id="${esc(d.employeeId)}">
     <div class="payslip-content">
       ${pageBodyOpen()}
@@ -486,7 +503,10 @@ export function buildPayslipThermalDoc(d: PrintablePayslipInput): PrintDoc {
         barcode128: `PR-${d.runId}-E${d.employeeId}`,
         displayLabel: `PR-${d.runId} / ${d.period} — ${d.employeeName}`,
       },
-      footer: `${vm.legalReceiptClause}\nتوقيع المستلم: ____________________`,
+      footer:
+        d.statusKey === "paid" || d.statusKey === "settled_zero_net"
+          ? `${vm.legalReceiptClause}\nتوقيع المستلم: ____________________`
+          : "مسودة / غير مصروف — لا يُعدّ إقرار استلام",
     };
   }
 
@@ -550,7 +570,13 @@ export function buildPayslipThermalDoc(d: PrintablePayslipInput): PrintDoc {
       barcode128: `PR-${d.runId}-E${d.employeeId}`,
       displayLabel: `PR-${d.runId} / ${d.period}`,
     },
-    footer: "توقيع الموظف بالاستلام: ____________________",
+    footer:
+      Boolean(d.paidAt) ||
+      (d.paidAmount != null && D(d.paidAmount).isZero() && d.settlementEvidenceVersion === 2) ||
+      (d.paidAmount != null && D(d.paidAmount).gt(0)) ||
+      /مدفوع|مصروف|مسوّى/.test(d.statusLabel ?? "")
+        ? "توقيع الموظف بالاستلام: ____________________"
+        : "مسودة / غير مصروف — لا يُعدّ إقرار استلام",
   };
 }
 

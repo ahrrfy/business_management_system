@@ -419,15 +419,17 @@ export const printPosRouter = router({
   listHeldSales: posCashierProcedure
     .input(z.object({
       branchId: z.number().int().positive().optional(),
+      limit: z.number().int().positive().max(500).optional(),
     }).optional())
     .query(async ({ input, ctx }) => {
       const db = getDb();
       if (!db) return [];
-      const elevated = ctx.user.role === "admin";
+      const elevated = ctx.user.role === "admin" || ctx.user.isOwner === true;
       if (!elevated && ctx.user.branchId == null) return [];
       const effectiveBranchId = elevated
         ? (input?.branchId ?? (ctx.user.branchId != null ? Number(ctx.user.branchId) : null))
         : Number(ctx.user.branchId);
+      const limit = Math.min(Math.max(input?.limit ?? 150, 1), 500);
 
       const rows = await db
         .select({
@@ -467,7 +469,7 @@ export const printPosRouter = router({
           ), 0.00)`,
         })
         .from(invoices)
-        .innerJoin(shifts, eq(invoices.shiftId, shifts.id))
+        .leftJoin(shifts, eq(invoices.shiftId, shifts.id))
         .leftJoin(customers, eq(invoices.customerId, customers.id))
         .where(
           and(
@@ -492,13 +494,37 @@ export const printPosRouter = router({
                     AND dc.consignmentStatus NOT IN ('CANCELLED', 'RETURNED')
                 )`,
               ),
+              and(
+                eq(invoices.status, "PAID"),
+                sql`EXISTS (
+                  SELECT 1 FROM fulfillmentCharges fc
+                  WHERE fc.invoiceId = ${invoices.id}
+                    AND fc.status IN ('ACTIVE', 'SETTLED')
+                    AND CAST(fc.amount AS DECIMAL(15,2)) - CAST(COALESCE(fc.refundedAmount, 0) AS DECIMAL(15,2)) > COALESCE((
+                      SELECT SUM(CAST(fcp.amount AS DECIMAL(15,2)))
+                      FROM fulfillmentChargePayments fcp
+                      WHERE fcp.chargeId = fc.id AND fcp.kind IN ('COLLECTION', 'COURIER_COLLECTION')
+                    ), 0)
+                )`,
+              ),
             ),
             eq(invoices.sourceType, "POS"),
-            eq(shifts.shiftType, "PRINT_SERVICES"),
+            or(
+              eq(shifts.shiftType, "PRINT_SERVICES"),
+              and(
+                sql`${invoices.shiftId} IS NULL`,
+                sql`EXISTS (
+                  SELECT 1 FROM invoiceItems ii
+                  INNER JOIN productVariants pv ON pv.id = ii.variantId
+                  INNER JOIN products p ON p.id = pv.productId
+                  WHERE ii.invoiceId = ${invoices.id} AND p.isService = 1
+                )`,
+              ),
+            ),
           ),
         )
         .orderBy(desc(invoices.id))
-        .limit(50);
+        .limit(limit);
 
       if (rows.length === 0) return [];
 
@@ -622,27 +648,34 @@ export const printPosRouter = router({
       const stripped = raw.replace(/^INV-/i, "");
       const isNumeric = /^\d+$/.test(raw);
 
-      const [inv] = await db
-        .select({
-          id: invoices.id,
-          sourceId: invoices.sourceId,
-          correctionOfInvoiceId: invoices.correctionOfInvoiceId,
-          invoiceNumber: invoices.invoiceNumber,
-          status: invoices.status,
-          total: invoices.total,
-          discountAmount: invoices.discountAmount,
-          paidAmount: invoices.paidAmount,
-          branchId: invoices.branchId,
-          shiftId: invoices.shiftId,
-          customerId: invoices.customerId,
-          contactName: invoices.contactName,
-          contactPhone: invoices.contactPhone,
-          notes: invoices.notes,
-          priceTier: invoices.priceTier,
-          createdAt: invoices.createdAt,
-          customerName: customers.name,
-          customerPhone: sql<string | null>`COALESCE(${customers.phone}, ${customers.whatsapp})`,
-        })
+      const invSelect = {
+        id: invoices.id,
+        sourceId: invoices.sourceId,
+        correctionOfInvoiceId: invoices.correctionOfInvoiceId,
+        invoiceNumber: invoices.invoiceNumber,
+        status: invoices.status,
+        total: invoices.total,
+        discountAmount: invoices.discountAmount,
+        paidAmount: invoices.paidAmount,
+        branchId: invoices.branchId,
+        shiftId: invoices.shiftId,
+        customerId: invoices.customerId,
+        contactName: invoices.contactName,
+        contactPhone: invoices.contactPhone,
+        notes: invoices.notes,
+        priceTier: invoices.priceTier,
+        createdAt: invoices.createdAt,
+        customerName: customers.name,
+        customerPhone: sql<string | null>`COALESCE(${customers.phone}, ${customers.whatsapp})`,
+      };
+      const numberMatch = or(
+        eq(invoices.invoiceNumber, raw),
+        eq(invoices.invoiceNumber, `INV-${stripped}`),
+        eq(invoices.invoiceNumber, stripped),
+        isNumeric ? eq(invoices.id, Number(raw)) : sql`0=1`,
+      );
+      let [inv] = await db
+        .select(invSelect)
         .from(invoices)
         .innerJoin(shifts, eq(invoices.shiftId, shifts.id))
         .leftJoin(customers, eq(invoices.customerId, customers.id))
@@ -650,15 +683,31 @@ export const printPosRouter = router({
           and(
             eq(shifts.shiftType, "PRINT_SERVICES"),
             branchId != null ? eq(invoices.branchId, branchId) : sql`1=1`,
-            or(
-              eq(invoices.invoiceNumber, raw),
-              eq(invoices.invoiceNumber, `INV-${stripped}`),
-              eq(invoices.invoiceNumber, stripped),
-              isNumeric ? eq(invoices.id, Number(raw)) : sql`0=1`,
-            ),
+            numberMatch,
           ),
         )
         .limit(1);
+      if (!inv) {
+        [inv] = await db
+          .select(invSelect)
+          .from(invoices)
+          .leftJoin(customers, eq(invoices.customerId, customers.id))
+          .where(
+            and(
+              sql`${invoices.shiftId} IS NULL`,
+              eq(invoices.sourceType, "POS"),
+              sql`EXISTS (
+                SELECT 1 FROM invoiceItems ii
+                INNER JOIN productVariants pv ON pv.id = ii.variantId
+                INNER JOIN products p ON p.id = pv.productId
+                WHERE ii.invoiceId = ${invoices.id} AND p.isService = 1
+              )`,
+              branchId != null ? eq(invoices.branchId, branchId) : sql`1=1`,
+              numberMatch,
+            ),
+          )
+          .limit(1);
+      }
 
       if (!inv) return null;
 
@@ -829,7 +878,19 @@ export const printPosRouter = router({
               .where(eq(shifts.id, Number(inv.shiftId)))
               .limit(1)
           : [];
-      if (inv.sourceType !== "POS" || origShift?.shiftType !== "PRINT_SERVICES") {
+      let isShiftlessPrintService = false;
+      if (inv.shiftId == null && inv.sourceType === "POS") {
+        const svcRes = await db.execute(sql`
+          SELECT 1 AS hit FROM invoiceItems ii
+          INNER JOIN productVariants pv ON pv.id = ii.variantId
+          INNER JOIN products p ON p.id = pv.productId
+          WHERE ii.invoiceId = ${inv.id} AND p.isService = 1
+          LIMIT 1
+        `);
+        const svcRows = (((svcRes as unknown as [unknown[]])[0] ?? svcRes) as unknown[]) ?? [];
+        isShiftlessPrintService = svcRows.length > 0;
+      }
+      if (inv.sourceType !== "POS" || (origShift?.shiftType !== "PRINT_SERVICES" && !isShiftlessPrintService)) {
         throw new TRPCError({
           code: "FORBIDDEN",
           message: appErrorMessage({
@@ -849,13 +910,17 @@ export const printPosRouter = router({
       };
 
       const requestedCancelMethod = input.refundPaymentMethod ?? input.cancelRefundMethod;
+      const defaultInvMethod: "CASH" | "CARD" | "CHECK" | "TRANSFER" | "WALLET" | "MIXED" =
+        inv.paymentMethod === "MIXED" ||
+        inv.paymentMethod === "CARD" ||
+        inv.paymentMethod === "CHECK" ||
+        inv.paymentMethod === "TRANSFER" ||
+        inv.paymentMethod === "WALLET"
+          ? inv.paymentMethod
+          : "CASH";
       const effectiveCancelMethod =
         requestedCancelMethod == null
-          ? inv.paymentMethod === "MIXED"
-            ? "MIXED"
-            : inv.paymentMethod === "CARD"
-              ? "CARD"
-              : "CASH"
+          ? defaultInvMethod
           : inv.paymentMethod === "MIXED" && requestedCancelMethod === "CASH"
             ? "MIXED"
             : requestedCancelMethod;
@@ -904,7 +969,7 @@ export const printPosRouter = router({
             reason: input.reason,
             payload: {
               refundPaymentMethod: effectiveCancelMethod,
-              reference: null,
+              reference: input.reference ?? null,
             },
           },
           actor,
@@ -1012,7 +1077,19 @@ export const printPosRouter = router({
               .where(eq(shifts.id, Number(inv.shiftId)))
               .limit(1)
           : [];
-      if (inv.sourceType !== "POS" || origShift?.shiftType !== "PRINT_SERVICES") {
+      let isShiftlessPrintService = false;
+      if (inv.shiftId == null && inv.sourceType === "POS") {
+        const svcRes = await db.execute(sql`
+          SELECT 1 AS hit FROM invoiceItems ii
+          INNER JOIN productVariants pv ON pv.id = ii.variantId
+          INNER JOIN products p ON p.id = pv.productId
+          WHERE ii.invoiceId = ${inv.id} AND p.isService = 1
+          LIMIT 1
+        `);
+        const svcRows = (((svcRes as unknown as [unknown[]])[0] ?? svcRes) as unknown[]) ?? [];
+        isShiftlessPrintService = svcRows.length > 0;
+      }
+      if (inv.sourceType !== "POS" || (origShift?.shiftType !== "PRINT_SERVICES" && !isShiftlessPrintService)) {
         throw new TRPCError({
           code: "FORBIDDEN",
           message: appErrorMessage({

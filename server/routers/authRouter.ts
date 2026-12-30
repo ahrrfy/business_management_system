@@ -189,6 +189,7 @@ export const authRouter = router({
     .input(
       z.object({
         token: z.string().min(1).max(128),
+        identifier: z.string().trim().min(1).max(320).optional(),
         newPassword: z
           .string()
           .min(PASSWORD_MIN_LEN, PASSWORD_POLICY_MSG)
@@ -197,10 +198,15 @@ export const authRouter = router({
       }),
     )
     .mutation(async ({ input, ctx }) => {
-      const reset = await consumePasswordResetToken(input.token, input.newPassword, {
-        user: null,
-        req: ctx.req,
-      }); invalidateAuthSessionCache(reset.userId); evictUserRealtimeStreams(reset.userId);
+      const reset = await consumePasswordResetToken(
+        input.token,
+        input.newPassword,
+        {
+          user: null,
+          req: ctx.req,
+        },
+        input.identifier ? { identifier: input.identifier } : undefined,
+      ); invalidateAuthSessionCache(reset.userId); evictUserRealtimeStreams(reset.userId);
       // أي كوكي حالية صارت غير صالحة بعد sessionsValidFrom؛ امسحها كي لا تبقى الواجهة
       // في حالة ملتبسة، ثم يدخل المستخدم بكلمته الجديدة عبر المسار الطبيعي و2FA إن كان مفعلاً.
       ctx.res.clearCookie(COOKIE_NAME, getSessionCookieOptions(ctx.req));
@@ -327,6 +333,26 @@ export const authRouter = router({
           throw new TRPCError({
             code: "UNAUTHORIZED",
             message: "البريد أو كلمة المرور غير صحيحة",
+          });
+        }
+
+        if (
+          user.accessExpiresAt != null &&
+          new Date(user.accessExpiresAt).getTime() <= Date.now()
+        ) {
+          await logAudit(
+            { user, req: ctx.req },
+            {
+              action: "auth.login.access_expired",
+              entityType: "user",
+              entityId: user.id,
+              outcome: "FAILURE",
+            },
+          );
+          throw new TRPCError({
+            code: "UNAUTHORIZED",
+            message:
+              "انتهت صلاحية هذا الحساب — راجع مدير النظام لتمديد الصلاحية.",
           });
         }
 
@@ -503,11 +529,17 @@ export const authRouter = router({
         const locked = !!(
           user?.lockedUntil && new Date(user.lockedUntil).getTime() > Date.now()
         );
-        if (!user || !user.isActive || locked || !user.totpEnabledAt) {
+        const expiredAccess = !!(
+          user?.accessExpiresAt &&
+          new Date(user.accessExpiresAt).getTime() <= Date.now()
+        );
+        if (!user || !user.isActive || locked || expiredAccess || !user.totpEnabledAt) {
           recordIpFailure(rateKey);
           throw new TRPCError({
             code: "UNAUTHORIZED",
-            message: "رمز التحقق غير صحيح",
+            message: expiredAccess
+              ? "انتهت صلاحية هذا الحساب — راجع مدير النظام لتمديد الصلاحية."
+              : "رمز التحقق غير صحيح",
           });
         }
 
@@ -807,17 +839,6 @@ export const authRouter = router({
         throw new TRPCError({
           code: "UNAUTHORIZED",
           message: "تعذّر التحقق — أعد المحاولة لاحقاً.",
-        });
-      }
-      const effectiveRole = fresh.isOwner ? "admin" : fresh.role;
-      if (
-        isTwoFactorEnforcementActive() &&
-        TWO_FACTOR_REQUIRED_ROLES.includes(effectiveRole)
-      ) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message:
-            "لا يمكن تعطيل المصادقة الثنائية ذاتياً لحساب يخضع لسياسة الإلزام الأمنية — راجع مدير النظام عند استبدال الجهاز.",
         });
       }
       const passOk = await verifyPassword(input.password, fresh.passwordHash);

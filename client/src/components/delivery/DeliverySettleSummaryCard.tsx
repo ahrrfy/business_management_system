@@ -14,6 +14,7 @@ export function DeliverySettleSummaryCard({
   allowCashRounding = false,
   onMatchExactNet,
   canRemit,
+  submitBlockedReason,
   isPending,
   listStillLoading,
   statementMode,
@@ -38,6 +39,7 @@ export function DeliverySettleSummaryCard({
   allowCashRounding?: boolean;
   onMatchExactNet?: () => void;
   canRemit: boolean;
+  submitBlockedReason?: string | null;
   isPending: boolean;
   listStillLoading: boolean;
   statementMode: boolean;
@@ -45,6 +47,7 @@ export function DeliverySettleSummaryCard({
   onSubmit: () => void;
 }) {
   const isFeePayoutOnly = !statementMode && totals.collected === 0 && (totals.payoutFees ?? 0) > 0;
+  const isStatementNetPayableToCompany = statementMode && (totals.payoutFees ?? 0) > 0;
   const targetCash = cashLegTarget ?? totals.net;
   const showCashCounter = targetCash > 0;
   const cashDiff = countedCash - targetCash;
@@ -70,7 +73,7 @@ export function DeliverySettleSummaryCard({
           ? "النقد ضمن تقريب الفكة المسموح (≤ 250 د.ع)"
           : "فرق العد — سو المعدود قبل التسوية";
 
-  const isBlocked = isPending || listStillLoading || !isMatch;
+  const isBlocked = isPending || listStillLoading || !isMatch || Boolean(submitBlockedReason);
 
   return (
     <div className={cn("grid gap-3", showCashCounter && "md:grid-cols-2 xl:grid-cols-1")}>
@@ -85,17 +88,22 @@ export function DeliverySettleSummaryCard({
             <span dir="ltr" className="tabular-nums">{fmt(String(totals.fees))} د.ع</span>
           </div>
         )}
-        {(totals.payoutFees ?? 0) > 0 && (
-          <div className="flex justify-between border-b py-1.5 font-bold text-[var(--sem-warn)]">
-            <span>أجور مستحقة للمندوب (تُصرف من الدرج)</span>
-            <span dir="ltr" className="tabular-nums">{fmt(String(totals.payoutFees))} د.ع</span>
-          </div>
-        )}
         {totals.deductions > 0 && (
           <div className="flex justify-between border-b py-1.5">
             <span>استقطاع إضافي في الكشف</span>
             <span dir="ltr" className="tabular-nums">{fmt(String(totals.deductions))} د.ع</span>
           </div>
+        )}
+        {(totals.payoutFees ?? 0) > 0 && (
+          <div className="flex justify-between border-b py-1.5 font-bold text-[var(--sem-warn)]">
+            <span>{statementMode ? "صافي مستحق لجهة التوصيل" : "أجور مستحقة للمندوب (تُصرف من الدرج)"}</span>
+            <span dir="ltr" className="tabular-nums">{fmt(String(totals.payoutFees))} د.ع</span>
+          </div>
+        )}
+        {isStatementNetPayableToCompany && (
+          <p className="border-b py-1.5 text-xs font-medium text-[var(--sem-warn)]">
+            أجور الشحنات تتجاوز تحصيل هذه الدفعة؛ بتسجيل الكشف تُثبت التسليمات ويبقى الصافي مستحقاً لجهة التوصيل ليُصرف بسند صرف أجور أو يُحسم من كشف لاحق.
+          </p>
         )}
         <div className="flex justify-between border-b py-1.5">
           <span className="font-bold">صافي التوريد المستحق</span>
@@ -141,11 +149,13 @@ export function DeliverySettleSummaryCard({
             title={
               listStillLoading
                 ? "جارٍ تحميل باقي الإرساليات — التوريد بعد اكتمال العدّ"
-                : needsInput
-                  ? "أدخل النقد المعدود المطابق للصافي المتوقَّع قبل التوريد"
-                  : !isMatch
-                    ? "النقد المعدود لا يطابق الصافي — سو الفرق قبل التوريد"
-                    : undefined
+                : submitBlockedReason
+                  ? submitBlockedReason
+                  : needsInput
+                    ? "أدخل النقد المعدود المطابق للصافي المتوقَّع قبل التوريد"
+                    : !isMatch
+                      ? "النقد المعدود لا يطابق الصافي — سو الفرق قبل التوريد"
+                      : undefined
             }
           >
             {isPending
@@ -153,7 +163,9 @@ export function DeliverySettleSummaryCard({
               : listStillLoading
                 ? "جار تحميل باقي الإرساليات…"
                 : statementMode
-                  ? `تسجيل كشف الشركة ${statementNumber.trim()} وتوريد الصافي`
+                  ? isStatementNetPayableToCompany
+                    ? `تسجيل كشف الشركة ${statementNumber.trim()} (صافي مستحق للجهة ${fmt(String(totals.payoutFees))} د.ع)`
+                    : `تسجيل كشف الشركة ${statementNumber.trim()} وتوريد الصافي`
                   : isFeePayoutOnly
                     ? `صرف أجور الشحنات المحددة (${fmt(String(totals.payoutFees))} د.ع)`
                     : (totals.payoutFees ?? 0) > 0

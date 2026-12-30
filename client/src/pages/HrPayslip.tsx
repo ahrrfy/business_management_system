@@ -6,9 +6,9 @@ import { PayslipDocument } from "@/components/payroll/PayslipDocument";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { D } from "@/lib/money";
-import { errMsg } from "@/lib/notify";
 import { normalizeToPayslipDto } from "@/lib/payrollPayslipBreakdown";
-import { printPayslip } from "@/lib/printing/printPayslip";
+import { printPayslip, printPayslipThermal } from "@/lib/printing/printPayslip";
+import { notify, errMsg } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
 
 export default function HrPayslip() {
@@ -56,7 +56,15 @@ export default function HrPayslip() {
     dto.statusKey === "paid" || dto.statusKey === "settled_zero_net";
 
   const handlePrint = () => {
-    printPayslip(dto);
+    const ok = printPayslip(dto);
+    if (!ok) notify.err("تعذّر فتح نافذة الطباعة — تحقّق من مانع النوافذ المنبثقة");
+  };
+  const handlePrintThermal = () => {
+    void printPayslipThermal(dto)
+      .then((res) => {
+        if (!res.ok) notify.err("تعذّر الطباعة الحرارية — تحقّق من الطابعة أو مانع النوافذ المنبثقة");
+      })
+      .catch((err) => notify.err(err));
   };
 
   return (
@@ -90,10 +98,16 @@ export default function HrPayslip() {
         backHref="/account"
         backLabel="رجوع لحسابي"
         actions={
-          <Button onClick={handlePrint} className="gap-2">
-            <Printer className="h-4 w-4" />
-            طباعة كشف الراتب
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button type="button" variant="outline" onClick={handlePrintThermal} className="gap-1.5">
+              <Printer aria-hidden className="h-4 w-4" />
+              إيصال 80مم
+            </Button>
+            <Button type="button" onClick={handlePrint} className="gap-1.5">
+              <Printer aria-hidden className="h-4 w-4" />
+              طباعة كشف الراتب A4
+            </Button>
+          </div>
         }
       />
 

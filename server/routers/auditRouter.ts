@@ -36,9 +36,10 @@ const auditReadProcedure = protectedProcedure.use(({ ctx, path, next }) => {
   return next({ ctx });
 });
 
-/** Legacy auditor access stays intact; delegated access is bound to the assigned branch. */
+/** External auditors with no assigned branch retain company-wide audit visibility; branch-assigned auditors stay scoped. */
 function auditBranch(user: OperationUser & { branchId?: number | null }): number | null {
   if (!hasOperationPolicy(user) || canCrossBranches(user)) return null;
+  if (user.role === "auditor" && !user.branchId) return null;
   if (!user.branchId) throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({
     what: "تعذر فتح سجل التدقيق",
     why: "الحساب المفوض لا يرتبط بفرع",

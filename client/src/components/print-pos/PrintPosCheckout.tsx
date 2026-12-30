@@ -130,9 +130,13 @@ export function resolveHeldPrintEditOverpay(input: {
       patch: {},
     };
   }
-  if (resolvedOverpayMode === "CASH_REFUND" && input.editingInvoice.paymentMethod === "CARD") {
+  if (
+    resolvedOverpayMode === "CASH_REFUND" &&
+    input.editingInvoice.paymentMethod &&
+    input.editingInvoice.paymentMethod !== "CASH"
+  ) {
     return {
-      error: "لا يجوز صرف فرق الخصم نقداً من الدرج لأن الدفعة الأصلية بالبطاقة؛ اختر «دفع الصافي فقط» أو «رصيد للعميل».",
+      error: "لا يجوز صرف فرق الخصم نقداً من الدرج لأن الدفعة الأصلية غير نقدية؛ اختر «دفع الصافي فقط» أو «رصيد للعميل».",
       patch: {},
     };
   }
@@ -216,7 +220,19 @@ export function buildCorrectedPrintReceipt(input: {
     customerName: input.customerName,
     customerPhone: input.customerPhone,
     shiftId: input.shiftId,
-    lines: input.cart.map((c) => ({ name: c.svc.productName, unit: c.svc.unitName, qty: c.qty, price: c.price, total: c.price * c.qty })),
+    lines: input.cart.map((c) => {
+      const pct = Math.max(0, Math.min(100, Number(c.discountPercent || 0)));
+      const gross = D(c.price).times(c.qty);
+      const net = pct > 0 ? round2(gross.times(D(100).minus(pct)).div(100)).toNumber() : round2(gross).toNumber();
+      return {
+        name: c.svc.productName,
+        unit: c.svc.unitName,
+        qty: c.qty,
+        price: c.price,
+        ...(pct > 0 ? { disc: pct } : {}),
+        total: net,
+      };
+    }),
     subtotal: input.rawTotal,
     ...(input.invoiceDiscountAmount > 0 ? { invoiceDiscount: input.invoiceDiscountAmount } : {}),
     cashRounding: 0,
@@ -300,7 +316,7 @@ export function preparePrintSingleSubmit(input: {
       : "PREPAID";
   const methodLabel = isZeroUpfront
     ? input.isReservation
-      ? "دفع عند الاستلام (COD)"
+      ? "الدفع عند الاستلام"
       : "آجل"
     : METHOD_LABEL[input.method];
   const tenderedGoodsNum = (input.implicitFull ? upfrontGoodsD : submitSplit.goodsTenderD).toNumber();
@@ -312,7 +328,19 @@ export function preparePrintSingleSubmit(input: {
     pendingSnapshot: {
       tabId: input.tabId,
       extraChargesSnapshot: input.extraCharges,
-      lines: input.cart.map((c) => ({ name: c.svc.productName, unit: c.svc.unitName, qty: c.qty, price: c.price, total: c.price * c.qty })),
+      lines: input.cart.map((c) => {
+        const pct = Math.max(0, Math.min(100, Number(c.discountPercent || 0)));
+        const gross = D(c.price).times(c.qty);
+        const net = pct > 0 ? round2(gross.times(D(100).minus(pct)).div(100)).toNumber() : round2(gross).toNumber();
+        return {
+          name: c.svc.productName,
+          unit: c.svc.unitName,
+          qty: c.qty,
+          price: c.price,
+          ...(pct > 0 ? { disc: pct } : {}),
+          total: net,
+        };
+      }),
       customerName: input.selectedCustomerName ?? (input.contactName.trim() || undefined),
       customerPhone: input.contactPhone.trim() || input.selectedCustomerPhone || undefined,
       method: input.method,

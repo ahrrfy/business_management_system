@@ -40,7 +40,7 @@ import { routeAftercareDeliveryResultTx } from "../fulfillment/aftercareDelivery
 import { assertAftercareCourierTx } from "../fulfillment/aftercare";
 import { loadOperationUserTx } from "../authorization/operationAuthority";
 import { openBalanceExpr } from "@shared/predicates/openBalance";
-import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import {
   customers,
   deliveryConsignments,
@@ -79,7 +79,7 @@ import {
   getDeliveryFinancialSummary,
   memberVisibilityCondition,
   resolveDeliveryMembership,
-  resolveStatementWitnessAuthority,
+  type DeliveryMembership,
   type ParcelStatus,
 } from "./lifecycle";
 import {
@@ -437,9 +437,11 @@ export async function listMyDeliveries(
             ),
       codDue: toDbMoney(due),
       consignmentClaims: [{ consignmentId: Number(r.id), amount: toDbMoney(due), invoiceNumber: r.invNumber ?? null }],
-      // COURIER = يقبض أجرته من الزبون بنفسه فوق COD؛ COUNTER/SHOP لا يقبض من الزبون شيئاً فوقه.
+      // COURIER = يقبض أجرته من الزبون بنفسه فوق COD؛ عند التوصيل المجاني أو COUNTER/SHOP لا يقبض من الزبون شيئاً فوقه.
       courierFee: toDbMoney(
-        r.feeCollection === "COURIER" ? money(r.deliveryFee ?? "0") : money(0),
+        !isFree && r.feeCollection === "COURIER"
+          ? money(r.deliveryFee ?? "0")
+          : money(0),
       ),
       createdAt: r.createdAt,
       acceptedAt: r.acceptedAt,
@@ -464,7 +466,9 @@ export async function listMyDeliveries(
       deliveryWaivedAmount: r.deliveryWaivedAmount
         ? String(r.deliveryWaivedAmount)
         : null,
-      feeCollection: (r.feeCollection ?? "COURIER") as
+      feeCollection: (isFree && (r.feeCollection == null || r.feeCollection === "COURIER")
+        ? "SHOP"
+        : (r.feeCollection ?? "COURIER")) as
         | "COURIER"
         | "COUNTER"
         | "SHOP",
@@ -531,6 +535,10 @@ export async function listMyDeliveries(
       for (const [leaderId, members] of Array.from(groups.entries())) {
         const leader = members.find((row) => row.id === leaderId) ?? members[0];
         const source = leaderById.get(leaderId);
+        const groupIsFree =
+          source?.feeCollection === "SHOP" ||
+          leader.deliveryFree ||
+          members.some((row) => row.deliveryFree === true);
         const sum = (
           field:
             | "orderTotal"
@@ -545,6 +553,8 @@ export async function listMyDeliveries(
               money(0),
             ),
           );
+        const rawGroupFeeCollection =
+          source?.feeCollection ?? leader.feeCollection;
         standalone.push({
           ...leader,
           id: leaderId,
@@ -555,18 +565,23 @@ export async function listMyDeliveries(
             source?.externalTrackingRef ?? leader.externalTrackingRef,
           orderTotal: sum("orderTotal"),
           codDue: sum("codDue"),
-          courierFee: source
-            ? toDbMoney(
-                source.feeCollection === "COURIER"
-                  ? money(source.deliveryFee)
-                  : money(0),
-              )
-            : sum("courierFee"),
+          courierFee: groupIsFree
+            ? "0.00"
+            : source
+              ? toDbMoney(
+                  source.feeCollection === "COURIER"
+                    ? money(source.deliveryFee)
+                    : money(0),
+                )
+              : sum("courierFee"),
           collectedAmount: sum("collectedAmount"),
           consignmentDeliveryFee:
             source?.deliveryFee ?? sum("consignmentDeliveryFee"),
-          feeCollection: source?.feeCollection ?? leader.feeCollection,
-          deliveryFree: source?.feeCollection === "SHOP" || leader.deliveryFree,
+          feeCollection:
+            groupIsFree && rawGroupFeeCollection === "COURIER"
+              ? "SHOP"
+              : rawGroupFeeCollection,
+          deliveryFree: groupIsFree,
           shipmentMemberCount: members.length,
           consignmentIds: members.map((row) => row.id).sort((a, b) => a - b),
           consignmentClaims: members.map((row) => ({ consignmentId: row.id, amount: row.codDue,
@@ -704,6 +719,7 @@ export async function confirmCourierDelivery(
         .select({
           id: deliveryParties.id,
           balance: deliveryParties.currentBalance,
+          defaultFee: deliveryParties.defaultFee,
           isActive: deliveryParties.isActive,
         })
         .from(deliveryParties)
@@ -932,6 +948,36 @@ export async function confirmCourierDelivery(
         notes: `عهدة COD متجر — ${order.orderNumber}`,
       });
       custodyAfter = custodyAfter.plus(collected);
+    }
+
+    // استحقاق أجرة التوصيل على المكتبة لطلبات المتجر المشمولة بالتوصيل المجاني المرتبطة بإرسالية فعلية فقط
+    if (
+      inv.deliveryFree === true ||
+      round2(money(inv.deliveryWaivedAmount ?? "0")).gt(0)
+    ) {
+      const [linkedOnlineCn] = await tx
+        .select({
+          id: deliveryConsignments.id,
+          feeSettledAt: deliveryConsignments.feeSettledAt,
+        })
+        .from(deliveryConsignments)
+        .where(
+          and(
+            eq(deliveryConsignments.partyId, partyId),
+            eq(deliveryConsignments.invoiceId, Number(inv.id)),
+            ne(deliveryConsignments.status, "CANCELLED"),
+          ),
+        )
+        .orderBy(desc(deliveryConsignments.id))
+        .limit(1);
+      if (linkedOnlineCn && linkedOnlineCn.feeSettledAt == null) {
+        await recognizeDeliveredShipmentFeeTx(
+          tx,
+          Number(linkedOnlineCn.id),
+          actor,
+          new Date(),
+        );
+      }
     }
 
     const ret = {
@@ -1188,24 +1234,166 @@ export async function recognizeDeliveredShipmentFeeTx(
   }
   const { activeShopFeeAutoOffsetAmountTx } = await import("./shopFeeAutoOffset");
   const { verifiedLedgerFeeDue } = await import("./fees");
-  for (const cn of members.filter((row) => money(row.deliveryFee).gt(0))) {
+  const { loadInvoiceDeliveryFeeHeldTx, resolveGovernorateTariffFeeTx } =
+    await import("./dispatchInvoice");
+  const memberIds = members.map((row) => Number(row.id));
+  const shipmentMemberships = memberIds.length
+    ? await tx
+        .select({
+          consignmentId: deliveryShipmentMembers.consignmentId,
+          leaderConsignmentId: deliveryShipmentMembers.leaderConsignmentId,
+        })
+        .from(deliveryShipmentMembers)
+        .where(inArray(deliveryShipmentMembers.consignmentId, memberIds))
+        .for("share")
+    : [];
+  const leaderByCnId = new Map(
+    shipmentMemberships.map((m) => [
+      Number(m.consignmentId),
+      Number(m.leaderConsignmentId),
+    ]),
+  );
+  const memberInvoiceIds = Array.from(
+    new Set(
+      members
+        .map((row) => (row.invoiceId != null ? Number(row.invoiceId) : 0))
+        .filter((id) => id > 0),
+    ),
+  );
+  const memberInvoices = memberInvoiceIds.length
+    ? await tx
+        .select({
+          id: invoices.id,
+          paymentMode: invoices.paymentMode,
+          deliveryFree: invoices.deliveryFree,
+          deliveryWaivedAmount: invoices.deliveryWaivedAmount,
+          plannedDeliveryFee: invoices.plannedDeliveryFee,
+          deliveryGovernorate: invoices.deliveryGovernorate,
+        })
+        .from(invoices)
+        .where(inArray(invoices.id, memberInvoiceIds))
+        .for("share")
+    : [];
+  const invById = new Map(memberInvoices.map((inv) => [Number(inv.id), inv]));
+  const anyGroupInvoiceFree = memberInvoices.some(
+    (inv) => inv.deliveryFree === true,
+  );
+  const maxGroupWaived = memberInvoices.reduce(
+    (mx, inv) =>
+      Decimal.max(mx, round2(money(inv.deliveryWaivedAmount ?? "0"))),
+    money(0),
+  );
+  const [partyFeeRow] = await tx
+    .select({
+      defaultFee: deliveryParties.defaultFee,
+      partyType: deliveryParties.partyType,
+    })
+    .from(deliveryParties)
+    .where(eq(deliveryParties.id, Number(delivered.partyId)))
+    .limit(1);
+  const partyDefaultFee = round2(money(partyFeeRow?.defaultFee ?? "0"));
+  const isCompanyParty = partyFeeRow?.partyType === "COMPANY";
+  const explicitFeeEvents = memberIds.length
+    ? await tx
+        .select({
+          consignmentId: deliveryEvents.consignmentId,
+          payload: deliveryEvents.payload,
+        })
+        .from(deliveryEvents)
+        .where(
+          and(
+            inArray(deliveryEvents.consignmentId, memberIds),
+            eq(deliveryEvents.eventType, "CONSIGNMENT_FEE_UPDATED"),
+          ),
+        )
+        .orderBy(asc(deliveryEvents.id))
+    : [];
+  const latestExplicitFeeCollection = new Map<number, string>();
+  for (const ev of explicitFeeEvents) {
+    const fc = (ev.payload as { feeCollection?: unknown } | null)
+      ?.feeCollection;
+    if (typeof fc === "string") {
+      latestExplicitFeeCollection.set(Number(ev.consignmentId), fc);
+    }
+  }
+
+  for (const cn of members) {
     if (cn.feeSettledAt != null) continue;
+    const cnId = Number(cn.id);
+    const leaderId = leaderByCnId.get(cnId) ?? null;
+    const isStandaloneOrLeader = leaderId == null || leaderId === cnId;
+    const inv =
+      cn.invoiceId != null ? invById.get(Number(cn.invoiceId)) : undefined;
+    const explicitCourierChosen =
+      latestExplicitFeeCollection.get(cnId) === "COURIER";
+    const isFree =
+      !explicitCourierChosen &&
+      (inv?.deliveryFree === true ||
+        (isStandaloneOrLeader && anyGroupInvoiceFree));
+    const isPrepaidCompanyZeroCod =
+      !explicitCourierChosen &&
+      isCompanyParty &&
+      isStandaloneOrLeader &&
+      round2(money(cn.codAmount ?? "0")).isZero() &&
+      inv?.paymentMode !== "CREDIT" &&
+      cn.feeCollection !== "COUNTER";
+    const effectiveFeeCollection =
+      (isFree || isPrepaidCompanyZeroCod) && cn.feeCollection === "COURIER"
+        ? "SHOP"
+        : cn.feeCollection;
+    let rawTotalFee = round2(money(cn.deliveryFee ?? "0"));
+    if (
+      rawTotalFee.lte(0) &&
+      (isFree || isPrepaidCompanyZeroCod) &&
+      effectiveFeeCollection === "SHOP" &&
+      isStandaloneOrLeader
+    ) {
+      const ownWaived = round2(money(inv?.deliveryWaivedAmount ?? "0"));
+      const ownPlanned = round2(money(inv?.plannedDeliveryFee ?? "0"));
+      const candidateWaived = ownWaived.gt(0)
+        ? ownWaived
+        : maxGroupWaived.gt(0)
+          ? maxGroupWaived
+          : ownPlanned;
+      const govTariff = await resolveGovernorateTariffFeeTx(
+        tx,
+        cn.governorate ?? inv?.deliveryGovernorate,
+        Number(cn.branchId),
+      );
+      rawTotalFee = candidateWaived.gt(0)
+        ? candidateWaived
+        : govTariff.gt(0)
+          ? govTariff
+          : partyDefaultFee;
+    }
+    if (
+      effectiveFeeCollection !== cn.feeCollection ||
+      (rawTotalFee.gt(0) && !rawTotalFee.eq(round2(money(cn.deliveryFee ?? "0"))))
+    ) {
+      await tx
+        .update(deliveryConsignments)
+        .set({
+          feeCollection: effectiveFeeCollection,
+          ...(rawTotalFee.gt(0) ? { deliveryFee: toDbMoney(rawTotalFee) } : {}),
+        })
+        .where(eq(deliveryConsignments.id, cnId));
+    }
+    if (rawTotalFee.lte(0)) continue;
     const currentDue = await verifiedLedgerFeeDue(tx, {
-      id: Number(cn.id),
+      id: cnId,
       partyId: Number(cn.partyId),
       branchId: Number(cn.branchId),
     });
     if (currentDue.gt(0)) continue;
-    const autoOffset = await activeShopFeeAutoOffsetAmountTx(tx, Number(cn.id));
-    const totalFee = round2(money(cn.deliveryFee));
-    const fee = round2(Decimal.max(0, totalFee.minus(autoOffset.offsetAmount)));
+    const autoOffset = await activeShopFeeAutoOffsetAmountTx(tx, cnId);
+    const fee = round2(Decimal.max(0, rawTotalFee.minus(autoOffset.offsetAmount)));
     if (fee.lte(0)) continue;
     const [priorEarnedAgg] = await tx
       .select({ cnt: sql<number>`COUNT(*)` })
       .from(deliveryLedgerEntries)
       .where(
         and(
-          eq(deliveryLedgerEntries.consignmentId, Number(cn.id)),
+          eq(deliveryLedgerEntries.consignmentId, cnId),
           eq(deliveryLedgerEntries.entryType, "FEE_EARNED"),
         ),
       );
@@ -1218,13 +1406,13 @@ export async function recognizeDeliveredShipmentFeeTx(
       await appendDeliveryLedgerEntry(tx, {
         eventKey: `CN:${cn.id}:FEE_EARNED${cycleSuffix}`,
         partyId: Number(cn.partyId),
-        consignmentId: Number(cn.id),
+        consignmentId: cnId,
         branchId: Number(cn.branchId),
         entryType: "FEE_EARNED",
         amount: toDbMoney(fee),
         actorUserId: actor.userId,
       });
-      if (cn.feeCollection === "SHOP") {
+      if (effectiveFeeCollection === "SHOP") {
         await postEntry(tx, {
           entryType: "DELIVERY_FEE",
           postingIntent: deliveryFeeAccrualIntent(fee),
@@ -1237,11 +1425,10 @@ export async function recognizeDeliveredShipmentFeeTx(
           profit: fee.neg(),
           notes: `استحقاق أجرة توصيل ${cn.consignmentNumber}`,
         });
-      } else if (cn.feeCollection === "COUNTER" && cn.invoiceId != null) {
-        const { loadInvoiceDeliveryFeeHeldTx } = await import("./dispatchInvoice");
+      } else if (effectiveFeeCollection === "COUNTER" && cn.invoiceId != null) {
         const heldMap = await loadInvoiceDeliveryFeeHeldTx(tx, [Number(cn.invoiceId)]);
-        const held = heldMap.get(Number(cn.invoiceId)) ?? money(0);
-        if (held.gt(0) && fee.gt(held)) {
+        const held = Decimal.max(0, heldMap.get(Number(cn.invoiceId)) ?? money(0));
+        if (fee.gt(held)) {
           const shopAbsorbedDiff = round2(fee.minus(held));
           await postEntry(tx, {
             entryType: "DELIVERY_FEE",
@@ -1257,11 +1444,11 @@ export async function recognizeDeliveredShipmentFeeTx(
           });
         }
       }
-      if (cn.feeCollection === "COURIER") {
+      if (effectiveFeeCollection === "COURIER") {
         await appendDeliveryLedgerEntry(tx, {
           eventKey: `CN:${cn.id}:FEE_PAID_DIRECT${cycleSuffix}`,
           partyId: Number(cn.partyId),
-          consignmentId: Number(cn.id),
+          consignmentId: cnId,
           branchId: Number(cn.branchId),
           entryType: "FEE_PAID",
           amount: toDbMoney(fee),
@@ -1271,7 +1458,7 @@ export async function recognizeDeliveredShipmentFeeTx(
         await tx
           .update(deliveryConsignments)
           .set({ feeSettledAt: deliveredAt })
-          .where(eq(deliveryConsignments.id, Number(cn.id)));
+          .where(eq(deliveryConsignments.id, cnId));
       }
     }
   }
@@ -1467,16 +1654,39 @@ export async function confirmConsignmentDelivery(
   existingTx?: Tx,
   options: { shipmentMember?: boolean; requireFullCollection?: boolean; partialOutcomeEventId?: number } = {},
 ): Promise<ConfirmConsignmentResult> {
-  const membership = input.statementWitness
-    ? await resolveStatementWitnessAuthority(input.statementWitness.partyId)
-    : await resolveDeliveryMembership(actor.userId);
+  let membership: DeliveryMembership | null = null;
+  if (input.statementWitness) {
+    const witnessDb = existingTx ?? getDb();
+    if (witnessDb) {
+      const [witnessParty] = await witnessDb
+        .select({
+          id: deliveryParties.id,
+          name: deliveryParties.name,
+          partyType: deliveryParties.partyType,
+        })
+        .from(deliveryParties)
+        .where(eq(deliveryParties.id, input.statementWitness.partyId))
+        .limit(1);
+      if (witnessParty) {
+        membership = {
+          partyId: Number(witnessParty.id),
+          partyName: witnessParty.name,
+          partyType: witnessParty.partyType as "INDIVIDUAL" | "COMPANY",
+          memberRole: "MANAGER",
+          userId: 0,
+        };
+      }
+    }
+  } else {
+    membership = await resolveDeliveryMembership(actor.userId);
+  }
   if (!membership) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: appErrorMessage({
         what: "تعذّر ختم تسليم الإرسالية",
         why: input.statementWitness
-          ? `الجهة رقم ${input.statementWitness.partyId} غير موجودةٍ أو غير نشطة، وكشفُها لا يُثبِت تسليماً على جهةٍ معطَّلة`
+          ? `الجهة رقم ${input.statementWitness.partyId} غير موجودة في سجل جهات التوصيل`
           : "حسابك غير مرتبطٍ بجهة توصيلٍ نشطة، وختمُ التسليم يرفع عهدةً نقديّة فلا يقع بلا جهةٍ تُنسَب إليها",
         doThis:
           "اطلب من المدير ربط حسابك بجهة توصيلٍ نشطة من صفحة «جهات التوصيل»؛ وإلى أن يتمّ ذلك يُثبِت كاشير الاستقبال التسليم بمستندٍ قصير",

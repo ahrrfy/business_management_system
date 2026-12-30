@@ -181,7 +181,8 @@ export default function PrintPOS() {
   // الأدمن/المدير بلا فرع مُسنَد: اختيار الفرع صريحاً قبل فتح الوردية بدل الإسناد الصامت للفرع ١
   // (نظريّ — الأدمن المبذور مُسنَد لفرع). لا يمسّ مستخدماً له فرع (الشرط يسقط فيبقى branchId=فرعه).
   const [pickedBranch, setPickedBranch] = useState<number | null>(null);
-  const branchId = me.data?.branchId ?? pickedBranch ?? 1;
+  const resolvedBranchId = me.data?.branchId ?? pickedBranch ?? null;
+  const branchId = resolvedBranchId ?? 0;
   const isElevatedRole = me.data?.role === "admin" || me.data?.role === "manager";
   const noAssignedBranch = me.data != null && me.data.branchId == null;
   const needsBranchChoice = noAssignedBranch && isElevatedRole && pickedBranch == null;
@@ -189,7 +190,10 @@ export default function PrintPOS() {
 
   // قسم الطباعة: درج/وردية مستقلّة (PRINT_SERVICES) — فصلٌ كامل عن كاشير التجزئة (قرار المالك ٢٣/٧/٢٦).
   // كان يبيع سابقاً عبر درج التجزئة نفسه (RETAIL) ⇒ لا محاسبة نقدية منفصلة.
-  const shiftQ = trpc.shifts.current.useQuery({ branchId, shiftType: "PRINT_SERVICES" });
+  const shiftQ = trpc.shifts.current.useQuery(
+    { branchId, shiftType: "PRINT_SERVICES" },
+    { enabled: resolvedBranchId != null },
+  );
   const shift = shiftQ.data;
 
   // ── طبقة القراءة المحليّة (تعميم الأوفلاين على كاشير الطباعة) ───────────────
@@ -199,7 +203,7 @@ export default function PrintPOS() {
   const offline = isDisconnected(connState);
   // نبض مزامنة الكتالوج: يُبقي ختم `lastSyncAt` حيّاً — وهو صمّام صلاحية الأسعار الذي
   // يستعمله `assertCanCapture` (أسعارٌ أقدم من ٤٨ ساعة ⇒ لا التقاط).
-  useOfflineCatalogSync(me.data ? branchId : null);
+  useOfflineCatalogSync(me.data ? resolvedBranchId : null);
 
   const servicesQ = trpc.printPos.services.useQuery({ tier: "RETAIL" }, { enabled: !offline });
   const [cachedServices, setCachedServices] = useState<typeof servicesQ.data>(undefined);
@@ -323,7 +327,7 @@ export default function PrintPOS() {
   const [heldDrawerOpen, setHeldDrawerOpen] = useState(false);
   const heldSalesQ = trpc.printPos.listHeldSales.useQuery(
     { branchId },
-    { refetchInterval: false },
+    { enabled: resolvedBranchId != null, refetchInterval: false },
   );
   const heldCount = heldSalesQ.data?.length ?? 0;
 
@@ -768,6 +772,14 @@ export default function PrintPOS() {
       channel: "WALK_IN",
       customerId: null,
       selUid: null,
+      invoiceDiscountType: "percent",
+      invoiceDiscountValue: "",
+      paymentRef: "",
+      externalPayment: null,
+      splitMode: false,
+      splitLegs: [],
+      editOverpayMode: "NET_ONLY",
+      extraCharges: undefined,
     });
     notify.info("تم إلغاء التعديل وتفريغ السلة");
   }
@@ -999,8 +1011,8 @@ export default function PrintPOS() {
 
 
   // ── اختصارات (عبر مرجع حي لمنع قراءة حالة عميل/هاتف/سلة قديمة عند F4/F9/F12) ──
-  const printShortcutStateRef = useRef({ creditPrompt, receipt, lastReceipt, shifting, submit, reprintLast, clearCart, printAuthorizedReceipt });
-  printShortcutStateRef.current = { creditPrompt, receipt, lastReceipt, shifting, submit, reprintLast, clearCart, printAuthorizedReceipt };
+  const printShortcutStateRef = useRef({ creditPrompt, receipt, lastReceipt, shifting, heldDrawerOpen, variantPicker, submit, reprintLast, clearCart, printAuthorizedReceipt });
+  printShortcutStateRef.current = { creditPrompt, receipt, lastReceipt, shifting, heldDrawerOpen, variantPicker, submit, reprintLast, clearCart, printAuthorizedReceipt };
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -1008,6 +1020,7 @@ export default function PrintPOS() {
       if (cur.creditPrompt) { if (e.key === "Escape") { setCreditPrompt(null); pendingSubmitIntentRef.current = { forceFullPayment: false, isReservation: false }; } return; }
       if (cur.receipt) { if (e.key === "F9") { e.preventDefault(); void cur.printAuthorizedReceipt(cur.receipt, true); } else if (e.key === "Escape" || e.key === "Enter") { setReceipt(null); setTimeout(() => searchRef.current?.focus(), 0); } return; }
       if (cur.shifting) { if (e.key === "Escape") setShifting(false); return; }
+      if (cur.heldDrawerOpen || cur.variantPicker) return;
       if (typeof document !== "undefined" && document.querySelector('[data-manager-approval-dialog="open"], [role="alertdialog"][data-state="open"]')) return;
       if (e.key === "F2") { e.preventDefault(); searchRef.current?.focus(); }
       else if (e.key === "F4") { e.preventDefault(); cur.submit(false); }
@@ -1108,7 +1121,7 @@ export default function PrintPOS() {
               )}
             </button>
           )}
-          <button disabled={openShift.isPending || needsBranchChoice} onClick={() => { reservePrintWindow(); openShift.mutate({ branchId, openingBalance: opening || "0", shiftType: "PRINT_SERVICES" }); }}
+          <button type="button" disabled={openShift.isPending || needsBranchChoice} onClick={() => { reservePrintWindow(); openShift.mutate({ branchId, openingBalance: opening || "0", shiftType: "PRINT_SERVICES" }); }}
             style={{ width: "100%", height: 52, background: openShift.isPending || needsBranchChoice ? C.muted : C.primary, color: openShift.isPending || needsBranchChoice ? C.mutedFg : C.primaryFg, border: "none", borderRadius: 10, fontFamily: "inherit", fontSize: 15, fontWeight: 800, cursor: openShift.isPending || needsBranchChoice ? "not-allowed" : "pointer" }}>
             {openShift.isPending ? "جارٍ الفتح…" : needsBranchChoice ? "اختر الفرع أولاً" : "فتح وردية الآن"}
           </button>
@@ -1163,7 +1176,7 @@ export default function PrintPOS() {
       {/* شريط الطلبات */}
       <div role="tablist" aria-label="تبويبات طلبات الطباعة" className="[scrollbar-width:none] [&::-webkit-scrollbar]:hidden" style={{ display: "flex", flexWrap: "nowrap", alignItems: "center", gap: 5, padding: "5px 11px", background: "var(--macos-trough-bg, " + C.bg + ")", borderBottom: `1px solid ${C.border}`, flexShrink: 0, overflowX: "auto" }}>
         {tabs.map((t) => {
-          const tt = t.cart.reduce((s, c) => s + c.price * c.qty, 0);
+          const tt = computePrintPosTotals(t.cart, t.editingInvoice ?? null, t.invoiceDiscountType, t.invoiceDiscountValue).total;
           const items = t.cart.reduce((s, c) => s + c.qty, 0);
           const active = t.id === activeId;
           return (
@@ -1195,7 +1208,7 @@ export default function PrintPOS() {
           {message.kind !== "err" && receipt && (
             <Link href={`/invoices/${receipt.invoiceId}`} style={{ color: C.primary, textDecoration: "underline", fontSize: 12 }}>فتح الفاتورة</Link>
           )}
-          <button onClick={() => setMessage(null)} aria-label="إغلاق التنبيه" style={{ marginRight: "auto", background: "none", border: "none", cursor: "pointer", color: C.mutedFg, display: "inline-flex" }}><X aria-hidden size={14} /></button>
+          <button type="button" onClick={() => setMessage(null)} aria-label="إغلاق التنبيه" style={{ marginRight: "auto", background: "none", border: "none", cursor: "pointer", color: C.mutedFg, display: "inline-flex" }}><X aria-hidden="true" size={14} /></button>
         </div>
       )}
 

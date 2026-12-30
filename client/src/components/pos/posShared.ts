@@ -4,6 +4,8 @@
 // ومقياس الاحتكاك D4، وتبقى كلّ الحالة المالية عند الأب (POS.tsx) وتصل عبر props.
 
 import { invoicePrintAmounts } from "@/lib/printing/receiptLayoutInvoiceAmounts";
+import { getActivePrintDesign } from "@/lib/printing/printDesignStore";
+import { paymentMethodLabel } from "@/lib/paymentMethod";
 import { newClientRequestId } from "@/lib/countQueue";
 import { D, round2 } from "@/lib/money";
 import type { ReceiptBrowserData } from "@/lib/printing/print";
@@ -530,13 +532,21 @@ export function buildBrandedReceipt(r: Receipt): ReceiptBrowserData {
     time: r.printTime ?? null,
     cashierName: r.cashierName ?? null,
     customerName: r.customerName ?? null,
+    customerPhone: r.customerPhone ?? null,
     shiftId: r.shiftId ?? null,
-    items: r.lines.map((l) => ({
-      name: `${l.name} (${l.unit})${l.disc ? ` −${l.disc}%` : ""}`,
-      quantity: l.qty,
-      price: l.price,
-      total: l.total,
-    })),
+    items: r.lines.map((l) => {
+      const unitTrimmed = l.unit?.trim() ?? "";
+      const showUnitCol = getActivePrintDesign().thermal80.showUnitCol;
+      const appendUnit =
+        !showUnitCol && Boolean(unitTrimmed) && unitTrimmed !== "قطعة";
+      return {
+        name: `${l.name}${appendUnit ? ` (${unitTrimmed})` : ""}${l.disc ? ` −${l.disc}%` : ""}`,
+        unitName: unitTrimmed || null,
+        quantity: l.qty,
+        price: l.price,
+        total: l.total,
+      };
+    }),
     subtotal: subtotalForPrint,
     discount: discountForPrint,
     cashRounding:
@@ -643,6 +653,6 @@ export function digitalRecoveredReceiptMoney(sale: {
   const received=!revised && sale.paymentMethod==="CASH"?D(tender):D(sale.paidAmount);
   return {total:D(sale.total).toNumber(),received:received.toNumber(),
     change:!revised && sale.paymentMethod==="CASH"?received.minus(sale.total).clamp(0,Infinity).toNumber():0,
-    credit:credit.toNumber(),isCredit:credit.gt(0),method:sale.paymentMethod,methodCode:sale.paymentMethod,
+    credit:credit.toNumber(),isCredit:credit.gt(0),method:paymentMethodLabel(sale.paymentMethod),methodCode:sale.paymentMethod,
     cashRounding:D(sale.cashRoundingAdjustment).toNumber(),returnedTotal:sale.returnedTotal,status:sale.invoiceStatus};
 }

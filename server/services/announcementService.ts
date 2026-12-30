@@ -230,10 +230,35 @@ export async function createAnnouncement(input: CreateAnnouncementInput, actorUs
   const db = requireDb();
   const audienceBranchId = input.audienceType === "BRANCH" ? Number(input.audienceBranchId) : null;
   const audienceRole = input.audienceType === "ROLE" ? String(input.audienceRole ?? "") : null;
-  if (input.audienceType === "BRANCH" && !audienceBranchId) throw new Error("يجب اختيار الفرع المستهدَف");
-  if (input.audienceType === "ROLE" && !audienceRole) throw new Error("يجب اختيار الدور المستهدَف");
+  if (input.audienceType === "BRANCH" && !audienceBranchId) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "يجب اختيار الفرع المستهدَف",
+        why: "تم ضبط نوع جمهور الإعلان على فرع محدد دون تحديد الفرع",
+        doThis: "اختر الفرع المستهدف من القائمة ثم أعد النشر",
+      }),
+    });
+  }
+  if (input.audienceType === "ROLE" && !audienceRole) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "يجب اختيار الدور المستهدَف",
+        why: "تم ضبط نوع جمهور الإعلان على دور محدد دون اختيار الدور",
+        doThis: "اختر الدور الوظيفي المستهدف ثم أعد النشر",
+      }),
+    });
+  }
   if (input.expiresAt != null && input.expiresAt.getTime() <= Date.now()) {
-    throw new Error("تاريخ انتهاء الإعلان يجب أن يكون في المستقبل");
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تاريخ انتهاء الإعلان يجب أن يكون في المستقبل",
+        why: "لا يمكن نشر إعلان بتاريخ انتهاء ماضٍ أو حالي",
+        doThis: "حدّد تاريخ انتهاء مستقبلياً أو اتركه فارغاً",
+      }),
+    });
   }
 
   const [res] = await db.insert(announcements).values({
@@ -310,15 +335,60 @@ export async function listAnnouncements(
     .where(inArray(announcementReads.announcementId, ids))
     .groupBy(announcementReads.announcementId);
   const byId = new Map(counts.map((c) => [Number(c.announcementId), c]));
-  const recipientCounts = await Promise.all(
-    rows.map((r) =>
-      countTargetedActiveUsers(
-        r.audienceType as AnnouncementAudienceType,
-        r.audienceBranchId,
-        r.audienceRole,
-      ),
+  const activeUserSummary = await db
+    .select({
+      branchId: users.branchId,
+      role: users.role,
+      n: count(),
+    })
+    .from(users)
+    .where(eq(users.isActive, true))
+    .groupBy(users.branchId, users.role);
+  const totalActiveUsers = activeUserSummary.reduce((sum, r) => sum + Number(r.n ?? 0), 0);
+  const activeByBranch = new Map<number, number>();
+  const activeByRole = new Map<string, number>();
+  for (const u of activeUserSummary) {
+    const n = Number(u.n ?? 0);
+    if (u.branchId != null) {
+      const bId = Number(u.branchId);
+      activeByBranch.set(bId, (activeByBranch.get(bId) ?? 0) + n);
+    }
+    if (u.role) {
+      activeByRole.set(u.role, (activeByRole.get(u.role) ?? 0) + n);
+    }
+  }
+  const directUserIds = Array.from(
+    new Set(
+      rows
+        .filter((r) => r.audienceType === "ROLE" && r.audienceRole?.startsWith("user:"))
+        .map((r) => Number(r.audienceRole!.slice(5)))
+        .filter((uid) => Number.isInteger(uid) && uid > 0),
     ),
   );
+  const activeDirectUserSet = new Set<number>(
+    directUserIds.length
+      ? (
+          await db
+            .select({ id: users.id })
+            .from(users)
+            .where(and(eq(users.isActive, true), inArray(users.id, directUserIds)))
+        ).map((u) => Number(u.id))
+      : [],
+  );
+  const recipientCounts = rows.map((r) => {
+    if (r.audienceType === "ALL") return totalActiveUsers;
+    if (r.audienceType === "BRANCH" && r.audienceBranchId != null) {
+      return activeByBranch.get(Number(r.audienceBranchId)) ?? 0;
+    }
+    if (r.audienceType === "ROLE" && r.audienceRole) {
+      if (r.audienceRole.startsWith("user:")) {
+        const uid = Number(r.audienceRole.slice(5));
+        return activeDirectUserSet.has(uid) ? 1 : 0;
+      }
+      return activeByRole.get(r.audienceRole) ?? 0;
+    }
+    return 0;
+  });
   return rows.map((r, idx) => ({
     ...r,
     readCount: Number(byId.get(r.id)?.readCount ?? 0),
@@ -409,9 +479,25 @@ export async function myAnnouncements(user: { id: number; role: string; branchId
 async function assertTargeted(user: { id: number; role: string; branchId: number | null }, announcementId: number) {
   const db = requireDb();
   const [row] = await db.select().from(announcements).where(eq(announcements.id, announcementId)).limit(1);
-  if (!row) throw new Error("الإعلان غير موجود");
+  if (!row) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: appErrorMessage({
+        what: "الإعلان غير موجود",
+        why: `لم يُعثر على إعلان بالمعرّف #${announcementId}`,
+        doThis: "حدّث قائمة الإعلانات وتحقق من الإعلان المطلوب",
+      }),
+    });
+  }
   if (!audienceMatchesUser(row, { id: user.id, role: user.role, branchId: user.branchId })) {
-    throw new Error("هذا الإعلان لا يخصّك");
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "هذا الإعلان لا يخصّك",
+        why: "الإعلان موجّه إلى فرع أو دور وظيفي مختلف عن حسابك",
+        doThis: "اعرض الإعلانات المخصصة لك فقط من لوحة الإعلانات",
+      }),
+    });
   }
   return row;
 }
@@ -434,9 +520,36 @@ export async function acknowledgeAnnouncement(
 ) {
   const db = requireDb();
   const row = await assertTargeted(user, announcementId);
-  if (!row.requiresAck) throw new Error("هذا الإعلان لا يتطلّب إقراراً");
-  if (!row.isActive) throw new Error("الإعلان غير فعّال");
-  if (row.expiresAt != null && row.expiresAt.getTime() <= Date.now()) throw new Error("انتهت صلاحية الإعلان");
+  if (!row.requiresAck) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "هذا الإعلان لا يتطلّب إقراراً",
+        why: "تم نشر الإعلان للعلم فقط دون إلزامية الإقرار",
+        doThis: "يمكنك الاكتفاء بتمييز الإعلان كمقروء",
+      }),
+    });
+  }
+  if (!row.isActive) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "الإعلان غير فعّال",
+        why: "تم إيقاف هذا الإعلان من الإدارة",
+        doThis: "حدّث قائمة الإعلانات النشطة",
+      }),
+    });
+  }
+  if (row.expiresAt != null && row.expiresAt.getTime() <= Date.now()) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "انتهت صلاحية الإعلان",
+        why: "تجاوز الإعلان تاريخ انتهائه المحدد",
+        doThis: "حدّث قائمة الإعلانات النشطة",
+      }),
+    });
+  }
   const now = new Date();
   await db
     .insert(announcementReads)

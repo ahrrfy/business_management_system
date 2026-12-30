@@ -1,7 +1,7 @@
-import { fmtDate, fmtDateTime } from "@/lib/date";
+import { fmtBaghdadDate, fmtBaghdadDateTime } from "@/lib/date";
 import { fmt } from "@/lib/money";
 import { notify } from "@/lib/notify";
-import { printDoc } from "@/lib/printing/print";
+import { printDoc, type PrintResult } from "@/lib/printing/print";
 import type { PrintWindowOptions } from "@/lib/printing/brand";
 import { formatArabicMoneyWords } from "@/lib/printing/tafqit";
 import { isExpenseFinanciallyPrintable } from "@/lib/expenseUiPolicy";
@@ -11,36 +11,40 @@ import {
   fundingKindOf,
   FUNDING_META,
   METHOD_LABEL,
+  sourceLabel,
   STATUS_LABEL,
   warningsOf,
   type ExpenseRow,
 } from "./expenseView";
 
 /** إيصال صرف عبر printDoc العام — نفس نواقل الطباعة الثلاثة (جسر الخادم/WebUSB/متصفح). */
-export async function printExpenseReceipt(r: ExpenseRow, options?: PrintWindowOptions) {
+export async function printExpenseReceipt(
+  r: ExpenseRow,
+  options?: PrintWindowOptions,
+): Promise<PrintResult | null> {
   if (r.source === "ACCRUAL") {
     try { options?.into?.close(); } catch { /* ignore */ }
     notify.err(
       "المصروف المستحق ليس إيصال صرف؛ اطبع سند التسوية الفعلي من شاشة السندات بعد اعتماده",
     );
-    return;
+    return null;
   }
   if (!isExpenseFinanciallyPrintable(r.status)) {
     try { options?.into?.close(); } catch { /* ignore */ }
     notify.err("لا يمكن طباعة طلب مصروف غير منفذ كإيصال صرف");
-    return;
+    return null;
   }
   let expenseDateStr = "—";
   if (r.expenseDate) {
     try {
       const parsed = new Date(r.expenseDate as unknown as string | Date);
-      expenseDateStr = Number.isNaN(parsed.getTime()) ? "—" : fmtDate(parsed);
+      expenseDateStr = Number.isNaN(parsed.getTime()) ? "—" : fmtBaghdadDate(parsed);
     } catch {
       expenseDateStr = "—";
     }
   }
   const warnings = warningsOf(r);
-  await printDoc({
+  return printDoc({
     kind: "receipt",
     title: "إيصال صرف — مصروف",
     subtitle: r.receiptVoucherNumber ? `سند ${r.receiptVoucherNumber}` : `مصروف #${r.id}`,
@@ -49,7 +53,7 @@ export async function printExpenseReceipt(r: ExpenseRow, options?: PrintWindowOp
       `التاريخ: ${expenseDateStr}`,
       `الفرع: ${r.branchName ?? "—"}`,
       `الفئة: ${expenseCategoryText(r)}`,
-      `طريقة الدفع: ${METHOD_LABEL[r.paymentMethod] ?? r.paymentMethod}`,
+      `طريقة الصرف: ${r.source === "DIGITAL" || r.source === "STOCK" ? sourceLabel(r) : (METHOD_LABEL[r.paymentMethod] ?? r.paymentMethod)}`,
       `مصدر التمويل: ${FUNDING_META[fundingKindOf(r)].short} — ${fundingDetail(r)}`,
       ...(r.description?.trim() ? [`البيان: ${r.description.trim()}`] : []),
       ...(r.payee?.trim() ? [`المستفيد: ${r.payee.trim()}`] : []),
@@ -63,7 +67,7 @@ export async function printExpenseReceipt(r: ExpenseRow, options?: PrintWindowOp
       ...(r.createdByName ? [`أنشأ العملية: ${r.createdByName}`] : []),
       ...(r.approvedByName ? [`اعتمد العملية: ${r.approvedByName}`] : []),
       ...(r.createdAt
-        ? [`سُجّلت: ${fmtDateTime(r.createdAt as unknown as string)}`]
+        ? [`سُجّلت: ${fmtBaghdadDateTime(r.createdAt as unknown as string)}`]
         : []),
       ...(warnings.length ? [`ملاحظات التدقيق: ${warnings.join("؛ ")}`] : []),
       // إيصال مصروف مُلغى يحمل حالته صراحةً — لا يُقرأ كصرف نافذ بالخطأ.
@@ -75,6 +79,6 @@ export async function printExpenseReceipt(r: ExpenseRow, options?: PrintWindowOp
       { label: "تفقيط المبلغ", value: formatArabicMoneyWords(r.amount) },
       { label: "المبلغ", value: `${fmt(r.amount)} د.ع` },
     ],
-    footer: "إيصال صرف داخلي",
+    footer: "إيصال صرف داخلي\nتوقيع المستلم / المحاسب: ____________________",
   }, options);
 }

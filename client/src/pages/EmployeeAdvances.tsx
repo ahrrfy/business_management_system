@@ -612,7 +612,7 @@ export default function EmployeeAdvances() {
         const isSystemShortage = isSystemShortageAdvance(r);
         const canWaiveShortage =
           isOwner &&
-          can("payroll.advanceCancel", canGrant) &&
+          can("payroll.advanceWaiveShortage", canGrant) &&
           r.status === "ACTIVE" &&
           D(r.remaining).gt(0) &&
           isSystemShortage;

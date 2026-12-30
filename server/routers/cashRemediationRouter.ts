@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { z } from "zod";
 import { canCrossBranches } from "../lib/branchAuthority";
 import { getCashRemediationDryRun } from "../services/cashRemediation/reportService";
@@ -51,7 +52,18 @@ export const cashRemediationRouter = router({
       if (ctx.user.branchId == null) {
         throw new TRPCError({ code: "FORBIDDEN", message: "لا فرع مُسنَد لهذا المستخدم" });
       }
-      branchId = Number(ctx.user.branchId);
+      const ownBranchId = Number(ctx.user.branchId);
+      if (input.branchId != null && Number(input.branchId) !== ownBranchId) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "لا يمكن معاينة تسوية نقدية لفرع آخر",
+            why: `صلاحيتك مقيّدة بالفرع (#${ownBranchId}) بينما الطلب موجّه للفرع (#${input.branchId}).`,
+            doThis: "اختر فرعك المُسنَد أو اطلب من المدير العام استعراض بيانات الفروع الأخرى.",
+          }),
+        });
+      }
+      branchId = ownBranchId;
     }
     return getCashRemediationDryRun({ ...input, branchId });
   }),

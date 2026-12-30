@@ -25,7 +25,7 @@ export type {
   BranchRestriction,
   ListPlansFilter,
 } from "./installment/types";
-export { createPlan, cancelPlan } from "./installment/plan";
+export { createPlan, cancelPlan, reschedulePlan } from "./installment/plan";
 export { payLine } from "./installment/payment";
 export { bounceCheck } from "./installment/bounce";
 export { listPlans, getPlan, dueSoon } from "./installment/queries";

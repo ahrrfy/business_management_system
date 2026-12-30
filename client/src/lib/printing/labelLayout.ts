@@ -116,10 +116,11 @@ export interface LabelContent {
   hasTier: boolean;
 }
 
-/** خيارا المستخدم (اسم/سعر) — الافتراضي إظهارهما (`!== false`). */
+/** خيارات العرض — الافتراضي إظهارها (`!== false`). */
 export interface LabelShow {
   name?: boolean;
   price?: boolean;
+  digits?: boolean;
 }
 
 /** التخطيط المحسوب للكتل + بيانات العرض. */
@@ -252,7 +253,7 @@ export function solveLabelLayout(
       : 0;
     const priceFs = wantPrice ? capFont(pricePrefPt, s.cap, hardFloorPt) : 0;
     const secFs = capFont(secPrefPt, s.cap, hardFloorPt); // ثانويّ (خصائص/رقم/رمز/شارة/مشطوب)
-    const showDigits = barcode && !s.hideDigits;
+    const showDigits = barcode && show.digits !== false && !s.hideDigits;
     const showSku = wantSku && !s.hideSku;
     const showTier = wantTier && !s.hideTier;
     const skuTierFs = showSku || showTier ? secFs : 0;
@@ -297,12 +298,19 @@ export function solveLabelLayout(
   // قائمة الحالات من **الأفضل إلى الأضعف**: منظّم قبل مدموج، خطّ مريح قبل الصغير، إظهار الثانويّات
   // قبل إخفائها، باركود مريح قبل المتقلّص. أوّل حالةٍ يتّسع فيها الباركود ≥ أرضيتها = المختارة.
   const CAPS = [Infinity, SOFT_FLOOR_PT, 7, 6.5, HARD_FLOOR_PT];
-  const HIDES: Array<Pick<State, "hideDigits" | "hideSku" | "hideTier">> = [
-    { hideDigits: false, hideSku: false, hideTier: false },
-    { hideDigits: true, hideSku: false, hideTier: false },
-    { hideDigits: true, hideSku: true, hideTier: false },
-    { hideDigits: true, hideSku: true, hideTier: true },
-  ];
+  const HIDES: Array<Pick<State, "hideDigits" | "hideSku" | "hideTier">> =
+    show.digits === false
+      ? [
+          { hideDigits: true, hideSku: false, hideTier: false },
+          { hideDigits: true, hideSku: true, hideTier: false },
+          { hideDigits: true, hideSku: true, hideTier: true },
+        ]
+      : [
+          { hideDigits: false, hideSku: false, hideTier: false },
+          { hideDigits: true, hideSku: false, hideTier: false },
+          { hideDigits: true, hideSku: true, hideTier: false },
+          { hideDigits: true, hideSku: true, hideTier: true },
+        ];
   const states: State[] = [];
   for (const structured of canStructure ? [true, false] : [false]) {
     for (const cap of CAPS) {
@@ -337,7 +345,7 @@ export function solveLabelLayout(
     {
       structured: canStructure,
       cap: Infinity,
-      hideDigits: false,
+      hideDigits: show.digits === false,
       hideSku: false,
       hideTier: false,
       barFloor: BAR_COMFORT_MM,
@@ -364,7 +372,7 @@ export function solveLabelLayout(
   );
 
   const dropped: LabelPart[] = [];
-  if (barcode && !b.showDigits) dropped.push("digits");
+  if (barcode && show.digits !== false && !b.showDigits) dropped.push("digits");
   if (wantSku && !b.showSku) dropped.push("sku");
   if (wantTier && !b.showTier) dropped.push("tier");
 

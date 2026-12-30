@@ -406,23 +406,25 @@ export async function importAssets(
     for (const [branchIdKey, grp] of sortedBranches) {
       if (!grp.cost.gt(0)) continue;
       const lines = [debitLine("FIXED_ASSETS", grp.cost)];
-      const roleCredits: Record<string, Decimal> = {
-        OPENING_EQUITY: grp.nbv,
-      };
+      const roleCredits: Record<string, Decimal> = {};
+      const requiredRoles: Array<"FIXED_ASSETS" | "OPENING_EQUITY" | "ACCUMULATED_DEPRECIATION"> = [
+        "FIXED_ASSETS",
+      ];
       if (grp.openingDep.gt(0)) {
         lines.push(creditLine("ACCUMULATED_DEPRECIATION", grp.openingDep));
         roleCredits.ACCUMULATED_DEPRECIATION = grp.openingDep;
+        requiredRoles.push("ACCUMULATED_DEPRECIATION");
       }
-      lines.push(creditLine("OPENING_EQUITY", grp.nbv));
+      if (grp.nbv.gt(0)) {
+        lines.push(creditLine("OPENING_EQUITY", grp.nbv));
+        roleCredits.OPENING_EQUITY = grp.nbv;
+        requiredRoles.push("OPENING_EQUITY");
+      }
 
       const sourceComponents = {
         roleDebits: { FIXED_ASSETS: grp.cost },
         roleCredits,
-        requireRoleComponents: [
-          "FIXED_ASSETS",
-          "OPENING_EQUITY",
-          "ACCUMULATED_DEPRECIATION",
-        ] as const,
+        requireRoleComponents: requiredRoles,
       };
 
       const extraNotes = grp.notesList.length > 0 ? ` - ${grp.notesList.slice(0, 3).join(" | ")}` : "";

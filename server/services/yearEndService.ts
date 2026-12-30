@@ -36,6 +36,9 @@ import {
 import { extractInsertId } from "../lib/insertId";
 import { readInventoryValuation } from "./inventory/valuation";
 import type { Tx } from "../db";
+import type { TrpcContext } from "../context";
+import { logAuditTx } from "./auditService";
+import { withTx } from "./tx";
 import {
   createPostingIntent,
   creditLine,
@@ -1349,6 +1352,93 @@ export async function rejectYearEndReopen(
     })
     .where(eq(yearEndReopenRequests.id, Number(request.id)));
   return { requestId: Number(request.id), status: "REJECTED" };
+}
+
+/** سحب طلب فتح نهاية السنة المعلّق من قِبل مُنشئه الأصلي أو مالك النظام النشط. */
+export async function withdrawYearEndReopen(
+  tx: Tx,
+  input: {
+    requestId: number;
+    actorUserId: number;
+    reason: string;
+    now?: Date;
+  },
+): Promise<{ requestId: number; status: "REJECTED"; withdrawn: true }> {
+  const cleanReason = assertDecisionReason(input.reason);
+  const storedReason = `[سحب من المُنشئ] ${cleanReason}`.slice(0, 500);
+  await lockCompanyMonthCloseGate(tx);
+  const [request] = await tx
+    .select()
+    .from(yearEndReopenRequests)
+    .where(eq(yearEndReopenRequests.id, input.requestId))
+    .for("update")
+    .limit(1);
+  if (!request) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: appErrorMessage({
+        what: "طلب فتح نهاية السنة غير موجود",
+        why: `لم يُعثر على طلب فتح نهاية السنة #${input.requestId}.`,
+        doThis: "حدّث قائمة طلبات فتح السنة ثم أعد المحاولة.",
+      }),
+    });
+  }
+  if (request.status !== "PENDING_APPROVAL") {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: appErrorMessage({
+        what: "لا يمكن سحب طلب فتح نهاية سنة محسوم مسبقاً",
+        why: `الطلب #${request.id} حالته الحالية (${request.status}) ولم يعد معلّقاً.`,
+        doThis: "حدّث الصفحة للاطلاع على القرار النهائي للطلب.",
+      }),
+    });
+  }
+  if (
+    Number(request.requestedBy) !== input.actorUserId &&
+    !(await isActiveOwnerTx(tx, input.actorUserId))
+  ) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "لا يمكنك سحب طلب فتح نهاية سنة أنشأه مستخدم آخر",
+        why: "السحب مسموح لصاحب الطلب الأصلي أو لمالك النظام النشط فقط.",
+        doThis: "استخدم إجراء رفض الطلب من صلاحية المراجعة أو اطلب من صاحب الطلب سحبه.",
+      }),
+    });
+  }
+  await tx
+    .update(yearEndReopenRequests)
+    .set({
+      status: "REJECTED",
+      pendingSnapshotId: null,
+      decidedBy: input.actorUserId,
+      decidedAt: exactSecond(input.now ?? new Date()),
+      decisionReason: storedReason,
+    })
+    .where(
+      and(
+        eq(yearEndReopenRequests.id, Number(request.id)),
+        eq(yearEndReopenRequests.status, "PENDING_APPROVAL"),
+      ),
+    );
+  return { requestId: Number(request.id), status: "REJECTED", withdrawn: true };
+}
+
+/** غلاف معاملة وتدقيق لسحب طلب فتح نهاية السنة من الراوتر. */
+export async function withdrawYearEndReopenTx(
+  input: { requestId: number; actorUserId: number; reason: string },
+  auditCtx: Pick<TrpcContext, "user" | "req">,
+) {
+  return withTx(async (tx) => {
+    const result = await withdrawYearEndReopen(tx, input);
+    await logAuditTx(tx, auditCtx, {
+      action: "yearEnd.reopen.withdraw",
+      entityType: "yearEndReopenRequest",
+      entityId: result.requestId,
+      newValue: { ...result, reason: input.reason },
+    });
+    return result;
+  });
 }
 
 export async function listYearEndReopenRequests(

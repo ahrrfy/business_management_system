@@ -50,7 +50,12 @@ export function resolveSuperAppAuthority(user: SuperAppAuthorityUser) {
       isOwner: user.isOwner === true,
       canSeeCost: ownerOrAdmin || canSeeCostForUser(user),
       canViewReports: ownerOrAdmin || canViewReports(user),
-      isExecutive: ownerOrAdmin || role === "manager",
+      isExecutive:
+        ownerOrAdmin ||
+        (role === "manager" &&
+          (permissions.reports !== "NONE" ||
+            permissions.treasury === "FULL" ||
+            permissions.sales === "FULL")),
       roleDegraded: user.roleLockedByInactiveCustomRole === true,
     },
   };

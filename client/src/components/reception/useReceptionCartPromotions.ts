@@ -310,7 +310,7 @@ export function useReceptionCartPromotions(opts: {
   }, [offline, canReadPromos, branchId]);
 
   const evaluated = useMemo(() => {
-    if (activeDraft != null || rawCart.length === 0) {
+    if (rawCart.length === 0) {
       return { cart: rawCart, autoFreeShippingName: null as string | null };
     }
     if (!offline && activePromosQ.data === undefined) {
@@ -323,15 +323,13 @@ export function useReceptionCartPromotions(opts: {
       branchId,
       effectiveTier,
     });
-    return couponCode != null
+    return activeDraft != null || couponCode != null
       ? { cart: rawCart, autoFreeShippingName: res.autoFreeShippingName }
       : res;
   }, [rawCart, activeDraft, couponCode, offline, offlineRules, activePromosQ.data, branchId, effectiveTier]);
 
   const freeShippingPromoName =
-    activeDraft != null
-      ? null
-      : (couponFreeShippingPromo || evaluated.autoFreeShippingName);
+    couponFreeShippingPromo || evaluated.autoFreeShippingName;
 
   const promosReady =
     offline || !canReadPromos || activePromosQ.data !== undefined || rawCart.length === 0;
@@ -346,9 +344,21 @@ export function useReceptionCartPromotions(opts: {
       return;
     }
     if (activeDraft != null) {
-      // PF-07: حفظ الطلب كمسودة أو استئنافها يثبّت حالة التوصيل المحفوظة ولا يقلب SHOP إلى COURIER.
+      // PF-07: حفظ الطلب كمسودة أو استئنافها يبقي التوصيل المجاني بالعرض فعالاً ولا يقلب SHOP إلى COURIER.
+      if (
+        promosReady &&
+        freeShippingPromoName &&
+        orderDelivery.feeCollection !== "SHOP" &&
+        orderDelivery.feeCollection !== "COUNTER"
+      ) {
+        lastAppliedPromoRef.current = freeShippingPromoName;
+        onAutoFreeShipping({
+          ...orderDelivery,
+          fee: D(orderDelivery.fee || 0).gt(0) ? orderDelivery.fee : "",
+          feeCollection: "SHOP",
+        });
+      }
       autoManagedRef.current = false;
-      lastAppliedPromoRef.current = null;
       return;
     }
     if (!promosReady) return;

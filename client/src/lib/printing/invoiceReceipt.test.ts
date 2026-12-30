@@ -326,4 +326,118 @@ describe("invoiceToReceipt", () => {
     expect(html).toContain("25,000");
     expect(html).toContain("75,000");
   });
+
+  it("Round 2 confidentiality: salesInvoiceTotals never leaks internal carrier tariff courier.fee on free-delivery customer receipts", async () => {
+    const { salesInvoiceTotals } = await import("./receiptLayoutInvoiceTotals");
+    const fmtIQD = (v: unknown) => `${Number(v || 0).toLocaleString("en-US")} د.ع`;
+
+    // Case 1: deliveryFree=true, internal courier.fee=4500, no customer deliveryWaivedAmount -> "مجاناً (على حساب المكتبة)" without 4,500
+    const hiddenTariffTotals = salesInvoiceTotals(
+      {
+        subtotal: "50000.00",
+        total: "50000.00",
+        paidAmount: "50000.00",
+        paymentMode: "PREPAID",
+        deliveryFee: "0.00",
+        deliveryFree: true,
+        deliveryWaivedAmount: "0.00",
+        courierDelivery: {
+          partyName: "شركة السريع",
+          fee: "4500.00",
+          feeCollection: "SHOP",
+        },
+      },
+      fmtIQD,
+      () => "الضريبة",
+    );
+    const dumpNoWaived = hiddenTariffTotals;
+    expect(dumpNoWaived).toContain("مجاناً (على حساب المكتبة)");
+    expect(dumpNoWaived).not.toContain("4,500");
+    expect(dumpNoWaived).not.toContain("قيمته");
+
+    // Case 2: deliveryFree=true, internal courier.fee=4500, explicit customer deliveryWaivedAmount=8000 -> "مجاناً - وفّرت 8,000 د.ع" without 4,500
+    const waivedTotals = salesInvoiceTotals(
+      {
+        subtotal: "50000.00",
+        total: "50000.00",
+        paidAmount: "50000.00",
+        paymentMode: "PREPAID",
+        deliveryFee: "0.00",
+        deliveryFree: true,
+        deliveryWaivedAmount: "8000.00",
+        courierDelivery: {
+          partyName: "شركة السريع",
+          fee: "4500.00",
+          feeCollection: "SHOP",
+        },
+      },
+      fmtIQD,
+      () => "الضريبة",
+    );
+    const dumpWaived = waivedTotals;
+    expect(dumpWaived).toContain("مجاناً - وفّرت 8,000 د.ع");
+    expect(dumpWaived).not.toContain("4,500");
+    expect(dumpWaived).not.toContain("قيمته");
+
+    const renderedA4 = buildSalesInvoiceV2Html({
+      invoiceNumber: "INV-CONF-1",
+      invoiceDate: "2026-12-29",
+      items: [{ productName: "ملزمة", quantity: 1, unitPrice: "50000", total: "50000" }],
+      subtotal: "50000",
+      total: "50000",
+      paidAmount: "50000",
+      paymentMode: "PREPAID",
+      deliveryFee: "0",
+      deliveryFree: true,
+      deliveryWaivedAmount: "8000.00",
+      courierDelivery: {
+        partyName: "شركة السريع",
+        fee: "4500.00",
+        feeCollection: "SHOP",
+      },
+    });
+    expect(renderedA4).toContain("مجاناً - وفّرت");
+    expect(renderedA4).not.toContain("4,500");
+
+    // Case 3: Full end-to-end Thermal (invoiceToReceipt -> buildBrowserReceiptHtml) & A4 (invoiceDetailPrintData -> buildSalesInvoiceV2Html)
+    // when deliveryFree=true, deliveryWaivedAmount="0.00", and internal courierFee="4500.00" (SHOP) -> must NEVER leak 4,500 in promo boxes!
+    const { invoiceDetailPrintData } = await import("./invoiceDetailPrintData");
+    const freeNoWaivedSaved = {
+      invoiceNumber: "INV-CONF-ZERO-WAIVED",
+      invoiceDate: "2026-12-29T12:00:00.000Z",
+      subtotal: "50000.00",
+      discountAmount: "0.00",
+      taxAmount: "0.00",
+      total: "50000.00",
+      paidAmount: "50000.00",
+      returnedTotal: "0.00",
+      status: "PAID" as const,
+      paymentMethod: "CASH",
+      deliveryFee: "0.00",
+      deliveryFree: true,
+      deliveryWaivedAmount: "0.00",
+      courierName: "شركة السريع",
+      courierFee: "4500.00",
+      courierFeeCollection: "SHOP" as const,
+      items: [
+        {
+          productName: "ملزمة فيزياء",
+          unitName: "قطعة",
+          quantity: "1",
+          unitPrice: "50000.00",
+          total: "50000.00",
+        },
+      ],
+    };
+    const thermalFree = buildBrowserReceiptHtml(invoiceToReceipt(freeNoWaivedSaved));
+    expect(thermalFree).toContain("مجاناً على حساب المكتبة");
+    expect(thermalFree).not.toContain("4,500");
+    expect(thermalFree).not.toContain("4500");
+
+    const a4FreeInput = invoiceDetailPrintData(freeNoWaivedSaved as never, null);
+    const a4FreeHtml = buildSalesInvoiceV2Html({ ...a4FreeInput, items: a4FreeInput.items });
+    expect(a4FreeHtml).toContain("مجاناً (على حساب المكتبة)");
+    expect(a4FreeHtml).not.toContain("4,500");
+    expect(a4FreeHtml).not.toContain("4500");
+  });
 });

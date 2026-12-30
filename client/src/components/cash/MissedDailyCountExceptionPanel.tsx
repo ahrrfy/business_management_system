@@ -52,20 +52,24 @@ export function MissedDailyCountExceptionPanel({
   const [evidenceReference, setEvidenceReference] = useState("");
   const [decisionNote, setDecisionNote] = useState("");
   const [withdrawNote, setWithdrawNote] = useState("");
+  const [revokeNote, setRevokeNote] = useState("");
   const [requestId, setRequestId] = useState(newClientRequestId);
   const [decisionRequestId, setDecisionRequestId] =
     useState(newClientRequestId);
   const [withdrawRequestId, setWithdrawRequestId] =
     useState(newClientRequestId);
+  const [revokeRequestId, setRevokeRequestId] = useState(newClientRequestId);
 
   useEffect(() => {
     setReason("");
     setEvidenceReference("");
     setDecisionNote("");
     setWithdrawNote("");
+    setRevokeNote("");
     setRequestId(newClientRequestId());
     setDecisionRequestId(newClientRequestId());
     setWithdrawRequestId(newClientRequestId());
+    setRevokeRequestId(newClientRequestId());
   }, [branchId, businessDate]);
 
   const refresh = async () => {
@@ -110,6 +114,15 @@ export function MissedDailyCountExceptionPanel({
       );
       setWithdrawNote("");
       setWithdrawRequestId(newClientRequestId());
+      await refresh();
+    },
+    onError: (error) => notify.err(error),
+  });
+  const revokeM = trpc.treasury.missedDailyCount.revoke.useMutation({
+    onSuccess: async () => {
+      notify.ok("أُلغي اعتماد استثناء الجرد اليومي");
+      setRevokeNote("");
+      setRevokeRequestId(newClientRequestId());
       await refresh();
     },
     onError: (error) => notify.err(error),
@@ -451,6 +464,37 @@ export function MissedDailyCountExceptionPanel({
                       <XCircle className="size-4" /> رفض الاستثناء
                     </Button>
                   </div>
+                </div>
+              )}
+            {active.status === "APPROVED" &&
+              canDecide &&
+              (me.data?.isOwner === true || me.data?.role === "admin") && (
+                <div className="space-y-2 rounded-md border border-destructive/30 bg-destructive/5 p-3">
+                  <p className="text-xs font-semibold">إلغاء اعتماد الاستثناء</p>
+                  <Textarea
+                    aria-label="سبب إلغاء اعتماد الاستثناء"
+                    value={revokeNote}
+                    onChange={(event) => setRevokeNote(event.target.value)}
+                    maxLength={480}
+                    rows={2}
+                    placeholder="سبب إلغاء الاعتماد (5 أحرف على الأقل)"
+                  />
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="sm"
+                    disabled={revokeM.isPending || revokeNote.trim().length < 5}
+                    onClick={() =>
+                      revokeM.mutate({
+                        exceptionId: Number(active.id),
+                        expectedVersion: Number(active.version),
+                        note: revokeNote.trim(),
+                        clientRequestId: revokeRequestId,
+                      })
+                    }
+                  >
+                    {revokeM.isPending ? "جارٍ الإلغاء…" : "إلغاء اعتماد الاستثناء"}
+                  </Button>
                 </div>
               )}
           </div>

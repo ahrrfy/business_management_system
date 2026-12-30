@@ -31,7 +31,17 @@ const TABS: HubTab[] = [
   { value: "banners", label: "البنرات", gate: { adminOnly: true }, Component: BannerManager },
   { value: "loyalty", label: "الولاء", gate: { adminOnly: true }, Component: LoyaltyManager },
   { value: "reviews", label: "مراجعات العملاء", gate: { managerOnly: true }, Component: StoreProductReviewManager },
-  { value: "quote-requests", label: "طلبات عروض الأسعار", gate: { managerOnly: true }, Component: StoreQuoteRequests },
+  {
+    value: "quote-requests",
+    label: "طلبات عروض الأسعار",
+    gate: {
+      operations: ["storeAdmin.quoteRequests.list"],
+      roles: ["admin", "manager", "cashier", "sales_rep", "accountant", "auditor"],
+      module: "store",
+      level: "READ",
+    },
+    Component: StoreQuoteRequests,
+  },
   { value: "account-deletions", label: "طلبات حذف الحساب", gate: { adminOnly: true }, Component: StoreAccountDeletions },
   { value: "settings", label: "الإعدادات", gate: { adminOnly: true }, Component: StoreSettingsPanel },
 ];

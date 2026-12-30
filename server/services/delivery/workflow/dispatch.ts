@@ -21,7 +21,9 @@ import type {
   WorkflowScanPreview,
 } from "../../../../shared/deliveryWorkflow";
 import type { Tx } from "../../../db";
+import { trackingCoreKey } from "@shared/barcodeScanner";
 import { canonicalIraqiMobile } from "../../../lib/phone";
+import { normalizeExternalTrackingRef } from "../trackingRefPolicy";
 import { retryOnDup } from "../../../lib/retryDup";
 import { assertOperationAuthorityTx } from "../../authorization/operationAuthority";
 import {
@@ -1143,12 +1145,21 @@ async function dispatchOnlineSingleton(
           .for("update", { noWait: true }).limit(1);
         const [currentOrder] = await tx.select().from(onlineOrders).where(eq(onlineOrders.id, source.id)).for("update", { noWait: true }).limit(1);
         const sameText = (a: string | null | undefined, b: string | null | undefined) => (a ?? "").trim() === (b ?? "").trim();
+        const sameTracking = (a: string | null | undefined, b: string | null | undefined) => {
+          const na = normalizeExternalTrackingRef(a);
+          const nb = normalizeExternalTrackingRef(b);
+          if (na === nb) return true;
+          if (!na || !nb) return false;
+          const ca = trackingCoreKey(na);
+          const cb = trackingCoreKey(nb);
+          return Boolean(ca && cb && ca === cb);
+        };
         if (!parcel || !currentOrder || !["SHIPPED", "DELIVERED"].includes(currentOrder.status) || currentOrder.invoiceId !== parcel.invoiceId
           || !["DISPATCHED", "PARTIAL", "DELIVERED"].includes(parcel.status)
           || ["CANCELLED", "RETURNED"].includes(parcel.parcelStatus)
           || parcel.partyId !== input.partyId || parcel.assignedUserId !== (input.assignedUserId ?? null)
           || !money(parcel.deliveryFee).eq(input.deliveryFee) || parcel.feeCollection !== input.feeCollection
-          || !sameText(parcel.externalTrackingRef, input.externalTrackingRef)
+          || !sameTracking(parcel.externalTrackingRef, input.externalTrackingRef)
           || !sameText(parcel.deliveryAddress, input.deliveryAddress ?? order.shippingAddress)
           || (input.recipientName != null && !sameText(parcel.recipientName, input.recipientName))
           || (input.recipientPhone != null && canonicalIraqiMobile(parcel.recipientPhone) !== canonicalIraqiMobile(input.recipientPhone))

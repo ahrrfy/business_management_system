@@ -64,7 +64,7 @@ describe("POS receipt builder browser parity", () => {
 });
 
 describe("80mm physical receipt parity", () => {
-  it("uses the shared32mm QR with its real quiet zone in a compact footer", () => {
+  it("uses the compact inline QR (>=18mm, <=22mm) with its real quiet zone in the footer", () => {
     vi.mocked(openPrintWindow).mockClear();
     printBrowserReceipt({ receiptNumber: "12345", date: "23/10/2026", items: [], subtotal: "0", total: "0" });
     const html = vi.mocked(openPrintWindow).mock.calls[0]?.[0] ?? "";
@@ -72,8 +72,9 @@ describe("80mm physical receipt parity", () => {
     const doc = window.document;
     const qr = doc.querySelector(".receipt-storefront-qr");
     expect(qr).not.toBeNull();
-    expect(Number.parseFloat(window.getComputedStyle(qr!).width)).toBeGreaterThanOrEqual(32);
-    expect(Number.parseFloat(window.getComputedStyle(qr!).width)).toBeLessThan(33);
+    const w = Number.parseFloat(window.getComputedStyle(qr!).width);
+    expect(w).toBeGreaterThanOrEqual(18);
+    expect(w).toBeLessThanOrEqual(22.5);
     expect(qr!.querySelector("svg")!.getAttribute("viewBox")).toBe("0 0 37 37");
     expect(decodeQrSyncSvg(qr!.innerHTML)).toBe("https://alarabiya.online/store");
     expect(doc.querySelector(".receipt-contacts")).not.toBeNull();

@@ -14,7 +14,7 @@ import Decimal from "decimal.js";
 import { D } from "@/lib/money";
 import { paymentMethodProse } from "@shared/terms";
 import { publicVerificationOrigin } from "@/lib/siteHosts";
-import { fmtDate } from "../date";
+import { fmtBaghdadDateTime } from "../date";
 import { paymentMethodLabel } from "../paymentMethod";
 import { fmt } from "./brand";
 import {
@@ -47,7 +47,7 @@ function safeCode128(ref: string | null | undefined, displayLabel: string): Barc
 }
 
 function stamp(d?: Date | string | null): string {
-  return fmtDate(d ?? new Date());
+  return fmtBaghdadDateTime(d ?? new Date());
 }
 
 function moneyText(v: string | number | null | undefined): string {
@@ -153,7 +153,8 @@ export function buildShortfallSettlementDoc(data: ShortfallSettlementVoucherData
   const hasPaidNow = amtD.gt(0);
   const ref = data.voucherNumber?.trim() || null;
   const actionLabel = data.actionType
-    ? (SHORTFALL_ACTION_LABEL_AR[data.actionType.trim().toUpperCase()] ?? data.actionType)
+    ? (SHORTFALL_ACTION_LABEL_AR[data.actionType.trim().toUpperCase()] ??
+      (/^[A-Z0-9_]+$/.test(data.actionType.trim()) ? "تسوية مالية" : data.actionType))
     : "";
 
   const hasLegs = Boolean(data.payments && data.payments.length > 0);
@@ -388,7 +389,7 @@ export function buildDeliveryFeeHeldReceiptDoc(
       },
     ],
     footer:
-      "أجرة توصيل مقبوضة أمانةً للمندوب — شكراً لتعاملكم مع المكتبة العربية.",
+      "أجرة توصيل مقبوضة أمانةً للمندوب — شكراً لتعاملكم مع مكتبة العربية.",
     barcodeSet: safeCode128(receiptRef, `أجرة توصيل ${docRef}`),
   };
 }
@@ -421,7 +422,11 @@ export function buildOverageRefundDoc(data: OverageRefundReceiptData): PrintDoc 
       ? "ناقل / مندوب توصيل"
       : data.beneficiaryRole === "CUSTOMER"
         ? "عميل"
-        : data.beneficiaryRole ?? "";
+        : data.beneficiaryRole?.trim()
+          ? /^[A-Z0-9_]+$/.test(data.beneficiaryRole.trim())
+            ? "مستفيد"
+            : data.beneficiaryRole
+          : "";
   return {
     kind: "receipt",
     includeBrandHeader: true,
@@ -838,7 +843,7 @@ export function buildInvoicePaymentDoc(data: InvoicePaymentReceiptData): PrintDo
         emphasize: true,
       },
     ],
-    footer: "شكراً لتعاملكم مع المكتبة العربية.",
+    footer: "شكراً لتعاملكم مع مكتبة العربية.",
     barcodeSet: safeCode128(code, `قبض فاتورة ${data.invoiceNumber}`),
   };
 }
@@ -970,16 +975,9 @@ export function buildInstallmentPaymentDoc(
         emphasize: true,
       },
     ],
-    footer: "شكراً لالتزامكم بجدول السداد — المكتبة العربية.",
+    footer: "شكراً لالتزامكم بجدول السداد — مكتبة العربية.",
     barcodeSet: safeCode128(code, `سداد قسط ${seqLabel}`),
   };
-}
-
-export function printInstallmentPaymentReceipt(
-  data: InstallmentPaymentReceiptData,
-  options?: PrintWindowOptions,
-): Promise<PrintResult> {
-  return printDoc(buildInstallmentPaymentDoc(data), options);
 }
 
 export interface CashDropReceiptData {

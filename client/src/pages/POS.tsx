@@ -482,7 +482,8 @@ export default function POS() {
       notifyDigitalWorkspaceRefunded(notify, meta, { releasedTitle: (id) => `رُحّلت العملية #${id} لطابور معالجة الإدارة وفُتح التبويب`, releasedDesc: "لا تُعد بيع نفس الطلب قبل قرار المدير؛ تبقى الوردية محمية حتى حسمها.", quarantinedTitle: "عُزل السجل المحلي التالف وفُتح التبويب باعتماد المدير", fallbackTitle: "أُغلق أمر البيع بعد حسم العملية" });
     },
     onCompleted:(r,c,originScope)=>{
-      const checkout={tabId:tabIdFromScope(originScope),received:c.received,method:c.prepare.paymentMethod as "CARD"|"CASH",shiftId:c.prepare.shiftId,customerName:c.customerName};
+      const isCreditDone = c.prepare.paymentMethod === "CREDIT";
+      const checkout={tabId:tabIdFromScope(originScope),received:isCreditDone ? "0.00" : c.received,method:(isCreditDone ? "CASH" : c.prepare.paymentMethod) as "CARD"|"CASH",shiftId:c.prepare.shiftId,customerName:c.customerName};
       const now = new Date();
       // §١٢.٣: الإيصال يُبنى من استجابة الخادم (السعر والمرجع وبيانات الطالب) لا من حالة React.
       const rec: Receipt = {
@@ -496,6 +497,7 @@ export default function POS() {
         customerName: checkout.customerName,
         lines: digitalCheckoutReceiptLines(r.receiptLines),
         ...digitalRecoveredReceiptMoney(r,c.received),
+        ...(isCreditDone ? { isCredit: true, credit: D(r.total).toNumber(), received: 0, change: 0 } : {}),
         digitalDetails: r.printDetails,
       };
       // مفتاح جديد للتبويب: الفاتورة التالية عمليةٌ مستقلّة (نفس اصطلاح البيع العادي).
@@ -515,49 +517,31 @@ export default function POS() {
   });
 
   /** يبدأ مسار البيع الرقميّ: تحقّقٌ خادميّ + حجز رصيد، **قبل** لمس جهاز المزوّد. */
-  async function startDigitalFulfillment(bankProof?:{requestId:string;reference:string;deviceId:string}) {
-    if (!shift || !durable.ready || durable.pending || durable.busy || durable.unreadable || !canSubmitSale) return;
+  async function startDigitalFulfillment(bankProof?:{requestId:string;reference:string;deviceId:string}, approval?: ManagerApprovalInput) {
+    const isDigitalCredit = !codMode && isCredit && paidD.eq(0) && activeTab.customerId != null;
+    if ((!shift && !isDigitalCredit) || !durable.ready || durable.pending || durable.busy || durable.unreadable || !canSubmitSale) return;
     const validation=validatePosSaleBeforeSubmit({activeTab,cart,codMode,isSplitPayment,splitInvalidLeg,splitNonCashOverpay,externalPaymentConfirmed:bankProof?true:externalPaymentConfirmed,isCredit});
     if(validation || checkoutExtraTotal(activeTab.extraCharges).gt(0)){notify.err(validation??"أكمل الكروت قبل إضافة أجر خدمة مستقل");return;}
     // م١ PR-B (تدقيق Codex P1): نواةُ التثبيت الرقميّة لا تُنشئ إرساليّةَ توصيل — سلّةٌ رقميّة/مختلطة في
     // وضع التوصيل تُنتج فاتورةً ماديّةً بلا إسناد. نرفضها بدل إسقاط الإسناد صامتاً.
-    if (codMode) { notify.err("التوصيل لا يشمل البطاقات الرقميّة", "أزِل البطاقات الرقميّة من السلّة، أو أوقِف وضع التوصيل لبيعها منفصلة."); return; }
-    if (offline) {
-      notify.errBig("لا بيع رقميّ دون اتصال", "الكروت تحتاج الخادم للتحقّق من السعر والتنفيذ.");
-      return;
-    }
-    if (activeTab.method !== "CASH" && activeTab.method !== "CARD") { notify.err("البيع الرقميّ نقداً أو ببطاقة فقط"); return; }
-    if (activeTab.method === "CARD" && !bankProof) { notify.err("أكّد دفع البطاقة الخارجي قبل بدء إصدار الكروت."); return; }
-    if (activeTab.payInput.trim() && paidD.lt(total)) {
-      notify.err("فاتورة البطاقات تتطلب دفع المبلغ كاملاً؛ صحّح المقبوض أو امسح الحقل للدفع الكامل.");
-      return;
-    }
-    digitalCheckoutRef.current = {
-      tabId: activeTab.id, requestId: activeTab.clientRequestId, total: D(total).toFixed(2),
-      received: paidD.gt(total) ? paidD.toFixed(2) : D(total).toFixed(2),
-      method: activeTab.method, customerId: activeTab.customerId ?? null, customerName: selectedCustomer?.name, shiftId: shift.id,
-    };
+    if (codMode) { notify.err("التوصيل لا يشمل البطاقات الرقميّة في التجزئة", "أزِل البطاقات الرقميّة من السلّة، أو بعها بالتوصيل وعربون الكارت من شاشة الاستقبال."); return; }
+    if (offline) { notify.errBig("لا بيع رقميّ دون اتصال", "الكروت تحتاج الخادم للتحقّق من السعر والتنفيذ."); return; }
+    if (isCredit && paidD.gt(0)) { notify.err("بيع الكروت بالآجل يسجّل كامل الفاتورة ذمّة على العميل؛ اجعل المقبوض 0 للبيع الآجل أو امسح الحقل للدفع الكامل."); return; }
+    if (!isDigitalCredit && activeTab.method !== "CASH" && activeTab.method !== "CARD") { notify.err("البيع الرقميّ متاح نقداً أو ببطاقة أو بالآجل لعميل مسجّل"); return; }
+    const effectiveMethod: "CASH" | "CARD" | "CREDIT" = isDigitalCredit ? "CREDIT" : (activeTab.method === "CARD" ? "CARD" : "CASH");
+    if (effectiveMethod === "CARD" && !bankProof) { notify.err("أكّد دفع البطاقة الخارجي قبل بدء إصدار الكروت."); return; }
+    if (effectiveMethod !== "CREDIT" && activeTab.payInput.trim() && paidD.lt(total)) { notify.err("فاتورة البطاقات تتطلب دفع المبلغ كاملاً أو اختيار عميل مسجّل وجعل المقبوض 0 للبيع الآجل."); return; }
+    const effectiveAmount = effectiveMethod === "CREDIT" ? "0.00" : D(total).toFixed(2);
+    const effectiveReceived = effectiveMethod === "CREDIT" ? "0.00" : (paidD.gt(total) ? paidD.toFixed(2) : D(total).toFixed(2));
+    digitalCheckoutRef.current = { tabId: activeTab.id, requestId: activeTab.clientRequestId, total: D(total).toFixed(2), received: effectiveReceived, method: effectiveMethod === "CREDIT" ? "CASH" : effectiveMethod, customerId: activeTab.customerId ?? null, customerName: selectedCustomer?.name, shiftId: shift?.id ?? 0 };
     reservePrintWindow();
-    const command: DigitalWorkspaceCommand = {proof:bankProof,received:digitalCheckoutRef.current.received,amount:digitalCheckoutRef.current.total,customerName:selectedCustomer?.name,prepare:{
-      sourceType:"POS",clientRequestId: activeTab.clientRequestId,
-      branchId,
-      shiftId: shift.id,
-      paymentMethod: activeTab.method,
-      cartFingerprint: digitalCartFingerprint(),
-      customerId: activeTab.customerId,
-      priceTier: effectiveTier,
+    const command: DigitalWorkspaceCommand = { proof: effectiveMethod === "CARD" ? bankProof : undefined, received: effectiveReceived, amount: effectiveAmount, customerName: selectedCustomer?.name, prepare: {
+      sourceType: "POS", clientRequestId: activeTab.clientRequestId, branchId, shiftId: shift?.id ?? null, paymentMethod: effectiveMethod, cartFingerprint: digitalCartFingerprint(), customerId: activeTab.customerId, priceTier: effectiveTier,
+      ...(isDigitalCredit && activeTab.dueDate ? { dueDate: activeTab.dueDate } : {}),
       regularLines: cart.filter((c) => !c.digital).map((c) => ({ lineKey: `regular-${lineIdOf(c)}`, ...buildSaleLine(c) })),
-      lines: digitalLines.map((c) => ({
-        lineKey: c.digital!.lineKey,
-        offeringId: c.digital!.offeringId,
-        priceVersionId: c.digital!.priceVersionId,
-        expectedSellPrice: String(c.row.price ?? "0"),
-        providerReference: c.digital!.providerReference,
-        providerBasketKey: c.digital!.providerBasketKey,
-        student: c.digital!.student ?? null,
-      })),
+      lines: digitalLines.map((c) => ({ lineKey: c.digital!.lineKey, offeringId: c.digital!.offeringId, priceVersionId: c.digital!.priceVersionId, expectedSellPrice: String(c.row.price ?? "0"), providerReference: c.digital!.providerReference, providerBasketKey: c.digital!.providerBasketKey, student: c.digital!.student ?? null })),
     }};
-    await durable.start(command); digitalCheckoutRef.current=null;
+    await durable.start(command, approval); digitalCheckoutRef.current=null;
   }
 
   /** إضافة السلة ذرّياً محلياً؛ كل بطاقة سطر مستقل مرتبط بعملية المزوّد. */
@@ -857,7 +841,8 @@ export default function POS() {
     if(durable.pending || durable.busy || durable.unreadable || (digitalScope && !durable.ready))return;
     if (!canSubmitSale) { notify.err("صلاحية تنفيذ البيع غير ممنوحة لحسابك"); setSaleError("صلاحية تنفيذ البيع غير ممنوحة لحسابك"); return; }
     setSaleError(null);
-    if (!shift) return;
+    const isShiftlessDigitalCredit = !codMode && isCredit && paidD.eq(0) && activeTab.customerId != null && cart.some((c) => c.digital);
+    if (!shift && !isShiftlessDigitalCredit) return;
     if (!cart.length) { await submitChargesOnly(); return; }
     const extraValidationErr = validateCheckoutExtraCharges(activeTab.extraCharges);
     if (extraValidationErr) { notify.err(extraValidationErr); return; }
@@ -872,12 +857,7 @@ export default function POS() {
       activeTab, cart, codMode, isSplitPayment, splitInvalidLeg, splitNonCashOverpay, externalPaymentConfirmed: posSplit.externalConfirmed, isCredit,
     });
     if (validationErr) { notify.err(validationErr); return; }
-    // الفاتورة المختلطة تمر بالنواة الرقمية التي تثبت جميع بنودها في معاملة واحدة.
-    if (cart.some((c) => c.digital)) {
-      startDigitalFulfillment();
-      return;
-    }
-    // الحدّ قبل الوعد (١٩/٨): فحص سقف الائتمان وموافقة المدير قبل إرسال البيع بالآجل
+    // الحدّ قبل الوعد (١٩/٨): فحص سقف الائتمان وموافقة المدير قبل إرسال البيع بالآجل (شاملاً الكروت الرقمية)
     if (!approval && creditApprovalId == null && !codMode) {
       const creditMsg = evaluatePosCreditPrompt({ selectedCustomer, isCredit, creditAmount: isSplitPayment ? credit : posSplit.creditLimitExposureD.toNumber() });
       if (creditMsg) {
@@ -886,6 +866,12 @@ export default function POS() {
         return;
       }
     }
+    // الفاتورة المختلطة أو الرقمية تمر بالنواة الرقمية التي تثبت جميع بنودها في معاملة واحدة.
+    if (cart.some((c) => c.digital)) {
+      await startDigitalFulfillment(undefined, approval);
+      return;
+    }
+    if (!shift) { notify.err("افتح وردية أولاً"); return; }
     // ش٣ أوفلاين: الاتصال مقطوع ⇒ التقاط محلي (نقدي كامل فقط) بدل نداء سيفشل. سلّةُ التوصيل تُرفض
     // داخل captureOfflineSale نفسها (deliveryBlocksOfflineCapture) ⇒ حارسٌ واحدٌ يغطّي هذا المسار وquickPay.
     if (offline) {
@@ -919,7 +905,7 @@ export default function POS() {
       ...(activeTab.couponCode ? { couponCode: activeTab.couponCode } : {}),
       ...(cashFull ? { cashRoundIQD: true } : {}),
       ...(creditApprovalId != null ? { creditApprovalId } : {}),
-      ...(approval ? { managerApproval: approval } : {}),
+      ...((approval ?? activeTab.delivery?.shopManagerApproval) ? { managerApproval: approval ?? activeTab.delivery?.shopManagerApproval ?? undefined } : {}),
     };
     await preflight.recordAndDispatchPreflightSale({
       clientRequestId: activeTab.clientRequestId,
@@ -1082,7 +1068,7 @@ export default function POS() {
     !(cartHasDigital && (isSplitPayment || (activeTab.method !== "CASH" && activeTab.method !== "CARD"))) &&
     !splitInvalidLeg &&
     !splitNonCashOverpay &&
-    ((!isSplitPayment && activeTab.payInput === "") || paid >= total || (!cartHasDigital && isCredit && activeTab.customerId != null)) &&
+    ((!isSplitPayment && activeTab.payInput === "") || paid >= total || (isCredit && activeTab.customerId != null && (!cartHasDigital || paidD.eq(0)))) &&
     posSplit.externalConfirmed &&
     // م١ PR-B: وضع التوصيل يشترط طرداً مكتملاً (جهة + عنوان) وعميلاً مربوطاً بالهاتف واتصالاً حيّاً.
     (!codMode || (deliveryPayload != null && activeTab.customerId != null && !offline));
@@ -1144,12 +1130,12 @@ export default function POS() {
             background: C.muted,
             color: C.mutedFg,
             borderRadius: 8,
-            padding: "7px 10px",
-            fontSize: 12.5,
+            padding: "4px 8px",
+            fontSize: 11.5,
             fontWeight: 700,
           }}
         >
-          البطاقات والمنتجات في فاتورة واحدة. الدفع كامل نقداً أو ببطاقة، دون خصم فاتوري أو كوبون، مع اتصال بالخادم.
+          البطاقات والمنتجات في فاتورة واحدة (نقداً أو ببطاقة أو بالآجل للعميل المسجّل)، دون خصم فاتوري أو كوبون.
         </div>
       )}
 
@@ -1161,6 +1147,7 @@ export default function POS() {
         onClose={() => setCardsOpen(false)}
         onPickBasket={addDigitalBasket}
         existingCardCount={digitalLines.length}
+        selectedCustomer={selectedCustomer}
         existingReferences={digitalLines.map((c) => ({
           providerId: c.digital!.providerId,
           providerReference: c.digital!.providerReference,

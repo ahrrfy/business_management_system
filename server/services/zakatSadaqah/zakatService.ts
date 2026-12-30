@@ -1253,14 +1253,15 @@ export async function voidZakatAssessment(
       })
       .where(eq(zakatAssessments.id, Number(cert.id)));
 
+    const auditBranchId = Number(actor.branchId ?? 0) > 0 ? Number(actor.branchId) : null;
     await logAuditTx(
       tx,
-      { userId: actor.userId, branchId: Number(actor.branchId) },
+      { userId: actor.userId, branchId: auditBranchId },
       {
         action: "zakat.voidAssessment",
         entityType: "zakatAssessment",
         entityId: Number(cert.id),
-        branchId: Number(actor.branchId),
+        branchId: auditBranchId,
         newValue: {
           assessmentNumber: cert.assessmentNumber,
           reversedAmount: toDbMoney(dueAmt),
@@ -1280,9 +1281,84 @@ export async function voidZakatAssessment(
   });
 }
 
-export async function listZakatAssessments() {
+/** حذف مسوّدة شهادة زكاة لم تُعتمد بعد (بلا قيد مالي أو إيصال). */
+export async function deleteZakatDraft(
+  input: { assessmentId: number; reason: string },
+  actor: Actor,
+) {
+  const reason = input.reason.trim();
+  if (reason.length < 5) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "سبب حذف مسوّدة الزكاة قصير جداً",
+        why: "يجب كتابة سبب واضح لا يقل عن 5 أحرف لتوثيق الحذف في سجل التدقيق",
+        doThis: "أدخل سبب الحذف ثم أعد المحاولة",
+      }),
+    });
+  }
+  return withTx(async (tx) => {
+    const [cert] = await tx
+      .select()
+      .from(zakatAssessments)
+      .where(eq(zakatAssessments.id, input.assessmentId))
+      .for("update")
+      .limit(1);
+    if (!cert) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "مسوّدة شهادة الزكاة غير موجودة",
+          why: `لم يُعثر على شهادة بالمعرّف #${input.assessmentId}`,
+          doThis: "حدّث قائمة شهادات الزكاة",
+        }),
+      });
+    }
+    if (cert.status !== "DRAFT") {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن حذف شهادة زكاة ليست في حالة مسوّدة",
+          why: `حالة الشهادة الحالية هي (${cert.status})`,
+          doThis: "استخدم «إبطال الشهادة» للشهادات المعتمدة غير المصروفة",
+        }),
+      });
+    }
+    if (money(cert.paidAmount).gt(0)) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذّر حذف مسوّدة عليها مبالغ مصروفة",
+          why: "المسوّدة مرتبطة بمبلغ مدفوع غير صفري",
+          doThis: "راجع دفعات الصرف المرتبطة أولاً",
+        }),
+      });
+    }
+    await tx.delete(zakatAssessments).where(eq(zakatAssessments.id, Number(cert.id)));
+    const auditBranchId = Number(actor.branchId ?? 0) > 0 ? Number(actor.branchId) : null;
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: auditBranchId },
+      {
+        action: "zakat.deleteDraft",
+        entityType: "zakatAssessment",
+        entityId: Number(cert.id),
+        branchId: auditBranchId,
+        newValue: { assessmentNumber: cert.assessmentNumber, reason },
+      },
+    );
+    return {
+      assessmentId: Number(cert.id),
+      assessmentNumber: cert.assessmentNumber,
+      deleted: true as const,
+    };
+  });
+}
+
+export async function listZakatAssessments(opts?: { draftLimit?: number }) {
   const db = getDb();
   if (!db) return [];
+  const draftLimit = Math.min(Math.max(opts?.draftLimit ?? 200, 1), 500);
   const finalizedStatuses: Array<"APPROVED" | "PARTIALLY_PAID" | "PAID"> = [
     "APPROVED",
     "PARTIALLY_PAID",
@@ -1299,7 +1375,7 @@ export async function listZakatAssessments() {
       .from(zakatAssessments)
       .where(notInArray(zakatAssessments.status, finalizedStatuses))
       .orderBy(desc(zakatAssessments.id))
-      .limit(50),
+      .limit(draftLimit),
   ]);
   const rows = [...finalizedRows, ...recentDraftRows].sort(
     (a, b) => Number(b.id) - Number(a.id),

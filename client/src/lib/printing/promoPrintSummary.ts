@@ -66,12 +66,6 @@ export function deriveInvoicePromoSummary(
     const explicitWaived = moneyInput(src.deliveryWaivedAmount);
     if (explicitWaived.gt(0)) {
       waivedD = explicitWaived;
-    } else if (
-      src.courierFeeCollection === "SHOP" &&
-      src.consignmentStatus !== "CANCELLED" &&
-      moneyInput(src.courierFee).gt(0)
-    ) {
-      waivedD = moneyInput(src.courierFee);
     }
   }
 
@@ -212,7 +206,7 @@ export function renderA4PromoBannerHtml(
   if (summary.freeShipping) {
     detailPills.push(
       waivedD.gt(0)
-        ? `هدية التوصيل المجاني: مجاناً على المكتبة (قيمته ${fmtMoney(waivedD.toFixed(2))} د.ع)`
+        ? `هدية التوصيل المجاني: مجاناً على المكتبة (وفّرت ${fmtMoney(waivedD.toFixed(2))} د.ع)`
         : "هدية التوصيل المجاني: التوصيل مجاناً على حساب المكتبة",
     );
   }

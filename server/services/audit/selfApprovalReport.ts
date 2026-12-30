@@ -26,8 +26,9 @@
  * أو `cashRefundReceiptId`/`cashRepaymentReceiptId` في purchaseReturns/Reversals أو
  * `receiptId` في طلبات تقسيط السلفة.
  */
-import { and, eq, gte, isNotNull, isNull, lte, sql } from "drizzle-orm";
+import { and, desc, eq, gte, isNotNull, isNull, lt, or, sql, type SQL } from "drizzle-orm";
 import * as s from "../../../drizzle/schema";
+import { baghdadDayRangeUtc } from "../businessDay";
 import { money, toDbMoney } from "../money";
 import { requireDb } from "../tx";
 import {
@@ -64,12 +65,35 @@ function displayName(row: { name: string | null; username: string | null; email:
   return row?.name || row?.username || row?.email || "—";
 }
 
-/** يبني حدّ تاريخٍ آمناً بمقارنة `DATE()` — يطابق نمط `reportsTreasuryService.ts` المُعتمَد. */
-function dateBound(column: unknown, from: string | undefined, to: string | undefined) {
-  const parts = [];
-  if (from) parts.push(sql`DATE(${column}) >= ${from}`);
-  if (to) parts.push(sql`DATE(${column}) <= ${to}`);
+const SOURCE_ROW_CAP = 500;
+
+/** يبني حدّ تاريخٍ مفهرسٍ (sargable) وفق يوم بغداد (UTC+3) بلا التفاف DATE() غير المفهرس. */
+function singleDateBound(column: any, from: string | undefined, to: string | undefined): SQL[] {
+  const parts: SQL[] = [];
+  if (from && /^\d{4}-\d{2}-\d{2}$/.test(from)) {
+    parts.push(gte(column, baghdadDayRangeUtc(from, from).start));
+  }
+  if (to && /^\d{4}-\d{2}-\d{2}$/.test(to)) {
+    parts.push(lt(column, baghdadDayRangeUtc(to, to).endExclusive));
+  }
   return parts;
+}
+
+/** يبني حدّ تاريخٍ مفهرسٍ لعمودين (قرار فعلي أو تاريخ إنشاء عند غيابه) دون كسر الفهارس بـDATE/COALESCE. */
+function coalescedDateBound(
+  primaryCol: any,
+  fallbackCol: any,
+  from: string | undefined,
+  to: string | undefined,
+): SQL[] {
+  const primaryParts = singleDateBound(primaryCol, from, to);
+  const fallbackParts = singleDateBound(fallbackCol, from, to);
+  if (primaryParts.length === 0 && fallbackParts.length === 0) return [];
+  const expr = or(
+    and(isNotNull(primaryCol), ...primaryParts),
+    and(isNull(primaryCol), ...fallbackParts),
+  );
+  return expr ? [expr] : [];
 }
 
 /** يجمع كلَّ فعلٍ ماليّ نفّذه المالك على نفسه — مرتّبٌ بالمبلغ تنازلياً. */
@@ -104,6 +128,13 @@ export async function listSelfApprovalRecords(
     hrLoanRows,
     hrTransferRows,
     hrTerminationRows,
+    yearEndCloseRows,
+    yearEndReopenRows,
+    missedDailyCountRows,
+    zakatAssessmentRows,
+    sadaqahRunRows,
+    creditApprovalRows,
+    exchangeUsdDepositRows,
   ] = await Promise.all([
     db
       .select({
@@ -145,6 +176,7 @@ export async function listSelfApprovalRecords(
         sql`${s.employeeSpotBonuses.voucherId} = ${s.receipts.id} OR ${s.employeeSpotBonuses.returnReceiptId} = ${s.receipts.id}`,
       )
       .leftJoin(s.employeeLoanRequests, eq(s.employeeLoanRequests.receiptId, s.receipts.id))
+      .leftJoin(s.charityDisbursements, eq(s.charityDisbursements.receiptId, s.receipts.id))
       .where(
         and(
           eq(s.receipts.approvalStatus, "APPROVED"),
@@ -158,9 +190,15 @@ export async function listSelfApprovalRecords(
           isNull(s.employeeAdvanceRepaymentRequests.id),
           isNull(s.employeeSpotBonuses.id),
           isNull(s.employeeLoanRequests.id),
-          ...dateBound(sql`COALESCE(${s.receipts.approvedAt}, ${s.receipts.createdAt})`, from, to),
+          isNull(s.charityDisbursements.id),
+          sql`COALESCE(${s.receipts.internalNote}, '') NOT LIKE 'ASSET_DISPOSAL:%'`,
+          sql`COALESCE(${s.receipts.internalNote}, '') NOT LIKE 'CARD_BATCH_%'`,
+          sql`COALESCE(${s.receipts.internalNote}, '') NOT LIKE 'EXCHANGE_WITHDRAW_IQD:%'`,
+          ...coalescedDateBound(s.receipts.approvedAt, s.receipts.createdAt, from, to),
         ),
-      ),
+      )
+      .orderBy(desc(s.receipts.id))
+      .limit(SOURCE_ROW_CAP),
     db
       .select({
         id: s.supplierPaymentRequests.id,
@@ -182,13 +220,16 @@ export async function listSelfApprovalRecords(
         and(
           eq(s.supplierPaymentRequests.status, "APPROVED"),
           sql`${s.supplierPaymentRequests.requestedBy} = ${s.supplierPaymentRequests.reviewedBy}`,
-          ...dateBound(
-            sql`COALESCE(${s.supplierPaymentRequests.reviewedAt}, ${s.supplierPaymentRequests.requestedAt})`,
+          ...coalescedDateBound(
+            s.supplierPaymentRequests.reviewedAt,
+            s.supplierPaymentRequests.requestedAt,
             from,
             to,
           ),
         ),
-      ),
+      )
+      .orderBy(desc(s.supplierPaymentRequests.id))
+      .limit(SOURCE_ROW_CAP),
     db
       .select({
         id: s.supplierPaymentRefundRequests.id,
@@ -208,13 +249,16 @@ export async function listSelfApprovalRecords(
         and(
           eq(s.supplierPaymentRefundRequests.status, "APPROVED"),
           sql`${s.supplierPaymentRefundRequests.requestedBy} = ${s.supplierPaymentRefundRequests.reviewedBy}`,
-          ...dateBound(
-            sql`COALESCE(${s.supplierPaymentRefundRequests.reviewedAt}, ${s.supplierPaymentRefundRequests.requestedAt})`,
+          ...coalescedDateBound(
+            s.supplierPaymentRefundRequests.reviewedAt,
+            s.supplierPaymentRefundRequests.requestedAt,
             from,
             to,
           ),
         ),
-      ),
+      )
+      .orderBy(desc(s.supplierPaymentRefundRequests.id))
+      .limit(SOURCE_ROW_CAP),
     db
       .select({
         id: s.purchaseChargeControlRequests.id,
@@ -236,13 +280,16 @@ export async function listSelfApprovalRecords(
         and(
           eq(s.purchaseChargeControlRequests.status, "APPROVED"),
           sql`${s.purchaseChargeControlRequests.requestedBy} = ${s.purchaseChargeControlRequests.reviewedBy}`,
-          ...dateBound(
-            sql`COALESCE(${s.purchaseChargeControlRequests.reviewedAt}, ${s.purchaseChargeControlRequests.requestedAt})`,
+          ...coalescedDateBound(
+            s.purchaseChargeControlRequests.reviewedAt,
+            s.purchaseChargeControlRequests.requestedAt,
             from,
             to,
           ),
         ),
-      ),
+      )
+      .orderBy(desc(s.purchaseChargeControlRequests.id))
+      .limit(SOURCE_ROW_CAP),
     db
       .select({
         id: s.purchaseReturnRequests.id,
@@ -262,13 +309,16 @@ export async function listSelfApprovalRecords(
         and(
           eq(s.purchaseReturnRequests.status, "APPROVED"),
           sql`${s.purchaseReturnRequests.requestedBy} = ${s.purchaseReturnRequests.reviewedBy}`,
-          ...dateBound(
-            sql`COALESCE(${s.purchaseReturnRequests.reviewedAt}, ${s.purchaseReturnRequests.requestedAt})`,
+          ...coalescedDateBound(
+            s.purchaseReturnRequests.reviewedAt,
+            s.purchaseReturnRequests.requestedAt,
             from,
             to,
           ),
         ),
-      ),
+      )
+      .orderBy(desc(s.purchaseReturnRequests.id))
+      .limit(SOURCE_ROW_CAP),
     db
       .select({
         id: s.purchaseReturnReversalRequests.id,
@@ -289,13 +339,16 @@ export async function listSelfApprovalRecords(
         and(
           eq(s.purchaseReturnReversalRequests.status, "APPROVED"),
           sql`${s.purchaseReturnReversalRequests.requestedBy} = ${s.purchaseReturnReversalRequests.reviewedBy}`,
-          ...dateBound(
-            sql`COALESCE(${s.purchaseReturnReversalRequests.reviewedAt}, ${s.purchaseReturnReversalRequests.requestedAt})`,
+          ...coalescedDateBound(
+            s.purchaseReturnReversalRequests.reviewedAt,
+            s.purchaseReturnReversalRequests.requestedAt,
             from,
             to,
           ),
         ),
-      ),
+      )
+      .orderBy(desc(s.purchaseReturnReversalRequests.id))
+      .limit(SOURCE_ROW_CAP),
     // ⭐ توسيعُ قرار المالك (٤/٩/٢٦) على المشتريات: عكسُ استلام البضاعة — الاعتمادُ فقط
     // (goodsReceiptReversalTrigger: APPROVE ⇒ ERASE_EFFECT، وREJECT بلا بوّابة أصلاً فلا
     // يُقاس عليه اعتمادٌ ذاتيّ). ⚠️ (مراجعة Codex على #998): `goodsReceipts.totalAmount`
@@ -325,13 +378,16 @@ export async function listSelfApprovalRecords(
         and(
           eq(s.goodsReceiptReversalRequests.status, "APPROVED"),
           sql`${s.goodsReceiptReversalRequests.requestedBy} = ${s.goodsReceiptReversalRequests.reviewedBy}`,
-          ...dateBound(
-            sql`COALESCE(${s.goodsReceiptReversalRequests.reviewedAt}, ${s.goodsReceiptReversalRequests.requestedAt})`,
+          ...coalescedDateBound(
+            s.goodsReceiptReversalRequests.reviewedAt,
+            s.goodsReceiptReversalRequests.requestedAt,
             from,
             to,
           ),
         ),
-      ),
+      )
+      .orderBy(desc(s.goodsReceiptReversalRequests.id))
+      .limit(SOURCE_ROW_CAP),
     // ⭐ توسيعُ قرار المالك (٤/٩/٢٦): عكسُ فاتورة المورّد — `kind='REVERSE_INVOICE'` فقط
     // (supplierInvoiceApprovalTrigger: POST_INVOICE ⇒ null دائماً — ينشئ ذمّةً لا يمحو
     // أثراً ⇒ لا بوّابة أصلاً فلا معنى لـ«اعتمادٍ ذاتيّ» عليه؛ REVERSE_INVOICE+اعتماد فقط
@@ -357,13 +413,16 @@ export async function listSelfApprovalRecords(
           eq(s.supplierInvoiceApprovalRequests.kind, "REVERSE_INVOICE"),
           eq(s.supplierInvoiceApprovalRequests.status, "APPROVED"),
           sql`${s.supplierInvoiceApprovalRequests.requestedBy} = ${s.supplierInvoiceApprovalRequests.reviewedBy}`,
-          ...dateBound(
-            sql`COALESCE(${s.supplierInvoiceApprovalRequests.reviewedAt}, ${s.supplierInvoiceApprovalRequests.requestedAt})`,
+          ...coalescedDateBound(
+            s.supplierInvoiceApprovalRequests.reviewedAt,
+            s.supplierInvoiceApprovalRequests.requestedAt,
             from,
             to,
           ),
         ),
-      ),
+      )
+      .orderBy(desc(s.supplierInvoiceApprovalRequests.id))
+      .limit(SOURCE_ROW_CAP),
     // اعتمادُ استحقاق مسيّر — دفتر الأحداث الإلحاقيّ (payrollAccountingEvents) بشرطِ تطابق
     // revisionNo مع payrollRuns **الحاليّ** (مراجعة Codex الثانية على #984، تصحيحٌ لمحاولةٍ
     // أولى كانت تقارن كل حدثٍ تاريخيّ بعمودَي payrollRuns.createdBy/totalNet المتقلّبَين
@@ -408,9 +467,11 @@ export async function listSelfApprovalRecords(
         and(
           eq(s.payrollAccountingEvents.eventKind, "ACCRUAL"),
           sql`${s.payrollAccountingEvents.createdBy} = ${s.payrollRuns.createdBy}`,
-          ...dateBound(s.payrollAccountingEvents.createdAt, from, to),
+          ...singleDateBound(s.payrollAccountingEvents.createdAt, from, to),
         ),
-      ),
+      )
+      .orderBy(desc(s.payrollAccountingEvents.id))
+      .limit(SOURCE_ROW_CAP),
     // مسيّرٌ ذاتيّ الاعتماد **بلا** أيّ حدث ACCRUAL — حالةٌ حقيقية لا عطب (مراجعة Codex):
     // `approvePayrollAccrualTx` لا يكتب حدثاً إلا لبندٍ بمصروفٍ غير صفري
     // (`item.breakdown.expenseTotal.gt(0)`)، فمسيّرٌ كل موظّفيه بتعويضٍ صفريّ (فترة تطوّعية/
@@ -445,9 +506,11 @@ export async function listSelfApprovalRecords(
           isNotNull(s.payrollRuns.approvedBy),
           sql`${s.payrollRuns.createdBy} = ${s.payrollRuns.approvedBy}`,
           isNull(s.payrollAccountingEvents.id),
-          ...dateBound(sql`COALESCE(${s.payrollRuns.approvedAt}, ${s.payrollRuns.createdAt})`, from, to),
+          ...coalescedDateBound(s.payrollRuns.approvedAt, s.payrollRuns.createdAt, from, to),
         ),
-      ),
+      )
+      .orderBy(desc(s.payrollRuns.id))
+      .limit(SOURCE_ROW_CAP),
     db
       .select({
         id: s.payrollRuns.id,
@@ -468,9 +531,11 @@ export async function listSelfApprovalRecords(
           eq(s.payrollRuns.status, "paid"),
           isNotNull(s.payrollRuns.paidBy),
           sql`${s.payrollRuns.createdBy} = ${s.payrollRuns.paidBy}`,
-          ...dateBound(sql`COALESCE(${s.payrollRuns.paidAt}, ${s.payrollRuns.createdAt})`, from, to),
+          ...coalescedDateBound(s.payrollRuns.paidAt, s.payrollRuns.createdAt, from, to),
         ),
-      ),
+      )
+      .orderBy(desc(s.payrollRuns.id))
+      .limit(SOURCE_ROW_CAP),
     db
       .select({
         id: s.employeeAdvanceRepaymentRequests.id,
@@ -491,13 +556,16 @@ export async function listSelfApprovalRecords(
         and(
           eq(s.employeeAdvanceRepaymentRequests.status, "APPROVED"),
           sql`${s.employeeAdvanceRepaymentRequests.createdBy} = ${s.employeeAdvanceRepaymentRequests.reviewedBy}`,
-          ...dateBound(
-            sql`COALESCE(${s.employeeAdvanceRepaymentRequests.reviewedAt}, ${s.employeeAdvanceRepaymentRequests.createdAt})`,
+          ...coalescedDateBound(
+            s.employeeAdvanceRepaymentRequests.reviewedAt,
+            s.employeeAdvanceRepaymentRequests.createdAt,
             from,
             to,
           ),
         ),
-      ),
+      )
+      .orderBy(desc(s.employeeAdvanceRepaymentRequests.id))
+      .limit(SOURCE_ROW_CAP),
     db
       .select({
         id: s.payrollRemittanceRequests.id,
@@ -517,13 +585,16 @@ export async function listSelfApprovalRecords(
         and(
           isNotNull(s.payrollRemittanceRequests.approvedBy),
           sql`${s.payrollRemittanceRequests.createdBy} = ${s.payrollRemittanceRequests.approvedBy}`,
-          ...dateBound(
-            sql`COALESCE(${s.payrollRemittanceRequests.approvedAt}, ${s.payrollRemittanceRequests.createdAt})`,
+          ...coalescedDateBound(
+            s.payrollRemittanceRequests.approvedAt,
+            s.payrollRemittanceRequests.createdAt,
             from,
             to,
           ),
         ),
-      ),
+      )
+      .orderBy(desc(s.payrollRemittanceRequests.id))
+      .limit(SOURCE_ROW_CAP),
     db
       .select({
         id: s.payrollRemittanceRequests.id,
@@ -544,13 +615,16 @@ export async function listSelfApprovalRecords(
           eq(s.payrollRemittanceRequests.status, "PAID"),
           isNotNull(s.payrollRemittanceRequests.paidBy),
           sql`${s.payrollRemittanceRequests.createdBy} = ${s.payrollRemittanceRequests.paidBy}`,
-          ...dateBound(
-            sql`COALESCE(${s.payrollRemittanceRequests.paidAt}, ${s.payrollRemittanceRequests.createdAt})`,
+          ...coalescedDateBound(
+            s.payrollRemittanceRequests.paidAt,
+            s.payrollRemittanceRequests.createdAt,
             from,
             to,
           ),
         ),
-      ),
+      )
+      .orderBy(desc(s.payrollRemittanceRequests.id))
+      .limit(SOURCE_ROW_CAP),
     db
       .select({
         id: s.employeeContracts.id,
@@ -575,13 +649,16 @@ export async function listSelfApprovalRecords(
         and(
           isNotNull(s.employeeContracts.approvedById),
           sql`${s.employeeContracts.createdById} = ${s.employeeContracts.approvedById}`,
-          ...dateBound(
-            sql`COALESCE(${s.employeeContracts.approvedAt}, ${s.employeeContracts.createdAt})`,
+          ...coalescedDateBound(
+            s.employeeContracts.approvedAt,
+            s.employeeContracts.createdAt,
             from,
             to,
           ),
         ),
-      ),
+      )
+      .orderBy(desc(s.employeeContracts.id))
+      .limit(SOURCE_ROW_CAP),
     db
       .select({
         id: s.employeePromotions.id,
@@ -607,13 +684,16 @@ export async function listSelfApprovalRecords(
           eq(s.employeePromotions.status, "approved"),
           isNotNull(s.employeePromotions.approvedBy),
           sql`${s.employeePromotions.createdBy} = ${s.employeePromotions.approvedBy}`,
-          ...dateBound(
-            sql`COALESCE(${s.employeePromotions.approvedAt}, ${s.employeePromotions.createdAt})`,
+          ...coalescedDateBound(
+            s.employeePromotions.approvedAt,
+            s.employeePromotions.createdAt,
             from,
             to,
           ),
         ),
-      ),
+      )
+      .orderBy(desc(s.employeePromotions.id))
+      .limit(SOURCE_ROW_CAP),
     db
       .select({
         id: s.employeePenalties.id,
@@ -639,13 +719,16 @@ export async function listSelfApprovalRecords(
           sql`${s.employeePenalties.status} IN ('APPROVED', 'APPLIED')`,
           isNotNull(s.employeePenalties.approvedById),
           sql`${s.employeePenalties.createdById} = ${s.employeePenalties.approvedById}`,
-          ...dateBound(
-            sql`COALESCE(${s.employeePenalties.approvedAt}, ${s.employeePenalties.createdAt})`,
+          ...coalescedDateBound(
+            s.employeePenalties.approvedAt,
+            s.employeePenalties.createdAt,
             from,
             to,
           ),
         ),
-      ),
+      )
+      .orderBy(desc(s.employeePenalties.id))
+      .limit(SOURCE_ROW_CAP),
     db
       .select({
         id: s.employeeSpotBonuses.id,
@@ -670,13 +753,16 @@ export async function listSelfApprovalRecords(
           sql`${s.employeeSpotBonuses.status} IN ('APPROVED', 'PAID')`,
           isNotNull(s.employeeSpotBonuses.approvedById),
           sql`${s.employeeSpotBonuses.createdById} = ${s.employeeSpotBonuses.approvedById}`,
-          ...dateBound(
-            sql`COALESCE(${s.employeeSpotBonuses.approvedAt}, ${s.employeeSpotBonuses.createdAt})`,
+          ...coalescedDateBound(
+            s.employeeSpotBonuses.approvedAt,
+            s.employeeSpotBonuses.createdAt,
             from,
             to,
           ),
         ),
-      ),
+      )
+      .orderBy(desc(s.employeeSpotBonuses.id))
+      .limit(SOURCE_ROW_CAP),
     db
       .select({
         id: s.employeeLoanRequests.id,
@@ -701,13 +787,16 @@ export async function listSelfApprovalRecords(
           sql`${s.employeeLoanRequests.status} IN ('APPROVED', 'DISBURSED')`,
           isNotNull(s.employeeLoanRequests.reviewedById),
           sql`${s.employeeLoanRequests.createdById} = ${s.employeeLoanRequests.reviewedById}`,
-          ...dateBound(
-            sql`COALESCE(${s.employeeLoanRequests.reviewedAt}, ${s.employeeLoanRequests.createdAt})`,
+          ...coalescedDateBound(
+            s.employeeLoanRequests.reviewedAt,
+            s.employeeLoanRequests.createdAt,
             from,
             to,
           ),
         ),
-      ),
+      )
+      .orderBy(desc(s.employeeLoanRequests.id))
+      .limit(SOURCE_ROW_CAP),
     db
       .select({
         id: s.employeeTransfers.id,
@@ -733,13 +822,16 @@ export async function listSelfApprovalRecords(
           sql`${s.employeeTransfers.status} IN ('APPROVED', 'EFFECTIVE')`,
           isNotNull(s.employeeTransfers.approvedById),
           sql`${s.employeeTransfers.createdById} = ${s.employeeTransfers.approvedById}`,
-          ...dateBound(
-            sql`COALESCE(${s.employeeTransfers.approvedAt}, ${s.employeeTransfers.createdAt})`,
+          ...coalescedDateBound(
+            s.employeeTransfers.approvedAt,
+            s.employeeTransfers.createdAt,
             from,
             to,
           ),
         ),
-      ),
+      )
+      .orderBy(desc(s.employeeTransfers.id))
+      .limit(SOURCE_ROW_CAP),
     db
       .select({
         id: s.employeeTerminations.id,
@@ -765,13 +857,243 @@ export async function listSelfApprovalRecords(
           eq(s.employeeTerminations.status, "completed"),
           isNotNull(s.employeeTerminations.recognizedBy),
           sql`${s.employeeTerminations.createdBy} = ${s.employeeTerminations.recognizedBy}`,
-          ...dateBound(
-            sql`COALESCE(${s.employeeTerminations.recognizedAt}, ${s.employeeTerminations.createdAt})`,
+          ...coalescedDateBound(
+            s.employeeTerminations.recognizedAt,
+            s.employeeTerminations.createdAt,
             from,
             to,
           ),
         ),
-      ),
+      )
+      .orderBy(desc(s.employeeTerminations.id))
+      .limit(SOURCE_ROW_CAP),
+    // إقفال السنة المالية حين يكون منشئ طلب الإقفال هو نفسه منفّذ الإقفال.
+    db
+      .select({
+        id: s.yearEndSnapshots.id,
+        year: s.yearEndSnapshots.year,
+        revision: s.yearEndSnapshots.revision,
+        netProfit: s.yearEndSnapshots.netProfit,
+        closedBy: s.yearEndSnapshots.closedBy,
+        closedAt: s.yearEndSnapshots.closedAt,
+        approverName: s.users.name,
+        approverUsername: s.users.username,
+        approverEmail: s.users.email,
+      })
+      .from(s.yearEndSnapshots)
+      .innerJoin(
+        s.monthCloseCertificates,
+        and(
+          eq(s.monthCloseCertificates.yearEndSnapshotId, s.yearEndSnapshots.id),
+          eq(s.monthCloseCertificates.kind, "YEAR_END"),
+        ),
+      )
+      .innerJoin(
+        s.monthCloseRequests,
+        eq(s.monthCloseRequests.id, s.monthCloseCertificates.requestId),
+      )
+      .leftJoin(s.users, eq(s.users.id, s.yearEndSnapshots.closedBy))
+      .where(
+        and(
+          sql`${s.monthCloseRequests.requestedBy} = ${s.yearEndSnapshots.closedBy}`,
+          ...singleDateBound(s.yearEndSnapshots.closedAt, from, to),
+        ),
+      )
+      .orderBy(desc(s.yearEndSnapshots.id))
+      .limit(SOURCE_ROW_CAP),
+    // إعادة فتح السنة المالية باعتماد ذاتي من المالك.
+    db
+      .select({
+        id: s.yearEndReopenRequests.id,
+        year: s.yearEndReopenRequests.year,
+        reason: s.yearEndReopenRequests.reason,
+        decidedBy: s.yearEndReopenRequests.decidedBy,
+        decidedAt: s.yearEndReopenRequests.decidedAt,
+        requestedAt: s.yearEndReopenRequests.requestedAt,
+        approverName: s.users.name,
+        approverUsername: s.users.username,
+        approverEmail: s.users.email,
+      })
+      .from(s.yearEndReopenRequests)
+      .leftJoin(s.users, eq(s.users.id, s.yearEndReopenRequests.decidedBy))
+      .where(
+        and(
+          eq(s.yearEndReopenRequests.status, "APPROVED"),
+          isNotNull(s.yearEndReopenRequests.decidedBy),
+          sql`${s.yearEndReopenRequests.requestedBy} = ${s.yearEndReopenRequests.decidedBy}`,
+          ...coalescedDateBound(
+            s.yearEndReopenRequests.decidedAt,
+            s.yearEndReopenRequests.requestedAt,
+            from,
+            to,
+          ),
+        ),
+      )
+      .orderBy(desc(s.yearEndReopenRequests.id))
+      .limit(SOURCE_ROW_CAP),
+    // استثناء الجرد اليومي الفائت المعتمد ذاتياً من المالك.
+    db
+      .select({
+        id: s.cashMissedDailyCountExceptions.id,
+        branchId: s.cashMissedDailyCountExceptions.branchId,
+        businessDate: s.cashMissedDailyCountExceptions.businessDate,
+        reason: s.cashMissedDailyCountExceptions.reason,
+        reviewedByUserId: s.cashMissedDailyCountExceptions.reviewedByUserId,
+        reviewedAt: s.cashMissedDailyCountExceptions.reviewedAt,
+        requestedAt: s.cashMissedDailyCountExceptions.requestedAt,
+        approverName: s.users.name,
+        approverUsername: s.users.username,
+        approverEmail: s.users.email,
+      })
+      .from(s.cashMissedDailyCountExceptions)
+      .leftJoin(s.users, eq(s.users.id, s.cashMissedDailyCountExceptions.reviewedByUserId))
+      .where(
+        and(
+          eq(s.cashMissedDailyCountExceptions.status, "APPROVED"),
+          isNotNull(s.cashMissedDailyCountExceptions.reviewedByUserId),
+          sql`${s.cashMissedDailyCountExceptions.requestedByUserId} = ${s.cashMissedDailyCountExceptions.reviewedByUserId}`,
+          ...coalescedDateBound(
+            s.cashMissedDailyCountExceptions.reviewedAt,
+            s.cashMissedDailyCountExceptions.requestedAt,
+            from,
+            to,
+          ),
+        ),
+      )
+      .orderBy(desc(s.cashMissedDailyCountExceptions.id))
+      .limit(SOURCE_ROW_CAP),
+    // اعتماد شهادة الزكاة ذاتياً.
+    db
+      .select({
+        id: s.zakatAssessments.id,
+        assessmentNumber: s.zakatAssessments.assessmentNumber,
+        label: s.zakatAssessments.label,
+        zakatDueAmount: s.zakatAssessments.zakatDueAmount,
+        approvedBy: s.zakatAssessments.approvedBy,
+        approvedAt: s.zakatAssessments.approvedAt,
+        createdAt: s.zakatAssessments.createdAt,
+        approverName: s.users.name,
+        approverUsername: s.users.username,
+        approverEmail: s.users.email,
+      })
+      .from(s.zakatAssessments)
+      .leftJoin(s.users, eq(s.users.id, s.zakatAssessments.approvedBy))
+      .where(
+        and(
+          sql`${s.zakatAssessments.status} IN ('APPROVED', 'PARTIALLY_PAID', 'PAID')`,
+          isNotNull(s.zakatAssessments.approvedBy),
+          sql`${s.zakatAssessments.createdBy} = ${s.zakatAssessments.approvedBy}`,
+          ...coalescedDateBound(
+            s.zakatAssessments.approvedAt,
+            s.zakatAssessments.createdAt,
+            from,
+            to,
+          ),
+        ),
+      )
+      .orderBy(desc(s.zakatAssessments.id))
+      .limit(SOURCE_ROW_CAP),
+    // اعتماد مسيّر الصدقة الشهري ذاتياً.
+    db
+      .select({
+        id: s.sadaqahMonthlyRuns.id,
+        month: s.sadaqahMonthlyRuns.month,
+        branchId: s.sadaqahMonthlyRuns.branchId,
+        netPayable: s.sadaqahMonthlyRuns.netPayable,
+        approvedBy: s.sadaqahMonthlyRuns.approvedBy,
+        approvedAt: s.sadaqahMonthlyRuns.approvedAt,
+        createdAt: s.sadaqahMonthlyRuns.createdAt,
+        approverName: s.users.name,
+        approverUsername: s.users.username,
+        approverEmail: s.users.email,
+      })
+      .from(s.sadaqahMonthlyRuns)
+      .leftJoin(s.users, eq(s.users.id, s.sadaqahMonthlyRuns.approvedBy))
+      .where(
+        and(
+          sql`${s.sadaqahMonthlyRuns.status} IN ('APPROVED', 'DISBURSED')`,
+          isNotNull(s.sadaqahMonthlyRuns.approvedBy),
+          sql`${s.sadaqahMonthlyRuns.createdBy} = ${s.sadaqahMonthlyRuns.approvedBy}`,
+          ...coalescedDateBound(
+            s.sadaqahMonthlyRuns.approvedAt,
+            s.sadaqahMonthlyRuns.createdAt,
+            from,
+            to,
+          ),
+        ),
+      )
+      .orderBy(desc(s.sadaqahMonthlyRuns.id))
+      .limit(SOURCE_ROW_CAP),
+    // استهلاك المالك لموافقة ائتمان أصدرها بنفسه في فاتورة مبيعات.
+    db
+      .select({
+        id: s.creditApprovals.id,
+        branchId: s.creditApprovals.branchId,
+        maxAmount: s.creditApprovals.maxAmount,
+        notes: s.creditApprovals.notes,
+        approvedBy: s.creditApprovals.approvedBy,
+        consumedAt: s.creditApprovals.consumedAt,
+        invoiceNumber: s.invoices.invoiceNumber,
+        customerName: s.customers.name,
+        approverName: s.users.name,
+        approverUsername: s.users.username,
+        approverEmail: s.users.email,
+      })
+      .from(s.creditApprovals)
+      .innerJoin(s.invoices, eq(s.invoices.id, s.creditApprovals.consumedByInvoiceId))
+      .leftJoin(s.customers, eq(s.customers.id, s.creditApprovals.customerId))
+      .leftJoin(s.users, eq(s.users.id, s.creditApprovals.approvedBy))
+      .where(
+        and(
+          isNotNull(s.creditApprovals.consumedByInvoiceId),
+          sql`${s.creditApprovals.approvedBy} = ${s.invoices.createdBy}`,
+          ...coalescedDateBound(
+            s.creditApprovals.consumedAt,
+            s.creditApprovals.approvedAt,
+            from,
+            to,
+          ),
+        ),
+      )
+      .orderBy(desc(s.creditApprovals.id))
+      .limit(SOURCE_ROW_CAP),
+    // اعتماد إيداع الدولار بالصيرفة ذاتياً من المالك.
+    db
+      .select({
+        id: s.exchangeTransactions.id,
+        txnNumber: s.exchangeTransactions.txnNumber,
+        branchId: s.exchangeTransactions.branchId,
+        iqdAmount: s.exchangeTransactions.iqdAmount,
+        usdAmount: s.exchangeTransactions.usdAmount,
+        notes: s.exchangeTransactions.notes,
+        createdBy: s.exchangeTransactions.createdBy,
+        decidedAt: s.auditLogs.createdAt,
+        approverName: s.users.name,
+        approverUsername: s.users.username,
+        approverEmail: s.users.email,
+      })
+      .from(s.exchangeTransactions)
+      .innerJoin(
+        s.auditLogs,
+        and(
+          eq(s.auditLogs.action, "exchange.approveDeposit"),
+          eq(s.auditLogs.entityType, "exchangeTransaction"),
+          sql`${s.auditLogs.entityId} REGEXP '^[1-9][0-9]*$' AND CAST(${s.auditLogs.entityId} AS UNSIGNED) = ${s.exchangeTransactions.id}`,
+          sql`${s.auditLogs.userId} = ${s.exchangeTransactions.createdBy}`,
+        ),
+      )
+      .leftJoin(s.users, eq(s.users.id, s.exchangeTransactions.createdBy))
+      .where(
+        and(
+          eq(s.exchangeTransactions.type, "DEPOSIT"),
+          eq(s.exchangeTransactions.currency, "USD"),
+          eq(s.exchangeTransactions.status, "ACTIVE"),
+          isNotNull(s.exchangeTransactions.createdBy),
+          ...singleDateBound(s.auditLogs.createdAt, from, to),
+        ),
+      )
+      .orderBy(desc(s.exchangeTransactions.id))
+      .limit(SOURCE_ROW_CAP),
   ]);
 
   const records: SelfApprovalRecord[] = [];
@@ -1192,6 +1514,136 @@ export async function listSelfApprovalRecords(
       branchId: bId,
       branchName: bId == null ? null : (branchName.get(bId) ?? null),
       href: "/hr?tab=promotions&sub=terminations",
+    });
+  }
+
+  for (const row of yearEndCloseRows) {
+    records.push({
+      kind: "yearEndClose",
+      kindLabel: SELF_APPROVAL_KIND_LABEL_AR.yearEndClose,
+      id: Number(row.id),
+      subject: `إقفال سنة ${row.year} (مراجعة ${row.revision})`,
+      detail: null,
+      amount: row.netProfit,
+      direction: money(row.netProfit).gte(0) ? "IN" : "OUT",
+      actorUserId: Number(row.closedBy),
+      actorName: displayName({ name: row.approverName, username: row.approverUsername, email: row.approverEmail }),
+      decidedAt: row.closedAt,
+      branchId: null,
+      branchName: null,
+      href: "/year-end",
+    });
+  }
+
+  for (const row of yearEndReopenRows) {
+    records.push({
+      kind: "yearEndReopen",
+      kindLabel: SELF_APPROVAL_KIND_LABEL_AR.yearEndReopen,
+      id: Number(row.id),
+      subject: `فتح سنة ${row.year} (طلب #${row.id})`,
+      detail: row.reason,
+      amount: null,
+      direction: "OUT",
+      actorUserId: Number(row.decidedBy),
+      actorName: displayName({ name: row.approverName, username: row.approverUsername, email: row.approverEmail }),
+      decidedAt: row.decidedAt ?? row.requestedAt,
+      branchId: null,
+      branchName: null,
+      href: "/year-end",
+    });
+  }
+
+  for (const row of missedDailyCountRows) {
+    const bId = row.branchId == null ? null : Number(row.branchId);
+    records.push({
+      kind: "missedDailyCountException",
+      kindLabel: SELF_APPROVAL_KIND_LABEL_AR.missedDailyCountException,
+      id: Number(row.id),
+      subject: `استثناء جرد ${row.businessDate}`,
+      detail: row.reason,
+      amount: null,
+      direction: "OUT",
+      actorUserId: Number(row.reviewedByUserId),
+      actorName: displayName({ name: row.approverName, username: row.approverUsername, email: row.approverEmail }),
+      decidedAt: row.reviewedAt ?? row.requestedAt,
+      branchId: bId,
+      branchName: bId == null ? null : (branchName.get(bId) ?? null),
+      href: "/treasury",
+    });
+  }
+
+  for (const row of zakatAssessmentRows) {
+    records.push({
+      kind: "zakatAssessment",
+      kindLabel: SELF_APPROVAL_KIND_LABEL_AR.zakatAssessment,
+      id: Number(row.id),
+      subject: row.assessmentNumber || `زكاة #${row.id}`,
+      detail: row.label,
+      amount: row.zakatDueAmount,
+      direction: "OUT",
+      actorUserId: Number(row.approvedBy),
+      actorName: displayName({ name: row.approverName, username: row.approverUsername, email: row.approverEmail }),
+      decidedAt: row.approvedAt ?? row.createdAt,
+      branchId: null,
+      branchName: null,
+      href: "/zakat-sadaqah",
+    });
+  }
+
+  for (const row of sadaqahRunRows) {
+    const bId = row.branchId == null ? null : Number(row.branchId);
+    records.push({
+      kind: "sadaqahMonthlyRun",
+      kindLabel: SELF_APPROVAL_KIND_LABEL_AR.sadaqahMonthlyRun,
+      id: Number(row.id),
+      subject: `مسيّر صدقة ${row.month}`,
+      detail: null,
+      amount: row.netPayable,
+      direction: "OUT",
+      actorUserId: Number(row.approvedBy),
+      actorName: displayName({ name: row.approverName, username: row.approverUsername, email: row.approverEmail }),
+      decidedAt: row.approvedAt ?? row.createdAt,
+      branchId: bId,
+      branchName: bId == null ? null : (branchName.get(bId) ?? null),
+      href: "/zakat-sadaqah",
+    });
+  }
+
+  for (const row of creditApprovalRows) {
+    const bId = row.branchId == null ? null : Number(row.branchId);
+    records.push({
+      kind: "creditApproval",
+      kindLabel: SELF_APPROVAL_KIND_LABEL_AR.creditApproval,
+      id: Number(row.id),
+      subject: row.invoiceNumber ? `موافقة ائتمان للفاتورة ${row.invoiceNumber}` : `موافقة ائتمان #${row.id}`,
+      detail: [row.customerName, row.notes].filter(Boolean).join(" · ") || null,
+      amount: row.maxAmount,
+      direction: "OUT",
+      actorUserId: Number(row.approvedBy),
+      actorName: displayName({ name: row.approverName, username: row.approverUsername, email: row.approverEmail }),
+      decidedAt: row.consumedAt ?? new Date(),
+      branchId: bId,
+      branchName: bId == null ? null : (branchName.get(bId) ?? null),
+      href: "/credit-approvals",
+    });
+  }
+
+  for (const row of exchangeUsdDepositRows) {
+    const bId = row.branchId == null ? null : Number(row.branchId);
+    records.push({
+      kind: "exchangeUsdDeposit",
+      kindLabel: SELF_APPROVAL_KIND_LABEL_AR.exchangeUsdDeposit,
+      id: Number(row.id),
+      subject: row.txnNumber || `إيداع صيرفة #${row.id}`,
+      detail: [row.usdAmount ? `${row.usdAmount}$` : null, row.notes].filter(Boolean).join(" · ") || null,
+      amount: row.iqdAmount,
+      direction: "OUT",
+      actorUserId: Number(row.createdBy),
+      actorName: displayName({ name: row.approverName, username: row.approverUsername, email: row.approverEmail }),
+      decidedAt: row.decidedAt,
+      branchId: bId,
+      branchName: bId == null ? null : (branchName.get(bId) ?? null),
+      href: "/exchange",
     });
   }
 

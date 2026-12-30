@@ -1,3 +1,4 @@
+import Decimal from "decimal.js";
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 import { Clock } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -64,11 +65,12 @@ export function CourierRemittanceDialog({
   const selectedGross = round2(
     selectedCourierShipments.reduce((sum, s) => sum.plus(D(s.expectedCash)), D(0)),
   );
-  const selectedParcelFees = round2(
+  const rawSelectedParcelFees = round2(
     remittableRows
       .filter((r) => selectedIds.has(r.id))
-      .reduce((sum, r) => sum.plus(D(r.feeWithholdingCash ?? "0").clamp(0, D(r.cashInCourierCustody ?? "0"))), D(0)),
+      .reduce((sum, r) => sum.plus(Decimal.max(0, D(r.feeWithholdingCash ?? "0"))), D(0)),
   );
+  const selectedParcelFees = round2(Decimal.min(selectedGross, rawSelectedParcelFees));
   const returnedCustodyOnly =
     selectedIds.size > 0 &&
     remittableRows

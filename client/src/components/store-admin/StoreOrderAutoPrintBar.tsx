@@ -77,7 +77,7 @@ export function StoreOrderAutoPrintBar({
       </div>
 
       <div className="flex flex-wrap items-center gap-1.5">
-        {printer.supported && !printer.printerReady && (
+        {printer.supported && !printer.printerReady && !bridgeEnabled && (
           <Button
             type="button"
             variant="outline"

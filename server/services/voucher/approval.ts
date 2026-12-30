@@ -3057,6 +3057,10 @@ export async function approveVoucherTx(
       entryType: direction === "IN" ? "PAYMENT_IN" : "PAYMENT_OUT",
       branchId,
       receiptId,
+      invoiceId:
+        effectivePartyType === "CUSTOMER" && r.invoiceId != null
+          ? Number(r.invoiceId)
+          : null,
       customerId: effectivePartyType === "CUSTOMER" ? partyId : null,
       supplierId: effectivePartyType === "SUPPLIER" ? partyId : null,
       deliveryPartyId:
@@ -3846,8 +3850,8 @@ export async function resubmitRejectedExpensePayment(
       const branchId = Number(preview.branchId);
       if (
         actor.role !== "admin" &&
-        actor.branchId != null &&
-        Number(actor.branchId) !== branchId
+        !actor.isOwner &&
+        (actor.branchId == null || Number(actor.branchId) !== branchId)
       ) {
         throw new TRPCError({
           code: "FORBIDDEN",

@@ -1,3 +1,4 @@
+import Decimal from "decimal.js";
 import type { DeliverySourceReference } from "@shared/deliverySource";
 // أوراق تسليم/توصيل مشتركة — مُستخرَجة من DeliveryHub.tsx (مراجعة عدائية ٤/٨): كانت مُصدَّرة من
 // ملف صفحة (DeliveryHub.tsx) فيَجرّ استيرادها من ReceptionOrderQueue.tsx حزمة DeliveryHub كاملةً
@@ -31,15 +32,24 @@ export interface LabelPrintableOrder {
   customerPhone: string | null;
   deliveryAddress: string | null;
   governorate?: string | null;
+  deliveryGovernorate?: string | null;
+  paymentMode?: string | null;
+  collectCreditOnDelivery?: boolean | null;
   /** Slice F (٢٩/٨/٢٦): بلاغ المالك «يعرف الزبون الكلي شاملاً التوصيل» — الملصقُ الذي يرافق
    *  الطرد يجب أن يعرض الإجماليّ الذي سيدفعه الزبون للمندوب: COD + الأجرة (COURIER) أو COD وحده. */
   deliveryCost?: string | null;
   deliveryFeeCollection?: "COURIER" | "COUNTER" | "SHOP" | null;
+  deliveryFree?: boolean | null;
+  deliveryWaivedAmount?: string | number | null;
+  heldDeliveryFee?: string | number | null;
+  paidShippingFee?: string | number | null;
   qrUrl?: string | null;
   items?: Array<{
     name?: string;
     productName?: string;
     title?: string;
+    unitName?: string | null;
+    unit?: string | null;
     quantity?: number | string;
     price?: number | string;
     unitPrice?: number | string;
@@ -207,31 +217,72 @@ export async function printReadyOrderLabel(
     into?: Window | null;
   },
 ) {
-  const cod = opts?.cod ?? positiveDiff(order.salePrice, order.deposit).toFixed(2);
+  const goodsDueDec =
+    opts?.cod != null
+      ? round2(moneyInput(opts.cod))
+      : positiveDiff(order.salePrice, order.deposit);
+  const deferredCreditGoodsDec = positiveDiff(order.salePrice, order.deposit);
+  const isCredit =
+    order.paymentMode === "CREDIT" && order.collectCreditOnDelivery !== true;
   // Slice F (٢٩/٨/٢٦): «الكلي للعميل» على الملصق — COURIER يقبض COD + الأجرة، الآخران COD وحده.
   // الملصق مصدرُ الحقيقة البصريّ للمندوب عند التسليم؛ رقمٌ مختلفٌ عمّا في يد الزبون = خلاف.
-  const feeCollection = order.deliveryFeeCollection ?? "COURIER";
+  const rawFeeCollection = order.deliveryFeeCollection ?? "COURIER";
+  const isFreeDelivery = order.deliveryFree === true;
+  const feeCollection =
+    isFreeDelivery || rawFeeCollection === "SHOP" ? "SHOP" : rawFeeCollection;
   const feeD = round2(moneyInput(order.deliveryCost));
-  const totalDueDec = feeCollection === "COURIER" && feeD.isPositive()
-    ? round2(moneyInput(cod).plus(feeD))
-    : round2(moneyInput(cod));
+  const explicitPaidFeeD = round2(
+    moneyInput(order.paidShippingFee ?? order.heldDeliveryFee),
+  );
+  const doorCourierFeeDec =
+    feeCollection === "COURIER" && feeD.gt(0)
+      ? Decimal.max(0, round2(feeD.minus(explicitPaidFeeD)))
+      : D(0);
+  const doorGoodsDec = isCredit
+    ? opts?.cod != null
+      ? goodsDueDec
+      : D(0)
+    : goodsDueDec;
+  const totalDueDec = round2(doorGoodsDec.plus(doorCourierFeeDec));
   const totalDue = totalDueDec.toFixed(2);
+  const creditBaselineDec = goodsDueDec.gt(0)
+    ? goodsDueDec
+    : deferredCreditGoodsDec;
+  const creditAmount =
+    isCredit && creditBaselineDec.gt(0)
+      ? creditBaselineDec.toFixed(2)
+      : null;
+  const paidShippingFee =
+    feeCollection === "COUNTER" && explicitPaidFeeD.gt(0)
+      ? explicitPaidFeeD.toFixed(2)
+      : null;
   const res = await printShippingLabel(
     {
       orderNumber: opts?.trackingNumber ?? order.orderNumber,
       customerName: order.customerName,
       customerPhone: order.customerPhone,
-      governorate: order.governorate ?? null,
+      governorate: order.deliveryGovernorate ?? order.governorate ?? null,
       addressText: order.deliveryAddress,
       total: totalDue,
-      paymentState: resolveShippingLabelPaymentState(totalDueDec.toNumber()),
+      shippingFee: feeD.gt(0) ? feeD.toFixed(2) : null,
+      feeCollection,
+      paidShippingFee,
+      creditAmount,
+      paymentState: resolveShippingLabelPaymentState(totalDueDec.toNumber(), {
+        isCredit: isCredit && creditBaselineDec.gt(0),
+      }),
       deliveryPartyName: opts?.partyName ?? null,
       externalTrackingRef: opts?.externalTrackingRef ?? null,
-      ...(feeCollection === "SHOP"
+      ...(isFreeDelivery
         ? {
-            shopBorneDelivery: true,
+            freeShippingPromo: true,
+            waivedShippingAmount: order.deliveryWaivedAmount ?? null,
           }
-        : {}),
+        : feeCollection === "SHOP"
+          ? {
+              shopBorneDelivery: true,
+            }
+          : {}),
       qrUrl: order.qrUrl ?? null,
       createdAt: opts?.eventAt ?? new Date(),
       printedAt: new Date(),
@@ -240,7 +291,7 @@ export async function printReadyOrderLabel(
         order.items && order.items.length > 0
           ? order.items.map((item) => ({
               productName: item.productName ?? item.name ?? item.title ?? order.title,
-              unitName: "",
+              unitName: item.unitName ?? item.unit ?? "",
               quantity: String(item.quantity ?? 1),
             }))
           : [{ productName: order.title, unitName: "", quantity: String(order.quantity ?? 1) }],

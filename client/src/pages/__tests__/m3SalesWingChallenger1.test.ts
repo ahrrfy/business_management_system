@@ -410,18 +410,18 @@ describe("Milestone 3 Challenger 1: Adversarial Verification", () => {
 
     it("Quotations.tsx printOfficialQuoteDoc handles quotes with zero discount, zero tax and missing notes", () => {
       const content = fs.readFileSync(QUOTATIONS_FILE, "utf-8");
-      // Official quote printing function
+      // Official quote printing function delegates to unified printQuotationV2 with popup reservation
       expect(content).toContain(
         "async function printOfficialQuoteDoc(quotationId: number)",
       );
-      expect(content).toContain('title: "عرض أسعار رسمي معتمد"');
-      expect(content).toContain('d.customerName ?? "—"');
-      expect(content).toContain('d.customerPhone ?? "—"');
-      expect(content).toContain('d.notes ?? "—"');
-      // Discount and Tax conditional inclusion
-      expect(content).toContain('D(d.discountAmount ?? "0").gt(0)');
-      expect(content).toContain('D(d.taxAmount ?? "0").gt(0)');
-      expect(content).toContain("الإجمالي النهائي");
+      expect(content).toContain("reservePrintWindow()");
+      expect(content).toContain("printQuotationV2({");
+      expect(content).toContain("customerName: d.customerName ?? null");
+      expect(content).toContain("customerPhone: d.customerPhone ?? null");
+      expect(content).toContain("discountAmount: d.discountAmount ?? null");
+      expect(content).toContain("taxAmount: d.taxAmount ?? null");
+      expect(content).toContain("terms: d.notes ?? null");
+      expect(content).toContain("releaseReservedPrintWindow()");
     });
 
     it("Quotations.tsx printQuotationsSummaryReport prevents printing empty lists and calculates total sum via Decimal", () => {

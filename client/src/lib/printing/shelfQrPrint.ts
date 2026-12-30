@@ -29,15 +29,22 @@ const SCAN_SVG_MINI = `<svg width="18" height="18" viewBox="0 0 24 24" fill="non
 
 const STORE_LOGO_SVG = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="${BRAND.green}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m2 7 4.41-4.41A2 2 0 0 1 7.83 2h8.34a2 2 0 0 1 1.42.59L22 7"/><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><path d="M15 22v-4a2 2 0 0 0-2-2h-2a2 2 0 0 0-2 2v4"/><path d="M2 7h20"/></svg>`;
 
+const SAFE_QR_DATA_URL_RE = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i;
+function safeQrDataUrl(raw: string): string {
+  const s = (raw ?? "").trim();
+  return SAFE_QR_DATA_URL_RE.test(s) ? esc(s) : "";
+}
+
 function buildSingleStripHtml(opts: ShelfQrPrintOptions): string {
   const branchLabel = opts.branchName ? esc(opts.branchName) : "كافة الفروع";
   const noteHtml = opts.customNote?.trim()
     ? `<div class="strip-note">${esc(opts.customNote.trim())}</div>`
     : "";
+  const qrSrc = safeQrDataUrl(opts.qrDataUrl);
   return `
   <div class="shelf-strip-card">
     <div class="strip-qr">
-      <img src="${opts.qrDataUrl}" alt="QR" width="84" height="84" />
+      ${qrSrc ? `<img src="${qrSrc}" alt="رمز المسح" width="84" height="84" />` : ""}
     </div>
     <div class="strip-info">
       <div class="strip-header">
@@ -85,7 +92,7 @@ function buildTableStandHtml(opts: ShelfQrPrintOptions): string {
 
       <div class="stand-qr-box">
         <div class="qr-target-frame">
-          <img src="${opts.qrDataUrl}" alt="QR Code" width="180" height="180" />
+          ${safeQrDataUrl(opts.qrDataUrl) ? `<img src="${safeQrDataUrl(opts.qrDataUrl)}" alt="رمز المسح" width="180" height="180" />` : ""}
         </div>
         <div class="qr-prompt">امسح الرمز بكاميرا هاتفك للبدء</div>
       </div>
@@ -119,6 +126,7 @@ function buildTableStandHtml(opts: ShelfQrPrintOptions): string {
 
 function buildPosterA4Html(opts: ShelfQrPrintOptions): string {
   const branchLabel = opts.branchName ? `فرع ${esc(opts.branchName)}` : "مكتبة ومطبعة العربية";
+  const safeQr = safeQrDataUrl(opts.qrDataUrl);
   return `
   <div class="poster-page">
     <div class="poster-inner">
@@ -135,7 +143,7 @@ function buildPosterA4Html(opts: ShelfQrPrintOptions): string {
           <div class="qr-bracket top-left"></div>
           <div class="qr-bracket bottom-right"></div>
           <div class="qr-bracket bottom-left"></div>
-          <img src="${opts.qrDataUrl}" alt="QR Code" width="240" height="240" />
+          ${safeQr ? `<img src="${safeQr}" alt="رمز المسح" width="240" height="240" />` : ""}
         </div>
         <div class="poster-qr-hint">امسح الرمز لفتح قارئ الأسعار على هاتفك</div>
       </div>

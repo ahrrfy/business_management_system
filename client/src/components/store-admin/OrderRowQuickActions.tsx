@@ -24,6 +24,7 @@ export function OrderRowQuickActions({
   onPrintPreparationA4,
   onPrintInvoiceA4,
   onDispatch,
+  onCounterPickup,
   onEdit,
   onAdvance,
   onCancel,
@@ -42,6 +43,7 @@ export function OrderRowQuickActions({
   onPrintPreparationA4: (id: number) => void;
   onPrintInvoiceA4: (id: number) => void;
   onDispatch: () => void;
+  onCounterPickup?: () => void;
   onEdit: (id: number) => void;
   onAdvance: (order: OrderRow, to: OnlineOrderStatus, label: string) => void;
   onCancel: (target: {
@@ -195,6 +197,17 @@ export function OrderRowQuickActions({
             disabled: isBusy || dispatchPending,
             disabledReason: "هناك عملية جارية على الطلب",
             onSelect: onDispatch,
+          },
+          {
+            key: "counter-pickup",
+            kind: "approve",
+            label: "تسليم مباشر من المكتبة (نقدي)",
+            icon: Check,
+            hidden: !canDispatch || !onCounterPickup || (status !== "CONFIRMED" && status !== "PROCESSING") || order.invoiceId != null,
+            gate: { roles: ["cashier", "manager"], module: "store", level: "FULL" },
+            disabled: isBusy || dispatchPending,
+            disabledReason: "هناك عملية جارية على الطلب",
+            onSelect: () => onCounterPickup?.(),
           },
           {
             key: "edit",

@@ -63,6 +63,7 @@ async function commissionPayrollReadiness(
   // ضمان عدم تعطل الرواتب بسبب موظفين مفصولين فقط (قرار المالك: لا تضارب بين العمولات وسريان الرواتب).
   let activeEligibleCount = 0;
   let terminatedOnlyCount = 0;
+  const activeEligibleIds: number[] = [];
   if (eligible.length > 0) {
     const empStatuses = await runner
       .select({ id: employees.id, status: employees.employmentStatus })
@@ -78,7 +79,10 @@ async function commissionPayrollReadiness(
     const statusById = new Map(empStatuses.map((s) => [Number(s.id), s.status]));
     for (const e of eligible) {
       if (statusById.get(e.employeeId) === "terminated") terminatedOnlyCount++;
-      else activeEligibleCount++;
+      else {
+        activeEligibleCount++;
+        activeEligibleIds.push(Number(e.employeeId));
+      }
     }
   }
 
@@ -110,6 +114,23 @@ async function commissionPayrollReadiness(
     ? await getDigitalCommissionPayoutHold(runner, run)
     : null;
   const digitalPayoutHold = standaloneDisbursed ? null : rawDigitalPayoutHold;
+  let coversAllActiveEligible = true;
+  if (
+    run &&
+    run.status === "approved" &&
+    required &&
+    !standaloneDisbursed &&
+    !digitalPayoutHold
+  ) {
+    const runLineEmps = await runner
+      .select({ employeeId: commissionRunLines.employeeId })
+      .from(commissionRunLines)
+      .where(eq(commissionRunLines.runId, Number(run.id)));
+    const coveredSet = new Set(runLineEmps.map((r) => Number(r.employeeId)));
+    coversAllActiveEligible = activeEligibleIds.every((eid) =>
+      coveredSet.has(eid),
+    );
+  }
   return {
     digitalPayoutHold,
     required,
@@ -120,7 +141,8 @@ async function commissionPayrollReadiness(
     status: run?.status ?? null,
     ready:
       standaloneDisbursed ||
-      (!digitalPayoutHold && (!required || run?.status === "approved")),
+      (!digitalPayoutHold &&
+        (!required || (run?.status === "approved" && coversAllActiveEligible))),
     runCreatedBy: run?.createdBy == null ? null : Number(run.createdBy),
     capturedPayrollRunId:
       run?.payrollRunId == null ? null : Number(run.payrollRunId),

@@ -35,6 +35,7 @@ export async function assertNoOpenAttendanceForEmployeesTx(
         id: employees.id,
         hireDate: employees.hireDate,
         terminationDate: employees.terminationDate,
+        attendanceExempt: employees.attendanceExempt,
       })
       .from(employees)
       .where(inArray(employees.id, uniqueIds)),
@@ -82,9 +83,11 @@ export async function assertNoOpenAttendanceForEmployeesTx(
         employeeId: hrAttendancePunches.employeeId,
       })
       .from(hrAttendancePunches)
+      .innerJoin(employees, eq(hrAttendancePunches.employeeId, employees.id))
       .where(
         and(
           inArray(hrAttendancePunches.employeeId, uniqueIds),
+          eq(employees.attendanceExempt, false),
           isNull(hrAttendancePunches.processedAt),
           sql`${hrAttendancePunches.punchAt} LIKE ${`${period}%`}`,
         ),
@@ -92,8 +95,13 @@ export async function assertNoOpenAttendanceForEmployeesTx(
       .limit(1),
   ]);
 
+  const exemptEmpIds = new Set<number>();
   const empWindowById = new Map<number, { start: string; end: string }>();
   for (const e of empRows) {
+    if (e.attendanceExempt) {
+      exemptEmpIds.add(Number(e.id));
+      continue;
+    }
     const hireStr = e.hireDate ? String(e.hireDate).slice(0, 10) : null;
     const termStr = e.terminationDate
       ? String(e.terminationDate).slice(0, 10)
@@ -118,6 +126,7 @@ export async function assertNoOpenAttendanceForEmployeesTx(
 
   for (const r of attRows) {
     const empId = Number(r.employeeId);
+    if (exemptEmpIds.has(empId)) continue;
     const ymd = String(r.date).slice(0, 10);
     const win = empWindowById.get(empId) ?? { start: periodStart, end: periodEnd };
     if (ymd < win.start || ymd > win.end) continue;
@@ -139,7 +148,11 @@ export async function assertNoOpenAttendanceForEmployeesTx(
     }
   }
 
-  if (rawOpenPunch.length > 0 && rawOpenPunch[0]?.employeeId != null) {
+  if (
+    rawOpenPunch.length > 0 &&
+    rawOpenPunch[0]?.employeeId != null &&
+    !exemptEmpIds.has(Number(rawOpenPunch[0].employeeId))
+  ) {
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
       message: appErrorMessage({

@@ -40,6 +40,8 @@ export interface DispatchSlipData
         name?: string | null;
         productName?: string | null;
         title?: string | null;
+        unitName?: string | null;
+        unit?: string | null;
         quantity?: number | string | null;
         price?: number | string | null;
         unitPrice?: number | string | null;
@@ -149,7 +151,7 @@ export function buildDeliveryDispatchSlipDoc(
     rows,
     totals: [
       ...(d.items && d.items.length > 0
-        ? [{ label: "ملخّص الأصناف", value: printedItemSummary(d.items.map((item) => ({ quantity: item.quantity ?? 1 }))) }]
+        ? [{ label: "ملخّص الأصناف", value: printedItemSummary(d.items.map((item) => ({ quantity: item.quantity ?? 1, unitName: item.unitName ?? item.unit ?? null }))) }]
         : []),
       ...(hasSalePrice
         ? [{ label: "قيمة الطلب", value: `${fmt(d.salePrice!)} د.ع` }]

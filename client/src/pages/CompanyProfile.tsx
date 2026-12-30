@@ -322,7 +322,7 @@ export default function CompanyProfile() {
                       value={commercialRegistry}
                       onChange={(e) => setCommercialRegistry(e.target.value)}
                       disabled={!isAdmin}
-                      placeholder="45217"
+                      placeholder="أدخل رقم السجل التجاري"
                       dir="ltr"
                     />
                   </div>
@@ -336,7 +336,7 @@ export default function CompanyProfile() {
                       value={taxNumber}
                       onChange={(e) => setTaxNumber(e.target.value)}
                       disabled={!isAdmin}
-                      placeholder="700124589"
+                      placeholder="أدخل الرقم الضريبي"
                       dir="ltr"
                     />
                   </div>
@@ -350,7 +350,7 @@ export default function CompanyProfile() {
                       value={chamberLicense}
                       onChange={(e) => setChamberLicense(e.target.value)}
                       disabled={!isAdmin}
-                      placeholder="CCB-11298"
+                      placeholder="أدخل رقم إجازة الغرفة"
                       dir="ltr"
                     />
                   </div>
@@ -564,11 +564,19 @@ export default function CompanyProfile() {
                       <p className="text-xs font-semibold text-black">
                         {name || "مكتبة العربية للطباعة والقرطاسية"}
                       </p>
-                      <div className="text-2xs text-[#4E5148] space-y-0.5 pt-1">
-                        <p>السجل التجاري: <span dir="ltr" className="font-mono font-bold text-black">{commercialRegistry || "45217"}</span></p>
-                        <p>الرقم الضريبي: <span dir="ltr" className="font-mono font-bold text-black">{taxNumber || "700124589"}</span></p>
-                        <p>إجازة الغرفة: <span dir="ltr" className="font-mono font-bold text-black">{chamberLicense || "CCB-11298"}</span></p>
-                      </div>
+                      {(commercialRegistry.trim() || taxNumber.trim() || chamberLicense.trim()) && (
+                        <div className="text-2xs text-[#4E5148] space-y-0.5 pt-1">
+                          {commercialRegistry.trim() && (
+                            <p>السجل التجاري: <span dir="ltr" className="font-mono font-bold text-black">{commercialRegistry.trim()}</span></p>
+                          )}
+                          {taxNumber.trim() && (
+                            <p>الرقم الضريبي: <span dir="ltr" className="font-mono font-bold text-black">{taxNumber.trim()}</span></p>
+                          )}
+                          {chamberLicense.trim() && (
+                            <p>إجازة الغرفة: <span dir="ltr" className="font-mono font-bold text-black">{chamberLicense.trim()}</span></p>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex flex-col items-center">

@@ -2,7 +2,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Decimal from "decimal.js";
 import { AlertTriangle, Banknote, CheckCircle2, CreditCard, Truck } from "lucide-react";
 import { trpc } from "@/lib/trpc";
-import { GOVERNORATES, deliveryFeeFor } from "@shared/governorates";
+import {
+  GOVERNORATES,
+  deliveryFeeFor,
+  stripLeadingGovernoratePrefixes,
+} from "@shared/governorates";
 import { isPartialDispatchRejection } from "@shared/partialDispatch";
 import { notify } from "@/lib/notify";
 import { Button } from "@/components/ui/button";
@@ -28,6 +32,7 @@ import { printDeliveryFeeHeldReceipt } from "@/lib/printing/cashierLifecycleRece
 import { cn } from "@/lib/utils";
 import { Checkbox } from "@/components/ui/checkbox";
 import { FulfillmentSourceActions } from "@/components/fulfillment/FulfillmentSourceActions";
+import { TrackingBarcodeInput } from "./TrackingBarcodeInput";
 import { deliveryDriverOptions, requiresDeliveryDriver } from "./driverOptions";
 import { useWorkflowDocumentPrinter } from "@/hooks/useWorkflowDocumentPrinter";
 import { preopenDocumentWindow } from "@/lib/printing/print";
@@ -234,6 +239,19 @@ export function InvoiceDispatchDialog({
         (candidatesQ.data.anchor as { governorate?: string | null }).governorate ??
         invoice?.governorate ??
         "";
+      const anchorRem = Decimal.max(
+        0,
+        new Decimal(candidatesQ.data.anchor.total || 0)
+          .minus(candidatesQ.data.anchor.paidAmount || 0)
+          .minus(candidatesQ.data.anchor.returnedTotal || 0),
+      );
+      if (
+        anchorRem.isZero() &&
+        candidatesQ.data.anchor.paymentMode !== "CREDIT" &&
+        invoice?.deliveryFeeCollection == null
+      ) {
+        setFeeCollection("SHOP");
+      }
       if (anchorGov && moneyInput(fee).lte(0)) {
         const quote = deliveryFeeFor(anchorGov);
         if (quote > 0) setFee(new Decimal(quote).toFixed(2));
@@ -553,10 +571,11 @@ export function InvoiceDispatchDialog({
     const initHeaderFee = !isFreeOnShop && initHeld.lte(0)
       ? Decimal.max(0, new Decimal(candidatesQ.data?.anchor.deliveryFee ?? invoice.deliveryFee ?? 0))
       : new Decimal(0);
+    const parsedAddr = stripLeadingGovernoratePrefixes(invoice.deliveryAddress ?? "");
     const initGov =
       (candidatesQ.data?.anchor as { governorate?: string | null } | undefined)?.governorate ??
       invoice.governorate ??
-      "";
+      parsedAddr.detectedGov;
     const initGovQuote = initGov ? deliveryFeeFor(initGov) : 0;
     autoPrefilledPartyKey.current = "";
     setPartyId(source ? String(source.partyId) : "");
@@ -575,16 +594,25 @@ export function InvoiceDispatchDialog({
                   ? new Decimal(initGovQuote).toFixed(2)
                   : "0"),
     );
+    const isPrepaidInvoice =
+      Decimal.max(
+        0,
+        new Decimal(invoice.total || 0)
+          .minus(invoice.paidAmount || 0)
+          .minus(invoice.returnedTotal || 0),
+      ).isZero() && invoice.paymentMode !== "CREDIT";
     setFeeCollection(
       initHeld.gt(0)
         ? "COUNTER"
         : isFreeOnShop || initHeaderFee.gt(0)
           ? "SHOP"
-          : (source?.feeCollection ?? invoice.deliveryFeeCollection ?? "COURIER"),
+          : (source?.feeCollection ??
+              invoice.deliveryFeeCollection ??
+              (isPrepaidInvoice ? "SHOP" : "COURIER")),
     );
     setName(invoice.customerName ?? "");
     setPhone(invoice.customerPhone ?? "");
-    setAddress(invoice.deliveryAddress ?? "");
+    setAddress(parsedAddr.cleanAddress || (invoice.deliveryAddress ?? ""));
     setGovernorate(initGov);
     setAssignedUserId("");
     setExternalTrackingRef(source?.externalTrackingRef ?? "");
@@ -692,14 +720,13 @@ export function InvoiceDispatchDialog({
               <Label htmlFor="invoice-dispatch-tracking">
                 رقم تتبّع / بوليصة الشركة <span className="text-destructive">*</span>
               </Label>
-              <Input
+              <TrackingBarcodeInput
                 id="invoice-dispatch-tracking"
+                aria-label="رقم تتبع أو بوليصة الشركة"
                 value={externalTrackingRef}
-                onChange={(event) => setExternalTrackingRef(event.target.value)}
+                onChange={setExternalTrackingRef}
                 placeholder="امسح باركود بوليصة الشركة أو أدخل الرقم"
                 maxLength={100}
-                dir="ltr"
-                className="font-mono"
               />
             </div>
           )}
@@ -760,8 +787,18 @@ export function InvoiceDispatchDialog({
                 id="inv-dispatch-gov"
                 value={governorate}
                 onValueChange={(value) => {
+                  const prevQuote = governorate ? deliveryFeeFor(governorate) : 0;
+                  const partyDef = new Decimal(party?.defaultFee ?? 0).toDecimalPlaces(2);
+                  const curFeeD = moneyInput(fee);
+                  const matchesPrevQuote = prevQuote > 0 && curFeeD.eq(prevQuote);
+                  const matchesPartyDef = partyDef.gt(0) && curFeeD.eq(partyDef);
                   setGovernorate(value);
-                  if (value && moneyInput(fee).lte(0)) {
+                  if (
+                    value &&
+                    !hasAutoHeldFee &&
+                    !hasHeaderBilledFee &&
+                    (curFeeD.lte(0) || matchesPrevQuote || matchesPartyDef)
+                  ) {
                     const quote = deliveryFeeFor(value);
                     if (quote > 0) setFee(new Decimal(quote).toFixed(2));
                   }

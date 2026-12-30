@@ -18,16 +18,20 @@ import { allocateCarryingIqd, calculateSignedUsdMovement, deriveForeignCashUsdPo
 import { postExchangeControlReclassification } from "./controlClassification";
 import { resolveApprovalActor } from "../approval/ownerGate";
 
-/** إيداعات الدولار المعلّقة (بانتظار اعتماد ثانٍ) — طابور الاعتماد للراوتر/الواجهة. */
-export async function listPendingExchangeDeposits(exchangeHouseId?: number, restrictBranchId?: number | null) {
+/** إيداعات الصيرفة المعلّقة (دولار + دينار) بانتظار الاعتماد — طابور الاعتماد للراوتر/الواجهة. */
+export async function listPendingExchangeDeposits(
+  exchangeHouseId?: number,
+  restrictBranchId?: number | null,
+  currency?: "IQD" | "USD",
+) {
   const db = requireDb();
   const conds = [
     eq(exchangeTransactions.status, "PENDING_APPROVAL"),
     eq(exchangeTransactions.type, "DEPOSIT"),
-    eq(exchangeTransactions.currency, "USD"),
   ];
+  if (currency) conds.push(eq(exchangeTransactions.currency, currency));
   if (exchangeHouseId != null) conds.push(eq(exchangeTransactions.exchangeHouseId, exchangeHouseId));
-  // عزل مدير الفرع (قرار المالك ١٢/٨): يُمرَّر فرع المدير فيرى طابور فرعه فقط؛ المالك/الأدمن null = كلّ الفروع.
+  // عزل مدير الفرع (قرار المالك ١٢/٨): يُمرَّر فرع المدير فيرى طابور فرعه فقط؛ المالك/الأدمن/المحاسب المركزي null = كلّ الفروع.
   if (restrictBranchId != null) conds.push(eq(exchangeTransactions.branchId, restrictBranchId));
   return db
     .select({
@@ -36,8 +40,11 @@ export async function listPendingExchangeDeposits(exchangeHouseId?: number, rest
       exchangeHouseId: exchangeTransactions.exchangeHouseId,
       houseName: exchangeHouses.name,
       branchId: exchangeTransactions.branchId,
+      currency: exchangeTransactions.currency,
+      iqdAmount: exchangeTransactions.iqdAmount,
       usdAmount: exchangeTransactions.usdAmount,
       exchangeRate: exchangeTransactions.exchangeRate,
+      receiptId: exchangeTransactions.receiptId,
       notes: exchangeTransactions.notes,
       createdBy: exchangeTransactions.createdBy,
       createdAt: exchangeTransactions.createdAt,
@@ -48,15 +55,12 @@ export async function listPendingExchangeDeposits(exchangeHouseId?: number, rest
     .orderBy(asc(exchangeTransactions.id));
 }
 
-/**
- * اعتماد إيداع دولار معلّق: يطبّق أثره كاملاً (WAVG + رفع الرصيد الدولاري + قيد إعلاميّ) ويعلّمه ACTIVE.
- * فصل مهام: المعتمِد ≠ مُنشئ الإيداع (admin مُستثنى للتصحيح الإداري). ذرّيّ تحت قفل المحفظة.
- */
-export async function approveExchangeDeposit(
+/** تنفيذ اعتماد إيداع دولار معلّق داخل معاملة قائمة (للاعتماد المباشر وللموافقة الذرية الفورية للمالك). */
+export async function approveExchangeDepositInTx(
+  tx: Parameters<Parameters<typeof withTx>[0]>[0],
   txnId: number,
   actor: Actor,
 ): Promise<{ txnId: number; txnNumber: string; status: "ACTIVE" }> {
-  return withTx(async (tx) => {
     const resolvedActor = await resolveApprovalActor(tx, actor);
     const [preview] = await tx
       .select({
@@ -91,12 +95,19 @@ export async function approveExchangeDeposit(
     if (!(txn.type === "DEPOSIT" && txn.currency === "USD")) {
       throw new TRPCError({ code: "BAD_REQUEST", message: "الاعتماد مخصّص لإيداعات الدولار المعلّقة فقط" });
     }
-    // فصل المهام: المعتمِد ≠ المُنشئ (admin مُستثنى).
+    // فصل المهام: المعتمِد ≠ المُنشئ (المالك مستثنى).
     if (!resolvedActor.isOwner && txn.createdBy != null && Number(txn.createdBy) === actor.userId) {
       throw new TRPCError({ code: "FORBIDDEN", message: "لا يجوز اعتماد إيداعٍ أنشأته بنفسك — يلزم شخصٌ آخر (فصل المهام)." });
     }
-    // عزل مدير الفرع (قرار المالك ١٢/٨): المالك/الأدمن فقط يعبُران؛ المدير لا يعتمد إيداع فرعٍ آخر.
-    if (!resolvedActor.isOwner && actor.role !== "admin" && txn.branchId != null && Number(txn.branchId) !== Number(actor.branchId)) {
+    // عزل الفرع: المالك/الأدمن/المحاسب المركزي (branchId === 0) يعبرون؛ غيرهم مقيد بفرعه.
+    const isCentralAccountant = actor.role === "accountant" && Number(actor.branchId ?? 0) === 0;
+    if (
+      !resolvedActor.isOwner &&
+      actor.role !== "admin" &&
+      !isCentralAccountant &&
+      txn.branchId != null &&
+      Number(txn.branchId) !== Number(actor.branchId)
+    ) {
       throw new TRPCError({ code: "FORBIDDEN", message: "عملية الصيرفة تخصّ فرعاً آخر" });
     }
 
@@ -185,7 +196,17 @@ export async function approveExchangeDeposit(
     });
 
     return { txnId, txnNumber: txn.txnNumber, status: "ACTIVE" as const };
-  });
+}
+
+/**
+ * اعتماد إيداع دولار معلّق: يطبّق أثره كاملاً (WAVG + رفع الرصيد الدولاري + قيد إعلاميّ) ويعلّمه ACTIVE.
+ * فصل مهام: المعتمِد ≠ مُنشئ الإيداع (المالك مستثنى). ذرّيّ تحت قفل المحفظة.
+ */
+export async function approveExchangeDeposit(
+  txnId: number,
+  actor: Actor,
+): Promise<{ txnId: number; txnNumber: string; status: "ACTIVE" }> {
+  return withTx((tx) => approveExchangeDepositInTx(tx, txnId, actor));
 }
 
 /**
@@ -287,9 +308,11 @@ export async function rejectPendingExchangeDeposit(
         }),
       });
     }
+    const isCentralAccountant = actor.role === "accountant" && Number(actor.branchId ?? 0) === 0;
     if (
       !resolvedActor.isOwner &&
       actor.role !== "admin" &&
+      !isCentralAccountant &&
       txn.branchId != null &&
       Number(txn.branchId) !== Number(actor.branchId)
     ) {

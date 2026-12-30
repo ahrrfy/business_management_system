@@ -5,6 +5,7 @@ import {
 } from "@/components/delivery/driverOptions";
 import { useSearch, useLocation } from "wouter";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
+import { TrackingBarcodeInput } from "@/components/delivery/TrackingBarcodeInput";
 import { clearWorkflowLookupSearch } from "@/components/delivery/workflow/navigation";
 import {
   WorkflowResetButton,
@@ -534,21 +535,32 @@ function NewAftercare({
             <option value="WORK_ORDER">أمر شغل مسلّم</option>
           </AppSelect>
         </Label>
-        <Label>
-          رقم الفاتورة / أمر الشغل أو باركوده
-          <Input
+        <div className="space-y-1">
+          <Label htmlFor="aftercare-source-ref">
+            رقم الفاتورة / أمر الشغل أو باركوده
+          </Label>
+          <TrackingBarcodeInput
+            id="aftercare-source-ref"
             placeholder="الرقم المطبوع أو الباركود"
             value={sourceReference}
-            onChange={(event) => {
-              setSourceReference(event.target.value);
+            onChange={(nextVal) => {
+              setSourceReference(nextVal);
               setPreviewInput(undefined);
               setLines([]);
               setChoiceIndex("");
               setMovement("");
               setHeld(false);
             }}
+            onSubmit={(clean) => {
+              if (!clean.trim() || preview.isFetching) return;
+              setPreviewInput({
+                sourceKind,
+                sourceReference: clean.trim(),
+              });
+              setChoiceIndex("");
+            }}
           />
-        </Label>
+        </div>
         <Button
           variant="outline"
           disabled={!sourceReference.trim() || preview.isFetching}
@@ -1496,11 +1508,11 @@ function AftercareExecution({
                 إعدادات جهات التوصيل، ثم حدّث قائمة الموظفين قبل الإسناد.
               </p>
             )}
-          <Input
+          <TrackingBarcodeInput
             aria-label="رقم تتبع الشركة"
             placeholder="رقم تتبع الشركة"
             value={tracking}
-            onChange={(event) => setTracking(event.target.value)}
+            onChange={setTracking}
           />
           <SubmitButton
             type="button"

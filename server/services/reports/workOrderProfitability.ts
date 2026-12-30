@@ -153,7 +153,10 @@ export async function workOrderProfitability(
           AND dc.parcelStatus = 'DELIVERED'
       ), 0),
       CASE
-        WHEN inv.id IS NOT NULL AND COALESCE(inv.deliveryFee, 0) <= 0 AND inv.deliveryFree = 1
+        WHEN inv.id IS NOT NULL
+          AND inv.invoiceStatus NOT IN ('RETURNED', 'CANCELLED')
+          AND COALESCE(inv.deliveryFee, 0) <= 0
+          AND inv.deliveryFree = 1
           AND NOT EXISTS (
             SELECT 1 FROM deliveryConsignments dc2
             WHERE ((inv.id IS NOT NULL AND dc2.invoiceId = inv.id) OR dc2.workOrderId = wo.id)

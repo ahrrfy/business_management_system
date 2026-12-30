@@ -10,6 +10,8 @@ import {
 } from "@shared/workOrderInvoiceContract";
 import {
   invoicePrintAmounts,
+  isHeldDeliveryFeeReference,
+  netPrintedGoodsPaymentLegs,
   normalizePrintedExtraCharges,
 } from "./receiptLayoutInvoiceAmounts";
 import { deriveInvoicePromoSummary } from "./promoPrintSummary";
@@ -152,9 +154,45 @@ export function invoiceToReceipt(d: InvoiceReceiptSource): ReceiptBrowserData {
   });
   const credit = D(amounts.remainingAmount);
   const combinedRemaining = D(extraTotals.combinedRemaining);
+  const dlvFeeRows = Array.isArray(d.payments)
+    ? d.payments.filter(
+        (p) =>
+          (!p.status || p.status === "COMPLETED") &&
+          isHeldDeliveryFeeReference(p.referenceNumber),
+      )
+    : [];
+  const heldDeliveryFeeVal =
+    d.heldDeliveryFee != null
+      ? d.heldDeliveryFee
+      : Array.isArray(d.payments)
+        ? round2(
+            dlvFeeRows
+              .reduce(
+                (sum, p) =>
+                  p.direction === "OUT"
+                    ? sum.minus(D(p.amount ?? 0))
+                    : sum.plus(D(p.amount ?? 0)),
+                D(0),
+              )
+              .clamp(0, Infinity),
+          ).toFixed(2)
+        : "0.00";
+  const heldDeliveryFeeMethod = (() => {
+    const inFee = dlvFeeRows.filter((p) => (p.direction ?? "IN") === "IN" && D(p.amount ?? 0).gt(0));
+    if (inFee.length === 0) return null;
+    return inFee.some((p) => /CASH|نقد/i.test(p.paymentMethod ?? ""))
+      ? "CASH"
+      : (inFee[0]?.paymentMethod ?? null);
+  })();
+  const heldOrCounterFeeD = !amounts.dead
+    ? D(heldDeliveryFeeVal).clamp(0, Infinity)
+    : D(0);
   const isCod = d.paymentMode === "COD" || d.collectCreditOnDelivery === true;
   const isZeroUpfrontCod =
-    isCod && D(extraTotals.combinedPaid ?? 0).lte(0) && combinedRemaining.gt(0);
+    isCod &&
+    D(extraTotals.combinedPaid ?? 0).lte(0) &&
+    heldOrCounterFeeD.lte(0) &&
+    combinedRemaining.gt(0);
   const paymentMethodDisplay = isZeroUpfrontCod
     ? "الدفع عند الاستلام"
     : d.paymentMethod
@@ -166,13 +204,7 @@ export function invoiceToReceipt(d: InvoiceReceiptSource): ReceiptBrowserData {
   const derivedLegs = d.paymentLegs && d.paymentLegs.length > 0
     ? d.paymentLegs
     : (() => {
-        const inPayments = (d.payments ?? []).filter(
-          (p) =>
-            (p.direction ?? "IN") === "IN" &&
-            (!p.status || p.status === "COMPLETED") &&
-            p.isExtraCharge !== true &&
-            D(p.amount ?? 0).gt(0),
-        );
+        const inPayments = netPrintedGoodsPaymentLegs(d.payments);
         if (inPayments.length <= 1 && d.paymentMethod !== "MIXED") return null;
         return inPayments.map((p) => ({
           method: paymentMethodLabel(p.paymentMethod ?? null),
@@ -215,6 +247,8 @@ export function invoiceToReceipt(d: InvoiceReceiptSource): ReceiptBrowserData {
             unitName: item.unitName,
             baseUnitName: item.baseUnitName,
             baseQuantity: item.baseQuantity,
+            barcode: (item as { barcode?: string | null }).barcode ?? null,
+            sku: item.sku ?? null,
             quantity: D(item.quantity).toNumber(),
             price: item.unitPrice,
             total: item.total,
@@ -276,29 +310,8 @@ export function invoiceToReceipt(d: InvoiceReceiptSource): ReceiptBrowserData {
     discount: d.discountAmount ?? null,
     tax: d.taxAmount ?? null,
     cashRounding: d.cashRounding ?? d.cashRoundingAdjustment ?? null,
-    ...(d.heldDeliveryFee != null
-      ? { heldDeliveryFee: d.heldDeliveryFee }
-      : Array.isArray(d.payments)
-        ? {
-            heldDeliveryFee: round2(
-              d.payments
-                .filter(
-                  (p) =>
-                    (!p.status || p.status === "COMPLETED") &&
-                    typeof p.referenceNumber === "string" &&
-                    /^DLV-FEE-(?:INV|WO)-\d+$/.test(p.referenceNumber.trim()),
-                )
-                .reduce(
-                  (sum, p) =>
-                    p.direction === "OUT"
-                      ? sum.minus(D(p.amount ?? 0))
-                      : sum.plus(D(p.amount ?? 0)),
-                  D(0),
-                )
-                .clamp(0, Infinity),
-            ).toFixed(2),
-          }
-        : {}),
+    ...(heldDeliveryFeeVal != null ? { heldDeliveryFee: heldDeliveryFeeVal } : {}),
+    ...(heldDeliveryFeeMethod ? { heldDeliveryFeeMethod } : {}),
     total: d.total,
     status: d.status ?? null,
     returnedTotal: amounts.returnedTotal,

@@ -8,9 +8,10 @@
 // الطابعات (جسر ← WebUSB ← نافذة). النمط مطابقٌ لـ`printDeliverySlip` في `deliveryDocs.ts`.
 import { D, fmt } from "@/lib/money";
 import { fmtQty } from "@shared/quantityFormat";
-import { fmtDate, fmtTime, type DateInput } from "@/lib/date";
+import { fmtBaghdadDate, fmtBaghdadTime, type DateInput } from "@/lib/date";
 import { notify } from "@/lib/notify";
 import { printDoc } from "@/lib/printing/print";
+import { printedItemSummary } from "./printedItemSummary";
 import type { PrintDoc } from "@/lib/printing/render";
 
 /** الحقول التي تقرأها الدالة فعلياً — يحقّقها `reservations.get` بنيوياً بلا تحويل. */
@@ -66,9 +67,10 @@ export function reservationToTicketDoc(res: ReservationTicketSource): PrintDoc {
   const who = res.contactName?.trim() || (res.contactPhone ? `هاتف: ${res.contactPhone}` : "عميل");
   meta.push(`الزبون: ${who}`);
   if (res.contactPhone && res.contactName?.trim()) meta.push(`الهاتف: ${res.contactPhone}`);
-  if (res.createdAt) meta.push(`أُنشئ: ${fmtDate(res.createdAt)} ${fmtTime(res.createdAt)}`);
-  if (res.expiresAt) meta.push(`ينتهي: ${fmtDate(res.expiresAt)} ${fmtTime(res.expiresAt)}`);
+  if (res.createdAt) meta.push(`أُنشئ: ${fmtBaghdadDate(res.createdAt)} ${fmtBaghdadTime(res.createdAt)}`);
+  if (res.expiresAt) meta.push(`ينتهي: ${fmtBaghdadDate(res.expiresAt)} ${fmtBaghdadTime(res.expiresAt)}`);
   if (res.status) meta.push(`الحالة: ${STATUS_LABEL[res.status] ?? res.status}`);
+  if (res.lines.length > 0) meta.push(`ملخّص الأصناف: ${printedItemSummary(res.lines)}`);
   if (res.notes?.trim()) meta.push(`ملاحظات: ${res.notes.trim()}`);
 
   const totals: { label: string; value: string }[] = [];

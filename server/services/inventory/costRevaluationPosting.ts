@@ -24,6 +24,7 @@ import {
   debitLine,
 } from "../accounting/postingEngine";
 import { postEntry } from "../ledgerService";
+import { syncBundlesContainingComponents } from "../bundleService";
 import { money, round2, toDbMoney } from "../money";
 import type { Actor } from "../tx";
 
@@ -344,6 +345,8 @@ export async function postLockedCostRevaluation(
     postedEntries += 1;
     totalDelta = totalDelta.plus(delta);
   }
+
+  await syncBundlesContainingComponents(tx, [target.variantId]);
 
   return {
     postedEntries,

@@ -22,7 +22,11 @@ import type {
   RecipeRequirementItemDto,
   RecipeRequirementMaterialLineDto,
 } from "../../../shared/multiRecipeProductionTypes";
-import type { MaterialSubstitutionItem } from "../../../shared/recipeSubstitutionTypes";
+import {
+  effectiveSubstitutedLineQty,
+  resolveRecipeSubstitutions,
+  type MaterialSubstitutionItem,
+} from "../../../shared/recipeSubstitutionTypes";
 import { loadVariantAvailability } from "../catalog/variantAvailability";
 import { ensureBranchStockRows } from "../inventoryService";
 import { money, round2, toDateStr } from "../money";
@@ -353,16 +357,24 @@ export async function analyzeMultiRecipeRequirements(
       const r = recipeMap.get(it.recipeId)!;
       const lines = linesByRecipe.get(it.recipeId)!;
 
-      const itemSubs = [
-        ...(input.materialSubstitutions ?? []),
-        ...(it.materialSubstitutions ?? []),
-      ].filter((s) => s.recipeId == null || Number(s.recipeId) === it.recipeId);
+      const itemInputIds = new Set(lines.map((l) => Number(l.inputVariantId)));
+      const itemSubs = resolveRecipeSubstitutions(
+        [
+          ...(input.materialSubstitutions ?? []),
+          ...(it.materialSubstitutions ?? []).map((s) => ({
+            ...s,
+            recipeId: s.recipeId ?? it.recipeId,
+          })),
+        ],
+        it.recipeId,
+        itemInputIds,
+      );
       const itemSubMap = new Map(itemSubs.map((s) => [Number(s.originalVariantId), s]));
 
       const compCoeffs = lines.map((l) => {
         const sub = itemSubMap.get(l.inputVariantId);
-        return sub && sub.qtyPerOutputBase != null && String(sub.qtyPerOutputBase).trim() !== ""
-          ? String(sub.qtyPerOutputBase)
+        return sub
+          ? effectiveSubstitutedLineQty(String(l.qtyPerOutputBase), sub)
           : l.qtyPerOutputBase;
       });
       const reqMultiple = requiredBatchMultiple(compCoeffs);
@@ -381,10 +393,9 @@ export async function analyzeMultiRecipeRequirements(
         const sub = itemSubMap.get(l.inputVariantId);
         const effectiveVarId = sub ? Number(sub.substituteVariantId) : l.inputVariantId;
         const subDetails = sub ? subDetailsMap.get(effectiveVarId) : null;
-        const effectiveQtyPerOutput =
-          sub && sub.qtyPerOutputBase != null && String(sub.qtyPerOutputBase).trim() !== ""
-            ? String(sub.qtyPerOutputBase)
-            : l.qtyPerOutputBase;
+        const effectiveQtyPerOutput = sub
+          ? effectiveSubstitutedLineQty(String(l.qtyPerOutputBase), sub)
+          : l.qtyPerOutputBase;
         const effectiveCostPrice = sub
           ? (subDetails?.costPrice ?? "0.00")
           : (l.costPrice || "0.00");
@@ -805,13 +816,16 @@ export async function produceMultiRecipeBatches(
 
       const batchLines = linesByRecipe.get(batch.recipeId) ?? [];
       const batchInputIds = new Set(batchLines.map((l) => Number(l.inputVariantId)));
-      const rawSubs = [
-        ...(input.materialSubstitutions ?? []),
-        ...(batch.materialSubstitutions ?? []),
-      ].filter(
-        (s) =>
-          batchInputIds.has(Number(s.originalVariantId)) &&
-          (s.recipeId == null || Number(s.recipeId) === batch.recipeId)
+      const rawSubs = resolveRecipeSubstitutions(
+        [
+          ...(input.materialSubstitutions ?? []),
+          ...(batch.materialSubstitutions ?? []).map((s) => ({
+            ...s,
+            recipeId: s.recipeId ?? batch.recipeId,
+          })),
+        ],
+        batch.recipeId,
+        batchInputIds,
       );
 
       const relevantSubs: MaterialSubstitutionItem[] = rawSubs.map((s) => {
@@ -821,12 +835,9 @@ export async function produceMultiRecipeBatches(
           originalVariantId: Number(s.originalVariantId),
           substituteVariantId: Number(s.substituteVariantId),
           substituteProductUnitId: s.substituteProductUnitId ?? null,
-          qtyPerOutputBase:
-            s.qtyPerOutputBase != null && String(s.qtyPerOutputBase).trim() !== ""
-              ? String(s.qtyPerOutputBase)
-              : line
-              ? String(line.qtyPerOutputBase)
-              : String(s.qtyPerOutputBase),
+          qtyPerOutputBase: line
+            ? effectiveSubstitutedLineQty(String(line.qtyPerOutputBase), s)
+            : String(s.qtyPerOutputBase),
         };
       });
 

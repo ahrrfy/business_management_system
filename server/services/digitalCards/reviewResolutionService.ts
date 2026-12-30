@@ -54,7 +54,7 @@ export interface ReviewResolutionItemInput {
 }
 
 function assertBranch(branchId: number, actor: Actor): void {
-  if (actor.role !== "admin" && Number(actor.branchId) !== branchId) {
+  if (actor.role !== "admin" && !actor.isOwner && Number(actor.branchId) !== branchId) {
     throw new TRPCError({ code: "FORBIDDEN", message: "العملية تخص فرعاً آخر" });
   }
 }
@@ -646,10 +646,13 @@ export async function getReviewDetails(
       paymentMethod: digitalSaleIntents.paymentMethod,
       createdAt: digitalSaleIntents.createdAt,
       expiresAt: digitalSaleIntents.expiresAt,
+      writeoffRequestedBy: digitalSaleIntents.writeoffRequestedBy,
+      writeoffRequestedAt: digitalSaleIntents.writeoffRequestedAt,
+      writeoffReason: digitalSaleIntents.writeoffReason,
     })
     .from(digitalSaleIntents)
     .innerJoin(branches, eq(digitalSaleIntents.branchId, branches.id))
-    .innerJoin(shifts, eq(digitalSaleIntents.shiftId, shifts.id))
+    .leftJoin(shifts, eq(digitalSaleIntents.shiftId, shifts.id))
     .leftJoin(users, eq(digitalSaleIntents.createdBy, users.id))
     .leftJoin(externalPaymentAttempts, eq(digitalSaleIntents.externalPaymentAttemptId, externalPaymentAttempts.id))
     .where(eq(digitalSaleIntents.id, intentId))
@@ -658,6 +661,16 @@ export async function getReviewDetails(
   if (branchId != null && Number(intent.branchId) !== branchId) {
     throw new TRPCError({ code: "FORBIDDEN", message: "العملية تخص فرعاً آخر" });
   }
+  const openShifts = await db
+    .select({
+      id: shifts.id,
+      shiftType: shifts.shiftType,
+      userId: shifts.userId,
+      userName: users.name,
+    })
+    .from(shifts)
+    .leftJoin(users, eq(shifts.userId, users.id))
+    .where(and(eq(shifts.branchId, Number(intent.branchId)), eq(shifts.status, "OPEN")));
 
   const items = await db
     .select({
@@ -744,5 +757,12 @@ export async function getReviewDetails(
   const safeItems = options?.includeCost === false
     ? items.map((item) => ({ ...item, providerShare: null }))
     : items;
-  return { intent, items: safeItems, timeline, settlement: settlement ? { ...settlement, refundEvidence: refundEvidence ?? null } : null, resolution: resolution ? { ...resolution, items: resolutionItems } : null };
+  return {
+    intent,
+    openShifts,
+    items: safeItems,
+    timeline,
+    settlement: settlement ? { ...settlement, refundEvidence: refundEvidence ?? null } : null,
+    resolution: resolution ? { ...resolution, items: resolutionItems } : null,
+  };
 }

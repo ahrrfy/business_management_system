@@ -234,11 +234,11 @@ export function receiveWorkflowReturn(
               productType: products.productType,
             })
             .from(invoiceItems)
-            .innerJoin(
+            .leftJoin(
               productVariants,
               eq(productVariants.id, invoiceItems.variantId),
             )
-            .innerJoin(products, eq(products.id, productVariants.productId))
+            .leftJoin(products, eq(products.id, productVariants.productId))
             .where(eq(invoiceItems.invoiceId, row.invoiceId))
             .for("share");
           const custody = await initializeConsignmentCustodyTx(tx, {
@@ -260,6 +260,14 @@ export function receiveWorkflowReturn(
           for (const event of priorEvents) {
             const payload = event.payload as Record<string, unknown> | null;
             if (
+              payload &&
+              typeof payload.dispatchedAt === "string" &&
+              payload.dispatchedAt !== row.dispatchedAt.toISOString()
+            ) {
+              // محضر استلام تابع لدورة إرسال سابقة قبل إعادة الإسناد/الإرسال
+              continue;
+            }
+            if (
               !Number.isSafeInteger(event.id) ||
               event.id <= 0 ||
               !payload ||
@@ -278,8 +286,9 @@ export function receiveWorkflowReturn(
               payload.claimVersion > row.codClaimVersion ||
               typeof payload.evidence !== "string" ||
               payload.evidence.trim().length < 5
-            )
+            ) {
               continue;
+            }
             if (payload.scope === undefined)
               throw fulfillmentError(
                 "سُجل استلام هذا الطرد كاملاً سابقاً؛ راجع محاضر الاستلام",
@@ -303,8 +312,9 @@ export function receiveWorkflowReturn(
                       line.baseQuantity <= Number(item.baseQuantity),
                   ),
               )
-            )
+            ) {
               continue;
+            }
             for (const line of payload.receivedLines) {
               cumulativeReceived.set(
                 line.invoiceItemId,

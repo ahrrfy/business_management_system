@@ -737,9 +737,14 @@ export async function getMonthCloseReadiness(
       .map((row) => Number(row.id))
       .filter((employeeId) => !terminationCoveredIds.has(employeeId)),
   );
-  for (const row of commissionRows) {
-    if (money(row.commissionAmount).gt(0)) {
-      eligibleIds.add(Number(row.employeeId));
+  const standaloneCommissionsSettled =
+    "standaloneDisbursed" in commissionArtifactReadiness &&
+    commissionArtifactReadiness.standaloneDisbursed === true;
+  if (!standaloneCommissionsSettled) {
+    for (const row of commissionRows) {
+      if (money(row.commissionAmount).gt(0)) {
+        eligibleIds.add(Number(row.employeeId));
+      }
     }
   }
   const snapshottedIds = new Set(
@@ -772,23 +777,26 @@ export async function getMonthCloseReadiness(
       ),
     );
   }
-  const commissionRunUnresolved = commissionRunRows.some(
-    (run) =>
-      run.status !== "approved" ||
-      run.payrollRunId == null ||
-      approvedRun == null ||
-      Number(run.payrollRunId) !== Number(approvedRun.id),
-  );
-  const commissionLinkComplete =
-    !commissionRunUnresolved &&
-    commissionRows.every(
-      (row) =>
-        approvedRun != null &&
-        Number(row.payrollRunId) === Number(approvedRun.id),
-    ) &&
-    Array.from(approvedCommissionByEmployee).every(([employeeId, amount]) =>
-      (payrollCommissionByEmployee.get(employeeId) ?? money(0)).eq(amount),
+  const commissionRunUnresolved =
+    !standaloneCommissionsSettled &&
+    commissionRunRows.some(
+      (run) =>
+        run.status !== "approved" ||
+        run.payrollRunId == null ||
+        approvedRun == null ||
+        Number(run.payrollRunId) !== Number(approvedRun.id),
     );
+  const commissionLinkComplete =
+    standaloneCommissionsSettled ||
+    (!commissionRunUnresolved &&
+      commissionRows.every(
+        (row) =>
+          approvedRun != null &&
+          Number(row.payrollRunId) === Number(approvedRun.id),
+      ) &&
+      Array.from(approvedCommissionByEmployee).every(([employeeId, amount]) =>
+        (payrollCommissionByEmployee.get(employeeId) ?? money(0)).eq(amount),
+      ));
   const snapshotHashesComplete =
     !!approvedRun?.legalPolicyHash &&
     !!approvedRun?.approvalSnapshotHash &&
@@ -895,6 +903,17 @@ export async function getMonthCloseReadiness(
             WHERE pr_b.id = ${employeeSpotBonuses.payrollRunId}
               AND pr_b.payrollStatus IN ('approved', 'paid')
           )`,
+          sql`NOT EXISTS (
+            SELECT 1 FROM employees e_sb
+            WHERE e_sb.id = ${employeeSpotBonuses.employeeId}
+              AND e_sb.employmentStatus = 'terminated'
+              AND (e_sb.terminationDate IS NULL OR e_sb.terminationDate <= ${to})
+          )`,
+          ...(approvedRun && approvedRun.status === "paid"
+            ? [
+                sql`(${employeeSpotBonuses.approvedAt} IS NULL OR ${employeeSpotBonuses.approvedAt} <= COALESCE((SELECT pr_p.approvedAt FROM payrollRuns pr_p WHERE pr_p.id = ${Number(approvedRun.id)} LIMIT 1), ${upperExclusive}))`,
+              ]
+            : []),
           or(
             isNull(employeeSpotBonuses.approvedAt),
             sql`DATE_FORMAT(CONVERT_TZ(${employeeSpotBonuses.approvedAt}, '+00:00', '+03:00'), '%Y-%m') <= ${input.month}`,

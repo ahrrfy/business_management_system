@@ -508,10 +508,10 @@ export default function GeneralLedger() {
           branchName: row.branchName ?? "عام",
         })),
         summary: [
-          { label: "الرصيد الافتتاحي", value: `${fmtAr(result.openingBalance)} ${SIDE_LABEL[result.openingSide]}` },
+          { label: "الرصيد الافتتاحي", value: `${fmtAr(result.openingBalance)} ${SIDE_LABEL[result.openingSide]}`, unit: null },
           { label: "مدين الفترة", value: fmtAr(result.totals.debit) },
           { label: "دائن الفترة", value: fmtAr(result.totals.credit) },
-          { label: "الرصيد الختامي", value: `${fmtAr(result.totals.closingBalance)} ${SIDE_LABEL[result.totals.closingSide]}`, large: true, bold: true },
+          { label: "الرصيد الختامي", value: `${fmtAr(result.totals.closingBalance)} ${SIDE_LABEL[result.totals.closingSide]}`, large: true, bold: true, unit: null },
         ],
       });
       if (!ok) releaseReservedPrintWindow();

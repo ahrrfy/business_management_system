@@ -919,9 +919,37 @@ input[type="month"]::-webkit-calendar-picker-indicator {
   min-width: 0;
 }
 
-/* تصفير الطباعة المشترك للمسارات العامة والنظام: خلفية بيضاء ونصّ أسود وإخفاء تنبيهات sonner. */
+/* تصفير الطباعة المشترك للمسارات العامة والنظام: خلفية بيضاء ونصّ أسود وإلغاء متغيرات الوضع الداكن وإخفاء تنبيهات sonner. */
 @media print {
   @page { margin: 12mm; }
+
+  html,
+  html.dark,
+  .dark {
+    color-scheme: light !important;
+    --background: #ffffff !important;
+    --foreground: #000000 !important;
+    --card: #ffffff !important;
+    --card-foreground: #000000 !important;
+    --popover: #ffffff !important;
+    --popover-foreground: #000000 !important;
+    --secondary: #f4f4f2 !important;
+    --secondary-foreground: #000000 !important;
+    --muted: #f4f4f2 !important;
+    --muted-foreground: #333333 !important;
+    --accent: #f4f4f2 !important;
+    --accent-foreground: #000000 !important;
+    --border: #999999 !important;
+    --input: #666666 !important;
+    --dash-bg: #ffffff !important;
+    --dash-card-bg: #ffffff !important;
+    --dash-card-bord: #cccccc !important;
+    --dash-text: #000000 !important;
+    --dash-sub: #222222 !important;
+    --dash-muted: #444444 !important;
+    --money-positive: #0a6b53 !important;
+    --money-negative: #8a1f11 !important;
+  }
 
   html,
   body,
@@ -930,11 +958,12 @@ input[type="month"]::-webkit-calendar-picker-indicator {
     height: auto !important;
     overflow: visible !important;
     background: #fff !important;
+    color: #000 !important;
   }
 
   body {
     color: #000 !important;
-    color-scheme: light;
+    color-scheme: light !important;
   }
 
   [data-sonner-toaster] {

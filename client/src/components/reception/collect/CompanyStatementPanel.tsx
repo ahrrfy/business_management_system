@@ -1,24 +1,22 @@
-import type { Dispatch, SetStateAction } from "react";
-import type Decimal from "decimal.js";
+import Decimal from "decimal.js";
+import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import { Building2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MoneyInput } from "@/components/form/MoneyInput";
-import { D, fmt } from "@/lib/money";
+import { D, fmt, round2 } from "@/lib/money";
+import { trpc } from "@/lib/trpc";
 import { CompanyStatementScanQueue } from "@/components/delivery/CompanyStatementScanQueue";
 import {
-  shipmentStatementCandidates,
-  statementClaimSnapshot,
-  type CompanyStatementQueueCandidate,
-  type StatementDecision,
+  generateAutoStatementNumber, parseStatementAmount, shipmentStatementCandidates, statementClaimSnapshot, statementShipmentFees,
+  type CompanyStatementQueueCandidate, type StatementDecision,
 } from "@/components/delivery/companyStatementQueue";
 import { CompanyStatementImport } from "@/components/delivery/CompanyStatementImport";
+import { CompanyStatementSettlementCard } from "@/components/delivery/CompanyStatementSettlementCard";
 import type { OpenConsignmentRow } from "./collectTypesAndHelpers";
 import { CompanyStatementParcelsList } from "./CompanyStatementParcelsList";
 import {
-  DEFAULT_CASH_TENDER,
-  DeliveryInboundTenderPicker,
-  type InboundTenderSelection,
+  DEFAULT_CASH_TENDER, type InboundTenderSelection,
 } from "./DeliveryInboundTenderPicker";
 
 export interface CompanyStatementPanelProps {
@@ -66,65 +64,189 @@ export interface CompanyStatementPanelProps {
   releaseStatementGroupKeys: (
     rowsToRelease: ReadonlyArray<{ id: number; shipmentLeaderConsignmentId?: number | null }>,
   ) => void;
-  onSubmitStatement: () => Promise<void>;
+  onSubmitStatement: (opts?: { payRemainingFeesFromShift?: boolean }) => Promise<void>;
 }
 
 export function CompanyStatementPanel(p: CompanyStatementPanelProps) {
+  const [payRemainingFeesFromShift, setPayRemainingFeesFromShift] = useState(false);
+  const partiesQ = trpc.delivery?.listParties?.useQuery?.(
+    { activeOnly: false },
+    { staleTime: 60_000 },
+  );
+  const partyDefaultFee = useMemo(() => {
+    const found = (partiesQ?.data ?? []).find(
+      (party: { id?: number; defaultFee?: string | number | null }) =>
+        Number(party.id) === Number(p.selectedPartyId),
+    );
+    return found?.defaultFee ?? null;
+  }, [partiesQ?.data, p.selectedPartyId]);
+
+  useEffect(() => {
+    setPayRemainingFeesFromShift(false);
+  }, [p.selectedPartyId]);
+
   const statementBusy = p.companyStatementPending || p.hasPendingStatement;
   const tender = p.statementTender ?? DEFAULT_CASH_TENDER;
-  const canReceiveSelectedTender = p.canReceiveCash || !tender.hasCashLeg;
-  const effectiveFees = p.statementDeductionsNum.gt(0)
-    ? p.statementDeductionsNum
-    : (p.statementAutomaticFees ?? D(0));
+  const feePreview = useMemo(
+    () =>
+      statementShipmentFees(
+        p.statementSelectedRows as CompanyStatementQueueCandidate[],
+        p.statementAmounts,
+        p.statementDecisions,
+        partyDefaultFee,
+      ),
+    [p.statementSelectedRows, p.statementAmounts, p.statementDecisions, partyDefaultFee],
+  );
+  const autoFees = p.statementAutomaticFees ?? feePreview.total;
+  const hasExplicitDeduction = p.statementDeductions.trim().length > 0;
+  const parsedDeduction = hasExplicitDeduction ? parseStatementAmount(p.statementDeductions) : null;
+  const deductionInvalid = hasExplicitDeduction && parsedDeduction == null;
+  const effectiveFees = hasExplicitDeduction ? (parsedDeduction ?? D(0)) : autoFees;
+  const payoutFees = round2(
+    Decimal.max(0, effectiveFees.minus(p.statementSelectedCodTotal)),
+  );
+  useEffect(() => {
+    if (payoutFees.lte(0) && payRemainingFeesFromShift) {
+      setPayRemainingFeesFromShift(false);
+    }
+  }, [payoutFees, payRemainingFeesFromShift]);
+
+  const hasPositiveNet = p.statementNetExpected.gt(0);
+  const canReceiveSelectedTender =
+    (!hasPositiveNet && !(payoutFees.gt(0) && payRemainingFeesFromShift)) ||
+    p.canReceiveCash ||
+    (hasPositiveNet && !tender.hasCashLeg);
+  const hasVariance =
+    !feePreview.needsExplicit &&
+    !p.statementFeeNeedsExplicit &&
+    hasExplicitDeduction &&
+    parsedDeduction != null &&
+    !parsedDeduction.eq(autoFees);
+  const autoFeesStr = autoFees.toFixed(2).replace(/\.00$/, "");
+
+  const deductDescribedBy = [
+    p.statementSelectedRows.length > 0 ? "rec-stmt-computed-fees" : null,
+    deductionInvalid ? "rec-stmt-err-invalid" : null,
+    p.statementFeeNeedsExplicit && !deductionInvalid ? "rec-stmt-err-explicit" : null,
+    p.statementFeeBlocked ? "rec-stmt-err-blocked" : null,
+    hasVariance ? "rec-stmt-variance-note" : null,
+    payoutFees.gt(0) ? "rec-stmt-payout-note" : null,
+  ].filter(Boolean).join(" ");
+
+  const submitDescribedBy = [
+    hasPositiveNet && tender.problem ? "rec-stmt-err-tender" : null,
+    p.statementFeeBlocked ? "rec-stmt-err-blocked" : null,
+    deductionInvalid ? "rec-stmt-err-invalid" : null,
+    p.statementFeeNeedsExplicit && !deductionInvalid ? "rec-stmt-err-explicit" : null,
+    hasVariance ? "rec-stmt-variance-note" : null,
+    payoutFees.gt(0) ? "rec-stmt-payout-note" : null,
+  ].filter(Boolean).join(" ");
+
+  const scanDisabled = p.openConsStillLoading || statementBusy;
+  const remainingCount = p.statementRows.length - p.statementSelectedRows.length;
+
   return (
     <div className="space-y-4">
       <div className="rounded-xl border border-primary/20 bg-primary/5 p-3.5 space-y-3">
         <div className="flex items-center gap-2">
           <Building2 className="size-4 text-primary" />
-          <span className="text-sm font-extrabold text-primary">
-            بيانات كشف شركة التوصيل
-          </span>
+          <span className="text-sm font-extrabold text-primary">بيانات كشف شركة التوصيل</span>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <div>
-            <label htmlFor="rec-stmt-number" className="mb-1 block text-xs font-bold">
-              رقم الكشف المسلَّم من الشركة{" "}
-              <span className="text-destructive">*</span>
-            </label>
+            <div className="mb-1 flex items-center justify-between gap-1">
+              <label htmlFor="rec-stmt-number" className="block text-xs font-bold">
+                رقم الكشف المسلَّم من الشركة <span className="text-destructive">*</span>
+              </label>
+              {!p.statementNumber.trim() && (
+                <Button
+                  type="button" variant="ghost" size="sm" disabled={statementBusy}
+                  onClick={() => p.setStatementNumber(generateAutoStatementNumber(p.selectedPartyId))}
+                  className="h-6 px-1.5 text-2xs font-bold text-primary"
+                >
+                  توليد رقم تلقائي
+                </Button>
+              )}
+            </div>
             <Input
-              id="rec-stmt-number"
-              value={p.statementNumber}
-              disabled={statementBusy}
-              onChange={(e) => p.setStatementNumber(e.target.value)}
-              placeholder="مثال: STMT-2026-09"
+              id="rec-stmt-number" value={p.statementNumber} disabled={statementBusy}
+              onChange={(e) => p.setStatementNumber(e.target.value)} placeholder="مثال: STMT-2026-09"
               className="h-10 bg-background font-mono font-bold placeholder:font-sans placeholder:text-right"
               dir={p.statementNumber ? "ltr" : "rtl"}
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-bold">
-              أجور الشحنات المحددة بهذه الدفعة (د.ع)
-            </label>
+            <div className="mb-1 flex items-center justify-between gap-1">
+              <label htmlFor="rec-stmt-deductions" className="block text-xs font-bold">
+                أجور الشحنات المحددة بهذه الدفعة (د.ع)
+              </label>
+              {p.statementSelectedRows.length > 0 && !feePreview.needsExplicit &&
+                (!hasExplicitDeduction || hasVariance) && (
+                  <Button
+                    type="button" variant="ghost" size="sm" disabled={statementBusy}
+                    onClick={() => p.setStatementDeductions(autoFeesStr)}
+                    className="h-6 px-1.5 text-2xs font-bold text-primary"
+                  >
+                    مطابقة تلقائية مع المحسوب
+                  </Button>
+                )}
+            </div>
             <MoneyInput
-              value={p.statementDeductions}
-              disabled={statementBusy}
+              id="rec-stmt-deductions" value={p.statementDeductions} disabled={statementBusy}
               onChange={p.setStatementDeductions}
-              placeholder="0"
+              placeholder={p.statementSelectedRows.length > 0 ? fmt(autoFees.toFixed(2)) : "0"}
               className="h-10 bg-background"
-              ariaLabel="استقطاعات أجور الشركة"
+              aria-invalid={deductionInvalid || p.statementFeeNeedsExplicit || undefined}
+              aria-describedby={deductDescribedBy || undefined}
             />
           </div>
+          {p.statementSelectedRows.length > 0 && (
+            <div id="rec-stmt-computed-fees" className="sm:col-span-2 rounded-lg border bg-background/85 px-3 py-2 text-xs space-y-1">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-bold">
+                  أجور الشحنات المحسوبة تلقائياً:{" "}
+                  <span dir="ltr" className="font-extrabold tabular-nums text-primary">{fmt(autoFees.toFixed(2))} د.ع</span>
+                </span>
+                {autoFees.gt(0) && (
+                  <div className="flex flex-wrap items-center gap-2 text-2xs text-muted-foreground">
+                    {feePreview.breakdown.shopFreeDelivery.gt(0) && (
+                      <span className="rounded bg-primary/10 px-1.5 py-0.5 font-bold text-primary">
+                        توصيل مجاني على المكتبة: <span dir="ltr">{fmt(feePreview.breakdown.shopFreeDelivery.toFixed(2))}</span>
+                      </span>
+                    )}
+                    {feePreview.breakdown.counterEscrow.gt(0) && (
+                      <span className="rounded bg-muted px-1.5 py-0.5 font-bold text-foreground">
+                        أمانة كاونتر: <span dir="ltr">{fmt(feePreview.breakdown.counterEscrow.toFixed(2))}</span>
+                      </span>
+                    )}
+                    {feePreview.breakdown.commission.gt(0) && (
+                      <span className="rounded bg-muted px-1.5 py-0.5 font-bold text-foreground">
+                        عمولة: <span dir="ltr">{fmt(feePreview.breakdown.commission.toFixed(2))}</span>
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+              {hasVariance && parsedDeduction != null && (
+                <p id="rec-stmt-variance-note" className="font-bold text-[var(--sem-warn)]">
+                  {parsedDeduction.lt(autoFees)
+                    ? `استقطاع جزئي أقل من المحسوب — يبقى فرق أجور ${fmt(autoFees.minus(parsedDeduction).toFixed(2))} د.ع مستحقاً لجهة التوصيل.`
+                    : `أعلى من أجور الشحنات المحسوبة بفرق ${fmt(parsedDeduction.minus(autoFees).toFixed(2))} د.ع — يُسجَّل الفرق استقطاعاً إضافياً في الكشف.`}
+                </p>
+              )}
+              {payoutFees.gt(0) && (
+                <p id="rec-stmt-payout-note" className="font-bold text-[var(--sem-warn)]">
+                  صافي مستحق لجهة التوصيل: <span dir="ltr">{fmt(payoutFees.toFixed(2))}</span> د.ع — اختر أدناه قيد الرصيد لذمة الشركة أو صرفه فوراً من درج الوردية.
+                </p>
+              )}
+            </div>
+          )}
           <div className="sm:col-span-2">
-            <label htmlFor="rec-stmt-notes" className="mb-1 block text-xs font-bold">
-              ملاحظات كشف الشركة (اختياري)
-            </label>
+            <label htmlFor="rec-stmt-notes" className="mb-1 block text-xs font-bold">ملاحظات كشف الشركة (اختياري)</label>
             <Input
-              id="rec-stmt-notes"
-              value={p.statementNotes}
-              disabled={statementBusy}
+              id="rec-stmt-notes" value={p.statementNotes} disabled={statementBusy}
               onChange={(e) => p.setStatementNotes(e.target.value)}
-              placeholder="ملاحظات التسوية او مرجع المطابقة مع الشركة..."
-              className="h-10 bg-background"
+              placeholder="ملاحظات التسوية او مرجع المطابقة مع الشركة..." className="h-10 bg-background"
             />
           </div>
         </div>
@@ -132,24 +254,18 @@ export function CompanyStatementPanel(p: CompanyStatementPanelProps) {
 
       <label className="flex items-start gap-2 text-sm">
         <input
-          type="checkbox"
-          checked={p.appendToStatement}
-          disabled={statementBusy}
+          type="checkbox" checked={p.appendToStatement} disabled={statementBusy}
           onChange={(event) => p.setAppendToStatement(event.target.checked)}
         />
-        <span>
-          إكمال كشف مسجّل سابقاً: أضف الشحنات المحددة إلى الكشف الأصلي كدفعة مستقلة.
-        </span>
+        <span>إكمال كشف مسجّل سابقاً: أضف الشحنات المحددة إلى الكشف الأصلي كدفعة مستقلة.</span>
       </label>
 
       <CompanyStatementScanQueue
         candidates={p.statementRows as CompanyStatementQueueCandidate[]}
-        queuedIds={p.statementQueueIds}
-        collectedById={p.statementAmounts}
-        claimSnapshots={p.claimSnapshots}
-        decisionsById={p.statementDecisions}
-        disabled={p.statementNumber.trim().length < 2 || p.openConsStillLoading || statementBusy}
-        removeDisabled={statementBusy}
+        queuedIds={p.statementQueueIds} collectedById={p.statementAmounts}
+        claimSnapshots={p.claimSnapshots} decisionsById={p.statementDecisions}
+        partyDefaultFee={partyDefaultFee}
+        disabled={scanDisabled} removeDisabled={statementBusy}
         onQueue={(candidate, collected) => {
           p.setClaimSnapshots((cur) => ({ ...cur, [candidate.id]: statementClaimSnapshot(candidate) }));
           p.setStatementQueueIds((ids) => (ids.includes(candidate.id) ? ids : [...ids, candidate.id]));
@@ -164,10 +280,7 @@ export function CompanyStatementPanel(p: CompanyStatementPanelProps) {
             Object.fromEntries(Object.entries(cur).filter(([key]) => !memberIds.includes(Number(key)))),
           );
           p.setStatementQueueIds((ids) => ids.filter((id) => !memberIds.includes(id)));
-          p.setSelectedStatementLines((cur) => ({
-            ...cur,
-            ...Object.fromEntries(memberIds.map((id) => [id, false])),
-          }));
+          p.setSelectedStatementLines((cur) => ({ ...cur, ...Object.fromEntries(memberIds.map((id) => [id, false])) }));
           p.setStatementAmounts((cur) => {
             const next = { ...cur };
             for (const id of memberIds) delete next[id];
@@ -184,12 +297,15 @@ export function CompanyStatementPanel(p: CompanyStatementPanelProps) {
       />
 
       <CompanyStatementImport
-        key={p.selectedPartyId}
-        partyId={p.selectedPartyId}
+        key={p.selectedPartyId} partyId={p.selectedPartyId}
         candidates={p.statementRows as CompanyStatementQueueCandidate[]}
         selectedIds={p.statementSelectedRows.map((row) => row.id)}
-        disabled={p.statementNumber.trim().length < 2 || p.openConsStillLoading || statementBusy}
-        onApply={(lines) => {
+        disabled={scanDisabled}
+        onDeclaredFeeTotal={(declaredTotal) => p.setStatementDeductions(declaredTotal)}
+        onApply={(lines, meta) => {
+          if (meta?.declaredFeeTotal != null) {
+            p.setStatementDeductions(meta.declaredFeeTotal);
+          }
           p.setClaimSnapshots((cur) => ({
             ...cur,
             ...Object.fromEntries(
@@ -199,144 +315,51 @@ export function CompanyStatementPanel(p: CompanyStatementPanelProps) {
               }),
             ),
           }));
-          p.setSelectedStatementLines((cur) => ({
-            ...cur,
-            ...Object.fromEntries(lines.map((line) => [line.consignmentId, true])),
-          }));
-          p.setStatementAmounts((cur) => ({
-            ...cur,
-            ...Object.fromEntries(lines.map((line) => [line.consignmentId, line.collectedAmount])),
-          }));
-          p.setStatementQueueIds((cur) =>
-            Array.from(new Set([...cur, ...lines.map((line) => line.consignmentId)])),
-          );
+          p.setSelectedStatementLines((cur) => ({ ...cur, ...Object.fromEntries(lines.map((l) => [l.consignmentId, true])) }));
+          p.setStatementAmounts((cur) => ({ ...cur, ...Object.fromEntries(lines.map((l) => [l.consignmentId, l.collectedAmount])) }));
+          p.setStatementQueueIds((cur) => Array.from(new Set([...cur, ...lines.map((l) => l.consignmentId)])));
         }}
       />
 
       <CompanyStatementParcelsList
-        statementRows={p.statementRows}
-        displayedStatementRows={p.displayedStatementRows}
-        displayedStatementGroups={p.displayedStatementGroups}
-        openConsStillLoading={p.openConsStillLoading}
-        statementBusy={statementBusy}
-        parcelFilter={p.parcelFilter}
-        setParcelFilter={p.setParcelFilter}
-        selectedStatementLines={p.selectedStatementLines}
-        setSelectedStatementLines={p.setSelectedStatementLines}
-        setStatementAmounts={p.setStatementAmounts}
-        setClaimSnapshots={p.setClaimSnapshots}
-        setStatementDecisions={p.setStatementDecisions}
-        setStatementQueueIds={p.setStatementQueueIds}
+        statementRows={p.statementRows} displayedStatementRows={p.displayedStatementRows}
+        displayedStatementGroups={p.displayedStatementGroups} openConsStillLoading={p.openConsStillLoading}
+        statementBusy={statementBusy} parcelFilter={p.parcelFilter} setParcelFilter={p.setParcelFilter}
+        selectedStatementLines={p.selectedStatementLines} setSelectedStatementLines={p.setSelectedStatementLines}
+        statementAmounts={p.statementAmounts} setStatementAmounts={p.setStatementAmounts} setClaimSnapshots={p.setClaimSnapshots}
+        statementDecisions={p.statementDecisions} setStatementDecisions={p.setStatementDecisions}
+        partyDefaultFee={partyDefaultFee} setStatementQueueIds={p.setStatementQueueIds}
         releaseStatementGroupKeys={p.releaseStatementGroupKeys}
       />
 
       {(p.statementSelectedRows.length > 0 || p.hasPendingStatement) && (
-        <div className="rounded-xl border border-[var(--sem-pos)]/30 bg-[var(--sem-pos-bg)]/20 p-4 space-y-3">
-          <p className="text-sm font-extrabold text-[var(--sem-pos)]">
-            مطابقة كشف الجهة وتوريد الصافي للمكتبة
-          </p>
-          {p.hasPendingStatement && (
-            <p role="alert" className="text-sm font-bold">
-              نتيجة الكشف غير مؤكدة؛ أعد إرسال الطلب المحفوظ نفسه للتحقق من تسجيله.
-            </p>
-          )}
-          <div className="rounded-lg border border-[var(--sem-pos)]/40 bg-background/80 p-2.5 text-xs font-bold tabular-nums">
-            تحصيل المندوب {fmt(p.statementSelectedCodTotal.toFixed(2))} − أجوره المستحقة بالمقاصة{" "}
-            {fmt(effectiveFees.toFixed(2))} = الصافي المسلم{" "}
-            <span className="text-[var(--sem-pos)] font-extrabold">
-              {p.statementFeeNeedsExplicit
-                ? "يتطلب مطابقة الاستقطاع"
-                : `${fmt(p.statementNetExpected.toFixed(2))} د.ع`}
-            </span>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs border-b border-[var(--sem-pos)]/20 pb-3">
-            <div>
-              <span className="text-muted-foreground block">طرود الكشف المسلّمة</span>
-              <span className="font-extrabold text-sm">{p.statementSelectedRows.length} طرود</span>
-            </div>
-            <div>
-              <span className="text-muted-foreground block">مجموع المطلوب عند الاستلام</span>
-              <span className="font-extrabold text-sm">
-                {fmt(p.statementSelectedCodTotal.toFixed(2))} د.ع
-              </span>
-            </div>
-            <div>
-              <span className="text-muted-foreground block">الصافي المتوقع للتوريد</span>
-              <span className="font-extrabold text-sm text-[var(--sem-pos)]">
-                {p.statementFeeNeedsExplicit
-                  ? "يتطلب مطابقة الاستقطاع"
-                  : `${fmt(p.statementNetExpected.toFixed(2))} د.ع`}
-              </span>
-            </div>
-          </div>
-
-          {p.statementRows.length - p.statementSelectedRows.length > 0 && (
-            <p className="text-xs text-[var(--sem-warn)] font-bold">
-              يبقى معلقاً بذمة الشركة: {p.statementRows.length - p.statementSelectedRows.length} طرود (لم تُذكر بالكشف أو مؤجلة)
-            </p>
-          )}
-
-          {p.onStatementTenderChange && p.statementNetExpected.gt(0) && p.branchId != null && p.branchId > 0 && (
-            <DeliveryInboundTenderPicker
-              branchId={p.branchId}
-              sessionKey={p.tenderSessionKey ?? `stmt:${p.selectedPartyId}`}
-              due={p.statementNetExpected.toFixed(2)}
-              disabled={statementBusy}
-              value={tender}
-              onChange={p.onStatementTenderChange}
-            />
-          )}
-
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            <p className="flex-1 text-sm font-bold">
-              المبلغ المستلم:{" "}
-              {p.statementFeeNeedsExplicit
-                ? "يتطلب مطابقة الاستقطاع"
-                : `${fmt(p.statementNetExpected.toFixed(2))} د.ع`}
-            </p>
-            <Button
-              className="bg-[var(--sem-pos)] hover:bg-[var(--sem-pos)]/90 text-background px-6 font-bold"
-              disabled={
-                !p.canRecordCompanyStatement ||
-                p.companyStatementPending ||
-                ((!tender.ready ||
-                  !canReceiveSelectedTender ||
-                  p.statementFeeBlocked ||
-                  p.statementFeeNeedsExplicit ||
-                  p.statementFeeMismatch ||
-                  p.statementDeductionsNum.gt(p.statementSelectedCodTotal)) &&
-                  !p.hasPendingStatement) ||
-                (!p.statementNumber.trim() && !p.hasPendingStatement)
-              }
-              onClick={() => void p.onSubmitStatement()}
-            >
-              {p.companyStatementPending ? "جارٍ التوريد…" : "تسوية الكشف وتوريد الصافي"}
-            </Button>
-          </div>
-          {tender.problem && (
-            <p role="alert" className="text-xs font-bold text-destructive">
-              {tender.problem}
-            </p>
-          )}
-          {p.statementFeeBlocked && (
-            <p role="alert" className="text-sm font-bold text-destructive">
-              راجع قيود أجرة الشحنة وجهتها وفرعها وقاعدة العمولة قبل التوريد.
-            </p>
-          )}
-          {p.statementFeeNeedsExplicit && (
-            <p role="alert" className="text-sm font-bold text-destructive">
-              تعذرت مطابقة مصدر أجرة الشحنة تلقائياً؛ أدخل استقطاع الأجرة المثبت في كشف الشركة.
-            </p>
-          )}
-          {p.statementFeeMismatch && (
-            <p role="alert" className="text-sm font-bold text-destructive">
-              الاستقطاع لا يطابق أجور الشحنات المحددة؛ راجع الكشف.
-            </p>
-          )}
-          <p className="text-2xs leading-5 text-muted-foreground">
-            وسائل الاستلام المعتمدة: نقدي (إلى الدرج أو الخزينة) أو بطاقة (عبر جهاز الدفع المؤكد) أو تقسيم (نقدي + بطاقة).
-          </p>
-        </div>
+        <CompanyStatementSettlementCard
+          branchId={p.branchId}
+          selectedPartyId={p.selectedPartyId}
+          tenderSessionKey={p.tenderSessionKey}
+          selectedCount={p.statementSelectedRows.length}
+          remainingCount={remainingCount}
+          hasPendingStatement={p.hasPendingStatement}
+          companyStatementPending={p.companyStatementPending}
+          statementBusy={statementBusy}
+          canRecordCompanyStatement={p.canRecordCompanyStatement}
+          canReceiveSelectedTender={canReceiveSelectedTender}
+          statementFeeBlocked={p.statementFeeBlocked}
+          statementFeeNeedsExplicit={p.statementFeeNeedsExplicit}
+          deductionInvalid={deductionInvalid}
+          statementNumber={p.statementNumber}
+          statementSelectedCodTotal={p.statementSelectedCodTotal}
+          effectiveFees={effectiveFees}
+          statementNetExpected={p.statementNetExpected}
+          payoutFees={payoutFees}
+          hasPositiveNet={hasPositiveNet}
+          payRemainingFeesFromShift={payRemainingFeesFromShift}
+          onChangePayRemainingFeesFromShift={setPayRemainingFeesFromShift}
+          tender={tender}
+          onStatementTenderChange={p.onStatementTenderChange}
+          submitDescribedBy={submitDescribedBy}
+          onSubmitStatement={p.onSubmitStatement}
+        />
       )}
     </div>
   );

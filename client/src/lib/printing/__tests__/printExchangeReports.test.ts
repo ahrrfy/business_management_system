@@ -85,7 +85,7 @@ describe("مطبوعات وتقارير وحدة الصيرفة (A4 الرسمي
       expect(html).toContain("النقد الدولاري الفعلي حسب الفرع");
       expect(html).toContain("EX-001");
       expect(html).toContain("إيداع");
-      expect(html).toContain("طباعة / حفظ PDF");
+      expect(html).toContain("حفظ PDF");
       expect(html).toContain("طباعة المستند");
     });
   });
@@ -127,7 +127,7 @@ describe("مطبوعات وتقارير وحدة الصيرفة (A4 الرسمي
       expect(html).toContain("أرصدة الصيرفات ومكاتب التحويل");
       expect(html).toContain("صيرفة الرشيد");
       expect(html).toContain("صيرفة المنصور");
-      expect(html).toContain("portrait");
+      expect(html).toContain("landscape");
       expect(html).toContain("صافي التعرّض الموحّد");
     });
   });

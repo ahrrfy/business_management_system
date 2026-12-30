@@ -5,6 +5,7 @@
  * الجهاز يعيد إرسال مخزونه بعد كل انقطاع، وهذا مرغوب لا خطأ.
  * ========================================================================== */
 import { and, eq, gte, inArray, isNull, sql } from "drizzle-orm";
+import { appErrorMessage } from "@shared/errors";
 import {
   employees,
   hrAttendancePunches,
@@ -207,7 +208,7 @@ export async function mapDeviceUserToEmployee(
 
       if (employeeId != null) {
         const [employee] = await tx
-          .select({ branchId: employees.branchId })
+          .select({ branchId: employees.branchId, employmentStatus: employees.employmentStatus })
           .from(employees)
           .where(
             scope.branchId == null
@@ -217,6 +218,16 @@ export async function mapDeviceUserToEmployee(
           .for("update")
           .limit(1);
         if (!employee) throw new TRPCError({ code: "NOT_FOUND", message: "الموظف غير موجود" });
+        if (employee.employmentStatus === "terminated") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: "لا يمكن ربط موظف منتهي الخدمة بجهاز البصمة",
+              why: "الموظف يحمل حالة منتهي الخدمة (terminated) ولا يجوز تفعيل بصمة جديدة له",
+              doThis: "اختر موظفاً نشطاً أو أعد تعيينه رسمياً أولاً",
+            }),
+          });
+        }
         if (
           device.branchId == null ||
           employee.branchId == null ||
@@ -236,10 +247,11 @@ export async function mapDeviceUserToEmployee(
     // **صامتةً**. نفس علّة السطر أعلاه، على الطرف المقابل.
     const from = employeeId == null ? null : effectiveFrom || null;
     const [existing] = await tx
-      .select({ id: hrDeviceUsers.id })
+      .select({ id: hrDeviceUsers.id, employeeId: hrDeviceUsers.employeeId })
       .from(hrDeviceUsers)
       .where(and(eq(hrDeviceUsers.deviceId, deviceId), eq(hrDeviceUsers.enrollId, enrollId)))
       .limit(1);
+    const prevEmployeeId = existing?.employeeId != null ? Number(existing.employeeId) : null;
     if (existing) {
       await tx
         .update(hrDeviceUsers)
@@ -261,6 +273,20 @@ export async function mapDeviceUserToEmployee(
         );
       const cleared = (unlinkRes as unknown as [{ affectedRows?: number }])[0]?.affectedRows ?? 0;
       return Number(cleared);
+    }
+    if (prevEmployeeId != null && prevEmployeeId !== employeeId) {
+      await tx
+        .update(hrAttendancePunches)
+        .set({ employeeId: null })
+        .where(
+          and(
+            eq(hrAttendancePunches.deviceId, deviceId),
+            eq(hrAttendancePunches.enrollId, enrollId),
+            eq(hrAttendancePunches.employeeId, prevEmployeeId),
+            isNull(hrAttendancePunches.processedAt),
+            ...(from ? [gte(hrAttendancePunches.punchAt, `${from} 00:00:00`)] : []),
+          ),
+        );
     }
     const conds = [
       eq(hrAttendancePunches.deviceId, deviceId),

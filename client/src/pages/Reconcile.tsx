@@ -20,7 +20,9 @@ import {
   ChevronUp,
   ClipboardList,
   FileDown,
+  Printer,
 } from "lucide-react";
+import { printReportDoc } from "@/lib/printing/reportDoc";
 import { Link, useSearch } from "wouter";
 import { useEffect, useMemo, useState } from "react";
 import { DriftSection } from "@/components/reconcile/DriftSection";
@@ -90,7 +92,7 @@ export default function Reconcile() {
   const [reasonOpen, setReasonOpen] = useState(false);
   const [reasonText, setReasonText] = useState("");
   const me = trpc.auth.me.useQuery();
-  const isAdmin = me.data?.role === "admin";
+  const isAdmin = me.data?.role === "admin" || me.data?.isOwner === true;
   const branches = trpc.branches.list.useQuery(undefined, { enabled: isAdmin });
   // الفحص ثقيل نسبياً — لا يُطلَق إلا للمدير، وبلا إعادة جلب تلقائية.
   const recon = trpc.reports.reconcile.useQuery(
@@ -374,6 +376,49 @@ export default function Reconcile() {
               </span>
             )}
             <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!data}
+              onClick={() => {
+                if (!data) return;
+                const branchLabel = branchId
+                  ? (branches.data?.find((b) => b.id === Number(branchId))?.name ?? String(branchId))
+                  : "كل الفروع";
+                const rows = [
+                  { axis: "ذمم العملاء", count: String(data.customers.length), status: data.customers.length === 0 ? "متطابق" : "انحراف" },
+                  { axis: "ذمم الموردين", count: String(data.suppliers.length), status: data.suppliers.length === 0 ? "متطابق" : "انحراف" },
+                  { axis: "شركات التوصيل", count: String(data.delivery.length), status: data.delivery.length === 0 ? "متطابق" : "انحراف" },
+                  { axis: "أرصدة المخزون", count: String(data.inventory.length), status: data.inventory.length === 0 ? "متطابق" : "انحراف" },
+                  { axis: "حسابات الأستاذ", count: String(data.ledger.length), status: data.ledger.length === 0 ? "متطابق" : "انحراف" },
+                  { axis: "سطور يومية بلا حساب", count: String(data.journalOrphans?.length ?? 0), status: (data.journalOrphans?.length ?? 0) === 0 ? "متطابق" : "انحراف" },
+                  { axis: "وصولات استلام غير مفوترة", count: String(data.unbilledGoodsReceipts?.length ?? 0), status: (data.unbilledGoodsReceipts?.length ?? 0) === 0 ? "متطابق" : "انحراف" },
+                  { axis: "سلف وذمم الموظفين", count: String(data.employeeAdvances?.length ?? 0), status: (data.employeeAdvances?.length ?? 0) === 0 ? "متطابق" : "انحراف" },
+                ];
+                const driftCount = rows.reduce((acc, r) => acc + Number(r.count), 0);
+                printReportDoc({
+                  title: "تقرير تدقيق التوافق المالي",
+                  headerExtra: [
+                    { label: "شهر المطابقة", value: month },
+                    { label: "الفرع", value: branchLabel },
+                  ],
+                  columns: [
+                    { key: "axis", label: "المحور الرقابي" },
+                    { key: "count", label: "عدد الانحرافات", align: "center" },
+                    { key: "status", label: "الحالة", align: "center" },
+                  ],
+                  rows,
+                  summary: [{ label: "إجمالي الانحرافات المرصودة", value: `${driftCount} حالة`, large: true, bold: true, currency: false }],
+                  signatures: [{ label: "معدّ التدقيق / المحاسب" }, { label: "اعتماد الإدارة" }],
+                });
+              }}
+              className="inline-flex items-center gap-1.5"
+            >
+              <Printer aria-hidden className="size-3.5" />
+              طباعة A4
+            </Button>
+            <Button
+              type="button"
               variant="outline"
               size="sm"
               disabled={!data}

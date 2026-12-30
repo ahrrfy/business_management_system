@@ -243,7 +243,7 @@ export async function loadRefundCaps(
         AND ${receipts.approvalStatus} = 'APPROVED'
         AND NOT EXISTS (
           SELECT 1 FROM accountingEntries ae
-          WHERE ae.receiptId = ${receipts.id} AND ae.entryType = 'DELIVERY_FEE_HELD'
+          WHERE ae.receiptId = ${receipts.id} AND ae.entryType IN ('DELIVERY_FEE_HELD', 'DELIVERY_FEE')
         )
         AND COALESCE(${receipts.referenceNumber}, '') NOT LIKE 'DLV-EXTRA-REFUND-%'${excludeChargeReceiptsClause}${lockClause}
     `),
@@ -515,7 +515,7 @@ export async function loadRefundCapsByInvoiceIds(
         AND ${receipts.approvalStatus} = 'APPROVED'
         AND NOT EXISTS (
           SELECT 1 FROM accountingEntries ae
-          WHERE ae.receiptId = ${receipts.id} AND ae.entryType = 'DELIVERY_FEE_HELD'
+          WHERE ae.receiptId = ${receipts.id} AND ae.entryType IN ('DELIVERY_FEE_HELD', 'DELIVERY_FEE')
         )
         AND COALESCE(${receipts.referenceNumber}, '') NOT LIKE 'DLV-EXTRA-REFUND-%'${excludeChargeReceiptsClause}
       GROUP BY ${receipts.invoiceId}, ${receipts.paymentMethod}, ${receipts.direction}, ${receipts.shiftId}

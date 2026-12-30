@@ -395,6 +395,7 @@ export default function ZakatSadaqahHub() {
           canPrepareRun={canPrepareRun}
           canApproveRun={canApproveRun}
           canDisburseRun={canDisburseRun}
+          isOwner={meQuery.data?.isOwner === true}
           onRequestDisburse={setDisburseTarget}
         />
       )}

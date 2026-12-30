@@ -97,8 +97,9 @@ describe("companyProfileService — خدمة هوية المنشأة", () => {
     expect(profile.name).toBe(COMPANY_IDENTITY.name);
     expect(profile.tradeName).toBe(COMPANY_IDENTITY.sub);
     expect(profile.shortName).toBe(COMPANY_IDENTITY.short);
-    expect(profile.taxNumber).toBe(COMPANY_IDENTITY.taxId);
-    expect(profile.commercialRegistry).toBe(COMPANY_IDENTITY.commercialRegistry);
+    expect(profile.taxNumber).toBeNull();
+    expect(profile.commercialRegistry).toBeNull();
+    expect(profile.chamberLicense).toBeNull();
     expect(profile.address).toBe(COMPANY_IDENTITY.address);
     expect(profile.phones.length).toBeGreaterThan(0);
     expect(profile.logoUrl).toBeNull();
@@ -203,7 +204,8 @@ describe("companyProfileService — خدمة هوية المنشأة", () => {
     expect(profile.id).toBe(1);
     expect(profile.name).toBe(COMPANY_IDENTITY.name);
     expect(profile.tradeName).toBe(COMPANY_IDENTITY.sub);
-    expect(profile.taxNumber).toBe(COMPANY_IDENTITY.taxId);
+    expect(profile.taxNumber).toBeNull();
+    expect(profile.commercialRegistry).toBeNull();
     expect(profile.phones.length).toBeGreaterThan(0);
   });
 

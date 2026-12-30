@@ -327,6 +327,13 @@ export async function runThreeWayMatchInTx(
             input.supplierInvoiceId,
           ),
           inArray(supplierInvoices.status, ["MATCHED", "POSTED"]),
+          ne(supplierInvoiceMatchRuns.outcome, "HOLD"),
+          sql`${supplierInvoiceMatchRuns.runNo} = (
+            SELECT MAX(latestRun.runNo)
+            FROM supplierInvoiceMatchRuns latestRun
+            WHERE latestRun.supplierInvoiceId = ${supplierInvoiceMatchRuns.supplierInvoiceId}
+              AND latestRun.outcome <> 'HOLD'
+          )`,
         ),
       )
       .groupBy(supplierInvoiceMatchAllocations.goodsReceiptItemId)

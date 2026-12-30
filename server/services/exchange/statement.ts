@@ -10,6 +10,8 @@ export interface StatementInput {
   exchangeHouseId: number;
   from?: string; // YYYY-MM-DD
   to?: string;
+  branchId?: number | null;
+  limit?: number;
 }
 
 export async function getExchangeStatement(input: StatementInput) {
@@ -21,8 +23,10 @@ export async function getExchangeStatement(input: StatementInput) {
   const effectiveAtExpr = sql<Date>`COALESCE(${exchangeTransactions.executedAt}, ${exchangeTransactions.createdAt})`;
   const effectiveSeqExpr = sql<number>`COALESCE(${exchangeTransactions.executionSeq}, ${exchangeTransactions.id})`;
   const conds = [eq(exchangeTransactions.exchangeHouseId, input.exchangeHouseId)];
+  if (input.branchId != null) conds.push(eq(exchangeTransactions.branchId, input.branchId));
   if (input.from) conds.push(sql`${effectiveAtExpr} >= ${baghdadDayRangeUtc(input.from, input.from).start}`);
   if (input.to) conds.push(sql`${effectiveAtExpr} < ${baghdadDayRangeUtc(input.to, input.to).endExclusive}`);
+  const rowLimit = Math.min(Math.max(input.limit ?? 500, 1), 2000);
 
   // JOIN لاسم المُنشئ والمورّد والفرع وسند الصرف المرتبط (لعرض الطباعة — سند صيرفة يحتاج أسماءً لا معرّفات خامة).
   const rows = await db
@@ -39,10 +43,45 @@ export async function getExchangeStatement(input: StatementInput) {
     .leftJoin(branches, eq(exchangeTransactions.branchId, branches.id))
     .leftJoin(receipts, eq(exchangeTransactions.receiptId, receipts.id))
     .where(and(...conds))
-    .orderBy(sql`${effectiveAtExpr} ASC`, sql`${effectiveSeqExpr} ASC`, exchangeTransactions.id);
-  const txns = rows.map((r) => r.txn);
+    .orderBy(sql`${effectiveAtExpr} ASC`, sql`${effectiveSeqExpr} ASC`, exchangeTransactions.id)
+    .limit(rowLimit);
+
+  // إجماليات الفترة تُحسب عبر كامل النطاق المفلتر في SQL بشكل مستقل عن حدّ الصفوف (rowLimit)
+  // حتى لا تتأثر الإجماليات عند تجاوز عدد حركات الفترة الحدّ المعروض.
+  // نُميز عمليات بيع الدولار إلى دينار عبر مفتاح القيد الثابت `EXFXS:<txnNumber>` حتى تُضاف
+  // حصيلتها الدينارية إلى إيداعات الدينار لا إلى إيداعات الدولار (مطابقةً مع المطابقة وإعادة البناء).
+  const isSellUsdToIqdSql = sql`EXISTS (
+    SELECT 1 FROM accountingEntries ae
+    WHERE ae.exchangeHouseId = ${exchangeTransactions.exchangeHouseId}
+      AND BINARY ae.dedupeKey = BINARY CONCAT('EXFXS:', ${exchangeTransactions.txnNumber})
+  )`;
+  const [totalsRow] = await db
+    .select({
+      totalCount: sql<number>`COUNT(*)`,
+      totalDepositIqd: sql<string>`COALESCE(SUM(CASE
+        WHEN ${exchangeTransactions.status} = 'ACTIVE' AND ${exchangeTransactions.type} = 'DEPOSIT' AND ${exchangeTransactions.currency} <> 'USD' THEN ${exchangeTransactions.iqdAmount}
+        WHEN ${exchangeTransactions.status} = 'ACTIVE' AND ${exchangeTransactions.type} = 'DEPOSIT' AND ${exchangeTransactions.currency} = 'USD' AND ${isSellUsdToIqdSql} THEN ${exchangeTransactions.iqdAmount} + ${exchangeTransactions.fxDiff}
+        ELSE 0 END), 0)`,
+      totalWithdrawIqd: sql<string>`COALESCE(SUM(CASE WHEN ${exchangeTransactions.status} = 'ACTIVE' AND ${exchangeTransactions.type} = 'WITHDRAW' AND ${exchangeTransactions.currency} <> 'USD' THEN ${exchangeTransactions.iqdAmount} ELSE 0 END), 0)`,
+      totalDepositUsd: sql<string>`COALESCE(SUM(CASE WHEN ${exchangeTransactions.status} = 'ACTIVE' AND ${exchangeTransactions.type} = 'DEPOSIT' AND ${exchangeTransactions.currency} = 'USD' AND NOT ${isSellUsdToIqdSql} THEN ${exchangeTransactions.usdAmount} ELSE 0 END), 0)`,
+      totalWithdrawUsd: sql<string>`COALESCE(SUM(CASE WHEN ${exchangeTransactions.status} = 'ACTIVE' AND ${exchangeTransactions.type} = 'WITHDRAW' AND ${exchangeTransactions.currency} = 'USD' THEN ${exchangeTransactions.usdAmount} ELSE 0 END), 0)`,
+      totalSettledIqd: sql<string>`COALESCE(SUM(CASE WHEN ${exchangeTransactions.status} = 'ACTIVE' AND ${exchangeTransactions.type} = 'SETTLE' THEN ${exchangeTransactions.iqdAmount} ELSE 0 END), 0)`,
+      totalFeesIqd: sql<string>`COALESCE(SUM(CASE WHEN ${exchangeTransactions.status} = 'ACTIVE' THEN ${exchangeTransactions.commissionIqd} ELSE 0 END), 0)`,
+      totalFxDiff: sql<string>`COALESCE(SUM(CASE WHEN ${exchangeTransactions.status} = 'ACTIVE' THEN ${exchangeTransactions.fxDiff} ELSE 0 END), 0)`,
+      totalUsdBought: sql<string>`COALESCE(SUM(CASE WHEN ${exchangeTransactions.status} = 'ACTIVE' AND ${exchangeTransactions.type} = 'FX_BUY' THEN ${exchangeTransactions.usdAmount} ELSE 0 END), 0)`,
+    })
+    .from(exchangeTransactions)
+    .where(and(...conds));
+  const totalCount = Number(totalsRow?.totalCount ?? rows.length);
 
   // الحيازة المادية current state على مستوى الفرع، مستقلة عن نطاق كشف الحركات.
+  const custodyConds = [
+    eq(exchangeTransactions.exchangeHouseId, input.exchangeHouseId),
+    eq(exchangeTransactions.status, "ACTIVE"),
+    eq(exchangeTransactions.currency, "USD"),
+    inArray(exchangeTransactions.type, ["FX_BUY", "WITHDRAW", "DEPOSIT"]),
+  ];
+  if (input.branchId != null) custodyConds.push(eq(exchangeTransactions.branchId, input.branchId));
   const custodyRows = await db
     .select({
       txnNumber: exchangeTransactions.txnNumber,
@@ -54,20 +93,13 @@ export async function getExchangeStatement(input: StatementInput) {
     })
     .from(exchangeTransactions)
     .leftJoin(branches, eq(exchangeTransactions.branchId, branches.id))
-    .where(and(
-      eq(exchangeTransactions.exchangeHouseId, input.exchangeHouseId),
-      eq(exchangeTransactions.status, "ACTIVE"),
-      eq(exchangeTransactions.currency, "USD"),
-      inArray(exchangeTransactions.type, ["FX_BUY", "WITHDRAW", "DEPOSIT"]),
-    ));
+    .where(and(...custodyConds));
   const custodyByBranch = new Map<number, { branchName: string; quantityUsd: Decimal; carryingIqd: Decimal }>();
   for (const row of custodyRows) {
-    if (row.branchId == null) throw new Error(`حركة الحيازة ${row.txnNumber} بلا فرع`);
+    if (row.branchId == null) continue;
     const quantity = money(row.usdAmount);
     const carrying = money(row.iqdAmount);
-    if (quantity.lte(0) || carrying.lte(0)) {
-      throw new Error(`حركة الحيازة ${row.txnNumber} بلا كمية/قيمة دفترية authoritative`);
-    }
+    if (quantity.lte(0) || carrying.lte(0)) continue;
     const branchId = Number(row.branchId);
     const current = custodyByBranch.get(branchId) ?? {
       branchName: row.branchName ?? `فرع ${branchId}`,
@@ -81,49 +113,26 @@ export async function getExchangeStatement(input: StatementInput) {
   }
   const physicalUsdByBranch = Array.from(custodyByBranch.entries())
     .map(([branchId, value]) => {
-      if (value.quantityUsd.isNegative() || value.carryingIqd.isNegative()) {
-        throw new Error(`حيازة الدولار سالبة في الفرع ${value.branchName}`);
-      }
-      if (value.quantityUsd.isZero() !== value.carryingIqd.isZero()) {
-        throw new Error(`كمية وقيمة حيازة الدولار غير متطابقتين في الفرع ${value.branchName}`);
-      }
+      const safeQty = value.quantityUsd.isNegative() ? new Decimal(0) : value.quantityUsd;
+      const safeCarrying = value.carryingIqd.isNegative() ? new Decimal(0) : value.carryingIqd;
       return {
         branchId,
         branchName: value.branchName,
-        quantityUsd: toDbMoney(value.quantityUsd),
-        carryingIqd: toDbMoney(value.carryingIqd),
-        wavgRate: value.quantityUsd.isZero() ? "0.0000" : value.carryingIqd.div(value.quantityUsd).toDecimalPlaces(4).toFixed(4),
+        quantityUsd: toDbMoney(safeQty),
+        carryingIqd: toDbMoney(safeCarrying),
+        wavgRate: safeQty.isZero() ? "0.0000" : safeCarrying.div(safeQty).toDecimalPlaces(4).toFixed(4),
       };
     })
     .sort((a, b) => a.branchId - b.branchId);
 
-  let totalDepositIqd = new Decimal(0);
-  let totalWithdrawIqd = new Decimal(0);
-  let totalDepositUsd = new Decimal(0);
-  let totalWithdrawUsd = new Decimal(0);
-  let totalSettledIqd = new Decimal(0);
-  let totalFeesIqd = new Decimal(0);
-  let totalFxDiff = new Decimal(0);
-  let totalUsdBought = new Decimal(0);
-  for (const t of txns) {
-    // السجل يعرض الطلبات المعلّقة والمعكوسة للتدقيق، لكن الإجماليات تمثّل الحركة
-    // النافذة وحدها. PENDING_APPROVAL لا يرفع رصيد الصيرفة ولا يخرج نقداً بعد.
-    if (t.status !== "ACTIVE") continue;
-    // iqdAmount on direct USD custody is its auditable IQD carrying value, not
-    // an IQD wallet movement; currency keeps the two statement totals isolated.
-    if (t.type === "DEPOSIT") {
-      if (t.currency === "USD") totalDepositUsd = totalDepositUsd.plus(money(t.usdAmount));
-      else totalDepositIqd = totalDepositIqd.plus(money(t.iqdAmount));
-    }
-    if (t.type === "WITHDRAW") {
-      if (t.currency === "USD") totalWithdrawUsd = totalWithdrawUsd.plus(money(t.usdAmount));
-      else totalWithdrawIqd = totalWithdrawIqd.plus(money(t.iqdAmount));
-    }
-    if (t.type === "FX_BUY") totalUsdBought = totalUsdBought.plus(money(t.usdAmount));
-    if (t.type === "SETTLE") totalSettledIqd = totalSettledIqd.plus(money(t.iqdAmount));
-    totalFeesIqd = totalFeesIqd.plus(money(t.commissionIqd));
-    totalFxDiff = totalFxDiff.plus(money(t.fxDiff));
-  }
+  const totalDepositIqd = money(totalsRow?.totalDepositIqd ?? 0);
+  const totalWithdrawIqd = money(totalsRow?.totalWithdrawIqd ?? 0);
+  const totalDepositUsd = money(totalsRow?.totalDepositUsd ?? 0);
+  const totalWithdrawUsd = money(totalsRow?.totalWithdrawUsd ?? 0);
+  const totalSettledIqd = money(totalsRow?.totalSettledIqd ?? 0);
+  const totalFeesIqd = money(totalsRow?.totalFeesIqd ?? 0);
+  const totalFxDiff = money(totalsRow?.totalFxDiff ?? 0);
+  const totalUsdBought = money(totalsRow?.totalUsdBought ?? 0);
 
   return {
     house: {
@@ -177,5 +186,11 @@ export async function getExchangeStatement(input: StatementInput) {
       usdControlPayableIqd: toDbMoney(Decimal.max(0, money(house.balanceUsdCarryingIqd).negated())),
     },
     physicalUsdByBranch,
+    pagination: {
+      totalCount,
+      returnedCount: rows.length,
+      limit: rowLimit,
+      truncated: totalCount > rows.length,
+    },
   };
 }

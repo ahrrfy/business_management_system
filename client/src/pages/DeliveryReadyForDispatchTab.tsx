@@ -551,13 +551,41 @@ export function DeliveryReadyForDispatchTab() {
                   }
                 }
               }
+              const effectiveFeeCollection =
+                r.feeCollection ?? ord.deliveryFeeCollection ?? "COURIER";
+              const preHeldFeeDec = D(
+                (ord as ReadyOrder & { heldDeliveryFee?: string | number | null }).heldDeliveryFee ?? 0,
+              );
+              const collectedAtDispatchDec =
+                "collectedFee" in r && (r as { collectedFee?: string | number | null }).collectedFee != null
+                  ? D((r as { collectedFee?: string | number | null }).collectedFee ?? 0)
+                  : D(0);
+              const totalHeldFeeDec = preHeldFeeDec.plus(collectedAtDispatchDec);
+              const resolvedHeldFee =
+                "heldDeliveryFee" in r &&
+                (r as { heldDeliveryFee?: string | number | null }).heldDeliveryFee != null
+                  ? (r as { heldDeliveryFee?: string | number | null }).heldDeliveryFee
+                  : totalHeldFeeDec.gt(0)
+                    ? totalHeldFeeDec.toFixed(2)
+                    : (ord as ReadyOrder & { heldDeliveryFee?: string | number | null }).heldDeliveryFee ?? null;
               const dispatchedOrder = {
                 ...ord,
                 customerName: "recipientName" in r ? r.recipientName ?? null : (recipientName || ord.customerName),
                 customerPhone: "recipientPhone" in r ? r.recipientPhone ?? null : (recipientPhone || ord.deliveryPhone || ord.customerPhone),
                 deliveryAddress: "deliveryAddress" in r ? r.deliveryAddress ?? null : (deliveryAddress || ord.deliveryAddress),
+                deliveryGovernorate:
+                  governorate ||
+                  (ord as ReadyOrder & { deliveryGovernorate?: string | null }).deliveryGovernorate ||
+                  null,
                 deliveryCost: r.deliveryFee,
-                deliveryFeeCollection: r.feeCollection ?? ord.deliveryFeeCollection ?? "COURIER",
+                deliveryFeeCollection: effectiveFeeCollection,
+                deliveryFree:
+                  (ord as ReadyOrder & { deliveryFree?: boolean | null }).deliveryFree ??
+                  ("deliveryFree" in r
+                    ? (r as { deliveryFree?: boolean | null }).deliveryFree
+                    : null),
+                heldDeliveryFee: resolvedHeldFee,
+                collectCreditOnDelivery,
               };
               void printReadyOrderLabel(dispatchedOrder, { partyName: party?.name ?? null, trackingNumber: r.consignmentNumber, cod: r.codAmount, externalTrackingRef: externalTrackingRef || undefined, into: labelWin });
               printDeliverySlip(dispatchedOrder, party, { ...r, sourceType: r.sourceType ?? ord.sourceType, sourceId: r.sourceId ?? ord.id, feeCollection: dispatchedOrder.deliveryFeeCollection, externalTrackingRef: externalTrackingRef || undefined }, ...(slipWin ? [{ into: slipWin }] : []));

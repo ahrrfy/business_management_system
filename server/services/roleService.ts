@@ -400,9 +400,17 @@ export async function updateRole(input: UpdateRoleInput, _actor: Actor) {
       .map((user) => user.id);
     if (affectedUserIds.length) {
       const now = new Date();
+      const nextBaseRole = input.baseRole ?? existing.baseRole;
+      const baseRoleChanged = input.baseRole != null && input.baseRole !== existing.baseRole;
+      const revokedManagerCredentials =
+        baseRoleChanged && nextBaseRole !== "manager" && nextBaseRole !== "admin";
       await tx
         .update(users)
-        .set({ sessionsValidFrom: now })
+        .set({
+          sessionsValidFrom: now,
+          ...(baseRoleChanged ? { role: nextBaseRole } : {}),
+          ...(revokedManagerCredentials ? { pinHash: null, badgeBarcode: null } : {}),
+        })
         .where(inArray(users.id, affectedUserIds));
       await tx
         .update(userSessions)

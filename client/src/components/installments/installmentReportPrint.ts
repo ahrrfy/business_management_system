@@ -1,6 +1,6 @@
 import { printReportDoc } from "@/lib/printing/reportDoc";
 import { fmt, D } from "@/lib/money";
-import { fmtDate } from "@/lib/date";
+import { fmtBaghdadDate, fmtBaghdadDateTime } from "@/lib/date";
 import type { DueRow, PlanDetail } from "./installmentTypes";
 import { LINE_STATUS_AR } from "./installmentTypes";
 
@@ -29,7 +29,7 @@ export function printDueSoonReport(
   return printFn({
     title: `طابور تحصيل الأقساط المستحقة — خلال ${days} يوماً`,
     orientation: "landscape",
-    docDate: fmtDate(new Date()),
+    docDate: fmtBaghdadDateTime(new Date()),
     headerExtra: [
       { label: "عدد الأقساط", value: String(rows.length) },
       { label: "الأقساط المتأخرة", value: String(overdueCount) },
@@ -47,7 +47,7 @@ export function printDueSoonReport(
       customer: r.customerName,
       phone: r.customerPhone ?? "—",
       planSeq: `خطة #${r.planId} (قسط ${r.seq})`,
-      dueDate: r.dueDate,
+      dueDate: fmtBaghdadDate(r.dueDate),
       overdue: [r.reconciliationRequired ? "تحتاج مطابقة" : null, r.pendingApproval ? "بانتظار اعتماد السند" : null].filter(Boolean).join(" — ")
         || (r.daysOverdue > 0 ? `متأخر ${r.daysOverdue} يوماً` : "في الموعد"),
       amount: `${fmt(r.remainingAmount)} د.ع`,
@@ -76,7 +76,7 @@ export function printPlanScheduleReport(
   return printFn({
     title: `جدول سداد خطة الأقساط #${plan.id}`,
     orientation: "landscape",
-    docDate: fmtDate(new Date()),
+    docDate: fmtBaghdadDateTime(new Date()),
     headerExtra: [
       { label: "العميل", value: plan.customerName },
       { label: "إجمالي الخطة", value: `${fmt(plan.totalAmount)} د.ع` },
@@ -99,7 +99,7 @@ export function printPlanScheduleReport(
     ],
     rows: (plan.lines ?? []).map((l) => ({
       seq: `القسط ${l.seq}`,
-      dueDate: l.dueDate,
+      dueDate: fmtBaghdadDate(l.dueDate),
       amount: fmt(l.amount), paid: fmt(l.paidAmount), remaining: fmt(l.remainingAmount),
       kind: l.kind === "CHECK" ? `صك ${l.checkNumber ?? ""}` : "نقدي",
       status: l.reconciliationRequired ? "تحتاج مطابقة" : l.pendingApproval ? "بانتظار الاعتماد" : LINE_STATUS_AR[l.status]?.label ?? l.status,

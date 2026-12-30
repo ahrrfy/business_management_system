@@ -9,6 +9,9 @@ import {
   users,
 } from "../../../drizzle/schema";
 import { escLike } from "../../lib/sqlLike";
+import { phoneSuffix10 } from "../../lib/phone";
+import { normalizeSearchText } from "@shared/searchNormalize";
+import { baghdadToday } from "../businessDay";
 import { money, round2, toDateStr, toDbMoney } from "../money";
 import { requireDb, type Actor } from "../tx";
 import { leadConditions } from "./leads";
@@ -42,7 +45,7 @@ export async function getSalesPipelineDashboard(scope: PipelineReadScope) {
   const db = requireDb();
   const leadWhere = leadConditions({}, scope);
   const opportunityWhere = opportunityConditions({}, scope);
-  const today = toDateStr();
+  const today = baghdadToday();
   const horizon = new Date(`${today}T00:00:00.000Z`);
   horizon.setUTCDate(horizon.getUTCDate() + 30);
   const horizonDate = toDateStr(horizon);
@@ -175,19 +178,45 @@ export async function getSalesPipelineOptions(
           .where(
             and(
               eq(users.isActive, true),
-              eq(users.branchId, branchId),
+              or(
+                eq(users.branchId, branchId),
+                and(
+                  isNull(users.branchId),
+                  or(eq(users.role, "admin"), eq(users.isOwner, true)),
+                ),
+              ),
               isPipelineSupervisor(actor)
                 ? undefined
                 : eq(users.id, actor.userId),
             ),
           )
           .orderBy(asc(users.name));
+  const rawSearch = filters?.search?.trim() ?? "";
+  const normSearch = rawSearch ? normalizeSearchText(rawSearch) : "";
+  const phoneSuffix = rawSearch ? phoneSuffix10(rawSearch) : null;
   const customerMatchFilter = and(
     eq(customers.isActive, true),
+    isNull(customers.deletedAt),
     searchPattern
       ? or(
           like(customers.name, searchPattern),
+          normSearch ? like(customers.searchNorm, `%${escLike(normSearch)}%`) : undefined,
           like(customers.phone, searchPattern),
+          like(customers.phone2, searchPattern),
+          like(customers.phone3, searchPattern),
+          like(customers.whatsapp, searchPattern),
+          phoneSuffix
+            ? sql`RIGHT(REGEXP_REPLACE(COALESCE(${customers.phone}, ''), '[^0-9]', ''), 10) = ${phoneSuffix}`
+            : undefined,
+          phoneSuffix
+            ? sql`RIGHT(REGEXP_REPLACE(COALESCE(${customers.phone2}, ''), '[^0-9]', ''), 10) = ${phoneSuffix}`
+            : undefined,
+          phoneSuffix
+            ? sql`RIGHT(REGEXP_REPLACE(COALESCE(${customers.phone3}, ''), '[^0-9]', ''), 10) = ${phoneSuffix}`
+            : undefined,
+          phoneSuffix
+            ? sql`RIGHT(REGEXP_REPLACE(COALESCE(${customers.whatsapp}, ''), '[^0-9]', ''), 10) = ${phoneSuffix}`
+            : undefined,
           numericSearchId != null ? eq(customers.id, numericSearchId) : undefined,
         )
       : undefined,
@@ -276,7 +305,10 @@ export async function getSalesPipelineOptions(
             "PARTIALLY_PAID",
           ]),
           scopedOwnerId != null
-            ? eq(invoices.createdBy, scopedOwnerId)
+            ? or(
+                eq(invoices.salesRepId, scopedOwnerId),
+                eq(invoices.createdBy, scopedOwnerId),
+              )
             : undefined,
         );
   const invoiceFiltered =

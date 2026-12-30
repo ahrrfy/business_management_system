@@ -25,7 +25,7 @@ function blocked(why: string): never {
   }) });
 }
 
-export type SettlementOptions = { captureConfirmed: true; refundMethod: DigitalRefundMethod; regularDisposition: "SELL" | "RELEASE"; recovery?: { postingShiftId: number; cashCustodyReceiptId?: number; reason: string } };
+export type SettlementOptions = { captureConfirmed: true; refundMethod: "CASH" | "CARD"; regularDisposition: "SELL" | "RELEASE"; recovery?: { postingShiftId?: number | null; cashCustodyReceiptId?: number; reason: string } };
 
 async function quotedAllocation(tx: Tx, intent: typeof digitalSaleIntents.$inferSelect,
   details: (typeof digitalSaleIntentItems.$inferSelect)[], issued: (typeof digitalSaleIntentItems.$inferSelect)[], regularDisposition: SettlementOptions["regularDisposition"]) {
@@ -77,12 +77,17 @@ export async function requestDigitalSettlement(tx: Tx, intent: typeof digitalSal
     if (previous.collectionReceiptId != null || refund) blocked("تسوية القبض أو إثبات رده محفوظان؛ أكمل القرار الأصلي دون تغييره");
     await tx.delete(digitalIntentSettlements).where(eq(digitalIntentSettlements.id, previous.id));
   }
-  const [originalShift] = await tx.select().from(shifts).where(eq(shifts.id, Number(intent.shiftId))).for("update").limit(1);
-  if (originalShift?.status !== "OPEN") {
-    if (!intent.checkoutSnapshot?.unadmittedCapture || !options.recovery || !money(amounts.saleAmount).isZero() || options.regularDisposition !== "RELEASE") blocked("الوردية الأصلية مغلقة؛ حدّد وردية استدراك مفتوحة ودليل عهدة النقد لرد القبض غير المقبول");
-    const recovery={...options.recovery,reason:options.recovery.reason.trim(),requestedBy:actor.userId};
+  const [originalShift] = intent.shiftId != null
+    ? await tx.select().from(shifts).where(eq(shifts.id, Number(intent.shiftId))).for("update").limit(1)
+    : [];
+  if (intent.shiftId != null && originalShift?.status !== "OPEN") {
+    if (!options.recovery) blocked("الوردية الأصلية مغلقة؛ حدّد وردية استدراك مفتوحة بالفرع أو التسوية عبر البطاقة/الخزينة مع سبب الاستدراك");
+    const recovery={...options.recovery,postingShiftId:options.recovery.postingShiftId ?? null,reason:options.recovery.reason.trim(),requestedBy:actor.userId};
     if (recovery.reason.length<5) blocked("سبب الاستدراك مطلوب");
     await validateRecoveryContext(tx,intent,recovery,amounts.capturedAmount);
+    if (!intent.checkoutSnapshot) {
+      blocked("لقطة البيع الأصلية غير متوفرة لحفظ سياق الاستدراك — راجع سجل النية قبل المتابعة");
+    }
     await tx.update(digitalSaleIntents).set({checkoutSnapshot:{...intent.checkoutSnapshot,captureRecovery:recovery}}).where(eq(digitalSaleIntents.id,intent.id));
     await logAuditTx(
       tx,
@@ -128,14 +133,16 @@ export async function materializeDigitalCapture(tx: Tx, intent: typeof digitalSa
       blocked("تخصيص سابق لا يطابق صافي الفاتورة. لا تنفذ رداً آخر؛ احتفظ بالإثبات وطابق فرق التسوية مع الحسابات");
     }
   }
-  const [shift] = await tx.select().from(shifts).where(eq(shifts.id, Number(intent.shiftId))).for("update").limit(1);
-  if (!shift || shift.branchId !== intent.branchId) blocked("الوردية الأصلية لا تخص الفرع");
-  let postingShiftId=Number(intent.shiftId);
-  if (shift.status !== "OPEN") {
+  const [shift] = intent.shiftId != null
+    ? await tx.select().from(shifts).where(eq(shifts.id, Number(intent.shiftId))).for("update").limit(1)
+    : [];
+  if (intent.shiftId != null && (!shift || shift.branchId !== intent.branchId)) blocked("الوردية الأصلية لا تخص الفرع");
+  let postingShiftId: number | null = intent.shiftId != null ? Number(intent.shiftId) : null;
+  if (intent.shiftId != null && shift!.status !== "OPEN") {
     const recovery=intent.checkoutSnapshot?.captureRecovery;
-    if (!intent.checkoutSnapshot?.unadmittedCapture || !recovery || !money(settlement.saleAmount).isZero()) blocked("الوردية الأصلية مغلقة؛ يلزم استدراك موثق في فترة مفتوحة ولا يُعدّل إقفال الأصل");
+    if (!recovery) blocked("الوردية الأصلية مغلقة؛ يلزم استدراك موثق في فترة مفتوحة ولا يُعدّل إقفال الأصل");
     await validateRecoveryContext(tx,intent,recovery,settlement.capturedAmount);
-    postingShiftId=recovery.postingShiftId;
+    postingShiftId=recovery.postingShiftId ?? null;
     if (intent.paymentMethod==="CASH") {
       const receiptId=recovery.cashCustodyReceiptId!;
       await tx.update(digitalIntentSettlements).set({collectionReceiptId:receiptId,approvedBy}).where(eq(digitalIntentSettlements.id,settlement.id));
@@ -193,9 +200,11 @@ export async function completeDigitalSettlement(tx: Tx, intentId: number, invoic
 
 async function validateRecoveryContext(tx:Tx,intent:typeof digitalSaleIntents.$inferSelect,
   recovery:NonNullable<NonNullable<typeof intent.checkoutSnapshot>["captureRecovery"]>,amount:string) {
-  const [posting]=await tx.select().from(shifts).where(eq(shifts.id,recovery.postingShiftId)).for("update").limit(1);
-  if(!posting || posting.status!=="OPEN" || posting.branchId!==intent.branchId || posting.userId!==recovery.requestedBy || posting.id===intent.shiftId)
-    blocked("اختر وردية مفتوحة لمنشئ طلب الاستدراك في الفرع نفسه؛ لا يتغير إقفال الأصل");
+  if (recovery.postingShiftId != null) {
+    const [posting]=await tx.select().from(shifts).where(eq(shifts.id,recovery.postingShiftId)).for("update").limit(1);
+    if(!posting || posting.status!=="OPEN" || posting.branchId!==intent.branchId || posting.id===intent.shiftId)
+      blocked("اختر وردية مفتوحة في الفرع نفسه للاستدراك؛ لا يتغير إقفال الوردية الأصلية");
+  }
   if(intent.paymentMethod==="CARD") {
     if(recovery.cashCustodyReceiptId)blocked("قبض البنك لا يربط بعهدة نقدية");
     return;

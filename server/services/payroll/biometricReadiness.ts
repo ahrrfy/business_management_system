@@ -95,7 +95,7 @@ export async function getBiometricPayrollReadiness(
   }
   const [punchCounts] = await db
     .select({
-      pending: sql<string>`COALESCE(SUM(CASE WHEN ${hrAttendancePunches.processedAt} IS NULL THEN 1 ELSE 0 END), 0)`,
+      pending: sql<string>`COALESCE(SUM(CASE WHEN ${hrAttendancePunches.processedAt} IS NULL AND (${employees.id} IS NULL OR ${employees.attendanceExempt} = FALSE) THEN 1 ELSE 0 END), 0)`,
       unmapped: sql<string>`COALESCE(SUM(CASE WHEN ${hrAttendancePunches.employeeId} IS NULL THEN 1 ELSE 0 END), 0)`,
     })
     .from(hrAttendancePunches)
@@ -108,10 +108,11 @@ export async function getBiometricPayrollReadiness(
   const pendingPunchesCount = Number(punchCounts?.pending ?? 0);
   const unmappedPunchesCount = Number(punchCounts?.unmapped ?? 0);
 
-  // 3. عدد الأيام المفتوحة (دخول بلا انصراف) في الشهر المستهدف
+  // 3. عدد الأيام المفتوحة (دخول بلا انصراف) في الشهر المستهدف (باستثناء المعفين من البصمة)
   const openConditions = [
     gte(attendance.attendanceDate, fromDate),
     lt(attendance.attendanceDate, untilDate),
+    eq(employees.attendanceExempt, false),
     inArray(attendance.status, ["PRESENT", "LATE"]),
     or(
       and(isNotNull(attendance.checkIn), isNull(attendance.checkOut)),

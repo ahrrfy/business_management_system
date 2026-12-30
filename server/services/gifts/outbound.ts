@@ -8,12 +8,22 @@ import Decimal from "decimal.js";
 import { and, eq, inArray } from "drizzle-orm";
 import { branches, customers, giftCampaigns, giftVoucherLines, giftVouchers, products, productVariants } from "../../../drizzle/schema";
 import { appErrorMessage } from "@shared/errors";
+import { canIssueDigitalGiftOrExpense, type PermissionMap } from "@shared/permissions";
 import type { Tx } from "../../db";
 import { extractInsertId } from "../../lib/insertId";
 import { applyMovement, applyValuedInboundMovement, convertToBaseQuantity, isBundleVariant, isServiceVariant } from "../inventoryService";
 import { lockEconomicInventoryScope, readEconomicOwnedPositions } from "../inventory/economicOwnership";
 import { findIdempotentRefId, recordIdempotencyKey } from "../idempotency";
 import { postEntry } from "../ledgerService";
+import { assertPeriodOpen } from "../periodLockService";
+import {
+  consumeReservedDigitalGiftTx,
+  issueOrReserveDigitalNonSaleTx,
+  releaseReservedDigitalGiftTx,
+  resolveDigitalNonSaleLinesTx,
+  reverseDigitalNonSaleTx,
+  type DigitalNonSaleLineInput,
+} from "../digitalCards/nonSaleIssuanceService";
 import {
   createPostingIntent,
   signedPostingLines,
@@ -429,6 +439,200 @@ export async function createOutboundGift(input: CreateOutboundGiftInput, actor: 
   return result;
 }
 
+export interface CreateDigitalOutboundGiftInput {
+  branchId: number;
+  customerId?: number | null;
+  giftType?: string | null;
+  reason?: string | null;
+  notes?: string | null;
+  campaignId?: number | null;
+  clientRequestId?: string | null;
+  digitalLines: DigitalNonSaleLineInput[];
+}
+
+/**
+ * إصدار البطاقات والاشتراكات الرقمية كهدية مجانية للعميل بتكلفة `providerShare` الفعلية:
+ *  - صلاحية «محاسب فما فوق» (`accountant`, `manager`, `admin`, `owner`).
+ *  - يحجز ويخصم رصيد المحفظة (`GIFT_CONSUMPTION`) أو ذمة المزوّد (`PURCHASE_DIGITAL`) مع منع تكرار المرجع (`refKey`).
+ *  - يقيّد `GIFT_OUT` (`GIFT_OUT_PROMO`) بتكلفة الحصة فقط وبلا تلويث مبيعات التجزئة (`digitalSaleDetails`).
+ */
+export async function createDigitalOutboundGift(
+  input: CreateDigitalOutboundGiftInput,
+  actor: Actor,
+): Promise<OutboundGiftResult> {
+  if (!input.digitalLines?.length) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تعذّر إصدار سند الهدية الرقمية",
+        why: "لم تُحدَّد أي بطاقة رقمية أو اشتراك في السند",
+        doThis: "اختر بطاقة رقمية أو اشتراكاً واحداً على الأقل ثم أعد الحفظ",
+      }),
+    });
+  }
+
+  const result = await withTx(async (tx) => {
+    const currentAuth = await loadOperationUserTx(tx, actor.userId);
+    if (
+      !currentAuth.isOwner &&
+      !canIssueDigitalGiftOrExpense(
+        currentAuth.role,
+        currentAuth.permissionsOverride as PermissionMap | null,
+      )
+    ) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "صلاحية غير كافية لإهداء البطاقات الرقمية",
+          why: "إهداء البطاقات والاشتراكات الرقمية محصور بصلاحية محاسب فما فوق",
+          doThis: "اطلب من المحاسب أو مدير الفرع أو المالك إصدار سند الهدية الرقمية",
+        }),
+      });
+    }
+    if (actor.role !== "admin" && !actor.isOwner && Number(input.branchId) !== Number(actor.branchId)) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذّر إصدار سند هدية لفرع آخر",
+          why: `السند موجّه للفرع رقم ${input.branchId} خارج نطاق فرعك المسنَد (${actor.branchId})`,
+          doThis: "أصدر السند على فرعك المسنَد أو اطلب تنفيذه من المالك أو مسؤول النظام",
+        }),
+      });
+    }
+    await assertPeriodOpen(tx, new Date());
+
+    if (input.customerId != null) {
+      const [c] = await tx.select({ id: customers.id }).from(customers).where(eq(customers.id, input.customerId)).limit(1);
+      if (!c) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: appErrorMessage({
+            what: "العميل المستفيد غير موجود",
+            why: `تعذّر العثور على سجل العميل رقم ${input.customerId}`,
+            doThis: "اختر عميلاً قائماً من قائمة العملاء أو اترك الحقل فارغاً",
+          }),
+        });
+      }
+    }
+
+    const replayId = await findIdempotentRefId(tx, "gifts.digitalOutbound", input.clientRequestId);
+    if (replayId) {
+      const [ex] = await tx
+        .select({ n: giftVouchers.giftNumber, st: giftVouchers.status, tc: giftVouchers.totalCost })
+        .from(giftVouchers)
+        .where(eq(giftVouchers.id, replayId))
+        .limit(1);
+      if (ex) {
+        const status = ex.st as OutboundGiftResult["status"];
+        return {
+          giftVoucherId: replayId,
+          giftNumber: ex.n,
+          status,
+          totalCost: String(ex.tc),
+          pending: status === "PENDING_APPROVAL",
+        };
+      }
+    }
+
+    const campaignBudget = input.campaignId != null ? await lockCampaignRow(tx, input.campaignId) : null;
+    const { resolved, totalProviderShare, totalSellPrice } = await resolveDigitalNonSaleLinesTx(
+      tx,
+      input.branchId,
+      input.digitalLines,
+    );
+    const totalCost = round2(money(totalProviderShare));
+    const overCampaignBudget =
+      input.campaignId != null ? await checkCampaignBudget(tx, input.campaignId, campaignBudget, totalCost) : false;
+    const isAdmin = actor.role === "admin" || Boolean(actor.isOwner);
+    const overThreshold = totalCost.gt(money(GIFT_APPROVAL_THRESHOLD));
+    const needsApproval = !isAdmin && (overThreshold || overCampaignBudget);
+
+    const giftNumber = await nextGiftNumber(tx, input.branchId);
+    const insHead = await tx.insert(giftVouchers).values({
+      giftNumber,
+      direction: "OUT",
+      branchId: input.branchId,
+      customerId: input.customerId ?? null,
+      campaignId: input.campaignId ?? null,
+      giftType: input.giftType?.trim() || "بطاقة / اشتراك رقمي",
+      reason: input.reason?.trim() || null,
+      sellable: false,
+      status: needsApproval ? ("PENDING_APPROVAL" as const) : ("DELIVERED" as const),
+      totalCost: totalCost.toFixed(2),
+      notes: input.notes?.trim() || null,
+      createdBy: actor.userId,
+      approvedBy: needsApproval ? null : actor.userId,
+      approvedAt: needsApproval ? null : new Date(),
+    });
+    const giftVoucherId = extractInsertId(insHead);
+    if (input.clientRequestId) {
+      await recordIdempotencyKey(tx, "gifts.digitalOutbound", input.clientRequestId, giftVoucherId);
+    }
+
+    await tx.insert(giftVoucherLines).values(
+      resolved.map((r) => ({
+        giftVoucherId,
+        variantId: r.variantId,
+        productUnitId: r.productUnitId,
+        quantity: "1.0000",
+        baseQuantity: 1,
+        unitCostSnapshot: round2(money(r.providerShare)).toFixed(2),
+        lineCost: round2(money(r.providerShare)).toFixed(2),
+        refSalePrice: round2(money(r.sellPrice)).toFixed(2),
+      })),
+    );
+
+    await issueOrReserveDigitalNonSaleTx(tx, {
+      kind: "GIFT",
+      branchId: input.branchId,
+      documentKey: `GIFT_VOUCHER:${giftVoucherId}`,
+      documentLabel: giftNumber,
+      resolved,
+      totalSellPrice,
+      reserveOnly: needsApproval,
+      actor,
+    });
+
+    if (!needsApproval && totalCost.gt(0)) {
+      await postEntry(tx, {
+        entryType: "GIFT_OUT",
+        branchId: input.branchId,
+        customerId: input.customerId ?? undefined,
+        cost: totalCost,
+        amount: totalCost,
+        revenue: money(0),
+        profit: round2(money(0).minus(totalCost)),
+        postingIntent: createPostingIntent(
+          "GIFT_OUT_PROMO",
+          "GIFT_OUT",
+          signedPostingLines("GIFTS_PROMO", "INVENTORY", totalCost),
+        ),
+        dedupeKey: `GIFT:${giftVoucherId}`,
+        notes: `هدية بطاقات واشتراكات رقمية (${giftNumber})`,
+        createdBy: actor.userId,
+      });
+    }
+
+    return {
+      giftVoucherId,
+      giftNumber,
+      status: needsApproval ? ("PENDING_APPROVAL" as const) : ("DELIVERED" as const),
+      totalCost: totalCost.toFixed(2),
+      pending: needsApproval,
+    };
+  });
+
+  if (result.pending) {
+    const approved = await autoDecideForActiveOwner(actor, {
+      kind: "gifts.request.approve",
+      id: result.giftVoucherId,
+      reason: input.reason ?? input.notes ?? null,
+    });
+    if (approved) return { ...result, status: "DELIVERED" as const, pending: false };
+  }
+  return result;
+}
+
 export interface ApproveGiftResult {
   giftVoucherId: number;
   status: "DELIVERED";
@@ -544,6 +748,59 @@ export async function approveGift(
         }),
       });
     }
+
+    await assertPeriodOpen(tx, new Date());
+    const digitalConsumed = await consumeReservedDigitalGiftTx(tx, {
+      documentKey: `GIFT_VOUCHER:${giftId}`,
+      documentLabel: gift.giftNumber,
+      branchId: Number(gift.branchId),
+      actor,
+    });
+    if (digitalConsumed) {
+      const digitalCost = round2(money(digitalConsumed.totalProviderShare));
+      if (gift.campaignId != null && lockedCampaign) {
+        const overBudget = await checkCampaignBudget(
+          tx,
+          Number(gift.campaignId),
+          lockedCampaign.budgetCost,
+          digitalCost,
+        );
+        if (overBudget && !isAdmin && !options?.allowBudgetOverride) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: appErrorMessage({
+              what: "تعذر اعتماد الهدية لتجاوز سقف ميزانية الحملة",
+              why: "اعتماد هذا السند يرفع اجمالي تكلفة الهدايا المنصرفة فوق ميزانية الحملة المعتمدة",
+              doThis: "فعل خيار التجاوز الصريح لسقف الميزانية في نافذة المراجعة او الغ السند المعلق",
+            }),
+          });
+        }
+      }
+      if (digitalCost.gt(0)) {
+        await postEntry(tx, {
+          entryType: "GIFT_OUT",
+          branchId: Number(gift.branchId),
+          customerId: gift.customerId != null ? Number(gift.customerId) : undefined,
+          cost: digitalCost,
+          amount: digitalCost,
+          revenue: money(0),
+          profit: round2(money(0).minus(digitalCost)),
+          postingIntent: createPostingIntent(
+            "GIFT_OUT_PROMO",
+            "GIFT_OUT",
+            signedPostingLines("GIFTS_PROMO", "INVENTORY", digitalCost),
+          ),
+          dedupeKey: `GIFT:${giftId}`,
+          notes: `هدية بطاقات واشتراكات رقمية (${gift.giftNumber})`,
+          createdBy: actor.userId,
+        });
+      }
+      await tx
+        .update(giftVouchers)
+        .set({ status: "DELIVERED", totalCost: digitalCost.toFixed(2), approvedBy: actor.userId, approvedAt: new Date() })
+        .where(eq(giftVouchers.id, giftId));
+      return { giftVoucherId: giftId, status: "DELIVERED", totalCost: digitalCost.toFixed(2) };
+    }
     const variantIds = Array.from(new Set(lineRows.map((l) => Number(l.variantId)))).sort((a, b) => a - b);
     const consVariants = await tx
       .select({ isConsignment: products.isConsignment })
@@ -642,7 +899,7 @@ export async function cancelOutboundGift(
   actor: Actor,
   reason?: string,
 ): Promise<CancelGiftResult> {
-  const isAdmin = actor.role === "admin";
+  const isAdmin = actor.role === "admin" || Boolean(actor.isOwner);
   const isManager = actor.role === "manager";
   return withTx(async (tx) => {
     const canonicalAuthorized = await assertOperationAuthorityTx(tx, actor, "gifts.cancelGift", true);
@@ -700,6 +957,7 @@ export async function cancelOutboundGift(
       });
     }
     const note = reason?.trim();
+    await releaseReservedDigitalGiftTx(tx, `GIFT_VOUCHER:${giftId}`, actor.userId);
     await tx
       .update(giftVouchers)
       .set({
@@ -831,6 +1089,17 @@ export async function reverseGift(
         }),
       });
     }
+    await assertPeriodOpen(tx, new Date());
+    if (!isAdmin && Number(gift.createdBy) === actor.userId) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذّر عكس سند الهدية",
+          why: "فصل المهام يمنع منشئ سند الهدية من عكسه بنفسه",
+          doThis: "اطلب من مدير آخر في الفرع أو من المالك تنفيذ عكس السند",
+        }),
+      });
+    }
 
     const lines = await tx
       .select({
@@ -858,20 +1127,30 @@ export async function reverseGift(
     const branchId = Number(gift.branchId);
 
     if (gift.direction === "OUT") {
-      await lockEconomicInventoryScope(tx, sortedVariantIds);
-      for (const variantId of sortedVariantIds) {
-        await applyValuedInboundMovement(tx, {
-          variantId,
-          branchId,
-          baseQuantity: qtyByVariant.get(variantId)!,
-          historicalValue: round2(costByVariant.get(variantId) ?? money(0)).toFixed(2),
-          movementType: "IN",
-          referenceType: "GIFT_OUT_REV",
-          referenceId: input.giftId,
-          documentNumber: gift.giftNumber,
-          createdBy: actor.userId,
-          notes: `عكس هدية صادرة: ${reason}`,
-        });
+      const reversedDigital = await reverseDigitalNonSaleTx(tx, {
+        kind: "GIFT",
+        documentKey: `GIFT_VOUCHER:${input.giftId}`,
+        documentLabel: gift.giftNumber,
+        branchId,
+        reason,
+        actor,
+      });
+      if (!reversedDigital) {
+        await lockEconomicInventoryScope(tx, sortedVariantIds);
+        for (const variantId of sortedVariantIds) {
+          await applyValuedInboundMovement(tx, {
+            variantId,
+            branchId,
+            baseQuantity: qtyByVariant.get(variantId)!,
+            historicalValue: round2(costByVariant.get(variantId) ?? money(0)).toFixed(2),
+            movementType: "IN",
+            referenceType: "GIFT_OUT_REV",
+            referenceId: input.giftId,
+            documentNumber: gift.giftNumber,
+            createdBy: actor.userId,
+            notes: `عكس هدية صادرة: ${reason}`,
+          });
+        }
       }
       const total = money(gift.totalCost ?? "0");
       if (total.gt(0)) {

@@ -16,6 +16,7 @@ import { attrsLineText, ellipsize, wrapTwoLines } from "./labelItem";
 import { labelContentOf, PT_MM, solveLabelLayout } from "./labelLayout";
 import { labelHeightDots, labelWidthDots, PRINT_DPMM, type LabelSize } from "./labelSize";
 import { labelHorizontalPaddingMm } from "@shared/barcodeLabelPolicy";
+import { resolvePrintFontStack } from "@shared/printDesignConfig";
 import { getActivePrintDesign } from "./printDesignStore";
 
 export interface LabelRenderItem {
@@ -88,7 +89,13 @@ export async function labelToCanvas(
   if (typeof document === "undefined") return null;
   await ensureFonts();
 
-  const L = solveLabelLayout(size, labelContentOf(item), { name: opts.showName, price: opts.showPrice });
+  const lblDesign = getActivePrintDesign().barcodeLabel;
+  const lblFont = resolvePrintFontStack(lblDesign.fontFamily) || '"Cairo", sans-serif';
+  const L = solveLabelLayout(size, labelContentOf(item), {
+    name: opts.showName,
+    price: opts.showPrice,
+    digits: lblDesign.showBarcodeText !== false,
+  });
   const W = labelWidthDots(size.widthMm);
   const H = labelHeightDots(size.heightMm);
 
@@ -107,7 +114,6 @@ export async function labelToCanvas(
   const pt2px = (pt: number) => Math.max(1, Math.round(pt * PT_MM * MM)); // نقطة→بكسل @203dpi
   const PADX = Math.round(labelHorizontalPaddingMm(size.heightMm) * MM);
 
-  const lblDesign = getActivePrintDesign().barcodeLabel;
   // ارتفاعات الكتل (نقاط) من قرار الحلّال نفسه ⇒ تطابقٌ مع المعاينة المتّجهة.
   const nameH = L.name.show ? Math.round(L.name.heightMm * MM) : 0;
   const attrsH = L.attrs.show ? Math.round(L.attrs.heightMm * MM) : 0;
@@ -127,7 +133,7 @@ export async function labelToCanvas(
   const nameText = L.name.structured && item.attrs ? item.attrs.baseName : String(item.name ?? "");
   if (L.name.show && nameH > 0) {
     const fs = pt2px(L.name.fsPt);
-    ctx.font = `700 ${fs}px Cairo, sans-serif`;
+    ctx.font = `700 ${fs}px ${lblFont}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
     const maxW = W - PADX * 2;
@@ -144,13 +150,15 @@ export async function labelToCanvas(
   // ───── ١ب) سطر الخصائص المنظّم: رمز لون (حلقة سوداء على الحراريّ الأحاديّ) + «اللون · القياس · الوحدة» ─────
   if (L.attrs.show && attrsH > 0 && item.attrs) {
     const a = item.attrs;
-    ctx.font = `600 ${pt2px(L.attrs.fsPt)}px Cairo, sans-serif`;
+    ctx.font = `600 ${pt2px(L.attrs.fsPt)}px ${lblFont}`;
     ctx.textBaseline = "middle";
-    const line = attrsLineText(a);
+    const rawLine = attrsLineText(a);
     const hasHex = !!a.colorHex && /^#[0-9a-fA-F]{6}$/.test(a.colorHex);
     const r = Math.max(2, Math.round(attrsH * 0.3)); // نصف قطر رمز اللون
-    const textW = line ? ctx.measureText(line).width : 0;
     const swW = hasHex ? r * 2 + 4 : 0;
+    const maxAttrsW = Math.max(0, W - PADX * 2 - swW);
+    const line = rawLine && maxAttrsW > 0 ? ellipsize(rawLine, maxAttrsW, (s) => ctx.measureText(s).width) : "";
+    const textW = line ? ctx.measureText(line).width : 0;
     let cx = Math.round((W - (swW + textW)) / 2);
     const midY = y + Math.round(attrsH / 2);
     if (hasHex) {
@@ -197,10 +205,10 @@ export async function labelToCanvas(
 
   // ───── ٣) أرقام الباركود المقروءة (اختيارية — تُسقَط أوّلاً على الملصق الضيّق) ─────
   if (L.digits.show && digitsH > 0) {
-    ctx.font = `600 ${pt2px(L.digits.fsPt)}px Cairo, monospace`;
+    ctx.font = `600 ${pt2px(L.digits.fsPt)}px ${lblFont}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
-    ctx.fillText(item.barcode, W / 2, y);
+    ctx.fillText(item.barcode, W / 2, y, Math.max(1, W - PADX * 2));
     ctx.textBaseline = "alphabetic";
     y += digitsH + gap;
   }
@@ -220,13 +228,13 @@ export async function labelToCanvas(
     // ① السعر (يسار) ثم السعر القديم مشطوباً على يمينه — يرى الزبون قيمة الخصم.
     let priceGroupW = 0;
     if (priceText) {
-      ctx.font = `700 ${priceFs}px Cairo, sans-serif`;
+      ctx.font = `700 ${priceFs}px ${lblFont}`;
       ctx.textAlign = "left";
       ctx.fillText(priceText, PADX, baseY);
       priceGroupW = ctx.measureText(priceText).width;
     }
     if (baseText) {
-      ctx.font = `600 ${secFs}px Cairo, sans-serif`;
+      ctx.font = `600 ${secFs}px ${lblFont}`;
       ctx.textAlign = "left";
       const x = PADX + priceGroupW + (priceText ? 4 : 0);
       const wtxt = ctx.measureText(baseText).width;
@@ -238,20 +246,18 @@ export async function labelToCanvas(
 
     // ② الرمز (أقصى اليمين) ثم شارة الفئة على يساره — نحجز عرض الشارة قبل قصّ الرمز.
     const tierW = tierText
-      ? ((ctx.font = `800 ${secFs}px Cairo, sans-serif`), ctx.measureText(tierText).width + 6)
+      ? ((ctx.font = `800 ${secFs}px ${lblFont}`), ctx.measureText(tierText).width + 6)
       : 0;
     let rightCursor = W - PADX;
     if (skuText) {
-      ctx.font = `600 ${secFs}px Cairo, sans-serif`;
+      ctx.font = `600 ${secFs}px ${lblFont}`;
       const skuMaxW = W - PADX * 2 - priceGroupW - tierW - 8;
-      let sku = skuText;
-      if (ctx.measureText(sku).width > skuMaxW) {
-        while (sku.length > 1 && ctx.measureText(sku + "…").width > skuMaxW) sku = sku.slice(0, -1);
-        sku = sku + "…";
+      if (skuMaxW >= secFs * 1.5) {
+        const sku = ellipsize(skuText, skuMaxW, (s) => ctx.measureText(s).width);
+        ctx.textAlign = "right";
+        ctx.fillText(sku, rightCursor, baseY);
+        rightCursor -= ctx.measureText(sku).width + 4;
       }
-      ctx.textAlign = "right";
-      ctx.fillText(sku, rightCursor, baseY);
-      rightCursor -= ctx.measureText(sku).width + 4;
     }
     if (tierText) {
       // شارة مطموسة (أسود صافٍ + نصّ أبيض): عتبة lum<128 ⇒ الأسود يُطبع والأبيض يُترك ⇒ شارة معكوسة.
@@ -259,7 +265,7 @@ export async function labelToCanvas(
       ctx.fillStyle = "#000";
       ctx.fillRect(bx, baseY - secFs - 1, tierW, secFs + 4);
       ctx.fillStyle = "#fff";
-      ctx.font = `800 ${secFs}px Cairo, sans-serif`;
+      ctx.font = `800 ${secFs}px ${lblFont}`;
       ctx.textAlign = "left";
       ctx.fillText(tierText, bx + 3, baseY);
       ctx.fillStyle = "#000";

@@ -308,6 +308,7 @@ beforeEach(async () => {
     incomeTaxExemption: "0.00",
     endOfServiceEnabled: false,
     endOfServiceDaysPerYear: "0.00",
+    enforceTenPercentPenaltyCap: true,
     updatedBy: ACTOR.userId,
   });
 });

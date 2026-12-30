@@ -1,6 +1,6 @@
 import { PASSWORD_POLICY_MSG, isStrongPassword } from "@shared/const";
 import { TRPCError } from "@trpc/server";
-import { and, eq, isNull, ne, or } from "drizzle-orm";
+import { and, eq, gt, isNull, like, ne, or, sql } from "drizzle-orm";
 import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { appErrorMessage } from "@shared/errors";
 import {
@@ -129,6 +129,7 @@ export async function consumePasswordResetToken(
   rawToken: string,
   newPassword: string,
   auditCtx?: Parameters<typeof logAuditTx>[1],
+  options?: { identifier?: string },
 ) {
   if (!isStrongPassword(newPassword)) {
     throw new TRPCError({ code: "BAD_REQUEST", message: PASSWORD_POLICY_MSG });
@@ -140,6 +141,8 @@ export async function consumePasswordResetToken(
     hashPasswordResetToken(rawToken.trim());
     throw tokenFailure();
   }
+  const isSixDigitResume = parsed.lookupId.startsWith(IN_PERSON_LOOKUP_PREFIX);
+  const normalizedIdentifier = options?.identifier?.trim().toLowerCase() ?? "";
 
   const result = await withTx(async (tx) => {
     // Establish the user id without a lock, then use the same user -> token lock order
@@ -151,11 +154,50 @@ export async function consumePasswordResetToken(
         .where(eq(passwordResetTokens.lookupId, parsed.lookupId))
         .limit(1)
     )[0];
-    if (!candidate) return { ok: false as const };
+    if (!candidate) {
+      if (isSixDigitResume && normalizedIdentifier) {
+        const now = new Date();
+        const matchedUser = (
+          await tx
+            .select({ id: users.id })
+            .from(users)
+            .where(
+              or(
+                eq(users.email, normalizedIdentifier),
+                eq(users.username, normalizedIdentifier),
+              ),
+            )
+            .limit(1)
+        )[0];
+        if (matchedUser) {
+          await tx
+            .update(passwordResetTokens)
+            .set({
+              failedAttempts: sql`${passwordResetTokens.failedAttempts} + 1`,
+              invalidatedAt: sql`CASE WHEN ${passwordResetTokens.failedAttempts} + 1 >= ${PASSWORD_RESET_MAX_ATTEMPTS} THEN ${now} ELSE ${passwordResetTokens.invalidatedAt} END`,
+            })
+            .where(
+              and(
+                eq(passwordResetTokens.userId, Number(matchedUser.id)),
+                like(passwordResetTokens.lookupId, `${IN_PERSON_LOOKUP_PREFIX}%`),
+                isNull(passwordResetTokens.consumedAt),
+                isNull(passwordResetTokens.invalidatedAt),
+                gt(passwordResetTokens.expiresAt, now),
+              ),
+            );
+        }
+      }
+      return { ok: false as const };
+    }
 
     const target = (
       await tx
-        .select({ id: users.id, isActive: users.isActive })
+        .select({
+          id: users.id,
+          isActive: users.isActive,
+          email: users.email,
+          username: users.username,
+        })
         .from(users)
         .where(eq(users.id, candidate.userId))
         .for("update")
@@ -172,6 +214,24 @@ export async function consumePasswordResetToken(
         .limit(1)
     )[0];
     if (!row || row.userId !== target.id) return { ok: false as const };
+
+    if (
+      normalizedIdentifier &&
+      String(target.email ?? "").toLowerCase() !== normalizedIdentifier &&
+      String(target.username ?? "").toLowerCase() !== normalizedIdentifier
+    ) {
+      const failedAttempts = row.failedAttempts + 1;
+      await tx
+        .update(passwordResetTokens)
+        .set({
+          failedAttempts,
+          ...(failedAttempts >= PASSWORD_RESET_MAX_ATTEMPTS
+            ? { invalidatedAt: new Date() }
+            : {}),
+        })
+        .where(eq(passwordResetTokens.id, row.id));
+      return { ok: false as const };
+    }
 
     const suppliedHash = hashPasswordResetToken(parsed.token);
     if (!hashesEqual(suppliedHash, row.tokenHash)) {

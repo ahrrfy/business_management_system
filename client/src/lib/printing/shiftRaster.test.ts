@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { defaultPrintDesignConfig } from "@shared/printDesignConfig";
+import { buildShiftOpenHtml } from "./docs/shift";
+import { setActivePrintDesign } from "./printDesignStore";
 import type { ShiftCloseData } from "./printTemplates";
-import { shiftCloseToCanvas, shiftCloseToRaster } from "./shiftRaster";
+import { shiftCloseToCanvas, shiftCloseToRaster, shiftOpenToCanvas } from "./shiftRaster";
 
 type TextAlign = "left" | "right" | "center" | "start" | "end";
 
@@ -54,7 +57,10 @@ function makeCanvasHarness() {
   return { canvas, context, draws };
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  setActivePrintDesign(defaultPrintDesignConfig(), { broadcast: false });
+  vi.unstubAllGlobals();
+});
 
 describe("shiftCloseToCanvas — عقد تخطيط الورق الحراري", () => {
   it("يبقي أعمدة الطريقة والعدد والمبلغ منفصلة على عرض 576 نقطة", async () => {
@@ -255,6 +261,109 @@ describe("shiftCloseToCanvas — عقد تخطيط الورق الحراري", (
     expect(harness.draws.some((d) => d.text === "المبلغ النقدي المرحّل للخزينة")).toBe(true);
     const invCountDraw = harness.draws.find((d) => d.text === "5 فاتورة");
     expect(invCountDraw?.direction).toBe("rtl");
+  });
+
+  it("يحقق تطابق 1:1 لفتح الوردية (HTML + Canvas) على الخط والإطار والتسميات والكتل والعناصر الحرة والهواتف الاحتياطية", async () => {
+    const def = defaultPrintDesignConfig();
+    setActivePrintDesign(
+      {
+        ...def,
+        shiftClose80: {
+          ...def.shiftClose80,
+          fontFamily: "ibm",
+          customCss: ".shift-open-custom { letter-spacing: 0.2px; }",
+          showPageFrame: true,
+          borderWidthPx: 2,
+          footerFontSize: 12,
+          footerNote: "",
+          showPhones: true,
+          customPhonesText: "",
+          showAddress: true,
+          customAddressText: "بغداد — المنصور",
+          showSocialHandle: true,
+          socialHandle: "@alarabiya_st",
+          metaLabels: {
+            ...def.shiftClose80.metaLabels,
+            invoiceNo: "مرجع الوردية",
+            date: "تاريخ المباشرة",
+            cashier: "موظف الصندوق",
+          },
+          blocks: [
+            ...def.shiftClose80.blocks,
+            {
+              id: "open_note",
+              kind: "custom_note",
+              label: "تنبيه",
+              visible: true,
+              align: "center",
+              text: "يرجى عد الفئات النقدية فور الاستلام",
+            },
+          ],
+          floatingElements: [
+            {
+              id: "open_stamp",
+              type: "stamp",
+              label: "ختم",
+              text: "عهدة مستلمة",
+              xPct: 20,
+              yPx: 120,
+              widthPx: 110,
+              heightPx: 34,
+              rotation: 0,
+              opacity: 100,
+              zIndex: 4,
+            },
+          ],
+        },
+      },
+      { broadcast: false },
+    );
+
+    const sampleOpen = {
+      shiftId: 612,
+      openingBalance: 150_000,
+      cashierName: "مرتضى",
+      branchName: "فرع المنصور",
+      openedAt: new Date("2026-12-28T08:00:00.000Z"),
+    };
+
+    const html = buildShiftOpenHtml(sampleOpen);
+    expect(html).toContain("IBM Plex Sans Arabic");
+    expect(html).toContain("shift-open-custom");
+    expect(html).toContain("border:2px solid #000");
+    expect(html).toContain("font-size:12px");
+    expect(html).toContain("مرجع الوردية");
+    expect(html).toContain("تاريخ المباشرة");
+    expect(html).toContain("موظف الصندوق");
+    expect(html).toContain("يرجى عد الفئات النقدية فور الاستلام");
+    expect(html).toContain('data-floating-el="open_stamp"');
+    expect(html).toContain("07838666999");
+
+    const harness = makeCanvasHarness();
+    Object.assign(harness.context, {
+      strokeRect: vi.fn(),
+      translate: vi.fn(),
+      rotate: vi.fn(),
+    });
+    vi.stubGlobal("document", {
+      fonts: { load: () => Promise.resolve([]) },
+      createElement: () => harness.canvas,
+    });
+    vi.stubGlobal("Image", class {
+      onerror: (() => void) | null = null;
+      set src(_value: string) { queueMicrotask(() => this.onerror?.()); }
+    });
+
+    const drawn = await shiftOpenToCanvas(sampleOpen);
+    expect(drawn).not.toBeNull();
+    const allTexts = harness.draws.map((d) => d.text).join(" ");
+    expect(harness.draws.some((d) => d.font.includes("IBM Plex Sans Arabic"))).toBe(true);
+    expect(allTexts).toContain("07838666999");
+    expect(allTexts).toContain("شكراً لتعاملكم مع مكتبة ومطبعة العربية");
+    expect(allTexts).toContain("بغداد — المنصور");
+    expect(allTexts).toContain("@alarabiya_st");
+    expect(allTexts).toContain("عهدة مستلمة");
+    expect((harness.context as unknown as { strokeRect: ReturnType<typeof vi.fn> }).strokeRect).toHaveBeenCalled();
   });
 });
 

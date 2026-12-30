@@ -11,10 +11,11 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { confirm } from "@/lib/confirm";
 import { fetchAllPaged } from "@/lib/fetchAllRows";
-import { fmtDate } from "@/lib/date";
+import { fmtBaghdadDate, fmtDate } from "@/lib/date";
 import { EmpAvatar } from "@/lib/hr/ui";
 import { notify } from "@/lib/notify";
 import { printReportDoc } from "@/lib/printing/reportDoc";
+import { printDoc } from "@/lib/printing/print";
 import { trpc } from "@/lib/trpc";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import {
@@ -376,6 +377,84 @@ export default function Leaves() {
                 gate: { module: "hr", level: "FULL" },
               },
               {
+                key: "print-a4",
+                kind: "print",
+                label: "أمر إجازة A4",
+                hidden: l.status !== "approved",
+                gate: { module: "hr", level: "READ" },
+                onSelect: () => {
+                  const leaveTypeLabel =
+                    l.paid || /بدون\s*راتب|غير\s*مدفوع/.test(l.leaveType)
+                      ? l.leaveType
+                      : `${l.leaveType} (غير مدفوعة)`;
+                  const ok = printReportDoc({
+                    title: "أمر إجازة معتمدة",
+                    notifyOnBlock: false,
+                    docNum: `LV-${l.id}`,
+                    docDate: fmtBaghdadDate(l.fromDate),
+                    headerExtra: [
+                      { label: "الموظف", value: l.employeeName || "الموظف" },
+                      { label: "الحالة", value: leaveStatusLabel(l.status) },
+                    ],
+                    meta: [
+                      {
+                        title: "بيانات الإجازة",
+                        fields: [
+                          { label: "نوع الإجازة", value: leaveTypeLabel },
+                          { label: "من تاريخ", value: fmtBaghdadDate(l.fromDate) },
+                          { label: "إلى تاريخ", value: fmtBaghdadDate(l.toDate) },
+                          { label: "عدد الأيام", value: `${l.days} يوم` },
+                          ...(l.reason ? [{ label: "السبب", value: l.reason }] : []),
+                        ],
+                      },
+                    ],
+                    columns: [
+                      { key: "field", label: "البند" },
+                      { key: "value", label: "القيمة" },
+                    ],
+                    rows: [
+                      { field: "الموظف", value: l.employeeName || "—" },
+                      { field: "نوع الإجازة", value: leaveTypeLabel },
+                      { field: "الفترة", value: `${fmtBaghdadDate(l.fromDate)} — ${fmtBaghdadDate(l.toDate)}` },
+                      { field: "عدد الأيام", value: `${l.days} يوم` },
+                      { field: "الحالة", value: leaveStatusLabel(l.status) },
+                      ...(l.decidedByName ? [{ field: "المُعتمِد", value: l.decidedByName }] : []),
+                    ],
+                    note: "وثيقة إدارية معتمدة — توقيع الموظف: ____________   توقيع المدير: ____________",
+                  });
+                  if (!ok) notify.err("تعذّر فتح نافذة الطباعة — تحقّق من مانع النوافذ المنبثقة");
+                },
+              },
+              {
+                key: "print-80mm",
+                kind: "print",
+                label: "أمر إجازة 80مم",
+                hidden: l.status !== "approved",
+                gate: { module: "hr", level: "READ" },
+                onSelect: () => {
+                  const leaveTypeLabel =
+                    l.paid || /بدون\s*راتب|غير\s*مدفوع/.test(l.leaveType)
+                      ? l.leaveType
+                      : `${l.leaveType} (غير مدفوعة)`;
+                  void printDoc({
+                    kind: "opening",
+                    title: "أمر إجازة معتمدة",
+                    meta: [
+                      `رقم الأمر: LV-${l.id}`,
+                      `الموظف: ${l.employeeName || "الموظف"}`,
+                      `النوع: ${leaveTypeLabel}`,
+                      `الفترة: ${fmtBaghdadDate(l.fromDate)} ← ${fmtBaghdadDate(l.toDate)}`,
+                      `المدة: ${l.days} يوم`,
+                      `الحالة: ${leaveStatusLabel(l.status)}`,
+                      ...(l.reason ? [`السبب: ${l.reason}`] : []),
+                    ],
+                    footer: "توقيع الموظف: ___________   المدير: ___________",
+                  }).then((res) => {
+                    if (!res.ok) notify.err("تعذّر الطباعة الحرارية — تحقّق من الطابعة أو مانع النوافذ المنبثقة");
+                  }).catch((e) => notify.err(e));
+                },
+              },
+              {
                 key: "shorten", kind: "edit", label: "عودة مبكرة",
                 hidden:
                   !canShortenLeave ||
@@ -452,9 +531,12 @@ export default function Leaves() {
       rows: visibleRows.map((l) => ({
         employee: l.employeeName || "—",
         // «غير مدفوعة» لاحقةٌ معروضة في خليّة النوع على الشاشة — تبقى على الورق.
-        leaveType: `${l.leaveType}${l.paid ? "" : " · غير مدفوعة"}`,
-        fromDate: fmtDate(l.fromDate),
-        toDate: fmtDate(l.toDate),
+        leaveType:
+          l.paid || /بدون\s*راتب|غير\s*مدفوع/.test(l.leaveType)
+            ? l.leaveType
+            : `${l.leaveType} · غير مدفوعة`,
+        fromDate: fmtBaghdadDate(l.fromDate),
+        toDate: fmtBaghdadDate(l.toDate),
         days: String(l.days ?? 0),
         reason: l.reason ?? "—",
         status: leaveStatusLabel(l.status),

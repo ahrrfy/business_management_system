@@ -32,7 +32,7 @@ export { updateAsset } from "./assets/update";
 export type { MaintenanceInput } from "./assets/lifecycle";
 export { handoverCustody, returnCustody, addMaintenance, returnFromMaintenance } from "./assets/lifecycle";
 export type { DisposeInput } from "./assets/dispose";
-export { disposeAsset } from "./assets/dispose";
+export { disposeAsset, reverseAssetDisposal } from "./assets/dispose";
 export type { AddAssetDocumentInput } from "./assets/documents";
 export { addAssetDocument, deleteAssetDocument } from "./assets/documents";
 export type { DepreciationRunResult } from "./assets/monthlyDepreciation";

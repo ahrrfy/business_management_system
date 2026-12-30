@@ -2,8 +2,9 @@
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
 import Decimal from "decimal.js";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, isNull, like, sql } from "drizzle-orm";
 import {
+  accountingEntries,
   accrualObligations,
   assetCustodyLog,
   fixedAssets,
@@ -27,7 +28,13 @@ import { companyBranchScope } from "../companyBranchScope";
 import { computeDepreciation } from "./depreciation";
 import { loadForUpdate } from "./helpers";
 import { getAsset } from "./queries";
-import { lockMaterializedCashReceiptSourceForWrite } from "../cash/cashAvailability";
+import {
+  assertCashOutAvailable,
+  lockCashSourceForUpdate,
+  lockMaterializedCashReceiptSourceForWrite,
+} from "../cash/cashAvailability";
+import { assertPeriodOpen } from "../periodLockService";
+import { resolveApprovalActor } from "../approval/ownerGate";
 
 export interface DisposeInput {
   kind: "retired" | "disposed";
@@ -237,7 +244,7 @@ export async function disposeAsset(
     // الاحتساب ⇒ المتراكم المخزَّن = computeDepreciation(التاريخ).accumulated. بدونه (إن لم يُشغَّل
     // الترحيل الشهري) يَخرج الأصل من الميزانية بقيمة دفترية منفوخة فتتسرّب القيمة من حقوق الملكية بلا
     // اعتراف بمصروف الإهلاك في P&L. dedupeKey DEPR:id:DISP فريد (مرّة واحدة عند التصرّف).
-    const accumTarget = money(
+    const rawAccumTarget = money(
       computeDepreciation(
         {
           purchaseValue: a.purchaseValue,
@@ -253,7 +260,44 @@ export async function disposeAsset(
         new Date(input.date),
       ).accumulated,
     );
-    const catchUp = accumTarget.sub(money(a.accumulatedDepreciation ?? "0"));
+    const storedAccum = money(a.accumulatedDepreciation ?? "0");
+    const rawCatchUp = rawAccumTarget.sub(storedAccum);
+    const depreciable = Decimal.max(
+      0,
+      money(a.purchaseValue).sub(money(a.salvageValue ?? "0")),
+    );
+    const remainingHeadroom = Decimal.max(0, depreciable.sub(storedAccum));
+    let catchUp = Decimal.min(rawCatchUp, remainingHeadroom);
+    // صمام أمان للأصول الافتتاحية (مطابق لـ monthlyDepreciation.ts): يمنع تفريغ إهلاك ما قبل النظام
+    // دفعةً واحدة في قائمة الدخل عند الاستبعاد.
+    if (money(a.openingDepreciation ?? "0").gt(0) && (a.usefulLifeYears || 0) > 0) {
+      const monthlyShare = depreciable
+        .div((a.usefulLifeYears || 1) * 12)
+        .toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+      if (monthlyShare.gt(0)) {
+        const systemStartMs = a.createdAt ? new Date(a.createdAt).getTime() : Date.now();
+        const dispMs = new Date(input.date).getTime();
+        const elapsedMonths = Math.max(
+          1,
+          Math.ceil(Math.max(0, dispMs - systemStartMs) / (30.4375 * 86_400_000)),
+        );
+        catchUp = Decimal.min(catchUp, monthlyShare.times(elapsedMonths));
+      }
+    }
+    const accumTarget = catchUp.gt(0) ? storedAccum.add(catchUp) : storedAccum;
+    const priorReversalsRow = (
+      await tx
+        .select({ n: sql<number>`COUNT(*)` })
+        .from(accountingEntries)
+        .where(
+          sql`${accountingEntries.dedupeKey} LIKE ${`ASSET_DISP_REV:${assetId}:%`} OR ${accountingEntries.dedupeKey} LIKE ${`ASSET_DISP_REV_PL:${assetId}:%`}`,
+        )
+        .limit(1)
+    )[0];
+    const dispSuffix =
+      Number(priorReversalsRow?.n ?? 0) > 0
+        ? `:R${Number(priorReversalsRow?.n ?? 0) + 1}`
+        : "";
     if (catchUp.gt(0)) {
       await postEntry(tx, {
         entryType: "ADJUST",
@@ -272,7 +316,7 @@ export async function disposeAsset(
           ),
         ),
         entryDate: new Date(input.date),
-        dedupeKey: `DEPR:${assetId}:DISP`,
+        dedupeKey: `DEPR:${assetId}:DISP${dispSuffix}`,
         notes: `إهلاك حتى التصرّف لأصل ${a.code}`,
       });
       await tx
@@ -281,27 +325,12 @@ export async function disposeAsset(
         .where(eq(fixedAssets.id, assetId));
     }
 
-    // FA-02 (تدقيق ٢٠/٦، قرار المالك): التصرّف يُرحَّل للدفتر — نقد + ربح/خسارة (كانا يُهمَلان: نقد غير
-    // مرئيّ والربح/الخسارة يُحسَب للعرض فقط). NBV عند تاريخ التصرّف (computeDepreciation يَتوقّف عند
-    // disposalDate). الربح/الخسارة = المتحصّل − NBV. (الاتساق الكامل مع الميزانية يكتمل مع FI-02 قيد الإهلاك.)
-    const nbv = money(
-      computeDepreciation(
-        {
-          purchaseValue: a.purchaseValue,
-          salvageValue: a.salvageValue ?? "0",
-          usefulLifeYears: a.usefulLifeYears,
-          depreciationMethod: (a.depreciationMethod as "sl" | "db") ?? "sl",
-          purchaseDate: a.purchaseDate as unknown as string,
-          status: a.status,
-          disposalDate: input.date,
-          openingDepreciation: a.openingDepreciation,
-          accumulatedDepreciation: toDbMoney(accumTarget),
-        },
-        new Date(input.date),
-      ).bookValue,
-    );
-    const proceeds = requestedProceeds;
+    // FA-02 (تدقيق ٢٠/٦، قرار المالك): التصرّف يُرحَّل للدفتر — نقد + ربح/خسارة.
+    // يُحسب NBV من نفس الإهلاك المتراكم المُقيَّد فعلياً (`accumTarget`) بعد سقف الأصول الافتتاحية
+    // حتى يتطابق قيد الاستبعاد مع رصيد الإهلاك المتراكم ولا يختلّ توازن القيد في وضع ACTIVE.
     const purchaseValue = money(a.purchaseValue ?? "0");
+    const nbv = Decimal.max(0, purchaseValue.sub(accumTarget));
+    const proceeds = requestedProceeds;
     const gain = proceeds.minus(nbv);
     const branchId =
       a.branchId != null ? Number(a.branchId) : actor.branchId || null;
@@ -309,6 +338,17 @@ export async function disposeAsset(
 
     // (أ) النقد المتحصّل: إيصال IN (خزينة) + قيد PAYMENT_IN ⇒ النقد مرئيّ في الدفتر والخزينة (لا يُجيَّب).
     if (proceeds.gt(0)) {
+      const resolvedActor = await resolveApprovalActor(tx, actor);
+      if (!resolvedActor.isOwner && actor.role !== "admin") {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "استبعاد الأصل بعائد نقدي يتطلب اعتماد المالك أو مدير النظام",
+            why: "إصدار سند قبض خزينة معتمد مباشرةً محصور بصلاحية المالك أو مدير النظام لمنع الاعتماد الذاتي غير المصرّح به",
+            doThis: "اطلب من المالك أو مدير النظام تنفيذ استبعاد الأصل بعائد نقدي",
+          }),
+        });
+      }
       if (branchId == null) {
         throw new TRPCError({
           code: "PRECONDITION_FAILED",
@@ -330,10 +370,11 @@ export async function disposeAsset(
         paymentMethod: "CASH",
         voucherNumber: disposalVoucherNumber,
         voucherDate: new Date(`${disposalVoucherDate}T00:00:00.000Z`),
-        referenceNumber: `ASSET-DISP:${assetId}`,
+        referenceNumber: `ASSET-DISP:${assetId}${dispSuffix}`,
         partyType: "OTHER",
         counterpartyName: (input as { buyer?: string | null }).buyer?.trim() || "مشتري أصل ثابت",
         description: disposalDescription,
+        internalNote: `ASSET_DISPOSAL:${assetId}`,
         status: "COMPLETED",
         approvalStatus: "APPROVED",
         approvedBy: actor.userId,
@@ -396,7 +437,7 @@ export async function disposeAsset(
         ),
         postingSourceComponents,
         entryDate,
-        dedupeKey: `ASSET_DISP:${assetId}`,
+        dedupeKey: `ASSET_DISP:${assetId}${dispSuffix}`,
         notes: `متحصّل تصرّف بأصل ${a.code}`,
       });
     }
@@ -436,7 +477,7 @@ export async function disposeAsset(
         ),
         postingSourceComponents,
         entryDate,
-        dedupeKey: `ASSET_DISP_PL:${assetId}`,
+        dedupeKey: `ASSET_DISP_PL:${assetId}${dispSuffix}`,
         notes: `ربح/خسارة تصرّف بأصل ${a.code} (متحصّل ${proceeds.toFixed(2)} − NBV ${nbv.toFixed(2)})`,
       });
     }
@@ -450,6 +491,295 @@ export async function disposeAsset(
         disposalValue:
           input.kind === "disposed" ? toDbMoney(input.value ?? "0") : null,
         custodianId: null,
+      })
+      .where(eq(fixedAssets.id, assetId));
+  });
+  return getAsset(assetId, scope);
+}
+
+/**
+ * عكس استبعاد أو إخراج أصل ثابت (reverseDisposal):
+ * يُعيد الأصل إلى حالة `active` ويعكس أي قيد ربح/خسارة أو إلغاء اعتراف وسند قبض خزينة
+ * مرتبط بالإخراج داخل معاملة ذرية واحدة (صلاحية المالك أو مدير النظام فقط).
+ */
+export async function reverseAssetDisposal(
+  assetId: number,
+  reasonInput: string,
+  actor: Actor,
+) {
+  const reason = reasonInput.trim();
+  if (reason.length < 5) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "سبب عكس الاستبعاد قصير جداً",
+        why: "يتطلب عكس مستند الإخراج سبباً تدقيقياً واضحاً (5 أحرف على الأقل)",
+        doThis: "أدخل سبب الخطأ أو مبرّر إعادة الأصل للخدمة ثم أعد المحاولة",
+      }),
+    });
+  }
+  const scope = companyBranchScope(actor);
+  await withTx(async (tx) => {
+    const resolvedActor = await resolveApprovalActor(tx, actor);
+    if (!resolvedActor.isOwner && actor.role !== "admin") {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "عكس استبعاد الأصل محصور بالمالك أو مدير النظام",
+          why: "إعادة أصل أُلغي الاعتراف به تمس الأصول الثابتة والخزينة والأرباح",
+          doThis: "اطلب من المالك أو مدير النظام تنفيذ عكس مستند الإخراج",
+        }),
+      });
+    }
+    const now = new Date();
+    await assertPeriodOpen(tx, now);
+
+    const previewConds = [eq(fixedAssets.id, assetId)];
+    if (scope.branchId != null) previewConds.push(eq(fixedAssets.branchId, scope.branchId));
+    const [preview] = await tx
+      .select({ branchId: fixedAssets.branchId, disposalValue: fixedAssets.disposalValue, status: fixedAssets.status })
+      .from(fixedAssets)
+      .where(and(...previewConds))
+      .limit(1);
+    const [previewReceipt] = preview && preview.branchId == null && money(preview.disposalValue ?? "0").gt(0)
+      ? await tx
+          .select({ branchId: receipts.branchId })
+          .from(receipts)
+          .where(
+            and(
+              sql`(${receipts.referenceNumber} = ${`ASSET-DISP:${assetId}`} OR ${receipts.referenceNumber} LIKE ${`ASSET-DISP:${assetId}:%`})`,
+              eq(receipts.status, "COMPLETED"),
+              eq(receipts.direction, "IN"),
+            ),
+          )
+          .orderBy(desc(receipts.id))
+          .limit(1)
+      : [undefined];
+    const previewBranchId =
+      preview?.branchId != null
+        ? Number(preview.branchId)
+        : previewReceipt?.branchId != null
+          ? Number(previewReceipt.branchId)
+          : actor.branchId || null;
+    const prelockedTreasury = Boolean(
+      preview &&
+        preview.status === "disposed" &&
+        money(preview.disposalValue ?? "0").gt(0) &&
+        previewBranchId != null,
+    );
+    if (prelockedTreasury && previewBranchId != null) {
+      await lockCashSourceForUpdate(tx, {
+        branchId: previewBranchId,
+        cashBucket: "TREASURY",
+      });
+    }
+
+    const a = await loadForUpdate(tx, assetId, scope);
+    if (a.status !== "disposed" && a.status !== "retired") {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "الأصل ليس في حالة استبعاد أو إخراج من الخدمة",
+          why: `حالة الأصل الحالية هي (${a.status})`,
+          doThis: "لا يُعكس الإخراج إلا لأصل بحالة مستبعد أو خارج الخدمة",
+        }),
+      });
+    }
+
+    const purchaseValue = money(a.purchaseValue ?? "0");
+    const accum = money(a.accumulatedDepreciation ?? "0");
+    const nbv = Decimal.max(0, purchaseValue.minus(accum));
+    const proceeds = a.status === "disposed" ? money(a.disposalValue ?? "0") : new Decimal(0);
+    const gain = proceeds.minus(nbv);
+
+    const [origReceipt] = proceeds.gt(0)
+      ? await tx
+          .select()
+          .from(receipts)
+          .where(
+            and(
+              sql`(${receipts.referenceNumber} = ${`ASSET-DISP:${assetId}`} OR ${receipts.referenceNumber} LIKE ${`ASSET-DISP:${assetId}:%`})`,
+              eq(receipts.status, "COMPLETED"),
+              eq(receipts.direction, "IN"),
+            ),
+          )
+          .orderBy(desc(receipts.id))
+          .for("update")
+          .limit(1)
+      : [undefined];
+
+    const branchId =
+      a.branchId != null
+        ? Number(a.branchId)
+        : origReceipt?.branchId != null
+          ? Number(origReceipt.branchId)
+          : actor.branchId || null;
+    if (proceeds.gt(0) && (!prelockedTreasury || branchId !== previewBranchId)) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تغيّرت بيانات استبعاد الأصل أثناء المعالجة",
+          why: "فرع الأصل أو قيمة عائد البيع تغيّرت بعد بدء عملية العكس",
+          doThis: "حدّث صفحة الأصل ثم أعد تنفيذ عكس الإخراج",
+        }),
+      });
+    }
+
+    const priorRevCount = Number(
+      (
+        await tx
+          .select({ n: sql<number>`COUNT(*)` })
+          .from(accountingEntries)
+          .where(
+            sql`${accountingEntries.dedupeKey} LIKE ${`ASSET_DISP_REV:${assetId}:%`} OR ${accountingEntries.dedupeKey} LIKE ${`ASSET_DISP_REV_PL:${assetId}:%`}`,
+          )
+          .limit(1)
+      )[0]?.n ?? 0,
+    );
+    const revSeq = priorRevCount + 1;
+
+    const flipLines = (lines: JournalLine[]): JournalLine[] =>
+      lines.map((ln) => ({
+        role: ln.role,
+        debit: ln.credit,
+        credit: ln.debit,
+      }));
+    const flipComponents = (comp: PostingSourceComponents): PostingSourceComponents => ({
+      roleDebits: comp.roleCredits,
+      roleCredits: comp.roleDebits,
+    });
+
+    if (proceeds.gt(0)) {
+      if (branchId == null) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "تعذّر عكس عائد بيع الأصل",
+            why: "لا يوجد فرع مالي محدد لإخراج النقد المسترد من الخزينة",
+            doThis: "اربط الأصل بفرعه الأصلي ثم أعد المحاولة",
+          }),
+        });
+      }
+
+      await assertCashOutAvailable(tx, {
+        branchId,
+        cashBucket: "TREASURY",
+        amount: proceeds,
+        operation: "عكس تحصيل بيع أصل ثابت",
+      });
+
+      if (origReceipt) {
+        await tx
+          .update(receipts)
+          .set({ status: "REVERSED" })
+          .where(eq(receipts.id, Number(origReceipt.id)));
+      }
+
+      const revVoucherNumber = await nextVoucherNumber(tx, "PAYMENT", branchId);
+      const revVoucherDate = toDateStr(now);
+      const revRes = await tx.insert(receipts).values({
+        branchId,
+        cashBucket: "TREASURY",
+        direction: "OUT",
+        amount: toDbMoney(proceeds),
+        paymentMethod: "CASH",
+        voucherNumber: revVoucherNumber,
+        voucherDate: new Date(`${revVoucherDate}T00:00:00.000Z`),
+        referenceNumber: `REV-ASSET-DISP:${assetId}:${revSeq}`,
+        partyType: "OTHER",
+        counterpartyName: origReceipt?.counterpartyName ?? "عكس بيع أصل ثابت",
+        description: `عكس تحصيل بيع أصل ثابت ${a.code} — ${reason}`.slice(0, 500),
+        internalNote: `ASSET_DISPOSAL_REVERSAL:${assetId}:${revSeq}`,
+        status: "COMPLETED",
+        approvalStatus: "APPROVED",
+        approvedBy: actor.userId,
+        approvedAt: now,
+        createdBy: actor.userId,
+      });
+      const revReceiptId = extractInsertId(revRes);
+      const revSig = computeSignature({
+        id: revReceiptId,
+        amount: toDbMoney(proceeds),
+        partyType: "OTHER",
+        partyId: null,
+        paymentMethod: "CASH",
+        voucherDate: revVoucherDate,
+        voucherNumber: revVoucherNumber,
+        createdBy: actor.userId,
+        approvedBy: actor.userId,
+        branchId,
+      });
+      await tx
+        .update(receipts)
+        .set({ signatureHash: revSig })
+        .where(eq(receipts.id, revReceiptId));
+
+      const revProceedsLines = gain.isZero()
+        ? flipLines(fullDisposalLines(purchaseValue, accum, proceeds, gain, "TREASURY_CASH"))
+        : signedPostingLines("FIXED_ASSETS", "TREASURY_CASH", proceeds);
+      const revProceedsComponents = gain.isZero()
+        ? flipComponents(
+            fullDisposalSourceComponents(purchaseValue, accum, proceeds, gain, "TREASURY_CASH"),
+          )
+        : ({
+            roleDebits: { FIXED_ASSETS: proceeds },
+            roleCredits: { TREASURY_CASH: proceeds },
+          } as const);
+
+      await postEntry(tx, {
+        entryType: "PAYMENT_OUT",
+        branchId,
+        receiptId: revReceiptId,
+        amount: proceeds,
+        paymentMethod: "CASH",
+        postingIntent: createPostingIntent(
+          "PAYMENT_OUT_OTHER",
+          "PAYMENT_OUT",
+          revProceedsLines,
+          revProceedsComponents,
+        ),
+        postingSourceComponents: revProceedsComponents,
+        entryDate: now,
+        dedupeKey: `ASSET_DISP_REV:${assetId}:${revSeq}`,
+        notes: `عكس متحصّل تصرّف بأصل ${a.code}: ${reason}`,
+      });
+    }
+
+    const needsBalanceSheetDerecognition =
+      proceeds.isZero() && gain.isZero() && purchaseValue.gt(0);
+    if (!gain.isZero() || needsBalanceSheetDerecognition) {
+      const revAdjLines = flipLines(
+        disposalAdjustmentLines(purchaseValue, accum, proceeds, gain, "TREASURY_CASH"),
+      );
+      const revAdjComponents = flipComponents(
+        disposalAdjustmentSourceComponents(purchaseValue, accum, proceeds, gain, "TREASURY_CASH"),
+      );
+      await postEntry(tx, {
+        entryType: "ADJUST",
+        branchId,
+        revenue: gain.neg(),
+        profit: gain.neg(),
+        amount: gain.neg(),
+        postingIntent: createPostingIntent(
+          "ADJUST_ASSET_DISPOSAL",
+          "ADJUST",
+          revAdjLines,
+          revAdjComponents,
+        ),
+        postingSourceComponents: revAdjComponents,
+        entryDate: now,
+        dedupeKey: `ASSET_DISP_REV_PL:${assetId}:${revSeq}`,
+        notes: `عكس ربح/خسارة تصرّف بأصل ${a.code}: ${reason}`,
+      });
+    }
+
+    await tx
+      .update(fixedAssets)
+      .set({
+        status: "active",
+        disposalDate: null,
+        disposalReason: null,
+        disposalValue: null,
       })
       .where(eq(fixedAssets.id, assetId));
   });

@@ -944,7 +944,9 @@ export const catalogRouter = router({
           government:
             u.prices?.find((p) => p.priceTier === "GOVERNMENT")?.price ?? null,
         }));
-        assertVariantSanityOrThrow(v.color || v.sku, v.costPrice, pricings);
+        assertVariantSanityOrThrow(v.color || v.sku, v.costPrice, pricings, {
+          redactCost: !canSeeCostForUser(ctx.user),
+        });
       }
       const res = await createProduct(
         { ...input, name: input.name ?? "" },
@@ -1197,7 +1199,9 @@ export const catalogRouter = router({
             government: priceOf("GOVERNMENT"),
           };
         });
-        assertVariantSanityOrThrow(v.color || v.sku, v.costPrice, pricings);
+        assertVariantSanityOrThrow(v.color || v.sku, v.costPrice, pricings, {
+          redactCost: !canSeeCostForUser(ctx.user),
+        });
       }
       let approvedByManagerId: number | null = null;
       if (sanitizedInput.managerApproval) {

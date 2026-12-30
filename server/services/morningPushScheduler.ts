@@ -275,17 +275,16 @@ export async function runMorningBriefPush(): Promise<MorningPushRunResult> {
     );
   result.candidates = candidates.length;
 
-  const needsDefaultBranch = candidates.some((candidate) =>
+  const needsAllBranches = candidates.some((candidate) =>
     (candidate.role === "admin" || candidate.isOwner) && candidate.branchId == null,
   );
-  const defaultBranch = needsDefaultBranch
-    ? (await db
+  const activeBranches = needsAllBranches
+    ? await db
         .select({ id: branches.id })
         .from(branches)
         .where(eq(branches.isActive, true))
         .orderBy(asc(branches.id))
-        .limit(1))[0]
-    : undefined;
+    : [];
 
   // العدّادات مشتركة بين مستخدمي الفرع نفسه؛ التخزين حسب الفرع يمنع N+1 ويحافظ على نطاق التنفيذ.
   const metricsCache = new Map<number, Awaited<ReturnType<typeof getDashboardMetrics>>>();
@@ -301,13 +300,37 @@ export async function runMorningBriefPush(): Promise<MorningPushRunResult> {
   const claimDay = baghdadToday();
   for (const { userId, role, branchId, isOwner } of candidates) {
     try {
-      const actionBranchId = branchId ?? (role === "admin" || isOwner ? defaultBranch?.id : undefined);
-      if (actionBranchId == null) {
+      let counts: MorningBriefCounts;
+      let actionBranchId: number | undefined;
+      if (branchId != null) {
+        actionBranchId = branchId;
+        const m = await metricsFor(branchId);
+        counts = { ...m.morningBrief };
+      } else if (role === "admin" || isOwner) {
+        if (activeBranches.length === 0) {
+          result.skippedEmpty++;
+          continue;
+        }
+        counts = { arRemindersDue: 0, promisedToday: 0, overdueWorkOrders: 0 };
+        for (const b of activeBranches) {
+          const m = await metricsFor(Number(b.id));
+          counts.arRemindersDue += m.morningBrief.arRemindersDue;
+          counts.promisedToday += m.morningBrief.promisedToday;
+          counts.overdueWorkOrders += m.morningBrief.overdueWorkOrders;
+          if (
+            actionBranchId == null &&
+            (m.morningBrief.arRemindersDue > 0 ||
+              m.morningBrief.promisedToday > 0 ||
+              m.morningBrief.overdueWorkOrders > 0)
+          ) {
+            actionBranchId = Number(b.id);
+          }
+        }
+        actionBranchId = actionBranchId ?? Number(activeBranches[0]!.id);
+      } else {
         result.skippedEmpty++;
         continue;
       }
-      const m = await metricsFor(actionBranchId);
-      const counts: MorningBriefCounts = { ...m.morningBrief };
       const hasAnything =
         counts.arRemindersDue > 0 ||
         counts.promisedToday > 0 ||

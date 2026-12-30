@@ -77,7 +77,11 @@ export async function captureRejectedReplay(
         channel,
       })
       .onDuplicateKeyUpdate({
-        set: { rejectCode, rejectReason, submittedByUserId },
+        set: {
+          rejectCode: sql`CASE WHEN ${offlineRecoveryItems.recoveryStatus} = 'PENDING' THEN ${rejectCode} ELSE ${offlineRecoveryItems.rejectCode} END`,
+          rejectReason: sql`CASE WHEN ${offlineRecoveryItems.recoveryStatus} = 'PENDING' THEN ${rejectReason} ELSE ${offlineRecoveryItems.rejectReason} END`,
+          submittedByUserId: sql`CASE WHEN ${offlineRecoveryItems.recoveryStatus} = 'PENDING' THEN ${submittedByUserId} ELSE ${offlineRecoveryItems.submittedByUserId} END`,
+        },
       });
     return true;
   } catch (e) {

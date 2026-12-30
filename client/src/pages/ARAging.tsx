@@ -21,7 +21,7 @@ import { WhatsAppShare } from "@/components/WhatsAppShare";
 import { confirm } from "@/lib/confirm";
 import { sanitizeForWhatsApp, toIraqiIntl } from "@/lib/whatsapp";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
-import { fmtDate } from "@/lib/date";
+import { fmtBaghdadDate, fmtDate } from "@/lib/date";
 import { Info, X, RefreshCw, Phone, UserCheck } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useEffect, useMemo, useState } from "react";
@@ -136,7 +136,7 @@ export default function ARAging() {
   }, [aging.data]);
 
   const output = useMemo(() => buildAgingOutput(filtered, {
-    kind: "AR", branchName: canCrossBranches ? (branches.data?.find((b) => String(b.id) === f.branch)?.name ?? (f.branch || "كل الفروع")) : "فرع الحساب",
+    kind: "AR", branchName: canCrossBranches ? (branches.data?.find((b) => String(b.id) === f.branch)?.name ?? (f.branch ? `فرع #${f.branch}` : "كل الفروع")) : "فرع الحساب",
     query: f.q, bucket: f.bucket, customerType: f.ctype,
   }), [filtered, branches.data, f.branch, f.q, f.bucket, f.ctype, canCrossBranches]);
 
@@ -345,7 +345,7 @@ export default function ARAging() {
             >
               تصدير CSV
             </Button>
-            <Button variant="outline" size="sm" disabled={!filtered.length} onClick={() => printARAging({ date: fmtDate(new Date()), ...output.print })}>طباعة PDF</Button>
+            <Button variant="outline" size="sm" disabled={!filtered.length} onClick={() => printARAging({ date: fmtBaghdadDate(new Date()), ...output.print })}>طباعة PDF</Button>
             {canAutoSettleAll && (
               <Button
                 variant="outline"
@@ -463,6 +463,12 @@ export default function ARAging() {
         onClear={sel.clear}
         onExport={onExportSelected}
         exportLabel="تصدير المحدَّد Excel"
+        onPrint={() => {
+          if (selectedRows.length === 0) return;
+          const out = buildAgingOutput(selectedRows, { kind: "AR", branchName: output.sheet.meta[0].value, query: f.q, bucket: f.bucket, customerType: f.ctype, selected: true });
+          printARAging({ ...out.print, date: fmtBaghdadDate(new Date()) });
+        }}
+        printLabel="طباعة المحدَّد A4"
       />
 
       <CustomerDossierDrawer

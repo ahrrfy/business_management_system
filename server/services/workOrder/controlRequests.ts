@@ -579,6 +579,7 @@ export interface ControlApprovalRefundOverride {
 function normalizedRefundOverride(
   override: ControlApprovalRefundOverride | undefined,
   requestType: WorkOrderControlType,
+  hasCommercialRefundExcess = false,
 ): ControlApprovalRefundOverride | null {
   if (!override) return null;
   const rail = override.refundRail ?? null;
@@ -591,13 +592,17 @@ function normalizedRefundOverride(
    * ومقفولةً في تمهيدٍ سابق؛ تبديلُ رافدٍ واحدٍ فوقها يُفكّ تطابقَها بلا أن يُعيد بناءها.
    * توسيعُه يحتاج شريحتَه، ولا يُقحَم هنا لأنّ الاسم يسمح.
    */
-  if (requestType !== "CANCEL" && requestType !== "REVERSE_DELIVERY") {
+  if (
+    requestType !== "CANCEL" &&
+    requestType !== "REVERSE_DELIVERY" &&
+    !(requestType === "COMMERCIAL_EDIT" && hasCommercialRefundExcess)
+  ) {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: appErrorMessage({
         what: "تعذّر تبديل رافد الردّ عند الاعتماد",
-        why: "تبديلُ رافد الردّ عند الاعتماد متاحٌ لطلبات الإلغاء وعكس التسليم فقط",
-        doThis: "اعتمد طلب التعديل بدون تحديد رافد ردّ مالي بديل",
+        why: "تبديلُ رافد الردّ عند الاعتماد متاحٌ لطلبات الإلغاء وعكس التسليم وتعديلات ردّ العربون الفائض فقط",
+        doThis: "اعتمد الطلب بدون تحديد رافد ردّ مالي بديل",
       }),
     });
   }
@@ -648,7 +653,11 @@ export async function approveWorkOrderControlRequest(
     if (!requestSnapshot) throw new TRPCError({ code: "NOT_FOUND", message: "طلب التحكم غير موجود" });
     assertRequestBranch(requestSnapshot, actor);
 
-    const earlyOverride = normalizedRefundOverride(refundOverride, requestSnapshot.requestType as WorkOrderControlType);
+    const earlyOverride = normalizedRefundOverride(
+      refundOverride,
+      requestSnapshot.requestType as WorkOrderControlType,
+      Boolean((requestSnapshot.payload as CommercialEditPayload | null)?.refundExcessDeposit),
+    );
     // فحص تقادم النسخة قبل قفل الورديات/الإيصالات (خصوصاً لـ REVERSE_DELIVERY حين تكون الوردية قد أُغلقت)
     // حتى يُوسَم الطلب STALE نظيفاً بدلاً من رمي PRECONDITION_FAILED وبقائه عالقاً.
     if (requestSnapshot.status === "PENDING") {
@@ -747,14 +756,29 @@ export async function approveWorkOrderControlRequest(
     }
 
     // التحقّقُ من الرافد البديل بعد معرفة نوع الطلب وقبل أيّ كتابة.
-    const override = normalizedRefundOverride(refundOverride, request.requestType);
+    const override = normalizedRefundOverride(
+      refundOverride,
+      request.requestType,
+      Boolean((request.payload as CommercialEditPayload | null)?.refundExcessDeposit),
+    );
     const control = {
       approvedControlRequestId: id,
       requestedByUserId: Number(request.requestedBy),
     };
     if (request.requestType === "COMMERCIAL_EDIT") {
+      const editPayload = request.payload as CommercialEditPayload;
+      const mergedRefundExcess =
+        override && editPayload.refundExcessDeposit
+          ? {
+              ...editPayload.refundExcessDeposit,
+              ...(override.refundRail ? { refundRail: override.refundRail } : {}),
+              ...(override.refundShiftId !== undefined ? { refundShiftId: override.refundShiftId } : {}),
+              ...(override.refundReference !== undefined ? { refundReference: override.refundReference } : {}),
+            }
+          : editPayload.refundExcessDeposit;
       await updateWorkOrderInTx(tx, {
-        ...(request.payload as CommercialEditPayload),
+        ...editPayload,
+        ...(mergedRefundExcess !== undefined ? { refundExcessDeposit: mergedRefundExcess } : {}),
         workOrderId: Number(request.workOrderId),
         expectedVersion: Number(request.baseVersion),
         reason: request.reason,
@@ -837,7 +861,9 @@ export async function approveWorkOrderControlRequest(
           ? {
               refundOverride: override,
               refundRailAsRequested:
-                (request.payload as unknown as CancelControlPayload).refundRail ?? null,
+                request.requestType === "COMMERCIAL_EDIT"
+                  ? ((request.payload as CommercialEditPayload).refundExcessDeposit?.refundRail ?? null)
+                  : ((request.payload as unknown as CancelControlPayload).refundRail ?? null),
             }
           : {}),
       },

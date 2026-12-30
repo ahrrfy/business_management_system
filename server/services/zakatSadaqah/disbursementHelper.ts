@@ -17,6 +17,7 @@ import {
   assertCashOutAvailable,
   assertNonPhysicalOutReceipt,
   authorizeExternalTreasuryDisbursement,
+  lockCashSourceForUpdate,
   type CashBucket,
 } from "../cash/cashAvailability";
 import { logAuditTx } from "../auditService";
@@ -399,6 +400,22 @@ export async function reverseCharityDisbursement(
   }
 
   return withTx(async (tx) => {
+    const [preview] = await tx
+      .select({
+        branchId: charityDisbursements.branchId,
+        paymentMethod: charityDisbursements.paymentMethod,
+      })
+      .from(charityDisbursements)
+      .where(eq(charityDisbursements.id, input.disbursementId))
+      .limit(1);
+    if (preview && preview.paymentMethod === "CASH") {
+      // قفل مصدر الخزينة أولاً لحفظ الترتيب العالمي (cashSource → document → receipts)
+      await lockCashSourceForUpdate(tx, {
+        branchId: Number(preview.branchId),
+        cashBucket: "TREASURY",
+      });
+    }
+
     const [disb] = await tx
       .select()
       .from(charityDisbursements)
@@ -452,11 +469,12 @@ export async function reverseCharityDisbursement(
       });
     }
 
-    await assertPeriodOpen(tx, disb.executedAt);
+    const now = new Date();
+    // القيد والإيصال التعويضيان يُرحّلان بتاريخ اليوم (now)، لذا نفحص انفتاح فترة اليوم لا تاريخ الصرف الأصلي المغلق.
+    await assertPeriodOpen(tx, now);
 
     const amountD = round2(money(disb.amount));
     const branchId = Number(disb.branchId);
-    const now = new Date();
     let targetBucket: CashBucket | null =
       disb.paymentMethod === "CASH"
         ? ((origReceipt.cashBucket as CashBucket | null) ?? "TREASURY")
@@ -509,6 +527,22 @@ export async function reverseCharityDisbursement(
       internalNote: `CHARITY_DISBURSEMENT_REVERSAL:${disb.id}`,
     });
     const compensatingReceiptId = extractInsertId(compRes);
+    const reversalSignature = computeSignature({
+      id: compensatingReceiptId,
+      amount: toDbMoney(amountD),
+      partyType: "OTHER",
+      partyId: null,
+      paymentMethod: origReceipt.paymentMethod,
+      voucherDate,
+      voucherNumber,
+      createdBy: actor.userId,
+      approvedBy: actor.userId,
+      branchId,
+    });
+    await tx
+      .update(receipts)
+      .set({ signatureHash: reversalSignature })
+      .where(eq(receipts.id, compensatingReceiptId));
 
     const assetRole: AccountRole =
       disb.paymentMethod === "CASH"

@@ -39,6 +39,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { D, fmtInt } from "@/lib/money";
+import { resolveShippingLabelPaymentState } from "@/lib/printing/shippingLabel";
 import { notify } from "@/lib/notify";
 import { confirm } from "@/lib/confirm";
 import { hasModuleAccess, isStoreOrderAlertRecipientUser, moduleAccessAllowed, type PermissionMap, type RoleKey } from "@shared/permissions";
@@ -100,6 +101,7 @@ type OrderDetailPayload = NonNullable<RouterOutputs["storeAdmin"]["orders"]["det
 
 export function toShippingLabelPayload(d: OrderDetailPayload) {
   const resolved = resolveOrderShippingAddressAndNotes(d);
+  const dueAtDoorDec = D(d.amountDueAtDoor ?? d.total ?? 0);
   return {
     orderNumber: d.orderNumber,
     customerName: d.customerName,
@@ -109,8 +111,11 @@ export function toShippingLabelPayload(d: OrderDetailPayload) {
     notes: resolved.notes || null,
     latitude: d.latitude,
     longitude: d.longitude,
-    total: d.total,
+    total: dueAtDoorDec.toFixed(2),
+    paymentState: resolveShippingLabelPaymentState(dueAtDoorDec.toNumber()),
     deliveryPartyName: d.deliveryPartyName,
+    freeShippingPromo: d.deliveryFree === true,
+    waivedShippingAmount: d.deliveryWaivedAmount ?? null,
     createdAt: d.createdAt,
     items: d.items.map((it) => ({
       productName: [it.productName, it.variantLabel].filter(Boolean).join(" — "),
@@ -306,6 +311,13 @@ export default function OrderFulfillment() {
       if (wins?.label && !wins.label.closed) wins.label.close();
       notify.err(e);
     },
+  });
+  const completeCounterPickupM = trpc.storeAdmin.orders.completeCounterPickup.useMutation({
+    onSuccess: (res) => {
+      notify.ok(`تم تسليم الطلب مباشرة من المكتبة وإصدار الفاتورة ${res.invoiceNumber}`);
+      void utils.storeAdmin.orders.invalidate();
+    },
+    onError: (e) => notify.err(e),
   });
   const claimM = trpc.storeAdmin.orders.claim.useMutation({
     onSuccess: () => {
@@ -528,7 +540,7 @@ export default function OrderFulfillment() {
                 <UserCheck className="size-3.5" />
                 استلمه: {o.claimedByName ?? "موظف"}
               </span>
-              {(o.status === "CONFIRMED" || o.status === "PROCESSING") && (
+              {canFulfill && (o.status === "CONFIRMED" || o.status === "PROCESSING") && (
                 <Button
                   size="sm"
                   variant="outline"
@@ -544,7 +556,7 @@ export default function OrderFulfillment() {
           );
         }
 
-        if (isCancelled || isDelivered || isShipped) {
+        if (isCancelled || isDelivered || isShipped || !canFulfill) {
           return <span className="text-xs text-muted-foreground">—</span>;
         }
 
@@ -582,7 +594,7 @@ export default function OrderFulfillment() {
             ) : (
               <OrderLifecycleStatus status={st} lifecycle={o.lifecycle} showLatestMovement />
             )}
-            {isAutoExpired ? (
+            {isAutoExpired && canFulfill ? (
               <Button
                 size="sm"
                 variant="outline"
@@ -644,6 +656,20 @@ export default function OrderFulfillment() {
                 deliveryWaivedAmount: o.deliveryWaivedAmount,
               })
             }
+            onCounterPickup={() => {
+              void (async () => {
+                const rawGoodsDue = D(o.total).minus(
+                  o.deliveryFree ? 0 : D(o.deliveryFee ?? 0),
+                );
+                const goodsDueD = rawGoodsDue.gt(0) ? rawGoodsDue : D(0);
+                const ok = await confirm({
+                  title: `تسليم مباشر من المكتبة للطلب ${o.orderNumber}؟`,
+                  description: `سيتم إصدار الفاتورة وتحصيل قيمة البضاعة فقط (${money(goodsDueD.toFixed(2))} د.ع بدون أجور توصيل) نقداً وإنهاء الطلب كمُسلَّم مباشرة.`,
+                  confirmText: "تأكيد التسليم النقدي",
+                });
+                if (ok) completeCounterPickupM.mutate({ id: o.id, paymentMethod: "CASH" });
+              })();
+            }}
             onEdit={setEditOrderId}
             onAdvance={advance}
             onCancel={setCancelTarget}

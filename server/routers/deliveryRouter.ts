@@ -3,11 +3,11 @@ import { fulfillmentRouter } from "./fulfillmentRouter";
 import { deliveryFeeRefundRouter } from "./deliveryFeeRefundRouter";
 import { deliveryWorkflowRouter } from "./deliveryWorkflowRouter";
 import { deliveryDocumentsRouter } from "./deliveryDocumentsRouter";
-import { and, desc, eq, sql as dsql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql as dsql } from "drizzle-orm";
 import { z } from "zod";
 import { isSafeAttachmentUrl } from "@shared/attachmentUrl";
 import { type ShortfallReason, SHORTFALL_REASONS } from "@shared/shortfallReason";
-import { deliveryConsignments, deliveryOutbox, deliveryParties, deliveryShipmentMembers } from "../../drizzle/schema";
+import { accountingEntries, deliveryConsignments, deliveryOutbox, deliveryParties, deliveryShipmentMembers, receipts } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { deliveryAdminProcedure, deliveryCashierProcedure, deliveryExternalPaymentProcedure, deliveryManagerProcedure, deliveryReadProcedure, deliverySettlementProcedure, ownerProcedure, reportViewerProcedure, router, storeFulfillProcedure, storeManagerProcedure } from "../trpc";
 import { retryOnDup } from "../lib/retryDup";
@@ -59,6 +59,10 @@ import {
   requestDeliveryCodWriteOff,
 } from "../services/delivery/writeoffRequests";
 import { reverseDeliveryRemittance } from "../services/delivery/remittance";
+import { updateConsignmentFee } from "../services/delivery/fees";
+import { reverseCompanyStatementProof } from "../services/delivery/companyStatement";
+import { managerApprovalSchema } from "@shared/managerApproval";
+import { verifyManagerApproval } from "./saleRouter";
 import { declareConsignmentReturn, retractDeclaredReturn } from "../services/delivery/declaredReturn";
 import { undoDeliveryConfirmation } from "../services/delivery/undoDeliveryConfirmation";
 import { reconcileDeliveryCustomerAr } from "../services/delivery/reconcileDeliveryAr";
@@ -73,6 +77,7 @@ import { canUserWaiveDeliveryFee } from "@shared/deliveryFeeCollection";
 import { listPartyBoardTx, suggestPartyForZoneTx } from "../services/delivery/board";
 import { previewDailySettlementTx, settleDailyTx } from "../services/delivery/dailySettlement";
 import { withTx } from "../services/tx";
+import { money, toDbMoney } from "../services/money";
 import { getInvoiceFeeHeldPreflight, listPartyRemittancesPage } from "../services/delivery/queries";
 import { rolloutMode } from "../config/rolloutFlags";
 import { dispatchByBarcode } from "../services/delivery/barcodeDispatchService";
@@ -189,6 +194,51 @@ function settlementBranchOf(
   });
 }
 
+
+async function enrichRemittancesWithFeeTopup<
+  T extends { id: number; branchId: number },
+>(partyId: number, rows: T[]): Promise<Array<T & { feeTopupPaid: string }>> {
+  if (!rows.length) return [];
+  const db = getDb();
+  if (!db) return rows.map((r) => ({ ...r, feeTopupPaid: "0.00" }));
+  const branchIds = Array.from(new Set(rows.map((r) => Number(r.branchId))));
+  const idSet = new Set(rows.map((r) => Number(r.id)));
+  const topupRows = await db
+    .select({
+      dedupeKey: accountingEntries.dedupeKey,
+      receiptId: accountingEntries.receiptId,
+      receiptAmount: receipts.amount,
+    })
+    .from(accountingEntries)
+    .innerJoin(receipts, eq(receipts.id, accountingEntries.receiptId))
+    .where(
+      and(
+        inArray(accountingEntries.branchId, branchIds),
+        eq(accountingEntries.deliveryPartyId, partyId),
+        dsql`${accountingEntries.dedupeKey} LIKE '%:REMIT_TOPUP:%'`,
+      ),
+    );
+  const seenPairs = new Set<string>();
+  const topupByRemitId = new Map<number, string>();
+  for (const tr of topupRows) {
+    const m = String(tr.dedupeKey ?? "").match(/:REMIT_TOPUP:(\d+):/);
+    if (!m || tr.receiptId == null) continue;
+    const rid = Number(m[1]);
+    if (!idSet.has(rid)) continue;
+    const pairKey = `${rid}:${tr.receiptId}`;
+    if (seenPairs.has(pairKey)) continue;
+    seenPairs.add(pairKey);
+    const prev = money(topupByRemitId.get(rid) ?? "0");
+    topupByRemitId.set(
+      rid,
+      toDbMoney(prev.plus(money(tr.receiptAmount ?? "0"))),
+    );
+  }
+  return rows.map((r) => ({
+    ...r,
+    feeTopupPaid: topupByRemitId.get(Number(r.id)) ?? "0.00",
+  }));
+}
 
 export const deliveryRouter = router({
   fulfillment: fulfillmentRouter,
@@ -321,9 +371,9 @@ export const deliveryRouter = router({
       return res;
     }),
 
-  // ٢٢/٨ (Codex P1 #7): حُذف `payFee` — استبدله بـ`payPartyFees` (المجمّع). الخدمة نفسها
-  // `payDeliveryFee` تبقى مستعملةً داخل `payPartyDeliveryFees` (لكل إرسالية على حدة) وفي
-  // الاختبارات، فلا فقدَ سلوكيّ. إبقاؤه كنقطةٍ راوترية بلا مستهلكٍ كان يوسّع خطّ الأساس بلا داعٍ.
+  // ٢٢/٨ (Codex P1 #7): حُذف مسار الراوتر المفرد `payFee` لصالح المسار المجمّع `payPartyFees`
+  // (`payPartyDeliveryFees`) ومقاصة الأجور التلقائية ضمن التوريد (`FEE_OFFSET`). تبقى خدمة
+  // `payDeliveryFee` متاحةً للاستدعاء البرمجي المباشر والاختبارات دون توسيع سطح الراوتر.
 
   createParty: deliveryManagerProcedure
     .input(
@@ -548,10 +598,11 @@ export const deliveryRouter = router({
     }))
     .query(async ({ input, ctx }) => {
       await assertPartyInScope(input.partyId, ctx.scopedBranchId);
-      return listPartyRemittances(input.partyId, { from: input.from, to: input.to, limit: input.limit,
+      const rows = await listPartyRemittances(input.partyId, { from: input.from, to: input.to, limit: input.limit,
         cursor: input.cursor,
         scopedBranchId: ctx.scopedBranchId,
       });
+      return enrichRemittancesWithFeeTopup(input.partyId, rows);
     }),
 
   remittancesPage: deliveryReadProcedure
@@ -573,10 +624,14 @@ export const deliveryRouter = router({
     )
     .query(async ({ input, ctx }) => {
       await assertPartyInScope(input.partyId, ctx.scopedBranchId);
-      return listPartyRemittancesPage(input.partyId, {
+      const page = await listPartyRemittancesPage(input.partyId, {
         ...input,
         scopedBranchId: ctx.scopedBranchId,
       });
+      return {
+        ...page,
+        rows: await enrichRemittancesWithFeeTopup(input.partyId, page.rows),
+      };
     }),
 
   // ─── م١ PR-C — لوحة الخمسة أعمدة + التسوية اليوميّة بتأكيدٍ واحد + اقتراح الجهة بالمنطقة ───
@@ -1010,10 +1065,11 @@ export const deliveryRouter = router({
         // الرقم المرجعي metadata فقط: إصلاحه على صفّ ملغى/طرفي لا يعيد تنشيط الطرد ولا يمسّ
         // حالته أو عُهدته. إبقاء هذا المسار متاحاً ضروري كي يمكن تنظيف التاريخ قبل تحويل الجهة
         // من مندوب إلى شركة، مع بقاء التعديل ضمن نطاق الفرع وسجل التدقيق أدناه.
-        const externalTrackingRef = requireExternalTrackingRef(
-          party.partyType,
-          input.externalTrackingRef,
-        );
+        // السماح بتفريغ رقم البوليصة على الإرساليات الملغاة لتحرير البوليصة المادية وإعادة استخدامها.
+        const externalTrackingRef =
+          cn.status === "CANCELLED" && !input.externalTrackingRef?.trim()
+            ? null
+            : requireExternalTrackingRef(party.partyType, input.externalTrackingRef);
         await assertExternalTrackingRefAvailable(
           tx,
           Number(party.id),
@@ -1080,6 +1136,8 @@ export const deliveryRouter = router({
           })
           .nullish(),
         allowCashRounding: z.boolean().optional(),
+        settleFeesSeparately: z.boolean().nullish(),
+        payRemainingFeesFromShift: z.boolean().nullish(),
         shortfall: z
           .object({
             reason: z.enum(SHORTFALL_REASONS as readonly [string, ...string[]]),
@@ -1110,6 +1168,8 @@ export const deliveryRouter = router({
             payments: input.payments ?? null,
             customerOverpayCredit: input.customerOverpayCredit ?? null,
             allowCashRounding: input.allowCashRounding,
+            settleFeesSeparately: input.settleFeesSeparately ?? null,
+            payRemainingFeesFromShift: input.payRemainingFeesFromShift ?? null,
             shortfall: input.shortfall as
                 | { reason: ShortfallReason; notes?: string | null } | null | undefined,
             clientRequestId: input.clientRequestId,
@@ -1162,11 +1222,12 @@ export const deliveryRouter = router({
           .array(z.object({
             consignmentId: z.number().int().positive(),
             collectedAmount: moneyStr,
-            shortfallResponsibility: z.enum(["CUSTOMER", "DELIVERY_PARTY", "COURIER_CUSTODY"]).nullish(),
+            shortfallResponsibility: z.enum(["CUSTOMER", "DELIVERY_PARTY", "COURIER_CUSTODY", "SHIPPING_FEE_ON_SHOP"]).nullish(),
             shortfallReason: z.enum(SHORTFALL_REASONS as readonly [string, ...string[]]).nullish(),
             expectedDue: moneyStr.nullish(),
             expectedProven: moneyStr.nullish(),
             zeroDeliveryConfirmed: z.boolean().optional(),
+            shippingFeeOnShop: moneyStr.nullish(),
           }))
           .min(1)
           .superRefine((lines, ctx) => {
@@ -1188,6 +1249,8 @@ export const deliveryRouter = router({
         externalPaymentAttemptId: z.number().int().positive().nullish(),
         externalPaymentDeviceId: z.string().trim().max(64).nullish(),
         payments: z.array(inboundDeliveryTenderLegSchema).min(1).max(4).nullish(),
+        settleFeesSeparately: z.boolean().nullish(),
+        payRemainingFeesFromShift: z.boolean().nullish(),
         clientRequestId: z.string().trim().min(8).max(64),
       }),
     )
@@ -1211,6 +1274,8 @@ export const deliveryRouter = router({
         externalPaymentAttemptId: input.externalPaymentAttemptId ?? null,
         externalPaymentDeviceId: input.externalPaymentDeviceId ?? null,
         payments: input.payments ?? null,
+        settleFeesSeparately: input.settleFeesSeparately ?? null,
+        payRemainingFeesFromShift: input.payRemainingFeesFromShift ?? null,
         clientRequestId: input.clientRequestId,
       }, actorOf(ctx)));
       await logAudit(ctx, {
@@ -1222,6 +1287,9 @@ export const deliveryRouter = router({
           statementNumber: res.statementNumber,
           deliveriesConfirmed: res.deliveriesConfirmed,
           collectedTotal: res.collectedTotal,
+          feesTotal: res.feesTotal,
+          deductionsTotal: res.deductionsTotal ?? input.deductionsTotal ?? "0.00",
+          earnedFeesTotal: res.earnedFeesTotal ?? "0.00",
           netRemitted: res.netRemitted,
         },
       });
@@ -1553,6 +1621,90 @@ export const deliveryRouter = router({
         entityType: "deliveryRemittance",
         entityId: input.remittanceId,
         newValue: { reason: input.reason },
+      });
+      return res;
+    }),
+
+  /** عكس كشف إثبات صفري (بلا سند توريد نقدي) لتحرير رقم الكشف والإرساليات المرتبطة. */
+  reverseStatementProof: deliveryManagerProcedure
+    .input(
+      z.object({
+        statementId: z.number().int().positive(),
+        reason: z.string().trim().min(3).max(500),
+        clientRequestId: z.string().trim().min(8).max(64).optional(),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const res = await retryOnDeadlock(() =>
+        reverseCompanyStatementProof(input, actorOf(ctx)),
+      );
+      await logAudit(ctx, {
+        action: "delivery.reverseStatementProof",
+        entityType: "deliveryCompanyStatement",
+        entityId: input.statementId,
+        newValue: { reason: input.reason },
+      });
+      return res;
+    }),
+
+  /** تعديل أجرة الإرسالية وطريقة تحمّلها (على المكتبة SHOP أو يقبضها المندوب COURIER) قبل التسوية المالية. */
+  updateConsignmentFee: deliveryCashierProcedure
+    .input(
+      z.object({
+        consignmentId: z.number().int().positive(),
+        deliveryFee: moneyStr,
+        feeCollection: z.enum(["COURIER", "SHOP"]),
+        reason: z.string().trim().max(300).nullish(),
+        managerApproval: managerApprovalSchema.optional(),
+        clientRequestId: z.string().trim().min(8).max(64),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const db = getDb();
+      const [cnPreview] = db
+        ? await db
+            .select({ branchId: deliveryConsignments.branchId })
+            .from(deliveryConsignments)
+            .where(eq(deliveryConsignments.id, input.consignmentId))
+            .limit(1)
+        : [];
+      const targetBranchId = Number(
+        cnPreview?.branchId ?? scopedBranchOf(ctx) ?? ctx.user.branchId ?? 0,
+      );
+      let approvedBy: number | null = null;
+      if (input.managerApproval) {
+        approvedBy = await verifyManagerApproval(
+          input.managerApproval,
+          ctx,
+          targetBranchId > 0 ? targetBranchId : undefined,
+        );
+      }
+      const actor = {
+        ...actorOf(ctx),
+        canWaiveShipping: canUserWaiveDeliveryFee(ctx.user) || approvedBy != null,
+      };
+      const res = await retryOnDeadlock(() =>
+        updateConsignmentFee(
+          {
+            consignmentId: input.consignmentId,
+            deliveryFee: input.deliveryFee,
+            feeCollection: input.feeCollection,
+            reason: input.reason ?? null,
+            clientRequestId: input.clientRequestId,
+          },
+          actor,
+        ),
+      );
+      await logAudit(ctx, {
+        action: "delivery.updateConsignmentFee",
+        entityType: "deliveryConsignment",
+        entityId: input.consignmentId,
+        newValue: {
+          deliveryFee: res.deliveryFee,
+          feeCollection: res.feeCollection,
+          reason: input.reason ?? null,
+          ...(approvedBy != null ? { approvedByManagerId: approvedBy } : {}),
+        },
       });
       return res;
     }),

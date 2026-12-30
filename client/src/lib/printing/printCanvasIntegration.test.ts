@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { defaultPrintDesignConfig } from "@shared/printDesignConfig";
+import { renderRichFlowBlockHtml, resolvePresetBlockDefaults } from "./customPrintBlocksHtml";
 import { getActivePrintDesign, setActivePrintDesign, withTemporaryPrintDesign } from "./printDesignStore";
 import { buildBrowserReceiptHtml } from "./receiptLayoutHtml";
 import { buildWorkOrderReceiptHtml } from "./docs/browserReceipts";
@@ -533,5 +534,43 @@ describe("Print Canvas -> Live Print Engines (Real 1:1 WYSIWYG Verification)", (
       stock: "الرصيد: 40",
       barcode: "6291041500213",
     });
+  });
+
+  it("يطبق خصائص التنسيق الكاملة في renderRichFlowBlockHtml على جميع الأسطح ويعيد افتراضيات المكوّنات الجاهزة", () => {
+    const def = defaultPrintDesignConfig();
+    const preset = resolvePresetBlockDefaults("terms_box");
+    expect(preset?.defaultTitle).toBeTruthy();
+
+    const blk = {
+      id: "styled_note",
+      kind: "custom_note" as const,
+      label: "ملاحظة",
+      visible: true,
+      align: "center" as const,
+      text: "اختبار تنسيق {{invoiceNumber}}",
+      textColor: "#112233",
+      paddingTop: 9,
+      paddingBottom: 11,
+      paddingX: 13,
+      borderWidth: 2,
+      italic: true,
+      underline: true,
+      dividerTop: "dashed" as const,
+      dividerBottom: "double" as const,
+    };
+    const ctx = { invoiceNumber: "INV-55" };
+    for (const s of ["a4", "thermal80", "workOrder80", "shiftClose80"] as const) {
+      const html = renderRichFlowBlockHtml(blk, def.a4, ctx, s);
+      expect(html).toContain("اختبار تنسيق INV-55");
+      expect(html).toContain("color:#112233");
+      expect(html).toContain("padding-top:9px");
+      expect(html).toContain("padding-bottom:11px");
+      expect(html).toContain("padding-inline:13px");
+      expect(html).toContain("border:2px");
+      expect(html).toContain("font-style:italic");
+      expect(html).toContain("text-decoration:underline");
+      expect(html).toContain("border-top:");
+      expect(html).toContain("border-bottom:");
+    }
   });
 });

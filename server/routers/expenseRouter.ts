@@ -3,6 +3,7 @@ import { assertSafeAttachmentUrl } from "@shared/attachmentUrl";
 import { failOpaque } from "../lib/opaqueFailure";
 import { z } from "zod";
 import { canViewDrawerCash } from "@shared/workOrderControlAuthority";
+import { canViewOperationData } from "@shared/operationPermissions";
 import { isQuantity } from "@shared/quantity";
 import {
   approveExpense,
@@ -205,9 +206,9 @@ export const expenseRouter = router({
           q: z.string().trim().min(1).optional(),
           // فلترة إضافية: طريقة الدفع (مطابقة يوم البطاقات) + مصدر الصرف (نقدي/مخزون).
           paymentMethod: method.optional(),
-          source: z.enum(["CASH", "STOCK", "ACCRUAL"]).optional(),
+          source: z.enum(["CASH", "STOCK", "DIGITAL", "ACCRUAL"]).optional(),
           fundingKind: z
-            .enum(["DRAWER", "TREASURY", "NON_CASH", "STOCK", "ACCRUED_UNPAID", "ACCRUED_PAID"])
+            .enum(["DRAWER", "TREASURY", "NON_CASH", "STOCK", "DIGITAL", "ACCRUED_UNPAID", "ACCRUED_PAID"])
             .optional(),
           createdBy: z.number().int().positive().optional(),
           shiftId: z.number().int().positive().optional(),
@@ -225,6 +226,7 @@ export const expenseRouter = router({
         ...(input ?? {}),
         ...(ctx.scopedBranchId ? { branchId: ctx.scopedBranchId } : {}),
         createdBy: ctx.scopedOwnerId ?? input?.createdBy ?? null,
+        canSeeCost: canViewOperationData(ctx.user, "purchaseCost"),
       }),
     ),
 
@@ -235,6 +237,7 @@ export const expenseRouter = router({
       const trace = await getExpenseTrace(input.expenseId, {
         branchId: ctx.scopedBranchId ?? undefined,
         createdBy: ctx.scopedOwnerId,
+        canSeeCost: canViewOperationData(ctx.user, "purchaseCost"),
       });
       if (!trace)
         throw new TRPCError({
@@ -331,8 +334,8 @@ export const expenseRouter = router({
         // v3-add-screens.
         payee: z.string().max(200).nullish(),
         costCenter: z.string().max(80).nullish(),
-        // production-slice: مصدر الصرف + (مع STOCK) نوعه وأصنافه المُستهلَكة.
-        source: z.enum(["CASH", "STOCK"]).nullish(),
+        // production-slice + 0454: مصدر الصرف + (مع STOCK) أصنافه + (مع DIGITAL) بطاقاته واشتراكاته.
+        source: z.enum(["CASH", "STOCK", "DIGITAL"]).nullish(),
         stockReason: z.enum(["INTERNAL_USE", "WASTAGE"]).nullish(),
         items: z
           .array(
@@ -341,6 +344,22 @@ export const expenseRouter = router({
               productUnitId: z.number().int().positive().nullish(),
               quantity: z.string().optional(),
               baseQuantity: z.number().positive().refine(isQuantity).optional(),
+            }),
+          )
+          .optional(),
+        digitalItems: z
+          .array(
+            z.object({
+              offeringId: z.number().int().positive(),
+              priceVersionId: z.number().int().positive(),
+              providerReference: z.string().trim().max(120).nullish(),
+              providerBasketKey: z.string().trim().max(80).nullish(),
+              student: z
+                .object({
+                  studentName: z.string().trim().min(1).max(160),
+                  studentPhone: z.string().trim().min(7).max(40),
+                })
+                .nullish(),
             }),
           )
           .optional(),

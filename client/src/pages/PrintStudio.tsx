@@ -79,6 +79,7 @@ export default function PrintStudio() {
   };
   const [zoomLevel, setZoomLevel] = useState<number>(100);
   const [generatedHtml, setGeneratedHtml] = useState<string>("");
+  const [printableHtml, setPrintableHtml] = useState<string>("");
   const [isBuilding, setIsBuilding] = useState<boolean>(false);
 
   // 1. بيانات نموذج طلبية المتجر الإلكتروني
@@ -268,6 +269,7 @@ export default function PrintStudio() {
     let active = true;
     setIsBuilding(true);
     setGeneratedHtml("");
+    setPrintableHtml("");
 
     const generate = async () => {
       try {
@@ -299,11 +301,13 @@ export default function PrintStudio() {
           const previewHtml = withBase
             .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
             .replace(/<body\b/i, '<body data-preview-only="1"');
+          setPrintableHtml(withBase);
           setGeneratedHtml(previewHtml);
           setIsBuilding(false);
         }
       } catch (err) {
         if (active) {
+          setPrintableHtml("");
           setGeneratedHtml("");
           notify.err("تعذّر إنشاء معاينة الطباعة");
           setIsBuilding(false);
@@ -326,10 +330,14 @@ export default function PrintStudio() {
     designRev,
   ]);
 
-  // دالة الطباعة التجريبية
+  // دالة الطباعة التجريبية — تستعمل نسخة الطباعة الكاملة غير المنزوعة السكربت
   const handlePrint = () => {
-    if (isBuilding || !generatedHtml) return;
-    if (!openPrintWindow(generatedHtml, "width=900,height=1100")) {
+    if (isBuilding || !printableHtml) return;
+    const winFeatures =
+      activeDoc === "shipping_label" && shippingSize === "120x80"
+        ? "width=540,height=440"
+        : "width=420,height=760";
+    if (!openPrintWindow(printableHtml, winFeatures)) {
       notify.err("حجب المتصفح نافذة الطباعة. اسمح بالنوافذ المنبثقة ثم أعد المحاولة.");
     }
   };
@@ -379,8 +387,8 @@ export default function PrintStudio() {
                 </Button>
               </div>
 
-              <Button disabled={isBuilding || !generatedHtml} onClick={handlePrint} className="gap-2 font-bold shadow-md">
-                <Printer className="size-4" />
+              <Button type="button" disabled={isBuilding || !printableHtml} onClick={handlePrint} className="gap-2 font-bold shadow-md">
+                <Printer aria-hidden="true" className="size-4" />
                 طباعة تجريبية الآن
               </Button>
             </div>

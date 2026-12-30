@@ -128,7 +128,7 @@ export default function ConsignmentSettlements() {
   function printStatement() {
     const s = statement.data;
     if (!s) return;
-    const opened = printReportDoc({
+    printReportDoc({
       title: `كشف تسوية مودِع — ${s.consignorName}`,
       headerExtra: [
         { label: "الفترة", value: `${s.period.startDate} — ${s.period.endDate}` },
@@ -156,14 +156,12 @@ export default function ConsignmentSettlements() {
         {
           label: "البضاعة المتبقية (بالحصّة)",
           value: `${formatQuantity(s.remaining.qty)} قطعة — ${fmt(s.remaining.valueByShare)} د.ع`,
+          unit: null,
         },
         { label: "المستحقّ الحاليّ للمودِع", value: `${fmt(s.currentOwed)} د.ع`, bold: true, large: true },
       ],
       emptyText: "لا مبيعات أمانة في هذه الفترة.",
     });
-    if (!opened) {
-      notify.err("حجب المتصفح نافذة الطباعة. اسمح بالنوافذ المنبثقة ثم أعد المحاولة.");
-    }
   }
 
   async function printStatementThermal() {

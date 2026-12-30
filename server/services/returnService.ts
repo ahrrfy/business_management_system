@@ -34,6 +34,7 @@ import { addQuantities, quantityNumber } from "@shared/quantity";
 import { allocatedReturnRounding, financialReturnItems, remainingInvoiceCashRounding } from "./returns/cashRounding";
 import {
   and,
+  asc,
   eq,
   gte,
   inArray,
@@ -806,6 +807,7 @@ export async function returnSaleInTx(
           custodyRecognizedAt: deliveryConsignments.custodyRecognizedAt,
           deliveryFee: deliveryConsignments.deliveryFee,
           feeCollection: deliveryConsignments.feeCollection,
+          feeSettledAt: deliveryConsignments.feeSettledAt,
         })
         .from(deliveryConsignments)
         .where(
@@ -952,17 +954,21 @@ export async function returnSaleInTx(
   let feeRefundPrelockError: TRPCError | null = null;
   if (
     !input.internalCorrectionReversal &&
-    (deliveryPreview == null || deliveryPreview.status === "RETURNED")
+    (deliveryPreview == null ||
+      deliveryPreview.status === "RETURNED" ||
+      deliveryPreview.feeSettledAt == null)
   ) {
     const branchForFee = Number(invPreview.branchId);
-    const [woForFee] = await tx
+    const woRowsForFee = await tx
       .select({ id: workOrders.id })
       .from(workOrders)
       .where(eq(workOrders.invoiceId, input.invoiceId))
-      .limit(1);
-    const feeRefs = woForFee
-      ? [`DLV-FEE-INV-${input.invoiceId}`, `DLV-FEE-WO-${Number(woForFee.id)}`]
-      : [`DLV-FEE-INV-${input.invoiceId}`];
+      .orderBy(asc(workOrders.id));
+    const woIdsForFee = woRowsForFee.map((w) => Number(w.id));
+    const feeRefs = [
+      `DLV-FEE-INV-${input.invoiceId}`,
+      ...woIdsForFee.map((id) => `DLV-FEE-WO-${id}`),
+    ];
     const preFeeRows = await tx
       .select({
         direction: receipts.direction,
@@ -972,11 +978,11 @@ export async function returnSaleInTx(
       .from(receipts)
       .where(
         and(
-          woForFee == null
+          woIdsForFee.length === 0
             ? eq(receipts.invoiceId, input.invoiceId)
             : or(
                 eq(receipts.invoiceId, input.invoiceId),
-                eq(receipts.workOrderId, Number(woForFee.id)),
+                inArray(receipts.workOrderId, woIdsForFee),
               ),
           or(
             inArray(receipts.referenceNumber, feeRefs),
@@ -1097,6 +1103,7 @@ export async function returnSaleInTx(
           custodyRecognizedAt: deliveryConsignments.custodyRecognizedAt,
           deliveryFee: deliveryConsignments.deliveryFee,
           feeCollection: deliveryConsignments.feeCollection,
+          feeSettledAt: deliveryConsignments.feeSettledAt,
         })
         .from(deliveryConsignments)
         .where(eq(deliveryConsignments.id, Number(deliveryPreview.id)))
@@ -1752,15 +1759,15 @@ export async function returnSaleInTx(
         : money(deliveryPreview?.deliveryFee ?? inv.deliveryFee ?? "0"),
     );
     const isEligibleFreeShipping =
+      deliveryPreview != null &&
       priorFeeDeduct == null &&
       candidateWaivedFee.gt(0) &&
       (Boolean(inv.deliveryFree) ||
         money(inv.deliveryWaivedAmount ?? "0").gt(0) ||
-        deliveryPreview?.feeCollection === "SHOP") &&
-      deliveryPreview?.status !== "CANCELLED" &&
-      deliveryPreview?.parcelStatus !== "CANCELLED" &&
-      (deliveryPreview == null ||
-        ["DELIVERED", "PARTIAL"].includes(deliveryPreview.status) ||
+        deliveryPreview.feeCollection === "SHOP") &&
+      deliveryPreview.status !== "CANCELLED" &&
+      deliveryPreview.parcelStatus !== "CANCELLED" &&
+      (["DELIVERED", "PARTIAL"].includes(deliveryPreview.status) ||
         ["DELIVERED", "PARTIAL"].includes(deliveryPreview.parcelStatus));
     if (isEligibleFreeShipping) {
       maxRecoupableDeliveryFee = candidateWaivedFee;
@@ -2321,6 +2328,22 @@ export async function returnSaleInTx(
         clientRequestId: input.clientRequestId,
       });
     }
+    if (!input.internalCorrectionReversal && isFullReturnAfterExtraOnly) {
+      await refundPreDispatchHeldFeeOnFullReturnTx(
+        tx,
+        {
+          invoiceId: Number(inv.id),
+          invoiceNumber: inv.invoiceNumber,
+          branchId: Number(inv.branchId),
+          reason:
+            resolutionReason ||
+            `رد أمانة أجرة التوصيل — مرتجع كامل للفاتورة ${inv.invoiceNumber}`,
+        },
+        actor,
+        prelockedFeeRefundSource,
+        feeRefundPrelockError,
+      );
+    }
     if (!input.internalCorrectionReversal) {
       let extraOnlyEntryId: number | null = extraReversed.entryIds[0] ?? null;
       if (extraOnlyEntryId == null) {
@@ -2690,22 +2713,22 @@ export async function returnSaleInTx(
         actor,
         clientRequestId: input.clientRequestId,
       });
-      if (allExtraCoveredOnFull) {
-        await refundPreDispatchHeldFeeOnFullReturnTx(
-          tx,
-          {
-            invoiceId: Number(inv.id),
-            invoiceNumber: inv.invoiceNumber,
-            branchId: Number(inv.branchId),
-            reason:
-              resolutionReason ||
-              `رد أمانة أجرة التوصيل — مرتجع كامل للفاتورة ${inv.invoiceNumber}`,
-          },
-          actor,
-          prelockedFeeRefundSource,
-          feeRefundPrelockError,
-        );
-      }
+    }
+    if (!input.internalCorrectionReversal && allExtraCoveredOnFull) {
+      await refundPreDispatchHeldFeeOnFullReturnTx(
+        tx,
+        {
+          invoiceId: Number(inv.id),
+          invoiceNumber: inv.invoiceNumber,
+          branchId: Number(inv.branchId),
+          reason:
+            resolutionReason ||
+            `رد أمانة أجرة التوصيل — مرتجع كامل للفاتورة ${inv.invoiceNumber}`,
+        },
+        actor,
+        prelockedFeeRefundSource,
+        feeRefundPrelockError,
+      );
     }
     if (!input.internalCorrectionReversal && hasExtraChargeLines && selectedExtraValue.gt(0)) {
       const [fullGoodsReturnEntry] = await tx
@@ -4180,22 +4203,22 @@ export async function returnSaleInTx(
       actor,
       clientRequestId: input.clientRequestId,
     });
-    if (fullyReturned && allExtraCoveredPartial) {
-      await refundPreDispatchHeldFeeOnFullReturnTx(
-        tx,
-        {
-          invoiceId: Number(inv.id),
-          invoiceNumber: inv.invoiceNumber,
-          branchId: Number(inv.branchId),
-          reason:
-            resolutionReason ||
-            `رد أمانة أجرة التوصيل — مرتجع كامل للفاتورة ${inv.invoiceNumber}`,
-        },
-        actor,
-        prelockedFeeRefundSource,
-        feeRefundPrelockError,
-      );
-    }
+  }
+  if (!input.internalCorrectionReversal && fullyReturned && allExtraCoveredPartial) {
+    await refundPreDispatchHeldFeeOnFullReturnTx(
+      tx,
+      {
+        invoiceId: Number(inv.id),
+        invoiceNumber: inv.invoiceNumber,
+        branchId: Number(inv.branchId),
+        reason:
+          resolutionReason ||
+          `رد أمانة أجرة التوصيل — مرتجع كامل للفاتورة ${inv.invoiceNumber}`,
+      },
+      actor,
+      prelockedFeeRefundSource,
+      feeRefundPrelockError,
+    );
   }
 
   await syncInvoiceSadaqahInTx(tx, input.invoiceId, actor.userId);
@@ -5259,30 +5282,31 @@ async function refundPreDispatchHeldFeeOnFullReturnTx(
     }
   }
 
-  const [wo] = await tx
+  const woRows = await tx
     .select({ id: workOrders.id })
     .from(workOrders)
     .where(eq(workOrders.invoiceId, params.invoiceId))
-    .limit(1);
-  const workOrderId = wo ? Number(wo.id) : undefined;
-  const feeRefs =
-    workOrderId == null
-      ? [`DLV-FEE-INV-${params.invoiceId}`]
-      : [`DLV-FEE-INV-${params.invoiceId}`, `DLV-FEE-WO-${workOrderId}`];
+    .orderBy(asc(workOrders.id));
+  const woIds = woRows.map((w) => Number(w.id));
+  const feeRefs = [
+    `DLV-FEE-INV-${params.invoiceId}`,
+    ...woIds.map((id) => `DLV-FEE-WO-${id}`),
+  ];
   const heldRows = await tx
     .select({
       direction: receipts.direction,
       amount: receipts.amount,
       paymentMethod: receipts.paymentMethod,
+      workOrderId: receipts.workOrderId,
     })
     .from(receipts)
     .where(
       and(
-        workOrderId == null
+        woIds.length === 0
           ? eq(receipts.invoiceId, params.invoiceId)
           : or(
               eq(receipts.invoiceId, params.invoiceId),
-              eq(receipts.workOrderId, workOrderId),
+              inArray(receipts.workOrderId, woIds),
             ),
         or(
           inArray(receipts.referenceNumber, feeRefs),
@@ -5295,24 +5319,34 @@ async function refundPreDispatchHeldFeeOnFullReturnTx(
     .for("update");
   let totalNet = money(0);
   let cashNet = money(0);
+  const netByWoId = new Map<number, Decimal>();
   for (const r of heldRows) {
     const amt = money(r.amount);
-    if (r.direction === "IN") {
-      totalNet = totalNet.plus(amt);
-      if (r.paymentMethod === "CASH") cashNet = cashNet.plus(amt);
-    } else {
-      totalNet = totalNet.minus(amt);
-      if (r.paymentMethod === "CASH") cashNet = cashNet.minus(amt);
+    const signed = r.direction === "IN" ? amt : amt.neg();
+    totalNet = totalNet.plus(signed);
+    if (r.paymentMethod === "CASH") cashNet = cashNet.plus(signed);
+    if (r.workOrderId != null) {
+      const wid = Number(r.workOrderId);
+      netByWoId.set(wid, round2((netByWoId.get(wid) ?? money(0)).plus(signed)));
     }
   }
   totalNet = round2(totalNet);
   cashNet = round2(Decimal.max(0, cashNet));
   if (totalNet.lte(0)) return;
 
-  await assertNoPendingHeldFeeRefundTx(tx, {
-    invoiceId: params.invoiceId,
-    ...(workOrderId == null ? {} : { workOrderId }),
-  });
+  const activeWoIds = Array.from(netByWoId.entries())
+    .filter(([, net]) => net.gt(0))
+    .map(([wid]) => wid)
+    .sort((a, b) => a - b);
+  const targetWoIds: Array<number | undefined> =
+    activeWoIds.length > 0 ? activeWoIds : [woIds[0]];
+
+  for (const workOrderId of targetWoIds) {
+    await assertNoPendingHeldFeeRefundTx(tx, {
+      invoiceId: params.invoiceId,
+      ...(workOrderId == null ? {} : { workOrderId }),
+    });
+  }
 
   if (cashNet.gt(0) && prelockedFeeRefundSource == null) {
     if (prelockError) throw prelockError;
@@ -5330,7 +5364,8 @@ async function refundPreDispatchHeldFeeOnFullReturnTx(
     tx,
     {
       invoiceId: params.invoiceId,
-      ...(workOrderId == null ? {} : { workOrderId }),
+      ...(activeWoIds.length === 1 ? { workOrderId: activeWoIds[0] } : {}),
+      ...(woIds.length > 0 ? { workOrderIds: woIds } : {}),
       branchId: params.branchId,
       consignmentNumber: params.invoiceNumber,
       sourceNumber: params.invoiceNumber,

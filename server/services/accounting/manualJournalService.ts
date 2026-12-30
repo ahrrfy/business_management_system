@@ -15,6 +15,7 @@ import {
 } from "../../../drizzle/schema";
 import { getDb, type Tx } from "../../db";
 import { extractInsertId } from "../../lib/insertId";
+import { escLike } from "../../lib/sqlLike";
 import { money, round2, toDbMoney } from "../money";
 import { assertPeriodOpen } from "../periodLockService";
 import { lockFinancialPostingGate } from "../reports/monthCloseGate";
@@ -23,7 +24,7 @@ import { adjustCustomerBalance, adjustSupplierBalance } from "../ledgerService";
 import { logAuditTx } from "../auditService";
 import { appErrorMessage } from "../../../shared/errors";
 import { ACCOUNT_ROLES, stableJson } from "./postingEngine";
-import type { Actor } from "../tx";
+import { withTx, type Actor } from "../tx";
 import type { TrpcContext } from "../../context";
 
 type AuditContext = Pick<TrpcContext, "user" | "req">;
@@ -31,14 +32,33 @@ type AuditContext = Pick<TrpcContext, "user" | "req">;
 const accountRoleSet: ReadonlySet<string> = new Set(ACCOUNT_ROLES);
 
 /**
- * حسابات الرقابة التشغيلية المحظور ترحيل قيود يدوية مباشرة عليها.
- * النقدية والصناديق تُدار حصراً بالسندات والمصروفات، والمخزون بأذون المخزن والجرد.
+ * حسابات الرقابة التشغيلية والأستاذ المساعد المحظور ترحيل قيود يدوية مباشرة عليها.
+ * النقدية والبنوك والصيرفة والبطاقات والذمم الخاصة والمخزون والأصول تُدار حصراً عبر وحداتها
+ * لمنع انحراف الأستاذ العام عن الأستاذ المساعد وتفكك مسار التدقيق.
  */
 export const FORBIDDEN_MANUAL_JOURNAL_ROLES = new Set([
   "CASH",
   "TREASURY_CASH",
   "INVENTORY",
   "CASH_IN_TRANSIT",
+  "CARD_BANK",
+  "TELECOM_BALANCE",
+  "PAYMENT_WALLET",
+  "CHECKS_RECEIVABLE",
+  "EXCHANGE_WALLET_IQD",
+  "EXCHANGE_WALLET_USD",
+  "EXCHANGE_RECEIVABLE_IQD",
+  "EXCHANGE_RECEIVABLE_USD",
+  "EXCHANGE_PAYABLE_IQD",
+  "EXCHANGE_PAYABLE_USD",
+  "FOREIGN_CASH_USD",
+  "DIGITAL_WALLET",
+  "DELIVERY_FLOAT",
+  "EMPLOYEE_ADVANCES",
+  "CONSIGNMENT_PAYABLE",
+  "FIXED_ASSETS",
+  "ACCUMULATED_DEPRECIATION",
+  "GRNI",
 ]);
 
 export interface ManualJournalLineInput {
@@ -440,6 +460,16 @@ export async function createManualJournal(
   }
 
   const runtime = await getDoubleEntryRuntime(tx);
+  if (runtime.mode !== "OFF" && !runtime.cycleId) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: appErrorMessage({
+        what: "دورة الدفتر المزدوج غير مهيأة للترحيل",
+        why: `وضع الدفتر الحالي (${runtime.mode}) يفتقد معرّف دورة نشطاً (cycleId) مما يمنع ربط القيد اليدوي بالدفتر العام.`,
+        doThis: "راجع شاشة المطابقة وإعدادات الدفتر المزدوج لتثبيت الدورة النشطة قبل ترحيل القيود.",
+      }),
+    });
+  }
 
   // 5. بناء نية الترحيل المعيارية والتوقيع المشفر (Evidence Hash)
   const sortedIntentLines = input.lines
@@ -542,7 +572,9 @@ export async function createManualJournal(
     }
   }
 
-  // 9. إدراج سطور اليومية المزدوجة وتحديث الذمم الفرعية (AR/AP)
+  // 9. إدراج سطور اليومية المزدوجة وتجميع أثر الذمم الفرعية (AR/AP) بترتيب تصاعدي ثابت لمنع ABBA deadlock
+  const customerDeltas = new Map<number, ReturnType<typeof money>>();
+  const supplierDeltas = new Map<number, ReturnType<typeof money>>();
   for (const line of input.lines) {
     const acc = accountMap.get(line.accountId)!;
     const debit = round2(money(line.debit || 0));
@@ -562,22 +594,31 @@ export async function createManualJournal(
       statutoryAccountId,
     });
 
-    // تحديث الذمم الفرعية المتصلة:
-    // إذا كان الحساب ذمم عملاء AR ورُبط بعميل: المدين يزيد الدين، والدائن يخفضه
     if (
       (acc.systemRole === "AR" || acc.systemRole === "ACCOUNTS_RECEIVABLE") &&
       line.customerId
     ) {
-      const delta = debit.sub(credit);
-      await adjustCustomerBalance(tx, line.customerId, delta);
+      const prev = customerDeltas.get(line.customerId) ?? money(0);
+      customerDeltas.set(line.customerId, prev.add(debit.sub(credit)));
     }
-    // إذا كان الحساب ذمم موردين AP ورُبط بمورد: الدائن يزيد التزامنا، والمدين يخفضه
     if (
       (acc.systemRole === "AP" || acc.systemRole === "ACCOUNTS_PAYABLE") &&
       line.supplierId
     ) {
-      const delta = credit.sub(debit);
-      await adjustSupplierBalance(tx, line.supplierId, delta);
+      const prev = supplierDeltas.get(line.supplierId) ?? money(0);
+      supplierDeltas.set(line.supplierId, prev.add(credit.sub(debit)));
+    }
+  }
+  for (const customerId of Array.from(customerDeltas.keys()).sort((a, b) => a - b)) {
+    const delta = customerDeltas.get(customerId)!;
+    if (!delta.isZero()) {
+      await adjustCustomerBalance(tx, customerId, delta);
+    }
+  }
+  for (const supplierId of Array.from(supplierDeltas.keys()).sort((a, b) => a - b)) {
+    const delta = supplierDeltas.get(supplierId)!;
+    if (!delta.isZero()) {
+      await adjustSupplierBalance(tx, supplierId, delta);
     }
   }
 
@@ -604,6 +645,325 @@ export async function createManualJournal(
   };
 }
 
+/**
+ * عكس قيد يومية يدوي مُرحّل بقيد مرآة متوازن ومعكوس المدين/الدائن،
+ * مع منع تكرار العكس (MANUAL_JOURNAL_REV:<id>) وتحديث الذمم الفرعية بترتيب تصاعدي ثابت.
+ */
+export async function reverseManualJournal(
+  tx: Tx,
+  input: {
+    journalId: number;
+    entryDate: string;
+    reason: string;
+    branchScopeId?: number | null;
+    canCrossBranches?: boolean;
+  },
+  actor: Omit<Actor, "branchId"> & { branchId?: number | null },
+  auditContext: AuditContext,
+): Promise<{ reversalJournalId: number; reversalEntryId: number; originalJournalId: number; amount: string }> {
+  const reason = input.reason.trim();
+  if (reason.length < 5) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تعذّر عكس قيد اليومية اليدوي",
+        why: "سبب العكس قصير جداً (يلزم 5 أحرف على الأقل).",
+        doThis: "اكتب سبباً واضحاً ومحدداً يشرح مبرر عكس القيد اليدوي.",
+      }),
+    });
+  }
+  const dateParts = input.entryDate.split("-");
+  if (dateParts.length !== 3) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تاريخ قيد العكس غير صالح",
+        why: `القيمة "${input.entryDate}" ليست بصيغة YYYY-MM-DD.`,
+        doThis: "أدخل تاريخاً تقويمياً صحيحاً بصيغة YYYY-MM-DD.",
+      }),
+    });
+  }
+  const [y, m, d] = dateParts.map(Number);
+  const entryDateObj = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+  if (
+    isNaN(entryDateObj.getTime()) ||
+    entryDateObj.getUTCFullYear() !== y ||
+    entryDateObj.getUTCMonth() !== m - 1 ||
+    entryDateObj.getUTCDate() !== d
+  ) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تاريخ قيد العكس غير صالح",
+        why: `التاريخ "${input.entryDate}" غير موجود تقويمياً.`,
+        doThis: "اختر تاريخاً تقويمياً صحيحاً في فترة مالية مفتوحة.",
+      }),
+    });
+  }
+
+  await lockFinancialPostingGate(tx);
+  await assertPeriodOpen(tx, entryDateObj);
+
+  const [original] = await tx
+    .select({
+      id: journalEntries.id,
+      entryId: journalEntries.entryId,
+      branchId: journalEntries.branchId,
+      postingProfile: journalEntries.postingProfile,
+      status: journalEntries.status,
+    })
+    .from(journalEntries)
+    .where(eq(journalEntries.id, input.journalId))
+    .for("update")
+    .limit(1);
+
+  if (!original || original.postingProfile !== "MANUAL_JOURNAL") {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: appErrorMessage({
+        what: "قيد اليومية اليدوي غير موجود",
+        why: `لم يُعثر على قيد يدوي برقم #${input.journalId}.`,
+        doThis: "حدّث قائمة القيود اليدوية وتأكد من رقم القيد المطلوب عكسه.",
+      }),
+    });
+  }
+  if (original.status !== "POSTED") {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: appErrorMessage({
+        what: "لا يمكن عكس هذا القيد اليدوي",
+        why: `حالة القيد #${input.journalId} هي (${original.status}) وليست مُرحّلة.`,
+        doThis: "اختر قيداً يدوياً مُرحّلاً فقط لإجراء العكس.",
+      }),
+    });
+  }
+  if (
+    !input.canCrossBranches &&
+    (input.branchScopeId == null || Number(original.branchId) !== Number(input.branchScopeId))
+  ) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "لا يمكنك عكس قيد يدوي يخص فرعاً آخر",
+        why: "صلاحيتك مقيّدة بفرعك المُسنَد فقط.",
+        doThis: "اطلب من المالك أو مدير عام الفروع عكس القيود التابعة لفروع أخرى.",
+      }),
+    });
+  }
+
+  const revDedupeKey = `MANUAL_JOURNAL_REV:${original.id}`;
+  const [existingRev] = await tx
+    .select({ id: accountingEntries.id })
+    .from(accountingEntries)
+    .where(eq(accountingEntries.dedupeKey, revDedupeKey))
+    .limit(1);
+  if (existingRev) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: "القيد اليدوي معكوس مسبقاً",
+        why: `تم تسجيل قيد عكس سابق لهذا القيد (#${original.id}) برقم حدث محاسبي #${existingRev.id}.`,
+        doThis: "راجع قائمة القيود اليدوية للتحقق من قيد العكس المُرحّل مسبقاً.",
+      }),
+    });
+  }
+
+  const origLines = await tx
+    .select({
+      accountId: journalLines.accountId,
+      role: journalLines.role,
+      debit: journalLines.debit,
+      credit: journalLines.credit,
+      customerId: journalLines.customerId,
+      supplierId: journalLines.supplierId,
+    })
+    .from(journalLines)
+    .where(eq(journalLines.journalId, original.id));
+
+  if (origLines.length < 2) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: appErrorMessage({
+        what: "تعذّر عكس قيد يدوي بلا سطور مكتملة",
+        why: `القيد #${original.id} يحتوي على ${origLines.length} سطر فقط.`,
+        doThis: "تواصل مع المحاسب لفحص سلامة سطور القيد الأصلي.",
+      }),
+    });
+  }
+
+  const runtime = await getDoubleEntryRuntime(tx);
+  if (runtime.mode !== "OFF" && !runtime.cycleId) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: appErrorMessage({
+        what: "دورة الدفتر المزدوج غير مهيأة للعكس",
+        why: `وضع الدفتر الحالي (${runtime.mode}) يفتقد معرّف دورة نشطاً.`,
+        doThis: "ثبّت دورة الدفتر المزدوج من شاشة المطابقة قبل عكس القيد.",
+      }),
+    });
+  }
+
+  let totalDebit = money(0);
+  const flippedLines = origLines.map((l) => {
+    const revDebit = round2(money(l.credit || 0));
+    const revCredit = round2(money(l.debit || 0));
+    totalDebit = totalDebit.add(revDebit);
+    return {
+      role: l.role,
+      accountId: l.accountId,
+      debit: toDbMoney(revDebit),
+      credit: toDbMoney(revCredit),
+      customerId: l.customerId ?? null,
+      supplierId: l.supplierId ?? null,
+    };
+  });
+
+  const sortedIntentLines = [...flippedLines].sort(
+    (a, b) =>
+      a.role.localeCompare(b.role) ||
+      a.debit.localeCompare(b.debit) ||
+      a.credit.localeCompare(b.credit) ||
+      Number(a.accountId ?? 0) - Number(b.accountId ?? 0),
+  );
+  const postingIntentJson = {
+    version: 1,
+    profile: "MANUAL_JOURNAL",
+    entryType: "ADJUST",
+    reversesJournalId: original.id,
+    amount: toDbMoney(totalDebit),
+    lines: sortedIntentLines,
+  };
+  const postingIntentHash = createHash("sha256")
+    .update(stableJson(postingIntentJson), "utf8")
+    .digest("hex");
+
+  const userRow = (
+    await tx
+      .select({ name: sql<string | null>`COALESCE(${users.name}, ${users.username})` })
+      .from(users)
+      .where(eq(users.id, actor.userId))
+      .limit(1)
+  )[0];
+
+  const [resAe] = await tx.insert(accountingEntries).values({
+    entryType: "ADJUST",
+    branchId: original.branchId,
+    amount: toDbMoney(totalDebit),
+    revenue: "0.00",
+    cost: "0.00",
+    profit: "0.00",
+    taxAmount: "0.00",
+    entryDate: entryDateObj,
+    notes: `عكس قيد يدوي #${original.id}: ${reason}`,
+    dedupeKey: revDedupeKey,
+    createdBy: actor.userId,
+    createdByNameSnapshot: userRow?.name ?? null,
+    postingProfile: "MANUAL_JOURNAL",
+    postingIntentJson,
+    postingIntentHash,
+    postingCycleId: runtime.cycleId,
+  });
+  const reversalEntryId = extractInsertId(resAe);
+
+  const [resJe] = await tx.insert(journalEntries).values({
+    entryId: reversalEntryId,
+    cycleId: runtime.cycleId,
+    postingProfile: "MANUAL_JOURNAL",
+    entryDate: entryDateObj,
+    branchId: original.branchId,
+    status: "POSTED",
+  });
+  const reversalJournalId = extractInsertId(resJe);
+
+  const activeStatutory = (
+    await tx
+      .select({ id: statutoryAccountingProfiles.id })
+      .from(statutoryAccountingProfiles)
+      .where(eq(statutoryAccountingProfiles.status, "ACTIVE"))
+      .limit(1)
+  )[0];
+  const statutoryMappingMap = new Map<number, number>();
+  if (activeStatutory) {
+    const mappings = await tx
+      .select({
+        internalAccountId: statutoryAccountMappings.internalAccountId,
+        statutoryAccountId: statutoryAccountMappings.statutoryAccountId,
+      })
+      .from(statutoryAccountMappings)
+      .where(eq(statutoryAccountMappings.profileId, activeStatutory.id));
+    for (const mp of mappings) {
+      statutoryMappingMap.set(Number(mp.internalAccountId), Number(mp.statutoryAccountId));
+    }
+  }
+
+  const customerDeltas = new Map<number, ReturnType<typeof money>>();
+  const supplierDeltas = new Map<number, ReturnType<typeof money>>();
+  for (const line of flippedLines) {
+    const debit = round2(money(line.debit));
+    const credit = round2(money(line.credit));
+    await tx.insert(journalLines).values({
+      journalId: reversalJournalId,
+      role: line.role,
+      accountId: line.accountId,
+      branchId: original.branchId,
+      customerId: line.customerId,
+      supplierId: line.supplierId,
+      debit: toDbMoney(debit),
+      credit: toDbMoney(credit),
+      statutoryProfileId: activeStatutory ? activeStatutory.id : null,
+      statutoryAccountId:
+        line.accountId != null ? (statutoryMappingMap.get(Number(line.accountId)) ?? null) : null,
+    });
+    if ((line.role === "AR" || line.role === "ACCOUNTS_RECEIVABLE") && line.customerId) {
+      const prev = customerDeltas.get(line.customerId) ?? money(0);
+      customerDeltas.set(line.customerId, prev.add(debit.sub(credit)));
+    }
+    if ((line.role === "AP" || line.role === "ACCOUNTS_PAYABLE") && line.supplierId) {
+      const prev = supplierDeltas.get(line.supplierId) ?? money(0);
+      supplierDeltas.set(line.supplierId, prev.add(credit.sub(debit)));
+    }
+  }
+  for (const customerId of Array.from(customerDeltas.keys()).sort((a, b) => a - b)) {
+    const delta = customerDeltas.get(customerId)!;
+    if (!delta.isZero()) await adjustCustomerBalance(tx, customerId, delta);
+  }
+  for (const supplierId of Array.from(supplierDeltas.keys()).sort((a, b) => a - b)) {
+    const delta = supplierDeltas.get(supplierId)!;
+    if (!delta.isZero()) await adjustSupplierBalance(tx, supplierId, delta);
+  }
+
+  await logAuditTx(tx, auditContext, {
+    action: "manualJournal.reverse",
+    entityType: "journalEntries",
+    entityId: reversalJournalId,
+    newValue: {
+      originalJournalId: original.id,
+      reversalJournalId,
+      reversalEntryId,
+      entryDate: input.entryDate,
+      amount: toDbMoney(totalDebit),
+      reason,
+      branchId: original.branchId,
+    },
+  });
+
+  return {
+    reversalJournalId,
+    reversalEntryId,
+    originalJournalId: original.id,
+    amount: toDbMoney(totalDebit),
+  };
+}
+
+/** غلاف معاملة لراوتر القيود اليدوية التزاماً بحدود طبقات الراوتر. */
+export async function reverseManualJournalTx(
+  input: Parameters<typeof reverseManualJournal>[1],
+  actor: Parameters<typeof reverseManualJournal>[2],
+  auditContext: AuditContext,
+) {
+  return withTx((tx) => reverseManualJournal(tx, input, actor, auditContext));
+}
+
 /** استعراض القيود اليدوية مع كامل أسطرها وأطرافها */
 export async function listManualJournals(opts: {
   from?: string;
@@ -626,19 +986,19 @@ export async function listManualJournals(opts: {
   if (opts.branchId) {
     whereConditions.push(eq(journalEntries.branchId, opts.branchId));
   }
-  if (opts.from) {
+  if (opts.from && /^\d{4}-\d{2}-\d{2}$/.test(opts.from)) {
     const [y, m, d] = opts.from.split("-").map(Number);
     whereConditions.push(gte(journalEntries.entryDate, new Date(Date.UTC(y, m - 1, d))));
   }
-  if (opts.to) {
+  if (opts.to && /^\d{4}-\d{2}-\d{2}$/.test(opts.to)) {
     const [y, m, d] = opts.to.split("-").map(Number);
     whereConditions.push(lte(journalEntries.entryDate, new Date(Date.UTC(y, m - 1, d, 23, 59, 59, 999))));
   }
   if (opts.search?.trim()) {
-    const term = `%${opts.search.trim()}%`;
+    const term = `%${escLike(opts.search.trim())}%`;
     whereConditions.push(
       or(
-        like(accountingEntries.notes, term),
+        sql`${accountingEntries.notes} LIKE ${term} ESCAPE '!'`,
         like(sql`CAST(${journalEntries.id} AS CHAR)`, term),
       )!,
     );

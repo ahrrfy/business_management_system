@@ -117,8 +117,8 @@ export function transferDocHtml(d: TransferDocData): string {
       { key: "item", label: "المنتج", width: 210 },
       { key: "sku", label: "رمز المادة", width: 90 },
       { key: "sent", label: "المرسَل", width: 70, emphasize: true },
-      { key: "received", label: "المستلَم فعلياً", width: 90 },
-      { key: "diff", label: "الفرق", width: 60 },
+      { key: "received", label: "المستلَم فعلياً", width: 90, rawHtml: inTransit },
+      { key: "diff", label: "الفرق", width: 60, rawHtml: inTransit },
       { key: "note", label: "ملاحظة المطابقة", width: 150 },
     ],
     d.lines.map((l) => {

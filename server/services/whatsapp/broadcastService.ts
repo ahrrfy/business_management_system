@@ -258,7 +258,8 @@ export async function updateDraftBroadcast(
 ): Promise<CreateBroadcastResult> {
   const template = await assertMarketingTemplate(input.templateId, requireDb());
   assertBroadcastVarsMapValid(template, input.varsMapJson);
-  const cleanSegment = stripBroadcastSegmentMeta(input.segment) ?? input.segment;
+  const cleanSegment: SegmentCriteria =
+    stripBroadcastSegmentMeta(input.segment) ?? input.segment;
   const { audienceCount, costEstimate } = await previewAudience(cleanSegment);
   await withTx(async (tx) => {
     const row = (

@@ -11,7 +11,7 @@ import { closeGiftCampaign, createGiftCampaign, listGiftCampaigns } from "../ser
 import { receiveInboundGift } from "../services/gifts/inbound";
 import { getGiftVoucher } from "../services/gifts/list";
 import { logAudit } from "../services/auditService";
-import { approveGift, cancelOutboundGift, createOutboundGift, reverseGift } from "../services/gifts/outbound";
+import { approveGift, cancelOutboundGift, createDigitalOutboundGift, createOutboundGift, reverseGift } from "../services/gifts/outbound";
 import { recordPurchaseBonusGift } from "../services/gifts/purchaseBonus";
 import { giftsReport } from "../services/gifts/reports";
 import { branchScopedProcedure, canCrossBranches, canSeeCostForUser, reportViewerProcedure, requireModule, router } from "../trpc";
@@ -66,6 +66,7 @@ function resolveGiftWriteBranch(
  */
 const giftsRead = branchScopedProcedure.use(requireModule("gifts", "READ"));
 const giftsWrite = branchScopedProcedure.use(requireModule("gifts", "FULL"));
+const digitalGiftWrite = branchScopedProcedure.use(requireModule("digital_cards", "FULL"));
 
 const inboundLineSchema = z.object({
   variantId: z.number().int().positive(),
@@ -310,6 +311,50 @@ export const giftsRouter = router({
       return canSeeCostForUser(ctx.user) ? r : { ...r, totalCost: null };
     }),
 
+  /** إهداء بطاقات واشتراكات رقمية — صلاحية محاسب فما فوق (`accountant`, `manager`, `admin`, `owner`). */
+  createDigitalOutbound: digitalGiftWrite
+    .input(
+      z.object({
+        branchId: z.number().int().positive().optional(),
+        customerId: z.number().int().positive().nullish(),
+        giftType: z.string().max(32).nullish(),
+        reason: z.string().max(255).nullish(),
+        notes: z.string().max(500).nullish(),
+        campaignId: z.number().int().positive().nullish(),
+        clientRequestId: z.string().max(64).nullish(),
+        digitalLines: z
+          .array(
+            z.object({
+              offeringId: z.number().int().positive(),
+              priceVersionId: z.number().int().positive(),
+              providerReference: z.string().max(120).nullish(),
+              providerBasketKey: z.string().max(64).nullish(),
+              student: z
+                .object({
+                  studentName: z.string().min(1).max(200),
+                  studentPhone: z.string().min(1).max(25),
+                })
+                .nullish(),
+            }),
+          )
+          .min(1)
+          .max(50),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const branchId = resolveGiftWriteBranch(ctx, input.branchId);
+      const actor = { userId: ctx.user.id, branchId, role: ctx.user.role, isOwner: Boolean(ctx.user.isOwner) };
+      const attempt = () => createDigitalOutboundGift({ ...input, branchId }, actor);
+      let r;
+      try {
+        r = await attempt();
+      } catch (e) {
+        if (isDupEntry(e)) r = await attempt();
+        else throw e;
+      }
+      return canSeeCostForUser(ctx.user) ? r : { ...r, totalCost: null };
+    }),
+
   // اعتماد هدية صادرة معلَّقة (مدير آخر، SOD-04). الخدمة تفرض دور المدير + عزل الفرع + منع اعتماد الذات.
   approveGift: giftsWrite
     .input(z.object({ giftId: z.number().int().positive(), allowBudgetOverride: z.boolean().optional() }))
@@ -322,7 +367,12 @@ export const giftsRouter = router({
   cancelGift: giftsWrite
     .input(z.object({ giftId: z.number().int().positive(), reason: z.string().max(300).optional() }))
     .mutation(async ({ input, ctx }) => {
-      const actor = { userId: ctx.user.id, branchId: Number(ctx.user.branchId ?? 0), role: ctx.user.role };
+      const actor = {
+        userId: ctx.user.id,
+        branchId: Number(ctx.user.branchId ?? 0),
+        role: ctx.user.role,
+        isOwner: Boolean(ctx.user.isOwner),
+      };
       const r = await cancelOutboundGift(input.giftId, actor, input.reason);
       await logAudit(ctx, {
         action: "gift.cancel",

@@ -12,17 +12,19 @@ import { fmtQty } from "@shared/quantityFormat";
 import { useUrlFilters } from "@/hooks/useUrlFilters";
 import { exportRows } from "@/lib/export";
 import { notify } from "@/lib/notify";
-import { fmtDate } from "@/lib/date";
+import { fmtBaghdadDate, fmtDate } from "@/lib/date";
 import { sourceTypeLabel } from "@/lib/labels";
 import { INVOICE_FILTER_METHODS, METHOD_LABEL, paymentMethodLabel, type InvoiceFilterMethod } from "@/lib/paymentMethod";
 import { CardBrandLogos } from "@/components/ui/CardBrandLogos";
 import { printSalesReportV2 } from "@/lib/printing/printTemplatesV2";
+import { printReportDoc } from "@/lib/printing/reportDoc";
+import { releaseReservedPrintWindow, reservePrintWindow } from "@/lib/printing/brand";
 import { D, fmtAr, formatQuantity } from "@/lib/money";
 import { canViewOperationData } from "@shared/operationPermissions";
 import { INVOICE_STATUSES, invoiceStatusLabel, isDeadInvoiceStatus, type InvoiceStatus } from "@shared/invoiceStatus";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import type { ColumnDef } from "@tanstack/react-table";
-import { X } from "lucide-react";
+import { Printer, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "wouter";
 import { ACTION_LABELS } from "@shared/actionLabels";
@@ -616,49 +618,58 @@ function InvoicesTab({
               variant="outline"
               size="sm"
               disabled={!rows.length}
-              onClick={() => {
-                // القالب عالي الدقّة V2 (gap-audit ٥/٧: printSalesReportV2 كان مكتوباً في PR #140
-                // بلا مستهلِك — رُبط هنا بدل الطباعة العامّة السابقة، بمرآة بقيّة قوالب الفواتير).
-                printSalesReportV2({
-                  periodLabel: `${from || "البداية"} — ${to || "الآن"}`,
-                  branchLabel,
-                  invoiceCount: totals?.count ?? rows.length,
-                  totalSum: totals?.total ?? "0",
-                  paidSum: totals?.paid ?? "0",
-                  unpaidSum: totals?.unpaid ?? "0",
-                  rows: rows.map((r) => ({
-                    invoiceNumber: r.invoiceNumber,
-                    date: fmtDate(r.invoiceDate),
-                    customerName: r.customerName ?? "—",
-                    branchName: r.branchName ?? "—",
-                    salespersonName: r.salespersonName ?? "—",
-                    shiftId: r.shiftId,
-                    paymentMethod: payMethodOf(r.paymentMethod),
-                    subtotal: r.subtotal,
-                    discount: r.discountAmount,
-                    tax: r.taxAmount,
-                    total: r.total,
-                    paid: r.paidAmount,
-                    returned: r.returnedTotal,
-                    remaining: invoiceRemaining(r).toString(),
-                    cost: showCost ? r.costTotal ?? undefined : undefined,
-                    netRevenue: r.netRevenue,
-                    netCOGS: showCost ? r.netCOGS ?? undefined : undefined,
-                    profit: showCost ? r.profit ?? undefined : undefined,
-                    status: invoiceStatusLabel(r.status),
-                    // الأحمر (#8A1F11 = BRAND.alert) للمستند **الميت** وحده (ملغاة/مرتجعة/مستبدلة).
-                    // كان كل ما ليس PAID/PARTIALLY_PAID يُطبَع أحمر ⇒ فاتورةٌ آجلة سليمة (PENDING/CONFIRMED)
-                    // تبدو في الورقة المطبوعة كالملغاة تماماً. غير النهائيّ رماديّ محايد (#4E5148 = BRAND.textFaint).
-                    statusColor: isDeadInvoiceStatus(r.status)
-                      ? "#8A1F11"
-                      : r.status === "PAID"
-                        ? "#0D6B52"
-                        : r.status === "PARTIALLY_PAID"
-                          ? "#92400E"
-                          : "#4E5148",
-                    items: detailLevel === "detailed" ? (r as ReportRow & { items?: StatementLineItem[] }).items : undefined,
-                  })),
-                });
+              onClick={async () => {
+                if (!reservePrintWindow()) {
+                  notify.err("تعذّر فتح نافذة الطباعة — تحقّق من مانع النوافذ المنبثقة");
+                  return;
+                }
+                try {
+                  const allRows = await fetchAllRows();
+                  const ok = printSalesReportV2({
+                    periodLabel: `${from || "البداية"} — ${to || "الآن"}`,
+                    branchLabel,
+                    invoiceCount: totals?.count ?? allRows.length,
+                    totalSum: totals?.total ?? "0",
+                    paidSum: totals?.paid ?? "0",
+                    unpaidSum: totals?.unpaid ?? "0",
+                    rows: allRows.map((r) => ({
+                      invoiceNumber: r.invoiceNumber,
+                      date: fmtBaghdadDate(r.invoiceDate),
+                      customerName: r.customerName ?? "—",
+                      branchName: r.branchName ?? "—",
+                      salespersonName: r.salespersonName ?? "—",
+                      shiftId: r.shiftId,
+                      paymentMethod: payMethodOf(r.paymentMethod),
+                      subtotal: r.subtotal,
+                      discount: r.discountAmount,
+                      tax: r.taxAmount,
+                      total: r.total,
+                      paid: r.paidAmount,
+                      returned: r.returnedTotal,
+                      remaining: invoiceRemaining(r).toString(),
+                      cost: showCost ? r.costTotal ?? undefined : undefined,
+                      netRevenue: r.netRevenue,
+                      netCOGS: showCost ? r.netCOGS ?? undefined : undefined,
+                      profit: showCost ? r.profit ?? undefined : undefined,
+                      status: invoiceStatusLabel(r.status),
+                      statusColor: isDeadInvoiceStatus(r.status)
+                        ? "#8A1F11"
+                        : r.status === "PAID"
+                          ? "#0D6B52"
+                          : r.status === "PARTIALLY_PAID"
+                            ? "#92400E"
+                            : "#4E5148",
+                      items: detailLevel === "detailed" ? (r as ReportRow & { items?: StatementLineItem[] }).items : undefined,
+                    })),
+                  });
+                  if (!ok) {
+                    releaseReservedPrintWindow();
+                    notify.err("تعذّر فتح نافذة الطباعة — تحقّق من مانع النوافذ المنبثقة");
+                  }
+                } catch (e) {
+                  releaseReservedPrintWindow();
+                  notify.err(e);
+                }
               }}
             >
               طباعة / PDF
@@ -820,30 +831,72 @@ function TopProductsTab({
       onRetry={onRetry}
       emptyText="لا مبيعات في هذا النطاق."
       toolbar={
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={!rows.length}
-          onClick={() =>
-            exportRows(rows, {
-              filename: `أكثر-مبيعاً-${by === "qty" ? "بالكمية" : "بالإيراد"}-${from}-${to}`,
-              columns: [
-                { key: "productName", header: "المنتج" },
-                { key: "categoryName", header: "الفئة", map: (r) => r.categoryName ?? "" },
-                { key: "qtySold", header: "الكمية المباعة", map: (r) => D(r.qtySold).toNumber() },
-                { key: "revenue", header: "الإيراد", map: (r) => D(r.revenue).toNumber() },
-                ...(showCost ? [
-                  { key: "cost" as const, header: "التكلفة", map: (r: TopRow) => D(r.cost).toNumber() },
-                  { key: "profit" as const, header: "الربح", map: (r: TopRow) => D(r.profit).toNumber() },
-                  { key: "marginPct" as const, header: "هامش %", map: (r: TopRow) => D(r.marginPct).toNumber() },
-                ] : []),
-                { key: "invoicesCount", header: "عدد الفواتير" },
-              ],
-            })
-          }
-        >
-          تصدير Excel
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={!rows.length}
+            onClick={() =>
+              printReportDoc({
+                title: `الأكثر مبيعاً (${by === "qty" ? "بالكمية" : "بالإيراد"})`,
+                orientation: "landscape",
+                headerExtra: [{ label: "الفترة", value: `${from} — ${to}` }],
+                columns: [
+                  { key: "productName", label: "المنتج" },
+                  { key: "categoryName", label: "الفئة" },
+                  { key: "qtySold", label: "الكمية المباعة", align: "left" },
+                  { key: "revenue", label: "الإيراد", align: "left" },
+                  ...(showCost ? [
+                    { key: "cost", label: "التكلفة", align: "left" as const },
+                    { key: "profit", label: "الربح", align: "left" as const },
+                    { key: "marginPct", label: "هامش %", align: "left" as const },
+                  ] : []),
+                  { key: "invoicesCount", label: "عدد الفواتير", align: "center" },
+                ],
+                rows: rows.map((r) => ({
+                  productName: r.productName,
+                  categoryName: r.categoryName ?? "—",
+                  qtySold: formatQuantity(r.qtySold),
+                  revenue: fmt(r.revenue),
+                  ...(showCost ? {
+                    cost: fmt(r.cost),
+                    profit: fmt(r.profit),
+                    marginPct: `${fmt(r.marginPct)}%`,
+                  } : {}),
+                  invoicesCount: String(r.invoicesCount),
+                })),
+              })
+            }
+          >
+            <Printer aria-hidden className="size-4" /> طباعة A4
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={!rows.length}
+            onClick={() =>
+              exportRows(rows, {
+                filename: `أكثر-مبيعاً-${by === "qty" ? "بالكمية" : "بالإيراد"}-${from}-${to}`,
+                columns: [
+                  { key: "productName", header: "المنتج" },
+                  { key: "categoryName", header: "الفئة", map: (r) => r.categoryName ?? "" },
+                  { key: "qtySold", header: "الكمية المباعة", map: (r) => D(r.qtySold).toNumber() },
+                  { key: "revenue", header: "الإيراد", map: (r) => D(r.revenue).toNumber() },
+                  ...(showCost ? [
+                    { key: "cost" as const, header: "التكلفة", map: (r: TopRow) => D(r.cost).toNumber() },
+                    { key: "profit" as const, header: "الربح", map: (r: TopRow) => D(r.profit).toNumber() },
+                    { key: "marginPct" as const, header: "هامش %", map: (r: TopRow) => D(r.marginPct).toNumber() },
+                  ] : []),
+                  { key: "invoicesCount", header: "عدد الفواتير" },
+                ],
+              })
+            }
+          >
+            تصدير Excel
+          </Button>
+        </div>
       }
     />
   );
@@ -902,29 +955,60 @@ function SlowMoversTab({
       onRetry={onRetry}
       emptyText="لا منتجات بطيئة الحركة في هذا النطاق."
       toolbar={
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={!rows.length}
-          onClick={() =>
-            exportRows(rows, {
-              filename: `بطيئات-الحركة-${sinceDays}يوم`,
-              columns: [
-                { key: "productName", header: "المنتج" },
-                { key: "categoryName", header: "الفئة", map: (r) => r.categoryName ?? "" },
-                { key: "qtyInStock", header: "المخزون الحالي", map: (r) => D(r.qtyInStock).toNumber() },
-                {
-                  key: "lastSaleDate",
-                  header: "آخر بيع",
-                  map: (r) => (r.lastSaleDate ? fmtDate(r.lastSaleDate) : "لم يُبَع قط"),
-                },
-                { key: "daysSinceLastSale", header: "أيام منذ آخر بيع", map: (r) => r.daysSinceLastSale ?? "" },
-              ],
-            })
-          }
-        >
-          تصدير Excel
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={!rows.length}
+            onClick={() =>
+              printReportDoc({
+                title: `الأصناف بطيئة الحركة (منذ ${sinceDays} يوم)`,
+                orientation: "landscape",
+                columns: [
+                  { key: "productName", label: "المنتج" },
+                  { key: "categoryName", label: "الفئة" },
+                  { key: "qtyInStock", label: "المخزون الحالي", align: "left" },
+                  { key: "lastSaleDate", label: "آخر بيع", align: "center" },
+                  { key: "daysSinceLastSale", label: "أيام منذ آخر بيع", align: "center" },
+                ],
+                rows: rows.map((r) => ({
+                  productName: r.productName,
+                  categoryName: r.categoryName ?? "—",
+                  qtyInStock: formatQuantity(r.qtyInStock),
+                  lastSaleDate: r.lastSaleDate ? fmtDate(r.lastSaleDate) : "لم يُبَع قط",
+                  daysSinceLastSale: r.daysSinceLastSale == null ? "—" : String(r.daysSinceLastSale),
+                })),
+              })
+            }
+          >
+            <Printer aria-hidden className="size-4" /> طباعة A4
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={!rows.length}
+            onClick={() =>
+              exportRows(rows, {
+                filename: `بطيئات-الحركة-${sinceDays}يوم`,
+                columns: [
+                  { key: "productName", header: "المنتج" },
+                  { key: "categoryName", header: "الفئة", map: (r) => r.categoryName ?? "" },
+                  { key: "qtyInStock", header: "المخزون الحالي", map: (r) => D(r.qtyInStock).toNumber() },
+                  {
+                    key: "lastSaleDate",
+                    header: "آخر بيع",
+                    map: (r) => (r.lastSaleDate ? fmtDate(r.lastSaleDate) : "لم يُبَع قط"),
+                  },
+                  { key: "daysSinceLastSale", header: "أيام منذ آخر بيع", map: (r) => r.daysSinceLastSale ?? "" },
+                ],
+              })
+            }
+          >
+            تصدير Excel
+          </Button>
+        </div>
       }
     />
   );
@@ -998,28 +1082,66 @@ function CategoryProfitTab({
       onRetry={onRetry}
       emptyText="لا بيانات في هذا النطاق."
       toolbar={
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={!rows.length}
-          onClick={() =>
-            exportRows(rows, {
-              filename: `ربح-حسب-الفئة-${from}-${to}`,
-              columns: [
-                { key: "categoryName", header: "الفئة" },
-                { key: "revenue", header: "الإيراد", map: (r) => D(r.revenue).toNumber() },
-                ...(showCost ? [
-                  { key: "cost" as const, header: "التكلفة", map: (r: CatRow) => D(r.cost).toNumber() },
-                  { key: "profit" as const, header: "الربح", map: (r: CatRow) => D(r.profit).toNumber() },
-                  { key: "marginPct" as const, header: "هامش %", map: (r: CatRow) => D(r.marginPct).toNumber() },
-                ] : []),
-                { key: "itemsCount", header: "عدد البنود" },
-              ],
-            })
-          }
-        >
-          تصدير Excel
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={!rows.length}
+            onClick={() =>
+              printReportDoc({
+                title: "ربحية المبيعات حسب الفئة",
+                orientation: "landscape",
+                headerExtra: [{ label: "الفترة", value: `${from} — ${to}` }],
+                columns: [
+                  { key: "categoryName", label: "الفئة" },
+                  { key: "revenue", label: "الإيراد", align: "left" },
+                  ...(showCost ? [
+                    { key: "cost", label: "التكلفة", align: "left" as const },
+                    { key: "profit", label: "الربح", align: "left" as const },
+                    { key: "marginPct", label: "هامش %", align: "left" as const },
+                  ] : []),
+                  { key: "itemsCount", label: "عدد البنود", align: "center" },
+                ],
+                rows: rows.map((r) => ({
+                  categoryName: r.categoryName,
+                  revenue: fmt(r.revenue),
+                  ...(showCost ? {
+                    cost: fmt(r.cost),
+                    profit: fmt(r.profit),
+                    marginPct: `${fmt(r.marginPct)}%`,
+                  } : {}),
+                  itemsCount: String(r.itemsCount),
+                })),
+              })
+            }
+          >
+            <Printer aria-hidden className="size-4" /> طباعة A4
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={!rows.length}
+            onClick={() =>
+              exportRows(rows, {
+                filename: `ربح-حسب-الفئة-${from}-${to}`,
+                columns: [
+                  { key: "categoryName", header: "الفئة" },
+                  { key: "revenue", header: "الإيراد", map: (r) => D(r.revenue).toNumber() },
+                  ...(showCost ? [
+                    { key: "cost" as const, header: "التكلفة", map: (r: CatRow) => D(r.cost).toNumber() },
+                    { key: "profit" as const, header: "الربح", map: (r: CatRow) => D(r.profit).toNumber() },
+                    { key: "marginPct" as const, header: "هامش %", map: (r: CatRow) => D(r.marginPct).toNumber() },
+                  ] : []),
+                  { key: "itemsCount", header: "عدد البنود" },
+                ],
+              })
+            }
+          >
+            تصدير Excel
+          </Button>
+        </div>
       }
     />
   );

@@ -2,6 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
 import { z } from "zod";
 import { canSeeCostForUser, managerProcedure, router, workordersExecProcedure } from "../trpc";
+import { canCrossBranches } from "../lib/branchAuthority";
 import {
   nonNegMoneyString,
   positiveMoneyString,
@@ -84,6 +85,19 @@ const estimateInput = z.discriminatedUnion("category", [
   }),
 ]);
 
+function assertGlobalPrintPricingAdmin(user: { role?: string | null; isOwner?: boolean | null }) {
+  if (!canCrossBranches(user)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذّر تعديل إعدادات تسعير الطباعة العامة",
+        why: "جداول تسعير الطباعة موحّدة على مستوى الشركة كلها ولا يجوز تعديلها من مدير فرع واحد",
+        doThis: "اطلب تنفيذ التعديل من المالك أو مسؤول النظام المخوّل على مستوى الشركة",
+      }),
+    });
+  }
+}
+
 export const printPricingRouter = router({
   // ─── الحاسبة (قراءة حيّة) ──────────────────────────────────────────────
   estimate: workordersExecProcedure
@@ -105,6 +119,7 @@ export const printPricingRouter = router({
       }),
     )
     .mutation(async ({ input, ctx }) => {
+      assertGlobalPrintPricingAdmin(ctx.user);
       if (
         (input.defaultMarginPercent !== undefined || input.pricingMode !== undefined) &&
         !canSeeCostForUser(ctx.user)
@@ -138,6 +153,7 @@ export const printPricingRouter = router({
       }),
     )
     .mutation(async ({ input, ctx }) => {
+      assertGlobalPrintPricingAdmin(ctx.user);
       await upsertFacePrice(input, Number(ctx.user.id));
       await logAudit(ctx, {
         action: "printPricing.upsertFacePrice",
@@ -150,6 +166,7 @@ export const printPricingRouter = router({
   deleteFacePrice: managerProcedure
     .input(z.object({ id: z.number().int().positive() }))
     .mutation(async ({ input, ctx }) => {
+      assertGlobalPrintPricingAdmin(ctx.user);
       await deleteFacePrice(input.id);
       await logAudit(ctx, {
         action: "printPricing.deleteFacePrice",
@@ -170,6 +187,7 @@ export const printPricingRouter = router({
       }),
     )
     .mutation(async ({ input, ctx }) => {
+      assertGlobalPrintPricingAdmin(ctx.user);
       const res = await createPaperUpcharge(input);
       await logAudit(ctx, {
         action: "printPricing.createPaperUpcharge",
@@ -192,6 +210,7 @@ export const printPricingRouter = router({
       }),
     )
     .mutation(async ({ input, ctx }) => {
+      assertGlobalPrintPricingAdmin(ctx.user);
       await updatePaperUpcharge(input);
       await logAudit(ctx, {
         action: "printPricing.updatePaperUpcharge",
@@ -212,6 +231,7 @@ export const printPricingRouter = router({
       }),
     )
     .mutation(async ({ input, ctx }) => {
+      assertGlobalPrintPricingAdmin(ctx.user);
       const res = await createWideMedia(input);
       await logAudit(ctx, {
         action: "printPricing.createWideMedia",
@@ -233,6 +253,7 @@ export const printPricingRouter = router({
       }),
     )
     .mutation(async ({ input, ctx }) => {
+      assertGlobalPrintPricingAdmin(ctx.user);
       await updateWideMedia(input);
       await logAudit(ctx, {
         action: "printPricing.updateWideMedia",
@@ -254,6 +275,7 @@ export const printPricingRouter = router({
       }),
     )
     .mutation(async ({ input, ctx }) => {
+      assertGlobalPrintPricingAdmin(ctx.user);
       const res = await createFinishing(input);
       await logAudit(ctx, {
         action: "printPricing.createFinishing",
@@ -276,6 +298,7 @@ export const printPricingRouter = router({
       }),
     )
     .mutation(async ({ input, ctx }) => {
+      assertGlobalPrintPricingAdmin(ctx.user);
       await updateFinishing(input);
       await logAudit(ctx, {
         action: "printPricing.updateFinishing",

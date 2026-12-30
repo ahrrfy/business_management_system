@@ -199,6 +199,8 @@ export default function ArApAgingDetail() {
       headerExtra: [
         { label: "النوع", value: SIDE_LABEL[side] },
         { label: "الفرع", value: branchLabel },
+        ...(bucket ? [{ label: "الشريحة", value: bucket }] : []),
+        ...(query.trim() ? [{ label: "البحث", value: query.trim() }] : []),
       ],
       columns: [
         { key: "number", label: isAR ? "رقم الفاتورة" : "رقم الأمر" },

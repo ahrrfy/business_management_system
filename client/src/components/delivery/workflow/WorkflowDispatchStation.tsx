@@ -7,7 +7,12 @@ import {
   Truck,
 } from "lucide-react";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
-import { GOVERNORATES, deliveryFeeFor, governorateById } from "@shared/governorates";
+import {
+  GOVERNORATES,
+  deliveryFeeFor,
+  formatAddressWithGovernorate,
+  stripLeadingGovernoratePrefixes,
+} from "@shared/governorates";
 import { useIsMutating } from "@tanstack/react-query";
 import { RequestsWorkspace } from "@/components/fulfillment/RequestsWorkspace";
 import {
@@ -22,10 +27,11 @@ import { SubmitButton } from "@/components/ui/SubmitButton";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { IntlPhoneInput } from "@/components/form/IntlPhoneInput";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
+import { TrackingBarcodeInput } from "@/components/delivery/TrackingBarcodeInput";
 import { useBarcodeScanner } from "@/hooks/useBarcodeScanner";
 import { notify } from "@/lib/notify";
 import { confirm } from "@/lib/confirm";
-import { D, fmt } from "@/lib/money";
+import { D, fmt, round2 } from "@/lib/money";
 import { CreditCollectionChoice } from "../CreditCollectionChoice";
 import { useWorkflowDocumentPrinter } from "@/hooks/useWorkflowDocumentPrinter";
 import { preopenDocumentWindow } from "@/lib/printing/print";
@@ -44,6 +50,7 @@ import type {
 import {
   appendDispatchDraftCode,
   commitDispatchDraft,
+  detectDispatchGovernorateFromAddress,
   dispatchRestorePlan,
   readDispatchDraft,
   writeDispatchDraft,
@@ -361,26 +368,62 @@ export function WorkflowDispatchStation({
             }
             syncRows([...rowsRef.current, { raw: code, preview }]);
             if (!first)
-              persistDraft((old) => ({
-                ...old,
-                name: restore
-                  ? old.name || preview.recipient.name || ""
-                  : (preview.recipient.name ?? ""),
-                phone: restore
-                  ? old.phone || preview.recipient.phone || ""
-                  : (preview.recipient.phone ?? ""),
-                address: restore
-                  ? old.address || preview.recipient.address || ""
-                  : (preview.recipient.address ?? ""),
-                deliveryFee: restore
-                  ? old.deliveryFee
-                  : preview.money.deliveryFee,
-                feeCollection: restore
-                  ? old.feeCollection
-                  : preview.source.kind === "aftercareExecution"
-                    ? "SHOP"
-                    : preview.money.feeCollection,
-              }));
+              persistDraft((old) => {
+                const isPrepaidFirst =
+                  preview.source.kind !== "aftercareExecution" &&
+                  D(preview.money.remainingAmount ?? 0).isZero() &&
+                  D(preview.money.heldDeliveryFee ?? 0).lte(0) &&
+                  preview.money.paymentMode !== "CREDIT";
+                const pickedParty = availableParties.find(
+                  (p) => String(p.id) === old.partyId,
+                );
+                const partyDefFee = D(pickedParty?.defaultFee ?? 0);
+                const previewFeeD = D(preview.money.deliveryFee ?? 0);
+                const parsedAddr = stripLeadingGovernoratePrefixes(
+                  preview.recipient.address ?? "",
+                );
+                const detectedGov =
+                  preview.recipient.governorate?.trim() ||
+                  parsedAddr.detectedGov ||
+                  detectDispatchGovernorateFromAddress(
+                    preview.recipient.address ?? "",
+                  );
+                const resolvedGov = restore
+                  ? old.governorate || detectedGov
+                  : (detectedGov || old.governorate);
+                const govQuote = resolvedGov ? deliveryFeeFor(resolvedGov) : 0;
+                const autoFee =
+                  previewFeeD.gt(0)
+                    ? preview.money.deliveryFee
+                    : govQuote > 0
+                      ? D(govQuote).toFixed(2)
+                      : partyDefFee.gt(0)
+                        ? partyDefFee.toFixed(2)
+                        : preview.money.deliveryFee;
+                const cleanRecipientAddr =
+                  parsedAddr.cleanAddress || preview.recipient.address || "";
+                return {
+                  ...old,
+                  name: restore
+                    ? old.name || preview.recipient.name || ""
+                    : (preview.recipient.name ?? ""),
+                  phone: restore
+                    ? old.phone || preview.recipient.phone || ""
+                    : (preview.recipient.phone ?? ""),
+                  governorate: resolvedGov,
+                  address: restore
+                    ? old.address || cleanRecipientAddr
+                    : cleanRecipientAddr,
+                  deliveryFee: restore ? old.deliveryFee : autoFee,
+                  feeCollection: restore
+                    ? old.feeCollection
+                    : preview.source.kind === "aftercareExecution"
+                      ? "SHOP"
+                      : isPrepaidFirst && preview.money.feeCollection === "COURIER"
+                        ? "SHOP"
+                        : preview.money.feeCollection,
+                };
+              });
             else
               persistDraft((old) => ({
                 ...old,
@@ -596,11 +639,9 @@ export function WorkflowDispatchStation({
         return;
       const packWindow = preopenDocumentWindow();
       const labelWindow = preopenShippingLabelWindow();
-      const govName = snapshot.governorate ? governorateById(snapshot.governorate)?.name : null;
       const normalizedAddress =
-        govName && !snapshot.address.includes(govName)
-          ? `${govName} - ${snapshot.address.trim()}`
-          : snapshot.address.trim();
+        formatAddressWithGovernorate(snapshot.governorate, snapshot.address) ??
+        snapshot.address.trim();
       await send({
         sources: quote.sources.map(({ source }) => ({
           kind: source.kind,
@@ -1165,11 +1206,36 @@ export function WorkflowDispatchStation({
               value={draft.governorate}
               disabled={formFrozen}
               onValueChange={(value) => {
-                change("governorate", value);
-                if (value && !aftercare && D(draft.deliveryFee).lte(0)) {
-                  const quote = deliveryFeeFor(value);
-                  if (quote > 0) change("deliveryFee", D(quote).toFixed(2));
-                }
+                if (submitLock.current) return;
+                persistDraft((old) => {
+                  if (old.pending) return old;
+                  const prevQuote = old.governorate
+                    ? deliveryFeeFor(old.governorate)
+                    : 0;
+                  const picked = availableParties.find(
+                    (p) => String(p.id) === old.partyId,
+                  );
+                  const partyDef = round2(D(picked?.defaultFee ?? 0));
+                  const curFeeD = round2(D(old.deliveryFee || 0));
+                  const matchesPrevQuote =
+                    prevQuote > 0 && curFeeD.eq(prevQuote);
+                  const matchesPartyDef =
+                    partyDef.gt(0) && curFeeD.eq(partyDef);
+                  let nextFee = old.deliveryFee;
+                  if (
+                    value &&
+                    !aftercare &&
+                    (curFeeD.lte(0) || matchesPrevQuote || matchesPartyDef)
+                  ) {
+                    const quote = deliveryFeeFor(value);
+                    if (quote > 0) nextFee = D(quote).toFixed(2);
+                  }
+                  return {
+                    ...old,
+                    governorate: value,
+                    deliveryFee: nextFee,
+                  };
+                });
               }}
             >
               <option value="">اختر المحافظة (اختياري)</option>
@@ -1220,7 +1286,7 @@ export function WorkflowDispatchStation({
           {selectedParty?.partyType === "COMPANY" && (
             <label className="space-y-1 text-sm sm:col-span-2">
               رقم بوليصة شركة التوصيل
-              <UnifiedSearchInput
+              <TrackingBarcodeInput
                 value={draft.tracking}
                 disabled={formFrozen}
                 onChange={(value) => change("tracking", value)}
@@ -1228,9 +1294,6 @@ export function WorkflowDispatchStation({
                 onSubmit={(value) => change("tracking", value.trim())}
                 placeholder="امسح أو أدخل رقم البوليصة"
                 aria-label="رقم بوليصة شركة التوصيل"
-                barcode
-                debounceMs={0}
-                dir="ltr"
               />
             </label>
           )}
@@ -1251,6 +1314,31 @@ export function WorkflowDispatchStation({
           </p>
         )}
         <div className="sticky bottom-0 z-10 -mx-3 -mb-3 border-t border-border/80 bg-card/88 px-3 py-2.5 backdrop-blur-xl supports-[backdrop-filter]:bg-card/82">
+          {rows.length > 0 && summary && (
+            <p
+              data-testid="workflow-dispatch-summary-equation"
+              className="mb-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 rounded-md border border-border/70 bg-muted/50 px-2.5 py-1.5 text-xs font-bold tabular-nums"
+            >
+              <span>
+                المطلوب قبضه من الزبون:{" "}
+                <span dir="ltr">{fmt(round2(D(summary.codAmount)).toFixed(2))}</span> د.ع
+              </span>
+              <span aria-hidden className="text-muted-foreground">|</span>
+              <span>
+                أجرة شركة التوصيل على المكتبة:{" "}
+                <span dir="ltr">
+                  {fmt(
+                    (
+                      (lockedFeeCollection ?? draft.feeCollection) === "SHOP"
+                        ? round2(D(draft.deliveryFee || 0))
+                        : D(0)
+                    ).toFixed(2),
+                  )}
+                </span>{" "}
+                د.ع
+              </span>
+            </p>
+          )}
           <SubmitButton
             type="button"
             className="w-full"

@@ -169,7 +169,26 @@ export async function createProductionInTx(
       });
     }
 
-    // ⑥ القيد المحاسبي: التحويل أصل↔أصل محايد ⇒ لا قيد على القيمة المُمتَصّة (في المنتج).
+    // ⑥ القيد المحاسبي: تحويل المواد الخام إلى منتج تام أصل↔أصل محايد.
+    //    أما العمالة المباشرة المرسملة داخل كلفة المخرجات (laborCost > 0) فتُرحّل
+    //    Dr INVENTORY / Cr SALARIES لإبقاء دفتر المخزون والأستاذ العام متطابقين 1:1.
+    if (laborCost.gt(0)) {
+      await postEntry(tx, {
+        entryType: "ADJUST",
+        branchId: input.branchId,
+        cost: laborCost.neg(),
+        amount: laborCost,
+        revenue: new Decimal(0),
+        profit: laborCost,
+        postingIntent: createPostingIntent(
+          "ADJUST_PRODUCTION_LABOR_ABSORPTION",
+          "ADJUST",
+          signedPostingLines("INVENTORY", "SALARIES", laborCost),
+        ),
+        notes: `رسملة عمالة إنتاج في المخزون — ${docNumber}`,
+        dedupeKey: `PROD_LABOR:${productionOrderId}`,
+      });
+    }
     //    الهدر غير الطبيعي فقط ⇒ قيد WASTAGE (خسارة بالكلفة، بلا نقد، **بلا خصم مخزون ثانٍ** — المواد خُصمت
     //    بحركة المدخلات؛ هذا قيد إعادة تصنيف للقيمة من «منتج» إلى «خسارة فترة» يطابق نمط نثرية/تلف المصاريف).
     if (sp && sp.abnormalLoss.gt(0)) {

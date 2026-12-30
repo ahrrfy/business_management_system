@@ -79,10 +79,11 @@ export default function ExchangeStatement() {
   const [houseId, setHouseId] = useState(0);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  const [rowLimit, setRowLimit] = useState(500);
 
   const houseRows = (houses.data ?? []) as ExchangeRow[];
   const st = trpc.exchange.statement.useQuery(
-    { exchangeHouseId: houseId, from: from || undefined, to: to || undefined },
+    { exchangeHouseId: houseId, from: from || undefined, to: to || undefined, limit: rowLimit },
     { enabled: houseId > 0 },
   );
   const printAudit = usePrintAudit();
@@ -418,18 +419,18 @@ export default function ExchangeStatement() {
         <div className="flex flex-wrap items-end gap-2.5">
           <div>
             <label htmlFor="exchange-stmt-house" className="text-xs text-muted-foreground mb-1 block">الصيرفة</label>
-            <AppSelect id="exchange-stmt-house" aria-label="الصيرفة" className="h-8 text-xs" value={String(houseId)} onValueChange={(value) => setHouseId(Number(value))}>
+            <AppSelect id="exchange-stmt-house" aria-label="الصيرفة" className="h-8 text-xs" value={String(houseId)} onValueChange={(value) => { setHouseId(Number(value)); setRowLimit(500); }}>
               <option value={0}>— اختر —</option>
               {houseRows.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}
             </AppSelect>
           </div>
           <div>
             <label htmlFor="exch-stmt-from" className="text-xs text-muted-foreground mb-1 block">من تاريخ</label>
-            <Input id="exch-stmt-from" type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="h-8 text-xs" dir="ltr" />
+            <Input id="exch-stmt-from" type="date" value={from} onChange={(e) => { setFrom(e.target.value); setRowLimit(500); }} className="h-8 text-xs" dir="ltr" />
           </div>
           <div>
             <label htmlFor="exch-stmt-to" className="text-xs text-muted-foreground mb-1 block">إلى تاريخ</label>
-            <Input id="exch-stmt-to" type="date" value={to} onChange={(e) => setTo(e.target.value)} className="h-8 text-xs" dir="ltr" />
+            <Input id="exch-stmt-to" type="date" value={to} onChange={(e) => { setTo(e.target.value); setRowLimit(500); }} className="h-8 text-xs" dir="ltr" />
           </div>
         </div>
       </Card>
@@ -484,6 +485,20 @@ export default function ExchangeStatement() {
       )}
 
       <Card className="p-3">
+        {st.data?.pagination?.truncated && (
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-semantic-warning-border bg-semantic-warning-bg px-3 py-2 text-xs text-semantic-warning-fg">
+            <span>
+              يُعرض أول {st.data.pagination.returnedCount} حركة من أصل {st.data.pagination.totalCount} حركة في الفترة المحدّدة (الإجماليات أعلاه محسوبة لكامل الفترة).
+            </span>
+            {rowLimit < 2000 ? (
+              <Button variant="outline" size="sm" onClick={() => setRowLimit(2000)}>
+                عرض حتى 2000 حركة
+              </Button>
+            ) : (
+              <span className="text-2xs">ضيّق نطاق التاريخ لعرض باقي الحركات.</span>
+            )}
+          </div>
+        )}
         <div className="overflow-x-auto">
           <DataTable
             data={(st.data?.transactions ?? []) as TxnRow[]}

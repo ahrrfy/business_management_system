@@ -22,6 +22,8 @@ import { fmtDateTime } from "@/lib/date";
 import { exportRows } from "@/lib/export";
 import { fmtInt, formatQuantity } from "@/lib/money";
 import { printReportDoc } from "@/lib/printing/reportDoc";
+import { notify } from "@/lib/notify";
+import { releaseReservedPrintWindow, reservePrintWindow } from "@/lib/printing/brand";
 import { LoadingState, ErrorState } from "@/components/PageState";
 import { MovementSource, movementSourceText } from "@/components/inventory/MovementSource";
 
@@ -193,10 +195,14 @@ export default function ItemLedger() {
 
   async function onPrint() {
     if (!total || busy) return;
+    if (!reservePrintWindow()) {
+      notify.err("لم تُفتح نافذة الطباعة — افسح مانع النوافذ المنبثقة وأعد المحاولة.");
+      return;
+    }
     setBusy(true);
     try {
       const all = await fetchAllRows();
-      printReportDoc({
+      const ok = printReportDoc({
         title: "بطاقة حركة الصنف",
         headerExtra: [
           { label: "المنتج", value: variant?.label ?? "—" },
@@ -221,10 +227,14 @@ export default function ItemLedger() {
           ref: r.stocktakeSource ? movementSourceText(r.stocktakeSource) : (r.reference ?? "—"),
         })),
         summary: [
-          { label: "رصيد افتتاحي", value: formatQuantity(opening) },
-          { label: "رصيد ختامي", value: formatQuantity(closing), large: true, bold: true },
+          { label: "رصيد افتتاحي", value: formatQuantity(opening), currency: false },
+          { label: "رصيد ختامي", value: formatQuantity(closing), large: true, bold: true, currency: false },
         ],
       });
+      if (!ok) releaseReservedPrintWindow();
+    } catch (e) {
+      releaseReservedPrintWindow();
+      notify.err(e);
     } finally {
       setBusy(false);
     }

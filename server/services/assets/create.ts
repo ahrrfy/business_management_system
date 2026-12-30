@@ -208,14 +208,15 @@ export async function createAsset(input: CreateAssetInput, actor: Actor) {
       if (isOpening) {
         const netBookValue = value.minus(initialDepreciation);
         const lines = [debitLine("FIXED_ASSETS", value)];
-        const roleCredits: Record<string, Decimal> = {
-          OPENING_EQUITY: netBookValue,
-        };
+        const roleCredits: Record<string, Decimal> = {};
         if (initialDepreciation.gt(0)) {
           lines.push(creditLine("ACCUMULATED_DEPRECIATION", initialDepreciation));
           roleCredits.ACCUMULATED_DEPRECIATION = initialDepreciation;
         }
-        lines.push(creditLine("OPENING_EQUITY", netBookValue));
+        if (netBookValue.gt(0)) {
+          lines.push(creditLine("OPENING_EQUITY", netBookValue));
+          roleCredits.OPENING_EQUITY = netBookValue;
+        }
         const sourceComponents = {
           roleDebits: { FIXED_ASSETS: value },
           roleCredits,

@@ -12,7 +12,7 @@ import {
   resolveScopedBranchLabel,
 } from "@/components/form/ScopedBranchSelect";
 import { Link } from "wouter";
-import { Clock3, FileSpreadsheet, Loader2 } from "lucide-react";
+import { Clock3, FileSpreadsheet, Loader2, Printer } from "lucide-react";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { PageHeader } from "@/components/PageHeader";
 import { DateRangeFilter, type DateRange } from "@/components/table/DateRangeFilter";
@@ -24,6 +24,7 @@ import { Label } from "@/components/ui/label";
 import { D, fmtAr } from "@/lib/money";
 import { exportRows } from "@/lib/export";
 import { fetchAllPaged } from "@/lib/fetchAllRows";
+import { printReportDoc } from "@/lib/printing/reportDoc";
 import { ACTION_LABELS } from "@shared/actionLabels";
 
 type Row = RouterOutputs["reports"]["workOrderProfitability"]["rows"][number];
@@ -264,14 +265,60 @@ export default function WorkOrderProfitability() {
         title="ربحية أوامر الشغل"
         icon={<Clock3 aria-hidden className="size-6 text-muted-foreground" />}
         actions={
-          <Button variant="outline" size="sm" disabled={!rows.length || exporting} onClick={onExport}>
-            {exporting ? (
-              <Loader2 aria-hidden className="size-4 animate-spin" />
-            ) : (
-              <FileSpreadsheet aria-hidden className="size-4" />
-            )}
-            تصدير Excel
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!rows.length}
+              onClick={() => {
+                printReportDoc({
+                  title: "تقرير ربحية أوامر الشغل",
+                  orientation: "landscape",
+                  headerExtra: [
+                    { label: "الفترة", value: `${range.from || "البداية"} — ${range.to || "اليوم"}` },
+                    { label: "الفرع", value: resolveScopedBranchLabel(me.data, branches.data, branchId, "الكل") },
+                  ],
+                  columns: [
+                    { key: "orderNumber", label: "رقم الأمر" },
+                    { key: "customer", label: "العميل" },
+                    { key: "revenue", label: "الإيراد", align: "left" },
+                    { key: "materials", label: "المواد", align: "left" },
+                    { key: "labor", label: "كلفة العمل", align: "left" },
+                    { key: "profit", label: "الربح", align: "left" },
+                    { key: "margin", label: "الهامش %", align: "left" },
+                  ],
+                  rows: rows.map((r) => ({
+                    orderNumber: r.orderNumber,
+                    customer: r.customerName ?? "—",
+                    revenue: fmtAr(r.revenue),
+                    materials: fmtAr(r.materialsCost),
+                    labor: fmtAr(r.laborCost),
+                    profit: fmtAr(r.profit),
+                    margin: r.marginPct == null ? "—" : `${fmtAr(r.marginPct)}%`,
+                  })),
+                  summary: totals
+                    ? [
+                        { label: "إجمالي الإيراد", value: fmtAr(totals.revenue) },
+                        { label: "إجمالي المواد", value: fmtAr(totals.materialsCost) },
+                        { label: "إجمالي الربح", value: fmtAr(totals.profit), large: true, bold: true },
+                      ]
+                    : undefined,
+                });
+              }}
+            >
+              <Printer aria-hidden className="size-4" />
+              طباعة A4
+            </Button>
+            <Button type="button" variant="outline" size="sm" disabled={!rows.length || exporting} onClick={onExport}>
+              {exporting ? (
+                <Loader2 aria-hidden className="size-4 animate-spin" />
+              ) : (
+                <FileSpreadsheet aria-hidden className="size-4" />
+              )}
+              تصدير Excel
+            </Button>
+          </div>
         }
       />
 

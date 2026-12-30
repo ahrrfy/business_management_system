@@ -11,7 +11,7 @@
  * معيار خروج ش١١: «الأرقام تتطابق مع استعلامات تحقق مستقلة» — لذلك كل رقمٍ هنا
  * مشتقٌّ من لقطة البيع وأحداث المرتجع المؤرّخة، مع إظهار المتبقّي التاريخي من الدفتر.
  */
-import { and, asc, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, lt, notInArray, sql } from "drizzle-orm";
 import {
   branches,
   digitalCurrentPrices,
@@ -28,6 +28,7 @@ import {
 } from "../../../drizzle/schema";
 import type { DB } from "../../db";
 import { money, toDbMoney } from "../money";
+import { supplierApEffectSql } from "../ledger/supplierApEffect";
 
 export interface Period {
   /** بداية شاملة (YYYY-MM-DD). */
@@ -215,14 +216,14 @@ export async function postpaidDues(
   includeCost = true,
 ) {
   if (branchId != null) {
+    const branchApEffect = supplierApEffectSql({
+      entryType: sql`ae.entryType`,
+      amount: sql`ae.amount`,
+      liabilityAccount: sql`ae.purchaseLiabilityAccount`,
+      dedupeKey: sql`ae.dedupeKey`,
+    });
     const branchDueExpr = sql<string>`COALESCE((
-      SELECT SUM(CASE
-        WHEN ae.entryType IN ('PURCHASE', 'OPENING', 'DIGITAL_POSTPAID_LIABILITY') THEN ae.amount
-        WHEN ae.entryType IN ('SUPPLIER_PAYMENT', 'PURCHASE_RETURN', 'DIGITAL_POSTPAID_REVERSAL') THEN -ae.amount
-        WHEN ae.entryType = 'PAYMENT_OUT' THEN -ae.amount
-        WHEN ae.entryType = 'PAYMENT_IN' THEN ae.amount
-        ELSE 0
-      END)
+      SELECT SUM(${branchApEffect})
       FROM accountingEntries ae
       WHERE ae.supplierId = ${suppliers.id}
         AND ae.branchId = ${branchId}
@@ -232,6 +233,7 @@ export async function postpaidDues(
         providerId: digitalProviders.id,
         supplierId: suppliers.id,
         providerName: suppliers.name,
+        settlementMode: digitalProviders.settlementMode,
         settlementCycle: digitalProviders.settlementCycle,
         branchDue: branchDueExpr,
       })
@@ -239,21 +241,33 @@ export async function postpaidDues(
       .innerJoin(suppliers, eq(digitalProviders.supplierId, suppliers.id))
       .where(
         and(
-          eq(digitalProviders.settlementMode, "POSTPAID"),
           eq(digitalProviders.isActive, true),
-          sql`EXISTS (
-            SELECT 1 FROM digitalOfferings o
-            INNER JOIN digitalOfferingBranches ob ON ob.offeringId = o.id
-            WHERE o.providerId = ${digitalProviders.id}
-              AND ob.branchId = ${branchId}
-              AND ob.isActive = TRUE
+          sql`(
+            (
+              ${digitalProviders.settlementMode} = 'POSTPAID'
+              AND EXISTS (
+                SELECT 1 FROM digitalOfferings o
+                INNER JOIN digitalOfferingBranches ob ON ob.offeringId = o.id
+                WHERE o.providerId = ${digitalProviders.id}
+                  AND ob.branchId = ${branchId}
+                  AND ob.isActive = TRUE
+              )
+            )
+            OR EXISTS (
+              SELECT 1 FROM digitalWallets dw
+              WHERE dw.providerId = ${digitalProviders.id}
+                AND dw.branchId = ${branchId}
+            )
           )`,
         ),
       )
       .orderBy(desc(branchDueExpr));
 
+    const filteredRows = rows.filter(
+      (r) => r.settlementMode === "POSTPAID" || !money(r.branchDue ?? 0).isZero(),
+    );
     let total = money(0);
-    const providers = rows.map((r) => {
+    const providers = filteredRows.map((r) => {
       const dueDec = money(r.branchDue ?? 0);
       total = total.plus(dueDec);
       return {
@@ -275,12 +289,18 @@ export async function postpaidDues(
       providerId: digitalProviders.id,
       supplierId: suppliers.id,
       providerName: suppliers.name,
+      settlementMode: digitalProviders.settlementMode,
       settlementCycle: digitalProviders.settlementCycle,
       currentBalance: suppliers.currentBalance,
     })
     .from(digitalProviders)
     .innerJoin(suppliers, eq(digitalProviders.supplierId, suppliers.id))
-    .where(and(eq(digitalProviders.settlementMode, "POSTPAID"), eq(digitalProviders.isActive, true)))
+    .where(
+      and(
+        eq(digitalProviders.isActive, true),
+        sql`(${digitalProviders.settlementMode} = 'POSTPAID' OR ${suppliers.currentBalance} <> 0)`,
+      ),
+    )
     .orderBy(desc(suppliers.currentBalance));
 
   let total = money(0);
@@ -409,6 +429,7 @@ export async function priceHealth(db: DB, branchId: number | null, now = new Dat
       offeringName: r.offeringName,
       providerId: Number(r.providerId),
       providerName: r.providerName,
+      walletId: r.walletId != null ? Number(r.walletId) : null,
       availability,
     };
   });
@@ -431,7 +452,14 @@ export async function priceHealth(db: DB, branchId: number | null, now = new Dat
 /** نيّات لم تُثبَّت: قيد التنفيذ أو مُنفَّذة بلا فاتورة أو في طابور المراجعة. */
 export async function pendingExecutions(db: DB, branchId: number | null) {
   const conds = [
-    inArray(digitalSaleIntents.status, ["PREPARED", "EXECUTING", "EXECUTED", "NEEDS_REVIEW"]),
+    inArray(digitalSaleIntents.status, [
+      "PREPARED",
+      "EXECUTING",
+      "EXECUTED",
+      "NEEDS_REVIEW",
+      "WRITEOFF_PENDING",
+    ]),
+    notInArray(digitalSaleIntents.paymentMethod, ["GIFT", "PETTY_CASH"]),
   ];
   if (branchId != null) conds.push(eq(digitalSaleIntents.branchId, branchId));
 
@@ -456,8 +484,10 @@ export async function pendingExecutions(db: DB, branchId: number | null) {
   return {
     total: rows.length,
     byStatus,
-    // NEEDS_REVIEW أخطرها: كرتٌ صدر بلا فاتورة.
-    needsReview: rows.filter((r) => r.status === "NEEDS_REVIEW").length,
+    // NEEDS_REVIEW / WRITEOFF_PENDING أخطرها: كرتٌ صدر بلا فاتورة أو ينتظر اعتماد شطب.
+    needsReview: rows.filter(
+      (r) => r.status === "NEEDS_REVIEW" || r.status === "WRITEOFF_PENDING",
+    ).length,
     items: rows.map((r) => ({ ...r, id: Number(r.id), branchId: Number(r.branchId) })),
   };
 }
@@ -492,8 +522,10 @@ export async function topOfferings(db: DB, scope: Scope, limit = 10) {
 
 export async function reconciliationStatus(db: DB, scope: Scope) {
   const conds = [
-    gte(digitalWalletReconciliations.businessDate, scope.from),
-    lt(digitalWalletReconciliations.businessDate, scope.to),
+    sql`(
+      (${digitalWalletReconciliations.businessDate} >= ${scope.from} AND ${digitalWalletReconciliations.businessDate} < ${scope.to})
+      OR ${digitalWalletReconciliations.status} = 'VARIANCE_OPEN'
+    )`,
   ];
   if (scope.branchId != null) conds.push(eq(digitalWalletReconciliations.branchId, scope.branchId));
 

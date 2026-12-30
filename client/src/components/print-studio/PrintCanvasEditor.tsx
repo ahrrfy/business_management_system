@@ -52,23 +52,31 @@ import {
   LOCKED_PRINT_BLOCKS,
   defaultPrintDesignConfig,
   enforcePrintDesignLocks,
+  evaluatePrintCondition,
   resolvePrintDesignConfig,
   resolvePrintFontStack,
   resolvePrintTemplateVars,
   type PrintBlockKind,
   type PrintCanvasBlock,
+  type PrintConditionType,
   type PrintDesignConfig,
   type PrintDividerStyle,
   type PrintFloatingElement,
   type PrintFloatingElementType,
-  type PrintKeyValueRow,
   type PrintSurfaceDesign,
   type PrintSurfaceKey,
   type PrintTableColKey,
   type PrintTemplateContext,
   type SavedPrintTemplate,
 } from "@shared/printDesignConfig";
-import { RICH_FLOW_BLOCK_KINDS, renderRichFlowBlockHtml } from "@/lib/printing/customPrintBlocksHtml";
+import { formatArabicMoneyWords } from "@shared/tafqit";
+import { code128Svg } from "@/lib/printing/barcode";
+import { paymentMethodLabel } from "@/lib/paymentMethod";
+import {
+  PRINT_FLOW_BLOCK_PRESETS,
+  RICH_FLOW_BLOCK_KINDS,
+  renderRichFlowBlockHtml,
+} from "@/lib/printing/customPrintBlocksHtml";
 import { trpc } from "@/lib/trpc";
 import { CO, logoUrl, openPrintWindow } from "@/lib/printing/brand";
 import { labelDocHtml } from "@/lib/printing/labelDesign";
@@ -100,27 +108,27 @@ import { PrintBlockInspector } from "./PrintBlockInspector";
 type SurfaceKey = PrintSurfaceKey;
 const isA4Surface = (s: PrintSurfaceKey) =>
   s === "a4" || s === "purchaseA4" || s === "voucherA4" || s === "statementA4";
+const isThermalSurface = (s: PrintSurfaceKey) =>
+  s === "thermal80" || s === "workOrder80" || s === "shiftClose80";
 
-const ADDABLE_BLOCKS: {
-  kind: PrintBlockKind;
-  label: string;
-  defaultTitle?: string;
-  defaultText: string;
-  defaultRows?: PrintKeyValueRow[];
-}[] = [
-  { kind: "custom_promo", label: "شريط عرض وإعلان", defaultText: "عرض خاص: خصم 10% على القرطاسية المدرسية والملفات" },
-  { kind: "payment_methods_box", label: "بطاقة الدفع والتحويل", defaultTitle: "طرق الدفع والتحويل الإلكتروني", defaultText: "زين كاش / كي كارد / ماستركارد — واتساب التحويل: 07838666999" },
-  { kind: "kv_grid", label: "جدول حقول مخصّص", defaultTitle: "تفاصيل إضافية", defaultText: "", defaultRows: [{ label: "الفرع", value: "الفرع الرئيسي — بغداد" }, { label: "المرجع", value: "{{invoiceNumber}}" }] },
-  { kind: "terms_box", label: "الشروط والأحكام / الضمان", defaultTitle: "الشروط والأحكام", defaultText: "1. يرجى فحص الأصناف عند الاستلام.\n2. الاستبدال خلال 3 أيام مع الفاتورة الأصلية." },
-  { kind: "coupon_box", label: "قسيمة خصم للزيارة القادمة", defaultTitle: "قسيمة خصم لزيارتك القادمة", defaultText: "خصم 10% على القرطاسية — كود: ARABIYA10" },
-  { kind: "customer_balance_box", label: "بطاقة كشف الرصيد", defaultTitle: "ملخص حساب العميل", defaultText: "العميل: {{customerName}} · إجمالي الفاتورة: {{total}}" },
-  { kind: "delivery_instructions_box", label: "تعليمات التوصيل والمندوب", defaultTitle: "تعليمات التوصيل", defaultText: "الاتصال بالعميل قبل الوصول بـ 15 دقيقة · {{customerPhone}}" },
-  { kind: "branch_hours_box", label: "أوقات الدوام والفروع", defaultTitle: "أوقات الدوام الرسمي", defaultText: "السبت – الخميس: 8:30 ص – 9:00 م" },
-  { kind: "signature_strip", label: "شريط توقيع إضافي", defaultText: "توقيع المستلم | توقيع المحاسب | اعتماد الإدارة" },
-  { kind: "custom_note", label: "مربع ملاحظة مخصصة", defaultText: "ملاحظة: يرجى مراجعة الأصناف عند الاستلام." },
-  { kind: "custom_social", label: "حسابات التواصل والمتجر", defaultText: "@alarabiya_st · alarabiya.online/store" },
-  { kind: "custom_divider", label: "خط فاصل طباعي", defaultText: "" },
-];
+const CONDITION_LABELS: Record<PrintConditionType, string> = {
+  always: "إظهار دائماً",
+  has_discount: "فقط عند وجود خصم",
+  has_customer: "فقط للعميل المسجّل",
+  has_delivery: "فقط لفواتير التوصيل",
+  is_credit: "فقط للآجل / المتبقي > 0",
+  total_gte: "إذا كان الإجمالي ≥ مبلغ",
+};
+
+function formatConditionLabel(condition: PrintCanvasBlock["condition"]): string {
+  if (!condition || condition.type === "always") return "";
+  if (condition.type === "total_gte") {
+    return `الإجمالي ≥ ${(condition.threshold ?? 0).toLocaleString("en-US")} د.ع`;
+  }
+  return CONDITION_LABELS[condition.type];
+}
+
+const ADDABLE_BLOCKS = PRINT_FLOW_BLOCK_PRESETS;
 
 const STANDARD_ITEMS = [
   { name: "دفتر جامعي سلك علوي 200 ورقة", unit: "دفتر", qty: 2, price: 3500, total: 7000, barcode: "629104150021" },
@@ -272,6 +280,7 @@ function SortablePaperBlock({
   surface,
   accentHex,
   zoom,
+  conditionMatches = true,
   onSelect,
   onMove,
   onCycleAlign,
@@ -287,6 +296,7 @@ function SortablePaperBlock({
   surface: SurfaceKey;
   accentHex: string;
   zoom: number;
+  conditionMatches?: boolean;
   onSelect: () => void;
   onMove: (delta: -1 | 1) => void;
   onCycleAlign: () => void;
@@ -297,6 +307,8 @@ function SortablePaperBlock({
 }) {
   const locked = LOCKED_PRINT_BLOCKS.has(block.kind);
   const custom = isCustomBlockKind(block.kind);
+  const isA4 = isA4Surface(surface);
+  const hasCondition = Boolean(block.condition && block.condition.type !== "always");
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: `canvas:${block.id}`,
     data: { blockId: block.id },
@@ -307,9 +319,9 @@ function SortablePaperBlock({
     ? { ...transform, x: transform.x / scaleFactor, y: transform.y / scaleFactor }
     : null;
 
-  const dividerColor = surface === "a4" ? `${accentHex}55` : "#000";
+  const dividerColor = isA4 ? `${accentHex}55` : "#000";
   const tintBg =
-    surface === "a4"
+    isA4
       ? block.bgTint === "accent"
         ? `${accentHex}12`
         : block.bgTint === "subtle"
@@ -343,9 +355,9 @@ function SortablePaperBlock({
       }}
       className={`group/blk relative rounded-md px-1.5 transition-shadow ${
         isDragging ? "z-30 opacity-35 ring-2 ring-sky-500/60" : ""
-      } ${
+      } ${!conditionMatches ? "opacity-50" : ""} ${
         selected
-          ? surface === "a4"
+          ? isA4
             ? "ring-2 ring-sky-500 bg-sky-500/[0.03]"
             : "ring-2 ring-black bg-black/[0.02]"
           : "hover:ring-1 hover:ring-dashed hover:ring-sky-500/65"
@@ -455,6 +467,16 @@ function SortablePaperBlock({
       )}
 
       {children}
+      {hasCondition && (
+        <div
+          className={`mt-0.5 text-[9px] font-bold ${
+            conditionMatches ? "text-emerald-700" : "text-amber-700"
+          }`}
+        >
+          {conditionMatches ? "مفعّل بهذا السيناريو" : "مخفي بهذا السيناريو"} · شرط الإظهار:{" "}
+          {formatConditionLabel(block.condition)}
+        </div>
+      )}
     </div>
   );
 }
@@ -496,9 +518,13 @@ export function PrintCanvasEditor() {
     staleTime: 60_000,
     refetchOnWindowFocus: false,
   });
+  const canListSales =
+    meQuery.data?.isOwner === true ||
+    meQuery.data?.role === "admin" ||
+    meQuery.data?.resolvedOperationPolicy?.grants?.["operation.sales.list"] === true;
   const recentInvoicesQuery = trpc.sales.list.useQuery(
     { limit: 8 },
-    { staleTime: 60_000, refetchOnWindowFocus: false },
+    { enabled: canListSales, staleTime: 60_000, refetchOnWindowFocus: false },
   );
   const saveMut = trpc.system.updatePrintDesign.useMutation();
   const rollbackMut = trpc.system.restorePrintDesign.useMutation();
@@ -642,9 +668,9 @@ export function PrintCanvasEditor() {
         qrValue: d.qrValue,
         fontSize: d.fontSize ?? 13,
         fontWeight: "bold",
-        color: surface === "a4" ? activeSurface.accentHex : "#000000",
+        color: isA4Surface(surface) ? activeSurface.accentHex : "#000000",
         bgColor: "transparent",
-        borderColor: surface === "a4" ? activeSurface.accentHex : "#000000",
+        borderColor: isA4Surface(surface) ? activeSurface.accentHex : "#000000",
         borderWidth: d.borderWidth ?? 0,
         borderRadius: d.borderRadius ?? 6,
       };
@@ -966,9 +992,9 @@ export function PrintCanvasEditor() {
       setActivePrintDesign(res.config);
       setDirty(false);
       void historyQuery.refetch();
-      notify.ok("تم حفظ التصميم وتطبيقه مباشرة على فواتير النظام الحرارية وA4.");
+      notify.ok(`انحفظ التصميم وتعمّم على كل المحطات والطابعات (نسخة v${res.config.version}).`);
     } catch (err) {
-      notify.err(err, "تعذّر حفظ التصميم على الخادم؛ لم يُطبَّق محلياً لمنع اختلاف الفواتير بين المحطات.");
+      notify.err(err, "ما انحفظ التصميم على الخادم؛ بقت تعديلاتك محلياً لمنع اختلاف الفواتير بين المحطات.");
     }
   }, [canEdit, config, historyQuery, saveMut, utils.system.getPrintDesign]);
 
@@ -985,7 +1011,7 @@ export function PrintCanvasEditor() {
         setActivePrintDesign(res.config);
         setDirty(false);
         void historyQuery.refetch();
-        notify.ok(`تمت استعادة الإصدار v${version} وتطبيقه على النظام.`);
+        notify.ok(`رجّعنا القالب للنسخة v${version} وتطبّق على كل المحطات.`);
       } catch (err) {
         notify.err(err, "تعذّر استعادة الإصدار المطلوب.");
       }
@@ -995,7 +1021,7 @@ export function PrintCanvasEditor() {
 
   const handleCalibrationPrint = () => {
     const html = buildThermalCalibrationHtml(config.thermal80);
-    if (!openPrintWindow(html, "معايرة الطابعة الحرارية — مكتبة العربية")) {
+    if (!openPrintWindow(html, "width=420,height=760")) {
       notify.err("حجب المتصفح نافذة المعايرة. اسمح بالنوافذ المنبثقة ثم أعد المحاولة.");
     }
   };
@@ -1365,7 +1391,7 @@ export function PrintCanvasEditor() {
   const [liveEngineSrcDoc, setLiveEngineSrcDoc] = useState<string>("");
 
   useEffect(() => {
-    if (!liveEnginePreview) {
+    if (!liveEnginePreview && surface !== "barcodeLabel") {
       setLiveEngineSrcDoc("");
       return;
     }
@@ -1380,11 +1406,16 @@ export function PrintCanvasEditor() {
         .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
         .replace(/<body\b/i, '<body data-preview-only="1"'),
     );
-  }, [buildCurrentEngineHtml, liveEnginePreview]);
+  }, [buildCurrentEngineHtml, liveEnginePreview, surface]);
 
   const handleTestPrint = () => {
     const html = buildCurrentEngineHtml();
-    if (!openPrintWindow(html, "طباعة تجريبية — مكتبة العربية")) {
+    const features = isA4Surface(surface)
+      ? "width=900,height=1100"
+      : surface === "barcodeLabel"
+        ? "width=420,height=320"
+        : "width=420,height=760";
+    if (!openPrintWindow(html, features)) {
       notify.err("حجب المتصفح نافذة الطباعة التجريبية. اسمح بالنوافذ المنبثقة ثم أعد المحاولة.");
     }
   };
@@ -1411,8 +1442,11 @@ export function PrintCanvasEditor() {
         : "py-1 text-[11px]";
 
   const visibleBlocks = useMemo(
-    () => activeSurface.blocks.filter((b) => b.visible),
-    [activeSurface.blocks],
+    () =>
+      surface === "barcodeLabel"
+        ? activeSurface.blocks.filter((b) => b.kind === "doc_barcode")
+        : activeSurface.blocks.filter((b) => b.visible),
+    [activeSurface.blocks, surface],
   );
   const activeDragBlock = useMemo(
     () => (activeDragBlockId ? activeSurface.blocks.find((b) => b.id === activeDragBlockId) ?? null : null),
@@ -1446,10 +1480,15 @@ export function PrintCanvasEditor() {
               <button
                 key={k}
                 type="button"
+                aria-pressed={surface === k}
                 onClick={() => {
                   setSurface(k);
                   setZoom(z);
-                  setSelectedBlockId(config[k].blocks[0]?.id ?? "brand_header");
+                  setSelectedBlockId(
+                    k === "barcodeLabel"
+                      ? config[k].blocks.find((b) => b.kind === "doc_barcode")?.id ?? "doc_barcode"
+                      : config[k].blocks[0]?.id ?? "brand_header",
+                  );
                   setSelectedFloatingId(null);
                 }}
                 className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-extrabold transition ${
@@ -1458,7 +1497,7 @@ export function PrintCanvasEditor() {
                     : "text-muted-foreground hover:text-foreground"
                 }`}
               >
-                <Icon className="size-3.5" />
+                <Icon aria-hidden="true" className="size-3.5" />
                 {label}
               </button>
             ))}
@@ -1500,7 +1539,7 @@ export function PrintCanvasEditor() {
             title="تراجع (Ctrl+Z)"
             className="inline-flex size-8 items-center justify-center rounded-lg border border-border/80 bg-background text-foreground hover:bg-muted disabled:opacity-40"
           >
-            <Undo2 className="size-3.5" />
+            <Undo2 aria-hidden="true" className="size-3.5" />
           </button>
           <button
             type="button"
@@ -1510,27 +1549,30 @@ export function PrintCanvasEditor() {
             title="إعادة (Ctrl+Shift+Z)"
             className="inline-flex size-8 items-center justify-center rounded-lg border border-border/80 bg-background text-foreground hover:bg-muted disabled:opacity-40"
           >
-            <Redo2 className="size-3.5" />
+            <Redo2 aria-hidden="true" className="size-3.5" />
           </button>
-          <button
-            type="button"
-            onClick={() => setLiveEnginePreview((v) => !v)}
-            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-bold transition ${
-              liveEnginePreview
-                ? "border-primary bg-primary/12 text-primary"
-                : "border-border/80 bg-background text-foreground hover:bg-muted"
-            }`}
-            title="عرض مخرجات محرك الطباعة الفعلي 1:1 داخل المحرر"
-          >
-            <Eye className="size-3.5" />
-            {liveEnginePreview ? "العودة للتحرير" : "معاينة المحرك الفعلي"}
-          </button>
+          {surface !== "barcodeLabel" && (
+            <button
+              type="button"
+              aria-pressed={liveEnginePreview}
+              onClick={() => setLiveEnginePreview((v) => !v)}
+              className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-bold transition ${
+                liveEnginePreview
+                  ? "border-primary bg-primary/12 text-primary"
+                  : "border-border/80 bg-background text-foreground hover:bg-muted"
+              }`}
+              title="عرض مخرجات محرك الطباعة الفعلي 1:1 داخل المحرر"
+            >
+              <Eye aria-hidden="true" className="size-3.5" />
+              {liveEnginePreview ? "العودة للتحرير" : "معاينة المحرك الفعلي"}
+            </button>
+          )}
           <button
             type="button"
             onClick={handleTestPrint}
             className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border/80 bg-background px-3 text-xs font-bold hover:bg-muted"
           >
-            <Printer className="size-3.5" />
+            <Printer aria-hidden="true" className="size-3.5" />
             طباعة تجريبية
           </button>
           {surface === "thermal80" && (
@@ -1540,7 +1582,7 @@ export function PrintCanvasEditor() {
               className="inline-flex h-8 items-center gap-1 rounded-lg border border-border/80 bg-background px-2.5 text-xs font-bold hover:bg-muted"
               title="طباعة صفحة معايرة مليمترية لفحص القص والحواف على طابعة الكاشير"
             >
-              <Ruler className="size-3.5" />
+              <Ruler aria-hidden="true" className="size-3.5" />
               معايرة الطابعة
             </button>
           )}
@@ -1560,6 +1602,29 @@ export function PrintCanvasEditor() {
               ))}
             </select>
           )}
+          <span
+            role="status"
+            aria-live="polite"
+            className={`inline-flex h-7 items-center rounded-full border px-2.5 text-xs font-bold ${
+              saveMut.isError
+                ? "border-[var(--sem-neg)]/40 bg-[var(--sem-neg-bg)] text-[var(--sem-neg)]"
+                : dirty
+                  ? "border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] text-[var(--sem-warn)]"
+                  : serverQuery.isError
+                    ? "border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] text-[var(--sem-warn)]"
+                    : "border-[var(--sem-pos)]/35 bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]"
+            }`}
+          >
+            {saveMut.isPending
+              ? "جارٍ الحفظ على الخادم…"
+              : saveMut.isError
+                ? "ما انحفظ على الخادم"
+                : dirty
+                  ? "تعديلات غير محفوظة"
+                  : serverQuery.isError
+                    ? "تعذّر فحص نسخة الخادم"
+                    : `متزامن مع الخادم (v${config.version})`}
+          </span>
           <button
             type="button"
             onClick={() => void handleSave()}
@@ -1568,19 +1633,19 @@ export function PrintCanvasEditor() {
             className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3.5 text-xs font-extrabold text-primary-foreground shadow-xs hover:bg-primary/90 disabled:opacity-60"
           >
             {!canEdit ? (
-              <Lock className="size-3.5" />
+              <Lock aria-hidden="true" className="size-3.5" />
             ) : dirty || saveMut.isPending ? (
-              <Save className="size-3.5" />
+              <Save aria-hidden="true" className="size-3.5" />
             ) : (
-              <Check className="size-3.5" />
+              <Check aria-hidden="true" className="size-3.5" />
             )}
             {!canEdit
               ? "معاينة فقط"
               : saveMut.isPending
-                ? "جاري الحفظ..."
+                ? "جارٍ الحفظ..."
                 : dirty
-                  ? "حفظ وتطبيق على النظام"
-                  : "مطبّق على النظام"}
+                  ? "حفظ وتعميم على المحطات"
+                  : "مطبّق على الخادم"}
           </button>
         </div>
       </div>
@@ -1598,26 +1663,38 @@ export function PrintCanvasEditor() {
           <aside className="flex flex-col gap-2.5 rounded-2xl border border-border/80 bg-card/95 p-3 shadow-xs xl:max-h-[calc(100vh-148px)] xl:overflow-y-auto">
             <div>
               <div className="mb-1 flex items-center justify-between">
-                <h3 className="text-xs font-extrabold text-foreground">طبقات الفاتورة</h3>
+                <h3 className="text-xs font-extrabold text-foreground">
+                  {surface === "barcodeLabel" ? "إعدادات ملصق الباركود المدعومة" : "طبقات الفاتورة"}
+                </h3>
                 <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-2xs font-bold text-muted-foreground">
-                  {visibleBlocks.length}/{activeSurface.blocks.length}
+                  {surface === "barcodeLabel"
+                    ? "1/1"
+                    : `${visibleBlocks.length}/${activeSurface.blocks.length}`}
                 </span>
               </div>
               <p className="mb-2 text-xs text-muted-foreground">
-                اسحب من هنا أو مباشرة فوق الورقة لإعادة الترتيب.
+                {surface === "barcodeLabel"
+                  ? "تخطيط ملصقات الباركود تلقائي لضمان دقة المسح (الاسم + الباركود + السعر). يمكنك تعديل الخط والإطار وإظهار الأرقام وCSS المخصّص."
+                  : "اسحب من هنا أو مباشرة فوق الورقة لإعادة الترتيب."}
               </p>
 
               <SortableContext
-                items={activeSurface.blocks.map((b) => `layer:${b.id}`)}
+                items={(surface === "barcodeLabel"
+                  ? activeSurface.blocks.filter((b) => b.kind === "doc_barcode")
+                  : activeSurface.blocks
+                ).map((b) => `layer:${b.id}`)}
                 strategy={verticalListSortingStrategy}
               >
                 <div className="space-y-1.5">
-                  {activeSurface.blocks.map((blk, idx) => (
+                  {(surface === "barcodeLabel"
+                    ? activeSurface.blocks.filter((b) => b.kind === "doc_barcode")
+                    : activeSurface.blocks
+                  ).map((blk, idx, arr) => (
                     <SortableLayerRow
                       key={blk.id}
                       block={blk}
                       index={idx}
-                      total={activeSurface.blocks.length}
+                      total={arr.length}
                       selected={!selectedFloatingId && selectedBlock?.id === blk.id}
                       onSelect={() => {
                         setSelectedFloatingId(null);
@@ -1777,8 +1854,8 @@ export function PrintCanvasEditor() {
                 </div>
               )}
 
-              {/* ورقة الفاتورة الفعلية أو معاينة المحرك الفعلي 1:1 */}
-              {liveEnginePreview ? (
+              {/* ورقة الفاتورة الفعلية أو معاينة المحرك الفعلي 1:1 (ملصق الباركود يعرض محركه الحقيقي دائماً) */}
+              {liveEnginePreview || surface === "barcodeLabel" ? (
                 isA4Surface(surface) ? (
                   <div
                     dir="ltr"
@@ -1869,7 +1946,9 @@ export function PrintCanvasEditor() {
                   strategy={verticalListSortingStrategy}
                 >
                   <div className="relative z-10 space-y-1.5">
-                    {visibleBlocks.map((block, idx) => (
+                    {visibleBlocks.map((block, idx) => {
+                      const conditionMatches = evaluatePrintCondition(block.condition, sampleCtx);
+                      return (
                       <SortablePaperBlock
                         key={block.id}
                         block={block}
@@ -1879,6 +1958,7 @@ export function PrintCanvasEditor() {
                         surface={surface}
                         accentHex={activeSurface.accentHex}
                         zoom={zoom}
+                        conditionMatches={conditionMatches}
                         onSelect={() => {
                           setSelectedFloatingId(null);
                           setSelectedBlockId(block.id);
@@ -1907,7 +1987,7 @@ export function PrintCanvasEditor() {
                             }`}
                             style={{
                               gap: `${activeSurface.logoGapPx}px`,
-                              borderColor: surface === "a4" ? activeSurface.accentHex : "#000",
+                              borderColor: isA4Surface(surface) ? activeSurface.accentHex : "#000",
                             }}
                           >
                             {activeSurface.showLogo && (
@@ -1920,7 +2000,7 @@ export function PrintCanvasEditor() {
                                   style={{
                                     width: `${activeSurface.logoSize}px`,
                                     height: `${activeSurface.logoSize}px`,
-                                    filter: surface === "thermal80" ? "grayscale(100%) contrast(1.2)" : "none",
+                                    filter: isThermalSurface(surface) ? "grayscale(100%) contrast(1.2)" : "none",
                                   }}
                                 />
                                 {/* مقبض تحجيم الشعار المباشر بنمط Figma */}
@@ -1989,28 +2069,39 @@ export function PrintCanvasEditor() {
                           </div>
                         )}
 
-                        {/* 2. الباركود */}
-                        {block.kind === "doc_barcode" && activeSurface.showBarcode && (
-                          <div className="flex flex-col items-center py-0.5">
-                            <div
-                              className="flex items-end gap-[2px]"
-                              style={{ height: `${activeSurface.barcodeHeightPx}px` }}
-                            >
-                              {[2, 1, 3, 1, 2, 2, 1, 3, 1, 1, 2, 3, 1, 2, 1, 3, 2, 1, 2, 1, 3, 1, 2].map((w, i) => (
-                                <span
-                                  key={i}
-                                  className="inline-block h-full bg-black"
-                                  style={{ width: `${w}px` }}
+                        {/* 2. الباركود الحقيقي Code128 */}
+                        {block.kind === "doc_barcode" && activeSurface.showBarcode && (() => {
+                          let docBarSvg = "";
+                          try {
+                            docBarSvg = code128Svg(activeInvoiceNo, {
+                              moduleWidth: 1.5,
+                              height: Math.max(16, activeSurface.barcodeHeightPx),
+                              quietZone: 10,
+                              showText: false,
+                            }).svg;
+                          } catch {
+                            docBarSvg = "";
+                          }
+                          return (
+                            <div className="flex flex-col items-center py-0.5">
+                              {docBarSvg ? (
+                                <div
+                                  className="max-w-full overflow-hidden [&>svg]:max-w-full [&>svg]:h-auto"
+                                  dangerouslySetInnerHTML={{ __html: docBarSvg }}
                                 />
-                              ))}
+                              ) : (
+                                <span className="text-[10px] font-bold text-neutral-600">
+                                  تعذّر ترميز رقم الفاتورة
+                                </span>
+                              )}
+                              {activeSurface.showBarcodeText && (
+                                <span dir="ltr" className="mt-0.5 font-mono text-[10px] font-bold tracking-widest">
+                                  {activeInvoiceNo}
+                                </span>
+                              )}
                             </div>
-                            {activeSurface.showBarcodeText && (
-                              <span dir="ltr" className="mt-0.5 font-mono text-[10px] font-bold tracking-widest">
-                                INV-2026-08421
-                              </span>
-                            )}
-                          </div>
-                        )}
+                          );
+                        })()}
 
                         {/* 3. بيانات الفاتورة والعميل */}
                         {block.kind === "meta_grid" && (
@@ -2022,11 +2113,11 @@ export function PrintCanvasEditor() {
                               fontSize: `${activeSurface.metaFontSize}px`,
                               borderWidth: `${activeSurface.borderWidthPx}px`,
                               borderStyle: activeSurface.borderStyle === "none" ? "solid" : activeSurface.borderStyle,
-                              borderColor: surface === "a4" ? `${activeSurface.accentHex}55` : "#999",
+                              borderColor: isA4Surface(surface) ? `${activeSurface.accentHex}55` : "#999",
                             }}
                           >
                             <div>
-                              {activeSurface.metaLabels.invoiceNo}: <b dir="ltr">INV-2026-08421</b>
+                              {activeSurface.metaLabels.invoiceNo}: <b dir="ltr">{activeInvoiceNo}</b>
                             </div>
                             <div dir="ltr" className={activeSurface.metaColumns === 1 ? "" : "text-left"}>
                               23/12/2026 · 19:20
@@ -2042,7 +2133,7 @@ export function PrintCanvasEditor() {
                               </div>
                             )}
                             <div>
-                              {activeSurface.metaLabels.customer}: <b>علي حسين الجبوري</b>
+                              {activeSurface.metaLabels.customer}: <b>{activeCustomerName}</b>
                             </div>
                             {activeSurface.showCustomerPhone && (
                               <div dir="ltr" className={activeSurface.metaColumns === 1 ? "" : "text-left"}>
@@ -2213,7 +2304,7 @@ export function PrintCanvasEditor() {
                                 fontSize: `${activeSurface.totalsGrandFontSize}px`,
                                 backgroundColor:
                                   activeSurface.totalsBoxStyle === "filled"
-                                    ? surface === "a4"
+                                    ? isA4Surface(surface)
                                       ? activeSurface.accentHex
                                       : "#000"
                                     : activeSurface.totalsBoxStyle === "minimal"
@@ -2222,7 +2313,7 @@ export function PrintCanvasEditor() {
                                 color: activeSurface.totalsBoxStyle === "filled" ? "#fff" : "#000",
                                 border:
                                   activeSurface.totalsBoxStyle === "outlined"
-                                    ? `2.5px double ${surface === "a4" ? activeSurface.accentHex : "#000"}`
+                                    ? `2.5px double ${isA4Surface(surface) ? activeSurface.accentHex : "#000"}`
                                     : activeSurface.totalsBoxStyle === "minimal"
                                       ? "1.5px solid #000"
                                       : undefined,
@@ -2233,20 +2324,19 @@ export function PrintCanvasEditor() {
                             </div>
                             {activeSurface.showTafqeet && (
                               <div className="rounded border border-dashed border-neutral-400 px-2 py-1 text-[10.5px] font-bold">
-                                المبلغ كتابة: فقط{" "}
-                                {sampleTotal === 12000 ? "اثنا عشر ألف" : "تسعة وعشرون ألف"} دينار عراقي لا غير
+                                المبلغ كتابة: {formatArabicMoneyWords(sampleTotal)}
                               </div>
                             )}
                             {activeSurface.showPaymentMethodRow && (
                               <div className="flex justify-between text-[10.5px] text-neutral-700">
                                 <span>طريقة الدفع</span>
-                                <b>نقدي</b>
+                                <b>{paymentMethodLabel(samplePaymentMethod)}</b>
                               </div>
                             )}
                             {activeSurface.showPaidRow && (
                               <div className="flex justify-between text-[10.5px] text-neutral-700">
                                 <span>المبلغ المدفوع</span>
-                                <b dir="ltr">{sampleTotal.toLocaleString("en-US")} د.ع</b>
+                                <b dir="ltr">{samplePaid.toLocaleString("en-US")} د.ع</b>
                               </div>
                             )}
                           </div>
@@ -2276,7 +2366,7 @@ export function PrintCanvasEditor() {
                               dangerouslySetInnerHTML={{
                                 __html: qrCodeSvgSync(`https://alarabiya.online/verify?inv=${encodeURIComponent(activeInvoiceNo)}`, {
                                   size: Math.round(activeSurface.qrSizeMm * 2.4),
-                                  margin: 1,
+                                  margin: 4,
                                 }),
                               }}
                             />
@@ -2355,7 +2445,7 @@ export function PrintCanvasEditor() {
                               fontSize: `${block.fontSize ?? 11}px`,
                               borderRadius: `${block.borderRadius ?? 4}px`,
                               borderStyle: block.kind === "custom_promo" ? "dashed" : "solid",
-                              borderColor: surface === "a4" ? activeSurface.accentHex : "#000",
+                              borderColor: isA4Surface(surface) ? activeSurface.accentHex : "#000",
                             }}
                           >
                             {inlineEditId === block.id ? (
@@ -2383,11 +2473,6 @@ export function PrintCanvasEditor() {
                                 {resolvePrintTemplateVars(block.text || block.label, sampleCtx)}
                               </div>
                             )}
-                            {block.condition && block.condition.type !== "always" && (
-                              <div className="mt-0.5 text-[9px] font-bold text-sky-700">
-                                شرط الإظهار: {block.condition.type === "total_gte" ? `الإجمالي ≥ ${block.condition.threshold ?? 0}` : block.condition.type}
-                              </div>
-                            )}
                           </div>
                         )}
 
@@ -2397,7 +2482,7 @@ export function PrintCanvasEditor() {
                             style={{
                               borderTop: `1.5px ${
                                 activeSurface.borderStyle === "none" ? "dashed" : activeSurface.borderStyle
-                              } ${surface === "a4" ? activeSurface.accentHex : "#000"}`,
+                              } ${isA4Surface(surface) ? activeSurface.accentHex : "#000"}`,
                             }}
                           />
                         )}
@@ -2418,12 +2503,12 @@ export function PrintCanvasEditor() {
                           />
                         )}
                       </SortablePaperBlock>
-                    ))}
+                      );
+                    })}
                   </div>
                 </SortableContext>
 
                 {/* طبقة العناصر الحرة 2D القابلة للسحب والتحجيم والتدوير فوق الورقة */}
-                {surface !== "barcodeLabel" && (
                   <FloatingCanvasLayer
                     elements={activeSurface.floatingElements}
                     selectedId={selectedFloatingId}
@@ -2437,7 +2522,6 @@ export function PrintCanvasEditor() {
                     onDuplicate={duplicateFloatingElement}
                     onDelete={removeFloatingElement}
                   />
-                )}
               </div>
               )}
             </div>

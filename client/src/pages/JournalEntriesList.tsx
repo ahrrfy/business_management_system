@@ -13,6 +13,7 @@ import {
   Building2,
   Eye,
   Plus,
+  Printer,
   Scale,
   User,
   ArrowRight,
@@ -22,6 +23,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { notify } from "@/lib/notify";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { DataTable } from "@/components/data-table/DataTable";
 import {
@@ -32,6 +34,9 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { fmtAr } from "@/lib/money";
+import { fmtBaghdadDate } from "@/lib/date";
+import { printReportDoc } from "@/lib/printing/reportDoc";
+import { formatArabicMoneyWords } from "@shared/tafqit";
 import { doubleEntryRoleLabel } from "@/lib/doubleEntryRoleLabels";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 
@@ -50,12 +55,26 @@ export default function JournalEntriesList() {
   const [fromDate, setFromDate] = useState<string>("");
   const [toDate, setToDate] = useState<string>("");
   const [selectedJournal, setSelectedJournal] = useState<JournalRow | null>(null);
+  const [reverseReason, setReverseReason] = useState("");
+  const [showReverseBox, setShowReverseBox] = useState(false);
   const [page, setPage] = useState(0);
   const pageSize = 50;
+  const utils = trpc.useUtils();
+  const reverseMut = trpc.accounts.reverseManualJournal.useMutation({
+    onSuccess: (res) => {
+      notify.ok(`تم عكس القيد بقيد مرآة #${res.reversalJournalId}`);
+      setReverseReason("");
+      setShowReverseBox(false);
+      setSelectedJournal(null);
+      void utils.accounts.listManualJournals.invalidate();
+    },
+    onError: (e) => notify.err(e),
+  });
   const [searchTerm, setSearchTerm] = useState("");
 
   const meQ = trpc.auth.me.useQuery();
   const canCreateJournal = useOperationPermission("accounts.createManualJournal").allowed;
+  const canReverseJournal = useOperationPermission("accounts.reverseManualJournal").allowed;
   const canCrossAllBranches = meQ.data?.role === "admin" || meQ.data?.isOwner === true;
   const userBranchStr = meQ.data?.branchId != null ? String(meQ.data.branchId) : "";
   useEffect(() => {
@@ -172,14 +191,53 @@ export default function JournalEntriesList() {
         title="سجل القيود اليومية اليدوية"
         description="استعراض وتدقيق قيود اليومية اليدوية والتسويات المعتمدة."
         actions={
-          canCreateJournal ? (
-            <Link href="/journal/new">
-              <Button size="sm" className="flex items-center gap-1.5">
-                <Plus className="size-4" />
-                قيد يدوي جديد
-              </Button>
-            </Link>
-          ) : undefined
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="gap-1.5"
+              disabled={rows.length === 0}
+              onClick={() => {
+                printReportDoc({
+                  title: "سجل القيود اليومية اليدوية",
+                  orientation: "landscape",
+                  headerExtra: [
+                    ...(fromDate || toDate ? [{ label: "الفترة", value: `${fromDate || "البداية"} — ${toDate || "اليوم"}` }] : []),
+                    ...(branchId ? [{ label: "الفرع", value: branches.find((b) => String(b.id) === branchId)?.name ?? branchId }] : []),
+                  ],
+                  columns: [
+                    { key: "id", label: "رقم القيد", align: "center" },
+                    { key: "date", label: "التاريخ", align: "center" },
+                    { key: "branch", label: "الفرع" },
+                    { key: "notes", label: "البيان" },
+                    { key: "amount", label: "المبلغ المتوازن", align: "left" },
+                    { key: "createdBy", label: "أعدّه" },
+                  ],
+                  rows: rows.map((j) => ({
+                    id: String(j.id),
+                    date: fmtBaghdadDate(j.entryDate),
+                    branch: j.branchName ?? "المركز العام",
+                    notes: j.notes || "—",
+                    amount: `${fmtAr(j.amount)} د.ع`,
+                    createdBy: j.createdByName ?? "—",
+                  })),
+                  summary: [{ label: "عدد القيود المعروضة", value: `${rows.length} قيد`, large: true, bold: true, currency: false }],
+                });
+              }}
+            >
+              <Printer aria-hidden className="size-4" />
+              طباعة السجل
+            </Button>
+            {canCreateJournal && (
+              <Link href="/journal/new">
+                <Button size="sm" className="flex items-center gap-1.5">
+                  <Plus aria-hidden className="size-4" />
+                  قيد يدوي جديد
+                </Button>
+              </Link>
+            )}
+          </div>
         }
       />
 
@@ -281,7 +339,16 @@ export default function JournalEntriesList() {
 
       {/* نافذة معاينة سطور القيد */}
       {selectedJournal && (
-        <Dialog open onOpenChange={(open) => !open && setSelectedJournal(null)}>
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) {
+              setSelectedJournal(null);
+              setShowReverseBox(false);
+              setReverseReason("");
+            }
+          }}
+        >
           <DialogContent className="sm:max-w-3xl">
             <DialogHeader>
               <DialogTitle className="flex items-center gap-2 text-base">
@@ -347,10 +414,109 @@ export default function JournalEntriesList() {
                 </div>
               </div>
 
-              <div className="p-3 bg-primary/10 border border-primary/20 rounded-lg flex items-center justify-between font-mono font-bold text-sm">
+              <div className="p-3 bg-primary/10 border border-primary/20 rounded-lg flex flex-wrap items-center justify-between gap-2 font-mono font-bold text-sm">
                 <span>إجمالي القيد المتوازن:</span>
-                <span className="text-primary">{fmtAr(selectedJournal.amount)} د.ع</span>
+                <div className="flex items-center gap-3">
+                  <span className="text-primary">{fmtAr(selectedJournal.amount)} د.ع</span>
+                  {canReverseJournal && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="gap-1.5 font-sans text-destructive"
+                      onClick={() => setShowReverseBox((v) => !v)}
+                    >
+                      عكس القيد
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="gap-1.5 font-sans"
+                    onClick={() => {
+                      printReportDoc({
+                        title: "سند قيد يومية محاسبي",
+                        docNum: `JV-${selectedJournal.id}`,
+                        docDate: fmtBaghdadDate(selectedJournal.entryDate),
+                        meta: [
+                          {
+                            title: "بيانات القيد",
+                            variant: "green",
+                            fields: [
+                              { label: "الفرع", value: selectedJournal.branchName ?? "المركز العام" },
+                              { label: "التاريخ", value: fmtBaghdadDate(selectedJournal.entryDate) },
+                              { label: "أعدّه", value: selectedJournal.createdByName ?? "—" },
+                            ],
+                          },
+                          {
+                            title: "البيان العام",
+                            variant: "gray",
+                            fields: [{ label: "الشرح", value: selectedJournal.notes || "لا يوجد بيان" }],
+                          },
+                        ],
+                        columns: [
+                          { key: "code", label: "رمز الحساب", align: "center" },
+                          { key: "account", label: "الحساب والطرف" },
+                          { key: "debit", label: "مدين (د.ع)", align: "left" },
+                          { key: "credit", label: "دائن (د.ع)", align: "left" },
+                        ],
+                        rows: selectedJournal.lines.map((line) => ({
+                          code: line.accountCode ?? "—",
+                          account: [
+                            line.accountName,
+                            line.role ? doubleEntryRoleLabel(line.role) : null,
+                            line.customerName ? `الزبون: ${line.customerName}` : null,
+                            line.supplierName ? `المجهز: ${line.supplierName}` : null,
+                          ]
+                            .filter(Boolean)
+                            .join(" · "),
+                          debit: line.debit && Number(line.debit) > 0 ? fmtAr(line.debit) : "—",
+                          credit: line.credit && Number(line.credit) > 0 ? fmtAr(line.credit) : "—",
+                        })),
+                        summary: [
+                          { label: "إجمالي القيد المتوازن", value: `${fmtAr(selectedJournal.amount)} د.ع`, large: true, bold: true },
+                        ],
+                        tafqit: formatArabicMoneyWords(selectedJournal.amount),
+                        signatures: [
+                          { label: "إعداد المحاسب", name: selectedJournal.createdByName ?? undefined },
+                          { label: "تدقيق واعتماد الإدارة" },
+                        ],
+                      });
+                    }}
+                  >
+                    <Printer aria-hidden className="size-4" />
+                    طباعة سند القيد A4
+                  </Button>
+                </div>
               </div>
+              {canReverseJournal && showReverseBox && (
+                <div className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3">
+                  <Input
+                    value={reverseReason}
+                    onChange={(e) => setReverseReason(e.target.value)}
+                    placeholder="سبب عكس القيد اليدوي (5 أحرف على الأقل)…"
+                    className="min-w-52 flex-1"
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="destructive"
+                    disabled={reverseMut.isPending || reverseReason.trim().length < 5}
+                    onClick={() =>
+                      reverseMut.mutate({
+                        journalId: selectedJournal.id,
+                        entryDate: new Intl.DateTimeFormat("en-CA", {
+                          timeZone: "Asia/Baghdad",
+                        }).format(new Date()),
+                        reason: reverseReason.trim(),
+                      })
+                    }
+                  >
+                    {reverseMut.isPending ? "جارٍ العكس…" : "تأكيد عكس القيد"}
+                  </Button>
+                </div>
+              )}
             </div>
           </DialogContent>
         </Dialog>

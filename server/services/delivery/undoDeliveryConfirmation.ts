@@ -64,6 +64,8 @@ import {
   recordIdempotencyKey,
 } from "../idempotency";
 import { appendDeliveryEvent, appendDeliveryLedgerEntry } from "./lifecycle";
+import { effectiveDeliveryLedgerEntrySql } from "./legacyLedger";
+import { queryConsignmentCounterDiffUnpaidTx } from "./fees";
 import { assertStandaloneConsignmentTx } from "./shipments";
 import type { DeliveryTxActor } from "./types";
 
@@ -741,7 +743,12 @@ export async function undoDeliveryConfirmation(
         netFee: sql<string>`COALESCE(SUM(CASE WHEN ${deliveryLedgerEntries.entryType} = 'FEE_EARNED' THEN ${deliveryLedgerEntries.amount} WHEN ${deliveryLedgerEntries.entryType} IN ('FEE_REFUNDED', 'FEE_PAID', 'FEE_OFFSET') THEN -${deliveryLedgerEntries.amount} ELSE 0 END), 0)`,
       })
       .from(deliveryLedgerEntries)
-      .where(eq(deliveryLedgerEntries.consignmentId, consignmentId));
+      .where(
+        and(
+          eq(deliveryLedgerEntries.consignmentId, consignmentId),
+          effectiveDeliveryLedgerEntrySql(),
+        ),
+      );
     const reversedFee = round2(Decimal.max(0, money(feeAgg?.netFee ?? "0")));
     if (reversedFee.gt(0)) {
       await appendDeliveryLedgerEntry(tx, {
@@ -775,27 +782,10 @@ export async function undoDeliveryConfirmation(
       }
     }
     if (cn.feeCollection === "COUNTER") {
-      const [cdiffAgg] = await tx
-        .select({
-          netDiff: sql<string>`COALESCE(SUM(CASE
-            WHEN ${accountingEntries.dedupeKey} = ${`DELIVERY_FEE_ACCRUAL:COUNTER_DIFF:${consignmentId}`}
-              OR ${accountingEntries.dedupeKey} LIKE ${`DELIVERY_FEE_ACCRUAL:COUNTER_DIFF:${consignmentId}:%`}
-              OR ${accountingEntries.dedupeKey} LIKE ${`DELIVERY_FEE_ACCRUAL_UNDO:COUNTER_DIFF:${consignmentId}:%`} THEN ${accountingEntries.amount}
-            WHEN ${accountingEntries.dedupeKey} LIKE ${`DELIVERY_FEE_PAID:COUNTER_DIFF:${consignmentId}:%`}
-              OR ${accountingEntries.dedupeKey} LIKE ${`DELIVERY_FEE_OFFSET:COUNTER_DIFF:${consignmentId}:%`} THEN -${accountingEntries.amount}
-            ELSE 0 END), 0)`,
-        })
-        .from(accountingEntries)
-        .where(
-          or(
-            eq(
-              accountingEntries.dedupeKey,
-              `DELIVERY_FEE_ACCRUAL:COUNTER_DIFF:${consignmentId}`,
-            ),
-            sql`${accountingEntries.dedupeKey} LIKE ${`DELIVERY_FEE_%:COUNTER_DIFF:${consignmentId}:%`}`,
-          ),
-        );
-      const revCounterDiff = round2(Decimal.max(0, money(cdiffAgg?.netDiff ?? "0")));
+      const revCounterDiff = await queryConsignmentCounterDiffUnpaidTx(
+        tx,
+        consignmentId,
+      );
       if (revCounterDiff.gt(0)) {
         await postEntry(tx, {
           entryType: "DELIVERY_FEE",

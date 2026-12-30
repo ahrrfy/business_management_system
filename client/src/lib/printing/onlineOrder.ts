@@ -1,8 +1,8 @@
 import { printDoc } from "./print";
 import { printedItemSummary } from "./printedItemSummary";
 import { fmtQty } from "@shared/quantityFormat";
-import { CAIRO_FONT, CO, FONT_ORIGIN, esc, fmt, openPrintWindow, type PrintWindowOptions } from "./brand";
-import { fmtDateTime } from "../date";
+import { CAIRO_FONT, CO, FONT_ORIGIN, esc, fmt, logoUrl, openPrintWindow, type PrintWindowOptions } from "./brand";
+import { fmtBaghdadDateTime } from "../date";
 import { moneyInput } from "../money";
 import { formatArabicMoneyWords } from "./tafqit";
 import { code128Svg } from "./barcode";
@@ -10,6 +10,7 @@ import { docBarcode } from "@shared/documentNumber";
 import { governorateById } from "@shared/governorates";
 import { storefrontUrl } from "../siteHosts";
 import { orderStatusLabel } from "@shared/onlineOrderStatus";
+import { sanitizePrintAttachmentImageSrc } from "@shared/printDesignConfig";
 import { printInvoiceA4, type InvoicePrintData } from "./printTemplates";
 
 export interface OnlineOrderPrintData {
@@ -91,10 +92,13 @@ export function resolveOnlineOrderPrintAddressAndNotes(d: {
   };
 }
 
-const absoluteImage = (src: string | null | undefined): string | null => {
-  if (!src) return null;
-  if (/^(data:|https?:)/i.test(src)) return src;
-  return typeof window === "undefined" ? src : `${window.location.origin}${src.startsWith("/") ? src : `/${src}`}`;
+const absoluteImage = (rawSrc: string | null | undefined): string => {
+  const src = sanitizePrintAttachmentImageSrc(rawSrc ?? "") || "";
+  if (!src) return "";
+  if (typeof window !== "undefined" && src.startsWith("/") && !src.startsWith("//")) {
+    return `${window.location.origin}${src}`;
+  }
+  return src;
 };
 
 export function buildOnlineOrderThermalDoc(d: OnlineOrderPrintData) {
@@ -110,14 +114,14 @@ export function buildOnlineOrderThermalDoc(d: OnlineOrderPrintData) {
     kind: "receipt" as const,
     includeBrandHeader: true,
     title: d.isReprint ? "طلب متجر (إعادة طباعة)" : "طلب متجر إلكتروني",
-    subtitle: `رقم الطلب: #${d.orderNumber} · التاريخ: ${fmtDateTime(d.createdAt)}`,
+    subtitle: `رقم الطلب: #${d.orderNumber} · التاريخ: ${fmtBaghdadDateTime(d.createdAt)}`,
     meta: [
       `الزبون: ${d.customerName ?? "عميل"}`,
       d.customerPhone ? `الهاتف: ${d.customerPhone}` : "",
       address ? `العنوان: ${address}` : "",
       resolvedNotes ? `ملاحظات: ${resolvedNotes}` : "",
       d.latitude && d.longitude ? `الموقع: مثبت على الخريطة (امسح QR للملاحة)` : "",
-      d.isReprint ? `نسخة معاد طباعتها${d.reprintedBy ? ` بواسطة: ${d.reprintedBy}` : ""}${d.reprintedAt ? ` في: ${fmtDateTime(d.reprintedAt)}` : ""}` : "",
+      d.isReprint ? `نسخة معاد طباعتها${d.reprintedBy ? ` بواسطة: ${d.reprintedBy}` : ""}${d.reprintedAt ? ` في: ${fmtBaghdadDateTime(d.reprintedAt)}` : ""}` : "",
     ].filter(Boolean),
     columns: ["المنتج والمواصفات", "الكمية", "المبلغ"],
     rows: d.items.map((item) => [
@@ -153,7 +157,7 @@ export function buildOnlineOrderThermalDoc(d: OnlineOrderPrintData) {
     barcodeSet: {
       barcode128: d.orderNumber,
       qrPayload: mapPayload || d.orderNumber,
-      displayLabel: `${d.orderNumber}\n${CO.short} — ${CO.phones[1]?.n ?? ""}`,
+      displayLabel: `${d.orderNumber}\n${CO.short} — ${CO.phones[0]?.n ?? ""}`,
     },
   };
 }
@@ -170,7 +174,10 @@ export function buildOnlineOrderPreparationA4Html(d: OnlineOrderPrintData): stri
   const govName = d.governorate ? (governorateById(d.governorate)?.name ?? d.governorate) : null;
   const { shippingAddress, notes: resolvedNotes } = resolveOnlineOrderPrintAddressAndNotes(d);
   const products = d.items.map((item, index) => {
-    const image = absoluteImage(item.previewAssetUrl || item.logoAssetUrl || item.imageUrl);
+    const image =
+      absoluteImage(item.previewAssetUrl) ||
+      absoluteImage(item.logoAssetUrl) ||
+      absoluteImage(item.imageUrl);
     return `<article class="item">
       <div class="num">${index + 1}</div>
       ${image ? `<img src="${esc(image)}" alt="${esc(item.productName)}" />` : `<div class="no-image">لا توجد صورة</div>`}
@@ -195,10 +202,10 @@ export function buildOnlineOrderPreparationA4Html(d: OnlineOrderPrintData): stri
 
   return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>ورقة تجهيز ${esc(d.orderNumber)}</title>${CAIRO_FONT}
   <style>
-    @page{size:A4 portrait;margin:10mm}*{box-sizing:border-box}body{font-family:'Cairo',sans-serif;color:#111;margin:0;font-size:12px}.head{border-bottom:3px solid #087f5b;padding-bottom:6mm;display:flex;justify-content:space-between;gap:8mm}.brand{font-size:20px;font-weight:900}.sub{color:#555;font-size:11px}.title{text-align:left}.title h1{margin:0;font-size:22px}.title p{margin:2px 0;font-weight:800}.boxes{display:grid;grid-template-columns:1fr 1fr;gap:4mm;margin:6mm 0}.box{border:1px solid #bfc8c3;border-radius:3mm;padding:4mm}.box b{display:block;color:#087f5b;margin-bottom:1mm}.customer{font-size:14px;font-weight:800}.items-title{font-size:16px;font-weight:900;margin:5mm 0 3mm}.item{display:grid;grid-template-columns:8mm 25mm 1fr 22mm;gap:4mm;align-items:center;border:1.5px solid #222;border-radius:3mm;padding:3mm;margin-bottom:3mm;break-inside:avoid}.item img,.no-image{width:25mm;height:25mm;object-fit:cover;border-radius:2mm;background:#f1f3f2}.no-image{display:grid;place-items:center;text-align:center;font-size:9px;color:#777}.num{font-size:16px;font-weight:900;text-align:center}.info h3{margin:0;font-size:14px}.info p{margin:1mm 0 0;color:#444}.variant{font-weight:900;color:#087f5b}.customization{border:1px solid #9fc8bb;border-radius:2mm;background:#eef8f4;padding:2mm;color:#173f35!important}.qty{font-size:24px;font-weight:900;text-align:center;border-right:1px dashed #aaa;padding-right:3mm}.foot{display:flex;justify-content:space-between;border-top:2px solid #111;margin-top:6mm;padding-top:4mm;font-weight:800}.cod{font-size:18px;color:#087f5b}@media print{body{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
-  </style></head><body data-auto-print="true" data-auto-close="true" data-print-delay="80"><header class="head"><div><div class="brand">${esc(CO.short)}</div><div class="sub">${esc(CO.address)} · ${esc(CO.phones[1]?.n ?? CO.phones[0]?.n ?? "")}</div></div><div class="title"><h1>ورقة تجهيز الطلب</h1><div style="display:inline-flex;align-items:center;gap:6px;margin:2px 0;"><span dir="ltr" style="font-weight:800;font-size:13px;">${esc(d.orderNumber)}</span>${barcodeHtml}</div><p>${esc(fmtDateTime(d.createdAt))}</p></div></header>
-  <section class="boxes"><div class="box"><b>بيانات المستلم</b><div class="customer">${esc(d.customerName ?? "—")}</div><div dir="ltr">${esc(d.customerPhone ?? "—")}</div></div><div class="box"><b>عنوان التسليم</b><div>${esc([govName, shippingAddress].filter(Boolean).join(" — ") || "—")}</div>${resolvedNotes ? `<div style="margin-top:2mm;font-size:11px;color:#222"><b>ملاحظات العميل</b><div>${esc(resolvedNotes)}</div></div>` : ""}${d.latitude && d.longitude ? `<div style="margin-top:2mm;font-size:11px;font-weight:bold;color:#087f5b">الموقع على الخريطة: <a href="https://maps.google.com/?q=${encodeURIComponent(`${d.latitude},${d.longitude}`)}" target="_blank" rel="noopener noreferrer" style="color:#087f5b;text-decoration:underline">فتح خرائط Google (${esc(d.latitude)}, ${esc(d.longitude)})</a></div>` : ""}</div></section>
-  <h2 class="items-title">المنتجات المطلوب تجهيزها (${d.items.length})</h2>${products}<footer class="foot"><span>الحالة: ${esc(orderStatusLabel(d.status))}</span><span class="cod">المبلغ عند الاستلام: ${esc(fmt(d.total))} د.ع ${d.deliveryFree ? "(شحن مجاني)" : ""}</span></footer>
+    @page{size:A4 portrait;margin:10mm}*{box-sizing:border-box}body{font-family:'Cairo',sans-serif;color:#111;margin:0;font-size:12px}.head{border-bottom:3px solid #0A6B53;padding-bottom:6mm;display:flex;justify-content:space-between;align-items:flex-start;gap:8mm}.brand-wrap{display:flex;align-items:center;gap:4mm}.brand-wrap img{width:46px;height:46px;object-fit:contain}.brand{font-size:20px;font-weight:900}.sub{color:#333;font-size:11px}.title{text-align:left}.title h1{margin:0;font-size:22px}.title p{margin:2px 0;font-weight:800}.boxes{display:grid;grid-template-columns:1fr 1fr;gap:4mm;margin:6mm 0}.box{border:1px solid #bfc8c3;border-radius:3mm;padding:4mm}.box b{display:block;color:#0A6B53;margin-bottom:1mm}.customer{font-size:14px;font-weight:800}.items-title{font-size:16px;font-weight:900;margin:5mm 0 3mm}.item{display:grid;grid-template-columns:8mm 25mm 1fr 22mm;gap:4mm;align-items:center;border:1.5px solid #222;border-radius:3mm;padding:3mm;margin-bottom:3mm;break-inside:avoid}.item img,.no-image{width:25mm;height:25mm;object-fit:cover;border-radius:2mm;background:#f1f3f2}.no-image{display:grid;place-items:center;text-align:center;font-size:10px;color:#555}.num{font-size:16px;font-weight:900;text-align:center}.info h3{margin:0;font-size:14px}.info p{margin:1mm 0 0;color:#333}.variant{font-weight:900;color:#0A6B53}.customization{border:1px solid #9fc8bb;border-radius:2mm;background:#eef8f4;padding:2mm;color:#173f35!important}.qty{font-size:24px;font-weight:900;text-align:center;border-right:1px dashed #666;padding-right:3mm}.foot{display:flex;justify-content:space-between;align-items:center;border-top:2px solid #111;margin-top:6mm;padding-top:4mm;font-weight:800}.summary-strip{font-size:12px;color:#111;font-weight:800;margin:2mm 0 4mm}@media print{body{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
+  </style></head><body data-auto-print="true" data-auto-close="true" data-print-delay="80"><header class="head"><div class="brand-wrap"><img src="${esc(logoUrl())}" alt="شعار ${esc(CO.short)}" data-hide-on-error="true" /><div><div class="brand">${esc(CO.short)}</div><div class="sub">${esc(CO.address)} · <span dir="ltr" style="unicode-bidi:isolate">${esc(CO.phones[0]?.n ?? "")}</span></div></div></div><div class="title"><h1>ورقة تجهيز الطلب</h1><div style="display:inline-flex;align-items:center;gap:6px;margin:2px 0;"><span dir="ltr" style="font-weight:800;font-size:13px;">${esc(d.orderNumber)}</span>${barcodeHtml}</div><p>${esc(fmtBaghdadDateTime(d.createdAt))}</p></div></header>
+  <section class="boxes"><div class="box"><b>بيانات المستلم</b><div class="customer">${esc(d.customerName ?? "—")}</div><div dir="ltr" style="unicode-bidi:isolate">${esc(d.customerPhone ?? "—")}</div></div><div class="box"><b>عنوان التسليم</b><div>${esc([govName, shippingAddress].filter(Boolean).join(" — ") || "—")}</div>${resolvedNotes ? `<div style="margin-top:2mm;font-size:11px;color:#222"><b>ملاحظات العميل</b><div>${esc(resolvedNotes)}</div></div>` : ""}${d.latitude && d.longitude ? `<div style="margin-top:2mm;font-size:11px;font-weight:bold;color:#0A6B53">الموقع على الخريطة: <a href="https://maps.google.com/?q=${encodeURIComponent(`${d.latitude},${d.longitude}`)}" target="_blank" rel="noopener noreferrer" style="color:#0A6B53;text-decoration:underline">فتح خرائط Google (${esc(d.latitude)}, ${esc(d.longitude)})</a></div>` : ""}</div></section>
+  <h2 class="items-title">المنتجات المطلوب تجهيزها (${d.items.length})</h2><div class="summary-strip">${esc(printedItemSummary(d.items.map((it) => ({ quantity: it.quantity, unitName: it.unitName }))))}</div>${products}<footer class="foot"><span>الحالة: ${esc(orderStatusLabel(d.status))}</span><span>نسخة مخزنية — بلا أسعار (التحصيل على وصل الشحن/الفاتورة)</span></footer>
   <script src="${FONT_ORIGIN}/vendor/doc-toolbar.js"></script></body></html>`;
 }
 

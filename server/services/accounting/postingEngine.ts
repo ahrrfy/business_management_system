@@ -110,6 +110,7 @@ export type PostingProfile =
   | "PURCHASE_INVENTORY_CASH_CLEARING"
   | "PURCHASE_FIXED_ASSET"
   | "PURCHASE_DIGITAL"
+  | "PURCHASE_DIGITAL_WALLET"
   | "PURCHASE_CONSIGNMENT"
   | "PURCHASE_CONSIGNMENT_SHORTAGE"
   | "PURCHASE_GRNI_RECEIPT"
@@ -171,6 +172,7 @@ export type PostingProfile =
   | "RETURN_PURCHASE_CONSIGNMENT"
   | "ADJUST_INVENTORY_GAIN"
   | "ADJUST_INVENTORY_LOSS"
+  | "ADJUST_PRODUCTION_LABOR_ABSORPTION"
   | "ADJUST_CUSTODY_RECOVERY"
   | "ADJUST_CUSTODY_RECOVERY_REVERSAL"
   | "ADJUST_SHORTAGE_ADVANCE_WAIVER"
@@ -268,6 +270,7 @@ export type PostingProfile =
   | "DELIVERY_WRITEOFF_FLOAT"
   | "EXCHANGE_DEPOSIT_IQD"
   | "EXCHANGE_DEPOSIT_USD_CASH"
+  | "EXCHANGE_SELL_USD_TO_IQD"
   | "EXCHANGE_WITHDRAW_IQD"
   | "EXCHANGE_WITHDRAW_USD_CASH"
   | "EXCHANGE_FX_BUY"
@@ -314,6 +317,7 @@ export const ENTRY_TYPE_PROFILES = freezeProfileRegistry({
     "PURCHASE_INVENTORY_CASH_CLEARING",
     "PURCHASE_FIXED_ASSET",
     "PURCHASE_DIGITAL",
+    "PURCHASE_DIGITAL_WALLET",
     "PURCHASE_CONSIGNMENT",
     "PURCHASE_CONSIGNMENT_SHORTAGE",
   ],
@@ -395,6 +399,7 @@ export const ENTRY_TYPE_PROFILES = freezeProfileRegistry({
     "SUPPLIER_INVOICE_GRNI_REVERSAL",
     "ADJUST_INVENTORY_GAIN",
     "ADJUST_INVENTORY_LOSS",
+    "ADJUST_PRODUCTION_LABOR_ABSORPTION",
     "ADJUST_CUSTODY_RECOVERY",
     "ADJUST_CUSTODY_RECOVERY_REVERSAL",
     "ADJUST_SHORTAGE_ADVANCE_WAIVER",
@@ -502,7 +507,7 @@ export const ENTRY_TYPE_PROFILES = freezeProfileRegistry({
   ],
   DELIVERY_FEE_HELD: ["DELIVERY_FEE_HELD_RECEIPT", "DELIVERY_FEE_HELD_PAYOUT"],
   DELIVERY_WRITEOFF: ["DELIVERY_WRITEOFF_FLOAT"],
-  EXCHANGE_DEPOSIT: ["EXCHANGE_DEPOSIT_IQD", "EXCHANGE_DEPOSIT_USD_CASH"],
+  EXCHANGE_DEPOSIT: ["EXCHANGE_DEPOSIT_IQD", "EXCHANGE_DEPOSIT_USD_CASH", "EXCHANGE_SELL_USD_TO_IQD"],
   EXCHANGE_WITHDRAW: ["EXCHANGE_WITHDRAW_IQD", "EXCHANGE_WITHDRAW_USD_CASH"],
   EXCHANGE_FX_BUY: ["EXCHANGE_FX_BUY"],
   EXCHANGE_SETTLE: ["EXCHANGE_SETTLE_SUPPLIER"],
@@ -1212,6 +1217,10 @@ export const PROFILE_POLICIES = Object.freeze({
   }),
   PURCHASE_DIGITAL: profilePolicy("PURCHASE", ["INVENTORY"], ["AP"], {
     sourceAssertions: [sourceAssertion("amount", "CREDIT_MINUS_DEBIT", ["AP"])],
+  }),
+  PURCHASE_DIGITAL_WALLET: profilePolicy("PURCHASE", ["DIGITAL_WALLET"], ["AP"], {
+    sourceAssertions: [sourceAssertion("amount", "CREDIT_MINUS_DEBIT", ["AP"])],
+    requireRoleComponents: ["DIGITAL_WALLET", "AP"],
   }),
   PURCHASE_CONSIGNMENT: profilePolicy(
     "PURCHASE",
@@ -2003,6 +2012,18 @@ export const PROFILE_POLICIES = Object.freeze({
   ADJUST_INVENTORY_LOSS: profilePolicy("ADJUST", ["LOSSES"], ["INVENTORY"], {
     requireRoleComponents: ["LOSSES", "INVENTORY"],
   }),
+  // امتصاص كلفة العمالة المباشرة للإنتاج داخل تقييم المخزون: Dr INVENTORY / Cr SALARIES
+  // (وعند الإلغاء ينعكس Dr SALARIES / Cr INVENTORY) لإبقاء المخزون الفرعي والأستاذ العام متطابقين 1:1.
+  ADJUST_PRODUCTION_LABOR_ABSORPTION: profilePolicy(
+    "ADJUST",
+    ["INVENTORY"],
+    ["SALARIES"],
+    {
+      sourceAssertions: [
+        sourceAssertion("amount", "DEBIT_MINUS_CREDIT", ["INVENTORY"]),
+      ],
+    },
+  ),
   // تعويض عهدة موظف تالفة أو مفقودة محمّلة للاستقطاع من راتبه: يُثبت ذمّةً على الموظف
   // (EMPLOYEE_ADVANCES) مقابل إيراد/استرداد تعويض (OTHER_REVENUE) دون مساسٍ بالمخزون،
   // فتعود ذمة EMPLOYEE_ADVANCES صفراً عند الاستقطاع في مسير الرواتب وتتطابق مع reconcileEmployeeAdvances.
@@ -3103,6 +3124,19 @@ export const PROFILE_POLICIES = Object.freeze({
         ]),
       ],
       requireRoleComponents: ["EXCHANGE_WALLET_USD", "FOREIGN_CASH_USD"],
+    },
+  ),
+  EXCHANGE_SELL_USD_TO_IQD: profilePolicy(
+    "EXCHANGE_DEPOSIT",
+    ["EXCHANGE_WALLET_IQD"],
+    ["FOREIGN_CASH_USD"],
+    {
+      sourceAssertions: [
+        sourceAssertion("amount", "DEBIT_MINUS_CREDIT", [
+          "EXCHANGE_WALLET_IQD",
+        ]),
+      ],
+      requireRoleComponents: ["EXCHANGE_WALLET_IQD", "FOREIGN_CASH_USD"],
     },
   ),
   EXCHANGE_WITHDRAW_IQD: profilePolicy(

@@ -11,10 +11,12 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { PageHeader } from "@/components/PageHeader";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useUrlFilters } from "@/hooks/useUrlFilters";
+import { fmtBaghdadDate } from "@/lib/date";
 import { EmpAvatar, iqd } from "@/lib/hr/ui";
 import { fetchAllPaged } from "@/lib/fetchAllRows";
 import { D } from "@/lib/money";
 import { notify } from "@/lib/notify";
+import { printReportDoc } from "@/lib/printing/reportDoc";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { baghdadCurrentMonth, baghdadTodayYmd, recentBaghdadMonths, WEEK_DAYS } from "@shared/hr";
 import { ACTION_LABELS } from "@shared/actionLabels";
@@ -733,6 +735,35 @@ export default function Attendance() {
             search={{ value: f.q, onChange: (v) => setF({ q: v }), placeholder: "بحث باسم الموظف أو اليوم…" }}
             activeFilterCount={activeFilterCount}
             onResetFilters={resetF}
+            onPrint={() => {
+              const ok = printReportDoc({
+                title: "سجل الحضور والانصراف",
+                orientation: "landscape",
+                notifyOnBlock: false,
+                headerExtra: [{ label: "النطاق", value: rangeLabel }],
+                columns: [
+                  { key: "employeeName", label: "الموظف" },
+                  { key: "dayName", label: "اليوم", align: "center" },
+                  { key: "attendanceDate", label: "التاريخ", align: "center" },
+                  { key: "hours", label: "صافي الساعات", align: "center", numeric: true },
+                  { key: "hourlyRate", label: "سعر الساعة", align: "left", numeric: true },
+                  { key: "amount", label: "أجر اليوم", align: "left", numeric: true },
+                  { key: "source", label: "المصدر", align: "center" },
+                ],
+                rows: rows.map((r) => ({
+                  employeeName: r.employeeName ?? "—",
+                  dayName: r.dayName ?? "—",
+                  attendanceDate: fmtBaghdadDate(r.attendanceDate),
+                  hours: String(r.hours ?? "0"),
+                  hourlyRate: r.hourlyRate != null ? iqd(r.hourlyRate) : "—",
+                  amount: r.amount != null ? iqd(r.amount) : "—",
+                  source: r.source === "fingerprint" ? "بصمة" : "يدوي",
+                })),
+                emptyText: "لا سجلات حضور مطابقة.",
+              });
+              if (!ok) notify.err("تعذّر فتح نافذة الطباعة — تحقّق من مانع النوافذ المنبثقة");
+            }}
+            printDisabled={rows.length === 0}
             filters={
               <>
                 {/* FilterField يُظهر التسمية بصرياً — aria-label وحده لا يُرى (نمط PR #559/#566). */}

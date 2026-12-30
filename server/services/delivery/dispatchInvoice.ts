@@ -27,6 +27,7 @@ import {
   computeDeliveryFee,
   type DeliveryPricingRuleInput,
 } from "@shared/deliveryPricing";
+import { GOVERNORATES } from "@shared/governorates";
 import { extractInsertId } from "../../lib/insertId";
 import { retryOnDeadlock } from "../../lib/retryDeadlock";
 import {
@@ -90,7 +91,55 @@ export interface ShipmentDispatchContext {
   preserveInvoiceDeliveryPlan?: boolean;
 }
 
-async function resolveGovernorateTariffFeeTx(
+export function resolveEffectiveGovernorate(
+  explicitGov?: string | null,
+  fallbackGov?: string | null,
+  deliveryAddress?: string | null,
+): string | null {
+  const direct = explicitGov?.trim() || fallbackGov?.trim() || "";
+  if (direct) {
+    const lower = direct.toLowerCase();
+    const byId = GOVERNORATES.find((g) => g.id.toLowerCase() === lower);
+    if (byId) return byId.id;
+    const byName = [...GOVERNORATES]
+      .sort((a, b) => b.name.length - a.name.length)
+      .find((g) => g.name === direct);
+    return byName ? byName.id : direct.slice(0, 40);
+  }
+  const addr = (deliveryAddress ?? "").trim();
+  if (!addr) return null;
+  const norm = (s: string) =>
+    s.replace(/[-—،/()]+/g, " ").replace(/\s+/g, " ").trim();
+  const normAddr = norm(addr);
+  if (/(?:^|\s)العامرية(?:\s|$)/.test(normAddr)) return "baghdad_amiriya";
+  const sorted = [...GOVERNORATES].sort((a, b) => b.name.length - a.name.length);
+  for (const g of sorted) {
+    const normGov = norm(g.name);
+    if (
+      addr === g.name ||
+      normAddr === normGov ||
+      normAddr.startsWith(`${normGov} `) ||
+      addr.startsWith(`${g.name} -`) ||
+      addr.startsWith(`${g.name} —`) ||
+      addr.startsWith(`${g.name}-`) ||
+      addr.startsWith(`${g.name}،`) ||
+      addr.startsWith(`${g.name} `)
+    ) {
+      return g.id;
+    }
+    const baseAndAlias = g.name.match(/^(.+?)\s*\((.+?)\)$/);
+    if (baseAndAlias) {
+      for (const part of [norm(baseAndAlias[1]!), norm(baseAndAlias[2]!)]) {
+        if (normAddr === part || normAddr.startsWith(`${part} `)) return g.id;
+      }
+    }
+  }
+  if (/^بغداد(?:\s|[-—،]|$)/.test(addr)) return "baghdad";
+  if (/^(?:نينوى|الموصل)(?:\s|[-—،]|$)/.test(addr)) return "nineveh";
+  return null;
+}
+
+export async function resolveGovernorateTariffFeeTx(
   tx: Parameters<Parameters<typeof withTx>[0]>[0],
   governorate: string | null | undefined,
   branchId: number,
@@ -444,46 +493,45 @@ export async function dispatchInvoiceInTx(
         !previewFree && previewHeld.isZero()
           ? round2(money(preview.deliveryFee ?? "0"))
           : money(0);
-      const previewGovTariff = await resolveGovernorateTariffFeeTx(
-        tx,
-        input.governorate ?? preview.deliveryGovernorate,
-        Number(preview.branchId),
-      );
-      const previewExplicitFee =
-        input.deliveryFee != null ? round2(money(input.deliveryFee)) : null;
-      const previewPartyDefault = round2(money(previewParty?.defaultFee ?? "0"));
-      const previewWaived = round2(money(preview.deliveryWaivedAmount ?? "0"));
-      const previewFee =
-        previewFree &&
-        (previewExplicitFee == null || previewExplicitFee.isZero())
-          ? previewWaived.gt(0)
-            ? previewWaived
-            : previewGovTariff.gt(0)
-              ? previewGovTariff
-              : previewPartyDefault
-          : previewHeaderFee.gt(0) &&
-              (previewExplicitFee == null || previewExplicitFee.isZero())
-            ? previewHeaderFee
+      if (!previewHeaderFee.gt(0)) {
+        const previewGovTariff = await resolveGovernorateTariffFeeTx(
+          tx,
+          input.governorate ?? preview.deliveryGovernorate,
+          Number(preview.branchId),
+        );
+        const previewExplicitFee =
+          input.deliveryFee != null ? round2(money(input.deliveryFee)) : null;
+        const previewPartyDefault = round2(money(previewParty?.defaultFee ?? "0"));
+        const previewWaived = round2(money(preview.deliveryWaivedAmount ?? "0"));
+        const previewFee =
+          previewFree &&
+          (previewExplicitFee == null || previewExplicitFee.isZero())
+            ? previewWaived.gt(0)
+              ? previewWaived
+              : previewGovTariff.gt(0)
+                ? previewGovTariff
+                : previewPartyDefault
             : previewExplicitFee != null
               ? previewExplicitFee
               : previewGovTariff.gt(0)
                 ? previewGovTariff
                 : previewPartyDefault;
-      const deltaPreview = round2(previewFee.minus(previewHeld));
-      if (deltaPreview.gt(0)) {
-        prelockedFeeDelta = deltaPreview;
-        prelockedFeeTender = await prelockDeliveryFeeTenderTx(tx, {
-          branchId: Number(preview.branchId),
-          amount: deltaPreview,
-          tender: input.deliveryFeeTender,
-          actor: {
-            ...actor,
-            branchId: Number(actor.branchId ?? preview.branchId),
-          },
-          defaultChannel: input.deliveryFeeTender.channel ?? "SALES_COLLECTION",
-          preferredShiftType:
-            preview.sourceType === "WORKORDER" ? "RECEPTION" : "RETAIL",
-        });
+        const deltaPreview = round2(previewFee.minus(previewHeld));
+        if (deltaPreview.gt(0)) {
+          prelockedFeeDelta = deltaPreview;
+          prelockedFeeTender = await prelockDeliveryFeeTenderTx(tx, {
+            branchId: Number(preview.branchId),
+            amount: deltaPreview,
+            tender: input.deliveryFeeTender,
+            actor: {
+              ...actor,
+              branchId: Number(actor.branchId ?? preview.branchId),
+            },
+            defaultChannel: input.deliveryFeeTender.channel ?? "SALES_COLLECTION",
+            preferredShiftType:
+              preview.sourceType === "WORKORDER" ? "RECEPTION" : "RETAIL",
+          });
+        }
       }
     }
 
@@ -738,27 +786,23 @@ export async function dispatchInvoiceInTx(
     if (
       !isFollower &&
       headerBilledDeliveryFeeD.gt(0) &&
-      input.feeCollection === "COURIER"
+      (input.feeCollection === "COURIER" || input.feeCollection === "COUNTER")
     ) {
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: appErrorMessage({
           what: "تعذر إسناد الفاتورة بتحصيل أجرة مزدوج على الزبون",
-          why: `الفاتورة ${inv.invoiceNumber} تتضمن أجرة توصيل مدرجة ضمن إجماليها (${headerBilledDeliveryFeeD.toFixed(2)} د.ع)، واختيار تحصيلها عبر المندوب يحمّل الزبون الأجرة مرتين`,
+          why: `الفاتورة ${inv.invoiceNumber} تتضمن أجرة توصيل مدرجة ضمن إجماليها (${headerBilledDeliveryFeeD.toFixed(2)} د.ع)، واختيار تحصيلها عبر ${input.feeCollection === "COUNTER" ? "الكاونتر" : "المندوب"} يحمّل الزبون الأجرة مرتين`,
           doThis:
             "اترك تحصيل الأجرة مضبوطاً تلقائياً لصالح المندوب من قيمة الفاتورة دون مطالبة الزبون مرة ثانية",
         }),
       });
     }
-    const effectiveFeeCollection: "COURIER" | "COUNTER" | "SHOP" =
-      isFreeDelivery && held.isZero()
-        ? "SHOP"
-        : isFollower && inv.deliveryFree === true && held.isZero()
-          ? "SHOP"
-          : headerBilledDeliveryFeeD.gt(0) && input.feeCollection == null
-            ? "SHOP"
-            : feeCollection;
-
+    const resolvedGovernorate = resolveEffectiveGovernorate(
+      input.governorate,
+      inv.deliveryGovernorate,
+      input.deliveryAddress ?? inv.deliveryAddress,
+    );
     const explicitInputFee =
       input.deliveryFee != null ? round2(money(input.deliveryFee)) : null;
     if (explicitInputFee != null && explicitInputFee.lt(0)) {
@@ -769,12 +813,46 @@ export async function dispatchInvoiceInTx(
     }
 
     const waivedOnInv = round2(money(inv.deliveryWaivedAmount ?? "0"));
+    const plannedOnInv = round2(money(inv.plannedDeliveryFee ?? "0"));
     const govTariff = await resolveGovernorateTariffFeeTx(
       tx,
-      input.governorate,
+      resolvedGovernorate,
       Number(inv.branchId),
     );
     const partyDefault = round2(money(party.defaultFee ?? "0"));
+    const invoiceGoodsRemainingEst = round2(
+      Decimal.max(
+        0,
+        money(inv.total)
+          .minus(money(inv.returnedTotal ?? "0"))
+          .minus(money(inv.paidAmount ?? "0")),
+      ),
+    );
+    const autoShopForPrepaid =
+      !isFollower &&
+      input.feeCollection == null &&
+      (inv.deliveryFeeCollection == null ||
+        inv.deliveryFeeCollection === "SHOP" ||
+        (inv.deliveryFeeCollection === "COURIER" && !plannedOnInv.gt(0))) &&
+      held.isZero() &&
+      inv.paymentMode !== "CREDIT" &&
+      invoiceGoodsRemainingEst.isZero() &&
+      round2(money(input.extraChargeUnpaid ?? "0")).isZero() &&
+      (Boolean(explicitInputFee?.gt(0)) ||
+        plannedOnInv.gt(0) ||
+        govTariff.gt(0) ||
+        partyDefault.gt(0));
+
+    const effectiveFeeCollection: "COURIER" | "COUNTER" | "SHOP" =
+      isFreeDelivery && held.isZero()
+        ? "SHOP"
+        : isFollower && inv.deliveryFree === true && held.isZero()
+          ? "SHOP"
+          : headerBilledDeliveryFeeD.gt(0) && input.feeCollection == null
+            ? "SHOP"
+            : autoShopForPrepaid
+              ? "SHOP"
+              : feeCollection;
 
     let fee: Decimal;
     if (isFollower) {
@@ -785,14 +863,25 @@ export async function dispatchInvoiceInTx(
     ) {
       fee = waivedOnInv.gt(0)
         ? waivedOnInv
-        : govTariff.gt(0)
-          ? govTariff
-          : partyDefault;
+        : plannedOnInv.gt(0)
+          ? plannedOnInv
+          : govTariff.gt(0)
+            ? govTariff
+            : partyDefault;
     } else if (
       headerBilledDeliveryFeeD.gt(0) &&
       (explicitInputFee == null || explicitInputFee.isZero())
     ) {
       fee = headerBilledDeliveryFeeD;
+    } else if (
+      autoShopForPrepaid &&
+      (explicitInputFee == null || explicitInputFee.isZero())
+    ) {
+      fee = plannedOnInv.gt(0)
+        ? plannedOnInv
+        : govTariff.gt(0)
+          ? govTariff
+          : partyDefault;
     } else if (explicitInputFee != null) {
       fee = explicitInputFee;
     } else {
@@ -806,7 +895,8 @@ export async function dispatchInvoiceInTx(
     if (
       !isFollower &&
       effectiveFeeCollection === "SHOP" &&
-      actor.canWaiveShipping === false
+      actor.canWaiveShipping === false &&
+      !autoShopForPrepaid
     ) {
       if (!isFreeDelivery && !headerBilledDeliveryFeeD.gt(0)) {
         throw new TRPCError({
@@ -819,13 +909,14 @@ export async function dispatchInvoiceInTx(
           }),
         });
       }
-      if (headerBilledDeliveryFeeD.gt(0) && !isFreeDelivery && fee.gt(headerBilledDeliveryFeeD)) {
+      const authorizedHeaderCapD = round2(headerBilledDeliveryFeeD.plus(waivedOnInv));
+      if (headerBilledDeliveryFeeD.gt(0) && !isFreeDelivery && fee.gt(authorizedHeaderCapD)) {
         throw new TRPCError({
           code: "FORBIDDEN",
           message: appErrorMessage({
             what: "تعذر تجاوز أجرة التوصيل المقبوضة في الفاتورة",
-            why: `أجرة المندوب المُدخلة (${fee.toFixed(2)} د.ع) تتجاوز أجرة الشحن المدرجة بالفاتورة (${headerBilledDeliveryFeeD.toFixed(2)} د.ع) مما يحمّل المكتبة فرقاً غير مصرّح به`,
-            doThis: `اضبط أجرة التوصيل على ${headerBilledDeliveryFeeD.toFixed(2)} د.ع أو اطلب إسنادها عبر مدير مفوّض`,
+            why: `أجرة المندوب المُدخلة (${fee.toFixed(2)} د.ع) تتجاوز السقف المعتمد للشحن بالفاتورة (${authorizedHeaderCapD.toFixed(2)} د.ع) مما يحمّل المكتبة فرقاً غير مصرّح به`,
+            doThis: `اضبط أجرة التوصيل على ${authorizedHeaderCapD.toFixed(2)} د.ع أو اطلب إسنادها عبر مدير مفوّض`,
           }),
         });
       }
@@ -1140,8 +1231,8 @@ export async function dispatchInvoiceInTx(
           feeSettledAt: null,
           recipientName: input.recipientName ?? inv.contactName ?? null,
           recipientPhone: input.recipientPhone ?? inv.contactPhone ?? null,
-          deliveryAddress: input.deliveryAddress ?? null,
-          governorate: input.governorate ?? null,
+          deliveryAddress: input.deliveryAddress ?? inv.deliveryAddress ?? null,
+          governorate: resolvedGovernorate ?? already.governorate ?? null,
           latitude: input.latitude ?? null,
           longitude: input.longitude ?? null,
           externalTrackingRef,
@@ -1203,8 +1294,8 @@ export async function dispatchInvoiceInTx(
         feeSettledAt: null,
         recipientName: input.recipientName ?? inv.contactName ?? null,
         recipientPhone: input.recipientPhone ?? inv.contactPhone ?? null,
-        deliveryAddress: input.deliveryAddress ?? null,
-        governorate: input.governorate ?? null,
+        deliveryAddress: input.deliveryAddress ?? inv.deliveryAddress ?? null,
+        governorate: resolvedGovernorate,
         latitude: input.latitude ?? null,
         longitude: input.longitude ?? null,
         notes: input.notes ?? null,
@@ -1458,7 +1549,7 @@ export async function dispatchInvoiceInTx(
       inv.contactPhone ||
       null;
     const effectiveGovernorate =
-      input.governorate?.trim() || inv.deliveryGovernorate || null;
+      resolvedGovernorate || input.governorate?.trim() || inv.deliveryGovernorate || null;
     const shouldPersistInvoiceDeliveryPlan =
       shipment?.preserveInvoiceDeliveryPlan !== true &&
       (inv.hasDelivery === true || linkedOrder?.status === "DELIVERED");

@@ -114,6 +114,11 @@ export default function SupplierPaymentsGovernance() {
       { branchId: queryBranchId, limit: 100 },
       { enabled: enabled && canReadPendingRefunds, getNextPageParam: (last) => last.nextCursor ?? undefined },
     );
+  useEffect(() => {
+    if (pendingRefundsQuery.hasNextPage && !pendingRefundsQuery.isFetchingNextPage) {
+      void pendingRefundsQuery.fetchNextPage();
+    }
+  }, [pendingRefundsQuery]);
   const supplierNames = useMemo(
     () =>
       new Map((suppliers.data ?? []).map((row) => [Number(row.id), row.name])),

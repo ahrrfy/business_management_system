@@ -77,6 +77,7 @@ export interface DraftOrderDeliveryInput {
   recipientPhone?: string | null;
   recipientName?: string | null;
   address?: string | null;
+  governorate?: string | null;
   externalTrackingRef?: string | null;
 }
 
@@ -98,6 +99,7 @@ export function encodeDraftNotes(
       recipientPhone: orderDelivery.recipientPhone ?? null,
       recipientName: orderDelivery.recipientName ?? null,
       address: orderDelivery.address ?? null,
+      governorate: orderDelivery.governorate ?? null,
       externalTrackingRef: orderDelivery.externalTrackingRef ?? null,
     },
   });

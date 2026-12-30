@@ -7,13 +7,17 @@
  *    «المستخدم يعدّل لا يبتدئ».
  *  - `disabledReason` (الأوفلاين) يُعطّل الحقول ويُعلن السبب: لا إسناد بلا حرّاس الخادم الحيّة.
  */
-import { useEffect } from "react";
-import { Truck } from "lucide-react";
+import { useEffect, useState } from "react";
+import { KeyRound, Truck } from "lucide-react";
 import { Link } from "wouter";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { Input } from "@/components/ui/input";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { IntlPhoneInput } from "@/components/form/IntlPhoneInput";
+import {
+  ManagerApprovalDialog,
+  type ManagerApprovalInput,
+} from "@/components/reception/ManagerApprovalDialog";
 import { D } from "@/lib/money";
 import { trpc } from "@/lib/trpc";
 import { ACTION_LABELS } from "@shared/actionLabels";
@@ -52,7 +56,12 @@ const LABEL = "mb-1 block text-2xs font-bold text-muted-foreground";
 export function DeliveryModeFields({ branchId, draft, onChange, suggestedPartyId = null, disabledReason = null, freeShippingPromoName = null }: DeliveryModeFieldsProps) {
   const disabled = !!disabledReason;
   const meQ = trpc.auth?.me?.useQuery ? trpc.auth.me.useQuery(undefined, { staleTime: 60_000 }) : null;
-  const canWaiveShipping = meQ?.data ? canUserWaiveDeliveryFee(meQ.data) : true;
+  const verifyManagerM = trpc.sales?.verifyManager?.useMutation ? trpc.sales.verifyManager.useMutation() : null;
+  const [managerPromptOpen, setManagerPromptOpen] = useState(false);
+  const [managerPromptError, setManagerPromptError] = useState<string | null>(null);
+  const canWaiveShipping =
+    (meQ?.data ? canUserWaiveDeliveryFee(meQ.data) : true) ||
+    draft.shopManagerOverrideApproved === true;
   const isPromoFreeShipping = Boolean(freeShippingPromoName);
   const partiesQ = trpc.delivery.listParties.useQuery({ activeOnly: true }, { staleTime: 60_000, enabled: !disabled });
   const quoteQ = trpc.delivery.previewDeliveryQuoteByGovernorate.useQuery(
@@ -274,7 +283,13 @@ export function DeliveryModeFields({ branchId, draft, onChange, suggestedPartyId
             value={draft.feeCollection}
             onValueChange={(v) => {
               const nextCollection = v as DeliveryFeeCollection;
-              if (nextCollection === "SHOP" && !isPromoFreeShipping && !canWaiveShipping) return;
+              if (nextCollection === "SHOP" && !isPromoFreeShipping && !canWaiveShipping) {
+                if (verifyManagerM) {
+                  setManagerPromptError(null);
+                  setManagerPromptOpen(true);
+                }
+                return;
+              }
               const partyDef = selectedParty?.defaultFee ? String(selectedParty.defaultFee) : "";
               const quoteFee = quoteQ.data?.fee != null ? String(quoteQ.data.fee) : "";
               const nextFee =
@@ -300,14 +315,29 @@ export function DeliveryModeFields({ branchId, draft, onChange, suggestedPartyId
             disabled={disabled || isPromoFreeShipping}
           >
             {DELIVERY_FEE_COLLECTIONS.filter(
-              (k) => k !== "SHOP" || isPromoFreeShipping || canWaiveShipping || draft.feeCollection === "SHOP",
+              (k) => k !== "SHOP" || isPromoFreeShipping || canWaiveShipping || draft.feeCollection === "SHOP" || Boolean(verifyManagerM),
             ).map((k) => (
               <option key={k} value={k}>{DELIVERY_FEE_COLLECTION_LABEL_AR[k]}</option>
             ))}
           </AppSelect>
         </div>
       </div>
-      <p className="text-2xs text-muted-foreground">{DELIVERY_FEE_COLLECTION_HINT_AR[draft.feeCollection]}</p>
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-2xs text-muted-foreground">{DELIVERY_FEE_COLLECTION_HINT_AR[draft.feeCollection]}</p>
+        {!disabled && !isPromoFreeShipping && !canWaiveShipping && verifyManagerM && (
+          <button
+            type="button"
+            onClick={() => {
+              setManagerPromptError(null);
+              setManagerPromptOpen(true);
+            }}
+            className="inline-flex shrink-0 items-center gap-1 text-2xs font-bold text-primary hover:underline"
+          >
+            <KeyRound aria-hidden className="size-3" />
+            اعتماد مدير للتوصيل المجاني
+          </button>
+        )}
+      </div>
 
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <div>
@@ -338,6 +368,49 @@ export function DeliveryModeFields({ branchId, draft, onChange, suggestedPartyId
         <ul className="space-y-0.5 text-2xs font-bold text-[var(--sem-warn)]" aria-live="polite">
           {issues.map((issue) => <li key={issue}>{DELIVERY_ISSUE_AR[issue]}</li>)}
         </ul>
+      )}
+
+      {managerPromptOpen && verifyManagerM && (
+        <ManagerApprovalDialog
+          title="اعتماد مدير — توصيل على حساب المكتبة"
+          description="امسح شارة المدير أو أدخل رمز PIN لاعتماد تحمّل المكتبة لأجرة التوصيل على هذه الفاتورة."
+          zIndexClass="z-[70]"
+          loading={verifyManagerM.isPending}
+          error={managerPromptError}
+          onApprove={(approval: ManagerApprovalInput) => {
+            setManagerPromptError(null);
+            void verifyManagerM
+              .mutateAsync({ approval })
+              .then(() => {
+                const partyDef = selectedParty?.defaultFee ? String(selectedParty.defaultFee) : "";
+                const quoteFee = quoteQ.data?.fee != null ? String(quoteQ.data.fee) : "";
+                const nextFee = !D(draft.fee || 0).gt(0)
+                  ? partyDef && D(partyDef).gt(0)
+                    ? partyDef
+                    : quoteFee && D(quoteFee).gt(0)
+                      ? quoteFee
+                      : ""
+                  : draft.fee;
+                onChange({
+                  ...draft,
+                  fee: nextFee,
+                  feeCollection: "SHOP",
+                  shopManagerOverrideApproved: true,
+                  shopManagerApproval: approval,
+                  autoFreeShippingOwned: false,
+                  autoFreeShippingPrevCollection: undefined,
+                });
+                setManagerPromptOpen(false);
+              })
+              .catch((err: unknown) => {
+                setManagerPromptError(err instanceof Error ? err.message : "تعذّر التحقق من اعتماد المدير");
+              });
+          }}
+          onCancel={() => {
+            setManagerPromptOpen(false);
+            setManagerPromptError(null);
+          }}
+        />
       )}
     </section>
   );

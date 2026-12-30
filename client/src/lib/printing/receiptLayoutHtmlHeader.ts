@@ -5,8 +5,9 @@ import {
   type PrintTemplateContext,
 } from "@shared/printDesignConfig";
 import { CO, esc, logoUrl } from "./brand";
-import { getActivePrintDesign } from "./printDesignStore";
 import type { ReceiptBrowserData } from "./printTemplates";
+
+const normBrandText = (s: string) => s.replace(/\s+/g, " ").trim();
 
 export function receiptStyleTag(design: PrintSurfaceDesign): string {
   const is58 = design.paperWidthMm === 58;
@@ -26,7 +27,7 @@ export function receiptStyleTag(design: PrintSurfaceDesign): string {
     .receipt-meta{width:100%;border-collapse:collapse;font-size:${is58 ? Math.max(8.5, design.metaFontSize - 1.5) : design.metaFontSize}px}
     .receipt-meta td{border:${borderCss === "none" ? `${bw} solid #000` : borderCss};padding:0.6mm 0.8mm;overflow-wrap:anywhere}
     .receipt-barcode{text-align:center}
-    .receipt-barcode svg{max-width:100%;height:${Math.round((design.barcodeHeightPx ?? 28) * 0.23)}mm}
+    .receipt-barcode svg{max-width:100%;height:${Math.max(8, Math.round((design.barcodeHeightPx ?? 28) * 0.29))}mm}
   </style>`;
 }
 
@@ -40,18 +41,27 @@ export function receiptBrandHeaderHtml(
     design.legalCompanyText.trim() || String(CO.name || "").trim(),
     ctx,
   );
-  const subtitleStr = resolvePrintTemplateVars(
+  const rawSubtitle = resolvePrintTemplateVars(
     design.subtitleText.trim() || CO.subtitle,
     ctx,
   );
-  const showLegal = design.showLegalCompany && coNameStr && coNameStr !== primaryTitle;
+  const showLegal =
+    design.showLegalCompany &&
+    Boolean(coNameStr) &&
+    normBrandText(coNameStr) !== normBrandText(primaryTitle);
+  const showSub =
+    design.showSubtitle &&
+    Boolean(rawSubtitle) &&
+    normBrandText(rawSubtitle) !== normBrandText(primaryTitle) &&
+    (!showLegal || normBrandText(rawSubtitle) !== normBrandText(coNameStr)) &&
+    !normBrandText(primaryTitle).includes(normBrandText(rawSubtitle));
   const titlePx = Math.round(Math.min(Math.max(design.primaryTitleSize, 16), 36) * (is58 ? 0.68 : 0.85));
   const legalPx = Math.round(Math.min(Math.max(design.legalCompanySize, 9), 22) * (is58 ? 0.72 : 0.85));
   return `<div class="receipt-brand">${design.showLogo ? `<img src="${esc(logoUrl())}" alt="" onerror="this.style.display='none'">` : ""}
     <div>
       <b style="font-size:${titlePx}px;font-weight:900;display:block;letter-spacing:-0.01em">${esc(primaryTitle)}</b>
       ${showLegal ? `<div style="font-size:${legalPx}px;font-weight:700">${esc(coNameStr)}</div>` : ""}
-      ${design.showSubtitle && subtitleStr ? `<div style="font-size:${is58 ? 8 : 9}px">${esc(subtitleStr)}</div>` : ""}
+      ${showSub ? `<div style="font-size:${is58 ? 8 : 9}px">${esc(rawSubtitle)}</div>` : ""}
     </div>
   </div>`;
 }
@@ -78,11 +88,12 @@ export function receiptMetaGridHtml(data: ReceiptBrowserData, design: PrintSurfa
     !data.delivery?.address?.trim() ? data.customerAddress?.trim() || "" : "";
   const L = design.metaLabels;
   const pairs: [string, string, boolean?][] = [
-    [L.invoiceNo, `#${data.receiptNumber}`, true],
+    [L.invoiceNo, `\u2066#${data.receiptNumber}\u2069`, true],
     [L.date, `${data.date}${data.time ? ` · ${data.time}` : ""}`, true],
   ];
+  if (data.branchName?.trim()) pairs.push(["الفرع", data.branchName.trim()]);
   if (design.showCashier && data.cashierName) pairs.push([L.cashier, data.cashierName]);
-  if (design.showShift && data.shiftId != null) pairs.push([L.shift, `#${data.shiftId}`, true]);
+  if (design.showShift && data.shiftId != null) pairs.push([L.shift, `\u2066#${data.shiftId}\u2069`, true]);
   if (data.customerName) pairs.push([L.customer, data.customerName]);
   if (design.showCustomerPhone && customerPhone) pairs.push([L.phone, customerPhone, true]);
   if (design.showCustomerAddress && standaloneAddr) pairs.push([L.address, standaloneAddr]);
@@ -91,7 +102,7 @@ export function receiptMetaGridHtml(data: ReceiptBrowserData, design: PrintSurfa
     return `<table class="receipt-meta"><tbody>${pairs
       .map(
         ([k, v, ltr]) =>
-          `<tr><td style="width:36%;font-weight:800">${esc(k)}</td><td${ltr ? ' dir="ltr" style="text-align:left"' : ""}><b>${esc(v)}</b></td></tr>`,
+          `<tr><td style="width:36%;font-weight:800">${esc(k)}</td><td${ltr ? ' style="text-align:left"' : ""}><b${ltr ? ' dir="ltr" style="unicode-bidi:isolate;display:inline-block"' : ""}>${esc(v)}</b></td></tr>`,
       )
       .join("")}</tbody></table>`;
   }
@@ -102,21 +113,13 @@ export function receiptMetaGridHtml(data: ReceiptBrowserData, design: PrintSurfa
     const b = pairs[i + 1];
     if (b) {
       rows.push(
-        `<tr><td>${esc(a[0])}: <b${a[2] ? ' dir="ltr"' : ""}>${esc(a[1])}</b></td><td>${esc(b[0])}: <b${b[2] ? ' dir="ltr"' : ""}>${esc(b[1])}</b></td></tr>`,
+        `<tr><td>${esc(a[0])}: <b${a[2] ? ' dir="ltr" style="unicode-bidi:isolate;display:inline-block"' : ""}>${esc(a[1])}</b></td><td>${esc(b[0])}: <b${b[2] ? ' dir="ltr" style="unicode-bidi:isolate;display:inline-block"' : ""}>${esc(b[1])}</b></td></tr>`,
       );
     } else {
       rows.push(
-        `<tr><td colspan="2">${esc(a[0])}: <b${a[2] ? ' dir="ltr"' : ""}>${esc(a[1])}</b></td></tr>`,
+        `<tr><td colspan="2">${esc(a[0])}: <b${a[2] ? ' dir="ltr" style="unicode-bidi:isolate;display:inline-block"' : ""}>${esc(a[1])}</b></td></tr>`,
       );
     }
   }
   return `<table class="receipt-meta"><tbody>${rows.join("")}</tbody></table>`;
-}
-
-export function receiptHeaderHtml(
-  data: ReceiptBrowserData,
-  barcode: string,
-): string {
-  const design = getActivePrintDesign().thermal80;
-  return `${receiptStyleTag(design)}<header>${receiptBrandHeaderHtml(design)}${receiptBarcodeHtml(barcode, design, data.receiptNumber)}${receiptMetaGridHtml(data, design)}</header>`;
 }

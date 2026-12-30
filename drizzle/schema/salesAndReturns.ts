@@ -1178,6 +1178,7 @@ export const digitalWalletTransactions = mysqlTable(
       .notNull()
       .references(() => branches.id),
     // WRITEOFF (هجرة 0129): خصم شطب نيّةٍ عالقة — يخفض الرصيد كما خفضه جهاز المزوّد فعلاً.
+    // GIFT_*/EXPENSE_* (هجرة 0454): استهلاك وعكس البطاقات المصروفة كهدايا أو نثرية تشغيلية بالتكلفة الفعلية.
     type: mysqlEnum("type", [
       "OPENING",
       "DEPOSIT",
@@ -1186,6 +1187,10 @@ export const digitalWalletTransactions = mysqlTable(
       "WITHDRAWAL",
       "ADJUSTMENT",
       "WRITEOFF",
+      "GIFT_CONSUMPTION",
+      "GIFT_REVERSAL",
+      "EXPENSE_CONSUMPTION",
+      "EXPENSE_REVERSAL",
     ]).notNull(),
     amount: decimal("amount", { precision: 15, scale: 2 }).notNull(),
     direction: mysqlEnum("direction", ["IN", "OUT"]).notNull(),
@@ -1202,6 +1207,7 @@ export const digitalWalletTransactions = mysqlTable(
     receiptId: bigint("receiptId", { mode: "number" }).references(
       () => receipts.id,
     ),
+    intentId: bigint("intentId", { mode: "number" }),
     status: mysqlEnum("status", ["ACTIVE", "PENDING_APPROVAL", "REVERSED"])
       .default("ACTIVE")
       .notNull(),
@@ -1542,9 +1548,7 @@ export const digitalSaleIntents = mysqlTable(
     branchId: bigint("branchId", { mode: "number" })
       .notNull()
       .references(() => branches.id),
-    shiftId: bigint("shiftId", { mode: "number" })
-      .notNull()
-      .references(() => shifts.id),
+    shiftId: bigint("shiftId", { mode: "number" }).references(() => shifts.id),
     createdBy: int("createdBy")
       .notNull()
       .references(() => users.id),
@@ -1931,6 +1935,7 @@ export const digitalSaleDetails = mysqlTable(
     studentPhoneSnapshot: varchar("studentPhoneSnapshot", { length: 20 }),
     guardianPhoneSnapshot: varchar("guardianPhoneSnapshot", { length: 20 }),
     studentAddressSnapshot: text("studentAddressSnapshot"),
+    subscriptionDurationDaysSnapshot: int("subscriptionDurationDaysSnapshot"),
     walletTransactionId: bigint("walletTransactionId", { mode: "number" }),
     // أثر ردّ الخسارة (هجرة 0132): مَن طلب ولماذا، ومَن اعتمد ومتى — أساس فحص SOD (طالب ≠ معتمِد).
     lossRefundRequestedBy: int("lossRefundRequestedBy").references(
@@ -1994,7 +1999,7 @@ export const digitalWalletReconciliations = mysqlTable(
     reviewedAt: timestamp("reviewedAt"),
   },
   (t) => ({
-    walletDateUq: unique("uq_dwrecon_wallet_date").on(
+    walletDateIdx: index("idx_dwrecon_wallet_date").on(
       t.walletId,
       t.businessDate,
     ),

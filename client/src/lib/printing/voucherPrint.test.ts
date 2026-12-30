@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { buildVoucherReceiptDoc, type VoucherPrintData } from "./voucherPrint";
+import { buildVoucherReceiptDoc, voucherPrintToV2Data, type VoucherPrintData } from "./voucherPrint";
+import { buildVoucherV2Html } from "./printTemplatesV2";
 import { docToHtml } from "./render";
 import { CO } from "./brand";
 import { buildCredentialsSlipDoc } from "./credentialsSlip80mm";
@@ -382,5 +383,32 @@ describe("voucherPrint & thermal brand-first engine", () => {
         (r) => r[0].includes("PV-2026-088") && r[1].includes("150,000"),
       ),
     ).toBe(true);
+  });
+
+  it("sanitizes voucher attachmentUrl/attachmentImageUrl rejecting svg+xml while allowing valid raster data URLs", async () => {
+    const validPng =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    const maliciousSvg =
+      "data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9ImFsZXJ0KDEpIi8+";
+
+    const v2Rejected = await voucherPrintToV2Data(
+      sampleVoucher({ attachmentUrl: maliciousSvg }),
+    );
+    expect(v2Rejected.attachmentImageUrl).toBeNull();
+
+    const htmlRejected = buildVoucherV2Html({
+      ...v2Rejected,
+      attachmentImageUrl: maliciousSvg,
+    });
+    expect(htmlRejected).not.toContain("svg+xml");
+    expect(htmlRejected).not.toContain("مُرفَق السند");
+
+    const v2Accepted = await voucherPrintToV2Data(
+      sampleVoucher({ attachmentUrl: validPng }),
+    );
+    expect(v2Accepted.attachmentImageUrl).toBe(validPng);
+    const htmlAccepted = buildVoucherV2Html(v2Accepted);
+    expect(htmlAccepted).toContain(validPng);
+    expect(htmlAccepted).toContain("مُرفَق السند");
   });
 });

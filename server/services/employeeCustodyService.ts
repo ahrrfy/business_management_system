@@ -24,6 +24,7 @@ import {
   assertNotSelfBeneficiary,
   assertOwnerOnly,
 } from "./hr/selfDealingGuard";
+import { recomputeDraftPayrollItemTx } from "./payroll/recomputeDraftItem";
 
 const CUSTODY_ASSIGN_IDEM_OP = "hr.custody.assign";
 const CLIENT_REQUEST_ID_RE = /^[A-Za-z0-9._:-]+$/;
@@ -273,6 +274,21 @@ export async function returnEmployeeCustody(
         }),
       });
     }
+    const handoverYmd = c.handoverDate ? String(c.handoverDate).slice(0, 10) : null;
+    if (
+      handoverYmd &&
+      input.actualReturnDate &&
+      String(input.actualReturnDate).slice(0, 10) < handoverYmd
+    ) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تاريخ استرجاع العهدة غير صالح",
+          why: `تاريخ الاسترجاع (${String(input.actualReturnDate).slice(0, 10)}) يسبق تاريخ تسليم العهدة (${handoverYmd})`,
+          doThis: "أدخل تاريخ استرجاع مطابقاً لتاريخ التسليم أو لاحقاً له",
+        }),
+      });
+    }
 
     const finalStatus = input.status ?? "RETURNED";
 
@@ -398,6 +414,7 @@ export async function returnEmployeeCustody(
           createdBy: actor.userId,
         });
         advanceId = extractInsertId(advRes);
+        await recomputeDraftPayrollItemTx(tx, { employeeId: c.employeeId });
       }
     }
 

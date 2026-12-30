@@ -1,4 +1,5 @@
 import { printExpenseRows } from "@/lib/expenseListPrint";
+import { printReportDoc } from "@/lib/printing/reportDoc";
 import { ExpenseDesktopTable } from "@/components/expenses/ExpenseDesktopTable";
 import { ExpenseFilters } from "@/components/expenses/ExpenseFilters";
 import {
@@ -15,7 +16,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { TablePager } from "@/components/table/TablePager";
 import { PageHeader } from "@/components/PageHeader";
 import { confirm } from "@/lib/confirm";
-import { fmtDate, fmtDateTime } from "@/lib/date";
+import { fmtBaghdadDate, fmtDate, fmtDateTime } from "@/lib/date";
 import { exportRows, type ExportColumn } from "@/lib/export";
 import { fetchAllPaged } from "@/lib/fetchAllRows";
 import { notify } from "@/lib/notify";
@@ -27,7 +28,7 @@ import type { RoleKey } from "@shared/permissions";
 import { Ban, CircleCheck, CircleDollarSign, Landmark, Layers3, Loader2, Printer, WalletCards } from "lucide-react";
 import { keepPreviousData } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { preopenDocumentWindow } from "@/lib/printing/brand";
+import { preopenDocumentWindow, releaseReservedPrintWindow, reservePrintWindow } from "@/lib/printing/brand";
 import { Link, useSearch } from "wouter";
 import { expenseStatusFromSearch, isExpenseFinanciallyPrintable } from "@/lib/expenseUiPolicy";
 import { ExpenseMobileCard } from "@/components/expenses/ExpenseMobileCard";
@@ -280,7 +281,7 @@ export default function Expenses() {
     source
       ? {
           key: "source",
-          label: `المصدر: ${source === "STOCK" ? "مخزون" : "مالي"}`,
+          label: `المصدر: ${source === "DIGITAL" ? "بطاقات رقمية" : source === "STOCK" ? "مخزون" : "مالي"}`,
           clear: () => setSource(""),
         }
       : null,
@@ -506,6 +507,10 @@ export default function Expenses() {
 
   // طباعة قائمة المصروفات — كل النتائج المطابقة للفلتر (fetchAllPaged) لا الصفحة المعروضة فقط.
   async function printAll() {
+    if (!reservePrintWindow()) {
+      notify.err("حجب المتصفح نافذة الطباعة. اسمح بالنوافذ المنبثقة ثم أعد المحاولة.");
+      return;
+    }
     setPrinting(true);
     try {
       const all = await fetchAllPaged<ExpenseRow>(
@@ -519,6 +524,7 @@ export default function Expenses() {
         isExpenseFinanciallyPrintable(row.status),
       );
       if (!printable.length) {
+        releaseReservedPrintWindow();
         notify.err(
           "لا توجد مصروفات نافذة للطباعة؛ الطلبات المعلّقة والمرفوضة لا تُطبع كسند صرف",
         );
@@ -538,19 +544,21 @@ export default function Expenses() {
         paymentMethod
           ? `طريقة الدفع: ${METHOD_LABEL[paymentMethod] ?? paymentMethod}`
           : null,
-        source ? `المصدر: ${source === "STOCK" ? "مخزون" : "نقدي"}` : null,
+        source ? `المصدر: ${source === "DIGITAL" ? "بطاقات رقمية" : source === "STOCK" ? "مخزون" : "نقدي"}` : null,
         from || to ? `الفترة: ${from || "البداية"} — ${to || "اليوم"}` : null,
         query.trim() ? `بحث: ${query.trim()}` : null,
-        auditFocus ? `استثناء: ${auditFocus === "DESCRIPTION" ? "بلا شرح" : auditFocus === "PAYEE" ? "بلا مستفيد" : auditFocus === "SOURCE" ? "مصدر أو إيصال غير متطابق" : "درج أو وردية ناقصة"}` : auditOnly ? "يحتاج تدقيقاً" : null,
       ]
         .filter(Boolean)
         .join(" · ");
       const opened = printExpenseRows(printable, filterLabels, { auditFocus, auditOnly });
-      if (!opened)
+      if (!opened) {
+        releaseReservedPrintWindow();
         notify.err(
           "حجب المتصفح نافذة الطباعة. اسمح بالنوافذ المنبثقة ثم أعد المحاولة.",
         );
+      }
     } catch (e) {
+      releaseReservedPrintWindow();
       notify.err(e);
     } finally {
       setPrinting(false);
@@ -638,10 +646,51 @@ export default function Expenses() {
       {
         key: "print",
         kind: "print" as const,
-        label: "طباعة إيصال صرف",
+        label: "إيصال صرف 80مم",
         onSelect: () => void printExpenseReceipt(r),
         hidden:
           !isExpenseFinanciallyPrintable(r.status) || r.source === "ACCRUAL",
+        gate: { operations: ["expenses.list"], module: "expenses" as const, level: "READ" as const },
+      },
+      {
+        key: "print-a4",
+        kind: "print" as const,
+        label: "سند صرف A4",
+        onSelect: () => {
+          const ok = printReportDoc({
+            title: "سند صرف مصروف",
+            notifyOnBlock: false,
+            docNum: r.receiptVoucherNumber || `EXP-${r.id}`,
+            docDate: r.expenseDate ? fmtBaghdadDate(r.expenseDate) : undefined,
+            headerExtra: [
+              { label: "الفرع", value: r.branchName ?? "—" },
+              { label: "الحالة", value: STATUS_LABEL[r.status] ?? r.status },
+            ],
+            meta: [
+              {
+                title: "بيانات المصروف",
+                fields: [
+                  { label: "الفئة", value: expenseCategoryText(r) },
+                  { label: "طريقة الصرف", value: r.source === "DIGITAL" ? "نثرية (بطاقات رقمية بالكلفة)" : r.source === "STOCK" ? "صرف مخزون بالكلفة" : (METHOD_LABEL[r.paymentMethod] ?? r.paymentMethod) },
+                  { label: "مصدر التمويل", value: `${FUNDING_META[fundingKindOf(r)].short} — ${fundingDetail(r)}` },
+                  ...(r.payee?.trim() ? [{ label: "المستفيد", value: r.payee.trim() }] : []),
+                  ...(r.referenceNumber?.trim() ? [{ label: "المرجع", value: r.referenceNumber.trim() }] : []),
+                ],
+              },
+            ],
+            columns: [
+              { key: "desc", label: "البيان" },
+              { key: "amount", label: "المبلغ", align: "left", numeric: true },
+            ],
+            rows: [
+              { desc: r.description?.trim() || expenseCategoryText(r), amount: `${fmt(r.amount)} د.ع` },
+            ],
+            summary: [{ label: "إجمالي المصروف", value: `${fmt(r.amount)} د.ع`, large: true, bold: true }],
+            note: "توقيع المستلم: ____________   توقيع المحاسب: ____________   اعتماد المدير: ____________",
+          });
+          if (!ok) notify.err("تعذّر فتح نافذة الطباعة — تحقّق من مانع النوافذ المنبثقة");
+        },
+        hidden: !isExpenseFinanciallyPrintable(r.status) || r.source === "ACCRUAL",
         gate: { operations: ["expenses.list"], module: "expenses" as const, level: "READ" as const },
       },
       {
@@ -825,8 +874,10 @@ export default function Expenses() {
                 variant: "warning",
                 title: "إلغاء المصروف",
                 description:
-                  r.source === "STOCK"
-                    ? `ستُعاد المنتجات (${fmt(r.amount)} د.ع كلفةً) إلى المخزون ويُعكس القيد. هل تتابع؟`
+                  r.source === "DIGITAL"
+                    ? `ستُعاد كلفة البطاقات الرقمية (${fmt(r.amount)} د.ع) إلى محفظة/ذمة المزوّد ويُعكس القيد بلا مسّ الصندوق. هل تتابع؟`
+                    : r.source === "STOCK"
+                      ? `ستُعاد المنتجات (${fmt(r.amount)} د.ع كلفةً) إلى المخزون ويُعكس القيد. هل تتابع؟`
                     : r.paymentMethod === "CASH"
                       ? `سيُعاد مبلغ ${fmt(r.amount)} د.ع إلى ${r.cashBucket === "DRAWER" ? "درج الوردية" : "خزينة الفرع"} ويُسجَّل قيد محاسبي عكسي. هل تتابع؟`
                       : `سيُعكس مبلغ ${fmt(r.amount)} د.ع محاسبياً بطريقة الدفع المسجّلة من دون مسّ الدرج أو الخزينة النقدية. هل تتابع؟`,

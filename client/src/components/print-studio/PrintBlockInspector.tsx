@@ -25,6 +25,7 @@ import {
   DEFAULT_TABLE_COL_ORDER,
   LOCKED_PRINT_BLOCKS,
   PRINT_TEMPLATE_VARIABLES,
+  sanitizeImageSrc,
   type PrintBlockBgTint,
   type PrintCanvasBlock,
   type PrintConditionType,
@@ -95,6 +96,9 @@ interface PrintBlockInspectorProps {
   canEdit: boolean;
 }
 
+const isA4Surface = (s: PrintSurfaceKey) =>
+  s === "a4" || s === "purchaseA4" || s === "voucherA4" || s === "statementA4";
+
 export function PrintBlockInspector({
   surface,
   config,
@@ -123,6 +127,8 @@ export function PrintBlockInspector({
   const floatImageRef = useRef<HTMLInputElement | null>(null);
 
   const isCustomBlock = selectedBlock ? RICH_FLOW_BLOCK_KINDS.has(selectedBlock.kind) : false;
+  const isA4 = isA4Surface(surface);
+  const isBarcodeLabel = surface === "barcodeLabel";
 
   const isLocked = selectedBlock ? LOCKED_PRINT_BLOCKS.has(selectedBlock.kind) : false;
 
@@ -368,7 +374,7 @@ export function PrintBlockInspector({
                             : surface === "statementA4"
                               ? "كشف حساب تفصيلي A4 (210×297 مم)"
                               : surface === "barcodeLabel"
-                                ? "ملصق باركود (50×30 مم)"
+                                ? "ملصق باركود (المقاس من شاشة الملصقات)"
                                 : "ورقة رسمية A4 (210×297 مم)"}
                 </div>
               </div>
@@ -431,74 +437,90 @@ export function PrintBlockInspector({
               </div>
             </div>
 
-            <NumericSlider label="الهامش العلوي" value={activeSurface.marginTopMm} unit="mm" min={0} max={25} step={1} onChange={(v) => onUpdateSurface({ marginTopMm: v })} />
-            <NumericSlider label="الهوامش الجانبية" value={activeSurface.marginSideMm} unit="mm" min={0} max={25} step={1} onChange={(v) => onUpdateSurface({ marginSideMm: v })} />
-            <NumericSlider label="الهامش السفلي" value={activeSurface.marginBottomMm} unit="mm" min={0} max={25} step={1} onChange={(v) => onUpdateSurface({ marginBottomMm: v })} />
-            <NumericSlider label="تباعد الأسطر" value={Math.round(activeSurface.lineHeight * 100) / 100} unit="×" min={1.15} max={1.85} step={0.05} onChange={(v) => onUpdateSurface({ lineHeight: v })} />
+            {isBarcodeLabel && (
+              <p className="rounded-lg border border-dashed border-border bg-muted/25 p-2 text-xs text-muted-foreground">
+                ملصق الباركود يُرتَّب تلقائياً لضمان دقة المسح. الإعدادات المطبّقة فعلياً هنا هي: الخط، الإطار الخارجي، سماكته، إظهار أرقام الباركود، وCSS المخصّص.
+              </p>
+            )}
+
+            {!isBarcodeLabel && (
+              <>
+                <NumericSlider label="الهامش العلوي" value={activeSurface.marginTopMm} unit="mm" min={0} max={25} step={1} onChange={(v) => onUpdateSurface({ marginTopMm: v })} />
+                <NumericSlider label="الهوامش الجانبية" value={activeSurface.marginSideMm} unit="mm" min={0} max={25} step={1} onChange={(v) => onUpdateSurface({ marginSideMm: v })} />
+                <NumericSlider label="الهامش السفلي" value={activeSurface.marginBottomMm} unit="mm" min={0} max={25} step={1} onChange={(v) => onUpdateSurface({ marginBottomMm: v })} />
+                <NumericSlider label="تباعد الأسطر" value={Math.round(activeSurface.lineHeight * 100) / 100} unit="×" min={1.15} max={1.85} step={0.05} onChange={(v) => onUpdateSurface({ lineHeight: v })} />
+              </>
+            )}
             <NumericSlider label="سماكة الحدود" value={activeSurface.borderWidthPx} unit="px" min={0.5} max={3} step={0.5} onChange={(v) => onUpdateSurface({ borderWidthPx: v })} />
 
-            <div>
-              <span className="mb-1.5 block text-xs font-bold">نمط حدود الجداول</span>
-              <div className="grid grid-cols-2 gap-1.5">
-                {DIVIDER_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => onUpdateSurface({ borderStyle: opt.value })}
-                    className={`h-8 rounded-lg border text-xs font-bold transition ${
-                      activeSurface.borderStyle === opt.value
-                        ? "border-primary bg-primary/10 text-primary"
-                        : "border-border bg-background hover:bg-muted"
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
+            {!isBarcodeLabel && (
+              <div>
+                <span className="mb-1.5 block text-xs font-bold">نمط حدود الجداول</span>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {DIVIDER_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => onUpdateSurface({ borderStyle: opt.value })}
+                      className={`h-8 rounded-lg border text-xs font-bold transition ${
+                        activeSurface.borderStyle === opt.value
+                          ? "border-primary bg-primary/10 text-primary"
+                          : "border-border bg-background hover:bg-muted"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
 
             <ToggleRow
               label="إظهار الإطار الخارجي للورقة"
               checked={activeSurface.showPageFrame}
               onChange={(v) => onUpdateSurface({ showPageFrame: v })}
             />
-            <ToggleRow
-              label="شريط حالة الفاتورة التلقائي (ملغى / مرتجع / آجل)"
-              checked={activeSurface.autoStatusWatermark}
-              onChange={(v) => onUpdateSurface({ autoStatusWatermark: v })}
-            />
+            {!isBarcodeLabel && (
+              <>
+                <ToggleRow
+                  label="شريط حالة الفاتورة التلقائي (ملغى / مرتجع / آجل)"
+                  checked={activeSurface.autoStatusWatermark}
+                  onChange={(v) => onUpdateSurface({ autoStatusWatermark: v })}
+                />
 
-            {/* العلامة المائية (Watermark) */}
-            <div className="space-y-2 rounded-xl border border-border/70 bg-muted/25 p-2.5">
-              <ToggleRow
-                label="تفعيل العلامة المائية (Watermark)"
-                checked={activeSurface.watermarkEnabled}
-                onChange={(v) => onUpdateSurface({ watermarkEnabled: v })}
-              />
-              {activeSurface.watermarkEnabled && (
-                <>
-                  <input
-                    type="text"
-                    aria-label="نص العلامة المائية"
-                    value={activeSurface.watermarkText}
-                    onChange={(e) => onUpdateSurface({ watermarkText: e.target.value })}
-                    placeholder="مكتبة العربية / أصلي"
-                    className="h-8 w-full rounded-lg border border-input bg-background px-2 text-xs font-bold"
+                {/* العلامة المائية (Watermark) */}
+                <div className="space-y-2 rounded-xl border border-border/70 bg-muted/25 p-2.5">
+                  <ToggleRow
+                    label="تفعيل العلامة المائية (Watermark)"
+                    checked={activeSurface.watermarkEnabled}
+                    onChange={(v) => onUpdateSurface({ watermarkEnabled: v })}
                   />
-                  <NumericSlider
-                    label="شفافية العلامة المائية"
-                    value={activeSurface.watermarkOpacity}
-                    unit="%"
-                    min={3}
-                    max={25}
-                    step={1}
-                    onChange={(v) => onUpdateSurface({ watermarkOpacity: v })}
-                  />
-                </>
-              )}
-            </div>
+                  {activeSurface.watermarkEnabled && (
+                    <>
+                      <input
+                        type="text"
+                        aria-label="نص العلامة المائية"
+                        value={activeSurface.watermarkText}
+                        onChange={(e) => onUpdateSurface({ watermarkText: e.target.value })}
+                        placeholder="مكتبة العربية / أصلي"
+                        className="h-8 w-full rounded-lg border border-input bg-background px-2 text-xs font-bold"
+                      />
+                      <NumericSlider
+                        label="شفافية العلامة المائية"
+                        value={activeSurface.watermarkOpacity}
+                        unit="%"
+                        min={3}
+                        max={25}
+                        step={1}
+                        onChange={(v) => onUpdateSurface({ watermarkOpacity: v })}
+                      />
+                    </>
+                  )}
+                </div>
+              </>
+            )}
 
-            {surface === "a4" && (
+            {isA4 && (
               <div>
                 <span className="mb-1.5 block text-xs font-bold">لون هوية المستند A4</span>
                 <div className="flex flex-wrap items-center gap-2">
@@ -634,7 +656,12 @@ export function PrintBlockInspector({
                     const reader = new FileReader();
                     reader.onload = () => {
                       if (typeof reader.result === "string") {
-                        onUpdateFloatingElement(selectedFloatingElement.id, { imageDataUrl: reader.result });
+                        const safe = sanitizeImageSrc(reader.result);
+                        if (!safe) {
+                          notify.err("محتوى الصورة غير صالح أو غير آمن للطباعة.");
+                          return;
+                        }
+                        onUpdateFloatingElement(selectedFloatingElement.id, { imageDataUrl: safe });
                       }
                     };
                     reader.readAsDataURL(file);
@@ -762,6 +789,17 @@ export function PrintBlockInspector({
               max={4}
               step={1}
               onChange={(v) => onUpdateFloatingElement(selectedFloatingElement.id, { borderWidth: v })}
+            />
+          </div>
+        ) : isBarcodeLabel ? (
+          <div className="space-y-3">
+            <div className="rounded-xl border border-dashed border-border bg-muted/25 p-3 text-xs text-muted-foreground">
+              ملصقات الباركود تستخدم تخطيطاً تلقائياً لقراءة الماسح. عدّل إظهار الأرقام أدناه، أو افتح تبويب «الورقة» لضبط الخط والإطار وCSS المخصّص.
+            </div>
+            <ToggleRow
+              label="إظهار الرقم أسفل الباركود"
+              checked={activeSurface.showBarcodeText}
+              onChange={(v) => onUpdateSurface({ showBarcodeText: v })}
             />
           </div>
         ) : !selectedBlock ? (
@@ -923,7 +961,7 @@ export function PrintBlockInspector({
                 </div>
               )}
 
-              {surface === "a4" && (
+              {isA4 && (
                 <div>
                   <span className="mb-1 block text-xs font-bold text-muted-foreground">خلفية المكوّن (A4)</span>
                   <div className="grid grid-cols-3 gap-1">

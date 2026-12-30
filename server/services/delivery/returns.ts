@@ -90,6 +90,7 @@ export async function refundHeldInvoiceFeeTx(
   source: {
     invoiceId: number;
     workOrderId?: number;
+    workOrderIds?: number[];
     branchId: number;
     consignmentId?: number;
     consignmentNumber?: string;
@@ -107,12 +108,26 @@ export async function refundHeldInvoiceFeeTx(
   if (source.invoiceId == null)
     throw deliveryRefundError("مصدر الإرسالية لا يحمل فاتورة؛ استخدم مسار رد مصدر المعالجة المخصص");
   const invHeldRef = `DLV-FEE-INV-${Number(source.invoiceId)}`;
+  const scopedWoIds = Array.from(
+    new Set(
+      [
+        ...(source.workOrderIds ?? []),
+        ...(source.workOrderId == null ? [] : [Number(source.workOrderId)]),
+      ]
+        .map((id) => Number(id))
+        .filter((id) => Number.isSafeInteger(id) && id > 0),
+    ),
+  );
   const woHeldRef =
-    source.workOrderId == null
-      ? null
-      : `DLV-FEE-WO-${Number(source.workOrderId)}`;
-  const heldSourceRefs =
-    woHeldRef == null ? [invHeldRef] : [invHeldRef, woHeldRef];
+    source.workOrderId != null
+      ? `DLV-FEE-WO-${Number(source.workOrderId)}`
+      : scopedWoIds.length === 1
+        ? `DLV-FEE-WO-${scopedWoIds[0]}`
+        : null;
+  const heldSourceRefs = [
+    invHeldRef,
+    ...scopedWoIds.map((id) => `DLV-FEE-WO-${id}`),
+  ];
   const allFeeRefs =
     source.consignmentNumber == null
       ? [...heldSourceRefs]
@@ -129,11 +144,11 @@ export async function refundHeldInvoiceFeeTx(
     .from(receipts)
     .where(
       and(
-        source.workOrderId == null
+        scopedWoIds.length === 0
           ? eq(receipts.invoiceId, Number(source.invoiceId))
           : or(
               eq(receipts.invoiceId, Number(source.invoiceId)),
-              eq(receipts.workOrderId, Number(source.workOrderId)),
+              inArray(receipts.workOrderId, scopedWoIds),
             ),
         or(
           inArray(receipts.referenceNumber, allFeeRefs),

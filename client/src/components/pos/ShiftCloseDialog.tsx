@@ -497,11 +497,12 @@ export function ShiftCloseDialog({ C, shift, branchId, onClose, onClosed, me, br
             />
 
             <div style={{ display: "flex", gap: 10, marginTop: 18 }}>
-              <button onClick={onClose}
+              <button type="button" onClick={onClose}
                 style={{ flex: 1, height: 46, background: C.card, border: `1.5px solid ${C.border}`, borderRadius: 9, cursor: "pointer", fontFamily: "inherit", fontSize: 14, fontWeight: 700, color: C.fg }}>
                 إلغاء
               </button>
               <button
+                type="button"
                 disabled={closeDisabled}
                 onClick={() => {
                   if (!shift || !report) return;

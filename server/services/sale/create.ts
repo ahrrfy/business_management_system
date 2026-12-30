@@ -2967,12 +2967,19 @@ async function createSaleInTxInner(
     // فلو وردت أجرةٌ موجبة مع العَلَم فالأجرة تُغلِّب والعَلَم يسقط (لا فاتورةٌ تقول «مجاناً»
     // وتقبض أجرةً في آنٍ واحد). والقيمة المُتنازَل عنها لا تُخزَّن إلّا مع المجّانيّة الفعلية.
     deliveryFree: isFreeDelivery,
-    deliveryWaivedAmount: toDbMoney(isFreeDelivery ? waivedDelivery : money(0)),
-    freeShippingPromotionId: isFreeDelivery
-      ? (authoritativeFreeShippingPromo?.promotionId ??
-        input.freeShippingPromotionId ??
-        null)
-      : null,
+    deliveryWaivedAmount: toDbMoney(
+      isFreeDelivery
+        ? waivedDelivery
+        : couponPartialShippingSavedD.gt(0)
+          ? couponPartialShippingSavedD
+          : money(0),
+    ),
+    freeShippingPromotionId:
+      isFreeDelivery || couponPartialShippingSavedD.gt(0)
+        ? (authoritativeFreeShippingPromo?.promotionId ??
+          input.freeShippingPromotionId ??
+          null)
+        : null,
     // خطة التوصيل المسبقة للفاتورة (0453): منفصلة عن إيراد deliveryFee.
     hasDelivery: hasDeliveryPlan,
     deliveryAddress: hasDeliveryPlan

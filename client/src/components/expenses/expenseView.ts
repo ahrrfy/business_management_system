@@ -49,6 +49,7 @@ export function sourceLabel(r: {
   stockReason?: string | null;
   paymentMethod: string;
 }) {
+  if (r.source === "DIGITAL") return "نثرية (بطاقات رقمية)";
   if (r.source === "STOCK")
     return expenseStockReasonLabel(r.stockReason, "مخزون");
   return METHOD_LABEL[r.paymentMethod] ?? r.paymentMethod;
@@ -107,6 +108,7 @@ export type ExpenseTotals = {
   treasury?: string | number | null;
   nonCash?: string | number | null;
   stock?: string | number | null;
+  digital?: string | number | null;
   cancelled?: string | number | null;
   needsAudit?: string | number | null;
   missingDescription?: string | number | null;
@@ -145,6 +147,7 @@ export function fundingKindOf(r: ExpenseRow): FundingKind {
     return "PENDING";
   if (r.fundingKind && FUNDING_ORDER.includes(r.fundingKind as FundingKind))
     return r.fundingKind as FundingKind;
+  if (r.source === "DIGITAL") return "DIGITAL";
   if (r.source === "STOCK") return "STOCK";
   if (r.paymentMethod !== "CASH") return "NON_CASH";
   if (r.cashBucket === "TREASURY") return "TREASURY";
@@ -161,7 +164,12 @@ export function warningsOf(r: ExpenseRow): string[] {
   // تحذيراتٌ تشتقّها الشاشةُ من الصفّ نفسه — نصُّها من القاموس المشترك لا مكتوباً هنا.
   if (!r.description?.trim())
     warnings.add(EXPENSE_AUDIT_WARNING_AR.DESCRIPTION_MISSING);
-  if (Object.prototype.hasOwnProperty.call(r, "payee") && !r.payee?.trim())
+  if (
+    r.source !== "STOCK" &&
+    r.source !== "DIGITAL" &&
+    Object.prototype.hasOwnProperty.call(r, "payee") &&
+    !r.payee?.trim()
+  )
     warnings.add(EXPENSE_AUDIT_WARNING_AR.PAYEE_MISSING);
   const funding = fundingKindOf(r);
   if (funding === "UNATTRIBUTED")
@@ -191,6 +199,8 @@ export function fundingDetail(r: ExpenseRow): string {
     );
   }
   if (kind === "TREASURY") return "الخزينة الإدارية";
+  if (kind === "DIGITAL")
+    return "خصم محفظة أو ذمة مزود بالكلفة بلا حركة نقدية";
   if (kind === "STOCK")
     return expenseStockReasonLabel(r.stockReason, "صرف مخزون");
   if (kind === "NON_CASH")

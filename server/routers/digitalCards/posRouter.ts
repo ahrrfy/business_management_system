@@ -38,11 +38,35 @@ export const posRouter = router({
     .input(z.object({
       branchId: z.number().int().positive(),
       offeringId: z.number().int().positive(),
-      providerReference: z.string().min(1).max(120),
+      providerReference: z.string().max(120),
     }))
     .query(async ({ input, ctx }) => {
       const scoped = scopedBranchOf(ctx);
       return posCardsService.assertReferenceAvailable(requireDb(), {
+        ...input,
+        branchId: scoped ?? input.branchId,
+      });
+    }),
+
+  /** فحص جاهزية السلة والمحفظة وسقف ائتمان العميل قبل سحب البطاقة المصرفية. */
+  preflightSale: digitalCardsPosProcedure
+    .input(z.object({
+      branchId: z.number().int().positive(),
+      paymentMethod: z.enum(["CASH", "CARD", "CREDIT"]),
+      customerId: z.number().int().positive().nullish(),
+      expectedTotal: z.string().regex(/^\d+(\.\d{1,2})?$/).nullish(),
+      hasCreditOverride: z.boolean().optional(),
+      lines: z.array(z.object({
+        offeringId: z.number().int().positive(),
+        priceVersionId: z.number().int().positive(),
+        expectedSellPrice: z.string().regex(/^\d+(\.\d{1,2})?$/),
+        providerReference: z.string().max(120).nullish(),
+        providerBasketKey: z.string().max(64).nullish(),
+      })).min(1).max(50),
+    }))
+    .query(async ({ input, ctx }) => {
+      const scoped = scopedBranchOf(ctx);
+      return posCardsService.preflightSaleWithDb({
         ...input,
         branchId: scoped ?? input.branchId,
       });

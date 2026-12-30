@@ -24,7 +24,7 @@ import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { AlertTriangle, Plus } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { useSearch } from "wouter";
+import { useLocation, useSearch } from "wouter";
 import {
   WalletAdjustDialog, WalletMoveDialog, WalletReconcileDialog, WalletStatementDialog,
 } from "./WalletOpsDialogs";
@@ -38,16 +38,20 @@ export default function DigitalWallets() {
   const providers = digitalAccess.query("digitalCards.providers.list", trpc.digitalCards.providers.list.useQuery(undefined, { enabled: digitalAccess.can("digitalCards.providers.list") }));
   const branches = digitalAccess.query("branches.list", trpc.branches.list.useQuery(undefined, { enabled: digitalAccess.can("branches.list") }));
   const search = useSearch();
+  const [, navigate] = useLocation();
   const [filterBranchId, setFilterBranchId] = useState<string>("");
   const [filterProviderId, setFilterProviderId] = useState<string>("");
+  const [filterWalletId, setFilterWalletId] = useState<string>("");
   const [lowBalanceOnly, setLowBalanceOnly] = useState<boolean>(false);
   useEffect(() => {
     const sp = new URLSearchParams(search);
     const b = sp.get("branchId");
     const p = sp.get("providerId") ?? sp.get("provider");
+    const wId = sp.get("walletId");
     const f = sp.get("filter");
     if (b && /^\d+$/.test(b)) setFilterBranchId(b);
     if (p && /^\d+$/.test(p)) setFilterProviderId(p);
+    setFilterWalletId(wId && /^\d+$/.test(wId) ? wId : "");
     setLowBalanceOnly(f === "lowBalance");
   }, [search]);
 
@@ -59,13 +63,18 @@ export default function DigitalWallets() {
     const q = query.trim().toLocaleLowerCase("ar");
     const lowIds = new Set((lowBalance.data ?? []).map((l) => Number(l.walletId)));
     return rows.filter((w) => {
+      if (filterWalletId && String(w.id) !== filterWalletId) return false;
       if (filterBranchId && String(w.branchId) !== filterBranchId) return false;
       if (filterProviderId && String(w.providerId) !== filterProviderId) return false;
-      if (lowBalanceOnly && !lowIds.has(Number(w.id))) return false;
+      if (lowBalanceOnly && !filterWalletId) {
+        const avail = D(w.currentBalance).minus(D(w.reservedBalance));
+        const needsAttention = !w.isActive || lowIds.has(Number(w.id)) || avail.lte(0);
+        if (!needsAttention) return false;
+      }
       if (!q) return true;
       return [w.name, w.code, w.providerName, w.branchName].some((v) => String(v ?? "").toLocaleLowerCase("ar").includes(q));
     });
-  }, [rows, query, filterBranchId, filterProviderId, lowBalanceOnly, lowBalance.data]);
+  }, [rows, query, filterWalletId, filterBranchId, filterProviderId, lowBalanceOnly, lowBalance.data]);
 
   // المحافظ للمزوّدين مسبقي الدفع فقط — الخادم يرفض غيرهم، والواجهة لا تعرضهم أصلاً.
   const prepaidProviders = (providers.data ?? []).filter((p) => p.settlementMode === "PREPAID" && p.isActive);
@@ -240,7 +249,13 @@ export default function DigitalWallets() {
             count={visibleRows.length}
             loading={list.isLoading}
             search={{ value: query, onChange: setQuery, placeholder: "المحفظة، الرمز، المزوّد أو الفرع…" }}
-            onResetFilters={() => setQuery("")}
+            onResetFilters={() => {
+              setQuery("");
+              setFilterBranchId("");
+              setFilterProviderId("");
+              setFilterWalletId("");
+              setLowBalanceOnly(false);
+            }}
             onRefresh={() => { void list.refetch(); void lowBalance.refetch(); }}
             refreshing={list.isFetching || lowBalance.isFetching}
             onPrint={printWallets}
@@ -265,12 +280,54 @@ export default function DigitalWallets() {
             errorState={{ isError: list.isError, message: list.error?.message, onRetry: () => void list.refetch() }}
             /* البحث في ListToolbar أعلاه (يغذّي visibleRows) — بلا هذا يظهر حقلا بحثٍ متجاوران. */
             searchable={false}
-            externalFiltersActive={query.trim() !== ""}
+            externalFiltersActive={
+              query.trim() !== "" ||
+              filterBranchId !== "" ||
+              filterProviderId !== "" ||
+              filterWalletId !== "" ||
+              lowBalanceOnly
+            }
             getRowClassName={(w) => (w.isActive ? undefined : "opacity-60")}
             emptyText="لا محافظ بعد — أضِف محفظة لكل جهاز مزوّد في كل فرع."
             emptyFilteredState="لا محفظة تطابق البحث."
             columns={[
-              { id: "name", header: "المحفظة", accessorFn: (w) => w.name, cell: ({ row }) => <span className="font-medium">{row.original.name}</span> },
+              {
+                id: "name",
+                header: "المحفظة",
+                accessorFn: (w) => w.name,
+                cell: ({ row }) => {
+                  const w = row.original;
+                  const pendingAdj = Number(w.pendingAdjustmentsCount ?? 0);
+                  const openVar = Number(w.openVarianceCount ?? 0);
+                  return (
+                    <div className="space-y-1">
+                      <span className="font-medium">{w.name}</span>
+                      {(pendingAdj > 0 || openVar > 0) && (
+                        <div className="flex flex-wrap gap-1">
+                          {pendingAdj > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => navigate("/digital-cards?tab=review")}
+                              className="inline-flex items-center gap-1 rounded bg-destructive/10 px-1.5 py-0.5 text-2xs font-medium text-destructive hover:bg-destructive/20"
+                            >
+                              <AlertTriangle className="size-3" /> {pendingAdj} تصحيح معلّق
+                            </button>
+                          )}
+                          {openVar > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => navigate("/digital-cards?tab=review")}
+                              className="inline-flex items-center gap-1 rounded bg-[var(--sem-warn-bg)] px-1.5 py-0.5 text-2xs font-medium text-[var(--sem-warn)] hover:opacity-80"
+                            >
+                              فرق مطابقة مفتوح
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                },
+              },
               // kind: "code" يتكفّل بالخطّ الأحاديّ وعزل الاتّجاه ⇒ لا dir="ltr" ولا font-mono يدويّين.
               { id: "code", header: "الرمز", accessorFn: (w) => w.code, meta: { kind: "code" }, cell: ({ row }) => <span className="text-xs">{row.original.code}</span> },
               { id: "provider", header: "المزوّد", accessorFn: (w) => w.providerName, cell: ({ row }) => row.original.providerName },

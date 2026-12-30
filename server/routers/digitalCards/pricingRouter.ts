@@ -49,6 +49,22 @@ function assertBranch(ctx: Ctx, branchId: number) {
   }
 }
 
+function redactBigChangeLine<T extends {
+  currentShare: string | null;
+  newShare: string | null;
+  providerShareChangePercent?: string | null;
+  sellPriceChangePercent?: string | null;
+  changePercent: string;
+}>(b: T) {
+  return {
+    ...b,
+    currentShare: null,
+    newShare: null,
+    providerShareChangePercent: undefined,
+    changePercent: b.sellPriceChangePercent ?? "0.00",
+  };
+}
+
 export const pricingRouter = router({
   getMorningSheet: digitalCardsAdminReadProcedure.input(scopeInput).query(async ({ input, ctx }) => {
     assertBranch(ctx, input.branchId);
@@ -65,11 +81,7 @@ export const pricingRouter = router({
         draftProviderShare: null,
         draftMarginAmount: null,
       })),
-      bigChanges: sheet.bigChanges.map((b) => ({
-        ...b,
-        previousShare: null,
-        draftShare: null,
-      })),
+      bigChanges: sheet.bigChanges.map((b) => redactBigChangeLine(b)),
     };
   }),
 
@@ -142,15 +154,20 @@ export const pricingRouter = router({
   /** §٧.١: اعتماد مديرٍ آخر لتغييرٍ ≥٥٠٪ في حصة المزوّد — يُجيز النشر ولا يَنشر. */
   approveBigChange: digitalCardsManagerProcedure
     .input(z.object({ batchId: z.number().int().positive() }))
-    .mutation(async ({ input, ctx }) =>
-      withTx((tx) =>
+    .mutation(async ({ input, ctx }) => {
+      const res = await withTx((tx) =>
         pricingService.approveBigChange(
           tx,
           { ...input, scopedBranchId: scopedBranchOf(ctx) },
           actorOf(ctx),
         ),
-      ),
-    ),
+      );
+      if (canSeeCostForUser(ctx.user)) return res;
+      return {
+        ...res,
+        approved: res.approved.map((b) => redactBigChangeLine(b)),
+      };
+    }),
 
   /** بلاغ الكاشير «السعر لدى الجهاز مختلف» — لا يغيّر سعراً بذاته (§٧.٥). */
   reportMismatch: digitalCardsPosProcedure

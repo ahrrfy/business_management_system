@@ -4,7 +4,7 @@
 
 ## Summary
 
-Audit and modernize 100.0% of the Al-Arabiya Business Management System frontend (`1,103` UI files: `265` pages, `811` components across `80` directories, `7` shared `.tsx` modules, `2` shared `*Style*.ts` modules, `12` CSS files, and `6` bootstrap entries) into a cohesive, lively Apple / `macOS Sequoia` operational experience inside an isolated local sandbox (`http://127.0.0.1:3020/`), partitioned into **74 small, non-overlapping Micro-Packages (`PKG-01`..`PKG-74`) across 10 Phases** under strict continuous verification.
+Audit and modernize 100.0% of the Al-Arabiya Business Management System frontend (`1,104` UI files: `265` pages, `812` components across `80` directories, `7` shared `.tsx` modules, `2` shared `*Style*.ts` modules, `12` CSS files, and `6` bootstrap entries) into a cohesive, lively Apple / `macOS Sequoia` operational experience inside an isolated local sandbox (`http://127.0.0.1:3020/`), partitioned into **74 small, non-overlapping Micro-Packages (`PKG-01`..`PKG-74`) across 10 Phases** under strict continuous verification.
 
 ## Technical Context
 
@@ -24,7 +24,7 @@ Audit and modernize 100.0% of the Al-Arabiya Business Management System frontend
 
 **Constraints**: Zero Duplication, Zero AI Slop (`check:emoji`, no `Sparkles`), Zero Illusion Loops, 1:1 UI-to-Server RBAC parity, 1:1 HTML/ESC-POS print parity, strict `coord:claim` file locking
 
-**Scale/Scope**: `1,103` frontend UI files (`265` pages, `811` components, `7` shared `.tsx` modules, `2` shared `*Style*.ts` modules, `12` CSS files, `6` entry files) + `223+` tabs across `74` micro-packages (`5–20` files per package, max `25`)
+**Scale/Scope**: `1,104` frontend UI files (`265` pages, `812` components, `7` shared `.tsx` modules, `2` shared `*Style*.ts` modules, `12` CSS files, `6` entry files) + `223+` tabs across `74` micro-packages (`5–20` files per package, max `25`)
 
 ## Constitution Check
 
@@ -49,7 +49,7 @@ specs/001-macos-sequoia-ui/
 ├── research.md                          # Graphify god-node & tab fracture findings
 ├── data-model.md                        # Micro-package governance schema
 ├── quickstart.md                        # Per-package verification runbook
-├── package-manifest.json                # Machine-verified 100% mapping of all 1,103 UI files
+├── package-manifest.json                # Machine-verified 100% mapping of all 1,104 UI files
 ├── contracts/
 │   └── macos-sequoia-ui-contract.md     # Apple/macOS Sequoia visual, layout & vitality contract
 ├── checklists/
@@ -67,7 +67,7 @@ client/src/
 ├── StorefrontBootstrap.tsx / storefront-main.tsx
 ├── styles/                              # Animation subsets & split ERP variants
 ├── lib/theme/                           # tokens.css, comfort.css, semantic-utilities.css
-├── components/                          # 811 component files across 80 directories
+├── components/                          # 812 component files across 80 directories
 │   ├── ui/                              # 37 core Radix/macOS primitives
 │   ├── workspace/                       # OperationalWorkspace & new macOS layout primitives
 │   ├── data-table/ & table/ & list/     # DataTable, ScrollTableShell, TablePager, ListToolbar, FilterShell

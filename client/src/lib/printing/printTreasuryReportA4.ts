@@ -120,7 +120,7 @@ export function printTreasuryReportA4(d: TreasuryReportData): boolean {
     <span style="font-size:10.25px;font-weight:800;color:${varianceTone.color}">${esc(varianceTone.text)}</span>
   </div>`;
 
-  const note = `<div style="margin-top:8px;font-size:9.75px;color:#8B8E89">أساس نقدي مباشر: من المقبوضات/المدفوعات المكتملة (لا أساس الاستحقاق). تفصيل كل وردية في تصدير Excel.</div>`;
+  const note = `<div style="margin-top:8px;font-size:9.75px;color:#333333">أساس نقدي مباشر: من المقبوضات/المدفوعات المكتملة (لا أساس الاستحقاق). تفصيل كل وردية في تصدير Excel.</div>`;
 
   const signatures = signaturesBlock({
     items: [
@@ -131,9 +131,10 @@ export function printTreasuryReportA4(d: TreasuryReportData): boolean {
     spaceHeight: 30,
   });
 
-  const body = `${pageBodyOpen()}${header}${cards}${table}${grand}${varianceNote}${note}<div style="margin-top:30px">${signatures}</div>${pageBodyClose()}${pageFooter(
+  const closing = `<div style="break-inside:avoid;page-break-inside:avoid">${grand}${varianceNote}${note}<div style="margin-top:30px">${signatures}</div></div>`;
+  const body = `${pageBodyOpen()}${header}${cards}${table}${closing}${pageBodyClose()}${pageFooter(
     d.settings,
-    { rightText: `REF TREASURY/${d.from}_${d.to}` },
+    { rightText: `المرجع: الخزينة/${d.from}_${d.to}` },
   )}`;
   return openPrintWindow(wrapA4Doc(`تقرير الخزينة ${d.from} — ${d.to}`, body));
 }

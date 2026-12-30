@@ -183,6 +183,7 @@ export function FloatingStudioBar({
       {/* إظهار المساطر وخطوط الهوامش */}
       <button
         type="button"
+        aria-pressed={showRulers}
         onClick={onToggleRulers}
         className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-xs font-bold transition ${
           showRulers
@@ -191,12 +192,13 @@ export function FloatingStudioBar({
         }`}
         title="إظهار أو إخفاء المسطرة المليمترية"
       >
-        <Ruler className="size-3.5" />
+        <Ruler aria-hidden="true" className="size-3.5" />
         المسطرة
       </button>
 
       <button
         type="button"
+        aria-pressed={showGuides}
         onClick={onToggleGuides}
         className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-xs font-bold transition ${
           showGuides
@@ -205,12 +207,13 @@ export function FloatingStudioBar({
         }`}
         title="إظهار أو إخفاء خطوط الهوامش والشبكة"
       >
-        <Grid className="size-3.5" />
+        <Grid aria-hidden="true" className="size-3.5" />
         الهوامش
       </button>
 
       <button
         type="button"
+        aria-pressed={snapGrid}
         onClick={onToggleSnapGrid}
         className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-xs font-bold transition ${
           snapGrid
@@ -223,22 +226,24 @@ export function FloatingStudioBar({
       </button>
 
       {/* محاكي السيناريوهات الـ 5 الحية (نقدي / مطوّلة / توصيل COD / آجل / بطاقة) */}
-      <label className="inline-flex h-7 items-center gap-1 rounded-lg border border-border/70 bg-background px-2 text-xs font-bold text-foreground">
-        <Eye className="size-3.5 text-muted-foreground" />
-        <select
-          aria-label="سيناريو محاكاة الفاتورة"
-          value={sampleScenario}
-          onChange={(e) => onSampleScenarioChange(e.target.value as PrintSampleScenario)}
-          className="bg-transparent text-xs font-bold outline-none"
-          title="محاكاة بيانات فاتورة حقيقية لاختبار الشروط والتنسيق"
-        >
-          {(Object.keys(SCENARIO_LABELS) as PrintSampleScenario[]).map((k) => (
-            <option key={k} value={k}>
-              {SCENARIO_LABELS[k]}
-            </option>
-          ))}
-        </select>
-      </label>
+      {surface !== "barcodeLabel" && (
+        <label className="inline-flex h-7 items-center gap-1 rounded-lg border border-border/70 bg-background px-2 text-xs font-bold text-foreground">
+          <Eye aria-hidden="true" className="size-3.5 text-muted-foreground" />
+          <select
+            aria-label="سيناريو محاكاة الفاتورة"
+            value={sampleScenario}
+            onChange={(e) => onSampleScenarioChange(e.target.value as PrintSampleScenario)}
+            className="bg-transparent text-xs font-bold outline-none"
+            title="محاكاة بيانات فاتورة حقيقية لاختبار الشروط والتنسيق"
+          >
+            {(Object.keys(SCENARIO_LABELS) as PrintSampleScenario[]).map((k) => (
+              <option key={k} value={k}>
+                {SCENARIO_LABELS[k]}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
     </div>
   );
 }

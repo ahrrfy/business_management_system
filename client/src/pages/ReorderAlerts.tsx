@@ -33,10 +33,11 @@ import { Input } from "@/components/ui/input";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
 import { Label } from "@/components/ui/label";
 import { exportRows } from "@/lib/export";
+import { printReportDoc } from "@/lib/printing/reportDoc";
 import { fmtInt, formatQuantity } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
-import { FileEdit, ShoppingCart } from "lucide-react";
+import { FileEdit, Printer, ShoppingCart } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "wouter";
 import { selectClsFull } from "@/lib/ui/formStyles";
@@ -340,6 +341,49 @@ export default function ReorderAlerts() {
                 <Button variant="outline" size="sm" disabled={(page + 1) * PAGE_SIZE >= total || alerts.isFetching} onClick={() => setPage((p) => p + 1)}>← التالي</Button>
               </div>
             )}
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={rows.length === 0}
+              onClick={() => {
+                const ok = printReportDoc({
+                  title: "قائمة المنتجات الواجب إعادة طلبها",
+                  orientation: "landscape",
+                  headerExtra: [
+                    { label: "الفرع", value: branchId ? (branches.data?.find((b) => b.id === branchId)?.name ?? `فرع #${branchId}`) : "كل الفروع" },
+                    ...(search.trim() ? [{ label: "البحث", value: search.trim() }] : []),
+                  ],
+                  columns: [
+                    { key: "product", label: "المنتج" },
+                    { key: "variant", label: "المتغيّر / رمز الصنف" },
+                    { key: "branch", label: "الفرع" },
+                    { key: "qty", label: "الرصيد", align: "center", numeric: true },
+                    { key: "minStock", label: "الحد الأدنى", align: "center", numeric: true },
+                    { key: "reorder", label: "حد الطلب", align: "center", numeric: true },
+                    { key: "velocity", label: "معدل البيع/يوم", align: "center", numeric: true },
+                    { key: "daysLeft", label: "الأيام المتبقية", align: "center", numeric: true },
+                    { key: "urgency", label: "الأولوية", align: "center" },
+                    { key: "suggested", label: "المقترح", align: "center", numeric: true },
+                  ],
+                  rows: rows.map((r) => ({
+                    product: r.productName,
+                    variant: variantLabel(r) === r.sku ? r.sku : `${variantLabel(r)} (${r.sku})`,
+                    branch: r.branchName,
+                    qty: formatQuantity(r.quantity),
+                    minStock: formatQuantity(r.minStock),
+                    reorder: formatQuantity(r.reorderPoint),
+                    velocity: r.dailyVelocity > 0 ? String(r.dailyVelocity) : "—",
+                    daysLeft: r.daysRemaining !== null ? fmtInt(r.daysRemaining) : "—",
+                    urgency: r.urgency === "CRITICAL" ? "حرجة" : r.urgency === "WARNING" ? "تحذيرية" : "مستقرة",
+                    suggested: formatQuantity(r.suggestedQty),
+                  })),
+                  emptyText: "لا أصناف دون حدّ إعادة الطلب.",
+                });
+                if (!ok) notify.err("تعذّر فتح نافذة الطباعة — تحقّق من مانع النوافذ المنبثقة");
+              }}
+            >
+              <Printer aria-hidden className="size-4" /> طباعة كشف
+            </Button>
             <Button variant="outline" size="sm" disabled={rows.length === 0} onClick={doExport}>
               تصدير Excel
             </Button>

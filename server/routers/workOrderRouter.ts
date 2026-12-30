@@ -350,6 +350,7 @@ const receptionCheckoutSchema = z.object({
     recipientName: z.string().trim().max(255).nullish(),
     recipientPhone: z.string().trim().max(32).nullish(),
     address: z.string().trim().max(500).nullish(),
+    governorate: z.string().trim().max(40).nullish(),
     // رقم بوليصة شركة التوصيل — نصّ للحفاظ على الأصفار البادئة؛ إلزام الشركة داخل الخدمة.
     externalTrackingRef: z.string().trim().max(100).nullish(),
   }).nullish(),
@@ -3235,9 +3236,22 @@ export const workOrderRouter = router({
     .mutation(async ({ input, ctx }) => {
       let approvedByManagerId: number | null = null;
       if (input.managerApproval) {
-        const effectiveBranchId = ctx.user.role === "admin"
-          ? (ctx.user.branchId ?? undefined)
-          : (ctx.user.branchId ?? 1);
+        const dbForWo = getDb();
+        const targetWo = dbForWo
+          ? (
+              await dbForWo
+                .select({ branchId: workOrders.branchId })
+                .from(workOrders)
+                .where(eq(workOrders.id, input.workOrderId))
+                .limit(1)
+            )[0]
+          : undefined;
+        const effectiveBranchId =
+          targetWo?.branchId != null
+            ? Number(targetWo.branchId)
+            : ctx.user.role === "admin"
+              ? (ctx.user.branchId ?? undefined)
+              : (ctx.user.branchId ?? 1);
         approvedByManagerId = await verifyManagerApproval(input.managerApproval, ctx, effectiveBranchId);
       }
       const deliverLegs =

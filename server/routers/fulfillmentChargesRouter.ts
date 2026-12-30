@@ -263,7 +263,7 @@ export const fulfillmentChargesRouter = router({
       z.object({
         branchId: id,
         attemptId: id,
-        deviceId: z.string().trim().min(1).max(64),
+        deviceId: z.string().trim().min(1).max(120),
       }),
     )
     .mutation(({ ctx, input }) =>

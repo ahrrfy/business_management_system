@@ -118,7 +118,7 @@ export function WorkOrderPreviewDrawer({
     <>
       <div className="wob-scrim" onClick={onClose} />
       <div ref={drawerRef} className="wob-drawer" role="dialog" aria-modal="true" aria-label="تفاصيل طلب الخدمة">
-        <button className="wob-dr-close" onClick={onClose} aria-label="إغلاق"><X aria-hidden className="size-4" /></button>
+        <button type="button" className="wob-dr-close" onClick={onClose} aria-label="إغلاق"><X aria-hidden="true" className="size-4" /></button>
         {detail.isPending ? (
           <div className="wob-dr-body"><LoadingState message="جارٍ تحميل أمر الشغل…" /></div>
         ) : detail.isError ? (
@@ -316,19 +316,21 @@ export function WorkOrderPreviewDrawer({
                   deliveryDate: d.dueDate,
                 })}
               />
-              <button className="wob-btn wob-btn-ghost" onClick={() => printWoFromCard(d)}>
-                <Printer aria-hidden className="size-4 inline-block align-text-bottom me-1" /> طباعة A4
+              <button type="button" className="wob-btn wob-btn-ghost" onClick={() => printWoFromCard(d)}>
+                <Printer aria-hidden="true" className="size-4 inline-block align-text-bottom me-1" /> طباعة A4
               </button>
               <button
+                type="button"
                 className="wob-btn wob-btn-ghost"
                 title="إيصال طلب خدمة حراري 80مم — جسر الخادم/WebUSB/متصفّح"
                 onClick={() => printWoThermalFromCard(d)}
-              ><Receipt aria-hidden className="size-4 inline-block align-text-bottom me-1" /> حراري 80مم</button>
+              ><Receipt aria-hidden="true" className="size-4 inline-block align-text-bottom me-1" /> حراري 80مم</button>
               <button
+                type="button"
                 className="wob-btn wob-btn-ghost"
                 title="ملصق شحن يُلصَق على الطرد (بالقياس المحفوظ — الافتراضي ٨٠×١٢٠مم)"
                 onClick={() => printWoShippingLabel(d)}
-              ><Package aria-hidden className="size-4 inline-block align-text-bottom me-1" /> ملصق شحن</button>
+              ><Package aria-hidden="true" className="size-4 inline-block align-text-bottom me-1" /> ملصق شحن</button>
               <WhatsAppShare
                 phone={d.customerPhone}
                 alternativePhones={[d.deliveryPhone]}
@@ -338,12 +340,12 @@ export function WorkOrderPreviewDrawer({
                 className="wob-wa-lg"
               />
               {d.status === "RECEIVED" && d.assignedTo == null && onClaim && (
-                <button className="wob-btn wob-btn-ghost" disabled={busy} onClick={() => onClaim(d.id)}>
+                <button type="button" className="wob-btn wob-btn-ghost" disabled={busy} onClick={() => onClaim(d.id)}>
                   سحب الأمر
                 </button>
               )}
               {d.status === "RECEIVED" && d.assignedTo != null && Number(d.assignedTo) === Number(me.data?.id) && onRelease && (
-                <button className="wob-btn wob-btn-ghost" disabled={busy} onClick={() => onRelease(d.id)}>
+                <button type="button" className="wob-btn wob-btn-ghost" disabled={busy} onClick={() => onRelease(d.id)}>
                   أعد إلى الطابور
                 </button>
               )}
@@ -385,6 +387,7 @@ export function WorkOrderPreviewDrawer({
                   true,
                 ) && (
                   <button
+                    type="button"
                     className="wob-btn wob-btn-primary"
                     style={{ flex: 1 }}
                     disabled={busy}
@@ -401,17 +404,17 @@ export function WorkOrderPreviewDrawer({
                   امر شغل ملغى
                 </span>
               ) : (
-                <button className="wob-btn wob-btn-ghost" disabled style={{ flex: 1, opacity: 0.6 }}>
-                  <CheckCircle2 aria-hidden className="size-4 inline-block align-text-bottom me-1" /> اكتمل الأمر
+                <button type="button" className="wob-btn wob-btn-ghost" disabled style={{ flex: 1, opacity: 0.6 }}>
+                  <CheckCircle2 aria-hidden="true" className="size-4 inline-block align-text-bottom me-1" /> اكتمل الأمر
                 </button>
               )}
               {canRequestControl && d.status !== "DELIVERED" && d.status !== "CANCELLED" && d.invoiceId == null && (
-                <button className="wob-btn wob-btn-ghost" disabled={busy} onClick={() => onEdit(d.id)}>
-                  <Pencil aria-hidden className="size-4 inline-block align-text-bottom me-1" /> {isManager ? "تعديل" : "طلب تعديل"}
+                <button type="button" className="wob-btn wob-btn-ghost" disabled={busy} onClick={() => onEdit(d.id)}>
+                  <Pencil aria-hidden="true" className="size-4 inline-block align-text-bottom me-1" /> {isManager ? "تعديل" : "طلب تعديل"}
                 </button>
               )}
               {canRequestCancel && d.status !== "DELIVERED" && d.status !== "CANCELLED" && d.invoiceId == null && (
-                <button className="wob-btn wob-btn-danger" disabled={busy} onClick={() => onCancel(d)}>
+                <button type="button" className="wob-btn wob-btn-danger" disabled={busy} onClick={() => onCancel(d)}>
                   {isManager ? "إلغاء الأمر" : "طلب إلغاء الأمر"}
                 </button>
               )}

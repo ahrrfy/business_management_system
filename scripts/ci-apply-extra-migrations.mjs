@@ -289,6 +289,8 @@ const EXTRA_MIGRATIONS = [
   "drizzle/migrations/0452_purchase_charges_voided.sql",
   // 0453: أعمدة خطة التوصيل المسبقة على الفواتير (hasDelivery, deliveryAddress, deliveryPhone, deliveryGovernorate, plannedDeliveryFee, invoiceDeliveryFeeCollection).
   "drizzle/migrations/0453_invoice_delivery_plan.sql",
+  // 0454: تعدد مطابقات المحافظ في اليوم مع حصر VARIANCE_OPEN بواحدة لكل محفظة + shiftId اختياري + توسيع حركات المحفظة ومصدر المصروف DIGITAL.
+  "drizzle/migrations/0454_digital_reconciliations_gifts_expenses.sql",
 ];
 
 // Production deploys may need one narrowly-scoped, idempotent repair without

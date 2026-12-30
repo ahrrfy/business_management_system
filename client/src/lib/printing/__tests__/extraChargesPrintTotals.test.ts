@@ -17,6 +17,7 @@ import { buildPrintPosReceipt } from "@/components/print-pos/printPosReceipt";
 import { restorePosReceiptContextFromPreflightIntent } from "@/components/pos/usePOSOfflineCapture";
 import type { SavedCheckout } from "@/components/pos/useCashierExtraCharges";
 import { paymentMethodLabel } from "@/lib/paymentMethod";
+import { resolvePrintFontStack } from "@shared/printDesignConfig";
 import { resolvePrintedExtraChargesTotals, type InvoiceExtraChargesSummary } from "@shared/checkoutCharges";
 
 beforeAll(() => {
@@ -150,7 +151,7 @@ describe("Extra Charges Unified Grand Total across Thermal Raster & Browser 80mm
     expect(rasterStrings).not.toContain("مجموع الأصناف:");
     expect(rasterStrings).toContain("الإجمالي:");
     const grandValEntry = fixture.text.find((t) => t.value === "10,000 د.ع");
-    expect(grandValEntry?.font).toBe("900 38px Cairo, sans-serif");
+    expect(grandValEntry?.font).toBe(`900 38px ${resolvePrintFontStack("cairo")}`);
     expect(fixture.rules.some((r) => r.lineWidth === 2)).toBe(true);
 
     const html = buildBrowserReceiptHtml(plainData);
@@ -189,7 +190,7 @@ describe("Extra Charges Unified Grand Total across Thermal Raster & Browser 80mm
 
     const grandEntry = fixture.text.find((t) => t.value === "13,000 د.ع");
     expect(grandEntry).toBeDefined();
-    expect(grandEntry!.font).toBe("900 38px Cairo, sans-serif");
+    expect(grandEntry!.font).toBe(`900 38px ${resolvePrintFontStack("cairo")}`);
     expect(rasterContent).toContain(formatArabicMoneyWords("13000.00"));
 
     const paidIdx = fixture.text.findIndex((t) => t.value === "المدفوع:");
@@ -386,7 +387,7 @@ describe("Extra Charges Unified Grand Total across Thermal Raster & Browser 80mm
     const valCalls = fixture.text.filter((t) => t.value === "1,000,000,000 د.ع");
     expect(labelCalls.length).toBeGreaterThan(0);
     expect(valCalls.length).toBeGreaterThan(0);
-    expect(valCalls[0]!.font).toBe("900 38px Cairo, sans-serif");
+    expect(valCalls[0]!.font).toBe(`900 38px ${resolvePrintFontStack("cairo")}`);
     expect(valCalls[0]!.y).toBe(labelCalls[0]!.y + 42);
   });
 });

@@ -20,11 +20,11 @@ type Prepare = RouterInputs["digitalCards"]["sales"]["prepare"];
 type Finalized = RouterOutputs["digitalCards"]["sales"]["finalize"];
 export type ReceptionDigitalCommand = {
   version: 1;
-  prepare: Omit<Prepare, "externalPaymentAttemptId" | "externalPaymentDeviceId" | "managerApproval"> & { paymentMethod: "CASH" | "CARD" };
+  prepare: Omit<Prepare, "externalPaymentAttemptId" | "externalPaymentDeviceId" | "managerApproval"> & { paymentMethod: "CASH" | "CARD" | "CREDIT" };
   amount: string;
   tenderedAmount?: string;
   customerName: string | null;
-  captureConfirmed: true;
+  captureConfirmed: boolean;
   reference: string | null;
   deviceId: string | null;
 };
@@ -95,7 +95,7 @@ export function useReceptionDigitalCheckout(input: {
       const result = await finalize.mutateAsync({
         intentId: saved.intentId,
         clientRequestId: saved.envelope.id,
-        paymentAmount: command.amount,
+        paymentAmount: command.prepare.paymentMethod === "CREDIT" ? "0.00" : command.amount,
         paymentMethod: command.prepare.paymentMethod,
         customerId: command.prepare.customerId,
       });
@@ -192,17 +192,18 @@ export function useReceptionDigitalCheckout(input: {
   );
 
   const resume = useCallback(
-    async (saved: Active, closeRejectedWithoutPayment?: true) => {
+    async (saved: Active, closeRejectedWithoutPayment?: true, approval?: ManagerApprovalInput) => {
       const key = financialIntentScopeKey(saved.scope);
       if (currentKey.current !== key) return;
       const command = saved.envelope.payload;
+      const isCredit = command.prepare.paymentMethod === "CREDIT";
       if (
         command.version !== 1 ||
-        !command.captureConfirmed ||
+        (!isCredit && !command.captureConfirmed) ||
         command.prepare.sourceType !== "RECEPTION" ||
         command.prepare.branchId !== saved.scope.branchId ||
         command.prepare.clientRequestId !== saved.envelope.id ||
-        !["CASH", "CARD"].includes(command.prepare.paymentMethod)
+        !["CASH", "CARD", "CREDIT"].includes(command.prepare.paymentMethod)
       ) {
         throw new Error("الأمر المحفوظ غير متوافق؛ أبقه للمراجعة دون إصدار أو قبض جديد");
       }
@@ -210,9 +211,33 @@ export function useReceptionDigitalCheckout(input: {
         await closeUnadmittedOnServer(saved, key);
         return;
       }
-      if (command.prepare.paymentMethod === "CARD") {
+      if (command.prepare.paymentMethod === "CARD" && D(command.amount).gt(0)) {
         if (!command.deviceId || !command.reference) {
           throw new Error("إثبات القبض المحفوظ غير مكتمل؛ راجع العملية دون تمرير البطاقة ثانيةً");
+        }
+        try {
+          await utils.digitalCards.pos?.preflightSale?.fetch?.({
+            branchId: saved.scope.branchId,
+            paymentMethod: "CARD",
+            customerId: command.prepare.customerId ?? null,
+            expectedTotal: command.amount,
+            lines: command.prepare.lines.map((l) => ({
+              offeringId: l.offeringId,
+              priceVersionId: l.priceVersionId,
+              expectedSellPrice: l.expectedSellPrice,
+              providerReference: l.providerReference,
+              providerBasketKey: l.providerBasketKey,
+            })),
+          });
+        } catch (preErr) {
+          if (isDefinitiveIntentRejection(preErr)) {
+            try {
+              await closeUnadmittedOnServer(saved, key, preErr);
+            } catch {
+              /* Retain durable envelope until server proof succeeds. */
+            }
+          }
+          throw preErr;
         }
         let proof;
         try {
@@ -267,15 +292,25 @@ export function useReceptionDigitalCheckout(input: {
         saved.attemptId = proof.attemptId;
       }
       if (currentKey.current !== key) return;
+      const hasCapturedMoney = !isCredit && D(command.amount).gt(0);
       const result = await prepare.mutateAsync({
         ...command.prepare,
-        capturedDigitalPayment: { amount: command.amount, confirmed: true, deviceId: command.deviceId ?? (await getDeviceCode()) },
+        ...(hasCapturedMoney
+          ? {
+              capturedDigitalPayment: {
+                amount: command.amount,
+                confirmed: true,
+                deviceId: command.deviceId ?? (await getDeviceCode()),
+              },
+            }
+          : {}),
         externalPaymentAttemptId: saved.attemptId ?? undefined,
-        externalPaymentDeviceId: command.prepare.paymentMethod === "CARD" ? command.deviceId ?? undefined : undefined,
+        externalPaymentDeviceId: command.prepare.paymentMethod === "CARD" && hasCapturedMoney ? command.deviceId ?? undefined : undefined,
+        ...(approval ? { managerApproval: approval } : {}),
       });
       await settleIntentView(saved, key, result.intentId);
     },
-    [initiate.mutateAsync, confirm.mutateAsync, prepare.mutateAsync, cancelMut.mutateAsync, utils.digitalCards.sales.getIntent.fetch, settleIntentView, closeUnadmittedOnServer, clearSavedState],
+    [initiate.mutateAsync, confirm.mutateAsync, prepare.mutateAsync, cancelMut.mutateAsync, utils.digitalCards.sales.getIntent.fetch, utils.digitalCards.pos, settleIntentView, closeUnadmittedOnServer, clearSavedState],
   );
 
   useEffect(() => {
@@ -368,13 +403,13 @@ export function useReceptionDigitalCheckout(input: {
     }
   }
 
-  async function start(candidate: Omit<ReceptionDigitalCommand, "version" | "deviceId">) {
+  async function start(candidate: Omit<ReceptionDigitalCommand, "version" | "deviceId">, approval?: ManagerApprovalInput) {
     if (!input.scope || loadedKey !== scopeKey || unreadableRef.current) {
       throw new Error("انتظر قراءة سجل العمليات المحفوظة قبل بدء قبض جديد");
     }
     return perform(async () => {
       if (active.current && financialIntentScopeKey(active.current.scope) === scopeKey) {
-        await resume(active.current);
+        await resume(active.current, undefined, approval);
         return;
       }
       const capturedScope = input.scope!;
@@ -388,7 +423,7 @@ export function useReceptionDigitalCheckout(input: {
       active.current = saved;
       scopeCacheRef.current.set(scopeKey, { active: saved, unreadableError: null });
       setPendingKey(scopeKey);
-      await resume(saved);
+      await resume(saved, undefined, approval);
     });
   }
 

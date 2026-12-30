@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, inArray, like, lt, or } from "drizzle-orm";
+import { and, desc, eq, inArray, like, lt, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/mysql-core";
 import { isDupEntry } from "@shared/errorMap.ar";
 import { canTransitionLead, type SalesLeadStatus } from "@shared/salesPipeline";
@@ -13,6 +13,7 @@ import {
 import type { Tx } from "../../db";
 import { extractInsertId } from "../../lib/insertId";
 import { escLike } from "../../lib/sqlLike";
+import { phoneSuffix10 } from "../../lib/phone";
 import { idempotencyHash, payloadHashMatches } from "../idempotency";
 import { requireDb, withTx, type Actor } from "../tx";
 import {
@@ -442,12 +443,16 @@ function leadConditions(filters: LeadFilters, scope: PipelineReadScope) {
   const q = filters.q?.trim();
   if (q) {
     const needle = `%${escLike(q)}%`;
+    const suffix = phoneSuffix10(q);
     conditions.push(
       or(
         like(salesLeads.leadNumber, needle),
         like(salesLeads.contactName, needle),
         like(salesLeads.companyName, needle),
         like(salesLeads.phone, needle),
+        suffix
+          ? sql`RIGHT(REGEXP_REPLACE(COALESCE(${salesLeads.phone}, ''), '[^0-9]', ''), 10) = ${suffix}`
+          : undefined,
         like(salesLeads.email, needle),
       ),
     );

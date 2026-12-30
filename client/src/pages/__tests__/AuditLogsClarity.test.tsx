@@ -444,7 +444,7 @@ describe("AuditLogs First-Glance Arabic Clarity & Forensic Drawer", () => {
       root.render(<AuditLogs />);
     });
 
-    const printItem = Array.from(host.querySelectorAll('[role="menuitem"]')).find((el) =>
+    const printItem = Array.from(host.querySelectorAll('button, [role="menuitem"]')).find((el) =>
       el.textContent?.includes("طباعة"),
     ) as HTMLButtonElement | undefined;
     expect(printItem).not.toBeUndefined();

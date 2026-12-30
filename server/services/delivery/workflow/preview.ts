@@ -22,8 +22,11 @@ import {
   fulfillmentRequestItems,
   fulfillmentRequests,
 } from "../../../../drizzle/fulfillmentSchema";
-import { normalizeKnownSystemBarcode } from "../../../../shared/barcodeScanner";
-import { docBarcode } from "../../../../shared/documentNumber";
+import {
+  normalizeKnownSystemBarcode,
+  trackingCoreKey,
+} from "../../../../shared/barcodeScanner";
+import { docBarcode, stripDocPrefix } from "../../../../shared/documentNumber";
 import { extractUnifiedReceiptBaseCode } from "../../../../shared/unifiedReceiptCode";
 import type {
   WorkflowAction,
@@ -50,6 +53,8 @@ import { withTx, type Actor } from "../../tx";
 import {
   prepareDeliveryBarcodeLookup,
   namespaceAllowsTarget,
+  prioritizeConsignmentBarcodeMatches,
+  sqlTrackingCoreKey,
 } from "../barcodeLookupPolicy";
 import {
   loadShipmentMembersTx,
@@ -100,69 +105,214 @@ export async function resolveWorkflowSourceTx(
     };
   const requestCode = /^FR\|([^|]+)/i.exec(code)?.[1] ?? code;
   if (/^FR-/i.test(code) || /^FR\|/i.test(code)) {
-    const rows = await tx
-      .select({ id: fulfillmentRequests.id })
+    const exactFr = docBarcode("FR", requestCode);
+    const strippedFrNum = stripDocPrefix(requestCode).replace(/^0+(?=\d)/, "");
+    const strippedFr = docBarcode("FR", strippedFrNum);
+    let rows = await tx
+      .select({
+        id: fulfillmentRequests.id,
+        requestNumber: fulfillmentRequests.requestNumber,
+      })
       .from(fulfillmentRequests)
       .where(
         and(
-          eq(fulfillmentRequests.requestNumber, docBarcode("FR", requestCode)),
+          or(
+            eq(fulfillmentRequests.requestNumber, exactFr),
+            strippedFr !== exactFr
+              ? eq(fulfillmentRequests.requestNumber, strippedFr)
+              : undefined,
+          ),
           branchId == null
             ? undefined
             : eq(fulfillmentRequests.branchId, branchId),
         ),
       )
-      .limit(2);
-    if (rows.length !== 1)
+      .limit(4);
+    if (rows.length === 0) {
+      rows = await tx
+        .select({
+          id: fulfillmentRequests.id,
+          requestNumber: fulfillmentRequests.requestNumber,
+        })
+        .from(fulfillmentRequests)
+        .where(
+          and(
+            eq(
+              sqlTrackingCoreKey(fulfillmentRequests.requestNumber),
+              trackingCoreKey(strippedFr),
+            ),
+            branchId == null
+              ? undefined
+              : eq(fulfillmentRequests.branchId, branchId),
+          ),
+        )
+        .limit(2);
+    }
+    const exactRows = rows.filter(
+      (r) => r.requestNumber.toLowerCase() === exactFr.toLowerCase(),
+    );
+    const effectiveRows = exactRows.length > 0 ? exactRows : rows;
+    if (effectiveRows.length !== 1)
       throw fulfillmentError(
         "طلب التجهيز الممسوح غير موجود في الفرع",
         "NOT_FOUND",
       );
-    return { kind: "fulfillmentRequest", id: rows[0]!.id };
+    return { kind: "fulfillmentRequest", id: effectiveRows[0]!.id };
   }
   const lookup = prepareDeliveryBarcodeLookup(code);
-  const candidates: SourceRef[] = [];
+  const candidates: Array<SourceRef & { exact: boolean }> = [];
   if (namespaceAllowsTarget(lookup.namespace, "INVOICE")) {
-    const rows = await tx
-      .select({ id: invoices.id })
+    const exactInvCodes = new Set(
+      [
+        lookup.documentCode,
+        lookup.systemCode,
+        docBarcode("INV", lookup.documentCode),
+      ]
+        .filter(Boolean)
+        .map((v) => v.toLowerCase()),
+    );
+    let rows = await tx
+      .select({
+        id: invoices.id,
+        invoiceNumber: invoices.invoiceNumber,
+        offlineReceiptNumber: invoices.offlineReceiptNumber,
+      })
       .from(invoices)
       .where(
         and(
           or(
             eq(invoices.invoiceNumber, lookup.documentCode),
             eq(invoices.invoiceNumber, lookup.systemCode),
+            eq(invoices.invoiceNumber, docBarcode("INV", lookup.documentCode)),
             eq(invoices.offlineReceiptNumber, lookup.systemCode),
+            lookup.strippedDocumentCode !== lookup.documentCode
+              ? or(
+                  eq(invoices.invoiceNumber, lookup.strippedDocumentCode),
+                  eq(
+                    invoices.invoiceNumber,
+                    docBarcode("INV", lookup.strippedDocumentCode),
+                  ),
+                )
+              : undefined,
           ),
           branchId == null ? undefined : eq(invoices.branchId, branchId),
         ),
       )
       .orderBy(sql`id DESC`)
       .limit(8);
+    if (rows.length === 0 && lookup.namespace === "INVOICE") {
+      rows = await tx
+        .select({
+          id: invoices.id,
+          invoiceNumber: invoices.invoiceNumber,
+          offlineReceiptNumber: invoices.offlineReceiptNumber,
+        })
+        .from(invoices)
+        .where(
+          and(
+            or(
+              eq(
+                sqlTrackingCoreKey(invoices.invoiceNumber),
+                trackingCoreKey(lookup.strippedDocumentCode),
+              ),
+              eq(
+                sqlTrackingCoreKey(invoices.invoiceNumber),
+                trackingCoreKey(docBarcode("INV", lookup.strippedDocumentCode)),
+              ),
+            ),
+            branchId == null ? undefined : eq(invoices.branchId, branchId),
+          ),
+        )
+        .orderBy(sql`id DESC`)
+        .limit(4);
+    }
     candidates.push(
-      ...rows.map((row) => ({ kind: "invoice" as const, id: row.id })),
+      ...rows.map((row) => ({
+        kind: "invoice" as const,
+        id: row.id,
+        exact:
+          exactInvCodes.has(row.invoiceNumber.toLowerCase()) ||
+          row.offlineReceiptNumber?.toLowerCase() ===
+            lookup.systemCode.toLowerCase(),
+      })),
     );
   }
   if (namespaceAllowsTarget(lookup.namespace, "WORK_ORDER")) {
-    const rows = await tx
-      .select({ id: workOrders.id })
+    const exactWoCodes = new Set(
+      [
+        lookup.documentCode,
+        lookup.systemCode,
+        docBarcode("WO", lookup.documentCode),
+      ]
+        .filter(Boolean)
+        .map((v) => v.toLowerCase()),
+    );
+    let rows = await tx
+      .select({ id: workOrders.id, orderNumber: workOrders.orderNumber })
       .from(workOrders)
       .where(
         and(
           or(
             eq(workOrders.orderNumber, lookup.documentCode),
             eq(workOrders.orderNumber, lookup.systemCode),
+            eq(workOrders.orderNumber, docBarcode("WO", lookup.documentCode)),
+            lookup.strippedDocumentCode !== lookup.documentCode
+              ? or(
+                  eq(workOrders.orderNumber, lookup.strippedDocumentCode),
+                  eq(
+                    workOrders.orderNumber,
+                    docBarcode("WO", lookup.strippedDocumentCode),
+                  ),
+                )
+              : undefined,
           ),
           branchId == null ? undefined : eq(workOrders.branchId, branchId),
         ),
       )
       .orderBy(sql`id DESC`)
       .limit(8);
+    if (rows.length === 0 && lookup.namespace === "WORK_ORDER") {
+      rows = await tx
+        .select({ id: workOrders.id, orderNumber: workOrders.orderNumber })
+        .from(workOrders)
+        .where(
+          and(
+            or(
+              eq(
+                sqlTrackingCoreKey(workOrders.orderNumber),
+                trackingCoreKey(lookup.strippedDocumentCode),
+              ),
+              eq(
+                sqlTrackingCoreKey(workOrders.orderNumber),
+                trackingCoreKey(docBarcode("WO", lookup.strippedDocumentCode)),
+              ),
+            ),
+            branchId == null ? undefined : eq(workOrders.branchId, branchId),
+          ),
+        )
+        .orderBy(sql`id DESC`)
+        .limit(4);
+    }
     candidates.push(
-      ...rows.map((row) => ({ kind: "workOrder" as const, id: row.id })),
+      ...rows.map((row) => ({
+        kind: "workOrder" as const,
+        id: row.id,
+        exact: exactWoCodes.has(row.orderNumber.toLowerCase()),
+      })),
     );
   }
   if (namespaceAllowsTarget(lookup.namespace, "ONLINE_ORDER")) {
-    const rows = await tx
-      .select({ id: onlineOrders.id })
+    const exactOrdCodes = new Set(
+      [
+        lookup.systemCode,
+        lookup.documentCode,
+        docBarcode("ORD", lookup.documentCode),
+      ]
+        .filter(Boolean)
+        .map((v) => v.toLowerCase()),
+    );
+    let rows = await tx
+      .select({ id: onlineOrders.id, orderNumber: onlineOrders.orderNumber })
       .from(onlineOrders)
       .where(
         and(
@@ -173,22 +323,59 @@ export async function resolveWorkflowSourceTx(
               onlineOrders.orderNumber,
               docBarcode("ORD", lookup.documentCode),
             ),
+            lookup.strippedDocumentCode !== lookup.documentCode
+              ? or(
+                  eq(onlineOrders.orderNumber, lookup.strippedDocumentCode),
+                  eq(
+                    onlineOrders.orderNumber,
+                    docBarcode("ORD", lookup.strippedDocumentCode),
+                  ),
+                )
+              : undefined,
           ),
           branchId == null ? undefined : eq(onlineOrders.branchId, branchId),
         ),
       )
       .orderBy(sql`id DESC`)
       .limit(8);
+    if (rows.length === 0 && lookup.namespace === "ONLINE_ORDER") {
+      rows = await tx
+        .select({ id: onlineOrders.id, orderNumber: onlineOrders.orderNumber })
+        .from(onlineOrders)
+        .where(
+          and(
+            or(
+              eq(
+                sqlTrackingCoreKey(onlineOrders.orderNumber),
+                trackingCoreKey(lookup.strippedDocumentCode),
+              ),
+              eq(
+                sqlTrackingCoreKey(onlineOrders.orderNumber),
+                trackingCoreKey(docBarcode("ORD", lookup.strippedDocumentCode)),
+              ),
+            ),
+            branchId == null ? undefined : eq(onlineOrders.branchId, branchId),
+          ),
+        )
+        .orderBy(sql`id DESC`)
+        .limit(4);
+    }
     candidates.push(
-      ...rows.map((row) => ({ kind: "onlineOrder" as const, id: row.id })),
+      ...rows.map((row) => ({
+        kind: "onlineOrder" as const,
+        id: row.id,
+        exact: exactOrdCodes.has(row.orderNumber.toLowerCase()),
+      })),
     );
   }
   if (namespaceAllowsTarget(lookup.namespace, "CONSIGNMENT")) {
-    const rows = await tx
+    let rows = await tx
       .select({
         id: deliveryConsignments.id,
+        partyId: deliveryConsignments.partyId,
         status: deliveryConsignments.status,
         consignmentNumber: deliveryConsignments.consignmentNumber,
+        externalTrackingRef: deliveryConsignments.externalTrackingRef,
       })
       .from(deliveryConsignments)
       .where(
@@ -200,13 +387,32 @@ export async function resolveWorkflowSourceTx(
               deliveryConsignments.consignmentNumber,
               docBarcode("CN", lookup.documentCode),
             ),
+            lookup.strippedDocumentCode !== lookup.documentCode
+              ? or(
+                  eq(
+                    deliveryConsignments.consignmentNumber,
+                    lookup.strippedDocumentCode,
+                  ),
+                  eq(
+                    deliveryConsignments.consignmentNumber,
+                    docBarcode("CN", lookup.strippedDocumentCode),
+                  ),
+                )
+              : undefined,
             lookup.namespace === "REFERENCE" || lookup.namespace === "NUMERIC"
               ? or(
                   eq(
                     deliveryConsignments.externalTrackingRef,
                     lookup.trackingCode,
                   ),
-                  sql`TRIM(LEADING '0' FROM ${deliveryConsignments.externalTrackingRef}) = ${lookup.strippedTrackingCode}`,
+                  lookup.trackingCore
+                    ? eq(
+                        sqlTrackingCoreKey(
+                          deliveryConsignments.externalTrackingRef,
+                        ),
+                        lookup.trackingCore,
+                      )
+                    : undefined,
                 )
               : undefined,
           ),
@@ -215,24 +421,71 @@ export async function resolveWorkflowSourceTx(
             : eq(deliveryConsignments.branchId, branchId),
         ),
       )
-      .orderBy(sql`id DESC`)
-      .limit(8);
-    candidates.push(
-      ...[...rows]
-        .sort((a, b) => {
-          const aExact = [lookup.systemCode, lookup.documentCode, docBarcode("CN", lookup.documentCode)].includes(a.consignmentNumber) ? 0 : 1;
-          const bExact = [lookup.systemCode, lookup.documentCode, docBarcode("CN", lookup.documentCode)].includes(b.consignmentNumber) ? 0 : 1;
-          if (aExact !== bExact) return aExact - bExact;
-          const aDead = ["CANCELLED", "RETURNED", "WRITTEN_OFF"].includes(a.status) ? 1 : 0;
-          const bDead = ["CANCELLED", "RETURNED", "WRITTEN_OFF"].includes(b.status) ? 1 : 0;
-          return aDead !== bDead ? aDead - bDead : b.id - a.id;
+      .orderBy(
+        sql`CASE WHEN ${deliveryConsignments.status} IN ('CANCELLED', 'RETURNED', 'WRITTEN_OFF') THEN 1 ELSE 0 END ASC`,
+        sql`id DESC`,
+      )
+      .limit(25);
+    if (rows.length === 0 && lookup.namespace === "CONSIGNMENT") {
+      rows = await tx
+        .select({
+          id: deliveryConsignments.id,
+          partyId: deliveryConsignments.partyId,
+          status: deliveryConsignments.status,
+          consignmentNumber: deliveryConsignments.consignmentNumber,
+          externalTrackingRef: deliveryConsignments.externalTrackingRef,
         })
-        .slice(0, 3)
-        .map((row) => ({ kind: "consignment" as const, id: row.id })),
+        .from(deliveryConsignments)
+        .where(
+          and(
+            or(
+              eq(
+                sqlTrackingCoreKey(deliveryConsignments.consignmentNumber),
+                trackingCoreKey(lookup.strippedDocumentCode),
+              ),
+              eq(
+                sqlTrackingCoreKey(deliveryConsignments.consignmentNumber),
+                trackingCoreKey(docBarcode("CN", lookup.strippedDocumentCode)),
+              ),
+            ),
+            branchId == null
+              ? undefined
+              : eq(deliveryConsignments.branchId, branchId),
+          ),
+        )
+        .orderBy(sql`id DESC`)
+        .limit(4);
+    }
+    const prioritized = prioritizeConsignmentBarcodeMatches(rows, lookup);
+    const livePrioritized = prioritized.filter(
+      (row) => !["CANCELLED", "RETURNED", "WRITTEN_OFF"].includes(String(row.status)),
+    );
+    const orderedPrioritized = livePrioritized.length > 0 ? livePrioritized : prioritized;
+    const primaryByParty: typeof prioritized = [];
+    const secondarySiblings: typeof prioritized = [];
+    const seenParties = new Set<number>();
+    for (const row of orderedPrioritized) {
+      if (!seenParties.has(row.partyId)) {
+        seenParties.add(row.partyId);
+        primaryByParty.push(row);
+      } else {
+        secondarySiblings.push(row);
+      }
+    }
+    candidates.push(
+      ...[...primaryByParty, ...secondarySiblings]
+        .slice(0, 4)
+        .map((row) => ({
+          kind: "consignment" as const,
+          id: row.id,
+          exact: row.tier === 0 || row.tier === 2,
+        })),
     );
   }
   if (!candidates.length && namespaceAllowsTarget(lookup.namespace, "WORK_ORDER")) {
-    const baseCode = extractUnifiedReceiptBaseCode(code);
+    const baseCode =
+      extractUnifiedReceiptBaseCode(code) ??
+      extractUnifiedReceiptBaseCode(lookup.strippedDocumentCode);
     if (baseCode) {
       const siblingRows = (
         await tx
@@ -253,7 +506,7 @@ export async function resolveWorkflowSourceTx(
             ),
           )
           .orderBy(asc(workOrders.id))
-          .limit(10)
+          .limit(50)
       ).filter((r) => extractUnifiedReceiptBaseCode(r.orderNumber) === baseCode);
       if (siblingRows.length > 0) {
         const preferred =
@@ -269,7 +522,8 @@ export async function resolveWorkflowSourceTx(
       "لم يعثر على مستند برقم العرض الممسوح؛ استعمل البادئة المطبوعة مثل INV أو WO أو CN",
       "NOT_FOUND",
     );
-  if (candidates.length === 1) return candidates[0]!;
+  const toSourceRef = ({ kind, id }: SourceRef): SourceRef => ({ kind, id });
+  if (candidates.length === 1) return toSourceRef(candidates[0]!);
   // Unified transaction numbering can identify several linked stages, but never unrelated sources.
   const previews: WorkflowScanPreview[] = [];
   for (const candidate of candidates)
@@ -286,13 +540,24 @@ export async function resolveWorkflowSourceTx(
       .filter(({ c, p }) => !(c.kind === "consignment" && ["CANCELLED", "RETURNED", "WRITTEN_OFF"].includes(p.status)));
     const liveKeys = new Set(livePairs.map(({ p }) => p.group?.key ?? p.source.canonicalKey));
     if (liveKeys.size === 1) {
-      return livePairs.find(({ c }) => c.kind === "workOrder" || c.kind === "onlineOrder")?.c ?? livePairs[0]!.c;
+      const winner = livePairs.find(({ c }) => c.kind === "workOrder" || c.kind === "onlineOrder")?.c ?? livePairs[0]!.c;
+      return toSourceRef(winner);
+    }
+    const activePool = livePairs.length > 0 ? livePairs : candidates.map((c, idx) => ({ c, p: previews[idx]! }));
+    const exactPairs = activePool.filter(({ c }) => c.exact);
+    const exactKeys = new Set(exactPairs.map(({ p }) => p.group?.key ?? p.source.canonicalKey));
+    if (exactKeys.size === 1) {
+      const winner = exactPairs.find(({ c }) => c.kind === "workOrder" || c.kind === "onlineOrder")?.c ?? exactPairs[0]!.c;
+      return toSourceRef(winner);
     }
     if (lookup.namespace === "NUMERIC") {
       const systemPairs = livePairs.filter(({ c }) => c.kind !== "consignment");
-      const systemKeys = new Set(systemPairs.map(({ p }) => p.group?.key ?? p.source.canonicalKey));
+      const exactSystemPairs = systemPairs.filter(({ c }) => c.exact);
+      const effectiveSystemPairs = exactSystemPairs.length > 0 ? exactSystemPairs : systemPairs;
+      const systemKeys = new Set(effectiveSystemPairs.map(({ p }) => p.group?.key ?? p.source.canonicalKey));
       if (systemKeys.size === 1) {
-        return systemPairs.find(({ c }) => c.kind === "workOrder" || c.kind === "onlineOrder")?.c ?? systemPairs[0]!.c;
+        const winner = effectiveSystemPairs.find(({ c }) => c.kind === "workOrder" || c.kind === "onlineOrder")?.c ?? effectiveSystemPairs[0]!.c;
+        return toSourceRef(winner);
       }
     }
   }
@@ -301,11 +566,11 @@ export async function resolveWorkflowSourceTx(
       "الرقم يطابق مستندات مختلفة؛ امسح الباركود الكامل مع بادئة النوع",
       "CONFLICT",
     );
-  return (
+  const picked =
     candidates.find(
       (c) => c.kind === "workOrder" || c.kind === "onlineOrder",
-    ) ?? candidates[0]!
-  );
+    ) ?? candidates[0]!;
+  return toSourceRef(picked);
 }
 
 export async function currentWorkflowActorTx(
@@ -1205,12 +1470,22 @@ export async function loadWorkflowPreviewTx(
       (online
         ? online.deliveryFree
           ? online.deliveryWaivedAmount
-          : online.shippingCost
+          : money(online.deliveryWaivedAmount ?? "0").gt(0)
+            ? workflowMoney(
+                money(online.shippingCost ?? "0").plus(
+                  money(online.deliveryWaivedAmount ?? "0"),
+                ),
+              )
+            : online.shippingCost
         : undefined) ??
       (invoice?.deliveryFree && money(invoice.deliveryWaivedAmount ?? "0").gt(0)
         ? invoice.deliveryWaivedAmount
         : money(invoice?.deliveryFee ?? "0").gt(0)
-          ? invoice?.deliveryFee
+          ? workflowMoney(
+              money(invoice?.deliveryFee ?? "0").plus(
+                money(invoice?.deliveryWaivedAmount ?? "0"),
+              ),
+            )
           : invoice?.hasDelivery && money(invoice.plannedDeliveryFee ?? "0").gt(0)
             ? invoice.plannedDeliveryFee
             : undefined) ??
@@ -1221,7 +1496,11 @@ export async function loadWorkflowPreviewTx(
       cn?.feeCollection ??
       execution?.feeCollection ??
       request?.feeCollection ??
-      (online ? (online.deliveryFree ? "SHOP" : "COURIER") : undefined) ??
+      (online
+        ? online.deliveryFree || money(online.deliveryWaivedAmount ?? "0").gt(0)
+          ? "SHOP"
+          : "COURIER"
+        : undefined) ??
       (invoice?.deliveryFree && held.isZero() ? "SHOP" : undefined) ??
       (held.gt(0) ? "COUNTER" : undefined) ??
       (invoice?.hasDelivery ? invoice.deliveryFeeCollection : undefined) ??
@@ -2247,6 +2526,11 @@ export async function loadWorkflowPreviewTx(
         order?.deliveryAddress ??
         invoice?.deliveryAddress ??
         customer?.address ??
+        null,
+      governorate:
+        cn?.governorate ??
+        online?.governorate ??
+        invoice?.deliveryGovernorate ??
         null,
     },
     money: moneyView,

@@ -365,7 +365,8 @@ export async function plSnapshot(
         CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'WO-RETRO-COGS:%:LOSS' THEN ae.cost ELSE 0 END), 0) AS CHAR) AS woRetroLossOffset,
         CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'PURCHRET_LANDED:%' THEN ae.cost ELSE 0 END), 0) AS CHAR) AS purchRetLanded,
         CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'RETURN' AND ae.supplierId IS NOT NULL THEN ae.profit ELSE 0 END), 0) AS CHAR) AS purchRetPriceVar,
-        CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'ASSET_DISP_PL:%' THEN ae.revenue ELSE 0 END), 0) AS CHAR) AS assetDispPl,
+        CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'ADJUST' AND (ae.dedupeKey LIKE 'ASSET_DISP_PL:%' OR ae.dedupeKey LIKE 'ASSET_DISP_REV_PL:%') THEN ae.revenue ELSE 0 END), 0) AS CHAR) AS assetDispPl,
+        CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'ADJUST' AND (ae.dedupeKey LIKE 'PROD_LABOR:%' OR ae.dedupeKey LIKE 'PROD_LABOR_REV:%') THEN ae.amount ELSE 0 END), 0) AS CHAR) AS prodLaborAbsorption,
         CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'ADJUST' AND (ae.dedupeKey LIKE 'DEPR:%' OR ae.dedupeKey LIKE 'DEPR_ADJ:%') THEN ae.cost ELSE 0 END), 0) AS CHAR) AS depreciation,
         CAST(COALESCE(SUM(CASE WHEN ae.entryType IN ('DELIVERY_FEE', 'DELIVERY_WRITEOFF') THEN ae.cost ELSE 0 END), 0) AS CHAR) AS deliveryCost,
         CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'EXCHANGE_FEE' THEN ae.cost ELSE 0 END), 0) AS CHAR) AS exchangeFee,
@@ -375,6 +376,16 @@ export async function plSnapshot(
         CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'ADJUST' AND (ae.dedupeKey LIKE 'REVAL:%' OR ae.dedupeKey LIKE 'COST_REVAL:%') THEN ae.profit ELSE 0 END), 0) AS CHAR) AS revalProfit,
         CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'GIFT_OUT' THEN ae.cost ELSE 0 END), 0) AS CHAR) AS giftCost,
         CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'DIGITAL_WRITEOFF' THEN ae.cost ELSE 0 END), 0) AS CHAR) AS digitalWriteoff,
+        CAST(COALESCE(SUM(CASE
+          WHEN ae.entryType = 'DIGITAL_WALLET_ADJUSTMENT'
+            AND ae.notes LIKE 'تعديل رصيد محفظة (IN)%'
+          THEN ABS(ae.amount)
+          ELSE 0 END), 0) AS CHAR) AS digitalWalletAdjGain,
+        CAST(COALESCE(SUM(CASE
+          WHEN ae.entryType = 'DIGITAL_WALLET_ADJUSTMENT'
+            AND (ae.notes IS NULL OR ae.notes NOT LIKE 'تعديل رصيد محفظة (IN)%')
+          THEN ABS(ae.amount)
+          ELSE 0 END), 0) AS CHAR) AS digitalWalletAdjLoss,
         CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'ADJUST' AND (ae.dedupeKey LIKE 'SADAQAH_ACCRUAL:%' OR ae.dedupeKey LIKE 'SADAQAH_REVERSAL:%') THEN ae.cost ELSE 0 END), 0) AS CHAR) AS sadaqahCost,
         CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'AFTERCARE_ISSUE:%' THEN ae.cost ELSE 0 END), 0) AS CHAR) AS aftercareQualityCost,
         CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_COST:%' THEN ae.cost ELSE 0 END), 0) AS CHAR) AS fulfillmentExternalCost,
@@ -609,6 +620,8 @@ export async function plSnapshot(
   const revalRow = { amount: String(aeSummary.revalProfit ?? "0") };
   const gf = { amount: String(aeSummary.giftCost ?? "0") };
   const digitalWriteoff = { amount: String(aeSummary.digitalWriteoff ?? "0") };
+  const digitalWalletAdjGain = money(String(aeSummary.digitalWalletAdjGain ?? "0"));
+  const digitalWalletAdjLoss = money(String(aeSummary.digitalWalletAdjLoss ?? "0"));
   const sadaqahRow = { amount: String(aeSummary.sadaqahCost ?? "0") };
   const fulfillmentCostRows = [
     ...(money(String(aeSummary.aftercareQualityCost ?? "0")).isZero()
@@ -706,6 +719,7 @@ export async function plSnapshot(
   const revenue = money(rc.revenue ?? 0)
     .plus(custodyRecoveryNetRevenue)
     .plus(eosOffsetNetRevenue)
+    .plus(digitalWalletAdjGain)
     .plus(voucherActivity.revenue)
     .plus(manualRevenue);
   const cogs = money(rc.cogs ?? 0)
@@ -809,6 +823,7 @@ export async function plSnapshot(
   }
 
   const payroll = money(pr.amount ?? 0);
+  const prodLaborAbsorption = money(String(aeSummary.prodLaborAbsorption ?? "0"));
   // العكس في فترة لاحقة يجب أن يظهر كتخفيض مصروف، لا أن يختفي لأن صافي الفترة سالب.
   if (!payroll.isZero()) {
     expenseLines.push({
@@ -817,6 +832,15 @@ export async function plSnapshot(
       amount: toDbMoney(payroll),
     });
     totalExpenses = totalExpenses.add(payroll);
+  }
+  if (!prodLaborAbsorption.isZero()) {
+    const netLaborOffset = prodLaborAbsorption.neg();
+    expenseLines.push({
+      key: "PRODUCTION_LABOR_ABSORPTION",
+      label: "رسملة عمالة الإنتاج المحوّلة للمخزون",
+      amount: toDbMoney(netLaborOffset),
+    });
+    totalExpenses = totalExpenses.add(netLaborOffset);
   }
 
   if (!payrollReceivableWaiverAmt.isZero()) {
@@ -931,6 +955,15 @@ export async function plSnapshot(
       amount: toDbMoney(digitalWriteoffExpense),
     });
     totalExpenses = totalExpenses.add(digitalWriteoffExpense);
+  }
+
+  if (!digitalWalletAdjLoss.isZero()) {
+    expenseLines.push({
+      key: "DIGITAL_WALLET_ADJUSTMENT_LOSS",
+      label: "خسائر تسوية محافظ البطاقات الرقمية",
+      amount: toDbMoney(digitalWalletAdjLoss),
+    });
+    totalExpenses = totalExpenses.add(digitalWalletAdjLoss);
   }
 
   const sadaqahExpense = money(sadaqahRow.amount ?? 0);

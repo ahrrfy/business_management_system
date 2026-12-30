@@ -1,8 +1,8 @@
 import type { CheckoutChargesResult } from "@shared/checkoutCharges";
 import { formatPaymentMethodLabelAr } from "@shared/tenderBreakdown";
 import { D } from "@/lib/money";
-import { fmtDate } from "@/lib/date";
-import { fmt } from "@/lib/printing/brand";
+import { fmtBaghdadDateTime } from "@/lib/date";
+import { CO, fmt } from "@/lib/printing/brand";
 import {
   printDoc,
   type PrintDoc,
@@ -11,12 +11,19 @@ import {
 } from "@/lib/printing/print";
 import { formatArabicMoneyWords } from "@/lib/printing/tafqit";
 
+export interface CheckoutReceiptContext {
+  cashierName?: string | null;
+  branchName?: string | null;
+  shiftId?: number | string | null;
+  customerName?: string | null;
+}
+
 function formatShortRecoveryRef(rawToken: string): string {
   const trimmed = rawToken.trim();
   if (!trimmed) return "—";
   if (/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(trimmed) || trimmed.length > 16) {
     const alnum = trimmed.replace(/[^A-Za-z0-9]/g, "").slice(0, 8).toUpperCase();
-    return `REF-${alnum || "0000"}`;
+    return `مرجع-${alnum || "0000"}`;
   }
   return trimmed;
 }
@@ -37,6 +44,7 @@ function allocationKindLabelAr(kind: string): string {
 export function buildCheckoutAllocationReceiptDoc(
   result: CheckoutChargesResult,
   recoveryToken: string,
+  context?: CheckoutReceiptContext,
 ): PrintDoc {
   const chargeIds = Array.from(
     new Set(result.chargeAllocations.map((row) => row.chargeId)),
@@ -62,7 +70,11 @@ export function buildCheckoutAllocationReceiptDoc(
     meta: [
       `رقم السند: ${docNum}`,
       shortRef !== docNum ? `المرجع المختصر: ${shortRef}` : "",
-      `وقت القبض: ${fmtDate(new Date())}`,
+      `وقت القبض: ${fmtBaghdadDateTime(new Date())}`,
+      context?.customerName ? `العميل: ${context.customerName}` : "",
+      context?.branchName ? `الفرع: ${context.branchName}` : "",
+      context?.cashierName ? `أمين الصندوق: ${context.cashierName}` : "",
+      context?.shiftId != null ? `الوردية: #${context.shiftId}` : "",
     ].filter(Boolean),
     columns: ["التخصيص", "الوسيلة", "المبلغ"],
     rows: result.checkoutReceipts.map((row) => [
@@ -83,7 +95,7 @@ export function buildCheckoutAllocationReceiptDoc(
         emphasize: true,
       },
     ],
-    footer: "شكراً لتعاملكم مع المكتبة العربية.",
+    footer: CO.footer,
     barcodeSet: /^[\x20-\x7E]+$/.test(docNum)
       ? {
           barcode128: docNum,
@@ -98,6 +110,7 @@ export function printCheckoutAllocationReceipt(
   result: CheckoutChargesResult,
   recoveryToken: string,
   options?: PrintWindowOptions,
+  context?: CheckoutReceiptContext,
 ): Promise<PrintResult> {
-  return printDoc(buildCheckoutAllocationReceiptDoc(result, recoveryToken), options);
+  return printDoc(buildCheckoutAllocationReceiptDoc(result, recoveryToken, context), options);
 }

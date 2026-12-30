@@ -258,6 +258,7 @@ export function buildReceptionCheckoutPayload({
           recipientName: effectiveOrderDelivery.recipientName || undefined,
           recipientPhone: effectiveOrderDelivery.recipientPhone || undefined,
           address: effectiveOrderDelivery.address || undefined,
+          governorate: effectiveOrderDelivery.governorate?.trim() || undefined,
           externalTrackingRef:
             effectiveOrderDelivery.externalTrackingRef?.trim() || undefined,
         }

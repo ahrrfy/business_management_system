@@ -11,7 +11,7 @@
 // وأقدم أمر شراء لكل مورد ⇒ لا نكرّر منطق التعمير. لا يمسّ الدفتر ولا الأموال — سجلّ فعلٍ يوميّ فقط.
 import { TRPCError } from "@trpc/server";
 import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
-import { apReminders, suppliers, purchaseOrders } from "../../drizzle/schema";
+import { accountingEntries, apReminders, fixedAssets, suppliers, purchaseOrders } from "../../drizzle/schema";
 import { requireDb } from "./tx";
 import { getAPAging, parseSupplierPaymentTermsDays } from "./reports/apAging";
 import { money, toDbMoney } from "./money";
@@ -180,21 +180,44 @@ export interface LogReminderInput {
   sentVia?: "MANUAL" | "API";
 }
 
-/** حماية IDOR: المورد «يخصّ الفرع» إن كان له أمر شراء ملتزَم (CONFIRMED/RECEIVED) في هذا الفرع. */
+/** حماية IDOR: المورد «يخصّ الفرع» إن كان له أمر شراء ملتزَم أو حركة محاسبية/أصل ثابت في هذا الفرع. */
 async function assertSupplierHasBranchPO(supplierId: number, branchId: number): Promise<void> {
   const db = requireDb();
-  const rows = await db
-    .select({ id: purchaseOrders.id })
-    .from(purchaseOrders)
-    .where(
-      and(
-        eq(purchaseOrders.supplierId, supplierId),
-        eq(purchaseOrders.branchId, branchId),
-        inArray(purchaseOrders.status, ["CONFIRMED", "RECEIVED"]),
-      ),
-    )
-    .limit(1);
-  if (rows.length === 0) {
+  const [poRow, aeRow, assetRow] = await Promise.all([
+    db
+      .select({ id: purchaseOrders.id })
+      .from(purchaseOrders)
+      .where(
+        and(
+          eq(purchaseOrders.supplierId, supplierId),
+          eq(purchaseOrders.branchId, branchId),
+          inArray(purchaseOrders.status, ["CONFIRMED", "RECEIVED"]),
+        ),
+      )
+      .limit(1),
+    db
+      .select({ id: accountingEntries.id })
+      .from(accountingEntries)
+      .where(
+        and(
+          eq(accountingEntries.supplierId, supplierId),
+          eq(accountingEntries.branchId, branchId),
+          inArray(accountingEntries.entryType, ["OPENING", "PURCHASE", "ADJUST", "RETURN"]),
+        ),
+      )
+      .limit(1),
+    db
+      .select({ id: fixedAssets.id })
+      .from(fixedAssets)
+      .where(
+        and(
+          eq(fixedAssets.supplierId, supplierId),
+          eq(fixedAssets.branchId, branchId),
+        ),
+      )
+      .limit(1),
+  ]);
+  if (poRow.length === 0 && aeRow.length === 0 && assetRow.length === 0) {
     throw new TRPCError({ code: "NOT_FOUND", message: "لا أوامر شراء لهذا المورد في فرعك — لا يجوز تسجيل تذكير عنه." });
   }
 }

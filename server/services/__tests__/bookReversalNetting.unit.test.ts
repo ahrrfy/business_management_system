@@ -140,7 +140,7 @@ describe("Same-bucket book reversal netting across 4 reversal families", () => {
     expect(netted.map((r) => r.id)).toEqual([501, 502]);
   });
 
-  it("emits SQL netting clauses covering CORR-REV, CANCEL-VCH, CANCEL-EXP, and CD-CANCEL", () => {
+  it("emits SQL netting clauses covering CORR-REV, CANCEL-VCH, CANCEL-EXP, CD-CANCEL, and REV-* remittance reversals", () => {
     const dialect = new MySqlDialect();
     const sqlText = dialect.sqlToQuery(
       notNettedSaleCorrectionReversalRawSql("r", "CASH_EVENT_DAY"),
@@ -149,5 +149,116 @@ describe("Same-bucket book reversal netting across 4 reversal families", () => {
     expect(sqlText).toContain("CANCEL-VCH-%");
     expect(sqlText).toContain("CANCEL-EXP-%");
     expect(sqlText).toContain("CD-CANCEL-%");
+    expect(sqlText).toContain("REMIT_REVERSAL:%");
+    expect(sqlText).toContain("REV-%");
+    expect(sqlText).toContain("LOCATE('(#', r.description)");
+    expect(sqlText).toContain("LOCATE('(#', remit_rev.description)");
+  });
+
+  it("R3-24/NEW-11: nets 1-to-1 same-shift REV-* delivery remittance reversal pairs (CASH & CARD, internalNote & historical description with secondary (#...) in reason)", () => {
+    const rows: NettableShiftReceiptRow[] = [
+      // Real remittance IN that was NOT reversed (must remain)
+      {
+        id: 600,
+        direction: "IN",
+        amount: "18000.00",
+        shiftId: 9,
+        cashBucket: "DRAWER",
+        paymentMethod: "CASH",
+        status: "COMPLETED",
+        referenceNumber: "DR-1-0099",
+      },
+      // Reversed remittance IN leg + compensating REV-* OUT leg (internalNote marker)
+      {
+        id: 601,
+        direction: "IN",
+        amount: "20000.00",
+        shiftId: 9,
+        cashBucket: "DRAWER",
+        paymentMethod: "CASH",
+        status: "REVERSED",
+        referenceNumber: "DR-1-0100",
+      },
+      {
+        id: 602,
+        direction: "OUT",
+        amount: "20000.00",
+        shiftId: 9,
+        cashBucket: "DRAWER",
+        paymentMethod: "CASH",
+        status: "COMPLETED",
+        referenceNumber: "REV-DR-1-0100",
+        internalNote: "REMIT_REVERSAL:44:601",
+      },
+      // Reversed remittance fee-deduction OUT leg + compensating REV-* IN leg (historical description fallback + secondary (#999) in reason)
+      {
+        id: 603,
+        direction: "OUT",
+        amount: "5000.00",
+        shiftId: 9,
+        cashBucket: "DRAWER",
+        paymentMethod: "CASH",
+        status: "REVERSED",
+        referenceNumber: "DR-1-0100",
+      },
+      {
+        id: 604,
+        direction: "IN",
+        amount: "5000.00",
+        shiftId: 9,
+        cashBucket: "DRAWER",
+        paymentMethod: "CASH",
+        status: "COMPLETED",
+        referenceNumber: "REV-DR-1-0100",
+        description: "عكس إيصال توريد DR-1-0100 (#603) — خطأ مرجعي (#999)",
+      },
+      // Unreversed COMPLETED receipt pointed to by bogus REV-* (must NOT be netted because requireReversedStatus=true)
+      {
+        id: 605,
+        direction: "IN",
+        amount: "7000.00",
+        shiftId: 9,
+        cashBucket: "DRAWER",
+        paymentMethod: "CASH",
+        status: "COMPLETED",
+        referenceNumber: "DR-1-0101",
+      },
+      {
+        id: 606,
+        direction: "OUT",
+        amount: "7000.00",
+        shiftId: 9,
+        cashBucket: "DRAWER",
+        paymentMethod: "CASH",
+        status: "COMPLETED",
+        referenceNumber: "REV-DR-1-0101",
+        internalNote: "REMIT_REVERSAL:45:605",
+      },
+      // Same-shift CARD remittance IN + REV-* CARD OUT preserving shiftId=9 and cashBucket=null
+      {
+        id: 607,
+        direction: "IN",
+        amount: "32000.00",
+        shiftId: 9,
+        cashBucket: null,
+        paymentMethod: "CARD",
+        status: "REVERSED",
+        referenceNumber: "DR-1-0102",
+      },
+      {
+        id: 608,
+        direction: "OUT",
+        amount: "32000.00",
+        shiftId: 9,
+        cashBucket: null,
+        paymentMethod: "CARD",
+        status: "COMPLETED",
+        referenceNumber: "REV-DR-1-0102",
+        internalNote: "REMIT_REVERSAL:46:607",
+      },
+    ];
+
+    const netted = filterNettedSameBucketCorrectionReceipts(rows);
+    expect(netted.map((r) => r.id)).toEqual([600, 605, 606]);
   });
 });

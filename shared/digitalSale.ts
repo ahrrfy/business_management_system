@@ -96,7 +96,8 @@ export interface DigitalCheckoutSnapshot {
   noAdmissionClosed?: { reason: string; confirmedNoPaymentBy: number; closedAt: string };
   /** Server-only: pre-execution cancellation of an admitted intent before any card issuance or external capture. */
   cancelledWithoutExecution?: { by: number; at: string; reason: string | null };
-  captureRecovery?: { postingShiftId: number; cashCustodyReceiptId?: number; reason: string; requestedBy: number };
+  captureRecovery?: { postingShiftId?: number | null; cashCustodyReceiptId?: number; reason: string; requestedBy: number };
+  releasedToReview?: { by: number; at: string; reason?: string | null };
   unadmittedCapture?: { deviceId: string; reason: string; command: Record<string, unknown> };
   customerId: number | null;
   priceTier: "RETAIL" | "WHOLESALE" | "GOVERNMENT";

@@ -108,6 +108,7 @@ export async function listPlans(filter: ListPlansFilter) {
     const aggMap = new Map(
       planIds.map((id) => {
         const lines = pageLines.filter((line) => line.planId === id);
+        const activeLines = lines.filter((line) => line.status !== "CANCELLED");
         const paidAmount = toDbMoney(
           lines.reduce(
             (sum, line) => sum.plus(views.get(line.id)!.paidAmount),
@@ -123,8 +124,8 @@ export async function listPlans(filter: ListPlansFilter) {
         return [
           id,
           {
-            totalLines: lines.length,
-            paidLines: lines.filter((line) =>
+            totalLines: activeLines.length,
+            paidLines: activeLines.filter((line) =>
               money(views.get(line.id)!.remainingAmount).eq(0),
             ).length,
             paidAmount,
@@ -133,7 +134,7 @@ export async function listPlans(filter: ListPlansFilter) {
               (line) => views.get(line.id)!.reconciliationRequired,
             ),
             nextDueDate:
-              lines
+              activeLines
                 .filter((line) =>
                   money(views.get(line.id)!.remainingAmount).gt(0),
                 )
@@ -264,7 +265,7 @@ export async function dueSoon(filter: {
     const horizon = toDateStr(new Date(Date.now() + days * 86_400_000));
 
     const wheres = [
-      eq(installmentLines.status, "PENDING"),
+      inArray(installmentLines.status, ["PENDING", "BOUNCED"]),
       eq(installmentPlans.status, "ACTIVE"),
       lte(installmentLines.dueDate, horizon),
     ];

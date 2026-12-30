@@ -66,6 +66,7 @@ import { findIdempotentRefId, recordIdempotencyKey } from "../idempotency";
 import { adjustCustomerBalance, postEntry } from "../ledgerService";
 import { money, round2, toDbMoney } from "../money";
 import { returnSaleInTx } from "../returnService";
+import { verifiedLedgerFeeDue } from "../delivery/fees";
 import { lockEconomicInventoryScope, readEconomicVariant } from "../inventory/economicOwnership";
 import { getBundleDefinitions, bundleDefinitionsFingerprint } from "../bundleService";
 import { discoverServiceRecipeDefinitions, serviceRecipeDefinitionsFingerprint } from "../serviceRecipeConsumption";
@@ -375,12 +376,14 @@ export async function correctSaleInTx(
     )[0];
     if (!invPreview) throw new TRPCError({ code: "NOT_FOUND", message: "الفاتورة غير موجودة",
       });
+    const isCompanyWideAdmin = actor.role === "admin" || actor.isOwner === true;
     if (
-      (actor.role !== "admin" && Number(invPreview.branchId) !== Number(actor.branchId)) ||
-      (currentOperationalAuthority != null && (
-        currentOperationalAuthority.branchId == null ||
-        Number(invPreview.branchId) !== Number(currentOperationalAuthority.branchId)
-      ))
+      !isCompanyWideAdmin &&
+      (Number(invPreview.branchId) !== Number(actor.branchId) ||
+        (currentOperationalAuthority != null && (
+          currentOperationalAuthority.branchId == null ||
+          Number(invPreview.branchId) !== Number(currentOperationalAuthority.branchId)
+        )))
     ) {
       throw new TRPCError({
         code: "FORBIDDEN",
@@ -660,7 +663,7 @@ export async function correctSaleInTx(
       eq(receipts.direction, "IN"),
       eq(receipts.status, "COMPLETED"),
       eq(receipts.approvalStatus, "APPROVED"),
-      sql`NOT EXISTS (SELECT 1 FROM accountingEntries ae WHERE ae.receiptId = ${receipts.id} AND ae.entryType = 'DELIVERY_FEE_HELD')`,
+      sql`NOT EXISTS (SELECT 1 FROM accountingEntries ae WHERE ae.receiptId = ${receipts.id} AND ae.entryType IN ('DELIVERY_FEE_HELD', 'DELIVERY_FEE'))`,
       sql`NOT EXISTS (SELECT 1 FROM fulfillmentChargePayments fcp WHERE fcp.receiptId = ${receipts.id})`,
     ),
       ).for("update");
@@ -673,7 +676,7 @@ export async function correctSaleInTx(
         eq(receipts.invoiceId, input.originalInvoiceId), eq(receipts.direction, "OUT"),
         eq(receipts.status, "COMPLETED"), eq(receipts.approvalStatus, "APPROVED"),
         sql`(${receipts.internalNote} IS NULL OR ${receipts.internalNote} NOT LIKE 'SALE_CORRECTION_REVERSAL:%')`,
-        sql`NOT EXISTS (SELECT 1 FROM accountingEntries ae WHERE ae.receiptId=${receipts.id} AND ae.entryType='DELIVERY_FEE_HELD')`,
+        sql`NOT EXISTS (SELECT 1 FROM accountingEntries ae WHERE ae.receiptId=${receipts.id} AND ae.entryType IN ('DELIVERY_FEE_HELD', 'DELIVERY_FEE'))`,
         sql`NOT EXISTS (SELECT 1 FROM fulfillmentChargePayments fcp WHERE fcp.receiptId = ${receipts.id})`,
       )).for("update");
     const refundAllocation = allocateCorrectionRefunds(
@@ -1012,8 +1015,20 @@ export async function correctSaleInTx(
       deliveryAmendment && deliveryAmendment.cn.status !== "CANCELLED"
         ? deliveryAmendment.cn
         : null;
+    const preserveManualShopFree =
+      !isAutoFreeShippingPromo &&
+      inv.freeShippingPromotionId == null &&
+      inv.deliveryFree === true &&
+      (inv.deliveryFeeCollection === "SHOP" ||
+        activeAmendedCn?.feeCollection === "SHOP") &&
+      input.deliveryFree !== false;
+    const effectiveRepostDeliveryFree = isAutoFreeShippingPromo
+      ? false
+      : input.deliveryFree === true || preserveManualShopFree;
     const baselineAmendedFeeCollection = activeAmendedCn
-      ? ((activeAmendedCn.feeCollection === "SHOP" && inv.deliveryFree
+      ? ((activeAmendedCn.feeCollection === "SHOP" &&
+        inv.deliveryFree &&
+        !preserveManualShopFree
           ? "COURIER"
           : activeAmendedCn.feeCollection) as
           | "COURIER"
@@ -1029,6 +1044,9 @@ export async function correctSaleInTx(
         leg.reference ??
         null,
     }));
+    const repostActor = preserveManualShopFree
+      ? { ...actor, canWaiveShipping: true }
+      : actor;
     const repost = await createSaleInTx(tx, {
       branchId: Number(inv.branchId),
       trackingNumber: inheritedTrackingNumber,
@@ -1042,10 +1060,10 @@ export async function correctSaleInTx(
       lines: input.lines,
       invoiceDiscount: input.invoiceDiscount ?? null,
       deliveryFee: input.deliveryFee ?? null,
-      deliveryFree: isAutoFreeShippingPromo ? false : input.deliveryFree === true,
+      deliveryFree: effectiveRepostDeliveryFree,
       deliveryWaivedAmount:
-        !isAutoFreeShippingPromo && input.deliveryFree
-          ? (input.deliveryWaivedAmount ?? null)
+        !isAutoFreeShippingPromo && effectiveRepostDeliveryFree
+          ? (input.deliveryWaivedAmount ?? inv.deliveryWaivedAmount ?? null)
           : null,
       freeShippingPromotionId:
         !isAutoFreeShippingPromo && input.deliveryFree === true && inv.deliveryFree
@@ -1057,7 +1075,11 @@ export async function correctSaleInTx(
               partyId: Number(activeAmendedCn.partyId),
               fee: String(activeAmendedCn.deliveryFee ?? "0"),
               feeCollection: baselineAmendedFeeCollection,
-            },
+              governorate:
+                inv.deliveryGovernorate ?? activeAmendedCn.governorate ?? null,
+            } as NonNullable<
+              Parameters<typeof createSaleInTx>[1]["externalDeliveryContext"]
+            >,
           }
         : {}),
       taxRatePercent: input.taxRatePercent ?? null,
@@ -1100,7 +1122,7 @@ export async function correctSaleInTx(
         : undefined,
       priceOverrideApproved: input.priceOverrideApproved,
       clientRequestId: correctionReqId,
-    }, actor,
+    }, repostActor,
     );
     const newId = repost.invoiceId;
     // نقل أمانة أجرة التوصيل (DELIVERY_FEE_HELD) للفاتورة المصحّحة مع حفظ رقم المرجع الأصلي غير القابل للتعديل.
@@ -1111,7 +1133,7 @@ export async function correctSaleInTx(
         .where(
           and(
             eq(receipts.invoiceId, input.originalInvoiceId),
-            sql`EXISTS (SELECT 1 FROM accountingEntries ae WHERE ae.receiptId = ${receipts.id} AND ae.entryType = 'DELIVERY_FEE_HELD')`,
+            sql`EXISTS (SELECT 1 FROM accountingEntries ae WHERE ae.receiptId = ${receipts.id} AND ae.entryType IN ('DELIVERY_FEE_HELD', 'DELIVERY_FEE'))`,
           ),
         );
       await tx
@@ -1120,7 +1142,7 @@ export async function correctSaleInTx(
         .where(
           and(
             eq(accountingEntries.invoiceId, input.originalInvoiceId),
-            eq(accountingEntries.entryType, "DELIVERY_FEE_HELD"),
+            inArray(accountingEntries.entryType, ["DELIVERY_FEE_HELD", "DELIVERY_FEE"]),
           ),
         );
     }
@@ -1339,8 +1361,29 @@ export async function correctSaleInTx(
     );
     await tx.update(invoices).set({ paymentMethod: displayedPaymentMethod }).where(eq(invoices.id, newId));
 
-    // ── ٨) ربط الفاتورتين (نسب التصحيح ثنائية الاتجاه) ──
-    await tx.update(invoices).set({ correctionOfInvoiceId: input.originalInvoiceId }).where(eq(invoices.id, newId));
+    // ── ٨) ربط الفاتورتين (نسب التصحيح ثنائية الاتجاه) + وراثة خطة ومحافظة التوصيل ──
+    const inheritedDeliveryGovernorate =
+      inv.deliveryGovernorate ?? deliveryAmendment?.cn.governorate ?? null;
+    await tx
+      .update(invoices)
+      .set({
+        correctionOfInvoiceId: input.originalInvoiceId,
+        ...(inv.hasDelivery || deliveryAmendment
+          ? {
+              hasDelivery: true,
+              deliveryAddress:
+                inv.deliveryAddress ?? deliveryAmendment?.cn.deliveryAddress ?? null,
+              deliveryPhone:
+                inv.deliveryPhone ?? deliveryAmendment?.cn.recipientPhone ?? null,
+              deliveryGovernorate: inheritedDeliveryGovernorate,
+              plannedDeliveryFee:
+                inv.plannedDeliveryFee ?? deliveryAmendment?.cn.deliveryFee ?? null,
+              deliveryFeeCollection:
+                inv.deliveryFeeCollection ?? deliveryAmendment?.cn.feeCollection ?? null,
+            }
+          : {}),
+      })
+      .where(eq(invoices.id, newId));
     await tx.update(invoices).set({ correctedByInvoiceId: newId }).where(eq(invoices.id, input.originalInvoiceId));
 
     if (inv.sourceType === "ONLINE") {
@@ -1734,6 +1777,7 @@ export async function correctSaleInTx(
         !["DELIVERED", "PARTIAL", "RETURNED", "CANCELLED"].includes(
           deliveryAmendment.cn.status,
         ) &&
+        deliveryAmendment.cn.parcelStatus !== "DELIVERED" &&
         deliveryAmendment.cn.feeCollection !== "COUNTER"
       ) {
         const [newDeliveryRow] = await tx
@@ -1741,10 +1785,16 @@ export async function correctSaleInTx(
           .from(invoices)
           .where(eq(invoices.id, newId))
           .limit(1);
+        const existingEarnedFeeDue = await verifiedLedgerFeeDue(tx, {
+          id: Number(deliveryAmendment.cn.id),
+          partyId: Number(deliveryAmendment.cn.partyId),
+          branchId: Number(deliveryAmendment.cn.branchId),
+        });
         if (
           !newDeliveryRow?.deliveryFree &&
           inv.deliveryFree &&
-          deliveryAmendment.cn.feeCollection === "SHOP"
+          deliveryAmendment.cn.feeCollection === "SHOP" &&
+          existingEarnedFeeDue.isZero()
         ) {
           await reverseAutoOffsetShopDeliveryFeeTx(tx, {
             consignmentId: Number(deliveryAmendment.cn.id),

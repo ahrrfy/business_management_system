@@ -1163,4 +1163,37 @@ describe("reception draft transition races", () => {
       expect(parsedLocal.cart[2]?.recipeSelections).toEqual(poisonedSelections);
     }
   });
+
+  it("preserves structured orderDelivery.governorate across workspace serialization and parseReceptionWorkspaceSnapshot", () => {
+    const now = Date.now();
+    const snap = createReceptionLocalSnapshot(
+      {
+        ...localInput(),
+        cart: [],
+        orderDelivery: {
+          partyId: 2,
+          partyName: "شركة البرق",
+          fee: "8000.00",
+          feeCollection: "COURIER",
+          recipientName: "أحمد",
+          recipientPhone: "07801234567",
+          address: "العشار",
+          governorate: "basra",
+          externalTrackingRef: "0468286",
+        },
+      },
+      now,
+    );
+    const raw = serializeReceptionWorkspaceSnapshot(snap);
+    const restored = parseReceptionWorkspaceSnapshot(raw, now + 1000);
+    expect(restored?.kind).toBe("LOCAL");
+    if (restored?.kind === "LOCAL") {
+      expect(restored.orderDelivery).toMatchObject({
+        governorate: "basra",
+        address: "العشار",
+        fee: "8000.00",
+        externalTrackingRef: "0468286",
+      });
+    }
+  });
 });

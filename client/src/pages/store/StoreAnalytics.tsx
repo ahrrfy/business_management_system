@@ -4,7 +4,9 @@
  * قُمع الحالات + أعلى المنتجات + التوزيع الجغرافيّ. إيرادٌ فقط — بلا تكلفة/ربح (خطّ §٦).
  */
 import { useMemo, useState } from "react";
-import { BarChart3, Eye, Loader2, MapPin, MousePointerClick, PackageCheck, ShoppingBag, ShoppingCart, TrendingUp, Trophy, XCircle } from "lucide-react";
+import { BarChart3, Eye, Loader2, MapPin, MousePointerClick, PackageCheck, Printer, ShoppingBag, ShoppingCart, TrendingUp, Trophy, XCircle } from "lucide-react";
+import { printReportDoc } from "@/lib/printing/reportDoc";
+import { notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
 import { Card, CardContent } from "@/components/ui/card";
 import { fmt, fmtInt, formatQuantity } from "@/lib/money";
@@ -61,6 +63,47 @@ export default function StoreAnalytics() {
               {p.label}
             </button>
           ))}
+          <button
+            type="button"
+            disabled={!d}
+            onClick={() => {
+              if (!d) return;
+              const ok = printReportDoc({
+                title: "تقرير تحليلات المتجر الإلكتروني",
+                headerExtra: [
+                  { label: "الفترة", value: `${range.fromYmd} — ${range.toYmd}` },
+                  { label: "إجمالي الطلبات", value: fmtInt(d.kpis.totalOrders) },
+                ],
+                meta: [
+                  {
+                    title: "مؤشّرات الأداء",
+                    fields: [
+                      { label: "قيمة الطلبات", value: `${fmt(d.kpis.revenue)} د.ع` },
+                      { label: "الطلبات المُسلّمة", value: `${fmt(d.kpis.deliveredRevenue)} د.ع` },
+                      { label: "متوسط الطلب", value: `${fmt(d.kpis.aov)} د.ع` },
+                      { label: "نسبة التسليم", value: pct(d.kpis.fulfillmentRate) },
+                      { label: "نسبة الإلغاء", value: pct(d.kpis.cancellationRate) },
+                    ],
+                  },
+                ],
+                columns: [
+                  { key: "name", label: "المنتج الأكثر مبيعاً" },
+                  { key: "qty", label: "الكمية", align: "center", numeric: true },
+                  { key: "revenue", label: "الإيراد", align: "left", numeric: true },
+                ],
+                rows: d.topProducts.map((p) => ({
+                  name: p.name,
+                  qty: formatQuantity(p.qty),
+                  revenue: fmt(p.revenue),
+                })),
+                emptyText: "لا بيانات مبيعات في هذه الفترة.",
+              });
+              if (!ok) notify.err("تعذّر فتح نافذة الطباعة — تحقّق من مانع النوافذ المنبثقة");
+            }}
+            className="inline-flex items-center gap-1 rounded-full border border-border/75 px-3 py-1 text-xs font-bold text-foreground transition hover:bg-accent disabled:opacity-50"
+          >
+            <Printer aria-hidden className="size-3.5" /> طباعة A4
+          </button>
         </div>
       </div>
 

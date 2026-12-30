@@ -11,6 +11,10 @@ import {
   ProductSearchPicker,
   type PurchaseRow,
 } from "@/components/production/ProductSearchPicker";
+import {
+  DigitalCardsPickerDialog,
+  type DigitalBasketCapture,
+} from "@/components/pos/DigitalCardsPickerDialog";
 import { PageHeader } from "@/components/PageHeader";
 import { confirm } from "@/lib/confirm";
 import { D, fmt, round2 } from "@/lib/money";
@@ -28,9 +32,12 @@ import { preopenDocumentWindow } from "@/lib/printing/brand";
 import { printDrawerExpenseReceipt } from "@/lib/printing/cashierLifecycleReceipts";
 import { treasuryOperationAllowed } from "@/lib/treasuryOperationAccess";
 import { canViewOperationData } from "@shared/operationPermissions";
-import { moduleAccessAllowed } from "@shared/permissions";
+import {
+  canIssueDigitalGiftOrExpense,
+  moduleAccessAllowed,
+} from "@shared/permissions";
 import { Link, useLocation } from "wouter";
-import { Landmark } from "lucide-react";
+import { CreditCard, Landmark, Plus, Trash2 } from "lucide-react";
 import { useSaveShortcuts } from "@/hooks/useSaveShortcuts";
 import { useUnsavedGuard, bypassUnsavedGuard } from "@/hooks/useUnsavedGuard";
 import {
@@ -111,7 +118,7 @@ function stockLineValid(l: StockLine): boolean {
 }
 
 const SOURCE_TABS: {
-  value: "CASH" | "INTERNAL_USE" | "WASTAGE";
+  value: "CASH" | "INTERNAL_USE" | "WASTAGE" | "DIGITAL";
   label: string;
   hint: string;
 }[] = [
@@ -125,6 +132,11 @@ const SOURCE_TABS: {
     value: "WASTAGE",
     label: "تلف (من المخزون)",
     hint: "منتج تالف ⇒ خسارة بالكلفة",
+  },
+  {
+    value: "DIGITAL",
+    label: "نثرية (بطاقات رقمية)",
+    hint: "صرف بطاقة أو اشتراك رقمي للتشغيل الداخلي بالكلفة بلا حركة نقدية",
   },
 ];
 
@@ -187,11 +199,13 @@ export default function ExpenseNew() {
     crypto.randomUUID(),
   );
 
-  // production-slice: مصدر الصرف — نقدي أو صرف من المخزون (نثرية/تلف).
-  const [source, setSource] = useState<"CASH" | "INTERNAL_USE" | "WASTAGE">(
-    "CASH",
-  );
-  const isStock = source !== "CASH";
+  // production-slice + 0454: مصدر الصرف — نقدي أو مخزون (نثرية/تلف) أو بطاقات رقمية (نثرية بالكلفة).
+  const [source, setSource] = useState<
+    "CASH" | "INTERNAL_USE" | "WASTAGE" | "DIGITAL"
+  >("CASH");
+  const isStock = source === "INTERNAL_USE" || source === "WASTAGE";
+  const isDigital = source === "DIGITAL";
+  const isNonCashConsumption = isStock || isDigital;
   const canCreateExpense = treasuryOperationAllowed(
     me.data,
     "expenses.create",
@@ -232,13 +246,42 @@ export default function ExpenseNew() {
         ["manager", "warehouse"],
       ),
     );
-  const sourceTabs = canCreateStockExpense
-    ? SOURCE_TABS
-    : SOURCE_TABS.slice(0, 1);
+  const canCreateDigitalExpense =
+    canCreateExpense &&
+    (Boolean(me.data?.isOwner) ||
+      canIssueDigitalGiftOrExpense(
+        me.data?.role ?? "user",
+        (me.data?.permissionsOverride as Record<
+          string,
+          "NONE" | "READ" | "FULL"
+        > | null) ?? null,
+      ));
+  const sourceTabs = useMemo(
+    () =>
+      SOURCE_TABS.filter((t) => {
+        if (t.value === "CASH") return true;
+        if (t.value === "DIGITAL") return canCreateDigitalExpense;
+        return canCreateStockExpense;
+      }),
+    [canCreateDigitalExpense, canCreateStockExpense],
+  );
   useEffect(() => {
-    if (!canCreateStockExpense && source !== "CASH") setSource("CASH");
-  }, [canCreateStockExpense, source]);
+    if (source === "DIGITAL" && !canCreateDigitalExpense) setSource("CASH");
+    if (
+      (source === "INTERNAL_USE" || source === "WASTAGE") &&
+      !canCreateStockExpense
+    )
+      setSource("CASH");
+  }, [canCreateDigitalExpense, canCreateStockExpense, source]);
   const [items, setItems] = useState<StockLine[]>([]);
+  const [digitalBaskets, setDigitalBaskets] = useState<DigitalBasketCapture[]>(
+    [],
+  );
+  const [digitalPickerOpen, setDigitalPickerOpen] = useState(false);
+  const digitalItemsCount = useMemo(
+    () => digitalBaskets.reduce((n, b) => n + b.lines.length, 0),
+    [digitalBaskets],
+  );
   const itemsTotal = useMemo(
     () =>
       items.reduce(
@@ -293,7 +336,11 @@ export default function ExpenseNew() {
       expWinRef.current = null;
       const isPendingApproval =
         "status" in result && result.status === "PENDING_APPROVAL";
-      if (!isPendingApproval && vars.source !== "STOCK") {
+      if (
+        !isPendingApproval &&
+        vars.source !== "STOCK" &&
+        vars.source !== "DIGITAL"
+      ) {
         void printDrawerExpenseReceipt(
           {
             expenseNumber:
@@ -395,6 +442,48 @@ export default function ExpenseNew() {
       return;
     }
 
+    // نثرية بطاقات واشتراكات رقمية بالكلفة بلا حركة نقدية (محاسب فما فوق).
+    if (isDigital) {
+      if (digitalBaskets.length === 0 || digitalItemsCount === 0) {
+        return setError("اختر بطاقة رقمية أو اشتراكاً واحداً على الأقل.");
+      }
+      if (category === "OTHER" && !description.trim()) {
+        return setError("وصف المصروف مطلوب لفئة «أخرى».");
+      }
+      const ok = await confirm({
+        variant: "warning",
+        title: "تسجيل نثرية بطاقات رقمية",
+        description: `سيُخصَم ${digitalItemsCount} كرت/اشتراك رقمي من محفظة أو ذمّة المزوّد بالكلفة ويُسجَّل مصروف نثرية تشغيلية دون أي حركة نقدية في الصندوق أو الدرج. متابعة؟`,
+        confirmText: "تسجيل النثرية الرقمية",
+      });
+      if (!ok) return;
+      create.mutate({
+        branchId: Number(effectiveBranch),
+        expenseDate: expenseDate || undefined,
+        category: category as any,
+        expenseCategoryId: Number(expenseCategoryId),
+        amount: "0",
+        paymentMethod: "CASH",
+        source: "DIGITAL",
+        stockReason: "INTERNAL_USE",
+        digitalItems: digitalBaskets.flatMap((b) =>
+          b.lines.map((ln) => ({
+            offeringId: ln.card.offeringId,
+            priceVersionId: Number(ln.card.priceVersionId ?? 0),
+            providerReference: b.providerReference || null,
+            providerBasketKey: b.providerBasketKey || null,
+            student: ln.student ?? null,
+          })),
+        ),
+        description: description.trim() || null,
+        referenceNumber: referenceNumber.trim() || null,
+        payee: payee.trim() || null,
+        costCenter: costCenter.trim() || null,
+        clientRequestId,
+      });
+      return;
+    }
+
     // نقدي (CASH).
     if (!amount.trim() || D(amount).lte(0)) {
       document.getElementById("expense-amount")?.focus();
@@ -469,7 +558,8 @@ export default function ExpenseNew() {
       description.trim() !== "" ||
       payee.trim() !== "" ||
       referenceNumber.trim() !== "" ||
-      items.length > 0,
+      items.length > 0 ||
+      digitalBaskets.length > 0,
   );
 
   return (
@@ -503,7 +593,11 @@ export default function ExpenseNew() {
               const nextTab = sourceTabs[nextIdx];
               setSource(nextTab.value);
               setError("");
-              if (nextTab.value === "INTERNAL_USE") selectFirstCategoryOfBucket("SUPPLIES");
+              if (
+                nextTab.value === "INTERNAL_USE" ||
+                nextTab.value === "DIGITAL"
+              )
+                selectFirstCategoryOfBucket("SUPPLIES");
               if (nextTab.value === "WASTAGE") selectFirstCategoryOfBucket("OTHER");
               const btns = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
               btns[nextIdx]?.focus();
@@ -522,7 +616,8 @@ export default function ExpenseNew() {
               onClick={() => {
                 setSource(t.value);
                 setError("");
-                if (t.value === "INTERNAL_USE") selectFirstCategoryOfBucket("SUPPLIES");
+                if (t.value === "INTERNAL_USE" || t.value === "DIGITAL")
+                  selectFirstCategoryOfBucket("SUPPLIES");
                 if (t.value === "WASTAGE") selectFirstCategoryOfBucket("OTHER");
               }}
               className={cn(
@@ -565,7 +660,15 @@ export default function ExpenseNew() {
                   </p>
                 );
               }
-              if (!isStock && paymentMethod === "CASH") {
+              if (isDigital) {
+                return (
+                  <p className="text-xs text-muted-foreground">
+                    يُخصَم بالكلفة من محفظة المزوّد أو ذمّته دون مسّ درج الوردية
+                    أو الخزينة النقدية.
+                  </p>
+                );
+              }
+              if (!isNonCashConsumption && paymentMethod === "CASH") {
                 return (
                   <p className="inline-flex items-center gap-1 text-xs text-[var(--status-pending)]">
                     <Landmark aria-hidden className="size-4" />
@@ -630,7 +733,7 @@ export default function ExpenseNew() {
               </Link>
             </p>
           </div>
-          {!isStock && (
+          {!isNonCashConsumption && (
             <>
               <div className="space-y-1">
                 <Label htmlFor="expense-new-payment-method">طريقة الدفع *</Label>
@@ -906,22 +1009,122 @@ export default function ExpenseNew() {
         </Card>
       )}
 
+      {isDigital && (
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between gap-2">
+            <CardTitle className="flex items-center gap-1.5 text-base">
+              <CreditCard aria-hidden className="size-4" /> البطاقات والاشتراكات
+              الرقمية المُستهلكة كنثرية
+            </CardTitle>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={!effectiveBranch}
+              onClick={() => setDigitalPickerOpen(true)}
+            >
+              <Plus aria-hidden className="me-1 size-4" /> اختيار كرت / اشتراك
+            </Button>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {digitalBaskets.length > 0 ? (
+              <ul className="divide-y rounded-md border px-3 text-sm">
+                {digitalBaskets.flatMap((b, bi) =>
+                  b.lines.map((ln, li) => (
+                    <li
+                      key={`${b.providerBasketKey}-${li}`}
+                      className="flex items-center justify-between py-2"
+                    >
+                      <div>
+                        <span className="font-medium">{ln.card.name}</span>
+                        {b.providerReference && (
+                          <span
+                            className="ms-2 font-mono text-xs text-muted-foreground"
+                            dir="ltr"
+                          >
+                            #{b.providerReference}
+                          </span>
+                        )}
+                        {ln.student && (
+                          <span className="ms-2 text-xs text-muted-foreground">
+                            ({ln.student.studentName})
+                          </span>
+                        )}
+                      </div>
+                      {li === 0 && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          onClick={() =>
+                            setDigitalBaskets((prev) =>
+                              prev.filter((_, idx) => idx !== bi),
+                            )
+                          }
+                          aria-label="حذف السلة"
+                        >
+                          <Trash2 aria-hidden className="size-3.5 text-destructive" />
+                        </Button>
+                      )}
+                    </li>
+                  )),
+                )}
+              </ul>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                لم تُختر بطاقات أو اشتراكات رقمية بعد. اضغط «اختيار كرت / اشتراك»
+                لإضافتها؛ سيُسجَّل المصروف بكلفتها على المزوّد بلا أي حركة نقدية.
+              </p>
+            )}
+            {effectiveBranch != null && (
+              <DigitalCardsPickerDialog
+                open={digitalPickerOpen}
+                branchId={effectiveBranch}
+                offline={false}
+                onClose={() => setDigitalPickerOpen(false)}
+                existingReferences={digitalBaskets
+                  .filter((b) => Boolean(b.providerReference) && b.lines.length > 0)
+                  .map((b) => ({
+                    providerId: b.lines[0]!.card.providerId,
+                    providerReference: b.providerReference,
+                  }))}
+                existingCardCount={digitalItemsCount}
+                onPickBasket={(basket) => {
+                  setDigitalBaskets((prev) => [...prev, basket]);
+                  setDigitalPickerOpen(false);
+                }}
+              />
+            )}
+          </CardContent>
+        </Card>
+      )}
+
       {(
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5 items-start">
           <Card>
             <CardHeader>
               <CardTitle className="text-base">
-                {isStock ? "الجهة الداخلية المستلمة ومركز التكلفة" : "جهة الصرف ومركز التكلفة"}
+                {isNonCashConsumption
+                  ? "الجهة الداخلية المستلمة ومركز التكلفة"
+                  : "جهة الصرف ومركز التكلفة"}
               </CardTitle>
             </CardHeader>
             <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div className="space-y-1">
-                <Label htmlFor="payee">{isStock ? "القسم / المسؤول المستلم (اختياري)" : "جهة الصرف"}</Label>
+                <Label htmlFor="payee">
+                  {isNonCashConsumption
+                    ? "القسم / المسؤول المستلم (اختياري)"
+                    : "جهة الصرف"}
+                </Label>
                 <Input
                   id="payee"
                   value={payee}
                   onChange={(e) => setPayee(e.target.value)}
-                  placeholder={isStock ? "مثال: قسم الطباعة، الإدارة، إتلاف دوري" : "مثال: شركة الكهرباء، صاحب العقار"}
+                  placeholder={
+                    isNonCashConsumption
+                      ? "مثال: قسم الطباعة، الإدارة، خط إنترنت الفرع"
+                      : "مثال: شركة الكهرباء، صاحب العقار"
+                  }
                 />
               </div>
               <div className="space-y-1">
@@ -947,7 +1150,7 @@ export default function ExpenseNew() {
       {error && <p className="text-sm text-destructive">{error}</p>}
       {(() => {
         const cashNeedsShift =
-          !isStock &&
+          !isNonCashConsumption &&
           executionMode === "DRAWER_IMMEDIATE" &&
           !selectedDrawer &&
           !openDrawers.isLoading;

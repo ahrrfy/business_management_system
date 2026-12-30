@@ -424,16 +424,96 @@ export async function reserveCouponForOnlineOrder(
   });
 }
 
-/** التأكيد قبل انتهاء PENDING يحوّل الحجز المؤقت إلى وعدٍ بلا مهلة حتى الإرسال أو الإلغاء. */
+/** التأكيد قبل انتهاء PENDING يحوّل الحجز المؤقت إلى وعدٍ بلا مهلة حتى الإرسال أو الإلغاء.
+ *  لا يُثبّت حجزاً منتهي المهلة أو كوبوناً ملغياً/منتهياً/مستهلك الحدّ؛ يُحرّره ويعيد 0 ليُعاد التحقق عبر lockCouponForSale. */
 export async function confirmCouponReservationForOnlineOrder(tx: Tx, onlineOrderId: number): Promise<number> {
-  const result = await tx
-    .update(couponReservations)
-    .set({ expiresAt: null })
-    .where(and(
-      eq(couponReservations.onlineOrderId, onlineOrderId),
-      eq(couponReservations.status, "ACTIVE"),
-    ));
-  return extractAffectedRows(result);
+  const activeRows = await tx
+    .select({
+      reservationId: couponReservations.id,
+      couponId: couponReservations.couponId,
+      programId: couponReservations.programId,
+      customerId: couponReservations.customerId,
+      expiresAt: couponReservations.expiresAt,
+      couponStatus: coupons.status,
+      redemptionCount: coupons.redemptionCount,
+      perCouponLimit: couponPrograms.perCouponLimit,
+      perCustomerLimit: couponPrograms.perCustomerLimit,
+      validFrom: couponPrograms.validFrom,
+      validTo: couponPrograms.validTo,
+      programStatus: couponPrograms.status,
+    })
+    .from(couponReservations)
+    .innerJoin(coupons, eq(couponReservations.couponId, coupons.id))
+    .innerJoin(couponPrograms, eq(couponReservations.programId, couponPrograms.id))
+    .where(
+      and(
+        eq(couponReservations.onlineOrderId, onlineOrderId),
+        eq(couponReservations.status, "ACTIVE"),
+      ),
+    )
+    .for("update");
+
+  if (!activeRows.length) return 0;
+
+  const today = baghdadToday();
+  const nowMs = Date.now();
+  let confirmedCount = 0;
+
+  for (const row of activeRows) {
+    const expired = row.expiresAt != null && row.expiresAt.getTime() <= nowMs;
+    const validFromYmd = dateYmd(row.validFrom);
+    const validToYmd = dateYmd(row.validTo);
+    const validCoupon =
+      row.couponStatus === "ACTIVE" &&
+      row.programStatus === "ACTIVE" &&
+      (!validFromYmd || validFromYmd <= today) &&
+      (!validToYmd || validToYmd >= today) &&
+      Number(row.redemptionCount) < Number(row.perCouponLimit);
+
+    let withinCustomerLimit = true;
+    if (validCoupon && row.customerId != null && Number(row.perCustomerLimit) > 0) {
+      const usedCount = Number(
+        (
+          await tx
+            .select({ n: sql<number>`COUNT(*)` })
+            .from(couponRedemptions)
+            .where(
+              and(
+                eq(couponRedemptions.programId, Number(row.programId)),
+                eq(couponRedemptions.customerId, Number(row.customerId)),
+              ),
+            )
+        )[0]?.n ?? 0,
+      );
+      withinCustomerLimit = usedCount < Number(row.perCustomerLimit);
+    }
+
+    if (expired || !validCoupon || !withinCustomerLimit) {
+      await tx
+        .update(couponReservations)
+        .set({
+          status: "RELEASED",
+          releasedAt: sql`CURRENT_TIMESTAMP(3)`,
+          releaseReason: expired
+            ? "انتهت مهلة حجز الكوبون قبل التأكيد"
+            : "انتهت صلاحية الكوبون أو اكتمل حد استخدامه",
+        })
+        .where(eq(couponReservations.id, Number(row.reservationId)));
+      continue;
+    }
+
+    const res = await tx
+      .update(couponReservations)
+      .set({ expiresAt: null })
+      .where(
+        and(
+          eq(couponReservations.id, Number(row.reservationId)),
+          eq(couponReservations.status, "ACTIVE"),
+        ),
+      );
+    confirmedCount += extractAffectedRows(res);
+  }
+  return confirmedCount;
 }
 
 /** التراجع عن التأكيد الهاتفي لطلب لم يُفوتر بعد يعيد نافذة انتهاء حجز الكوبون بدل قفله للأبد. */
@@ -498,6 +578,11 @@ async function recordCouponConsumption(
     throw new TRPCError({ code: "BAD_REQUEST", message: "الكوبون لا ينطبق على أصناف الفاتورة" });
   }
 
+  const affiliateCommission =
+    input.netSales != null && coupon.affiliateCommissionRate != null
+      ? calculateAffiliateCommission(input.netSales, coupon.affiliateCommissionRate)
+      : money("0");
+
   await tx.insert(couponRedemptions).values({
     couponId: coupon.couponId,
     programId: coupon.programId,
@@ -505,7 +590,7 @@ async function recordCouponConsumption(
     customerId: input.customerId,
     branchId: input.branchId,
     discountAmount: toDbMoney(input.discountAmount),
-    affiliateCommissionAmount: "0.00",
+    affiliateCommissionAmount: toDbMoney(affiliateCommission),
     redeemedBy: input.userId,
   });
   const incremented = await tx.update(coupons).set({
@@ -542,6 +627,7 @@ export async function consumeReservedCoupon(
     customerId: number;
     branchId: number;
     discountAmount: string;
+    netSales?: string;
     userId: number;
   },
 ): Promise<void> {
@@ -1100,13 +1186,20 @@ export async function issueBounceBackCouponTx(
     minSpendText = `للطلبات بقيمة ${Number(matchedProgram.promoMinSpend).toLocaleString("en-US")} د.ع فأكثر`;
   }
 
+  const baghdadYmd = (dt: Date) =>
+    new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Baghdad",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(dt);
   let validToText = "";
   if (matchedMeta.bounceBackValidityDays && matchedMeta.bounceBackValidityDays > 0) {
     const validUntilDate = new Date(Date.now() + matchedMeta.bounceBackValidityDays * 24 * 60 * 60 * 1000);
-    const validUntilYmd = validUntilDate.toISOString().slice(0, 10);
+    const validUntilYmd = baghdadYmd(validUntilDate);
     validToText = `صالح لمدة ${matchedMeta.bounceBackValidityDays} يوماً (حتى ${validUntilYmd})`;
   } else if (matchedProgram.validTo) {
-    const validUntilYmd = new Date(matchedProgram.validTo).toISOString().slice(0, 10);
+    const validUntilYmd = baghdadYmd(new Date(matchedProgram.validTo));
     validToText = `صالح لغاية ${validUntilYmd}`;
   } else {
     validToText = "صالح حتى إشعار آخر";

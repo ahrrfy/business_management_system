@@ -18,7 +18,8 @@ import { iqd } from "@/lib/hr/ui";
 import { D } from "@/lib/money";
 import { trpc } from "@/lib/trpc";
 import { useUrlFilters } from "@/hooks/useUrlFilters";
-import { Crown, FileDown, Target, TrendingDown, Wallet, X } from "lucide-react";
+import { Crown, FileDown, Printer, Target, TrendingDown, Wallet, X } from "lucide-react";
+import { printReportDoc } from "@/lib/printing/reportDoc";
 import { useMemo, useState } from "react";
 import { LeaderboardPodium } from "@/components/commissions/LeaderboardPodium";
 
@@ -234,8 +235,42 @@ export default function CommissionLeaderboard() {
         actions={
           <div className="flex items-center gap-2 flex-wrap">
             <MonthPicker value={period} onChange={setPeriod} ariaLabel="شهر اللوحة" />
-            <Button size="sm" variant="outline" onClick={exportExcel} disabled={filteredRows.length === 0}>
-              <FileDown className="size-4" /> Excel
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={filteredRows.length === 0}
+              onClick={() => {
+                printReportDoc({
+                  title: "لوحة إنجاز المبيعات والعمولات التقديرية",
+                  orientation: "landscape",
+                  headerExtra: [{ label: "الشهر", value: period }],
+                  columns: [
+                    { key: "name", label: "الموظف / البائع" },
+                    { key: "base", label: "صافي المبيعات", align: "left" },
+                    { key: "target", label: "الهدف الشهري", align: "left" },
+                    { key: "pct", label: "نسبة التحقيق", align: "center" },
+                    { key: "comm", label: "العمولة التقديرية", align: "left" },
+                  ],
+                  rows: filteredRows.map((r) => ({
+                    name: r.employeeName,
+                    base: iqd(r.effectiveBase),
+                    target: r.target ? iqd(r.target) : "بلا هدف",
+                    pct: r.achievementPct != null ? `${r.achievementPct}%` : "—",
+                    comm: iqd(r.projectedCommission),
+                  })),
+                  summary: [
+                    { label: "إجمالي المبيعات", value: iqd(filteredStats.effectiveBase) },
+                    { label: "إجمالي الأهداف", value: iqd(filteredStats.target) },
+                    { label: "نسبة التحقيق", value: String(filteredStats.ratio), large: true, bold: true, currency: false },
+                  ],
+                });
+              }}
+            >
+              <Printer aria-hidden className="size-4" /> طباعة A4
+            </Button>
+            <Button type="button" size="sm" variant="outline" onClick={exportExcel} disabled={filteredRows.length === 0}>
+              <FileDown aria-hidden className="size-4" /> Excel
             </Button>
           </div>
         }

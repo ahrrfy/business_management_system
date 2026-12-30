@@ -144,9 +144,9 @@ const PROCEDURES = {
     branch: false,
   },
   companyProfileReadProcedure: {
-    authority: "module-gate",
-    module: "settings",
-    level: "READ",
+    authority: "none",
+    module: null,
+    level: null,
     roles: [],
     branch: false,
   },

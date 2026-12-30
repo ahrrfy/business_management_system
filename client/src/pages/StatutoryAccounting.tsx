@@ -5,9 +5,11 @@ import {
   Download,
   FileCheck2,
   FileSpreadsheet,
+  Printer,
   ShieldCheck,
   Upload,
 } from "lucide-react";
+import { printReportDoc } from "@/lib/printing/reportDoc";
 import { notify } from "@/lib/notify";
 import { useOperationPermission } from "@/hooks/useOperationPermission";
 import { PageHeader } from "@/components/PageHeader";
@@ -174,6 +176,14 @@ function SetupTab({ canAdmin }: { canAdmin: boolean }) {
     },
     onError: (error) => notify.err(error.message),
   });
+  const deleteDraft = trpc.statutoryAccounting.deleteDraftProfile.useMutation({
+    onSuccess: async () => {
+      setProfileId(null);
+      await refresh();
+      notify.ok("حُذفت مسودة الدليل النظامي.");
+    },
+    onError: (error) => notify.err(error.message),
+  });
   const seedIraqi = trpc.statutoryAccounting.seedIraqiUnified.useMutation({
     onSuccess: async ({ profileId: seededId, accountsImported, mappedAccounts, status }) => {
       setProfileId(seededId);
@@ -323,6 +333,25 @@ function SetupTab({ canAdmin }: { canAdmin: boolean }) {
                   >
                     بذر الدليل المحاسبي الموحد العراقي تلقائياً
                   </Button>
+                  {editable && current && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="destructive"
+                      disabled={deleteDraft.isPending}
+                      onClick={async () => {
+                        const ok = await confirm({
+                          variant: "danger",
+                          title: "حذف مسودة الدليل النظامي؟",
+                          description: `سيتم حذف المسودة «${current.name}» وحساباتها وربطها غير المعتمد نهائياً.`,
+                          confirmText: "حذف المسودة",
+                        });
+                        if (ok) deleteDraft.mutate({ profileId: current.id });
+                      }}
+                    >
+                      حذف المسودة
+                    </Button>
+                  )}
                 </>
               )}
             </div>
@@ -603,11 +632,73 @@ function FinancialStatementsTab() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="max-w-full overflow-x-auto pb-1"><PeriodFilter value={period} onChange={setPeriod} /></div>
-        {canExportStatutory && (
-          <Button disabled={!trial?.available || !income?.available || !balance?.available || trial.mode !== "ACTIVE" || trial.unmapped.lineCount > 0} onClick={exportAccountantPack}>
-            <FileSpreadsheet className="size-4" aria-hidden />تصدير حزمة مراقب الحسابات
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={!income?.available || !balance?.available}
+            onClick={() => {
+              if (!income?.available || !balance?.available) return;
+              const incRows = buildIncomeStatementRows(income);
+              const balRows = buildBalanceStatementRows(balance);
+              const unmappedCount = trial?.available ? trial.unmapped.lineCount : 0;
+              const isPreviewMode = Boolean(trial?.available && trial.mode !== "ACTIVE");
+              const noteText =
+                isPreviewMode && unmappedCount > 0
+                  ? `نسخة معاينة من دورة المطابقة الموازية وليست قوائم رسمية معتمدة بعد — تنبيه: يوجد ${unmappedCount} سطر قيد غير مربوط بالدليل المحاسبي النظامي.`
+                  : isPreviewMode
+                    ? "نسخة معاينة من دورة المطابقة الموازية وليست قوائم رسمية معتمدة بعد."
+                    : unmappedCount > 0
+                      ? `تحذير رقابي: يوجد ${unmappedCount} سطر قيد غير مربوط بالدليل المحاسبي النظامي — القوائم غير مكتملة الربط المحاسبي ولا تصلح للإصدار القانوني.`
+                      : "مستخرجة وفق الدليل المحاسبي النظامي المعتمد.";
+              printReportDoc({
+                title: "القوائم المالية النظامية (الدخل والمركز المالي)",
+                orientation: "landscape",
+                note: noteText,
+                headerExtra: [{ label: "الفترة", value: `${period.from} — ${period.to}` }],
+                columns: [
+                  { key: "statement", label: "القائمة" },
+                  { key: "section", label: "القسم" },
+                  { key: "code", label: "الرمز", align: "center" },
+                  { key: "name", label: "الحساب" },
+                  { key: "amount", label: "المبلغ (د.ع)", align: "left" },
+                ],
+                rows: [
+                  ...incRows.map((r) => ({
+                    statement: "قائمة الدخل",
+                    section: String(r.section ?? "—"),
+                    code: String(r.code ?? "—"),
+                    name: String(r.name ?? "—"),
+                    amount: fmtAr(String(r.amount ?? "0")),
+                  })),
+                  ...balRows.map((r) => ({
+                    statement: "المركز المالي",
+                    section: String(r.section ?? "—"),
+                    code: String(r.code ?? "—"),
+                    name: String(r.name ?? "—"),
+                    amount: fmtAr(String(r.amount ?? "0")),
+                  })),
+                ],
+                signatures: [
+                  {
+                    label:
+                      unmappedCount > 0 || isPreviewMode
+                        ? "مسودة غير مكتملة الربط المحاسبي"
+                        : "المحاسب القانوني / المعدّ",
+                  },
+                  { label: "اعتماد الإدارة" },
+                ],
+              });
+            }}
+          >
+            <Printer className="size-4" aria-hidden /> طباعة A4
           </Button>
-        )}
+          {canExportStatutory && (
+            <Button disabled={!trial?.available || !income?.available || !balance?.available || trial.mode !== "ACTIVE" || trial.unmapped.lineCount > 0} onClick={exportAccountantPack}>
+              <FileSpreadsheet className="size-4" aria-hidden />تصدير حزمة مراقب الحسابات
+            </Button>
+          )}
+        </div>
       </div>
       {error && <ErrorState message={error.message} />}
       {trial && !trial.available && <ErrorState message={trial.reason} />}

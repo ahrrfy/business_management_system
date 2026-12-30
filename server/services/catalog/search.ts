@@ -98,6 +98,12 @@ function foldedExpr(value: SQL): SQL {
   for (const [from, to] of ARABIC_FOLD_PAIRS) {
     expr = sql`replace(${expr}, ${from}, ${to})`;
   }
+  const arabicDigits = "٠١٢٣٤٥٦٧٨٩";
+  const persianDigits = "۰۱۲۳۴۵۶۷۸۹";
+  for (let i = 0; i < 10; i++) {
+    const d = String(i);
+    expr = sql`replace(replace(${expr}, ${arabicDigits[i]!}, ${d}), ${persianDigits[i]!}, ${d})`;
+  }
   return expr;
 }
 
@@ -113,6 +119,7 @@ function foldedCol(col: MySqlColumn): SQL {
 function searchableCols(): SQL[] {
   return [
     sql`coalesce(${products.searchNorm}, '')`,
+    foldedCol(products.name),
     foldedCol(products.posLabel),
     foldedCol(products.storeTitle),
     foldedCol(products.internalName),

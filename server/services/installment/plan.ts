@@ -1,9 +1,11 @@
 // دورة حياة خطة الأقساط: الإنشاء (createPlan) والإلغاء بلا أي قسط مسدَّد (cancelPlan).
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { and, eq, inArray } from "drizzle-orm";
 import {
   branches,
   customers,
+  deliveryConsignments,
   installmentLines,
   installmentPlans,
   invoices,
@@ -150,6 +152,26 @@ export async function createPlan(input: CreatePlanInput, actor: Actor): Promise<
     }
     if (inv.status === "CANCELLED" || inv.status === "RETURNED" || inv.status === "SUPERSEDED") {
       throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكن الربط بفاتورة ملغاة أو مرتجعة أو مستبدلة" });
+    }
+    const [activeCodParcel] = await tx
+      .select({ id: deliveryConsignments.id, consignmentNumber: deliveryConsignments.consignmentNumber })
+      .from(deliveryConsignments)
+      .where(
+        and(
+          eq(deliveryConsignments.invoiceId, input.invoiceId),
+          inArray(deliveryConsignments.status, ["DISPATCHED", "PARTIAL"]),
+        ),
+      )
+      .limit(1);
+    if (activeCodParcel) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذّر إنشاء خطة أقساط لفاتورة قيد التوصيل",
+          why: `الفاتورة مرتبطة حالياً بإرسالية توصيل نشطة (${activeCodParcel.consignmentNumber}) وتحصيلها يمر عبر التوصيل أولاً`,
+          doThis: "أكمل تسليم الإرسالية أو ألغِ إسنادها أولاً قبل جدولة المتبقي كأقساط",
+        }),
+      });
     }
     const priorWrittenOff = await getInvoiceBadDebtWriteOffTotalTx(tx, input.invoiceId);
     const outstanding = Decimal.max(0, invoiceRemaining(inv).minus(priorWrittenOff));
@@ -318,5 +340,226 @@ export async function cancelPlan(
       cancelHash,
     );
     return { planId: input.planId };
+  });
+}
+
+/* ============================ إعادة جدولة المتبقي ============================ */
+
+/**
+ * إعادة جدولة الأقساط غير المسدَّدة في خطة نشطة (حتى لو سُدِّدت أقساط سابقة منها):
+ * تحافظ على كل الأقساط المسدَّدة وتستبدل الأقساط المعلَّقة/المرتجعة بجدول جديد يطابق
+ * المتبقي الفعلي بالتمام والكمال.
+ */
+export async function reschedulePlan(
+  input: {
+    planId: number;
+    lines: Array<{ dueDate: string; amount: string }>;
+    reason?: string | null;
+    clientRequestId: string;
+  },
+  _actor: Actor,
+  restrictToBranchId: BranchRestriction = null,
+): Promise<{ planId: number; rescheduledCount: number; remainingAmount: string }> {
+  const clientRequestId = input.clientRequestId.trim();
+  if (!clientRequestId || clientRequestId.length > 36) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "معرّف طلب إعادة الجدولة غير صالح",
+        why: "يجب تمرير مفتاح عدم تكرار صالح (UUID)",
+        doThis: "حدّث الشاشة ثم أعد حفظ الجدول الجديد",
+      }),
+    });
+  }
+  if (!input.lines.length) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "الجدول الجديد فارغ",
+        why: "يجب تحديد قسط واحد على الأقل لتغطية المبلغ المتبقي",
+        doThis: "أضف قسطاً واحداً أو أكثر ثم أعد الحفظ",
+      }),
+    });
+  }
+  for (let i = 0; i < input.lines.length; i++) {
+    const ln = input.lines[i]!;
+    if (money(ln.amount).lte(0) || !YMD_RE.test(ln.dueDate)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: `بيانات القسط الجديد رقم ${i + 1} غير صالحة`,
+          why: "يجب أن يكون المبلغ موجباً وتاريخ الاستحقاق بصيغة YYYY-MM-DD",
+          doThis: "صحّح مبلغ وتاريخ القسط ثم أعد الحفظ",
+        }),
+      });
+    }
+  }
+  const newSum = sumMoney(input.lines.map((l) => l.amount));
+  const normalizedReason = input.reason?.trim() || null;
+  const reqHash = idempotencyHash({
+    planId: input.planId,
+    lines: input.lines.map((l) => ({ dueDate: l.dueDate, amount: toDbMoney(l.amount) })),
+    reason: normalizedReason,
+  });
+
+  const preview = (
+    await requireDb()
+      .select({ invoiceId: installmentPlans.invoiceId })
+      .from(installmentPlans)
+      .where(eq(installmentPlans.id, input.planId))
+      .limit(1)
+  )[0];
+  if (!preview) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: appErrorMessage({
+        what: "خطة الأقساط غير موجودة",
+        why: `لم يُعثر على خطة بالمعرّف #${input.planId}`,
+        doThis: "حدّث قائمة خطط الأقساط",
+      }),
+    });
+  }
+
+  return withTx(async (tx) => {
+    let currentInvoice: typeof invoices.$inferSelect | undefined;
+    if (preview.invoiceId != null) {
+      currentInvoice = (
+        await tx
+          .select()
+          .from(invoices)
+          .where(eq(invoices.id, Number(preview.invoiceId)))
+          .for("update")
+          .limit(1)
+      )[0];
+    }
+    const plan = (
+      await tx
+        .select()
+        .from(installmentPlans)
+        .where(eq(installmentPlans.id, input.planId))
+        .for("update")
+        .limit(1)
+    )[0];
+    if (!plan) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "خطة الأقساط غير موجودة",
+          why: `لم يُعثر على خطة بالمعرّف #${input.planId}`,
+          doThis: "حدّث قائمة خطط الأقساط",
+        }),
+      });
+    }
+    assertPlanBranch(Number(plan.branchId), restrictToBranchId);
+
+    const replayId = await checkIdempotency(
+      tx,
+      "installment.reschedule",
+      clientRequestId,
+      reqHash,
+      { requireStoredHash: true },
+    );
+    if (replayId != null) {
+      return {
+        planId: input.planId,
+        rescheduledCount: input.lines.length,
+        remainingAmount: toDbMoney(newSum),
+      };
+    }
+
+    if (plan.status !== "ACTIVE") {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "لا يمكن إعادة جدولة خطة غير نشطة",
+          why: `حالة الخطة الحالية هي (${plan.status})`,
+          doThis: "إعادة الجدولة متاحة للخطط النشطة فقط",
+        }),
+      });
+    }
+
+    const state = await lockInstallmentPlanTx(tx, input.planId);
+    if (!state || !currentInvoice) {
+      installmentConflict("الخطة تحتاج مطابقة قبل إعادة الجدولة");
+    }
+    await assertInstallmentScopeTx(tx, state, currentInvoice);
+    if (state.lines.some((line) => line.pendingAllocationClaimId != null)) {
+      installmentConflict("لا يمكن إعادة جدولة خطة لها سند في انتظار الاعتماد");
+    }
+
+    const openLines = state.lines.filter((line) =>
+      line.status === "PENDING" || line.status === "BOUNCED",
+    );
+    if (!openLines.length) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "لا توجد أقساط متبقية لإعادة جدولتها",
+          why: "جميع أقساط الخطة مسدَّدة أو ملغاة بالفعل",
+          doThis: "راجع حالة الأقساط داخل الخطة",
+        }),
+      });
+    }
+    if (openLines.some((line) => line.paid.gt(0))) {
+      installmentConflict("يوجد قسط مفتوح عليه تحصيل جزئي؛ أكمل تحصيله أو اعكس سنده أولاً");
+    }
+
+    const remainingExpected = sumMoney(openLines.map((l) => l.amount));
+    if (!newSum.eq(remainingExpected)) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "مجموع الأقساط الجديدة لا يطابق الرصيد المتبقي",
+          why: `مجموع الجدول الجديد (${toDbMoney(newSum)}) لا يساوي المتبقي غير المسدّد (${toDbMoney(remainingExpected)})`,
+          doThis: "اضبط مبالغ الأقساط الجديدة لتساوي المتبقي الفعلي بالضبط",
+        }),
+      });
+    }
+
+    const openLineIds = openLines.map((l) => Number(l.id));
+    await tx
+      .update(installmentLines)
+      .set({ status: "CANCELLED" })
+      .where(inArray(installmentLines.id, openLineIds));
+
+    const maxSeq = state.lines.reduce((m, l) => Math.max(m, Number(l.seq ?? 0)), 0);
+    await tx.insert(installmentLines).values(
+      input.lines.map((ln, idx) => ({
+        planId: input.planId,
+        seq: maxSeq + idx + 1,
+        dueDate: ln.dueDate,
+        amount: toDbMoney(ln.amount),
+        kind: "CASH" as const,
+        checkNumber: null,
+        bankName: null,
+        status: "PENDING" as const,
+        allocationHistoryReady: true,
+        allocationHeadId: null,
+        pendingAllocationClaimId: null,
+      })),
+    );
+
+    if (normalizedReason) {
+      await tx
+        .update(installmentPlans)
+        .set({
+          notes: `${plan.notes ? `${plan.notes}\n` : ""}إعادة جدولة: ${normalizedReason}`.slice(0, 1000),
+        })
+        .where(eq(installmentPlans.id, input.planId));
+    }
+
+    await recordIdempotencyKey(
+      tx,
+      "installment.reschedule",
+      clientRequestId,
+      input.planId,
+      reqHash,
+    );
+
+    return {
+      planId: input.planId,
+      rescheduledCount: input.lines.length,
+      remainingAmount: toDbMoney(remainingExpected),
+    };
   });
 }

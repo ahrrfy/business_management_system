@@ -352,7 +352,7 @@ export const productionRouter = router({
         })
         .optional()
     )
-    .query(({ input, ctx }) => {
+    .query(async ({ input, ctx }) => {
       // عزل مدير الفرع (قرار المالك ١٢/٨): المالك/الأدمن وحدهما يحترمان branchId المُرسَل (تقارير عبر-الفروع)؛
       // مدير الفرع وغيره مقصورون بفرعهم المُسنَد.
       const elevated = canCrossBranches(ctx.user);
@@ -367,7 +367,7 @@ export const productionRouter = router({
         });
       }
       const branchId = elevated ? input?.branchId : Number(ctx.user.branchId);
-      return listProductionsFiltered({
+      const res = await listProductionsFiltered({
         branchId,
         status: input?.status,
         from: input?.from,
@@ -376,11 +376,21 @@ export const productionRouter = router({
         limit: input?.limit ?? 200,
         offset: input?.offset ?? 0,
       });
+      if (canSeeCostForUser(ctx.user)) return res;
+      return {
+        ...res,
+        rows: res.rows.map((r) => ({
+          ...r,
+          materialsCost: null,
+          laborCost: null,
+          totalCost: null,
+        })),
+      };
     }),
 
   get: inventoryManagerProcedure
     .input(z.object({ productionOrderId: z.number().int().positive() }))
-    .query(({ input, ctx }) => {
+    .query(async ({ input, ctx }) => {
       const elevated = canCrossBranches(ctx.user);
       if (!elevated && ctx.user.branchId == null) {
         throw new TRPCError({
@@ -392,12 +402,22 @@ export const productionRouter = router({
           }),
         });
       }
-      return getProduction(input.productionOrderId, {
+      const res = await getProduction(input.productionOrderId, {
         userId: ctx.user.id,
         branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : 0,
         role: ctx.user.role,
         isOwner: ctx.user.isOwner,
       });
+      if (canSeeCostForUser(ctx.user)) return res;
+      return {
+        ...res,
+        materialsCost: null as unknown as typeof res.materialsCost,
+        laborCost: null as unknown as typeof res.laborCost,
+        totalCost: null as unknown as typeof res.totalCost,
+        abnormalLoss: null as unknown as typeof res.abnormalLoss,
+        inputs: res.inputs.map((l) => ({ ...l, unitCost: null, lineCost: null, allocatedCost: null })),
+        outputs: res.outputs.map((l) => ({ ...l, unitCost: null, lineCost: null, allocatedCost: null })),
+      };
     }),
 
   /** معاينة «تشغيل بوصفة» حيّةً (بلا حركة): أشرطة المخزون + تفريق الهدر + أثر WAVG. */
@@ -412,7 +432,7 @@ export const productionRouter = router({
         materialSubstitutions: z.array(materialSubstitutionItemSchema).nullish(),
       })
     )
-    .query(({ input, ctx }) => {
+    .query(async ({ input, ctx }) => {
       // عزل مدير الفرع (قرار المالك ١٢/٨) — كان هذا المسار يمرّر branchId خامّاً، فيكشف
       // **أرصدة فرعٍ آخر** في أشرطة المتاح لمدير فرعٍ يبدّل الرقم بطلبٍ مباشر. نفس تعبير
       // `elevated` المستعمل في list/create أعلاه كي لا تنحرف السياسة داخل الراوتر الواحد.
@@ -434,7 +454,25 @@ export const productionRouter = router({
           }),
         });
       }
-      return runPreview({ ...input, branchId });
+      const res = await runPreview({ ...input, branchId });
+      if (canSeeCostForUser(ctx.user)) return res;
+      return {
+        ...res,
+        abnormalLoss: null as unknown as typeof res.abnormalLoss,
+        absorbedCost: null as unknown as typeof res.absorbedCost,
+        unitCost: null as unknown as typeof res.unitCost,
+        materialsCost: null as unknown as typeof res.materialsCost,
+        laborCost: null as unknown as typeof res.laborCost,
+        totalCost: null as unknown as typeof res.totalCost,
+        inputs: res.inputs.map((i) => ({ ...i, unitCost: null, lineCost: null, costPrice: null })),
+        wavg: res.wavg
+          ? {
+              ...res.wavg,
+              oldCost: null as unknown as string,
+              newCost: null as unknown as string,
+            }
+          : res.wavg,
+      };
     }),
 
   /**
@@ -537,7 +575,9 @@ export const productionRouter = router({
               },
             });
           }
-          return res;
+          return canSeeCostForUser(ctx.user)
+            ? res
+            : { ...res, totalCost: null as unknown as typeof res.totalCost };
         } catch (e: any) {
           if (isDupEntry(e) && attempt < 2) continue;
           if (e instanceof TRPCError) throw e;
@@ -586,12 +626,43 @@ export const productionRouter = router({
   recipes: router({
     list: inventoryManagerProcedure
       .input(z.object({ activeOnly: z.boolean().optional() }).optional())
-      .query(({ input }) => listRecipes({ activeOnly: input?.activeOnly })),
+      .query(async ({ input, ctx }) => {
+        const rows = await listRecipes({ activeOnly: input?.activeOnly });
+        if (canSeeCostForUser(ctx.user)) return rows;
+        return rows.map((r) => ({
+          ...r,
+          laborPerOutputBase: null,
+          outputCostPrice: null,
+          estimatedMaterialsCost: null,
+          estimatedUnitCost: null,
+        }));
+      }),
 
     /** وصفات الإنتاج المخزني الجاهزة للتشغيل فقط؛ وصفات الخدمة تبقى في القائمة الإدارية. */
-    listRunnable: inventoryManagerProcedure.query(() => listRunnableRecipes()),
+    listRunnable: inventoryManagerProcedure.query(async ({ ctx }) => {
+      const rows = await listRunnableRecipes();
+      if (canSeeCostForUser(ctx.user)) return rows;
+      return rows.map((r) => ({
+        ...r,
+        laborPerOutputBase: null,
+        outputCostPrice: null,
+        estimatedMaterialsCost: null,
+        estimatedUnitCost: null,
+      }));
+    }),
 
-    get: inventoryManagerProcedure.input(z.object({ id: z.number().int().positive() })).query(({ input }) => getRecipe(input.id)),
+    get: inventoryManagerProcedure
+      .input(z.object({ id: z.number().int().positive() }))
+      .query(async ({ input, ctx }) => {
+        const res = await getRecipe(input.id);
+        if (!res || canSeeCostForUser(ctx.user)) return res;
+        return {
+          ...res,
+          laborPerOutputBase: null as unknown as typeof res.laborPerOutputBase,
+          outputCostPrice: null as unknown as typeof res.outputCostPrice,
+          lines: res.lines.map((l) => ({ ...l, inputCostPrice: null })),
+        };
+      }),
 
     /** بحث المواد الخام المتاحة للاستخدام في الوصفة لمنشئي ومعدلي الوصفات والمخزون */
     materials: inventoryManagerProcedure
@@ -929,16 +1000,25 @@ export const productionRouter = router({
             totalCost: res.totalCostAllOrders,
           },
         });
-        return res;
+        return canSeeCostForUser(ctx.user)
+          ? res
+          : {
+              ...res,
+              totalCostAllOrders: null as unknown as typeof res.totalCostAllOrders,
+              orders: res.orders.map((o) => ({
+                ...o,
+                totalCost: null as unknown as typeof o.totalCost,
+              })),
+            };
       }),
   }),
 
   // ───────────────────────── إنتاج مكونات البكج ─────────────────────────
   bundles: router({
-    list: inventoryManagerProcedure.query(async () => {
+    list: inventoryManagerProcedure.query(async ({ ctx }) => {
       const db = getDb();
       if (!db) return [];
-      return db
+      const rows = await db
         .select({
           bundleVariantId: productVariants.id,
           productId: products.id,
@@ -956,6 +1036,9 @@ export const productionRouter = router({
           ),
         )
         .orderBy(asc(products.name));
+      return canSeeCostForUser(ctx.user)
+        ? rows
+        : rows.map((r) => ({ ...r, costPrice: null as unknown as typeof r.costPrice }));
     }),
 
     analyzeRequirements: inventoryManagerProcedure
@@ -1044,7 +1127,17 @@ export const productionRouter = router({
             totalCost: res.totalCostAllOrders,
           },
         });
-        return res;
+        return canSeeCostForUser(ctx.user)
+          ? res
+          : {
+              ...res,
+              totalCostAllOrders: null as unknown as typeof res.totalCostAllOrders,
+              updatedBundleUnitCost: null as unknown as typeof res.updatedBundleUnitCost,
+              orders: res.orders.map((o) => ({
+                ...o,
+                totalCost: null as unknown as typeof o.totalCost,
+              })),
+            };
       }),
   }),
 });

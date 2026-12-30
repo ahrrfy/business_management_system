@@ -1,12 +1,15 @@
 import { D, fmt, fmtQty, round2 } from "@/lib/money";
-import { fmtDateTime } from "@/lib/date";
+import { fmtBaghdadDateTime } from "@/lib/date";
 import { printDoc, type PrintDoc } from "@/lib/printing/print";
 import { CO, type PrintWindowOptions } from "@/lib/printing/brand";
+import { printedItemSummary } from "@/lib/printing/printedItemSummary";
+import { formatArabicMoneyWords } from "@/lib/printing/tafqit";
 import type { PrintItemBlock } from "@/lib/printing/render";
 
 export interface PrintSalesReturnData {
   /** Invoice relief without a customer account or any cash payout. */
   noCashNoAccount?: boolean;
+  postedAt?: Date | string | null;
   payoutAmount?: string;
   debtOffsetAmount?: string;
   returnNumber: string;
@@ -22,6 +25,7 @@ export interface PrintSalesReturnData {
   totalAmount: string;
   items: Array<{
     name: string;
+    unitName?: string | null;
     quantity: number;
     unitPrice: string;
     barcode?: string | null;
@@ -40,6 +44,7 @@ export interface PrintPurchaseReturnData {
   totalAmount: string;
   items: Array<{
     name: string;
+    unitName?: string | null;
     quantity: number;
     unitCost: string;
     lineTotal?: string;
@@ -72,7 +77,7 @@ export async function printSalesReturnReceipt(
       : "إتلاف وتسجيل خسارة تلف";
 
   const cashSourceLabel =
-    data.method === "CASH" && !data.noCashNoAccount
+    (data.method === "CASH" || data.method === "SPLIT") && !data.noCashNoAccount
       ? data.cashBucket === "TREASURY"
         ? "خزينة الفرع"
         : data.shiftId != null
@@ -90,7 +95,7 @@ export async function printSalesReturnReceipt(
       : []),
     ...(cashSourceLabel ? [`مصدر الصرف النقدي: ${cashSourceLabel}`] : []),
     `الحالة المخزنية: ${dispositionLabel}`,
-    `التاريخ: ${fmtDateTime(new Date())}`,
+    `التاريخ: ${fmtBaghdadDateTime(data.postedAt ?? new Date())}`,
   ];
 
   const itemBlocks: PrintItemBlock[] = data.items.map((i) => ({
@@ -100,7 +105,13 @@ export async function printSalesReturnReceipt(
   }));
 
   const totals = [
+    ...(data.items.length > 0
+      ? [{ label: "ملخّص الأصناف", value: printedItemSummary(data.items) }]
+      : []),
     { label: "قيمة المرتجع", value: `${fmt(data.totalAmount)} د.ع` },
+    ...(D(data.totalAmount).gt(0)
+      ? [{ label: "تفقيط المبلغ", value: formatArabicMoneyWords(data.totalAmount) }]
+      : []),
     ...(data.payoutAmount != null
       ? [
           {
@@ -118,7 +129,6 @@ export async function printSalesReturnReceipt(
         ]
       : []),
     { label: "طريقة الاسترداد", value: methodLabel },
-    ...(cashSourceLabel ? [{ label: "مصدر الصرف", value: cashSourceLabel }] : []),
     ...(data.reference ? [{ label: "رقم المرجع", value: data.reference }] : []),
   ];
 
@@ -134,7 +144,7 @@ export async function printSalesReturnReceipt(
       barcode128: data.returnNumber,
       displayLabel: `سند مرتجع مبيعات: ${data.returnNumber}`,
     },
-    footer: `شكراً لتعاملكم معنا — ${CO.short}`,
+    footer: `شكراً لتعاملكم معنا — ${CO.short}\nتوقيع المستلم / أمين الصندوق: ____________________`,
   };
 
   return printDoc(doc, options);
@@ -163,7 +173,7 @@ export async function printPurchaseReturnVoucher(
       : []),
     ...(data.approvedBy ? [`اعتمد بواسطة: ${data.approvedBy}`] : []),
     ...(data.postedAt
-      ? [`تاريخ الترحيل: ${fmtDateTime(new Date(data.postedAt))}`]
+      ? [`تاريخ الترحيل: ${fmtBaghdadDateTime(new Date(data.postedAt))}`]
       : ["تاريخ الترحيل غير متاح"]),
   ];
 
@@ -174,10 +184,16 @@ export async function printPurchaseReturnVoucher(
   }));
 
   const totals = [
+    ...(data.items.length > 0
+      ? [{ label: "ملخّص الأصناف", value: printedItemSummary(data.items) }]
+      : []),
     {
       label: "إجمالي قيمة المرتجع للمورد",
       value: `${fmt(data.totalAmount)} د.ع`,
     },
+    ...(D(data.totalAmount).gt(0)
+      ? [{ label: "تفقيط المبلغ", value: formatArabicMoneyWords(data.totalAmount) }]
+      : []),
     { label: "طريقة التسوية", value: methodLabel },
   ];
 
@@ -193,7 +209,7 @@ export async function printPurchaseReturnVoucher(
       barcode128: data.returnNumber,
       displayLabel: `مرتجع مشتريات للمورد: ${data.returnNumber}`,
     },
-    footer: `سند رسمي صادر من قسم المشتريات والمخازن — ${CO.short}`,
+    footer: `سند رسمي صادر من قسم المشتريات والمخازن — ${CO.short}\nتوقيع المورد / المستلم: ____________________`,
   };
 
   return printDoc(doc, options);

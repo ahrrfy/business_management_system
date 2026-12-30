@@ -174,6 +174,7 @@ export const EXPENSE_FUNDING_VIEWS = [
   "ACCRUED_UNPAID",
   "ACCRUED_PAID",
   "STOCK",
+  "DIGITAL",
   "UNATTRIBUTED",
 ] as const;
 
@@ -226,6 +227,11 @@ export const EXPENSE_FUNDING_META: Readonly<
     short: "مخزون",
     badge: "badge-stock-low",
   },
+  DIGITAL: {
+    label: "نثرية بطاقات واشتراكات رقمية بالكلفة",
+    short: "بطاقات رقمية",
+    badge: "badge-status-active",
+  },
   UNATTRIBUTED: {
     label: "مصروفات تحتاج تحديد مصدر التمويل",
     short: "مصدر غير محسوم",
@@ -242,6 +248,7 @@ export const SERVER_EXPENSE_FUNDING_KINDS = [
   "TREASURY",
   "NON_CASH",
   "STOCK",
+  "DIGITAL",
   "ACCRUED_UNPAID",
   "ACCRUED_PAID",
   "UNKNOWN",

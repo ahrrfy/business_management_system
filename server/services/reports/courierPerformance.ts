@@ -240,8 +240,10 @@ export async function getCourierPerformance(
     .where(and(...cnConds))
     .groupBy(deliveryConsignments.partyId);
 
-  // توريدات الفترة وعجوزها (بتاريخ الاستلام).
-  const rmConds = [sql`1=1`];
+  // توريدات الفترة وعجوزها (بتاريخ الاستلام، مع استبعاد التوريدات المعكوسة).
+  const rmConds = [
+    sql`COALESCE(${deliveryRemittances.notes}, '') NOT LIKE '%[REVERSED:%'`,
+  ];
   if (input.from) rmConds.push(sql`${deliveryRemittances.receivedAt} >= ${localDayStart(input.from)}`);
   if (input.to) rmConds.push(sql`${deliveryRemittances.receivedAt} < ${localNextDayStart(input.to)}`);
   if (input.branchId) rmConds.push(eq(deliveryRemittances.branchId, input.branchId));

@@ -1,5 +1,5 @@
 import Decimal from "decimal.js";
-import { D, fmt } from "@/lib/money";
+import { D, fmt, round2 } from "@/lib/money";
 import {
   formatCashContainerLabelAr,
   formatPaymentMethodLabelAr,
@@ -33,8 +33,12 @@ export interface RemittanceAllocationPrintRow {
 
 export interface RemittanceReceiptData extends DeliveryDocumentAudit {
   readonly remittanceNumber: string | null;
+  readonly companyStatementNumber?: string | null;
+  readonly isReversed?: boolean | null;
   readonly collectedTotal: string;
   readonly feesTotal: string;
+  readonly deductionsTotal?: string | null;
+  readonly feeTopupPaid?: string | null;
   readonly netRemitted: string;
   readonly shortfallTotal: string;
   readonly courierCommissionAmount?: string | null;
@@ -103,6 +107,16 @@ export function buildRemittanceReceiptDoc(
     cardD = netD;
     if (r.cardReference?.trim()) cardRefs = [r.cardReference.trim()];
     effectiveMethod = "CARD";
+  } else if (r.cashReceived != null && netD.gt(0)) {
+    cashD = Decimal.min(netD, Decimal.max(0, round2(D(r.cashReceived))));
+    cardD = Decimal.max(0, round2(netD.minus(cashD)));
+    if (r.cardReference?.trim()) cardRefs = [r.cardReference.trim()];
+    if (!effectiveMethod || effectiveMethod.trim() === "") {
+      effectiveMethod =
+        cashD.gt(0) && cardD.gt(0) ? "MIXED" : cardD.gt(0) ? "CARD" : "CASH";
+    } else if (cardD.gt(0) && effectiveMethod.trim().toUpperCase() === "CASH") {
+      effectiveMethod = cashD.gt(0) ? "MIXED" : "CARD";
+    }
   } else {
     cashD = D(r.cashReceived ?? r.netRemitted ?? 0);
     cardD = D(0);
@@ -121,9 +135,17 @@ export function buildRemittanceReceiptDoc(
       r.cashierName ??
       r.receivedByName,
   });
-  const methodLabelAr = effectiveMethod
-    ? formatPaymentMethodLabelAr(effectiveMethod)
-    : null;
+  const feeTopupPaidD =
+    r.feeTopupPaid != null ? Decimal.max(0, D(r.feeTopupPaid || 0)) : D(0);
+  const isZeroInboundSettlement =
+    netD.isZero() && cashD.isZero() && cardD.isZero();
+  const methodLabelAr = isZeroInboundSettlement
+    ? feeTopupPaidD.gt(0)
+      ? "صرف نقدي من الدرج لجهة التوصيل"
+      : "تسوية كشف بدون قبض نقدي"
+    : effectiveMethod
+      ? formatPaymentMethodLabelAr(effectiveMethod)
+      : null;
   const cashTargetNoun = effectiveBucket === "TREASURY" ? "للخزينة" : "للدرج";
 
   const totals: NonNullable<PrintDoc["totals"]> = [
@@ -136,6 +158,20 @@ export function buildRemittanceReceiptDoc(
       value: `${fmt(D(r.feesTotal || 0).toFixed(2))} د.ع`,
     },
   ];
+  const extraDeductionsD =
+    r.deductionsTotal != null ? Decimal.max(0, D(r.deductionsTotal || 0)) : D(0);
+  if (extraDeductionsD.gt(0)) {
+    totals.push({
+      label: "استقطاعات إضافية في الكشف",
+      value: `${fmt(extraDeductionsD.toFixed(2))} د.ع`,
+    });
+  }
+  if (feeTopupPaidD.gt(0)) {
+    totals.push({
+      label: "المصروف نقداً من الدرج لتغطية فرق الأجور",
+      value: `${fmt(feeTopupPaidD.toFixed(2))} د.ع`,
+    });
+  }
   if (r.courierCommissionAmount != null) {
     totals.push({
       label: "عمولة العقد المحسوبة",
@@ -176,10 +212,12 @@ export function buildRemittanceReceiptDoc(
   const allocations = r.allocations ?? [];
   return {
     kind: "zreport",
-    title: "إيصال توريد جهة التوصيل",
+    title: r.isReversed ? "إيصال توريد جهة التوصيل — معكوس" : "إيصال توريد جهة التوصيل",
     subtitle: r.remittanceNumber,
     meta: [
       `جهة التوصيل: ${partyName}`,
+      r.companyStatementNumber ? `رقم كشف الشركة: ${r.companyStatementNumber}` : "",
+      r.isReversed ? "حالة السند: معكوس (ملغى محاسبياً)" : "",
       r.branchName
         ? `الفرع: ${r.branchName}`
         : r.branchId != null

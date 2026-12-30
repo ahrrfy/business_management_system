@@ -336,6 +336,14 @@ export function buildVisiblePayslipSections(
     ? "مسوّى بالكامل عبر السلف المستلمة (0 د.ع نقداً)"
     : "مسوّى بالكامل عبر الاستقطاعات (0 د.ع نقداً)";
 
+  const isDisbursed = dto.statusKey === "paid" || dto.statusKey === "settled_zero_net";
+  const isVoided = dto.statusKey === "cancelled" || dto.statusKey === "reversed";
+  const legalReceiptClause = isDisbursed
+    ? `أقرّ باستلام المبلغ الصافي أعلاه وصحة تسوية السلف والاستقطاعات لشهر ${dto.period}.`
+    : isVoided
+      ? `قسيمة ملغاة / معكوسة لشهر ${dto.period} — للمراجعة والأرشفة فقط ولا تُعدّ إقراراً بالاستلام.`
+      : `بيان احتساب للمراجعة قبل الصرف لشهر ${dto.period} — لا يُعدّ إقراراً بالاستلام.`;
+
   return {
     earningRows,
     deductionRows,
@@ -346,7 +354,7 @@ export function buildVisiblePayslipSections(
     showZeroNetGreenBadge,
     zeroNetBadgeLabel,
     showPriorDirectPayouts: dto.priorDirectPayouts.length > 0,
-    legalReceiptClause: `أقرّ باستلام المبلغ الصافي أعلاه وصحة تسوية السلف والاستقطاعات لشهر ${dto.period}.`,
+    legalReceiptClause,
   };
 }
 

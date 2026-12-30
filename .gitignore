@@ -98,5 +98,5 @@ GoogleService-Info.plist
 /graphify-out/
 
 # حالة استوديو الطباعة التفاعلي الحيّة على الخادم (تُنشأ وتُحدَّث ذرّياً وقت التشغيل ولا تُلتزَم في Git).
-/data/print-design-config.json
-/data/print-design-history.json
+/data/print-design-*.json
+/data/print-design-*.tmp

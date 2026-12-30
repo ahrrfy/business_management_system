@@ -17,10 +17,13 @@ import { DataTable } from "@/components/data-table/DataTable";
 import { StackedEntityCell } from "@/components/data-table/StackedEntityCell";
 import type { ColumnDef } from "@tanstack/react-table";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
+import { fmtBaghdadDate } from "@/lib/date";
 import { D, fmtAr, formatQuantity } from "@/lib/money";
 import { exportRows } from "@/lib/export";
 import { fetchAllPaged } from "@/lib/fetchAllRows";
 import { printReportDoc } from "@/lib/printing/reportDoc";
+import { notify } from "@/lib/notify";
+import { releaseReservedPrintWindow, reservePrintWindow } from "@/lib/printing/brand";
 
 type Row = RouterOutputs["reports"]["salesRegister"]["rows"][number];
 
@@ -209,6 +212,10 @@ export default function SalesRegister() {
   // الطباعة كانت تطبع الصفحة المعروضة فقط (limit=200) بمظهر تقريرٍ كامل — الآن تجلب كل الصفحات
   // المطابقة للفلتر الحالي (نمط onExport) قبل الطباعة.
   async function onPrint() {
+    if (!reservePrintWindow()) {
+      notify.err("لم تُفتح نافذة الطباعة — افسح مانع النوافذ المنبثقة وأعد المحاولة.");
+      return;
+    }
     setPrinting(true);
     try {
       const all = await fetchAllPaged<Row>(
@@ -218,8 +225,9 @@ export default function SalesRegister() {
             .then((r) => ({ rows: r.rows, total: r.total })),
         { pageSize: 500 },
       );
-      printReportDoc({
+      const ok = printReportDoc({
         title: "سجلّ المبيعات المفصّل",
+        orientation: "landscape",
         headerExtra: [
           { label: "الفترة", value: periodLabel },
           { label: "الفرع", value: branchLabel },
@@ -237,7 +245,7 @@ export default function SalesRegister() {
           { key: "profit", label: "الربح", align: "left" },
         ],
         rows: all.map((r) => ({
-          date: r.invoiceDate,
+          date: fmtBaghdadDate(r.invoiceDate),
           invoice: r.invoiceNumber,
           customer: r.customerName ?? "—",
           soldBy: r.soldByName ?? "—",
@@ -256,6 +264,10 @@ export default function SalesRegister() {
             ]
           : undefined,
       });
+      if (!ok) releaseReservedPrintWindow();
+    } catch (e) {
+      releaseReservedPrintWindow();
+      notify.err(e);
     } finally {
       setPrinting(false);
     }

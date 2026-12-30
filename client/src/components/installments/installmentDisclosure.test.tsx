@@ -26,7 +26,7 @@ vi.mock("@/lib/trpc", () => ({ trpc: { installments: {
     totalAmount: "100000", downPayment: "0", status: "ACTIVE", reconciliationRequired: true,
     invoiceNetPaidAmount: "30000", lines: [] }, refetch: vi.fn() }) },
   adoptLegacyHistory: { useMutation: () => ({ mutate: state.adopt, isPending: false }) },
-  bounce: { useMutation: () => ({}) }, cancel: { useMutation: () => ({}) },
+  bounce: { useMutation: () => ({}) }, cancel: { useMutation: () => ({}) }, reschedule: { useMutation: () => ({}) },
 } } }));
 import { DueSoonSection } from "./DueSoonSection";
 import { PlansTable } from "./PlansTable";

@@ -1428,6 +1428,13 @@ export async function decideGoodsReceiptReversal(
             requestedItems.map((row) => Number(row.receiptItem.id)),
           ),
           inArray(supplierInvoices.status, ["MATCHED", "POSTED"]),
+          ne(supplierInvoiceMatchRuns.outcome, "HOLD"),
+          sql`${supplierInvoiceMatchRuns.runNo} = (
+            SELECT MAX(latestRun.runNo)
+            FROM supplierInvoiceMatchRuns latestRun
+            WHERE latestRun.supplierInvoiceId = ${supplierInvoiceMatchRuns.supplierInvoiceId}
+              AND latestRun.outcome <> 'HOLD'
+          )`,
         ),
       )
       .groupBy(supplierInvoiceMatchAllocations.goodsReceiptItemId)

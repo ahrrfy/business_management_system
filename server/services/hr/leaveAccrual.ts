@@ -5,6 +5,8 @@ import { baghdadCurrentMonth } from "@shared/hr";
 import Decimal from "decimal.js";
 import { auditLogs, employees } from "../../../drizzle/schema";
 import { logAuditTx } from "../auditService";
+import { recordIdempotencyKey } from "../idempotency";
+import { isDupEntry } from "@shared/errorMap.ar";
 import { withTx, type Actor, type MaybeScopedActor } from "../tx";
 import { round2 } from "../money";
 
@@ -61,7 +63,24 @@ export async function accrueMonthlyLeave(
   }
 
   return withTx(async (tx) => {
-    // 1. فحص عدم التكرار (Idempotency Guard) بالاستعلام عن auditLogs
+    // 1. فحص عدم التكرار الذري عبر جدول idempotencyKeys الفريد لمنع الازدواج تحت التزامن
+    try {
+      await recordIdempotencyKey(tx, "leave.accrueMonth", month, 0, month);
+    } catch (err) {
+      if (isDupEntry(err)) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "تم احتساب إجازات هذا الشهر مسبقاً",
+            why: `تم تدوير واحتساب رصيد الإجازات السنوية لشهر (${month}) بالفعل`,
+            doThis: "لا يمكن إعادة احتساب نفس الشهر مرتين منعاً لازدواج أرصدة الإجازات",
+          }),
+        });
+      }
+      throw err;
+    }
+
+    // 2. فحص التوافق التاريخي مع سجل التدقيق للشهور السابقة
     const [existing] = await tx
       .select({ id: auditLogs.id })
       .from(auditLogs)

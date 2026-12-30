@@ -228,8 +228,16 @@ export const CONTENT_DRAFTS_GATE: RoleGate = {
 };
 
 export const ADMIN_SETTINGS_HUB_GATE: RoleGate = {
-  managerOnly: true,
-  module: "settings",
+  anyOf: [
+    { adminOnly: true },
+    {
+      managerOnly: true,
+      allOf: [
+        { operations: ["system.getCompanyProfile", "system.getTaxSettings"] },
+        { operations: ["catalog.list", "sales.list"] },
+      ],
+    },
+  ],
 };
 
 /**
@@ -278,22 +286,39 @@ export function canSeeGate(
       (gate.managerOnly === true && role === "manager") ||
       (gate.roles != null && role != null && gate.roles.includes(role as RoleKey));
     return OPERATION_PERMISSIONS.some(
-      (operation) =>
-        operation.delegable &&
-        (operation.navigationModule ?? operation.module)?.split("|").includes(gate.module!) &&
-        (gate.level !== "FULL" || operation.level === "FULL" || operation.kind === "mutation") &&
-        (roleSatisfied ||
-          !hasModuleAccess(role ?? "", null, gate.module!, gate.level ?? "READ")) &&
-        // A cashier's shift helpers share treasury, but do not authorize its financial pages.
-        (gate.module !== "treasury" || operation.domain === "treasury" ||
-          ["cashTransfers.list", "cashTransfers.send", "vouchers.list", "vouchers.create", "voucherCategories.list", "shifts.list"].includes(operation.path)) &&
-        // Mixed operational dashboards and lookup helpers are not a financial-report entry.
-        (gate.module !== "reports" ||
-          (operation.domain === "reports" && !["reports.dashboardMetrics", "reports.morningBrief"].includes(operation.path))) &&
-        // Shared lookup helpers (branch dropdowns, tax/company profile) do not authorize the Settings hub.
-        (gate.module !== "settings" ||
-          !["branches.list", "system.getTaxSettings", "system.getCompanyProfile"].includes(operation.path)) &&
-        operationAllowed(operation),
+      (operation) => {
+        if (!operation.delegable) return false;
+        const navModules = (operation.navigationModule ?? operation.module)
+          ?.split("|")
+          .filter(Boolean) ?? [];
+        if (navModules[0] !== gate.module) {
+          return false;
+        }
+        if (
+          operation.path === "system.getOpeningProgress" ||
+          operation.path === "imageStudio.aiConfig" ||
+          operation.path === "invoicePrinting.authorizeBridge" ||
+          operation.path === "system.getPrintDesign" ||
+          operation.path === "salesControl.withdraw"
+        ) {
+          return false;
+        }
+        return (
+          (gate.level !== "FULL" || operation.level === "FULL" || operation.kind === "mutation") &&
+          (roleSatisfied ||
+            !hasModuleAccess(role ?? "", null, gate.module!, gate.level ?? "READ")) &&
+          // A cashier's shift helpers share treasury, but do not authorize its financial pages.
+          (gate.module !== "treasury" || operation.domain === "treasury" ||
+            ["cashTransfers.list", "cashTransfers.send", "vouchers.list", "vouchers.create", "voucherCategories.list", "shifts.list"].includes(operation.path)) &&
+          // Mixed operational dashboards and lookup helpers are not a financial-report entry.
+          (gate.module !== "reports" ||
+            (operation.domain === "reports" && !["reports.dashboardMetrics", "reports.morningBrief"].includes(operation.path))) &&
+          // Shared lookup helpers (branch dropdowns, tax/company profile, print design) do not authorize the Settings hub.
+          (gate.module !== "settings" ||
+            !["branches.list", "system.getTaxSettings", "system.getCompanyProfile", "system.getPrintDesign"].includes(operation.path)) &&
+          operationAllowed(operation)
+        );
+      },
     );
   }
   // بوّابة الوحدة تُحسم بالخريطة المحلولة (قالب الدور + المنح الصريح) — تدقيق ١٧/٧: كان القيد بلا قيود
