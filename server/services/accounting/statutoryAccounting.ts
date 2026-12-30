@@ -617,6 +617,10 @@ export async function deleteDraftStatutoryProfile(
     .delete(statutoryAccountMappings)
     .where(eq(statutoryAccountMappings.profileId, profileId));
   await tx
+    .update(statutoryAccounts)
+    .set({ parentId: null })
+    .where(eq(statutoryAccounts.profileId, profileId));
+  await tx
     .delete(statutoryAccounts)
     .where(eq(statutoryAccounts.profileId, profileId));
   await tx

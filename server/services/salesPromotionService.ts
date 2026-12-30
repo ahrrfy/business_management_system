@@ -1139,7 +1139,9 @@ export async function updatePromotion(
   const mergedApplyBaseOnly = input.applyToBaseUnitOnly !== undefined ? input.applyToBaseUnitOnly : Boolean(existing.applyToBaseUnitOnly);
   const mergedCustomerTier = input.customerTier !== undefined ? input.customerTier : (existing.customerTier as PriceTier | null);
 
-  if (existing.isActive) {
+  const mergedIsActive =
+    input.isActive !== undefined ? input.isActive : Boolean(existing.isActive);
+  if (mergedIsActive) {
     await assertBelowCostTargets(tx, {
       scope: mergedScope,
       type: mergedType,

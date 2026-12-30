@@ -48,12 +48,22 @@ export async function getExchangeStatement(input: StatementInput) {
 
   // إجماليات الفترة تُحسب عبر كامل النطاق المفلتر في SQL بشكل مستقل عن حدّ الصفوف (rowLimit)
   // حتى لا تتأثر الإجماليات عند تجاوز عدد حركات الفترة الحدّ المعروض.
+  // نُميز عمليات بيع الدولار إلى دينار عبر مفتاح القيد الثابت `EXFXS:<txnNumber>` حتى تُضاف
+  // حصيلتها الدينارية إلى إيداعات الدينار لا إلى إيداعات الدولار (مطابقةً مع المطابقة وإعادة البناء).
+  const isSellUsdToIqdSql = sql`EXISTS (
+    SELECT 1 FROM accountingEntries ae
+    WHERE ae.exchangeHouseId = ${exchangeTransactions.exchangeHouseId}
+      AND BINARY ae.dedupeKey = BINARY CONCAT('EXFXS:', ${exchangeTransactions.txnNumber})
+  )`;
   const [totalsRow] = await db
     .select({
       totalCount: sql<number>`COUNT(*)`,
-      totalDepositIqd: sql<string>`COALESCE(SUM(CASE WHEN ${exchangeTransactions.status} = 'ACTIVE' AND ${exchangeTransactions.type} = 'DEPOSIT' AND ${exchangeTransactions.currency} <> 'USD' THEN ${exchangeTransactions.iqdAmount} ELSE 0 END), 0)`,
+      totalDepositIqd: sql<string>`COALESCE(SUM(CASE
+        WHEN ${exchangeTransactions.status} = 'ACTIVE' AND ${exchangeTransactions.type} = 'DEPOSIT' AND ${exchangeTransactions.currency} <> 'USD' THEN ${exchangeTransactions.iqdAmount}
+        WHEN ${exchangeTransactions.status} = 'ACTIVE' AND ${exchangeTransactions.type} = 'DEPOSIT' AND ${exchangeTransactions.currency} = 'USD' AND ${isSellUsdToIqdSql} THEN ${exchangeTransactions.iqdAmount} + ${exchangeTransactions.fxDiff}
+        ELSE 0 END), 0)`,
       totalWithdrawIqd: sql<string>`COALESCE(SUM(CASE WHEN ${exchangeTransactions.status} = 'ACTIVE' AND ${exchangeTransactions.type} = 'WITHDRAW' AND ${exchangeTransactions.currency} <> 'USD' THEN ${exchangeTransactions.iqdAmount} ELSE 0 END), 0)`,
-      totalDepositUsd: sql<string>`COALESCE(SUM(CASE WHEN ${exchangeTransactions.status} = 'ACTIVE' AND ${exchangeTransactions.type} = 'DEPOSIT' AND ${exchangeTransactions.currency} = 'USD' THEN ${exchangeTransactions.usdAmount} ELSE 0 END), 0)`,
+      totalDepositUsd: sql<string>`COALESCE(SUM(CASE WHEN ${exchangeTransactions.status} = 'ACTIVE' AND ${exchangeTransactions.type} = 'DEPOSIT' AND ${exchangeTransactions.currency} = 'USD' AND NOT ${isSellUsdToIqdSql} THEN ${exchangeTransactions.usdAmount} ELSE 0 END), 0)`,
       totalWithdrawUsd: sql<string>`COALESCE(SUM(CASE WHEN ${exchangeTransactions.status} = 'ACTIVE' AND ${exchangeTransactions.type} = 'WITHDRAW' AND ${exchangeTransactions.currency} = 'USD' THEN ${exchangeTransactions.usdAmount} ELSE 0 END), 0)`,
       totalSettledIqd: sql<string>`COALESCE(SUM(CASE WHEN ${exchangeTransactions.status} = 'ACTIVE' AND ${exchangeTransactions.type} = 'SETTLE' THEN ${exchangeTransactions.iqdAmount} ELSE 0 END), 0)`,
       totalFeesIqd: sql<string>`COALESCE(SUM(CASE WHEN ${exchangeTransactions.status} = 'ACTIVE' THEN ${exchangeTransactions.commissionIqd} ELSE 0 END), 0)`,

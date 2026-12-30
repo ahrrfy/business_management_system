@@ -249,8 +249,9 @@ export function PlanDetailDialog({
                   variant="outline"
                   size="sm"
                   onClick={() => {
-                    const totalPlanD = p.lines.reduce((acc, l) => acc.plus(D(l.amount)), D(0));
-                    const totalRemD = p.lines.reduce((acc, l) => acc.plus(D(l.remainingAmount)), D(0));
+                    const activeLines = p.lines.filter((l) => l.status !== "CANCELLED");
+                    const totalPlanD = activeLines.reduce((acc, l) => acc.plus(D(l.amount)), D(0));
+                    const totalRemD = activeLines.reduce((acc, l) => acc.plus(D(l.remainingAmount)), D(0));
                     const totalPaidD = totalPlanD.minus(totalRemD).clamp(0, Infinity);
                     void printDoc({
                       kind: "receipt",
@@ -259,14 +260,18 @@ export function PlanDetailDialog({
                       meta: [
                         `العميل: ${p.customerName}`,
                         ...(p.customerPhone ? [`الهاتف: ${p.customerPhone}`] : []),
-                        `عدد الأقساط: ${p.lines.length}`,
+                        `عدد الأقساط: ${activeLines.length}`,
                       ],
                       columns: ["#", "الاستحقاق", "القسط", "المتبقي"],
                       rows: p.lines.map((l) => [
                         String(l.seq),
                         fmtBaghdadDate(l.dueDate),
                         fmt(l.amount),
-                        D(l.remainingAmount).lte(0) ? "مسدّد" : fmt(l.remainingAmount),
+                        l.status === "CANCELLED"
+                          ? "ملغى (مُعاد جدولته)"
+                          : D(l.remainingAmount).lte(0)
+                            ? "مسدّد"
+                            : fmt(l.remainingAmount),
                       ]),
                       totals: [
                         { label: "إجمالي الخطة", value: `${fmt(totalPlanD.toFixed(2))} د.ع` },
