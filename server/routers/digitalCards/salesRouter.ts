@@ -105,7 +105,11 @@ export const salesRouter = router({
       const approvedBy = managerApproval
         ? await verifyManagerApproval(managerApproval, ctx, input.branchId)
         : null;
-      const actor = actorOf(ctx);
+      const baseActor = actorOf(ctx);
+      const actor = {
+        ...baseActor,
+        canWaiveShipping: baseActor.canWaiveShipping === true || approvedBy != null,
+      };
       return withTx((tx) =>
         intentService.prepare(
           tx,

@@ -6,6 +6,7 @@ import { getDb } from "../../db";
 import type { DB } from "../../db";
 import type { Actor } from "../../services/tx";
 import type { OperationalCaps } from "../../../shared/atomicPermissions";
+import { canUserWaiveDeliveryFee } from "../../../shared/deliveryFeeCollection";
 import { canCrossBranches } from "../../lib/branchAuthority";
 import type { DigitalCardRefundControl, DigitalRefundTender } from "../../../shared/digitalPaymentSettlement";
 import { nonNegMoneyString } from "../../lib/schemas";
@@ -25,6 +26,8 @@ export type Ctx = {
     branchId?: number | null;
     isOwner?: boolean;
     resolvedOperationalCaps?: Required<OperationalCaps> | null;
+    resolvedAtomicPermissions?: Record<string, boolean | undefined> | null;
+    atomicPermissions?: unknown;
   };
 };
 
@@ -35,6 +38,7 @@ export function actorOf(ctx: Ctx): Actor {
     role: ctx.user.role,
     isOwner: Boolean(ctx.user.isOwner),
     operationalCaps: ctx.user.resolvedOperationalCaps ?? null,
+    canWaiveShipping: canUserWaiveDeliveryFee(ctx.user),
   };
 }
 

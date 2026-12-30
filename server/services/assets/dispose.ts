@@ -325,27 +325,12 @@ export async function disposeAsset(
         .where(eq(fixedAssets.id, assetId));
     }
 
-    // FA-02 (تدقيق ٢٠/٦، قرار المالك): التصرّف يُرحَّل للدفتر — نقد + ربح/خسارة (كانا يُهمَلان: نقد غير
-    // مرئيّ والربح/الخسارة يُحسَب للعرض فقط). NBV عند تاريخ التصرّف (computeDepreciation يَتوقّف عند
-    // disposalDate). الربح/الخسارة = المتحصّل − NBV. (الاتساق الكامل مع الميزانية يكتمل مع FI-02 قيد الإهلاك.)
-    const nbv = money(
-      computeDepreciation(
-        {
-          purchaseValue: a.purchaseValue,
-          salvageValue: a.salvageValue ?? "0",
-          usefulLifeYears: a.usefulLifeYears,
-          depreciationMethod: (a.depreciationMethod as "sl" | "db") ?? "sl",
-          purchaseDate: a.purchaseDate as unknown as string,
-          status: a.status,
-          disposalDate: input.date,
-          openingDepreciation: a.openingDepreciation,
-          accumulatedDepreciation: toDbMoney(accumTarget),
-        },
-        new Date(input.date),
-      ).bookValue,
-    );
-    const proceeds = requestedProceeds;
+    // FA-02 (تدقيق ٢٠/٦، قرار المالك): التصرّف يُرحَّل للدفتر — نقد + ربح/خسارة.
+    // يُحسب NBV من نفس الإهلاك المتراكم المُقيَّد فعلياً (`accumTarget`) بعد سقف الأصول الافتتاحية
+    // حتى يتطابق قيد الاستبعاد مع رصيد الإهلاك المتراكم ولا يختلّ توازن القيد في وضع ACTIVE.
     const purchaseValue = money(a.purchaseValue ?? "0");
+    const nbv = Decimal.max(0, purchaseValue.sub(accumTarget));
+    const proceeds = requestedProceeds;
     const gain = proceeds.minus(nbv);
     const branchId =
       a.branchId != null ? Number(a.branchId) : actor.branchId || null;

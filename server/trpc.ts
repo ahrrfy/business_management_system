@@ -1178,6 +1178,12 @@ export function invoiceViewScopeForUser(
   if (user.role === "admin" || user.isOwner) return "sales";
   if (hasOperationPolicy(user)) {
     if (!canonicalOperationAllowed(user, path)) return null;
+    if (
+      canonicalOperationAllowed(user, "sales.get") &&
+      operationRecordScope(user, "sales.get") === "BRANCH"
+    ) {
+      return "sales";
+    }
     const holder = user as {
       customRoleKey?: string | null;
       persistedPermissionsOverride?: Record<string, AccessLevel> | null;

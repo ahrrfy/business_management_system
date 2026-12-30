@@ -1078,7 +1078,7 @@ export async function listSelfApprovalRecords(
         and(
           eq(s.auditLogs.action, "exchange.approveDeposit"),
           eq(s.auditLogs.entityType, "exchangeTransaction"),
-          sql`${s.auditLogs.entityId} = CAST(${s.exchangeTransactions.id} AS CHAR)`,
+          sql`${s.auditLogs.entityId} REGEXP '^[1-9][0-9]*$' AND CAST(${s.auditLogs.entityId} AS UNSIGNED) = ${s.exchangeTransactions.id}`,
           sql`${s.auditLogs.userId} = ${s.exchangeTransactions.createdBy}`,
         ),
       )

@@ -48,7 +48,12 @@ import { adjustSupplierBalance, postEntry } from "../ledgerService";
 import { createApproval } from "../creditApprovalService";
 import { createPostingIntent, creditLine, debitLine } from "../accounting/postingEngine";
 import { dispatchInvoiceInTx, resolveEffectiveGovernorate } from "../delivery/dispatchInvoice";
-import { recordDeliveryFeeHeldInTx } from "../delivery/feeHeld";
+import {
+  prelockDeliveryFeeTenderTx,
+  recordDeliveryFeeHeldInTx,
+  type DeliveryFeeTender,
+  type PrelockedDeliveryFeeTender,
+} from "../delivery/feeHeld";
 import { normalizeExternalTrackingRef } from "../delivery/trackingRefPolicy";
 import { idempotencyHash } from "../idempotency";
 import { money, round2, sumMoney, toDbMoney } from "../money";
@@ -669,10 +674,89 @@ export async function finalize(
     ],
   };
 
+  const canWaiveShopShipping =
+    actor.canWaiveShipping === true ||
+    (actor.canWaiveShipping !== false &&
+      (actor.isOwner === true || actor.role === "admin" || actor.role === "manager")) ||
+    checkout?.priceOverrideApproved === true;
+  if (
+    receptionSource?.delivery &&
+    !settlement &&
+    receptionSource.delivery.feeCollection === "SHOP" &&
+    !canWaiveShopShipping
+  ) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "التوصيل على حساب المكتبة يتطلب صلاحية الإعفاء أو اعتماد مدير",
+        why: "لا يملك حسابك صلاحية إعفاء أجرة التوصيل (delivery.fee.waive_shipping) ولم يُرفق اعتماد مدير",
+        doThis: "اطلب اعتماد المدير قبل تثبيت خطة التوصيل على حساب المكتبة، أو غيّر التحصيل إلى على المندوب",
+      }),
+    });
+  }
+
+  const receptionFeeHeldD =
+    receptionSource?.delivery && !settlement
+      ? round2(money(receptionSource.deliveryFeeHeld ?? "0"))
+      : money(0);
+  let receptionFeeTender: DeliveryFeeTender | null = null;
+  let prelockedReceptionFeeTender: PrelockedDeliveryFeeTender | null = null;
+  if (receptionFeeHeldD.gt(0)) {
+    const rawFeeTender =
+      receptionSource?.deliveryFeeTender ??
+      (input.paymentMethod === "CASH" ? { method: "CASH" as const } : null);
+    if (!rawFeeTender) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذّر توثيق أمانة أجرة التوصيل",
+          why: "وسيلة قبض أجرة التوصيل غير محددة ولا يمكن تسجيلها نقداً تلقائياً مع دفع بالبطاقة",
+          doThis: "حدّد وسيلة قبض أجرة التوصيل الفعلية وإثباتها ثم أعد العملية",
+        }),
+      });
+    }
+    if (
+      rawFeeTender.externalPaymentAttemptId != null &&
+      boundExternalAttemptId != null &&
+      Number(rawFeeTender.externalPaymentAttemptId) === Number(boundExternalAttemptId)
+    ) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذّر توثيق أمانة أجرة التوصيل",
+          why: "لا يمكن مشاركة إثبات الدفع نفسه بين قيمة الكروت وأمانة أجرة التوصيل دون إثبات منفصل للأجرة",
+          doThis: "سجّل إثبات دفع منفصل لأمانة أجرة التوصيل أو اقبضها نقداً بوسيلتها الصريحة",
+        }),
+      });
+    }
+    const feeChannel = digitalPaymentChannel(checkout?.sourceType);
+    const feeTenderObj: DeliveryFeeTender = {
+      method: rawFeeTender.method,
+      shiftId:
+        rawFeeTender.method === "CASH"
+          ? (rawFeeTender.shiftId ?? intentShiftId)
+          : null,
+      reference: rawFeeTender.reference ?? null,
+      externalPaymentAttemptId: rawFeeTender.externalPaymentAttemptId ?? null,
+      externalPaymentDeviceId: rawFeeTender.externalPaymentDeviceId ?? null,
+      channel: feeChannel,
+    };
+    receptionFeeTender = feeTenderObj;
+    prelockedReceptionFeeTender = await prelockDeliveryFeeTenderTx(tx, {
+      branchId: Number(intent.branchId),
+      amount: receptionFeeHeldD,
+      tender: feeTenderObj,
+      actor: { ...actor, branchId: Number(intent.branchId) },
+      defaultChannel: feeChannel,
+      preferredShiftType: "RECEPTION",
+      requireDrawer: feeTenderObj.method === "CASH",
+    });
+  }
+
   sale = await createConfirmedPosSaleInTx(
     tx,
     salePayload as any,
-    actor,
+    { ...actor, canWaiveShipping: canWaiveShopShipping },
     DIGITAL_SALE_CAPABILITY,
     digitalPaymentChannel(checkout?.sourceType),
   );
@@ -701,25 +785,15 @@ export async function finalize(
   let createdConsignmentNumber: string | null = null;
   if (receptionSource?.delivery && !settlement) {
     const dlv = receptionSource.delivery;
-    const feeHeldD = round2(money(receptionSource.deliveryFeeHeld ?? "0"));
-    if (feeHeldD.gt(0)) {
-      if (intentShiftId == null) {
-        throw new TRPCError({
-          code: "PRECONDITION_FAILED",
-          message: appErrorMessage({
-            what: "أمانة أجرة التوصيل تتطلّب وردية مفتوحة",
-            why: "لا يمكن تسجيل أمانة نقدية لأجرة المندوب دون وردية كاشير مفتوحة",
-            doThis: "افتح وردية في الفرع أولاً أو اختر تحصيل أجرة التوصيل عبر المندوب عند التسليم",
-          }),
-        });
-      }
+    if (receptionFeeHeldD.gt(0) && receptionFeeTender && prelockedReceptionFeeTender) {
       await recordDeliveryFeeHeldInTx(tx, {
         branchId: Number(intent.branchId),
-        shiftId: intentShiftId,
+        shiftId: prelockedReceptionFeeTender.shiftId,
         invoiceId: sale.invoiceId,
-        amount: feeHeldD,
+        amount: receptionFeeHeldD,
         actorUserId: actor.userId,
-        tender: { method: "CASH" },
+        tender: receptionFeeTender,
+        prelockedTender: prelockedReceptionFeeTender,
         description: "أجرة توصيل مقبوضة أمانةً للمندوب — طلب استقبال كروت",
       });
     }
@@ -820,11 +894,7 @@ export async function finalize(
           branchId: Number(intent.branchId),
           role: actor.role ?? "reception",
           isOwner: actor.isOwner === true,
-          canWaiveShipping:
-            actor.isOwner === true ||
-            actor.role === "admin" ||
-            actor.role === "manager" ||
-            checkout?.priceOverrideApproved === true,
+          canWaiveShipping: canWaiveShopShipping,
         },
       );
       createdConsignmentId = dispatched.consignmentId;

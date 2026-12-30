@@ -500,10 +500,10 @@ export const printPosRouter = router({
                   SELECT 1 FROM fulfillmentCharges fc
                   WHERE fc.invoiceId = ${invoices.id}
                     AND fc.status IN ('ACTIVE', 'SETTLED')
-                    AND CAST(fc.totalAmount AS DECIMAL(15,2)) - CAST(COALESCE(fc.refundedAmount, 0) AS DECIMAL(15,2)) > COALESCE((
+                    AND CAST(fc.amount AS DECIMAL(15,2)) - CAST(COALESCE(fc.refundedAmount, 0) AS DECIMAL(15,2)) > COALESCE((
                       SELECT SUM(CAST(fcp.amount AS DECIMAL(15,2)))
                       FROM fulfillmentChargePayments fcp
-                      WHERE fcp.fulfillmentChargeId = fc.id AND fcp.status = 'ACTIVE'
+                      WHERE fcp.chargeId = fc.id AND fcp.kind IN ('COLLECTION', 'COURIER_COLLECTION')
                     ), 0)
                 )`,
               ),
@@ -648,55 +648,66 @@ export const printPosRouter = router({
       const stripped = raw.replace(/^INV-/i, "");
       const isNumeric = /^\d+$/.test(raw);
 
-      const [inv] = await db
-        .select({
-          id: invoices.id,
-          sourceId: invoices.sourceId,
-          correctionOfInvoiceId: invoices.correctionOfInvoiceId,
-          invoiceNumber: invoices.invoiceNumber,
-          status: invoices.status,
-          total: invoices.total,
-          discountAmount: invoices.discountAmount,
-          paidAmount: invoices.paidAmount,
-          branchId: invoices.branchId,
-          shiftId: invoices.shiftId,
-          customerId: invoices.customerId,
-          contactName: invoices.contactName,
-          contactPhone: invoices.contactPhone,
-          notes: invoices.notes,
-          priceTier: invoices.priceTier,
-          createdAt: invoices.createdAt,
-          customerName: customers.name,
-          customerPhone: sql<string | null>`COALESCE(${customers.phone}, ${customers.whatsapp})`,
-        })
+      const invSelect = {
+        id: invoices.id,
+        sourceId: invoices.sourceId,
+        correctionOfInvoiceId: invoices.correctionOfInvoiceId,
+        invoiceNumber: invoices.invoiceNumber,
+        status: invoices.status,
+        total: invoices.total,
+        discountAmount: invoices.discountAmount,
+        paidAmount: invoices.paidAmount,
+        branchId: invoices.branchId,
+        shiftId: invoices.shiftId,
+        customerId: invoices.customerId,
+        contactName: invoices.contactName,
+        contactPhone: invoices.contactPhone,
+        notes: invoices.notes,
+        priceTier: invoices.priceTier,
+        createdAt: invoices.createdAt,
+        customerName: customers.name,
+        customerPhone: sql<string | null>`COALESCE(${customers.phone}, ${customers.whatsapp})`,
+      };
+      const numberMatch = or(
+        eq(invoices.invoiceNumber, raw),
+        eq(invoices.invoiceNumber, `INV-${stripped}`),
+        eq(invoices.invoiceNumber, stripped),
+        isNumeric ? eq(invoices.id, Number(raw)) : sql`0=1`,
+      );
+      let [inv] = await db
+        .select(invSelect)
         .from(invoices)
-        .leftJoin(shifts, eq(invoices.shiftId, shifts.id))
+        .innerJoin(shifts, eq(invoices.shiftId, shifts.id))
         .leftJoin(customers, eq(invoices.customerId, customers.id))
         .where(
           and(
-            or(
-              eq(shifts.shiftType, "PRINT_SERVICES"),
-              and(
-                sql`${invoices.shiftId} IS NULL`,
-                eq(invoices.sourceType, "POS"),
-                sql`EXISTS (
-                  SELECT 1 FROM invoiceItems ii
-                  INNER JOIN productVariants pv ON pv.id = ii.variantId
-                  INNER JOIN products p ON p.id = pv.productId
-                  WHERE ii.invoiceId = ${invoices.id} AND p.isService = 1
-                )`,
-              ),
-            ),
+            eq(shifts.shiftType, "PRINT_SERVICES"),
             branchId != null ? eq(invoices.branchId, branchId) : sql`1=1`,
-            or(
-              eq(invoices.invoiceNumber, raw),
-              eq(invoices.invoiceNumber, `INV-${stripped}`),
-              eq(invoices.invoiceNumber, stripped),
-              isNumeric ? eq(invoices.id, Number(raw)) : sql`0=1`,
-            ),
+            numberMatch,
           ),
         )
         .limit(1);
+      if (!inv) {
+        [inv] = await db
+          .select(invSelect)
+          .from(invoices)
+          .leftJoin(customers, eq(invoices.customerId, customers.id))
+          .where(
+            and(
+              sql`${invoices.shiftId} IS NULL`,
+              eq(invoices.sourceType, "POS"),
+              sql`EXISTS (
+                SELECT 1 FROM invoiceItems ii
+                INNER JOIN productVariants pv ON pv.id = ii.variantId
+                INNER JOIN products p ON p.id = pv.productId
+                WHERE ii.invoiceId = ${invoices.id} AND p.isService = 1
+              )`,
+              branchId != null ? eq(invoices.branchId, branchId) : sql`1=1`,
+              numberMatch,
+            ),
+          )
+          .limit(1);
+      }
 
       if (!inv) return null;
 

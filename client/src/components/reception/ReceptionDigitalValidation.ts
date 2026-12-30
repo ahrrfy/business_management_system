@@ -111,6 +111,13 @@ export function buildReceptionDigitalCheckoutPayload(params: {
   appliedPaidD: Decimal;
   inputPaidD: Decimal;
   heldDelivery: number;
+  deliveryFeeTender?: {
+    method: "CASH" | "CARD" | "TRANSFER" | "WALLET";
+    shiftId?: number | null;
+    reference?: string | null;
+    externalPaymentAttemptId?: number | null;
+    externalPaymentDeviceId?: string | null;
+  } | null;
   dispatchOrderDelivery: OrderDeliveryValue | null;
   regularLines: readonly CartLine[];
   digitalLines: readonly CartLine[];
@@ -120,7 +127,7 @@ export function buildReceptionDigitalCheckoutPayload(params: {
   const {
     branchId, shiftId, clientRequestId, effectiveDigitalMethod, customerId, effectiveTier,
     customerName, receiptPhone, cashRoundActive, isDigitalCredit, isDigitalCod, appliedPaidD,
-    inputPaidD, heldDelivery, dispatchOrderDelivery, regularLines, digitalLines,
+    inputPaidD, heldDelivery, deliveryFeeTender, dispatchOrderDelivery, regularLines, digitalLines,
     digitalCaptureConfirmed, paymentReference,
   } = params;
   const digitalDeliveryPayload = dispatchOrderDelivery
@@ -152,7 +159,30 @@ export function buildReceptionDigitalCheckoutPayload(params: {
         cashRoundIQD: effectiveDigitalMethod === "CASH" && !isDigitalCod && cashRoundActive,
         paymentMode: isDigitalCredit ? "CREDIT" : isDigitalCod ? "COD" : "PREPAID",
         depositAmount: isDigitalCredit ? "0.00" : round2(appliedPaidD).toFixed(2),
-        ...(D(heldDelivery).gt(0) ? { deliveryFeeHeld: D(heldDelivery).toFixed(2) } : {}),
+        ...(D(heldDelivery).gt(0)
+          ? {
+              deliveryFeeHeld: D(heldDelivery).toFixed(2),
+              deliveryFeeTender: deliveryFeeTender
+                ? {
+                    method: deliveryFeeTender.method,
+                    ...(deliveryFeeTender.shiftId != null
+                      ? { shiftId: deliveryFeeTender.shiftId }
+                      : {}),
+                    ...(deliveryFeeTender.reference?.trim()
+                      ? { reference: deliveryFeeTender.reference.trim() }
+                      : {}),
+                    ...(deliveryFeeTender.externalPaymentAttemptId != null
+                      ? { externalPaymentAttemptId: deliveryFeeTender.externalPaymentAttemptId }
+                      : {}),
+                    ...(deliveryFeeTender.externalPaymentDeviceId?.trim()
+                      ? { externalPaymentDeviceId: deliveryFeeTender.externalPaymentDeviceId.trim() }
+                      : {}),
+                  }
+                : effectiveDigitalMethod === "CASH"
+                  ? { method: "CASH" as const }
+                  : undefined,
+            }
+          : {}),
         ...(digitalDeliveryPayload ? { delivery: digitalDeliveryPayload } : {}),
       },
       regularLines: regularLines.map((line, index) => {

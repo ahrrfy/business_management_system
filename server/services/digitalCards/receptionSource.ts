@@ -17,6 +17,14 @@ export const receptionDeliverySourceSchema = z.object({
   externalTrackingRef: z.string().trim().max(120).nullish(),
 }).strict();
 
+export const receptionDeliveryFeeTenderSchema = z.object({
+  method: z.enum(["CASH", "CARD", "TRANSFER", "WALLET"]),
+  shiftId: z.number().int().positive().nullish(),
+  reference: z.string().trim().max(120).nullish(),
+  externalPaymentAttemptId: z.number().int().positive().nullish(),
+  externalPaymentDeviceId: z.string().trim().max(120).nullish(),
+}).strict();
+
 const receptionSourceSchema = z.object({
   version: z.literal(1),
   contactName: z.string().trim().max(200).nullish(),
@@ -25,6 +33,7 @@ const receptionSourceSchema = z.object({
   paymentMode: z.enum(["PREPAID", "COD", "CREDIT"]).optional(),
   depositAmount: nonNegMoney.optional(),
   deliveryFeeHeld: nonNegMoney.nullish(),
+  deliveryFeeTender: receptionDeliveryFeeTenderSchema.nullish(),
   delivery: receptionDeliverySourceSchema.nullish(),
 }).strict();
 
@@ -84,6 +93,52 @@ export function parseReceptionSource(value: unknown, paymentMethod: string): Rec
       why: "عقد الاستقبال يحمل طريقة دفع أو تقريباً أو توصيلاً غير متوافقين",
       doThis: "حدّث الشاشة وأعد إعداد البيع؛ التوصيل بالدفع عند الاستلام يتطلب عربوناً مدفوعاً نقداً أو ببطاقة",
     }) });
+  }
+  const feeHeld = money(data.deliveryFeeHeld ?? "0");
+  if (feeHeld.gt(0)) {
+    const feeCollection = data.delivery?.feeCollection ?? "COURIER";
+    const plannedFee = money(data.delivery?.fee ?? "0");
+    if (!hasMeaningfulDelivery || feeCollection !== "COUNTER" || !feeHeld.eq(plannedFee)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذّر قبول أمانة أجرة التوصيل",
+          why: "أمانة الأجرة تتطلّب توصيلاً بطريقة تحصيل في الاستقبال (COUNTER) وبمبلغ يساوي الأجرة بالضبط",
+          doThis: "طابق مبلغ الأمانة مع أجرة التوصيل واختر تحصيل الأجرة في الاستقبال الآن",
+        }),
+      });
+    }
+    const feeTender = data.deliveryFeeTender ?? (paymentMethod === "CASH" ? { method: "CASH" as const } : null);
+    if (!feeTender) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذّر قبول أمانة أجرة التوصيل",
+          why: "يجب تحديد وسيلة قبض أمانة أجرة التوصيل وإثباتها صراحةً عند الدفع بالبطاقة",
+          doThis: "حدّد وسيلة قبض الأجرة الفعلية (نقداً من الدرج أو ببطاقة مع إثبات دفع) ثم أعد المحاولة",
+        }),
+      });
+    }
+    if (feeTender.method === "CASH" && feeTender.externalPaymentAttemptId != null) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذّر قبول أمانة أجرة التوصيل نقداً",
+          why: "القبض النقدي للأجرة لا يحمل إثبات دفع خارجي",
+          doThis: "اختر وسيلة القبض الفعلية أو أزل إثبات الدفع الخارجي",
+        }),
+      });
+    }
+    if (feeTender.method !== "CASH" && feeTender.externalPaymentAttemptId == null) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذّر قبول أمانة أجرة التوصيل غير النقدية",
+          why: "قبض أمانة أجرة التوصيل بغير النقد يتطلّب إثبات محاولة دفع خارجية مؤكدة",
+          doThis: "أكمل تأكيد دفع أجرة التوصيل على الجهاز أو اقبض الأجرة نقداً من درج الوردية",
+        }),
+      });
+    }
   }
   return { ...data, paymentMode: mode };
 }

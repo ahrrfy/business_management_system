@@ -1337,16 +1337,25 @@ export async function updateOnlineOrder(
                     eq(customers.phone3, normalizedPhone),
                     eq(customers.whatsapp, normalizedPhone),
                   );
-              const [currentByPhone] = await tx
+              const [matchedByPhone] = await tx
                 .select({
                   id: customers.id,
-                  isActive: customers.isActive,
                 })
                 .from(customers)
                 .where(and(phoneLookupCond, isNull(customers.deletedAt)))
                 .orderBy(desc(customers.isActive), desc(customers.id))
-                .limit(1)
-                .for("update");
+                .limit(1);
+              const [currentByPhone] = matchedByPhone
+                ? await tx
+                    .select({
+                      id: customers.id,
+                      isActive: customers.isActive,
+                    })
+                    .from(customers)
+                    .where(eq(customers.id, Number(matchedByPhone.id)))
+                    .limit(1)
+                    .for("update")
+                : [undefined];
               if (currentByPhone) {
                 if (currentByPhone.isActive === false) {
                   throw new TRPCError({

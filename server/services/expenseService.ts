@@ -4230,7 +4230,38 @@ export async function getExpenseTrace(
           ),
         )
         .orderBy(desc(auditLogs.id))
-        .limit(25),
+        .limit(25)
+        .then((rows) => {
+          if (!hideTraceCost) return rows;
+          const COST_KEYS = new Set([
+            "amount",
+            "unitCost",
+            "lineCost",
+            "cost",
+            "totalCost",
+            "providerCost",
+            "providerShare",
+            "providerShareSnapshot",
+            "margin",
+            "marginSnapshot",
+          ]);
+          const redact = (value: unknown): unknown => {
+            if (Array.isArray(value)) return value.map(redact);
+            if (value && typeof value === "object") {
+              const out: Record<string, unknown> = {};
+              for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+                out[k] = COST_KEYS.has(k) ? null : redact(v);
+              }
+              return out;
+            }
+            return value;
+          };
+          return rows.map((row) => ({
+            ...row,
+            oldValue: redact(row.oldValue) as typeof row.oldValue,
+            newValue: redact(row.newValue) as typeof row.newValue,
+          }));
+        }),
       db
         .select({
           id: receipts.id,

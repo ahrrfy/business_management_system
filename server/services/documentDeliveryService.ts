@@ -415,7 +415,8 @@ export async function loadOfficialDocumentSnapshot(
               studentAddressSnapshot: digitalSaleDetails.studentAddressSnapshot,
               createdAt: digitalSaleDetails.createdAt,
               offeringType: digitalOfferings.offeringType,
-              subscriptionDurationDays: digitalOfferings.subscriptionDurationDays,
+              subscriptionDurationDays:
+                digitalSaleDetails.subscriptionDurationDaysSnapshot,
               providerBasketKey: digitalSaleIntentItems.providerBasketKey,
             })
             .from(digitalSaleDetails)

@@ -2968,10 +2968,14 @@ async function createSaleInTxInner(
     // وتقبض أجرةً في آنٍ واحد). والقيمة المُتنازَل عنها لا تُخزَّن إلّا مع المجّانيّة الفعلية.
     deliveryFree: isFreeDelivery,
     deliveryWaivedAmount: toDbMoney(
-      isFreeDelivery || waivedDelivery.gt(0) ? waivedDelivery : money(0),
+      isFreeDelivery
+        ? waivedDelivery
+        : couponPartialShippingSavedD.gt(0)
+          ? couponPartialShippingSavedD
+          : money(0),
     ),
     freeShippingPromotionId:
-      isFreeDelivery || waivedDelivery.gt(0)
+      isFreeDelivery || couponPartialShippingSavedD.gt(0)
         ? (authoritativeFreeShippingPromo?.promotionId ??
           input.freeShippingPromotionId ??
           null)

@@ -193,17 +193,6 @@ export async function postSupplierInvoiceGrniTx(
   const taxAmount = round2(input.taxAmount);
   const grniAmount = round2(input.grniAmount);
   if (taxAmount.isNegative() || taxAmount.gt(invoiceAmount)) throw new Error("supplier invoice tax amount is outside invoice total");
-  let resolvedPurchaseOrderId = input.purchaseOrderId;
-  if (input.reversal && resolvedPurchaseOrderId == null) {
-    const [origGrniEntry] = await tx
-      .select({ purchaseOrderId: accountingEntries.purchaseOrderId })
-      .from(accountingEntries)
-      .where(eq(accountingEntries.dedupeKey, `GRNI:SUPPLIER_INVOICE:${input.supplierInvoiceId}`))
-      .limit(1);
-    if (origGrniEntry?.purchaseOrderId != null) {
-      resolvedPurchaseOrderId = Number(origGrniEntry.purchaseOrderId);
-    }
-  }
   const forwardVariance = invoiceAmount.minus(taxAmount).minus(grniAmount);
   const difference = input.reversal ? forwardVariance.negated() : forwardVariance;
   const variance = varianceLines(difference);
@@ -237,7 +226,7 @@ export async function postSupplierInvoiceGrniTx(
   await postEntry(tx, {
     entryType: "ADJUST",
     branchId: input.branchId,
-    purchaseOrderId: resolvedPurchaseOrderId,
+    purchaseOrderId: input.purchaseOrderId,
     supplierId: input.supplierId,
     amount: invoiceAmount,
     cost: grniAmount,

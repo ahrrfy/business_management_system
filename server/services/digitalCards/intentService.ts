@@ -487,10 +487,49 @@ async function prepareAdmitted(tx: Tx, input: PrepareInput, actor: DigitalIntent
     }
   }
 
-  // وردية مفتوحة عند وجود حركة نقدية؛ أما عند صفر نقد (CREDIT أو CARD بلا وردية) فتُقبل بلا وردية.
+  if (receptionSource?.delivery?.feeCollection === "SHOP") {
+    const canWaiveShopShipping =
+      actor.canWaiveShipping === true ||
+      (actor.canWaiveShipping !== false &&
+        (actor.isOwner === true || actor.role === "admin" || actor.role === "manager")) ||
+      input.priceApprovalCapability === VERIFIED_DIGITAL_PRICE_APPROVAL;
+    if (!canWaiveShopShipping) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "التوصيل على حساب المكتبة يتطلب صلاحية الإعفاء أو اعتماد مدير",
+          why: "لا يملك حسابك صلاحية إعفاء أجرة التوصيل (delivery.fee.waive_shipping) ولم يُرفق اعتماد مدير",
+          doThis: "اطلب اعتماد المدير قبل حفظ خطة التوصيل على حساب المكتبة، أو غيّر التحصيل إلى على المندوب",
+        }),
+      });
+    }
+  }
+  const receptionFeeHeldPos = Boolean(
+    receptionSource?.deliveryFeeHeld && money(receptionSource.deliveryFeeHeld).gt(0),
+  );
+  const receptionFeeTenderMethod = receptionFeeHeldPos
+    ? (receptionSource?.deliveryFeeTender?.method ?? (input.paymentMethod === "CASH" ? "CASH" : null))
+    : null;
+  if (
+    receptionFeeHeldPos &&
+    receptionSource?.deliveryFeeTender?.externalPaymentAttemptId != null &&
+    input.externalPaymentAttemptId != null &&
+    Number(receptionSource.deliveryFeeTender.externalPaymentAttemptId) ===
+      Number(input.externalPaymentAttemptId)
+  ) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: intentOperationError(
+        "لا يمكن استخدام إثبات الدفع نفسه لتغطية الكروت وأمانة أجرة التوصيل معاً",
+        "سجّل إثبات دفع منفصل لأمانة أجرة التوصيل أو اقبض الأجرة نقداً بوسيلتها الصريحة",
+      ),
+    });
+  }
+
+  // وردية مفتوحة عند وجود حركة نقدية؛ أما عند صفر نقد (CREDIT أو CARD بلا وردية وبلا أمانة نقدية) فتُقبل بلا وردية.
   const requiresCashShift =
     input.paymentMethod === "CASH" ||
-    Boolean(receptionSource?.deliveryFeeHeld && money(receptionSource.deliveryFeeHeld).gt(0));
+    (receptionFeeHeldPos && receptionFeeTenderMethod === "CASH");
   if (input.shiftId == null) {
     if (requiresCashShift) {
       throw new TRPCError({ code: "BAD_REQUEST", message: "لا وردية مفتوحة — يلزم فتح وردية عند قبض مبالغ نقدية" });

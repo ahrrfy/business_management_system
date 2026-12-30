@@ -1540,15 +1540,17 @@ export async function recordDeliveryRemittanceInTx(
         (r) => !selectedIds.has(Number(r.id)) && money(r.deliveryFee).gt(0),
       );
     }
-    if (!isCompanyStatementRemit || isContinuationBatch || hasUnselectedOpenShopFee) {
+    const unexplainedOverProvenFees = fullFeesTotal.gt(0) && !hasExtraNote;
+    if (!isCompanyStatementRemit || isContinuationBatch || unexplainedOverProvenFees || hasUnselectedOpenShopFee) {
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
         message: appErrorMessage({
           what: "تعذر تسجيل استقطاع الكشف",
           why: `استقطاع ${extraDeclaredExpense.toFixed(2)} د.ع لا يقابله أجر مثبت على شحنات هذه الدفعة`,
-          doThis: hasUnselectedOpenShopFee
-            ? "أدخل أجور الشحنات المحددة في هذه الدفعة فقط، أو سجّل سبب الاستقطاع الإضافي في الملاحظات لمنع تكرار حسم أجور الشحنات المفتوحة الأخرى"
-            : "أدخل أجور الشحنات المحددة في هذه الدفعة فقط، وراجع أي فرق مستقل مع المحاسب",
+          doThis:
+            hasUnselectedOpenShopFee || unexplainedOverProvenFees
+              ? "أدخل أجور الشحنات المحددة في هذه الدفعة فقط، أو سجّل سبب الاستقطاع الإضافي في الملاحظات لمنع تكرار أو تضخيم حسم الأجور"
+              : "أدخل أجور الشحنات المحددة في هذه الدفعة فقط، وراجع أي فرق مستقل مع المحاسب",
         }),
       });
     }

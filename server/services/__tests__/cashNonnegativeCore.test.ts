@@ -697,7 +697,6 @@ describe("cash-nonnegative-core — عقد أبواب CASH OUT", () => {
   // استثناءات مغلقة ومفسّرة: هذه الملفات تكتب receipts لكن اتجاهاتها IN فقط؛ أي إضافة ملف
   // أو تحوّل أحدها إلى OUT يفشل الجرد حتى يُربط بالحارس/تصنيف غير نقدي صريح.
   const receiptInOnlyWriters = [
-    "assets/dispose.ts", // متحصل بيع أصل
     "delivery/feeHeld.ts", // أمانة أجرة توصيل مقبوضة بوسيلتها الفعلية
     "delivery/inboundTenders.ts", // قبض بطاقة مؤكد على توريد/تسوية التوصيل (IN فقط، cashBucket=null)
     "delivery/settle.ts", // قبض تسوية من المندوب

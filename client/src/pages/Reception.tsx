@@ -905,6 +905,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
             branchId, shiftId: shift?.id ?? null, clientRequestId: reqIdRef.current, effectiveDigitalMethod,
             customerId: customerId ?? null, effectiveTier, customerName: customerName ?? null, receiptPhone: receiptPhone ?? null,
             cashRoundActive, isDigitalCredit, isDigitalCod, appliedPaidD, inputPaidD, heldDelivery,
+            deliveryFeeTender: feeTenderPayload,
             dispatchOrderDelivery, regularLines, digitalLines, digitalCaptureConfirmed, paymentReference,
           }),
           mgrCredsRef.current ?? undefined,
