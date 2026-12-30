@@ -1758,7 +1758,7 @@ export async function listSubscriptions(
   }
   if (input.subscriptionsOnly !== false) {
     conds.push(
-      sql`(${digitalOfferings.offeringType} = 'EDUCATIONAL_SUBSCRIPTION' OR ${digitalOfferings.subscriptionDurationDays} IS NOT NULL OR ${digitalSaleDetails.studentNameSnapshot} IS NOT NULL)`,
+      sql`(${digitalOfferings.offeringType} = 'EDUCATIONAL_SUBSCRIPTION' OR ${digitalSaleDetails.subscriptionDurationDaysSnapshot} IS NOT NULL OR ${digitalSaleDetails.studentNameSnapshot} IS NOT NULL)`,
     );
   }
   const needle = (input.q ?? "").trim();
