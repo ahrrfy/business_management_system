@@ -193,6 +193,10 @@ module.exports = {
       // are removed; subsequent reloads cannot re-introduce these prefixes.
       filter_env: webForbiddenEnvironmentKeys,
       // إيقاف رشيق: امنح الخادم 10ث لإغلاق الاتصالات بعد SIGINT قبل القتل القسري (SIGKILL).
+      // وانتظر إشارة الجاهزية (`process.send("ready")`) من العامل الجديد قبل بدء إغلاق القديم
+      // لمنع نافذة 502/503 أثناء `pm2 reload` في كل نشر.
+      wait_ready: true,
+      listen_timeout: 20000,
       kill_timeout: 11000,
       env: {
         NODE_ENV: "production",

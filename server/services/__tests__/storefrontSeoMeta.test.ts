@@ -4,19 +4,25 @@ import { MySqlDialect } from "drizzle-orm/mysql-core";
 import type { SQL } from "drizzle-orm";
 import { getDb } from "../../db";
 import { serializeJsonForHtml } from "../../lib/jsonForHtml";
-import { injectStorefrontSeoMeta, resolveStorefrontSeoMeta } from "../storefrontSeoMetaService";
-import { storefrontProduct, type StorefrontProduct } from "../storefrontService";
+import {
+  injectStorefrontSeoMeta,
+  invalidateStorefrontSeoMetaCache,
+  resolveStorefrontSeoMeta,
+} from "../storefrontSeoMetaService";
+import { storefrontProductSeo, type StorefrontProduct } from "../storefrontService";
 import { listStorefrontProductReviews } from "../storefrontProductReviewService";
 import type { Request } from "express";
 
 vi.mock("../../db", () => ({ getDb: vi.fn() }));
-vi.mock("../storefrontService", () => ({ storefrontProduct: vi.fn() }));
+vi.mock("../storefrontService", () => ({ storefrontProductSeo: vi.fn() }));
 vi.mock("../storefrontProductReviewService", () => ({ listStorefrontProductReviews: vi.fn() }));
 
 const { JSDOM } = createRequire(import.meta.url)("jsdom");
 
 beforeEach(() => {
   vi.resetAllMocks();
+  invalidateStorefrontSeoMetaCache();
+  vi.unstubAllEnvs();
   vi.mocked(getDb).mockImplementation(() => {
     throw new Error("Unexpected database access in SEO unit test");
   });
@@ -168,7 +174,7 @@ describe("storefrontSeoMetaService", () => {
 
   it.each(["</script>", "</ScRiPt>", "$&", "$$", "$`", "$'"])("keeps %s inside approved review JSON without creating HTML", async (content) => {
     const comment = `تقييم عربي "ممتاز" & <نص> ${content}<div id=jsonld-review-injected>اختبار خامل</div>`;
-    vi.mocked(storefrontProduct).mockResolvedValue(sampleProduct);
+    vi.mocked(storefrontProductSeo).mockResolvedValue(sampleProduct);
     vi.mocked(listStorefrontProductReviews).mockResolvedValue({
       summary: { count: 1, average: 5 },
       items: [{
@@ -214,12 +220,52 @@ describe("storefrontSeoMetaService", () => {
       expect(schemas[1]).toMatchObject({ "@type": "BreadcrumbList" });
       expect(document.title).toBe(`${sampleProduct.productName} | المكتبة العربية`);
       expect(document.querySelector('meta[name="description"]')?.getAttribute("content")).toBe(sampleProduct.description);
-      expect(storefrontProduct).toHaveBeenCalledWith(42);
+      expect(storefrontProductSeo).toHaveBeenCalledWith(42);
       expect(listStorefrontProductReviews).toHaveBeenCalledWith(42);
       expect(getDb).not.toHaveBeenCalled();
     } finally {
       dom.window.close();
     }
+  });
+
+  it("skips listStorefrontProductReviews when reviewsCount is already 0", async () => {
+    vi.mocked(storefrontProductSeo).mockResolvedValue({ ...sampleProduct, reviewsCount: 0 });
+    const meta = await resolveStorefrontSeoMeta("/store/product/42", "", "https://alarabiya.online");
+    expect(meta).not.toBeNull();
+    expect(meta!.title).toBe(`${sampleProduct.productName} | المكتبة العربية`);
+    expect(storefrontProductSeo).toHaveBeenCalledTimes(1);
+    expect(listStorefrontProductReviews).not.toHaveBeenCalled();
+  });
+
+  it("caches product SEO meta with single-flight dedup when read cache is enabled, isolates by origin, and never caches transient errors", async () => {
+    vi.stubEnv("RUNTIME_LAB_READ_CACHE", "1");
+    vi.mocked(storefrontProductSeo)
+      .mockRejectedValueOnce(new Error("transient db timeout"))
+      .mockResolvedValue({ ...sampleProduct, reviewsCount: 0 });
+
+    // First call fails transiently: falls back cleanly without poisoning cache.
+    const failed = await resolveStorefrontSeoMeta("/store/product/42", "", "https://alarabiya.online");
+    expect(failed).toBeNull();
+    expect(storefrontProductSeo).toHaveBeenCalledTimes(1);
+
+    // Concurrent calls for the same product + origin share a single loader call and populate cache.
+    const [a, b] = await Promise.all([
+      resolveStorefrontSeoMeta("/store/product/42", "", "https://alarabiya.online"),
+      resolveStorefrontSeoMeta("/store/product/42", "", "https://alarabiya.online"),
+    ]);
+    expect(a?.canonicalUrl).toBe("https://alarabiya.online/store/product/42");
+    expect(b).toEqual(a);
+    expect(storefrontProductSeo).toHaveBeenCalledTimes(2);
+
+    // Subsequent warm hit does not hit the loader again.
+    const warm = await resolveStorefrontSeoMeta("/store/product/42", "", "https://alarabiya.online");
+    expect(warm).toEqual(a);
+    expect(storefrontProductSeo).toHaveBeenCalledTimes(2);
+
+    // Different origin uses a separate cache key.
+    const otherOrigin = await resolveStorefrontSeoMeta("/store/product/42", "", "https://other.example");
+    expect(otherOrigin?.canonicalUrl).toBe("https://other.example/store/product/42");
+    expect(storefrontProductSeo).toHaveBeenCalledTimes(3);
   });
 });
 

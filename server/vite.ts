@@ -28,6 +28,18 @@ const isStorefrontPage = (req: express.Request) => {
   );
 };
 
+// Public catalog HTML without guest-specific query tokens is safe for short edge caching
+// at Cloudflare while keeping browser `Cache-Control: no-cache` and per-request Worker CSP nonces.
+const isCacheablePublicStorefrontHtml = (req: express.Request) => {
+  if (req.method !== "GET" || !isPublicStorefrontHost(req.get("host")) || !isStorefrontPage(req)) {
+    return false;
+  }
+  const queryIndex = req.originalUrl.indexOf("?");
+  if (queryIndex < 0) return true;
+  const params = new URLSearchParams(req.originalUrl.slice(queryIndex + 1));
+  return !params.has("token") && !params.has("cartToken");
+};
+
 /**
  * **`vite.config.ts` يُصدّر دالّةً لا كائناً** (`defineConfig(({ mode }) => …)` — صار كذلك في
  * 9bc2c33d حين احتاج قراءة البيئة عبر `loadEnv`). ونشرُ دالّةٍ بـ`...` يُنتج **كائناً فارغاً**: الدوالّ بلا
@@ -210,6 +222,17 @@ export function serveStatic(app: Express, distPathOverride?: string) {
     getRootStaticHandler(runtimePublicRoot(req, distPath))(req, res, next),
   );
 
+  // الإصدار الإنتاجي غير قابل للتعديل داخل `.runtime/web-current` ⇒ تخبئة قالب `index.html`
+  // في الذاكرة تُلغي قراءة القرص المتكررة في كل طلب صفحة منتج/قسم.
+  const indexHtmlCache = new Map<string, string>();
+  const readIndexHtml = async (indexPath: string): Promise<string> => {
+    const cached = indexHtmlCache.get(indexPath);
+    if (cached !== undefined) return cached;
+    const content = await fs.promises.readFile(indexPath, "utf-8");
+    indexHtmlCache.set(indexPath, content);
+    return content;
+  };
+
   app.use(
     "*",
     publicResourceHandler(
@@ -225,9 +248,15 @@ export function serveStatic(app: Express, distPathOverride?: string) {
             ),
             "index.html",
           );
-          let html = await fs.promises.readFile(indexPath, "utf-8");
+          let html = await readIndexHtml(indexPath);
           html = await injectStorefrontSeoMeta(html, req);
           res.setHeader("Cache-Control", "no-cache");
+          if (isCacheablePublicStorefrontHtml(req)) {
+            res.setHeader(
+              "Cloudflare-CDN-Cache-Control",
+              "public, max-age=300, stale-while-revalidate=60, stale-if-error=600",
+            );
+          }
           res
             .status(200)
             .set({ "Content-Type": "text/html; charset=utf-8" })
