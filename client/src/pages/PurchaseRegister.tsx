@@ -32,6 +32,7 @@ export default function PurchaseRegister() {
   const [period, setPeriod] = useState<PeriodValue>(DEFAULT_PERIOD);
   const [branchId, setBranchId] = useState<number | "">("");
   const [supplierId, setSupplierId] = useState<number | "">("");
+  const [supplierQuery, setSupplierQuery] = useState("");
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
   const [exporting, setExporting] = useState(false);
@@ -98,9 +99,17 @@ export default function PurchaseRegister() {
   const [printing, setPrinting] = useState(false);
 
   const dq = useDebouncedValue(query, 250);
+  const dSupplierQuery = useDebouncedValue(supplierQuery.trim(), 200);
   const utils = trpc.useUtils();
   const branches = trpc.branches.list.useQuery();
-  const suppliers = trpc.reports.suppliersIndex.useQuery();
+  const suppliers = trpc.reports.suppliersIndex.useQuery(
+    {
+      q: dSupplierQuery || undefined,
+      selectedId: supplierId ? Number(supplierId) : undefined,
+      limit: 50,
+    },
+    { placeholderData: (prev) => prev },
+  );
   const q = trpc.reports.purchaseRegister.useQuery({
     from: period.from,
     to: period.to,
@@ -246,13 +255,20 @@ export default function PurchaseRegister() {
             <AppSelect
               id="purchase-reg-supplier"
               aria-label="المورّد"
-              className="w-48"
+              className="w-56"
               value={supplierId ? String(supplierId) : ""}
               onValueChange={(v) => { setSupplierId(v ? Number(v) : ""); setPage(0); }}
               placeholder="الكل"
+              searchable
+              searchPlaceholder="ابحث عن مورّد بالاسم أو الهاتف…"
+              onSearchChange={setSupplierQuery}
             >
               <option value="">الكل</option>
-              {suppliers.data?.map((s) => (<option key={s.id} value={s.id}>{s.name}</option>))}
+              {suppliers.data?.map((s) => (
+                <option key={s.id} value={s.id} data-search={s.phone ?? undefined}>
+                  {s.name}
+                </option>
+              ))}
             </AppSelect>
           </div>
           <div className="flex flex-col gap-1">
