@@ -59,6 +59,12 @@ export default function DigitalWallets() {
 
   const rows = list.data ?? [];
   const [query, setQuery] = useState("");
+  const isBalanceHidden = (w: { currentBalance: string | null; reservedBalance: string | null }) =>
+    w.currentBalance == null || w.reservedBalance == null;
+  const formatWalletMoney = (val: string | null) => (val == null ? "مخفي" : fmtAr(val));
+  const formatWalletAvail = (w: { currentBalance: string | null; reservedBalance: string | null }) =>
+    isBalanceHidden(w) ? "مخفي" : fmtAr(D(w.currentBalance).minus(D(w.reservedBalance)).toFixed(2));
+
   const visibleRows = useMemo(() => {
     const q = query.trim().toLocaleLowerCase("ar");
     const lowIds = new Set((lowBalance.data ?? []).map((l) => Number(l.walletId)));
@@ -67,8 +73,8 @@ export default function DigitalWallets() {
       if (filterBranchId && String(w.branchId) !== filterBranchId) return false;
       if (filterProviderId && String(w.providerId) !== filterProviderId) return false;
       if (lowBalanceOnly && !filterWalletId) {
-        const avail = D(w.currentBalance).minus(D(w.reservedBalance));
-        const needsAttention = !w.isActive || lowIds.has(Number(w.id)) || avail.lte(0);
+        const availLow = !isBalanceHidden(w) && D(w.currentBalance).minus(D(w.reservedBalance)).lte(0);
+        const needsAttention = !w.isActive || lowIds.has(Number(w.id)) || availLow;
         if (!needsAttention) return false;
       }
       if (!q) return true;
@@ -150,7 +156,7 @@ export default function DigitalWallets() {
   }
 
   async function toggle(w: WalletRow) {
-    if (w.isActive && (!D(w.currentBalance).isZero() || !D(w.reservedBalance).isZero())) {
+    if (w.isActive && !isBalanceHidden(w) && (!D(w.currentBalance).isZero() || !D(w.reservedBalance).isZero())) {
       notify.err("لا يمكن تعطيل المحفظة قبل تصفير الرصيد وإنهاء كل الحجوزات");
       return;
     }
@@ -193,9 +199,9 @@ export default function DigitalWallets() {
         code: w.code,
         provider: w.providerName,
         branch: w.branchName,
-        balance: fmtAr(w.currentBalance),
-        reservedBalance: fmtAr(w.reservedBalance),
-        availableBalance: fmtAr(D(w.currentBalance).minus(D(w.reservedBalance)).toFixed(2)),
+        balance: formatWalletMoney(w.currentBalance),
+        reservedBalance: formatWalletMoney(w.reservedBalance),
+        availableBalance: formatWalletAvail(w),
         status: w.isActive ? "مفعّلة" : "معطّلة",
       })),
       emptyText: "لا محافظ مطابقة.",
@@ -226,8 +232,16 @@ export default function DigitalWallets() {
           <CardContent className="flex flex-wrap gap-2 pb-4">
             {(lowBalance.data ?? []).map((l) => (
               <span key={l.walletId} className="rounded-md border px-3 py-1.5 text-sm">
-                {l.walletName} — <span className="tabular-nums font-medium">{fmtAr(D(l.currentBalance).minus(D(l.reservedBalance)).toFixed(2))}</span>
-                <span className="text-muted-foreground"> / الحدّ {fmtAr(l.threshold)}</span>
+                {l.walletName}
+                {l.currentBalance != null && l.reservedBalance != null ? (
+                  <>
+                    {" — "}
+                    <span className="tabular-nums font-medium">{fmtAr(D(l.currentBalance).minus(D(l.reservedBalance)).toFixed(2))}</span>
+                    {l.threshold != null && <span className="text-muted-foreground"> / الحدّ {fmtAr(l.threshold)}</span>}
+                  </>
+                ) : (
+                  <span className="text-muted-foreground"> — تحت حدّ التنبيه</span>
+                )}
               </span>
             ))}
           </CardContent>
@@ -266,8 +280,8 @@ export default function DigitalWallets() {
               columns: [
                 { key: "name", header: "المحفظة" }, { key: "code", header: "الرمز" },
                 { key: "providerName", header: "المزوّد" }, { key: "branchName", header: "الفرع" },
-                { key: "currentBalance", header: "الرصيد", money: true },
-                { key: "reservedBalance", header: "المحجوز", money: true },
+                { key: "currentBalance", header: "الرصيد", money: true, map: (w) => (w.currentBalance == null ? "مخفي" : w.currentBalance) },
+                { key: "reservedBalance", header: "المحجوز", money: true, map: (w) => (w.reservedBalance == null ? "مخفي" : w.reservedBalance) },
                 { key: "isActive", header: "الحالة", map: (w) => w.isActive ? "مفعّلة" : "معطّلة" },
               ],
             }}
@@ -332,22 +346,38 @@ export default function DigitalWallets() {
               { id: "code", header: "الرمز", accessorFn: (w) => w.code, meta: { kind: "code" }, cell: ({ row }) => <span className="text-xs">{row.original.code}</span> },
               { id: "provider", header: "المزوّد", accessorFn: (w) => w.providerName, cell: ({ row }) => row.original.providerName },
               { id: "branch", header: "الفرع", accessorFn: (w) => w.branchName, cell: ({ row }) => <span className="text-muted-foreground">{row.original.branchName}</span> },
-              { id: "balance", header: "الرصيد", accessorFn: (w) => fmtAr(w.currentBalance), meta: { kind: "money" }, cell: ({ row }) => fmtAr(row.original.currentBalance) },
+              {
+                id: "balance",
+                header: "الرصيد",
+                accessorFn: (w) => formatWalletMoney(w.currentBalance),
+                meta: { kind: "money" },
+                cell: ({ row }) =>
+                  row.original.currentBalance == null ? (
+                    <span className="text-muted-foreground">مخفي</span>
+                  ) : (
+                    fmtAr(row.original.currentBalance)
+                  ),
+              },
               {
                 id: "reserved",
                 header: "معلّق لعمليات بيع",
-                accessorFn: (w) => fmtAr(w.reservedBalance),
+                accessorFn: (w) => formatWalletMoney(w.reservedBalance),
                 meta: { kind: "money" },
-                cell: ({ row }) => <span className="text-muted-foreground">{fmtAr(row.original.reservedBalance)}</span>,
+                cell: ({ row }) => (
+                  <span className="text-muted-foreground">{formatWalletMoney(row.original.reservedBalance)}</span>
+                ),
               },
               {
                 id: "available",
                 header: "متاح للبيع",
-                accessorFn: (w) => fmtAr(D(w.currentBalance).minus(D(w.reservedBalance)).toFixed(2)),
+                accessorFn: (w) => formatWalletAvail(w),
                 meta: { kind: "money" },
-                cell: ({ row }) => (
-                  <span className="font-medium">{fmtAr(D(row.original.currentBalance).minus(D(row.original.reservedBalance)).toFixed(2))}</span>
-                ),
+                cell: ({ row }) =>
+                  isBalanceHidden(row.original) ? (
+                    <span className="text-muted-foreground">مخفي</span>
+                  ) : (
+                    <span className="font-medium">{formatWalletAvail(row.original)}</span>
+                  ),
               },
               {
                 id: "status",

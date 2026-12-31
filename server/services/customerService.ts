@@ -1660,8 +1660,10 @@ export async function getCustomer360Dossier(
   const resolvedComplaintsCount = Number(feedbackAgg?.resolvedComplaints ?? 0);
 
   // حساب نسب الائتمان والشارات مع تصحيح Decimal.js الصارم + فصل COD في الطريق (E3 / R2-10)
+  // رصيد العميل (currentBalance) وسقف الائتمان (creditLimit) على مستوى الشركة ككل (مطابقاً لـ assertCreditLimit)
+  // لذا يُحسب خصم COD على النطاق نفسه حتى لا يظهر العميل متجاوزاً للسقف بسبب COD في فرع آخر.
   const codExposure = (
-    await getCustomerInTransitCodExposure(db, [customer.id], scopedBranchId)
+    await getCustomerInTransitCodExposure(db, [customer.id])
   ).get(customer.id);
   const totalInTransitDec = new Decimal(codExposure?.totalInTransitCod ?? "0");
   const freshInTransitDec = new Decimal(codExposure?.freshInTransitCod ?? "0");

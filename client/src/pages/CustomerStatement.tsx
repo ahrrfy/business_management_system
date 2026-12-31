@@ -23,6 +23,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { QuickVoucherSheet } from "@/components/vouchers/QuickVoucherSheet";
 import { VoucherDetailDrawer } from "@/components/vouchers/VoucherDetailDrawer";
 import { WhatsAppShare } from "@/components/WhatsAppShare";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { usePrintAudit } from "@/hooks/usePrintAudit";
 import { useUrlFilters } from "@/hooks/useUrlFilters";
 import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAccess";
@@ -70,7 +71,19 @@ export default function CustomerStatement() {
   const setInvoiceFilter = (v: string) => setPeriodF({ filter: v });
   const [detailLevel, setDetailLevel] = useState<StatementDetailLevel>("normal");
 
-  const index = trpc.reports.customersIndex.useQuery(undefined, { enabled: can("reports.customersIndex") });
+  const [pickerQuery, setPickerQuery] = useState("");
+  const debouncedPickerQuery = useDebouncedValue(pickerQuery.trim(), 200);
+  const index = trpc.reports.customersIndex.useQuery(
+    {
+      q: debouncedPickerQuery || undefined,
+      selectedId: customerId || undefined,
+      limit: 50,
+    },
+    {
+      enabled: can("reports.customersIndex"),
+      placeholderData: (prev) => prev,
+    },
+  );
   const stmt = trpc.reports.customerStatement.useQuery(
     { customerId: customerId || 0, from: from || undefined, to: to || undefined, includeItems: detailLevel === "detailed" },
     { enabled: can("reports.customerStatement") && !!customerId },
@@ -404,6 +417,9 @@ export default function CustomerStatement() {
             <CustomerSearchPicker
               customers={index.data ?? []}
               value={customerId}
+              selectedFallback={stmt.data?.customer ?? null}
+              searchQuery={pickerQuery}
+              onSearchQueryChange={setPickerQuery}
               onChange={selectCustomer}
             />
           </div>
@@ -749,26 +765,38 @@ function StatBalance({ label, value }: { label: string; value: string | number }
 function CustomerSearchPicker({
   customers,
   value,
+  selectedFallback,
+  searchQuery,
+  onSearchQueryChange,
   onChange,
 }: {
   customers: { id: number; name: string; phone?: string | null }[];
   value: number;
+  selectedFallback?: { id: number; name: string; phone?: string | null } | null;
+  searchQuery: string;
+  onSearchQueryChange: (q: string) => void;
   onChange: (id: number) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [q, setQ] = useState("");
+  const q = searchQuery;
+  const setQ = onSearchQueryChange;
   const [highlight, setHighlight] = useState(0);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
-  const selected = useMemo(() => customers.find((c) => c.id === value) ?? null, [customers, value]);
+  const selected = useMemo(
+    () =>
+      customers.find((c) => c.id === value) ??
+      (selectedFallback && selectedFallback.id === value ? selectedFallback : null),
+    [customers, value, selectedFallback],
+  );
 
   // النص المعروض في الحقل: اسم العميل المختار حين الإغلاق، أو نص البحث حين الفتح.
   const display = open ? q : selected ? `${selected.name}${selected.phone ? ` · ${selected.phone}` : ""}` : "";
 
   const filtered = useMemo(() => {
-    if (!q) return customers.slice(0, 50);
-    const lower = q.toLowerCase();
+    if (!q.trim()) return customers.slice(0, 50);
+    const lower = q.trim().toLowerCase();
     return customers
       .filter((c) => c.name.toLowerCase().includes(lower) || (c.phone ?? "").toLowerCase().includes(lower))
       .slice(0, 50);

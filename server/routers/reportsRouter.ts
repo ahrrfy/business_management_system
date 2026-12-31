@@ -380,20 +380,54 @@ export const reportsRouter = router({
       });
     }),
 
-  /** Lightweight customer index for the statement picker. */
-  customersIndex: reportsProcedure.query(async () => {
-    const db = getDb();
-    if (!db) return [];
-    return db
-      .select({
-        id: customers.id,
-        name: customers.name,
-        phone: customers.phone,
-      })
-      .from(customers)
-      .orderBy(asc(customers.name))
-      .limit(5000);
-  }),
+  /** Lightweight customer index for the statement picker with optional server-side search and direct selectedId lookup. */
+  customersIndex: reportsProcedure
+    .input(
+      z
+        .object({
+          q: z.string().trim().max(200).optional(),
+          selectedId: z.number().int().positive().optional(),
+          limit: z.number().int().positive().max(5000).optional(),
+        })
+        .optional(),
+    )
+    .query(async ({ input }) => {
+      const db = getDb();
+      if (!db) return [];
+      const q = input?.q?.trim();
+      const maxRows = input?.limit ?? (q ? 50 : 5000);
+      const like = q ? `%${q.replace(/[%_\\]/g, (c) => `\\${c}`)}%` : null;
+      const rows = await db
+        .select({
+          id: customers.id,
+          name: customers.name,
+          phone: customers.phone,
+        })
+        .from(customers)
+        .where(
+          like
+            ? or(
+                sql`${customers.name} LIKE ${like}`,
+                sql`${customers.phone} LIKE ${like}`,
+              )
+            : undefined,
+        )
+        .orderBy(asc(customers.name))
+        .limit(maxRows);
+      if (input?.selectedId && !rows.some((r) => r.id === input.selectedId)) {
+        const [selectedRow] = await db
+          .select({
+            id: customers.id,
+            name: customers.name,
+            phone: customers.phone,
+          })
+          .from(customers)
+          .where(eq(customers.id, input.selectedId))
+          .limit(1);
+        if (selectedRow) rows.unshift(selectedRow);
+      }
+      return rows;
+    }),
 
   apAging: reportsBranchScoped
     .input(
@@ -432,20 +466,54 @@ export const reportsRouter = router({
       );
     }),
 
-  /** Lightweight supplier index for the statement picker. */
-  suppliersIndex: reportsProcedure.query(async () => {
-    const db = getDb();
-    if (!db) return [];
-    return db
-      .select({
-        id: suppliers.id,
-        name: suppliers.name,
-        phone: suppliers.phone,
-      })
-      .from(suppliers)
-      .orderBy(asc(suppliers.name))
-      .limit(5000);
-  }),
+  /** Lightweight supplier index for the statement picker with optional server-side search and direct selectedId lookup. */
+  suppliersIndex: reportsProcedure
+    .input(
+      z
+        .object({
+          q: z.string().trim().max(200).optional(),
+          selectedId: z.number().int().positive().optional(),
+          limit: z.number().int().positive().max(5000).optional(),
+        })
+        .optional(),
+    )
+    .query(async ({ input }) => {
+      const db = getDb();
+      if (!db) return [];
+      const q = input?.q?.trim();
+      const maxRows = input?.limit ?? (q ? 50 : 5000);
+      const like = q ? `%${q.replace(/[%_\\]/g, (c) => `\\${c}`)}%` : null;
+      const rows = await db
+        .select({
+          id: suppliers.id,
+          name: suppliers.name,
+          phone: suppliers.phone,
+        })
+        .from(suppliers)
+        .where(
+          like
+            ? or(
+                sql`${suppliers.name} LIKE ${like}`,
+                sql`${suppliers.phone} LIKE ${like}`,
+              )
+            : undefined,
+        )
+        .orderBy(asc(suppliers.name))
+        .limit(maxRows);
+      if (input?.selectedId && !rows.some((r) => r.id === input.selectedId)) {
+        const [selectedRow] = await db
+          .select({
+            id: suppliers.id,
+            name: suppliers.name,
+            phone: suppliers.phone,
+          })
+          .from(suppliers)
+          .where(eq(suppliers.id, input.selectedId))
+          .limit(1);
+        if (selectedRow) rows.unshift(selectedRow);
+      }
+      return rows;
+    }),
 
   /** بحث موردين لمنتقي كشف الحساب (SupplierPicker) تحت بوّابة reports — لا suppliers.
    *  يُحجب الرصيد الجاري (currentBalance) عن غير المخوّلين برؤية التكلفة. */
