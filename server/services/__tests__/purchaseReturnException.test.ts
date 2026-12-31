@@ -1005,7 +1005,8 @@ describe("governed owner exception cart", () => {
       id: posted.purchaseReturnId,
     });
     expect(detail.items[0]).toMatchObject({
-      lineTotal: "150.00",
+      unitPrice: null,
+      lineTotal: null,
       historicalValueKnown: true,
     });
     const reversal = await api.purchaseReturnGovernance.reversalSources({

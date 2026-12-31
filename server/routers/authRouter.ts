@@ -122,11 +122,13 @@ function clearIpFailures(key: string): void {
 export const authRouter = router({
   me: publicProcedure.query(async ({ ctx }) => {
     if (!ctx.user) return null;
-    // حجب الأسرار: passwordHash + سرّ TOTP المشفَّر + pinHash (لا شأن للعميل بها).
+    // حجب الأسرار: passwordHash + سرّ TOTP وخطوته الأخيرة + pinHash + badgeBarcode (لا شأن للعميل بها).
     const {
       passwordHash: _passwordHash,
       totpSecretEncrypted: _totpSecret,
+      totpLastUsedStep: _totpLastUsedStep,
       pinHash: _pinHash,
+      badgeBarcode: _badgeBarcode,
       inheritedOperationPolicy: _inheritedOperationPolicy,
       roleOperationPolicy: _roleOperationPolicy,
       ...safe

@@ -6,11 +6,14 @@ import { getDb } from "../../db";
 import { money, round2, toDbMoney } from "../money";
 import { loadSellUsdToIqdTxnNumbers } from "./reverse";
 
+const RECONCILE_PENDING_LIMIT = 500;
+
 export interface ReconcileInput {
   exchangeHouseId: number;
   statedBalanceIqd: string;
   statedBalanceUsd: string;
   asOfDate?: string; // YYYY-MM-DD
+  branchId?: number | null;
 }
 
 /** مطابقة أرصدة: تقارن رصيدنا الدفتري (حتى تاريخ القطع) برصيد كشف الصيرفة، وتُظهر البنود المعلّقة.
@@ -24,10 +27,12 @@ export async function reconcileExchange(input: ReconcileInput) {
   let ourIqd = money(house.balanceIqd);
   let ourUsd = money(house.balanceUsd);
   let pending: Array<Record<string, unknown>> = [];
+  let truncated = false;
+  const scopedBranchId = input.branchId != null ? Number(input.branchId) : null;
 
-  if (input.asOfDate) {
+  if (input.asOfDate || scopedBranchId != null) {
     // توحيد حدّ القطع مع كشف حساب الصيرفة (توقيت بغداد +03:00) واستثناء العمليات الملغاة (REVERSED).
-    const cutoff = new Date(`${input.asOfDate}T23:59:59.999+03:00`);
+    const cutoff = input.asOfDate ? new Date(`${input.asOfDate}T23:59:59.999+03:00`) : null;
     const effectiveAtExpr = sql<Date>`COALESCE(${exchangeTransactions.executedAt}, ${exchangeTransactions.createdAt})`;
     const effectiveSeqExpr = sql<number>`COALESCE(${exchangeTransactions.executionSeq}, ${exchangeTransactions.id})`;
     // الرصيد حتى تاريخ القطع = مجموع كل العمليات النشطة ≤ القطع (يتفادى انحراف balanceAfter عند عكس حركة سابقة).
@@ -47,7 +52,8 @@ export async function reconcileExchange(input: ReconcileInput) {
         and(
           eq(exchangeTransactions.exchangeHouseId, input.exchangeHouseId),
           eq(exchangeTransactions.status, "ACTIVE"),
-          sql`${effectiveAtExpr} <= ${cutoff}`,
+          ...(scopedBranchId != null ? [eq(exchangeTransactions.branchId, scopedBranchId)] : []),
+          ...(cutoff != null ? [sql`${effectiveAtExpr} <= ${cutoff}`] : []),
         ),
       )
       .orderBy(sql`${effectiveSeqExpr} ASC`, exchangeTransactions.id);
@@ -96,35 +102,42 @@ export async function reconcileExchange(input: ReconcileInput) {
     ourIqd = round2(expectedIqd);
     ourUsd = round2(expectedUsd);
 
-    // البنود المعلّقة = عمليات نشطة بعد تاريخ القطع (تفسّر فروق التوقيت — لا تُسوّى).
-    const afterStart = new Date(`${input.asOfDate}T00:00:00.000+03:00`);
-    const after = await db
-      .select()
-      .from(exchangeTransactions)
-      .where(
-        and(
-          eq(exchangeTransactions.exchangeHouseId, input.exchangeHouseId),
-          eq(exchangeTransactions.status, "ACTIVE"),
-          sql`${effectiveAtExpr} >= ${afterStart}`,
-        ),
-      )
-      .orderBy(sql`${effectiveSeqExpr} ASC`, exchangeTransactions.id);
-    pending = after
-      .filter((t) => {
-        const eff = (t.executedAt ?? t.createdAt) as Date | string;
-        return new Date(eff) > cutoff;
-      })
-      .map((t) => {
-        const eff = (t.executedAt ?? t.createdAt) as Date | string;
-        return {
-          txnNumber: t.txnNumber,
-          type: t.type,
-          currency: t.currency,
-          iqdAmount: t.iqdAmount,
-          usdAmount: t.usdAmount,
-          createdAt: eff instanceof Date ? eff.toISOString() : String(eff),
-        };
-      });
+    if (cutoff != null) {
+      // البنود المعلّقة = عمليات نشطة بعد تاريخ القطع (تفسّر فروق التوقيت — لا تُسوّى).
+      const after = await db
+        .select()
+        .from(exchangeTransactions)
+        .where(
+          and(
+            eq(exchangeTransactions.exchangeHouseId, input.exchangeHouseId),
+            eq(exchangeTransactions.status, "ACTIVE"),
+            ...(scopedBranchId != null ? [eq(exchangeTransactions.branchId, scopedBranchId)] : []),
+            sql`${effectiveAtExpr} > ${cutoff}`,
+          ),
+        )
+        .orderBy(sql`${effectiveSeqExpr} ASC`, exchangeTransactions.id)
+        .limit(RECONCILE_PENDING_LIMIT + 1);
+      const filteredPending = after
+        .filter((t) => {
+          const eff = (t.executedAt ?? t.createdAt) as Date | string;
+          return new Date(eff) > cutoff;
+        })
+        .map((t) => {
+          const eff = (t.executedAt ?? t.createdAt) as Date | string;
+          return {
+            txnNumber: t.txnNumber,
+            type: t.type,
+            currency: t.currency,
+            iqdAmount: t.iqdAmount,
+            usdAmount: t.usdAmount,
+            createdAt: eff instanceof Date ? eff.toISOString() : String(eff),
+          };
+        });
+      truncated = filteredPending.length > RECONCILE_PENDING_LIMIT;
+      pending = truncated
+        ? filteredPending.slice(0, RECONCILE_PENDING_LIMIT)
+        : filteredPending;
+    }
   }
 
   const statedIqd = round2(input.statedBalanceIqd);
@@ -139,5 +152,6 @@ export async function reconcileExchange(input: ReconcileInput) {
     diffUsd: toDbMoney(ourUsd.minus(statedUsd)),
     matched: ourIqd.minus(statedIqd).abs().lte("0.01") && ourUsd.minus(statedUsd).abs().lte("0.01"),
     pending,
+    truncated,
   };
 }

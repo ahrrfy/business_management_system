@@ -192,15 +192,6 @@ export function buildAppUserProvisioningPlan(env = process.env) {
     "DELIMITER ;",
   ].join("\n");
 
-  const perfGrantSql = [
-    "SET SESSION sql_log_bin = 0;",
-    `GRANT SELECT ON \`performance_schema\`.* TO '${user}'@'${appHost}';`,
-    ...(controlRequested
-      ? [`GRANT SELECT ON \`performance_schema\`.* TO '${controlUser}'@'${appHost}';`]
-      : []),
-    "FLUSH PRIVILEGES;",
-  ].join("\n");
-
   return {
     container,
     db,
@@ -215,7 +206,6 @@ export function buildAppUserProvisioningPlan(env = process.env) {
     migrationHost,
     mainSql: statements.join("\n"),
     auditImmutabilitySql,
-    perfGrantSql,
   };
 }
 
@@ -283,16 +273,6 @@ async function main() {
   } catch (error) {
     console.warn(
       `تنبيه: تعذّر تثبيت مشغّلات حصانة auditLogs (قد يكون الجدول قبل أول هجرة): ${error?.message ?? error}`,
-    );
-  }
-
-  try {
-    await runMysqlSql(plan.container, plan.rootPassword, plan.perfGrantSql, {
-      ignoreStdout: true,
-    });
-  } catch (error) {
-    console.warn(
-      `تنبيه: تعذر منح صلاحية القراءة على performance_schema (${error?.message ?? error}).`,
     );
   }
 }

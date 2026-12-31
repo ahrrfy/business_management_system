@@ -31,7 +31,11 @@ export const dashboardRouter = router({
   providerBalances: digitalCardsAdminReadProcedure
     .input(z.object({ branchId: z.number().int().positive().optional() }).optional())
     .query(async ({ input, ctx }) =>
-      dashboardService.providerBalances(requireDb(), scopedBranchOf(ctx) ?? input?.branchId ?? null),
+      dashboardService.providerBalances(
+        requireDb(),
+        scopedBranchOf(ctx) ?? input?.branchId ?? null,
+        canSeeCostForUser(ctx.user),
+      ),
     ),
 
   postpaidDues: digitalCardsAdminReadProcedure

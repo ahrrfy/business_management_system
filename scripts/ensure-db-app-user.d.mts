@@ -15,7 +15,6 @@ export interface AppUserProvisioningPlan {
   migrationHost: string;
   mainSql: string;
   auditImmutabilitySql: string;
-  perfGrantSql: string;
 }
 
 export function buildAppUserProvisioningPlan(

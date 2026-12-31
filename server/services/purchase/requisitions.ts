@@ -17,6 +17,7 @@ import {
 } from "../../../drizzle/schema";
 import { purchaseRequisitionControlTrigger } from "@shared/approvalTriggers";
 import { extractInsertId } from "../../lib/insertId";
+import { canCrossBranches } from "../../lib/branchAuthority";
 import type { DB, Tx } from "../../db";
 import { assertApprover, resolveApprovalActor } from "../approval/ownerGate";
 import { autoDecideForActiveOwner } from "../approval/ownerAutoDecision";
@@ -179,6 +180,16 @@ export async function updatePurchaseControlSettings(
   },
   actor: Actor,
 ) {
+  if (!canCrossBranches(actor) && actor.role !== "manager") {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "لا تملك صلاحية تعديل إعدادات حوكمة المشتريات",
+        why: "تعديل ضوابط وسقوف حوكمة المشتريات محصور بالمدير أو مدير النظام",
+        doThis: "تواصل مع مدير الفرع أو مدير النظام لتحديث إعدادات الحوكمة",
+      }),
+    });
+  }
   assertBranch(input.branchId, actor);
   return withTx(async (tx) => {
     const [branch] = await tx

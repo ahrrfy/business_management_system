@@ -792,6 +792,19 @@ export async function listSupplierPaymentCashSources(
   branchId: number,
   actor: Actor,
   options?: { includeBalances?: boolean },
+): Promise<{
+  drawers: Array<{
+    id: number;
+    shiftType: (typeof shifts.$inferSelect)["shiftType"];
+    availableCash?: string;
+  }>;
+  canUseTreasury: boolean;
+  treasuryAvailableCash?: string | null;
+}>;
+export async function listSupplierPaymentCashSources(
+  branchId: number,
+  actor: Actor,
+  options?: { includeBalances?: boolean },
 ) {
   assertPurchaseBranch({ branchId }, actor);
   return withTx(

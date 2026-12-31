@@ -1419,9 +1419,16 @@ export async function smartSearchCustomers(input: {
  * مؤشرات وملف العميل الشامل 360° (Customer 360° Dossier)
  * يجمع التاريخ المالي والتشغيلي ومؤشرات الجودة والتغذية العكسية ورادار الكاشير.
  */
+export interface Customer360DossierOptions {
+  scopedBranchId?: number | null;
+  canReadSales?: boolean;
+  canReadCampaigns?: boolean;
+}
+
 export async function getCustomer360Dossier(
   customerId: number,
   role?: string | null,
+  options?: Customer360DossierOptions,
 ) {
   const db = getDb();
   if (!db) {
@@ -1430,6 +1437,23 @@ export async function getCustomer360Dossier(
       message: "قاعدة البيانات غير متاحة",
     });
   }
+
+  const scopedBranchId =
+    options?.scopedBranchId != null &&
+    Number.isSafeInteger(options.scopedBranchId) &&
+    options.scopedBranchId > 0
+      ? options.scopedBranchId
+      : null;
+  const feedbackBranchFilter =
+    scopedBranchId != null
+      ? or(
+          eq(customerFeedback.branchId, scopedBranchId),
+          and(
+            isNull(customerFeedback.branchId),
+            eq(workOrders.branchId, scopedBranchId),
+          ),
+        )!
+      : undefined;
 
   const [customer] = await db
     .select()
@@ -1452,11 +1476,11 @@ export async function getCustomer360Dossier(
   const [
     [invAgg],
     [woAgg],
-    recentInvoices,
+    recentInvoicesRaw,
     recentWorkOrders,
     [feedbackAgg],
-    recentFeedback,
-    recentCoupons,
+    recentFeedbackRaw,
+    recentCouponsRaw,
   ] = await Promise.all([
     // 1. إجمالي المشتريات (LTV) الصافي وعدد الفواتير المكتملة (بعد خصم المرتجعات)
     db
@@ -1470,6 +1494,7 @@ export async function getCustomer360Dossier(
         and(
           eq(invoices.customerId, customerId),
           notInArray(invoices.status, [...VOIDED_INVOICE_STATUSES]),
+          ...(scopedBranchId != null ? [eq(invoices.branchId, scopedBranchId)] : []),
         ),
       ),
 
@@ -1484,6 +1509,7 @@ export async function getCustomer360Dossier(
         and(
           eq(workOrders.customerId, customerId),
           ne(workOrders.status, "CANCELLED"),
+          ...(scopedBranchId != null ? [eq(workOrders.branchId, scopedBranchId)] : []),
         ),
       ),
 
@@ -1503,6 +1529,7 @@ export async function getCustomer360Dossier(
         and(
           eq(invoices.customerId, customerId),
           notInArray(invoices.status, [...VOIDED_INVOICE_STATUSES]),
+          ...(scopedBranchId != null ? [eq(invoices.branchId, scopedBranchId)] : []),
         ),
       )
       .orderBy(desc(invoices.id))
@@ -1523,6 +1550,7 @@ export async function getCustomer360Dossier(
         and(
           eq(workOrders.customerId, customerId),
           ne(workOrders.status, "CANCELLED"),
+          ...(scopedBranchId != null ? [eq(workOrders.branchId, scopedBranchId)] : []),
         ),
       )
       .orderBy(desc(workOrders.id))
@@ -1538,7 +1566,13 @@ export async function getCustomer360Dossier(
         uninvitedFiveStars: sql<number>`SUM(CASE WHEN ${customerFeedback.rating} = 5 AND (${customerFeedback.googleReviewInviteSent} = false OR ${customerFeedback.googleReviewInviteSent} = 0) THEN 1 ELSE 0 END)`,
       })
       .from(customerFeedback)
-      .where(eq(customerFeedback.customerId, customerId)),
+      .leftJoin(workOrders, eq(workOrders.id, customerFeedback.workOrderId))
+      .where(
+        and(
+          eq(customerFeedback.customerId, customerId),
+          ...(feedbackBranchFilter ? [feedbackBranchFilter] : []),
+        ),
+      ),
 
     // 6. آخر 5 تقييمات
     db
@@ -1557,11 +1591,17 @@ export async function getCustomer360Dossier(
         googleReviewInviteSent: customerFeedback.googleReviewInviteSent,
         createdAt: customerFeedback.createdAt,
         giftCouponCode: coupons.code,
+        giftCouponStatus: coupons.status,
       })
       .from(customerFeedback)
       .leftJoin(coupons, eq(coupons.id, customerFeedback.giftCouponId))
       .leftJoin(workOrders, eq(workOrders.id, customerFeedback.workOrderId))
-      .where(eq(customerFeedback.customerId, customerId))
+      .where(
+        and(
+          eq(customerFeedback.customerId, customerId),
+          ...(feedbackBranchFilter ? [feedbackBranchFilter] : []),
+        ),
+      )
       .orderBy(desc(customerFeedback.id))
       .limit(5),
 
@@ -1620,7 +1660,9 @@ export async function getCustomer360Dossier(
   const resolvedComplaintsCount = Number(feedbackAgg?.resolvedComplaints ?? 0);
 
   // حساب نسب الائتمان والشارات مع تصحيح Decimal.js الصارم + فصل COD في الطريق (E3 / R2-10)
-  const codExposure = (await getCustomerInTransitCodExposure(db, [customer.id])).get(customer.id);
+  const codExposure = (
+    await getCustomerInTransitCodExposure(db, [customer.id], scopedBranchId)
+  ).get(customer.id);
   const totalInTransitDec = new Decimal(codExposure?.totalInTransitCod ?? "0");
   const freshInTransitDec = new Decimal(codExposure?.freshInTransitCod ?? "0");
   const overdueInTransitDec = new Decimal(codExposure?.overdueInTransitCod ?? "0");
@@ -1662,11 +1704,11 @@ export async function getCustomer360Dossier(
     completedInvoicesCount >= 3 && completedInvoicesCount < 10;
   const hasOpenComplaint = openComplaintsCount > 0;
   const hasPreviousComplaint =
-    resolvedComplaintsCount > 0 || recentFeedback.some((f) => f.rating <= 2);
+    resolvedComplaintsCount > 0 || recentFeedbackRaw.some((f) => f.rating <= 2);
 
   // استحقاق دعوة مراجعات خرائط كوكل: أي تقييم 5 نجوم لم ترسل له دعوة بعد
-  const latestFeedback = recentFeedback[0];
-  const uninvitedFiveStar = recentFeedback.find(
+  const latestFeedback = recentFeedbackRaw[0];
+  const uninvitedFiveStar = recentFeedbackRaw.find(
     (f) => f.rating === 5 && !f.googleReviewInviteSent,
   );
   const eligibleForGoogleReview =
@@ -1674,6 +1716,34 @@ export async function getCustomer360Dossier(
 
   // حجب الأرصدة الحساسة لغير المدراء (لا إفصاح عند غياب الدور أو كاشير)
   const canSeeBalance = isElevated(role);
+  const canReadSales = options?.canReadSales ?? canSeeBalance;
+  const canReadCampaigns = options?.canReadCampaigns ?? canSeeBalance;
+  const showInvoiceAmounts = canSeeBalance && canReadSales;
+
+  const recentInvoices = recentInvoicesRaw.map((inv) => ({
+    ...inv,
+    total: showInvoiceAmounts ? inv.total : (null as unknown as string),
+    paidAmount: showInvoiceAmounts ? inv.paidAmount : (null as unknown as string),
+    remainingAmount: showInvoiceAmounts
+      ? inv.remainingAmount
+      : (null as unknown as string),
+  }));
+
+  const recentFeedback = recentFeedbackRaw.map(({ giftCouponStatus, ...fb }) => ({
+    ...fb,
+    giftCouponCode:
+      canReadCampaigns || giftCouponStatus !== "ACTIVE"
+        ? fb.giftCouponCode
+        : null,
+  }));
+
+  const recentCoupons = recentCouponsRaw.map((coupon) => ({
+    ...coupon,
+    code:
+      canReadCampaigns || coupon.status !== "ACTIVE"
+        ? coupon.code
+        : (null as unknown as string),
+  }));
   const creditStatusBadge =
     creditLimitDec && creditLimitDec.lessThanOrEqualTo(0)
       ? "نقدي فقط"

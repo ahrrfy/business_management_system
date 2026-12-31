@@ -21,6 +21,7 @@ import { tmpdir } from "node:os";
 import path, { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
+import { resolveMaintenanceLockDir } from "./lib/maintenance-lock.mjs";
 import { sweepDownloadCache } from "./vps-maintenance.mjs";
 
 const GFS_RETIRING_TTL_MS = 60 * 60 * 1000;
@@ -142,12 +143,27 @@ async function hasActiveRestoreOrDrillFence(env = process.env) {
       if (error?.code !== "ENOENT") return true;
     }
   }
-  const tmpEntries = await fs.readdir(tmpdir()).catch(() => []);
+  const currentUid = typeof process.getuid === "function" ? process.getuid() : null;
+  const lockDirs = new Set([
+    path.resolve(resolveMaintenanceLockDir(env)),
+    path.resolve(tmpdir()),
+  ]);
   const now = Date.now();
-  for (const entry of tmpEntries) {
-    if (!/^erp-restore-[a-f0-9]{12}\.lock$/i.test(entry)) continue;
-    const st = await lstatOrNull(path.join(tmpdir(), entry));
-    if (st?.isFile() && now - st.mtimeMs <= RESTORE_LOCK_STALE_MS) return true;
+  for (const dir of lockDirs) {
+    const entries = await fs.readdir(dir).catch(() => []);
+    for (const entry of entries) {
+      if (!/^erp-restore-[a-f0-9]{12}\.lock$/i.test(entry)) continue;
+      const st = await lstatOrNull(path.join(dir, entry));
+      if (
+        st &&
+        !st.isSymbolicLink() &&
+        st.isFile() &&
+        (currentUid === null || st.uid === currentUid) &&
+        now - st.mtimeMs <= RESTORE_LOCK_STALE_MS
+      ) {
+        return true;
+      }
+    }
   }
   return false;
 }

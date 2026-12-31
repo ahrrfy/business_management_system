@@ -169,6 +169,7 @@ export function BatchInvoicePrintDialog({
   );
 
   const invoices: BatchInvoiceItem[] = q.data?.invoices ?? [];
+  const hasMore = q.data?.hasMore === true;
 
   useEffect(() => {
     if (open && invoices.length > 0) {
@@ -191,6 +192,9 @@ export function BatchInvoicePrintDialog({
   }
 
   async function handleRunPrint() {
+    if (hasMore) {
+      return notify.err("تتجاوز الفترة 500 فاتورة؛ ضيّق نطاق التاريخ لطباعة كشف كامل.");
+    }
     if (selectedIds.length === 0) return notify.err("اختر فاتورة واحدة على الأقل");
     try {
       await printAudit.run({
@@ -223,6 +227,14 @@ export function BatchInvoicePrintDialog({
 
         {q.data && (
           <div className="space-y-3 text-xs">
+            {hasMore && (
+              <div
+                role="alert"
+                className="rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-3 py-2 text-[var(--sem-warn)]"
+              >
+                يوجد أكثر من 500 فاتورة في هذه الفترة؛ أُوقفت الطباعة لمنع إخراج كشف ناقص. ضيّق نطاق التاريخ (من / إلى) ثم أعد المحاولة.
+              </div>
+            )}
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/30 p-2">
               <div className="flex flex-wrap gap-1.5">
                 <Button type="button" size="sm" variant={mode === "merged" ? "default" : "outline"} className="h-7 text-xs" onClick={() => setMode("merged")}>ملف PDF واحد مجمّع</Button>
@@ -279,7 +291,7 @@ export function BatchInvoicePrintDialog({
 
         <DialogFooter className="gap-2">
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>إغلاق</Button>
-          <Button type="button" disabled={selectedIds.length === 0 || printAudit.pending} onClick={() => void handleRunPrint()} className="gap-1.5">
+          <Button type="button" disabled={selectedIds.length === 0 || printAudit.pending || hasMore} onClick={() => void handleRunPrint()} className="gap-1.5">
             <Printer aria-hidden className="size-3.5" />
             <span>{mode === "merged" ? "طباعة ملف PDF مجمّع" : "طباعة الفواتير مجزأة"}</span>
           </Button>

@@ -1,6 +1,6 @@
 import { PASSWORD_POLICY_MSG, isStrongPassword } from "@shared/const";
 import { TRPCError } from "@trpc/server";
-import { and, eq, gt, isNull, like, ne, or, sql } from "drizzle-orm";
+import { and, eq, isNull, like, ne, or } from "drizzle-orm";
 import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { appErrorMessage } from "@shared/errors";
 import {
@@ -23,6 +23,7 @@ export const PASSWORD_RESET_GENERIC_ERROR =
 const TOKEN_PREFIX = "PR1";
 const IN_PERSON_LOOKUP_PREFIX = "R6-";
 const LOOKUP_BYTES = 12; // 96 bits; base64url => 16 chars.
+const IN_PERSON_LOOKUP_RANDOM_LEN = 16 - IN_PERSON_LOOKUP_PREFIX.length; // CHAR(16) exact fit => 13 base64url chars (78 bits)
 const SECRET_BYTES = 32; // 256-bit secret; base64url => 43 chars.
 const TOKEN_RE = /^PR1-([A-Za-z0-9_-]{16})-([A-Za-z0-9_-]{43})$/;
 const IN_PERSON_CODE_RE = /^(\d{6})$/;
@@ -39,6 +40,17 @@ export function hashPasswordResetToken(token: string): string {
   return createHash("sha256").update(token, "utf8").digest("hex");
 }
 
+/** تجزئة رمز الاستئناف السداسي مربوطاً بمعرّف الصف العشوائي لمنع جداول القوس وتصادم الفهرس الفريد. */
+export function hashInPersonResumeCode(lookupId: string, code: string): string {
+  return hashPasswordResetToken(`${lookupId}:${code}`);
+}
+
+function createInPersonResumeLookupId(): string {
+  return `${IN_PERSON_LOOKUP_PREFIX}${randomBytes(LOOKUP_BYTES)
+    .toString("base64url")
+    .slice(0, IN_PERSON_LOOKUP_RANDOM_LEN)}`;
+}
+
 export function createPasswordResetToken(): {
   token: string;
   lookupId: string;
@@ -52,7 +64,7 @@ export function createPasswordResetToken(): {
 
 export function parsePasswordResetToken(
   raw: string,
-): { token: string; lookupId: string } | null {
+): { token: string; lookupId: string | null } | null {
   const token = raw.trim();
   const match = TOKEN_RE.exec(token);
   if (match) return { token, lookupId: match[1] };
@@ -60,7 +72,7 @@ export function parsePasswordResetToken(
   if (codeMatch) {
     return {
       token: codeMatch[1],
-      lookupId: `${IN_PERSON_LOOKUP_PREFIX}${codeMatch[1]}`,
+      lookupId: null,
     };
   }
   return null;
@@ -141,52 +153,162 @@ export async function consumePasswordResetToken(
     hashPasswordResetToken(rawToken.trim());
     throw tokenFailure();
   }
-  const isSixDigitResume = parsed.lookupId.startsWith(IN_PERSON_LOOKUP_PREFIX);
+  const isSixDigitResume = parsed.lookupId === null;
   const normalizedIdentifier = options?.identifier?.trim().toLowerCase() ?? "";
+  if (isSixDigitResume && !normalizedIdentifier) {
+    hashPasswordResetToken(parsed.token);
+    throw tokenFailure();
+  }
 
   const result = await withTx(async (tx) => {
+    const completeReset = async (targetId: number, consumedRowId: number, now: Date) => {
+      // لا نحسب scrypt قبل إثبات أن الرمز صحيح وحيّ كي لا يصبح المسار أداة استنزاف CPU عامة.
+      const passwordHash = await hashPassword(newPassword);
+      await tx
+        .update(users)
+        .set({
+          passwordHash,
+          sessionsValidFrom: now,
+          mustChangePassword: false,
+          tempPasswordExpiresAt: null,
+          failedLoginAttempts: 0,
+          lockedUntil: null,
+          lastFailedLoginAt: null,
+        })
+        .where(eq(users.id, targetId));
+
+      await tx
+        .update(userSessions)
+        .set({ revokedAt: now })
+        .where(
+          and(eq(userSessions.userId, targetId), isNull(userSessions.revokedAt)),
+        );
+      await tx
+        .update(passwordResetTokens)
+        .set({ invalidatedAt: now })
+        .where(
+          and(
+            eq(passwordResetTokens.userId, targetId),
+            ne(passwordResetTokens.id, consumedRowId),
+            isNull(passwordResetTokens.consumedAt),
+            isNull(passwordResetTokens.invalidatedAt),
+          ),
+        );
+      await tx
+        .update(passwordResetTokens)
+        .set({ consumedAt: now })
+        .where(eq(passwordResetTokens.id, consumedRowId));
+
+      if (auditCtx) {
+        await logAuditTx(tx, auditCtx, {
+          action: "auth.passwordReset.completed",
+          entityType: "user",
+          entityId: targetId,
+          newValue: { sessionsRevoked: true },
+        });
+      }
+
+      return { ok: true as const, userId: targetId, resetAt: now };
+    };
+
+    if (isSixDigitResume) {
+      // رمز 6 أرقام حضوري: نحصر البحث بالمستخدم المحدد (نفس ترتيب القفل user -> token لمنع deadlock).
+      const target = (
+        await tx
+          .select({
+            id: users.id,
+            isActive: users.isActive,
+          })
+          .from(users)
+          .where(
+            or(
+              eq(users.email, normalizedIdentifier),
+              eq(users.username, normalizedIdentifier),
+            ),
+          )
+          .for("update")
+          .limit(1)
+      )[0];
+      if (!target?.isActive) {
+        hashPasswordResetToken(parsed.token);
+        return { ok: false as const };
+      }
+
+      const now = new Date();
+      const activeRows = await tx
+        .select()
+        .from(passwordResetTokens)
+        .where(
+          and(
+            eq(passwordResetTokens.userId, target.id),
+            like(passwordResetTokens.lookupId, `${IN_PERSON_LOOKUP_PREFIX}%`),
+            isNull(passwordResetTokens.consumedAt),
+            isNull(passwordResetTokens.invalidatedAt),
+          ),
+        )
+        .for("update");
+      if (activeRows.length === 0) {
+        hashPasswordResetToken(parsed.token);
+        return { ok: false as const };
+      }
+
+      let matchedRow: (typeof activeRows)[number] | null = null;
+      const liveRows: (typeof activeRows)[number][] = [];
+      for (const candidateRow of activeRows) {
+        if (
+          candidateRow.failedAttempts >= PASSWORD_RESET_MAX_ATTEMPTS ||
+          new Date(candidateRow.expiresAt).getTime() <= now.getTime()
+        ) {
+          await tx
+            .update(passwordResetTokens)
+            .set({ invalidatedAt: now })
+            .where(eq(passwordResetTokens.id, candidateRow.id));
+          continue;
+        }
+        liveRows.push(candidateRow);
+        const matchesSalted = hashesEqual(
+          hashInPersonResumeCode(candidateRow.lookupId, parsed.token),
+          candidateRow.tokenHash,
+        );
+        // توافق سلس خلال نافذة 10 دقائق أثناء النشر المتدرّج لأي صفّ قديم بصيغة R6-<6digits>.
+        const matchesLegacyInFlight =
+          candidateRow.lookupId === `${IN_PERSON_LOOKUP_PREFIX}${parsed.token}` &&
+          hashesEqual(hashPasswordResetToken(parsed.token), candidateRow.tokenHash);
+        if ((matchesSalted || matchesLegacyInFlight) && !matchedRow) {
+          matchedRow = candidateRow;
+        }
+      }
+
+      if (!matchedRow) {
+        for (const candidateRow of liveRows) {
+          const failedAttempts = candidateRow.failedAttempts + 1;
+          await tx
+            .update(passwordResetTokens)
+            .set({
+              failedAttempts,
+              ...(failedAttempts >= PASSWORD_RESET_MAX_ATTEMPTS
+                ? { invalidatedAt: now }
+                : {}),
+            })
+            .where(eq(passwordResetTokens.id, candidateRow.id));
+        }
+        return { ok: false as const };
+      }
+
+      return completeReset(target.id, matchedRow.id, now);
+    }
+
     // Establish the user id without a lock, then use the same user -> token lock order
     // as issuance. Token-first here deadlocks against issuePasswordResetToken.
+    const lookupId = parsed.lookupId!;
     const candidate = (
       await tx
         .select({ userId: passwordResetTokens.userId })
         .from(passwordResetTokens)
-        .where(eq(passwordResetTokens.lookupId, parsed.lookupId))
+        .where(eq(passwordResetTokens.lookupId, lookupId))
         .limit(1)
     )[0];
     if (!candidate) {
-      if (isSixDigitResume && normalizedIdentifier) {
-        const now = new Date();
-        const matchedUser = (
-          await tx
-            .select({ id: users.id })
-            .from(users)
-            .where(
-              or(
-                eq(users.email, normalizedIdentifier),
-                eq(users.username, normalizedIdentifier),
-              ),
-            )
-            .limit(1)
-        )[0];
-        if (matchedUser) {
-          await tx
-            .update(passwordResetTokens)
-            .set({
-              failedAttempts: sql`${passwordResetTokens.failedAttempts} + 1`,
-              invalidatedAt: sql`CASE WHEN ${passwordResetTokens.failedAttempts} + 1 >= ${PASSWORD_RESET_MAX_ATTEMPTS} THEN ${now} ELSE ${passwordResetTokens.invalidatedAt} END`,
-            })
-            .where(
-              and(
-                eq(passwordResetTokens.userId, Number(matchedUser.id)),
-                like(passwordResetTokens.lookupId, `${IN_PERSON_LOOKUP_PREFIX}%`),
-                isNull(passwordResetTokens.consumedAt),
-                isNull(passwordResetTokens.invalidatedAt),
-                gt(passwordResetTokens.expiresAt, now),
-              ),
-            );
-        }
-      }
       return { ok: false as const };
     }
 
@@ -209,7 +331,7 @@ export async function consumePasswordResetToken(
       await tx
         .select()
         .from(passwordResetTokens)
-        .where(eq(passwordResetTokens.lookupId, parsed.lookupId))
+        .where(eq(passwordResetTokens.lookupId, lookupId))
         .for("update")
         .limit(1)
     )[0];
@@ -264,53 +386,7 @@ export async function consumePasswordResetToken(
       return { ok: false as const };
     }
 
-    // لا نحسب scrypt قبل إثبات أن الرمز صحيح وحيّ كي لا يصبح المسار أداة استنزاف CPU عامة.
-    const passwordHash = await hashPassword(newPassword);
-    await tx
-      .update(users)
-      .set({
-        passwordHash,
-        sessionsValidFrom: now,
-        mustChangePassword: false,
-        tempPasswordExpiresAt: null,
-        failedLoginAttempts: 0,
-        lockedUntil: null,
-        lastFailedLoginAt: null,
-      })
-      .where(eq(users.id, target.id));
-
-    await tx
-      .update(userSessions)
-      .set({ revokedAt: now })
-      .where(
-        and(eq(userSessions.userId, target.id), isNull(userSessions.revokedAt)),
-      );
-    await tx
-      .update(passwordResetTokens)
-      .set({ invalidatedAt: now })
-      .where(
-        and(
-          eq(passwordResetTokens.userId, target.id),
-          ne(passwordResetTokens.id, row.id),
-          isNull(passwordResetTokens.consumedAt),
-          isNull(passwordResetTokens.invalidatedAt),
-        ),
-      );
-    await tx
-      .update(passwordResetTokens)
-      .set({ consumedAt: now })
-      .where(eq(passwordResetTokens.id, row.id));
-
-    if (auditCtx) {
-      await logAuditTx(tx, auditCtx, {
-        action: "auth.passwordReset.completed",
-        entityType: "user",
-        entityId: target.id,
-        newValue: { sessionsRevoked: true },
-      });
-    }
-
-    return { ok: true as const, userId: target.id, resetAt: now };
+    return completeReset(target.id, row.id, now);
   });
   if (!result.ok) throw tokenFailure();
   return { userId: result.userId, resetAt: result.resetAt };
@@ -364,38 +440,13 @@ export async function issueInPersonResumeCode(userId: number, actor: Actor) {
         ),
       );
 
-    let chosenCode: string | null = null;
-    let chosenLookupId: string | null = null;
-    for (let attempt = 0; attempt < 12; attempt++) {
-      const candidateCode = String(randomInt(100_000, 1_000_000));
-      const candidateLookup = `${IN_PERSON_LOOKUP_PREFIX}${candidateCode}`;
-      const existing = await tx
-        .select({ id: passwordResetTokens.id })
-        .from(passwordResetTokens)
-        .where(eq(passwordResetTokens.lookupId, candidateLookup))
-        .limit(1);
-      if (existing.length === 0) {
-        chosenCode = candidateCode;
-        chosenLookupId = candidateLookup;
-        break;
-      }
-    }
-    if (!chosenCode || !chosenLookupId) {
-      throw new TRPCError({
-        code: "CONFLICT",
-        message: appErrorMessage({
-          what: "تعذّر توليد رمز استئناف فريد",
-          why: "تكرّرت محاولات حجز رمز سداسي غير مستخدم",
-          doThis: "أعد الضغط على زر إصدار الرمز الحضوري لتوليد رقم جديد",
-        }),
-      });
-    }
-
+    const chosenCode = String(randomInt(100_000, 1_000_000));
+    const chosenLookupId = createInPersonResumeLookupId();
     const expiresAt = new Date(now.getTime() + IN_PERSON_RESUME_TTL_MS);
     await tx.insert(passwordResetTokens).values({
       userId,
       lookupId: chosenLookupId,
-      tokenHash: hashPasswordResetToken(chosenCode),
+      tokenHash: hashInPersonResumeCode(chosenLookupId, chosenCode),
       expiresAt,
       createdByUserId: actor.userId,
     });
