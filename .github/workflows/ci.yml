@@ -271,11 +271,12 @@ jobs:
           sudo /usr/bin/install -d -o root -g root -m 0755 /opt
           sudo /usr/bin/install -d -o root -g root -m 0755 /opt/alroya-erp/node-v24.22.3-linux-x64/bin
           sudo /usr/bin/install -o root -g root -m 0755 "$(command -v node)" /opt/alroya-erp/node-v24.22.3-linux-x64/bin/node
-          PM2_TGZ="/tmp/pm2-7.0.3.tgz"
-          PM2_SHASUM="fd9bab54f7a27af12875ca8a8c9bee616b0f22e4"
+          PM2_TGZ="$(mktemp /tmp/pm2-7.0.3.XXXXXX.tgz)"
+          trap 'rm -f "${PM2_TGZ}"' EXIT
+          PM2_SHA256="daf790481179dbc51d495a3faf3724b6ea3c4375ba7652b16e9275a8e143eefa"
           curl --fail --silent --show-error --location --retry 3 \
             -o "${PM2_TGZ}" "https://registry.npmjs.org/pm2/-/pm2-7.0.3.tgz"
-          echo "${PM2_SHASUM}  ${PM2_TGZ}" | sha1sum --check --status
+          echo "${PM2_SHA256}  ${PM2_TGZ}" | sha256sum --check --status
           sudo "$(command -v npm)" install --global --ignore-scripts --prefix /usr "${PM2_TGZ}"
           rm -f "${PM2_TGZ}"
           sudo /usr/bin/bash scripts/pm2-systemd-linux.test.sh

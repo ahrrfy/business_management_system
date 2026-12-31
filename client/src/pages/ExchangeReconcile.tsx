@@ -76,6 +76,10 @@ export default function ExchangeReconcile() {
 
   const printReconcileDoc = useCallback(() => {
     if (!r || !house) return;
+    if (r.truncated) {
+      notify.err("تجاوزت البنود المعلقة 500 حركة؛ اختر تاريخ قطع أحدث لطباعة محضر مكتمل.");
+      return;
+    }
     if (!reservePrintWindow()) {
       notify.err("تعذّر فتح نافذة الطباعة — تحقّق من مانع النوافذ المنبثقة");
       return;
@@ -108,6 +112,10 @@ export default function ExchangeReconcile() {
 
   const exportReconcileExcel = useCallback(() => {
     if (!r || !house) return;
+    if (r.truncated) {
+      notify.err("تجاوزت البنود المعلقة 500 حركة؛ اختر تاريخ قطع أحدث لتصدير محضر مكتمل.");
+      return;
+    }
     const sheets: SheetSpec[] = [];
 
     const summaryRows = [
@@ -202,6 +210,7 @@ export default function ExchangeReconcile() {
                 variant="outline"
                 size="sm"
                 className="gap-1.5"
+                disabled={r.truncated === true}
                 onClick={printReconcileDoc}
               >
                 <Printer className="size-4" aria-hidden />
@@ -211,6 +220,7 @@ export default function ExchangeReconcile() {
                 variant="outline"
                 size="sm"
                 className="gap-1.5"
+                disabled={r.truncated === true}
                 onClick={exportReconcileExcel}
               >
                 <FileSpreadsheet className="size-4" aria-hidden />
@@ -279,9 +289,17 @@ export default function ExchangeReconcile() {
           </Card>
 
           <Card className="overflow-hidden py-0 gap-0">
+            {r.truncated && (
+              <div
+                role="alert"
+                className="border-b border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-3 py-2 text-xs text-[var(--sem-warn)]"
+              >
+                يوجد أكثر من 500 حركة معلقة بعد تاريخ القطع؛ أُوقفت الطباعة والتصدير لمنع إخراج محضر ناقص. اختر تاريخ قطع أحدث في حقل «حتى تاريخ» ثم أعد التحقق.
+              </div>
+            )}
             <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/30 px-3 py-1.5">
               <div className="text-xs font-bold">
-                بنود معلقة بعد تاريخ القطع ({filteredPending.length} من {r.pending.length})
+                بنود معلقة بعد تاريخ القطع ({filteredPending.length} من {r.pending.length}{r.truncated ? "+" : ""})
               </div>
               {r.pending.length > 0 && (
                 <div className="w-56 sm:w-64">

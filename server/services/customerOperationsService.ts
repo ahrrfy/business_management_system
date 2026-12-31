@@ -32,6 +32,7 @@ export interface CustomerOperationsInput {
   credit?: CustomerCreditFilter;
   inactivityDays?: 30 | 60 | 90;
   sort?: CustomerOperationsSort;
+  branchId?: number;
   limit?: number;
   offset?: number;
 }
@@ -179,6 +180,9 @@ const INVOICE_ALIAS_OPEN_BALANCE_COLS = {
 
 function derivedCustomers(input: CustomerOperationsInput): SQL {
   const base = baseConditions(input);
+  const branchInv = input.branchId != null ? sql`AND i.branchId = ${input.branchId}` : sql``;
+  const branchNote = input.branchId != null ? sql`AND n.branchId = ${input.branchId}` : sql``;
+  const branchRem = input.branchId != null ? sql`AND r.branchId = ${input.branchId}` : sql``;
   return sql`
     SELECT
       ${customers.id} AS id,
@@ -204,6 +208,7 @@ function derivedCustomers(input: CustomerOperationsInput): SQL {
         WHERE i.customerId = ${customers.id}
           AND i.invoiceStatus IN ('PENDING', 'PARTIALLY_PAID', 'CONFIRMED')
           AND DATE(COALESCE(i.dueDate, i.invoiceDate)) < ${BAGHDAD_TODAY_SQL}
+          ${branchInv}
       ), 0) AS overdueAmount,
       (
         SELECT DATE_FORMAT(MIN(DATE(COALESCE(i.dueDate, i.invoiceDate))), '%Y-%m-%d')
@@ -211,23 +216,27 @@ function derivedCustomers(input: CustomerOperationsInput): SQL {
         WHERE i.customerId = ${customers.id}
           AND i.invoiceStatus IN ('PENDING', 'PARTIALLY_PAID', 'CONFIRMED')
           AND GREATEST(${openBalanceExpr(INVOICE_ALIAS_OPEN_BALANCE_COLS, "COLLECTIBLE")} - ${invoiceBadDebtWrittenOffSql(sql`i.id`)}, 0) > 0
+          ${branchInv}
       ) AS oldestDueDate,
       (
         SELECT DATE_FORMAT(MAX(DATE(i.invoiceDate)), '%Y-%m-%d')
         FROM ${invoices} i
         WHERE i.customerId = ${customers.id}
           AND i.invoiceStatus NOT IN ('CANCELLED', 'RETURNED', 'SUPERSEDED')
+          ${branchInv}
       ) AS lastPurchaseDate,
       (
         SELECT DATE_FORMAT(MAX(n.createdAt), '%Y-%m-%d')
         FROM ${customerNotes} n
         WHERE n.customerId = ${customers.id}
+          ${branchNote}
       ) AS lastContactAt,
       COALESCE(
         (
           SELECT r.promisedDate
           FROM ${arReminders} r
           WHERE r.customerId = ${customers.id}
+            ${branchRem}
           ORDER BY r.id DESC
           LIMIT 1
         ),
@@ -238,6 +247,7 @@ function derivedCustomers(input: CustomerOperationsInput): SQL {
             AND n.isResolved = 0
             AND n.followUpDate IS NOT NULL
             AND (n.note LIKE '%وعد بالدفع%' OR n.note LIKE '%وعد دفع%')
+            ${branchNote}
           ORDER BY n.id DESC
           LIMIT 1
         )
@@ -246,6 +256,7 @@ function derivedCustomers(input: CustomerOperationsInput): SQL {
         SELECT DATE_FORMAT(r.createdAt, '%Y-%m-%d')
         FROM ${arReminders} r
         WHERE r.customerId = ${customers.id}
+          ${branchRem}
         ORDER BY r.id DESC
         LIMIT 1
       ) AS lastReminderAt,
@@ -359,6 +370,7 @@ export async function getCustomerOperations(input: CustomerOperationsInput = {})
       FROM ${arReminders}
       INNER JOIN ${users} ON ${users.id} = ${arReminders.createdBy}
       WHERE ${arReminders.createdAt} >= DATE_SUB(UTC_TIMESTAMP(), INTERVAL 30 DAY)
+        ${input.branchId != null ? sql`AND ${arReminders.branchId} = ${input.branchId}` : sql``}
       GROUP BY ${arReminders.createdBy}, ${users.name}
       ORDER BY sent DESC, promisesRecorded DESC
       LIMIT 10
@@ -366,18 +378,29 @@ export async function getCustomerOperations(input: CustomerOperationsInput = {})
   ]);
 
   const rawRows = dataRows(pageResult) as DbRow[];
-  const codMap = await getCustomerInTransitCodExposure(
-    db,
-    rawRows.map((row) => Number(row.id)),
-  );
+  const customerIds = rawRows.map((row) => Number(row.id));
+  // رصيد العميل (currentBalance) عالمي على مستوى الشركة؛ لذا يُحسب خصم COD عالمياً لضبط
+  // realCreditBalance وسقف المتأخّر، بينما يُحسب على نطاق الفرع وحده عند ضبط overdueAmount
+  // المقيّد بالفرع حتى لا يُصفّر COD فرعٍ آخر متأخّرات هذا الفرع.
+  const [codMap, branchCodMap] = await Promise.all([
+    getCustomerInTransitCodExposure(db, customerIds),
+    input.branchId != null
+      ? getCustomerInTransitCodExposure(db, customerIds, input.branchId)
+      : Promise.resolve(null),
+  ]);
   const rows = rawRows.map((row) => {
     const cid = Number(row.id);
     const cod = codMap.get(cid);
+    const branchCod = branchCodMap ? branchCodMap.get(cid) : cod;
     const totalInTransit = money(cod?.totalInTransitCod ?? 0);
     const freshInTransit = money(cod?.freshInTransitCod ?? 0);
+    const overdueFreshInTransit = money(branchCod?.freshInTransitCod ?? 0);
     const curBal = money(row.currentBalance ?? 0);
     const realCredit = curBal.gt(0) ? Decimal.max(0, curBal.minus(totalInTransit)) : curBal;
-    const rawOverdueMinusFresh = Decimal.max(0, money(row.overdueAmount ?? 0).minus(freshInTransit));
+    const rawOverdueMinusFresh = Decimal.max(
+      0,
+      money(row.overdueAmount ?? 0).minus(overdueFreshInTransit),
+    );
     const maxOverdueCap = Decimal.max(0, curBal.minus(freshInTransit));
     const cappedOverdue = toDbMoney(Decimal.min(rawOverdueMinusFresh, maxOverdueCap));
     return {

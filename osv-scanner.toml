@@ -1,25 +1,5 @@
-# Assessed 2026-11-25: all minimatch >=9 consumers are upgraded to 11.0.1 via pnpm overrides.
-# The advisory mechanism (firstPhasePreProcess with optimizationLevel >=2) is absent from the
-# remaining v3/v5 CJS implementations. Their exact build/lint consumers are allowlisted below,
-# accept repository-owned patterns only, and cannot be major-overridden without breaking the
-# callable CommonJS API. Reassess on expiry or when upstream consumers leave these legacy majors.
-# Exact consumers are enforced by dependencySecurityWorkflow.test.ts.
-[[IgnoredVulns]]
-id = "GHSA-g3hv-75wg-m249"
-ignoreUntil = 2027-02-28
-reason = "the reported globparts amplification code is absent from the remaining legacy CJS v3/v5 build-tool consumers; all modern consumers are pinned to 11.0.1 and no runtime path accepts untrusted glob patterns"
-
-[[IgnoredVulns]]
-id = "GHSA-fc5q-39xc-vjpf"
-ignoreUntil = 2027-02-28
-reason = "picomatch 4.0.7 is currently the latest version on npm with no upstream patch yet; all consumers in this repo are dev/build-time tools (vite, vitest, typescript-eslint, @tailwindcss/vite, vite-plugin-pwa) and no runtime path passes untrusted input to picomatch"
-
-# Reassessed 2026-12-07 (ignoreUntil = 2027-02-28 is 83 days, within the 90-day ceiling):
-# Runtime transitive paths reaching legacy glob@7.2.3 are:
-#   1) archiver@8.0.0 -> archiver-utils@3.0.4 -> glob@7.2.3 (used by productStudioImageExport.ts via ZipArchive stream API only)
-#   2) exceljs@4.4.0 -> archiver@5.3.2 -> archiver-utils@2.1.0 -> glob@7.2.3 (buffer/stream export only)
-# Neither runtime consumer calls archiver.glob() on untrusted filesystem paths; reassess before 2027-02-28 or replace exceljs/archiver-utils when upstream drops glob@7.
-[[IgnoredVulns]]
-id = "GHSA-c6wh-w8c3-cv3g"
-ignoreUntil = 2027-02-28
-reason = "all glob >=9 consumers are pinned to 15.0.20; remaining legacy glob@7.2.3 is reached via archiver@8.0.0->archiver-utils@3.0.4, exceljs@4.4.0->archiver@5.3.2->archiver-utils@2.1.0, and rimraf@2 (CJS v7 callback API) on repository/stream-controlled paths only (no untrusted archiver.glob calls) and cannot be major-overridden to ESM v15 without breaking archiver/exceljs"
+# OSV-Scanner configuration — zero active vulnerability ignores.
+# All previously tracked transitive advisories (including GHSA-g3hv-75wg-m249,
+# GHSA-fc5q-39xc-vjpf, and GHSA-c6wh-w8c3-cv3g) have been resolved or withdrawn.
+# Any future temporary ignore must be strictly time-bounded and enforced by
+# scripts/__tests__/dependencySecurityWorkflow.test.ts.

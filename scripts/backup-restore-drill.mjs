@@ -18,6 +18,7 @@ import "dotenv/config";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   closeSync,
+  createReadStream,
   existsSync,
   mkdtempSync,
   openSync,
@@ -28,7 +29,10 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { decryptBackupWithOwnedAgent } from "./lib/backup-gpg.mjs";
+import { gpgForPlatform } from "./decrypt-restore-archive.mjs";
 
 /** لاحقة قاعدة التمرين — بصمتها هي ما يمنع الكتابة على قاعدةٍ حقيقية. */
 export const DRILL_SUFFIX = "_restore_drill";
@@ -55,22 +59,391 @@ export function assertSafeDrillDatabase(drillDb, protectedNames = []) {
   return drillDb;
 }
 
-/**
- * حارس النسخة: تفريغُ قاعدةٍ واحدة لا يحوي `CREATE DATABASE`/`USE`. وجودُهما يعني أنّ
- * التفريغ قد **يقفز خارج** صندوق التمرين إلى قاعدةٍ مسمّاة — يُرفض قبل أيّ تنفيذ.
- */
-export function assertDumpStaysInSandbox(sqlHead) {
-  const text = String(sqlHead ?? "");
-  const escapes = [];
-  if (/^\s*CREATE\s+DATABASE/im.test(text)) escapes.push("CREATE DATABASE");
-  if (/^\s*USE\s+`?[A-Za-z0-9_$-]+`?\s*;/im.test(text)) escapes.push("USE");
-  if (/^\s*DROP\s+DATABASE/im.test(text)) escapes.push("DROP DATABASE");
-  if (escapes.length) {
-    throw new Error(
-      `DUMP_ESCAPES_SANDBOX: النسخة تحوي ${escapes.join("/")} فقد تُنفَّذ خارج قاعدة التمرين`,
-    );
+const MAX_DRILL_SQL_BYTES = 2 * 1024 ** 3;
+const MAX_STATEMENT_BUFFER_CHARS = 32 * 1024 * 1024;
+
+const SANDBOX_FORBIDDEN_PATTERNS = [
+  ["CREATE DATABASE", /\bCREATE\s+(?:DATABASE|SCHEMA)\b/i],
+  ["DROP DATABASE", /\bDROP\s+(?:DATABASE|SCHEMA)\b/i],
+  ["ALTER DATABASE", /\bALTER\s+(?:DATABASE|SCHEMA)\b/i],
+  ["USE", /^USE\b/i],
+  ["GRANT/REVOKE", /\b(?:GRANT|REVOKE)\b/i],
+  [
+    "SET GLOBAL",
+    /\bSET\s+(?:GLOBAL|PERSIST|PERSIST_ONLY|PASSWORD|DEFAULT\s+ROLE|ROLE|RESOURCE\s+GROUP)\b|@@(?:GLOBAL|PERSIST|PERSIST_ONLY)\s*\./i,
+  ],
+  ["INTO OUTFILE/DUMPFILE", /\bINTO\s+(?:OUTFILE|DUMPFILE)\b/i],
+  ["LOAD DATA", /\bLOAD\s+(?:DATA|XML|INDEX)\b|\bLOAD_FILE\s*\(/i],
+  [
+    "PRIVILEGED ADMIN",
+    /\b(?:INSTALL|UNINSTALL)\s+(?:PLUGIN|COMPONENT)\b|\b(?:CREATE|ALTER|DROP|RENAME)\s+(?:DEFINER\s*=\s*[^\s]+(?:\s*@\s*[^\s]+)?\s+)?(?:IF\s+(?:NOT\s+)?EXISTS\s+)?(?:INSTANCE|USER|ROLE|SERVER|TABLESPACE|UNDO\s+TABLESPACE|LOGFILE\s+GROUP|RESOURCE\s+GROUP)\b|\bCREATE\s+(?:OR\s+REPLACE\s+)?(?:DEFINER\s*=\s*[^\s]+(?:\s*@\s*[^\s]+)?\s+)?(?:AGGREGATE\s+)?FUNCTION\b[\s\S]*?\bSONAME\b|\b(?:RESTART|SHUTDOWN|CLONE|KILL|RESET\s+(?:MASTER|SLAVE|REPLICA|PERSIST)|CHANGE\s+(?:MASTER|REPLICATION)|(?:START|STOP)\s+(?:SLAVE|REPLICA|GROUP_REPLICATION)|PURGE\s+BINARY\s+LOGS|BINLOG)\b/i,
+  ],
+];
+
+const MAX_RAW_INSPECT_CHARS = 8192;
+
+const LEXER_ALTERING_SQL_MODES = new Set([
+  "NO_BACKSLASH_ESCAPES",
+  "ANSI_QUOTES",
+  "ANSI",
+  "POSTGRESQL",
+  "ORACLE",
+  "MSSQL",
+  "DB2",
+  "MAXDB",
+]);
+
+function splitTopLevel(str, sep) {
+  const parts = [];
+  let start = 0;
+  let q = null;
+  let depth = 0;
+  for (let i = 0; i < str.length; i += 1) {
+    const ch = str[i];
+    if (q !== null) {
+      if (ch === "\\" && q !== "`") {
+        i += 1;
+        continue;
+      }
+      if (ch === q) {
+        if (str[i + 1] === q) {
+          i += 1;
+          continue;
+        }
+        q = null;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      q = ch;
+    } else if (ch === "(") {
+      depth += 1;
+    } else if (ch === ")" && depth > 0) {
+      depth -= 1;
+    } else if (ch === sep && depth === 0) {
+      parts.push(str.slice(start, i));
+      start = i + 1;
+    }
   }
-  return true;
+  parts.push(str.slice(start));
+  return parts;
+}
+
+function splitAssignment(part) {
+  let q = null;
+  for (let i = 0; i < part.length; i += 1) {
+    const ch = part[i];
+    if (q !== null) {
+      if (ch === "\\" && q !== "`") {
+        i += 1;
+        continue;
+      }
+      if (ch === q) {
+        if (part[i + 1] === q) {
+          i += 1;
+          continue;
+        }
+        q = null;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      q = ch;
+    } else if (ch === ":" && part[i + 1] === "=") {
+      return [part.slice(0, i), part.slice(i + 2)];
+    } else if (ch === "=") {
+      return [part.slice(0, i), part.slice(i + 1)];
+    }
+  }
+  return null;
+}
+
+const CLIENT_META_LINE_RE =
+  /^\s*(?:\\.|(?:charset|source|system|connect|ego|go|edit|exit|quit|nopager|notee|pager|print|prompt|rehash|status|tee|warnings)(?:\s|;|$))/i;
+
+function createSandboxSqlScanner() {
+  let inRegularComment = false;
+  let versionedCommentDepth = 0;
+  let quote = null;
+  let currentDelimiter = ";";
+  let statementBuffer = "";
+  let rawStatementBuffer = "";
+  let rawStatementTruncated = false;
+  const safeSqlModeVars = new Set();
+
+  const appendRaw = (chunk) => {
+    if (rawStatementTruncated) return;
+    if (rawStatementBuffer.length + chunk.length > MAX_RAW_INSPECT_CHARS) {
+      rawStatementTruncated = true;
+      return;
+    }
+    rawStatementBuffer += chunk;
+  };
+
+  const reject = (reasons) => {
+    throw new Error(
+      `DUMP_ESCAPES_SANDBOX: النسخة تحوي ${reasons.join("/")} فقد تُنفَّذ خارج قاعدة التمرين`,
+    );
+  };
+
+  const inspectSqlModeStatement = (stmt, rawUnstrippedStmt, isRawTruncated) => {
+    if (!/^SET\b/i.test(stmt)) {
+      for (const m of stmt.matchAll(/(@[A-Za-z0-9_.$]+)\s*:=/g)) {
+        safeSqlModeVars.delete(m[1].toLowerCase());
+      }
+      if (/(?:^|[\s,]|@@(?:(?:SESSION|LOCAL)\s*\.\s*)?|(?:SESSION|LOCAL)\s+)`?SQL_MODE`?\s*(?:=|:=)/i.test(stmt)) {
+        reject(["UNSAFE SQL_MODE"]);
+      }
+      return;
+    }
+    if (!/\bSQL_MODE\b/i.test(stmt) && safeSqlModeVars.size === 0) return;
+    if (isRawTruncated) reject(["UNSAFE SQL_MODE"]);
+
+    const body = rawUnstrippedStmt.trim().replace(/^SET\b/i, "").trim();
+    for (const part of splitTopLevel(body, ",")) {
+      const assigned = splitAssignment(part);
+      if (!assigned) {
+        if (/\bSQL_MODE\b/i.test(part)) reject(["UNSAFE SQL_MODE"]);
+        continue;
+      }
+      const lhsNorm = assigned[0].trim().replace(/`/g, "").replace(/\s+/g, " ");
+      const rhsVal = assigned[1].trim();
+      if (/^@[A-Za-z0-9_.$]+$/.test(lhsNorm)) {
+        const rhsNorm = rhsVal.replace(/`/g, "").replace(/\s+/g, "");
+        if (/^@@(?:(?:SESSION|LOCAL)\.)?SQL_MODE$/i.test(rhsNorm)) {
+          safeSqlModeVars.add(lhsNorm.toLowerCase());
+        } else {
+          safeSqlModeVars.delete(lhsNorm.toLowerCase());
+        }
+        continue;
+      }
+      if (/^(?:(?:SESSION|LOCAL)\s+|@@(?:(?:SESSION|LOCAL)\s*\.\s*)?)?SQL_MODE$/i.test(lhsNorm)) {
+        if (/^@[A-Za-z0-9_.$]+$/.test(rhsVal)) {
+          if (!safeSqlModeVars.has(rhsVal.toLowerCase())) {
+            reject(["UNSAFE SQL_MODE"]);
+          }
+          continue;
+        }
+        if (/^'[^'\\]*'$/.test(rhsVal) || /^"[^"\\]*"$/.test(rhsVal)) {
+          const inner = rhsVal.slice(1, -1).trim();
+          if (inner !== "") {
+            for (const mode of inner.split(",")) {
+              const tok = mode.trim().toUpperCase();
+              if (!/^[A-Z0-9_]+$/.test(tok) || LEXER_ALTERING_SQL_MODES.has(tok)) {
+                reject(["UNSAFE SQL_MODE"]);
+              }
+            }
+          }
+          continue;
+        }
+        reject(["UNSAFE SQL_MODE"]);
+      }
+    }
+  };
+
+  const inspectStatement = (rawStmt, rawUnstrippedStmt = "", isRawTruncated = false) => {
+    const stmt = rawStmt.replace(/\s+/g, " ").trim();
+    if (!stmt) return;
+    if (/^(?:DELIMITER|SYSTEM|CHARSET|SOURCE)\b|\bDELIMITER\b|\\[A-Za-z!?.]/i.test(stmt)) {
+      reject(["CLIENT COMMAND"]);
+    }
+    const hits = [];
+    for (const [label, pattern] of SANDBOX_FORBIDDEN_PATTERNS) {
+      if (pattern.test(stmt)) hits.push(label);
+    }
+    if (hits.length > 0) reject(hits);
+    inspectSqlModeStatement(stmt, rawUnstrippedStmt, isRawTruncated);
+  };
+
+  const flushStatement = () => {
+    inspectStatement(statementBuffer, rawStatementBuffer, rawStatementTruncated);
+    if (currentDelimiter !== ";") {
+      const subStmts = statementBuffer.split(";");
+      const subRaws = splitTopLevel(rawStatementBuffer, ";");
+      for (let idx = 0; idx < subStmts.length; idx += 1) {
+        inspectStatement(subStmts[idx], subRaws[idx] ?? "", rawStatementTruncated);
+      }
+    }
+    statementBuffer = "";
+    rawStatementBuffer = "";
+    rawStatementTruncated = false;
+  };
+
+  return {
+    feedLine(line) {
+      if (!inRegularComment && quote === null && versionedCommentDepth === 0) {
+        if (CLIENT_META_LINE_RE.test(line)) {
+          reject(["CLIENT COMMAND"]);
+        }
+        if (/^\s*DELIMITER(?:\s|$)/i.test(line)) {
+          if (statementBuffer.trim() !== "") reject(["DELIMITER"]);
+          const delimMatch = line.match(/^\s*DELIMITER\s+([;/$|!~^:]{1,16})\s*$/i);
+          if (!delimMatch) reject(["DELIMITER"]);
+          currentDelimiter = delimMatch[1];
+          return;
+        }
+      }
+      let i = 0;
+      const len = line.length;
+      while (i < len) {
+        const ch = line[i];
+        const next = line[i + 1];
+
+        if (inRegularComment) {
+          if (ch === "*" && next === "/") {
+            inRegularComment = false;
+            statementBuffer += " ";
+            appendRaw(" ");
+            i += 2;
+          } else {
+            i += 1;
+          }
+          continue;
+        }
+
+        if (quote !== null) {
+          // في MySQL لا يعمل المحرف `\` كهروب داخل معرّفات الباكتيك (`...`).
+          if (ch === "\\" && quote !== "`") {
+            if (i + 1 < len) {
+              appendRaw(ch + next);
+              i += 2;
+            } else {
+              appendRaw(ch);
+              i += 1;
+            }
+            continue;
+          }
+          if (ch === quote) {
+            if (next === quote) {
+              appendRaw(ch + next);
+              i += 2;
+              continue;
+            }
+            if (quote === "`") statementBuffer += "`";
+            appendRaw(ch);
+            quote = null;
+            i += 1;
+            continue;
+          }
+          if (quote === "`") statementBuffer += ch;
+          appendRaw(ch);
+          i += 1;
+          continue;
+        }
+
+        if (versionedCommentDepth > 0 && ch === "*" && next === "/") {
+          versionedCommentDepth -= 1;
+          statementBuffer += " ";
+          appendRaw(" ");
+          i += 2;
+          continue;
+        }
+
+        if (ch === "/" && next === "*") {
+          const isMysqlConditional = line[i + 2] === "!";
+          const isMariaConditional =
+            (line[i + 2] === "M" || line[i + 2] === "m") && line[i + 3] === "!";
+          if (isMysqlConditional || isMariaConditional) {
+            versionedCommentDepth += 1;
+            i += isMariaConditional ? 4 : 3;
+            while (i < len && /[0-9]/.test(line[i])) i += 1;
+            statementBuffer += " ";
+            appendRaw(" ");
+            continue;
+          }
+          inRegularComment = true;
+          statementBuffer += " ";
+          appendRaw(" ");
+          i += 2;
+          continue;
+        }
+
+        if (
+          (ch === "-" &&
+            next === "-" &&
+            (line[i + 2] === undefined || line.charCodeAt(i + 2) <= 0x20)) ||
+          ch === "#"
+        ) {
+          break;
+        }
+
+        if (ch === "'" || ch === '"' || ch === "`") {
+          quote = ch;
+          statementBuffer += ch === "`" ? "`" : "''";
+          appendRaw(ch);
+          i += 1;
+          continue;
+        }
+
+        if (ch === "\\") {
+          reject(["CLIENT COMMAND"]);
+        }
+
+        if (line.startsWith(currentDelimiter, i)) {
+          flushStatement();
+          i += currentDelimiter.length;
+          continue;
+        }
+
+        if (ch.charCodeAt(0) <= 0x20) {
+          if (statementBuffer.length > 0 && !statementBuffer.endsWith(" ")) {
+            statementBuffer += " ";
+          }
+          if (rawStatementBuffer.length > 0 && !rawStatementBuffer.endsWith(" ")) {
+            appendRaw(" ");
+          }
+        } else {
+          statementBuffer += ch;
+          appendRaw(ch);
+        }
+        i += 1;
+      }
+
+      if (!inRegularComment && quote === null) {
+        if (statementBuffer.length > 0 && !statementBuffer.endsWith(" ")) {
+          statementBuffer += " ";
+        }
+        if (rawStatementBuffer.length > 0 && !rawStatementBuffer.endsWith(" ")) {
+          appendRaw(" ");
+        }
+        if (statementBuffer.length > MAX_STATEMENT_BUFFER_CHARS) {
+          reject(["OVERSIZED STATEMENT"]);
+        }
+      }
+    },
+    finish() {
+      if (inRegularComment || versionedCommentDepth > 0 || quote !== null || currentDelimiter !== ";") {
+        reject(["UNTERMINATED SQL STATE"]);
+      }
+      if (statementBuffer.trim()) flushStatement();
+      return true;
+    },
+  };
+}
+
+/**
+ * حارس النسخة: تفريغُ قاعدةٍ واحدة لا يحوي `CREATE DATABASE`/`USE` أو توجيهات امتيازية.
+ * وجودُها يعني أنّ التفريغ قد **يقفز خارج** صندوق التمرين إلى قاعدةٍ مسمّاة — يُرفض قبل أيّ تنفيذ.
+ */
+export function assertDumpStaysInSandbox(sqlText) {
+  const scanner = createSandboxSqlScanner();
+  for (const line of String(sqlText ?? "").split(/\r?\n/)) {
+    scanner.feedLine(line);
+  }
+  return scanner.finish();
+}
+
+/** مسح بثّي لكامل ملف SQL المفكوك بذاكرة ثابتة O(1) لاكتشاف أي هروب بعد أول 64 KiB. */
+export async function assertDumpFileStaysInSandbox(filePath) {
+  const scanner = createSandboxSqlScanner();
+  const lines = createInterface({
+    input: createReadStream(filePath, { encoding: "utf8" }),
+    crlfDelay: Infinity,
+  });
+  for await (const line of lines) {
+    scanner.feedLine(line);
+  }
+  return scanner.finish();
 }
 
 const FORBIDDEN_PORTS = new Set(["3306", "13306"]);
@@ -145,9 +518,9 @@ export function pickLatestBackup(dir, entries) {
 /* ─────────────────────────── التنفيذ (لا يعمل عند الاستيراد) ─────────────────────────── */
 
 const isMain = process.argv[1] && process.argv[1].endsWith("backup-restore-drill.mjs");
-if (isMain) main();
+if (isMain) void main();
 
-function main() {
+async function main() {
   const argv = process.argv.slice(2);
   const flag = (f) => argv.includes(f);
   const valueOf = (f) => { const i = argv.indexOf(f); return i >= 0 ? argv[i + 1] : undefined; };
@@ -212,26 +585,13 @@ function main() {
       const pass = process.env.BACKUP_GPG_PASSPHRASE;
       if (!pass) throw new Error("النسخة مشفرة وBACKUP_GPG_PASSPHRASE غير مضبوط.");
       sqlPath = join(scratchDir, "decrypted-restore.sql");
-      const dec = spawnSync(
-        "gpg",
-        [
-          "--batch",
-          "--yes",
-          "--pinentry-mode",
-          "loopback",
-          "--passphrase-fd",
-          "0",
-          "-o",
-          sqlPath,
-          "-d",
-          chosen,
-        ],
-        {
-          input: `${pass}\n`,
-          stdio: ["pipe", "inherit", "inherit"],
-        },
-      );
-      if (dec.status !== 0) throw new Error("فشل فك تشفير النسخة الاحتياطية.");
+      await decryptBackupWithOwnedAgent({
+        ...gpgForPlatform(),
+        archive: resolve(chosen),
+        sqlFile: sqlPath,
+        passphrase: pass,
+        maxBytes: MAX_DRILL_SQL_BYTES,
+      });
     }
 
     const sqlSize = statSync(sqlPath).size;
@@ -241,7 +601,7 @@ function main() {
     const headChunk = readFileSliceUtf8(sqlPath, 0, Math.min(65536, sqlSize));
     const tailOffset = Math.max(0, sqlSize - 65536);
     const tailChunk = readFileSliceUtf8(sqlPath, tailOffset, sqlSize - tailOffset);
-    assertDumpStaysInSandbox(headChunk);
+    await assertDumpFileStaysInSandbox(sqlPath);
     assertDumpComplete(headChunk, tailChunk);
 
     // التحقق من منافذ الحاوية المعروضة على المضيف ومن عدم وجود نسخ متماثل نشط
@@ -314,7 +674,20 @@ function main() {
       try {
         const restore = spawnSync(
           "docker",
-          ["exec", "-i", "--env-file", mysqlEnvPath, container, "mysql", "-uroot", "--default-character-set=utf8mb4", drillDb],
+          [
+            "exec",
+            "-i",
+            "--env-file",
+            mysqlEnvPath,
+            container,
+            "mysql",
+            "-uroot",
+            "--binary-mode=1",
+            "--local-infile=0",
+            "--skip-force",
+            "--default-character-set=utf8mb4",
+            drillDb,
+          ],
           { stdio: [sqlFd, "inherit", "inherit"] },
         );
         restoreStatus = restore.status ?? 1;

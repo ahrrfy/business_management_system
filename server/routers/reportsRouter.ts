@@ -219,6 +219,7 @@ export const reportsRouter = router({
       return getManagementAlerts({
         branchId,
         isAdmin: ctx.user.role === "admin",
+        includeCost: canSeeCostForUser(ctx.user),
       });
     }),
 
@@ -379,25 +380,61 @@ export const reportsRouter = router({
       });
     }),
 
-  /** Lightweight customer index for the statement picker. */
-  customersIndex: reportsProcedure.query(async () => {
-    const db = getDb();
-    if (!db) return [];
-    return db
-      .select({
-        id: customers.id,
-        name: customers.name,
-        phone: customers.phone,
-      })
-      .from(customers)
-      .orderBy(asc(customers.name));
-  }),
+  /** Lightweight customer index for the statement picker with optional server-side search and direct selectedId lookup. */
+  customersIndex: reportsProcedure
+    .input(
+      z
+        .object({
+          q: z.string().trim().max(200).optional(),
+          selectedId: z.number().int().positive().optional(),
+          limit: z.number().int().positive().max(5000).optional(),
+        })
+        .optional(),
+    )
+    .query(async ({ input }) => {
+      const db = getDb();
+      if (!db) return [];
+      const q = input?.q?.trim();
+      const maxRows = input?.limit ?? (q ? 50 : 5000);
+      const like = q ? `%${q.replace(/[%_\\]/g, (c) => `\\${c}`)}%` : null;
+      const rows = await db
+        .select({
+          id: customers.id,
+          name: customers.name,
+          phone: customers.phone,
+        })
+        .from(customers)
+        .where(
+          like
+            ? or(
+                sql`${customers.name} LIKE ${like}`,
+                sql`${customers.phone} LIKE ${like}`,
+              )
+            : undefined,
+        )
+        .orderBy(asc(customers.name))
+        .limit(maxRows);
+      if (input?.selectedId && !rows.some((r) => r.id === input.selectedId)) {
+        const [selectedRow] = await db
+          .select({
+            id: customers.id,
+            name: customers.name,
+            phone: customers.phone,
+          })
+          .from(customers)
+          .where(eq(customers.id, input.selectedId))
+          .limit(1);
+        if (selectedRow) rows.unshift(selectedRow);
+      }
+      return rows;
+    }),
 
   apAging: reportsBranchScoped
     .input(
       z.object({ branchId: z.number().int().positive().optional() }).optional(),
     )
     .query(async ({ input, ctx }) => {
+      assertCostAuthorized(ctx.user, "تقرير أعمار ذمم الموردين");
       const branchId = scopedBranchId(ctx, input?.branchId);
       return getAPAging({ branchId });
     }),
@@ -412,6 +449,7 @@ export const reportsRouter = router({
       }),
     )
     .query(async ({ input, ctx }) => {
+      assertCostAuthorized(ctx.user, "كشف حساب المورد");
       // عزل الفرع (تدقيق ١٧/٧): توحيدٌ مع scopedBranchId (كان النمط القديم يُسرّب كل الفروع لغير
       // الأدمن بلا فرع). رصيد المورّد عالميّ ⇒ الكشف الفرعيّ غير متّزن (ملاحظة مالك §٧.٣ مؤجَّلة).
       const branchId = scopedBranchId(ctx);
@@ -428,28 +466,60 @@ export const reportsRouter = router({
       );
     }),
 
-  /** Lightweight supplier index for the statement picker. */
-  suppliersIndex: reportsProcedure.query(async () => {
-    const db = getDb();
-    if (!db) return [];
-    return db
-      .select({
-        id: suppliers.id,
-        name: suppliers.name,
-        phone: suppliers.phone,
-      })
-      .from(suppliers)
-      .orderBy(asc(suppliers.name));
-  }),
+  /** Lightweight supplier index for the statement picker with optional server-side search and direct selectedId lookup. */
+  suppliersIndex: reportsProcedure
+    .input(
+      z
+        .object({
+          q: z.string().trim().max(200).optional(),
+          selectedId: z.number().int().positive().optional(),
+          limit: z.number().int().positive().max(5000).optional(),
+        })
+        .optional(),
+    )
+    .query(async ({ input }) => {
+      const db = getDb();
+      if (!db) return [];
+      const q = input?.q?.trim();
+      const maxRows = input?.limit ?? (q ? 50 : 5000);
+      const like = q ? `%${q.replace(/[%_\\]/g, (c) => `\\${c}`)}%` : null;
+      const rows = await db
+        .select({
+          id: suppliers.id,
+          name: suppliers.name,
+          phone: suppliers.phone,
+        })
+        .from(suppliers)
+        .where(
+          like
+            ? or(
+                sql`${suppliers.name} LIKE ${like}`,
+                sql`${suppliers.phone} LIKE ${like}`,
+              )
+            : undefined,
+        )
+        .orderBy(asc(suppliers.name))
+        .limit(maxRows);
+      if (input?.selectedId && !rows.some((r) => r.id === input.selectedId)) {
+        const [selectedRow] = await db
+          .select({
+            id: suppliers.id,
+            name: suppliers.name,
+            phone: suppliers.phone,
+          })
+          .from(suppliers)
+          .where(eq(suppliers.id, input.selectedId))
+          .limit(1);
+        if (selectedRow) rows.unshift(selectedRow);
+      }
+      return rows;
+    }),
 
   /** بحث موردين لمنتقي كشف الحساب (SupplierPicker) تحت بوّابة reports — لا suppliers.
-   *  مراجعة Codex على #966: دورٌ يملك reports:READ فقط (بلا suppliers:READ) كان يفتح شاشة
-   *  الكشف نفسها لكن يُحجَب 403 عن اختيار مورد لأنّ SupplierPicker كان يستدعي suppliers.search
-   *  المحصور بوحدة suppliers. currentBalance غير مُقنَّع هنا عمداً — نفس ما تُرجعه
-   *  supplierStatement أعلاه بلا قناع، تحت نفس البوّابة بالضبط. */
+   *  يُحجب الرصيد الجاري (currentBalance) عن غير المخوّلين برؤية التكلفة. */
   supplierSearch: reportsProcedure
     .input(z.object({ q: z.string().max(200).optional(), limit: z.number().int().positive().max(50).default(8) }))
-    .query(async ({ input }) => {
+    .query(async ({ input, ctx }) => {
       const db = getDb();
       if (!db) return { rows: [] };
       const q = input.q?.trim();
@@ -461,13 +531,14 @@ export const reportsRouter = router({
         .where(and(eq(suppliers.isActive, true), or(sql`${suppliers.name} LIKE ${like}`, sql`${suppliers.phone} LIKE ${like}`)))
         .orderBy(asc(suppliers.name))
         .limit(input.limit);
-      return { rows };
+      if (canSeeCostForUser(ctx.user)) return { rows };
+      return { rows: rows.map((r) => ({ ...r, currentBalance: null })) };
     }),
 
-  /** مورّدٌ واحد لمنتقي كشف الحساب — مرآة supplierSearch أعلاه، لعرض الاسم/الرصيد بعد الاختيار. */
+  /** مورّدٌ واحد لمنتقي كشف الحساب — مرآة supplierSearch أعلاه، مع حجب الرصيد لغير المخوّلين بالتكلفة. */
   supplierGet: reportsProcedure
     .input(z.object({ supplierId: z.number().int().positive() }))
-    .query(async ({ input }) => {
+    .query(async ({ input, ctx }) => {
       const db = getDb();
       if (!db) return null;
       const row = (
@@ -477,7 +548,9 @@ export const reportsRouter = router({
           .where(eq(suppliers.id, input.supplierId))
           .limit(1)
       )[0];
-      return row ?? null;
+      if (!row) return null;
+      if (canSeeCostForUser(ctx.user)) return row;
+      return { ...row, currentBalance: null };
     }),
 
   /**
@@ -1037,6 +1110,7 @@ export const reportsRouter = router({
         }),
     )
     .query(async ({ input, ctx }) => {
+      assertCostAuthorized(ctx.user, "ميزان المراجعة");
       const branchId = scopedBranchId(ctx, input.branchId);
       return getTrialBalance({ from: input.from, to: input.to, branchId });
     }),
@@ -1062,6 +1136,7 @@ export const reportsRouter = router({
         }),
     )
     .query(async ({ input, ctx }) => {
+      assertCostAuthorized(ctx.user, "دفتر الأستاذ العام");
       const branchId = scopedBranchId(ctx, input.branchId);
       return getGeneralLedger({
         accountId: input.accountId,
@@ -1391,6 +1466,10 @@ export const reportsRouter = router({
       }),
     )
     .query(async ({ input, ctx }) => {
+      const BATCH_INVOICES_LIMIT = 500;
+      if (input.partyType === "SUPPLIER") {
+        assertCostAuthorized(ctx.user, "بيانات فواتير المورد المجمعة");
+      }
       const db = getDb();
       if (!db) {
         return {
@@ -1432,6 +1511,7 @@ export const reportsRouter = router({
             }>;
           }>,
           totals: { count: 0, total: "0.00", paid: "0.00", returned: "0.00", remaining: "0.00" },
+          hasMore: false,
         };
       }
       const branchId = scopedBranchId(ctx);
@@ -1492,9 +1572,12 @@ export const reportsRouter = router({
                   : undefined,
             ),
           )
-          .orderBy(desc(invoices.invoiceDate), desc(invoices.id));
+          .orderBy(desc(invoices.invoiceDate), desc(invoices.id))
+          .limit(BATCH_INVOICES_LIMIT + 1);
 
-        const filtered = invRows.filter((row) => {
+        const hasMore = invRows.length > BATCH_INVOICES_LIMIT;
+        const cappedInvRows = hasMore ? invRows.slice(0, BATCH_INVOICES_LIMIT) : invRows;
+        const filtered = cappedInvRows.filter((row) => {
           if (input.statusFilter !== "OPEN_ONLY") return true;
           return money(row.total).minus(row.returnedTotal ?? 0).minus(row.paidAmount).gt(0);
         });
@@ -1599,6 +1682,7 @@ export const reportsRouter = router({
             returned: toDbMoney(sumReturned),
             remaining: toDbMoney(sumRemaining),
           },
+          hasMore,
         };
       }
 
@@ -1661,9 +1745,12 @@ export const reportsRouter = router({
               : undefined,
           ),
         )
-        .orderBy(desc(purchaseOrders.orderDate), desc(purchaseOrders.id));
+        .orderBy(desc(purchaseOrders.orderDate), desc(purchaseOrders.id))
+        .limit(BATCH_INVOICES_LIMIT + 1);
 
-      const poIds = poRows.map((p) => Number(p.id));
+      const hasMore = poRows.length > BATCH_INVOICES_LIMIT;
+      const cappedPoRows = hasMore ? poRows.slice(0, BATCH_INVOICES_LIMIT) : poRows;
+      const poIds = cappedPoRows.map((p) => Number(p.id));
       const retMap = new Map<number, Decimal>();
       if (poIds.length > 0) {
         const [retRows, revRows] = await Promise.all([
@@ -1714,7 +1801,7 @@ export const reportsRouter = router({
         }
       }
 
-      const filteredPos = poRows.filter((row) => {
+      const filteredPos = cappedPoRows.filter((row) => {
         if (input.statusFilter !== "OPEN_ONLY") return true;
         const ret = retMap.get(Number(row.id)) ?? money(0);
         return money(row.total).minus(ret).minus(row.paidAmount).gt(0);
@@ -1819,6 +1906,7 @@ export const reportsRouter = router({
           returned: toDbMoney(sumReturned),
           remaining: toDbMoney(sumRemaining),
         },
+        hasMore,
       };
     }),
 
@@ -1859,6 +1947,9 @@ export const reportsRouter = router({
       }),
     )
     .query(async ({ input, ctx }) => {
+      if (input.side === "AP") {
+        assertCostAuthorized(ctx.user, "تفصيل أعمار ذمم الموردين");
+      }
       const branchId = scopedBranchId(ctx, input.branchId);
       return getArApAgingDetail({ side: input.side, branchId });
     }),

@@ -212,7 +212,7 @@ export async function startHrDeviceBridge(
         normalizeRemoteAddress(req.socket.remoteAddress) || "unknown";
       const connected = wsPerIp.get(remote) ?? 0;
       const authorized = isRequestAuthorized(req, security, cachedLearnedOrigins());
-      const withinRate = rateLimiter.allow(req.socket.remoteAddress);
+      const withinRate = authorized ? rateLimiter.allow(req.socket.remoteAddress) : false;
       const accepted =
         authorized && withinRate && connected < security.maxWsConnectionsPerIp;
       if (!accepted) {

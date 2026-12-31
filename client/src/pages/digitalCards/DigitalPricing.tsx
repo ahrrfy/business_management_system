@@ -895,11 +895,11 @@ export default function DigitalPricing() {
                       <td
                         className={`p-2 tabular-nums ${p?.belowMinimum ? "text-destructive font-medium" : ""}`}
                       >
-                        {p ? fmtAr(p.marginAmount) : "—"}
+                        {p ? (p.marginAmount == null ? "مخفي" : fmtAr(p.marginAmount)) : "—"}
                         {p?.belowCost && (
                           <span className="ms-1 text-xs">(خسارة)</span>
                         )}
-                        {p?.belowMinimum && (
+                        {p?.belowMinimum && p.minimumMargin != null && (
                           <span className="ms-1 text-xs">
                             (الحدّ {fmtAr(p.minimumMargin)})
                           </span>

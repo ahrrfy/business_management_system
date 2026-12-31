@@ -1672,7 +1672,9 @@ export async function resolveDeliveryCustodyReview(
 export async function listConsignmentCustodyReviewItems(
   consignmentId: number,
   actor: Actor & { isOwner?: boolean },
+  options?: { includeCost?: boolean },
 ) {
+  const includeCost = options?.includeCost === true;
   return withTx(
     async (tx) => {
       const [cn] = await tx
@@ -1692,7 +1694,7 @@ export async function listConsignmentCustodyReviewItems(
           }),
         });
       }
-      return tx
+      const rows = await tx
         .select({
           id: deliveryCustodyItems.id,
           consignmentId: deliveryCustodyItems.consignmentId,
@@ -1713,6 +1715,12 @@ export async function listConsignmentCustodyReviewItems(
           ),
         )
         .orderBy(asc(deliveryCustodyItems.id));
+      if (includeCost) return rows;
+      return rows.map((row) => ({
+        ...row,
+        originalIssueUnitCost: null,
+        originalIssueValue: null,
+      }));
     },
     { gate: "NONE" },
   );

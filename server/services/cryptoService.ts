@@ -28,26 +28,35 @@ export interface CryptoContextOptions {
   aad?: string;
   /** Force v2 output even when only single INTEGRATIONS_ENCRYPTION_KEY is set without AAD. */
   forceV2?: boolean;
-  /** Reject fallback to empty AAD `""` or legacy `v1` when a non-empty `aad` is supplied. */
+  /**
+   * Reject fallback to empty AAD `""` or legacy `v1` when a non-empty `aad` is supplied.
+   * Defaults to `true` whenever a non-empty `aad` is provided (fail-closed).
+   */
   strictAad?: boolean;
+  /** Explicit opt-in to fall back to empty AAD / legacy `v1` during controlled migration reads. */
+  allowLegacyEmptyAad?: boolean;
 }
 
 function normalizeCryptoOptions(
   contextOrAad?: string | CryptoContextOptions,
-  extra?: { strictAad?: boolean },
+  extra?: { strictAad?: boolean; allowLegacyEmptyAad?: boolean },
 ): { aad: string | undefined; forceV2: boolean; strictAad: boolean } {
-  if (typeof contextOrAad === "string") {
-    return {
-      aad: contextOrAad,
-      forceV2: false,
-      strictAad: Boolean(extra?.strictAad),
-    };
-  }
-  return {
-    aad: contextOrAad?.aad,
-    forceV2: Boolean(contextOrAad?.forceV2),
-    strictAad: Boolean(contextOrAad?.strictAad ?? extra?.strictAad),
-  };
+  const aad = typeof contextOrAad === "string" ? contextOrAad : contextOrAad?.aad;
+  const forceV2 = typeof contextOrAad === "string" ? false : Boolean(contextOrAad?.forceV2);
+  const explicitStrict =
+    typeof contextOrAad === "string"
+      ? extra?.strictAad
+      : (contextOrAad?.strictAad ?? extra?.strictAad);
+  const allowLegacy =
+    typeof contextOrAad === "string"
+      ? Boolean(extra?.allowLegacyEmptyAad)
+      : Boolean(contextOrAad?.allowLegacyEmptyAad ?? extra?.allowLegacyEmptyAad);
+  const hasNonEmptyAad = typeof aad === "string" && aad.length > 0;
+  const strictAad =
+    explicitStrict !== undefined
+      ? Boolean(explicitStrict)
+      : hasNonEmptyAad && !allowLegacy;
+  return { aad, forceV2, strictAad };
 }
 
 interface CryptoKeyring {
@@ -201,7 +210,7 @@ function decryptWithKey(
 export function decryptSecret(
   stored: string | null | undefined,
   contextOrAad?: string | CryptoContextOptions,
-  extraOptions?: { strictAad?: boolean },
+  extraOptions?: { strictAad?: boolean; allowLegacyEmptyAad?: boolean },
 ): string | null {
   if (!stored) return null;
   const opts = normalizeCryptoOptions(contextOrAad, extraOptions);

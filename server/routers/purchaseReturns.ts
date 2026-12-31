@@ -4,7 +4,7 @@ import {
   getPurchaseReturn,
   listPurchaseReturns,
 } from "../services/purchaseReturnsService";
-import { purchasesManagerProcedure, router } from "../trpc";
+import { canSeeCostForUser, purchasesManagerProcedure, router } from "../trpc";
 
 // تاريخ فلترة YYYY-MM-DD (فلتر الفترة الخادمي على entryDate).
 const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "تاريخ غير صالح (YYYY-MM-DD)");
@@ -38,14 +38,38 @@ export const purchaseReturnsRouter = router({
       } else {
         throw new TRPCError({ code: "FORBIDDEN", message: "لا فرع مُسنَد لهذا المستخدم" });
       }
-      return listPurchaseReturns({ ...(input ?? {}), branchId });
+      const res = await listPurchaseReturns({ ...(input ?? {}), branchId });
+      if (canSeeCostForUser(ctx.user)) return res;
+      return {
+        ...res,
+        rows: res.rows.map((r) => ({
+          ...r,
+          amount: null as unknown as string,
+          cashRefundAmount: null,
+          creditOffsetAmount: null,
+        })),
+      };
     }),
 
   get: purchasesManagerProcedure
     .input(z.object({ id: z.number().int().positive() }))
-    .query(({ input, ctx }) => {
+    .query(async ({ input, ctx }) => {
       const branchId = ctx.user.role === "admin" ? undefined : Number(ctx.user.branchId);
       if (ctx.user.role !== "admin" && !branchId) throw new TRPCError({ code: "FORBIDDEN", message: "لا فرع مُسنَد لهذا المستخدم" });
-      return getPurchaseReturn(input.id, branchId);
+      const res = await getPurchaseReturn(input.id, branchId);
+      if (canSeeCostForUser(ctx.user)) return res;
+      return {
+        ...res,
+        netAmount: null as unknown as string,
+        taxAmount: null as unknown as string,
+        totalAmount: null as unknown as string,
+        cashRefundAmount: null as unknown as string,
+        creditOffsetAmount: null as unknown as string,
+        items: res.items.map((item) => ({
+          ...item,
+          unitPrice: null as unknown as string,
+          lineTotal: null as unknown as string,
+        })),
+      };
     }),
 });

@@ -34,10 +34,10 @@ import {
 import { resolvePermissions, type PermissionMap, type RoleKey } from "@shared/permissions";
 import { hasOperationPolicy, operationDecision } from "@shared/operationPermissions";
 import { authenticateExpressRequest } from "./auth/expressAuth";
-import { getSessionContext } from "./auth/session";
 import {
   type AuthUser,
 } from "./context";
+import { isReadyStaffSession } from "./trpc";
 import { getDb } from "./db";
 import { canCrossBranches } from "./lib/branchAuthority";
 import {
@@ -825,8 +825,8 @@ export function imageRouter(): Router {
     if (!db) return res.status(503).end();
 
     try {
-      const { user } = await getSessionContext(req);
-      if (isStudioTempUser(user)) return res.status(403).end();
+      const auth = await authenticateExpressRequest(req);
+      const user = auth.ok && isReadyStaffSession(auth.user) ? auth.user : null;
       let identity: PortalIdentity;
       try {
         identity = await resolvePortalIdentity(

@@ -21,6 +21,7 @@ import { buildAttendanceStatementThermalDoc } from "./printAttendanceStatement";
 import { buildTerminationSettlementThermalDoc } from "./printTerminationSettlement";
 import { buildHrDecisionThermalDoc } from "./printHrDecisionAndPayrollSheet";
 import { buildMonthlyAttendanceThermalDoc } from "./printMonthlyAttendance";
+import { buildPurchaseReturnVoucherDoc } from "@/components/returns/printThermalReturnReceipt";
 
 function sampleVoucher(overrides: Partial<VoucherPrintData> = {}): VoucherPrintData {
   return {
@@ -410,5 +411,46 @@ describe("voucherPrint & thermal brand-first engine", () => {
     const htmlAccepted = buildVoucherV2Html(v2Accepted);
     expect(htmlAccepted).toContain(validPng);
     expect(htmlAccepted).toContain("مُرفَق السند");
+  });
+
+  it("renders redacted purchase-return thermal vouchers safely without throwing on null or hidden amounts", () => {
+    for (const hiddenVal of [null, "مخفي"] as const) {
+      const doc = buildPurchaseReturnVoucherDoc({
+        returnNumber: "PR-2026-0099",
+        supplierName: "مطبعة الشرق",
+        method: "CREDIT_OFFSET",
+        totalAmount: hiddenVal,
+        postedAt: "2026-12-30T10:00:00Z",
+        items: [
+          {
+            name: "ورق A4",
+            quantity: 3,
+            unitCost: hiddenVal,
+            lineTotal: hiddenVal,
+          },
+        ],
+      });
+      expect(doc.itemBlocks?.[0]?.quantityPrice).toContain("مخفي");
+      expect(doc.itemBlocks?.[0]?.total).toBe("مخفي");
+      expect(
+        doc.totals?.find((t) => t.label === "إجمالي قيمة المرتجع للمورد")?.value,
+      ).toBe("مخفي");
+      expect(doc.totals?.some((t) => t.label === "تفقيط المبلغ")).toBe(false);
+    }
+
+    const numericDoc = buildPurchaseReturnVoucherDoc({
+      returnNumber: "PR-2026-0100",
+      supplierName: "مطبعة الشرق",
+      method: "CASH_IN",
+      totalAmount: "45000",
+      postedAt: "2026-12-30T10:00:00Z",
+      items: [{ name: "ورق A4", quantity: 3, unitCost: "15000", lineTotal: "45000" }],
+    });
+    expect(numericDoc.itemBlocks?.[0]?.quantityPrice).toContain("15,000 د.ع");
+    expect(numericDoc.itemBlocks?.[0]?.total).toBe("45,000 د.ع");
+    expect(
+      numericDoc.totals?.find((t) => t.label === "إجمالي قيمة المرتجع للمورد")?.value,
+    ).toBe("45,000 د.ع");
+    expect(numericDoc.totals?.some((t) => t.label === "تفقيط المبلغ")).toBe(true);
   });
 });

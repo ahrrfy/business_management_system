@@ -475,7 +475,34 @@ export const exchangeRouter = router({
         statedBalanceIqd: signedMoneyStr,
         statedBalanceUsd: signedMoneyStr,
         asOfDate: ymd.optional(),
+        branchId: z.number().int().positive().optional(),
       }),
     )
-    .query(async ({ input }) => reconcileExchange(input)),
+    .query(async ({ input, ctx }) => {
+      const canCross = canCrossBranches(ctx.user);
+      if (!canCross && ctx.user.branchId == null) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "لا فرع مُسنَد لهذا المستخدم",
+            why: "مطابقة أرصدة الصيرفة لغير الإدارة العامة تتطلب فرعاً تشغيلياً مسنداً",
+            doThis: "اطلب من مدير النظام إسناد فرع لحسابك ثم أعد المحاولة",
+          }),
+        });
+      }
+      const effectiveBranchId = canCross
+        ? (input.branchId ?? null)
+        : Number(ctx.user.branchId);
+      if (!canCross && input.branchId != null && input.branchId !== effectiveBranchId) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "لا يمكن مطابقة صيرفة لفرع آخر",
+            why: `صلاحيتك محصورة بفرعك المُسنَد (#${effectiveBranchId}) بينما المطابقة المطلوبة تخص الفرع (#${input.branchId})`,
+            doThis: "نفذ المطابقة لفرعك الحالي أو اطلب من المالك مراجعة الفروع الأخرى",
+          }),
+        });
+      }
+      return reconcileExchange({ ...input, branchId: effectiveBranchId });
+    }),
 });

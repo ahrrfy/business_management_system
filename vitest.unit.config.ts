@@ -970,6 +970,9 @@ export const UNIT_TEST_FILES: string[] = [
   "client/src/components/delivery/__tests__/deliveryFeeSwitchAndReceipt.unit.test.ts",
   "client/src/lib/printing/__tests__/partitionCRemediation.test.ts",
   "server/services/__tests__/pkg1RbacAuth2faPrintParity.unit.test.ts",
+  "server/services/__tests__/securityAuditPackage1Auth.unit.test.ts",
+  "server/services/__tests__/securityAuditPackage2RbacIdor.unit.test.ts",
+  "server/services/__tests__/securityAuditPackage3InfraCrypto.unit.test.ts",
 ];
 
 export default defineConfig({

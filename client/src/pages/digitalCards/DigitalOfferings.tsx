@@ -285,6 +285,7 @@ export default function DigitalOfferings() {
   const [fFixedMargin, setFFixedMargin] = useState("0");
   const [fMarginPercent, setFMarginPercent] = useState("0");
   const [fMinimumMargin, setFMinimumMargin] = useState("0");
+  const [fMarginsRedacted, setFMarginsRedacted] = useState(false);
   const [fRoundingStep, setFRoundingStep] = useState("250");
   const [fBranchIds, setFBranchIds] = useState<number[]>([]);
   const [fWalletByBranch, setFWalletByBranch] = useState<Record<number, string>>({});
@@ -368,6 +369,7 @@ export default function DigitalOfferings() {
     setFFixedMargin("0");
     setFMarginPercent("0");
     setFMinimumMargin("0");
+    setFMarginsRedacted(false);
     setFRoundingStep("250");
     setFBranchIds([]);
     setFWalletByBranch({});
@@ -386,9 +388,14 @@ export default function DigitalOfferings() {
     setFSubscriptionDurationDays(o.subscriptionDurationDays != null ? String(o.subscriptionDurationDays) : "");
     setFFaceValue(o.faceValue ?? "");
     setFPricingMode(o.pricingMode);
-    setFFixedMargin(o.fixedMargin);
-    setFMarginPercent(o.marginPercent);
-    setFMinimumMargin(o.minimumMargin);
+    const marginsHidden =
+      o.fixedMargin == null &&
+      o.marginPercent == null &&
+      o.minimumMargin == null;
+    setFMarginsRedacted(marginsHidden);
+    setFFixedMargin(o.fixedMargin ?? "");
+    setFMarginPercent(o.marginPercent ?? "");
+    setFMinimumMargin(o.minimumMargin ?? "");
     setFRoundingStep(o.roundingStep);
     setFImageItems(toExistingImageItems(o.ownImageUrl));
     // الفروع تصل من استعلام التفاصيل (get) لأن قائمة العرض لا تحملها.
@@ -443,17 +450,12 @@ export default function DigitalOfferings() {
     if (parsedDuration != null && (!Number.isInteger(parsedDuration) || parsedDuration < 1 || parsedDuration > 3650)) {
       return notify.err("مدة الاشتراك بالايام يجب ان تكون رقما صحيحا بين 1 و 3650");
     }
-    const shared = {
+    const baseFields = {
       name,
       offeringType: fType,
       requiresStudentData: fRequiresStudent,
       subscriptionDurationDays: fType === "EDUCATIONAL_SUBSCRIPTION" ? parsedDuration : null,
       faceValue: fFaceValue.trim() || null,
-      pricingMode: fPricingMode,
-      fixedMargin: fFixedMargin || "0",
-      marginPercent: fMarginPercent || "0",
-      minimumMargin: fMinimumMargin || "0",
-      roundingStep: fRoundingStep || "250",
       branches: fBranchIds.map((branchId) => ({
         branchId,
         walletId: selectedProvider?.settlementMode === "PREPAID"
@@ -461,13 +463,21 @@ export default function DigitalOfferings() {
           : null,
       })),
     };
+    const pricingFields = {
+      pricingMode: fPricingMode,
+      fixedMargin: fFixedMargin || "0",
+      marginPercent: fMarginPercent || "0",
+      minimumMargin: fMinimumMargin || "0",
+      roundingStep: fRoundingStep || "250",
+    };
 
     const imageUrl = resolveImageFormSubmission(fImageItems);
 
     if (editId != null) {
       updateMut.mutate({
         id: editId,
-        ...shared,
+        ...baseFields,
+        ...(canManageCentralCatalog && !fMarginsRedacted ? pricingFields : {}),
         ...(imageUrl !== undefined ? { imageUrl } : {}),
       });
       return;
@@ -479,7 +489,8 @@ export default function DigitalOfferings() {
     }
     createMut.mutate({
       providerId,
-      ...shared,
+      ...baseFields,
+      ...pricingFields,
       ...(imageUrl ? { imageUrl } : {}),
       initialPrice: {
         businessDate: todayYmd(),
@@ -545,7 +556,7 @@ export default function DigitalOfferings() {
         offeringType: OFFERING_TYPE[o.offeringType] ?? o.offeringType,
         faceValue: o.faceValue ? fmtAr(o.faceValue) : "—",
         pricingMode: PRICING_MODE[o.pricingMode] ?? o.pricingMode,
-        minimumMargin: fmtAr(o.minimumMargin),
+        minimumMargin: o.minimumMargin == null ? "مخفي" : fmtAr(o.minimumMargin),
         requiresStudentData: o.requiresStudentData ? "نعم" : "لا",
         isActive: o.isActive ? "مفعّلة" : "معطّلة",
       })),
@@ -655,9 +666,14 @@ export default function DigitalOfferings() {
           {
             id: "minimumMargin",
             header: "أقل ربح مسموح",
-            accessorFn: (o) => fmtAr(o.minimumMargin),
+            accessorFn: (o) => (o.minimumMargin == null ? "مخفي" : fmtAr(o.minimumMargin)),
             meta: { kind: "money" },
-            cell: ({ row }) => fmtAr(row.original.minimumMargin),
+            cell: ({ row }) =>
+              row.original.minimumMargin == null ? (
+                <span className="text-xs text-muted-foreground">مخفي</span>
+              ) : (
+                fmtAr(row.original.minimumMargin)
+              ),
           },
         ] as ColumnDef<OfferingRow, unknown>[])
       : []),
@@ -806,7 +822,12 @@ export default function DigitalOfferings() {
                   header: "قاعدة التسعير",
                   map: (o) => PRICING_MODE[o.pricingMode] ?? o.pricingMode,
                 },
-                { key: "minimumMargin", header: "أقل هامش", money: true },
+                {
+                  key: "minimumMargin",
+                  header: "أقل هامش",
+                  money: true,
+                  map: (o) => (o.minimumMargin == null ? "مخفي" : o.minimumMargin),
+                },
                 {
                   key: "isActive",
                   header: "الحالة",
@@ -987,15 +1008,15 @@ export default function DigitalOfferings() {
             <div className="grid gap-3 sm:grid-cols-4">
               <div className="space-y-1">
                 <label className="text-xs font-medium">الربح الثابت</label>
-                <MoneyInput value={fFixedMargin} onChange={setFFixedMargin} ariaLabel="الربح الثابت" disabled={!canManageCentralCatalog} />
+                <MoneyInput value={fFixedMargin} onChange={setFFixedMargin} ariaLabel="الربح الثابت" disabled={!canManageCentralCatalog || fMarginsRedacted} />
               </div>
               <div className="space-y-1">
                 <label className="text-xs font-medium">نسبة الهامش (%)</label>
-                <MoneyInput value={fMarginPercent} onChange={setFMarginPercent} ariaLabel="نسبة الهامش" disabled={!canManageCentralCatalog} />
+                <MoneyInput value={fMarginPercent} onChange={setFMarginPercent} ariaLabel="نسبة الهامش" disabled={!canManageCentralCatalog || fMarginsRedacted} />
               </div>
               <div className="space-y-1">
                 <label className="text-xs font-medium">اقل ربح مسموح</label>
-                <MoneyInput value={fMinimumMargin} onChange={setFMinimumMargin} ariaLabel="اقل ربح مسموح" disabled={!canManageCentralCatalog} />
+                <MoneyInput value={fMinimumMargin} onChange={setFMinimumMargin} ariaLabel="اقل ربح مسموح" disabled={!canManageCentralCatalog || fMarginsRedacted} />
               </div>
               <div className="space-y-1">
                 <label className="text-xs font-medium">خطوة التقريب</label>
@@ -1135,7 +1156,13 @@ export default function DigitalOfferings() {
                         <option value="">— اختر حساب رصيد الجهاز لهذا الفرع —</option>
                         {(wallets.data ?? [])
                           .filter((w) => w.providerId === Number(fProviderId) && w.branchId === b.id && w.isActive)
-                          .map((w) => <option key={w.id} value={String(w.id)}>{w.name} — المتاح {fmtAr(String(Number(w.currentBalance) - Number(w.reservedBalance)))}</option>)}
+                          .map((w) => (
+                            <option key={w.id} value={String(w.id)}>
+                              {w.currentBalance == null || w.reservedBalance == null
+                                ? `${w.name} — الرصيد مخفي`
+                                : `${w.name} — المتاح ${fmtAr(String(Number(w.currentBalance) - Number(w.reservedBalance)))}`}
+                            </option>
+                          ))}
                       </AppSelect>
                     )}
                   </div>

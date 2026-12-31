@@ -13,9 +13,8 @@
 
 services:
   mysql:
-    # إصدار فرعي صريح بدل الوسم العائم mysql:8.0؛ يمكن تثبيته ببصمة sha256 عبر DB_MYSQL_IMAGE في الإنتاج:
-    # مثال: DB_MYSQL_IMAGE=mysql:8.0.40@sha256:<verified-manifest-digest>
-    image: ${DB_MYSQL_IMAGE:-mysql:8.0.40}
+    # إصدار مثبّت ببصمة sha256 غير قابلة للتغيير (مطابق لـ CI) مع إمكانية التجاوز عبر DB_MYSQL_IMAGE:
+    image: ${DB_MYSQL_IMAGE:-mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b}
     container_name: ${DB_CONTAINER:-erp-mysql}
     restart: unless-stopped
     security_opt:

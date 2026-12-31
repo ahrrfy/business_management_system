@@ -252,7 +252,7 @@ describe("S-05: cryptoService direct aad?: string binding & backward-compatible 
     expect(() => decryptSecret(ct)).toThrow();
   });
 
-  it("falls back once to empty AAD for legacy v2/v1 records encrypted without AAD unless strictAad is true", () => {
+  it("enforces strict AAD by default when non-empty AAD is supplied and allows legacy fallback only on explicit opt-in", () => {
     const sampleLegacyV2 = `fixture-v2-${"b".repeat(8)}`;
     const sampleLegacyV1 = `fixture-v1-${"c".repeat(8)}`;
     const legacyV2EmptyAad = encryptSecret(sampleLegacyV2, { forceV2: true })!;
@@ -260,11 +260,23 @@ describe("S-05: cryptoService direct aad?: string binding & backward-compatible 
     const legacyV1 = encryptSecret(sampleLegacyV1)!;
     expect(legacyV1.startsWith("v1:")).toBe(true);
 
-    // Non-breaking upgrade read when caller now passes AAD
-    expect(decryptSecret(legacyV2EmptyAad, "integrations:appSecret:1")).toBe(sampleLegacyV2);
-    expect(decryptSecret(legacyV1, "integrations:appSecret:1")).toBe(sampleLegacyV1);
+    // Fail-closed default: omitted strictAad rejects legacy records lacking the required AAD binding
+    expect(() => decryptSecret(legacyV2EmptyAad, "integrations:appSecret:1")).toThrow();
+    expect(() => decryptSecret(legacyV2EmptyAad, { aad: "integrations:appSecret:1" })).toThrow();
+    expect(() => decryptSecret(legacyV1, "integrations:appSecret:1")).toThrow();
 
-    // strictAad: true rejects legacy records that lack the required AAD binding
+    // Explicit opt-in permits controlled migration reads
+    expect(
+      decryptSecret(legacyV2EmptyAad, "integrations:appSecret:1", { allowLegacyEmptyAad: true }),
+    ).toBe(sampleLegacyV2);
+    expect(
+      decryptSecret(legacyV1, { aad: "integrations:appSecret:1", allowLegacyEmptyAad: true }),
+    ).toBe(sampleLegacyV1);
+    expect(
+      decryptSecret(legacyV1, "integrations:appSecret:1", { strictAad: false }),
+    ).toBe(sampleLegacyV1);
+
+    // Explicit strictAad: true continues to reject legacy records
     expect(() =>
       decryptSecret(legacyV2EmptyAad, "integrations:appSecret:1", { strictAad: true }),
     ).toThrow();

@@ -61,20 +61,18 @@ describe("dependency security coverage", () => {
     expect(rootOverrides.deepmerge).toBe("npm:@stackline/deepmerge@1.1.0");
 
     const osvConfig = read("osv-scanner.toml");
-    expect(osvConfig).toContain('id = "GHSA-g3hv-75wg-m249"');
-    expect(osvConfig).toContain('id = "GHSA-fc5q-39xc-vjpf"');
-    expect(osvConfig).toContain('id = "GHSA-c6wh-w8c3-cv3g"');
-    expect(osvConfig).toContain("ignoreUntil = 2027-02-28");
-    expect(osvConfig.match(/\[\[IgnoredVulns\]\]/g)).toHaveLength(3);
+    expect(osvConfig.match(/\[\[IgnoredVulns\]\]/g) ?? []).toHaveLength(0);
     for (const retiredIgnore of [
       "GHSA-86w9-cpqp-85rv",
       "GHSA-vfj7-8cjw-p6xm",
       "GHSA-hp3w-g68c-fv3c",
       "GHSA-gcqx-w48m-w2h4",
+      "GHSA-g3hv-75wg-m249",
+      "GHSA-fc5q-39xc-vjpf",
+      "GHSA-c6wh-w8c3-cv3g",
     ]) {
       expect(osvConfig).not.toContain(`id = "${retiredIgnore}"`);
     }
-    expect(osvConfig).toContain('reason = "');
   });
 
   it("مصدر Express يستخدم qs المصححة دون انهيار عند مصفوفة comma بقيمة toString غير قابلة للاستدعاء", () => {

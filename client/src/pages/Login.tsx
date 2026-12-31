@@ -55,10 +55,12 @@ export default function Login() {
   const [step, setStep] = useState<"credentials" | "otp" | "reset">("credentials");
   const [stepDirection, setStepDirection] = useState<1 | -1>(1);
   const [ticket, setTicket] = useState<string | null>(null);
+  const [resetIdentifier, setResetIdentifier] = useState("");
   const [resetToken, setResetToken] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [resetDone, setResetDone] = useState(false);
+  const isSixDigitResetCode = /^\d{6}$/.test(resetToken.trim());
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
   const [turnstileResetKey, setTurnstileResetKey] = useState(0);
 
@@ -173,6 +175,7 @@ export default function Login() {
   const resetPassword = trpc.auth.resetPasswordWithToken.useMutation({
     onSuccess: () => {
       setResetDone(true);
+      setResetIdentifier("");
       setResetToken("");
       setNewPassword("");
       setConfirmPassword("");
@@ -186,6 +189,7 @@ export default function Login() {
     setStep("credentials");
     setTicket(null);
     setPassword("");
+    setResetIdentifier("");
     setResetToken("");
     setNewPassword("");
     setConfirmPassword("");
@@ -429,6 +433,7 @@ export default function Login() {
                       className="text-xs font-bold text-[#0A6B53] hover:text-[#085441] dark:text-[#3FB950] transition-colors active:opacity-75"
                       onClick={() => {
                         setPassword("");
+                        setResetIdentifier(identifier.trim());
                         setResetToken("");
                         setNewPassword("");
                         setConfirmPassword("");
@@ -523,6 +528,12 @@ export default function Login() {
                 onSubmit={(e) => {
                   e.preventDefault();
                   setError("");
+                  const trimmedToken = resetToken.trim();
+                  const trimmedResetIdentifier = resetIdentifier.trim();
+                  if (/^\d{6}$/.test(trimmedToken) && !trimmedResetIdentifier) {
+                    triggerError("أدخل اسم المستخدم أو البريد الإلكتروني مع رمز الاستعادة المكون من 6 أرقام.");
+                    return;
+                  }
                   if (newPassword !== confirmPassword) {
                     triggerError("كلمتا المرور غير متطابقتين.");
                     return;
@@ -532,7 +543,8 @@ export default function Login() {
                     return;
                   }
                   resetPassword.mutate({
-                    token: resetToken.trim(),
+                    token: trimmedToken,
+                    ...(trimmedResetIdentifier ? { identifier: trimmedResetIdentifier } : {}),
                     newPassword,
                   });
                 }}
@@ -561,6 +573,28 @@ export default function Login() {
                   </motion.div>
                 ) : (
                   <>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="resetIdentifier" className="text-xs font-bold text-foreground block">
+                        {isSixDigitResetCode
+                          ? "اسم المستخدم أو البريد الإلكتروني (مطلوب لرمز 6 أرقام)"
+                          : "اسم المستخدم أو البريد الإلكتروني"}
+                      </Label>
+                      <Input
+                        id="resetIdentifier"
+                        name="reset-identifier"
+                        type="text"
+                        dir="ltr"
+                        autoComplete="username"
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        value={resetIdentifier}
+                        onChange={(e) => setResetIdentifier(e.target.value)}
+                        className="px-3.5 h-11 text-sm font-semibold bg-[var(--macos-well-bg,var(--card))] shadow-[var(--macos-well-shadow)] border-input focus-visible:border-[#0A6B53] dark:focus-visible:border-[#3FB950] focus-visible:ring-[3px] focus-visible:ring-[#0A6B53]/15 rounded-xl text-foreground transition-[border-color,box-shadow] duration-200"
+                        required={isSixDigitResetCode}
+                      />
+                    </div>
+
                     <div className="space-y-1.5">
                       <Label htmlFor="resetToken" className="text-xs font-bold text-foreground block">
                         رمز الاستعادة

@@ -35,6 +35,19 @@ test("integration key must authenticate stored ciphertext, not just have a valid
   verifySecret(stored, key.toString("base64"));
   assert.throws(() => verifySecret(stored, randomBytes(32).toString("hex")));
   assert.throws(() => verifySecret("v2:bad:bad:bad", key.toString("hex")));
+
+  // v2 keyring + row-bound AAD support
+  const key2 = randomBytes(32), iv2 = randomBytes(12);
+  const c2 = createCipheriv("aes-256-gcm", key2, iv2);
+  c2.setAAD(Buffer.from("users:totpSecretEncrypted:7", "utf8"));
+  const data2 = Buffer.concat([c2.update("JBSWY3DPEHPK3PXP"), c2.final()]);
+  const storedV2 = ["v2", "k2", iv2.toString("base64"), c2.getAuthTag().toString("base64"), data2.toString("base64")].join(":");
+  const keyring = `k2:${key2.toString("hex")},k1:${key.toString("hex")}`;
+  verifySecret(storedV2, { keyring }, { aad: "users:totpSecretEncrypted:7" });
+  verifySecret(stored, { keyring });
+  assert.throws(() => verifySecret(storedV2, { keyring }, { aad: "users:totpSecretEncrypted:8" }));
+  assert.throws(() => verifySecret(storedV2, { keyring }));
+  assert.throws(() => verifySecret(storedV2, key.toString("hex"), { aad: "users:totpSecretEncrypted:7" }));
 });
 
 for (const broken of [false, true]) test(`rehearsal checks the previous target after an injected failure (broken=${broken})`, async t => {

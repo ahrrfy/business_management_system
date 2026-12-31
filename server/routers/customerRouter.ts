@@ -32,6 +32,8 @@ import {
 import { noteIdempotentAuditReplay } from "../services/ambientAuditContext";
 import { logAudit } from "../services/auditService";
 import { customerBarcodeSet } from "../services/barcodeService";
+import { hasModuleAccess, type PermissionMap } from "@shared/permissions";
+import { hasOperationPolicy, summarizeOperationModules } from "@shared/operationPermissions";
 import { maskCustomerSensitive, isElevated } from "../lib/redact";
 import { canCrossBranches, resolveActorBranchId } from "../lib/branchAuthority";
 import { positiveMoneyString } from "../lib/schemas";
@@ -76,6 +78,7 @@ const operationsInput = z.object({
   sort: z
     .enum(["NAME", "BALANCE_DESC", "OLDEST_DUE", "LAST_PURCHASE"])
     .optional(),
+  branchId: z.number().int().positive().optional(),
   limit: z.number().int().positive().max(500).default(50),
   offset: z.number().int().min(0).default(0),
 });
@@ -97,7 +100,13 @@ export const customerRouter = router({
    */
   operations: managerProcedure
     .input(operationsInput.optional())
-    .query(({ input }) => getCustomerOperations(input ?? {})),
+    .query(({ input, ctx }) => {
+      const crossBranch = canCrossBranches(ctx.user);
+      const branchId = crossBranch
+        ? input?.branchId
+        : resolveActorBranchId(ctx, input?.branchId);
+      return getCustomerOperations({ ...(input ?? {}), branchId });
+    }),
 
   /** قائمة بسيطة سريعة — يحتاجها الكاشير وأوامر الشغل والبيع الآجل. */
   list: customersReadProcedure.query(async ({ ctx }) => {
@@ -564,15 +573,33 @@ export const customerRouter = router({
   autoSettle: customersManagerProcedure
     .input(z.object({ customerId: z.number().int().positive() }))
     .mutation(async ({ input, ctx }) => {
+      const crossBranch = canCrossBranches(ctx.user);
+      const scopedBranchId = crossBranch
+        ? undefined
+        : resolveActorBranchId(ctx);
       const actor = {
         userId: ctx.user.id,
-        branchId: ctx.user.branchId ?? 1,
+        branchId: scopedBranchId ?? Number(ctx.user.branchId ?? 0),
         role: ctx.user.role,
         isOwner: !!(ctx.user as { isOwner?: boolean }).isOwner,
       };
-      return withTx((tx) =>
-        autoSettleCustomerAccountTx(tx, input.customerId, actor),
+      const res = await withTx((tx) =>
+        autoSettleCustomerAccountTx(tx, input.customerId, actor, {
+          branchId: scopedBranchId,
+        }),
       );
+      await logAudit(ctx, {
+        action: "customer.autoSettle",
+        entityType: "customer",
+        entityId: input.customerId,
+        newValue: {
+          branchId: scopedBranchId ?? null,
+          settledInvoicesCount: res.settledInvoicesCount,
+          partiallySettledInvoicesCount: res.partiallySettledInvoicesCount,
+          totalSettledAmount: res.totalSettledAmount,
+        },
+      });
+      return res;
     }),
 
   /** تسوية شاملة لكافة فواتير العملاء تلقائياً (رصيد صفري أو سدادات غير مخصصة). */
@@ -583,15 +610,31 @@ export const customerRouter = router({
         .optional(),
     )
     .mutation(async ({ input, ctx }) => {
+      if (!canCrossBranches(ctx.user)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "لا تملك صلاحية التسوية الشاملة لجميع العملاء",
+            why: "التسوية الشاملة تمس ذمم كل الفروع وهي محصورة بمدير النظام أو المالك",
+            doThis: "نفذ تسوية العميل الفردية ضمن فرعك أو اطلب التنفيذ من مدير النظام",
+          }),
+        });
+      }
       const actor = {
         userId: ctx.user.id,
-        branchId: ctx.user.branchId ?? 1,
+        branchId: Number(ctx.user.branchId ?? 0),
         role: ctx.user.role,
         isOwner: !!(ctx.user as { isOwner?: boolean }).isOwner,
       };
-      return withTx((tx) =>
+      const res = await withTx((tx) =>
         autoSettleAllAccountsTx(tx, actor, input?.limit ?? 100),
       );
+      await logAudit(ctx, {
+        action: "customer.autoSettleAll",
+        entityType: "customer",
+        newValue: res,
+      });
+      return res;
     }),
 
   /**
@@ -600,9 +643,30 @@ export const customerRouter = router({
    */
   dossier360: customersReadProcedure
     .input(z.object({ customerId: z.number().int().positive() }))
-    .query(async ({ input, ctx }) =>
-      getCustomer360Dossier(input.customerId, ctx.user.role),
-    ),
+    .query(async ({ input, ctx }) => {
+      const crossBranch = canCrossBranches(ctx.user);
+      const scopedBranchId = crossBranch ? null : resolveActorBranchId(ctx);
+      const policyModules =
+        hasOperationPolicy(ctx.user) && ctx.user.resolvedOperationPolicy
+          ? summarizeOperationModules(ctx.user.resolvedOperationPolicy)
+          : null;
+      const override = (ctx.user.permissionsOverride ?? null) as PermissionMap | null;
+      const canReadSales =
+        crossBranch ||
+        (policyModules
+          ? (policyModules.sales ?? "NONE") !== "NONE"
+          : hasModuleAccess(ctx.user.role, override, "sales", "READ"));
+      const canReadCampaigns =
+        crossBranch ||
+        (policyModules
+          ? (policyModules.campaigns ?? "NONE") !== "NONE"
+          : hasModuleAccess(ctx.user.role, override, "campaigns", "READ"));
+      return getCustomer360Dossier(input.customerId, ctx.user.role, {
+        scopedBranchId,
+        canReadSales,
+        canReadCampaigns,
+      });
+    }),
 
   /**
    * استعراض سجل التغذية العكسية والشكاوى لعميل محدد أو عام
@@ -666,9 +730,12 @@ export const customerRouter = router({
       }),
     )
     .mutation(async ({ input, ctx }) => {
+      const branchId = canCrossBranches(ctx.user)
+        ? (ctx.user.branchId ?? null)
+        : resolveActorBranchId(ctx);
       const actor = {
         userId: ctx.user.id,
-        branchId: ctx.user.branchId ?? null,
+        branchId,
         role: ctx.user.role,
         isOwner: !!(ctx.user as { isOwner?: boolean }).isOwner,
       };

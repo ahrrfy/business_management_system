@@ -186,8 +186,20 @@ export default function DigitalDashboard() {
                           { label: "تكلفة الكروت المباعة", value: fmtAr(s?.providerShare ?? "0") },
                           { label: "ربح المكتبة", value: fmtAr(s?.profit ?? "0") },
                         ] : []),
-                        { label: "أرصدة المحافظ", value: fmtAr(balances.data?.totalAsset ?? "0") },
-                        { label: "مستحقات المزوّدين الآجلين", value: fmtAr(dues.data?.totalDue ?? "0") },
+                        {
+                          label: "أرصدة المحافظ",
+                          value:
+                            balances.data?.totalAsset == null
+                              ? "مخفي"
+                              : fmtAr(balances.data.totalAsset),
+                        },
+                        {
+                          label: "مستحقات المزوّدين الآجلين",
+                          value:
+                            !showCost && dues.data?.totalDue == null
+                              ? "مخفي"
+                              : fmtAr(dues.data?.totalDue ?? "0"),
+                        },
                       ],
                     },
                   ],
@@ -228,7 +240,15 @@ export default function DigitalDashboard() {
           </>
         )}
         {!showCost && (
-          <StatCard label="أرصدة لدى المزوّدين" value={fmtAr(balances.data?.totalAsset ?? "0")} icon={Wallet} />
+          <StatCard
+            label="أرصدة لدى المزوّدين"
+            value={
+              balances.data?.totalAsset == null
+                ? "مخفي"
+                : fmtAr(balances.data.totalAsset)
+            }
+            icon={Wallet}
+          />
         )}
       </div>
       {s?.countsComplete === false && <p role="status" className="border p-3 text-sm">
@@ -281,7 +301,10 @@ export default function DigitalDashboard() {
         {/* أرصدة المحافظ */}
         <Card>
           <CardHeader className="text-sm font-medium">
-            أرصدة المحافظ — الإجمالي {fmtAr(balances.data?.totalAsset ?? "0")}
+            أرصدة المحافظ — الإجمالي{" "}
+            {balances.data?.totalAsset == null
+              ? "مخفي"
+              : fmtAr(balances.data.totalAsset)}
           </CardHeader>
           <CardContent className="p-0">
             <DataTable
@@ -298,9 +321,12 @@ export default function DigitalDashboard() {
                   id: "available",
                   header: "المتاح",
                   meta: { kind: "money" },
-                  cell: ({ row }) => (
-                    <span className={row.original.isLow ? "text-destructive font-medium" : undefined}>{fmtAr(row.original.available)}</span>
-                  ),
+                  cell: ({ row }) =>
+                    row.original.available == null ? (
+                      <span className="text-muted-foreground">مخفي</span>
+                    ) : (
+                      <span className={row.original.isLow ? "text-destructive font-medium" : undefined}>{fmtAr(row.original.available)}</span>
+                    ),
                 },
               ]}
             />

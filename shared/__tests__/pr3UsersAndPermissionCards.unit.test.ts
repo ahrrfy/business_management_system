@@ -142,7 +142,7 @@ describe("Package 3: 10-Card Lossless Permissions Matrix, Live Mirror, Resume Co
 
   it("parses both 63-char PR1 tokens and 6-digit in-person open-shift resume codes while rejecting malformed codes", () => {
     const valid6 = parsePasswordResetToken(" 482915 ");
-    expect(valid6).toEqual({ token: "482915", lookupId: "R6-482915" });
+    expect(valid6).toEqual({ token: "482915", lookupId: null });
 
     expect(parsePasswordResetToken("48291")).toBeNull();
     expect(parsePasswordResetToken("4829157")).toBeNull();

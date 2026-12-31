@@ -179,8 +179,14 @@ export function WalletMoveDialog({
         </DialogHeader>
         <div className="space-y-3">
           <div className="rounded-md bg-muted p-3 text-sm">
-            الرصيد الحالي: <span className="font-bold tabular-nums">{fmtAr(wallet?.currentBalance ?? "0")}</span>
-            {" · "}المحجوز: <span className="tabular-nums">{fmtAr(wallet?.reservedBalance ?? "0")}</span>
+            الرصيد الحالي:{" "}
+            <span className="font-bold tabular-nums">
+              {wallet?.currentBalance == null ? "مخفي" : fmtAr(wallet.currentBalance)}
+            </span>
+            {" · "}المحجوز:{" "}
+            <span className="tabular-nums">
+              {wallet?.reservedBalance == null ? "مخفي" : fmtAr(wallet.reservedBalance)}
+            </span>
           </div>
           <div className="space-y-1">
             <label className="text-sm font-medium">المبلغ</label>
@@ -399,7 +405,10 @@ export function WalletReconcileDialog({ wallet, onClose }: { wallet: WalletRow |
         </DialogHeader>
         <div className="space-y-3">
           <div className="rounded-md bg-muted p-3 text-sm">
-            رصيد النظام المتوقَّع: <span className="font-bold tabular-nums">{fmtAr(wallet?.currentBalance ?? "0")}</span>
+            رصيد النظام المتوقَّع:{" "}
+            <span className="font-bold tabular-nums">
+              {wallet?.currentBalance == null ? "مخفي" : fmtAr(wallet.currentBalance)}
+            </span>
           </div>
           <div className="space-y-1">
             <label className="text-sm font-medium" htmlFor="wr-date">تاريخ يوم العمل</label>
@@ -722,8 +731,14 @@ export function WalletStatementDialog({ wallet, onClose }: { wallet: WalletRow |
                   { label: "الرمز", value: wallet.code },
                   { label: "المزوّد", value: wallet.providerName },
                   { label: "الفرع", value: wallet.branchName },
-                  { label: "الرصيد الحالي", value: fmtAr(wallet.currentBalance) },
-                  { label: "المعلّق", value: fmtAr(wallet.reservedBalance) },
+                  {
+                    label: "الرصيد الحالي",
+                    value: wallet.currentBalance == null ? "مخفي" : fmtAr(wallet.currentBalance),
+                  },
+                  {
+                    label: "المعلّق",
+                    value: wallet.reservedBalance == null ? "مخفي" : fmtAr(wallet.reservedBalance),
+                  },
                 ],
                 columns: [
                   { key: "id", label: "#" },
@@ -765,9 +780,9 @@ export function WalletStatementDialog({ wallet, onClose }: { wallet: WalletRow |
                   `الرمز: ${wallet.code}`,
                   `المزوّد: ${wallet.providerName}`,
                   `الفرع: ${wallet.branchName}`,
-                  `الرصيد الحالي: ${fmtAr(wallet.currentBalance)}`,
-                  `المعلّق للبيع: ${fmtAr(wallet.reservedBalance)}`,
-                  `المتاح للبيع: ${fmtAr(D(wallet.currentBalance).minus(D(wallet.reservedBalance)).toFixed(2))}`,
+                  `الرصيد الحالي: ${wallet.currentBalance == null ? "مخفي" : fmtAr(wallet.currentBalance)}`,
+                  `المعلّق للبيع: ${wallet.reservedBalance == null ? "مخفي" : fmtAr(wallet.reservedBalance)}`,
+                  `المتاح للبيع: ${wallet.currentBalance == null || wallet.reservedBalance == null ? "مخفي" : fmtAr(D(wallet.currentBalance).minus(D(wallet.reservedBalance)).toFixed(2))}`,
                 ],
                 ...(rows.length > 0
                   ? {

@@ -8,9 +8,32 @@
  */
 
 import { z } from "zod";
-import { canSeeCostForUser, publicProcedure, router } from "../trpc";
+import { hasModuleAccess, type PermissionMap } from "@shared/permissions";
+import { hasOperationPolicy, summarizeOperationModules } from "@shared/operationPermissions";
+import type { AuthUser } from "../context";
+import { canSeeCostForUser, isReadyStaffSession, publicProcedure, router } from "../trpc";
 import { canCrossBranches } from "../lib/branchAuthority";
 import { resolveBranchDisplayName, verifyPayload } from "../services/barcodeService";
+
+const BARCODE_OPERATIONAL_MODULES = [
+  "sales",
+  "pos",
+  "workorders",
+  "store",
+  "purchases",
+] as const;
+
+function hasBarcodeOperationalModuleAccess(user: AuthUser): boolean {
+  if (user.isOwner === true || user.role === "admin") return true;
+  if (hasOperationPolicy(user) && user.resolvedOperationPolicy) {
+    const summary = summarizeOperationModules(user.resolvedOperationPolicy);
+    return BARCODE_OPERATIONAL_MODULES.some((mod) => (summary[mod] ?? "NONE") !== "NONE");
+  }
+  const override = (user.permissionsOverride as PermissionMap | null | undefined) ?? null;
+  return BARCODE_OPERATIONAL_MODULES.some((mod) =>
+    hasModuleAccess(user.role, override, mod, "READ"),
+  );
+}
 
 /** تعمية اسم الطرف للزائر العام غير المصادَق (الحرف الأول من كل كلمة + نجوم). */
 export function maskPublicPartyName(rawName: string | null | undefined): string | undefined {
@@ -56,19 +79,26 @@ export const barcodeRouter = router({
           return { valid: false };
         }
 
-        const user = ctx.user;
+        const staffUser = isReadyStaffSession(ctx.user) ? ctx.user : null;
+        const allowUnsignedDbFallback = Boolean(
+          staffUser && hasBarcodeOperationalModuleAccess(staffUser),
+        );
         const result = await verifyPayload(code, {
-          allowUnsignedDbFallback: Boolean(user),
+          allowUnsignedDbFallback,
           branchScopeId:
-            user && !canCrossBranches(user) ? (user.branchId ?? -1) : null,
-          allowPurchaseOrders: Boolean(user && canSeeCostForUser(user)),
+            staffUser && !canCrossBranches(staffUser)
+              ? (staffUser.branchId ?? -1)
+              : null,
+          allowPurchaseOrders: Boolean(
+            staffUser && allowUnsignedDbFallback && canSeeCostForUser(staffUser),
+          ),
         });
 
         const branchName = result.valid
           ? await resolveBranchDisplayName(result.branchId)
           : undefined;
 
-        if (!user) {
+        if (!staffUser) {
           const { branchId: _internalBranchId, ...publicSafe } = result;
           return {
             ...publicSafe,

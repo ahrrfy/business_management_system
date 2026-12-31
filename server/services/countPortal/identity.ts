@@ -15,7 +15,8 @@ import {
   type User,
 } from "../../../drizzle/schema";
 import { DUMMY_STORED, verifyPassword } from "../../auth/password";
-import type { TrpcContext } from "../../context";
+import type { AuthUser, TrpcContext } from "../../context";
+import { isReadyStaffSession } from "../../trpc";
 import { requireDb } from "../tx";
 import { COUNT_COOKIE_NAME, signCountToken, verifyCountToken } from "./token";
 import { SESSION_UNAVAILABLE_MSG, IDENTITY_EXPIRED_MSG } from "./shared";
@@ -60,7 +61,7 @@ export type PortalAuthResult = {
  * - بلا PIN: مستخدم نظام مسجَّل له تكليف method=USER مطابق في الجلسة.
  */
 export async function authenticatePin(
-  user: User | null,
+  user: AuthUser | User | null,
   input: { sessionCode: string; pin?: string }
 ): Promise<PortalAuthResult> {
   const db = requireDb();
@@ -145,11 +146,21 @@ export async function authenticatePin(
     return { session, assignment: matched, mode: "PIN", token };
   }
 
-  // بلا PIN: مستخدم نظام مسجَّل له تكليف USER في هذه الجلسة.
+  // بلا PIN: مستخدم نظام مسجَّل له تكليف USER في هذه الجلسة (بجلسة جاهزة فقط).
   if (!user) {
     throw new TRPCError({
       code: "UNAUTHORIZED",
       message: "أدخل رمز الدخول (PIN) الذي زوّدك به مسؤول الجرد، أو سجّل الدخول بحسابك إن كان التكليف باسم حسابك.",
+    });
+  }
+  if (!isReadyStaffSession(user)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "لا يمكن الدخول إلى بوابة الجرد بهذه الجلسة حالياً",
+        why: "الحساب لم يستكمل متطلبات الأمان الإلزامية أو يرتبط بدور معطّل أو جلسة محدودة",
+        doThis: "أكمل إعداد حسابك من شاشة «حسابي» أو استخدم رمز الدخول (PIN) إن كان لديك تكليف خارجي",
+      }),
     });
   }
   const rows = await db
@@ -218,8 +229,8 @@ export async function resolvePortalIdentity(
     }
   }
 
-  // ٢) مستخدم النظام المسجَّل بتكليف USER مطابق.
-  if (ctx.user) {
+  // ٢) مستخدم النظام المسجَّل بتكليف USER مطابق (بجلسة جاهزة فقط — لا يُرضي USER لجلسة معلّقة أو مقفلة).
+  if (isReadyStaffSession(ctx.user)) {
     const rows = await db
       .select()
       .from(stocktakeAssignments)

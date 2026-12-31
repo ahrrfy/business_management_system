@@ -31,6 +31,8 @@ describe("CRYPTO-03: ensure-db-app-user least-privilege provisioning & auditLogs
     );
     expect(plan.mainSql).toContain("DROP USER IF EXISTS 'erp_app'@'%';");
     expect(plan.mainSql).not.toContain("GRANT ALL PRIVILEGES");
+    expect(plan.mainSql).not.toContain("performance_schema");
+    expect("perfGrantSql" in plan).toBe(false);
     expect(plan.mainSql).not.toMatch(/\b(DROP|ALTER|CREATE)\b[^\n]*ON `erp`\.\* TO 'erp_app'/);
   });
 

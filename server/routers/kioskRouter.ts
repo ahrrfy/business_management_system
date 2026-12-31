@@ -22,6 +22,9 @@ import { logAudit } from "../services/auditService";
 import { kioskBanner, kioskLookup, kioskPromotions } from "../services/kioskService";
 import { barcodeString } from "../lib/schemas";
 import { appErrorMessage } from "@shared/errors";
+import { hasModuleAccess, type PermissionMap } from "@shared/permissions";
+import { hasOperationPolicy, operationDecision } from "@shared/operationPermissions";
+import type { TrpcContext } from "../context";
 import {
   createKioskDevice,
   deleteKioskDevice,
@@ -32,7 +35,7 @@ import {
   setKioskDeviceActive,
   updateKioskDevice,
 } from "../services/kioskDeviceService";
-import { adminProcedure, middleware, publicProcedure, requireAtomicPermission, router, settingsAdminProcedure } from "../trpc";
+import { adminProcedure, isReadyStaffSession, middleware, publicProcedure, requireAtomicPermission, router, settingsAdminProcedure } from "../trpc";
 
 /**
  * وسيط القراءة: يُمرّر المستخدم المسجَّل كما هو (deviceBranchId=null ⇒ يُستعمل branchId من المدخل)،
@@ -41,9 +44,25 @@ import { adminProcedure, middleware, publicProcedure, requireAtomicPermission, r
  * إن وُجد كوكي جهاز لكنّه فشل في التحقق (ملغى/مُدوَّر/فرع معطّل) ⇒ يُرفض فوراً بـUNAUTHORIZED لمنع الالتفاف.
  */
 const KIOSK_PUBLIC_BANNER_LIMIT = 100;
+const KIOSK_STAFF_MODULES = ["products", "pos", "sales", "store"] as const;
+const KIOSK_STAFF_OPERATIONS = [
+  "kiosk.catalog",
+  "kiosk.devices.list",
+  "catalog.list",
+  "catalog.posList",
+] as const;
+
+function canReadInternalKioskCatalog(user: NonNullable<TrpcContext["user"]>): boolean {
+  if (user.isOwner === true || user.role === "admin") return true;
+  if (hasOperationPolicy(user)) {
+    return KIOSK_STAFF_OPERATIONS.some((op) => operationDecision(user, op).allowed);
+  }
+  const override = (user.permissionsOverride as PermissionMap | null | undefined) ?? null;
+  return KIOSK_STAFF_MODULES.some((mod) => hasModuleAccess(user.role, override, mod, "READ"));
+}
 
 const kioskRead = middleware(async ({ ctx, next }) => {
-  if (ctx.user) {
+  if (isReadyStaffSession(ctx.user) && canReadInternalKioskCatalog(ctx.user)) {
     const canCross = ctx.user.role === "admin" || ctx.user.isOwner === true;
     const lockedBranch = !canCross && ctx.user.branchId != null ? Number(ctx.user.branchId) : null;
     return next({

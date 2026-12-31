@@ -160,7 +160,11 @@ export async function summary(db: DB, scope: Scope) {
 
 /* ────────── ٢) أرصدة المحافظ ────────── */
 
-export async function providerBalances(db: DB, branchId: number | null) {
+export async function providerBalances(
+  db: DB,
+  branchId: number | null,
+  includeCost = true,
+) {
   const conds = [eq(digitalWallets.isActive, true)];
   if (branchId != null) conds.push(eq(digitalWallets.branchId, branchId));
 
@@ -194,14 +198,14 @@ export async function providerBalances(db: DB, branchId: number | null) {
       branchName: r.branchName,
       providerId: Number(r.providerId),
       providerName: r.providerName,
-      currentBalance: r.currentBalance,
-      reservedBalance: r.reservedBalance,
-      available: toDbMoney(available),
+      currentBalance: includeCost ? r.currentBalance : null,
+      reservedBalance: includeCost ? r.reservedBalance : null,
+      available: includeCost ? toDbMoney(available) : null,
       isLow: money(r.threshold).gt(0) && available.lte(money(r.threshold)),
     };
   });
   // إجمالي الأصل «أرصدة لدى مزوّدي الكروت» (§٥.١٢).
-  return { wallets, totalAsset: toDbMoney(total) };
+  return { wallets, totalAsset: includeCost ? toDbMoney(total) : null };
 }
 
 /* ────────── ٣) الذمم الآجلة ────────── */

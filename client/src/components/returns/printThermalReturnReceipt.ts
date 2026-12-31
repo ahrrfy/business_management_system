@@ -41,15 +41,28 @@ export interface PrintPurchaseReturnData {
   supplierPhone?: string | null;
   reference?: string | null;
   method: "CREDIT_OFFSET" | "CASH_IN" | "CARD_TRANSFER";
-  totalAmount: string;
+  totalAmount: string | null;
   items: Array<{
     name: string;
     unitName?: string | null;
     quantity: number;
-    unitCost: string;
-    lineTotal?: string;
+    unitCost: string | null;
+    lineTotal?: string | null;
     barcode?: string | null;
   }>;
+}
+
+const HIDDEN_AMOUNT_LABEL = "مخفي";
+
+function parseOptionalMoney(value: string | null | undefined): ReturnType<typeof D> | null {
+  if (value == null) return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  try {
+    return D(trimmed);
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -151,12 +164,9 @@ export async function printSalesReturnReceipt(
 }
 
 /**
- * طباعة سند إرجاع مشتريات للمورد
+ * بناء مستند سند إرجاع مشتريات للمورد (يدعم المبالغ المخفية عند غياب صلاحية التكلفة)
  */
-export async function printPurchaseReturnVoucher(
-  data: PrintPurchaseReturnData,
-  options?: PrintWindowOptions,
-) {
+export function buildPurchaseReturnVoucherDoc(data: PrintPurchaseReturnData): PrintDoc {
   const methodLabel =
     data.method === "CREDIT_OFFSET"
       ? "معادلة ذمم (خصم من رصيد المورد)"
@@ -177,27 +187,46 @@ export async function printPurchaseReturnVoucher(
       : ["تاريخ الترحيل غير متاح"]),
   ];
 
-  const itemBlocks: PrintItemBlock[] = data.items.map((i) => ({
-    name: i.name,
-    quantityPrice: `${fmtQty(i.quantity)} × ${fmt(i.unitCost)} د.ع`,
-    total: `${fmt(i.lineTotal ?? round2(D(i.quantity).times(D(i.unitCost))).toFixed(2))} د.ع`,
-  }));
+  const itemBlocks: PrintItemBlock[] = data.items.map((i) => {
+    const unitCostDec = parseOptionalMoney(i.unitCost);
+    const lineTotalDec =
+      i.lineTotal !== undefined
+        ? parseOptionalMoney(i.lineTotal)
+        : unitCostDec != null
+          ? round2(D(i.quantity).times(unitCostDec))
+          : null;
+    return {
+      name: i.name,
+      quantityPrice:
+        unitCostDec == null
+          ? `${fmtQty(i.quantity)} × ${HIDDEN_AMOUNT_LABEL}`
+          : `${fmtQty(i.quantity)} × ${fmt(unitCostDec.toFixed(2))} د.ع`,
+      total:
+        lineTotalDec == null
+          ? HIDDEN_AMOUNT_LABEL
+          : `${fmt(lineTotalDec.toFixed(2))} د.ع`,
+    };
+  });
 
+  const totalAmountDec = parseOptionalMoney(data.totalAmount);
   const totals = [
     ...(data.items.length > 0
       ? [{ label: "ملخّص الأصناف", value: printedItemSummary(data.items) }]
       : []),
     {
       label: "إجمالي قيمة المرتجع للمورد",
-      value: `${fmt(data.totalAmount)} د.ع`,
+      value:
+        totalAmountDec == null
+          ? HIDDEN_AMOUNT_LABEL
+          : `${fmt(totalAmountDec.toFixed(2))} د.ع`,
     },
-    ...(D(data.totalAmount).gt(0)
-      ? [{ label: "تفقيط المبلغ", value: formatArabicMoneyWords(data.totalAmount) }]
+    ...(totalAmountDec != null && totalAmountDec.gt(0)
+      ? [{ label: "تفقيط المبلغ", value: formatArabicMoneyWords(totalAmountDec.toFixed(2)) }]
       : []),
     { label: "طريقة التسوية", value: methodLabel },
   ];
 
-  const doc: PrintDoc = {
+  return {
     kind: "receipt",
     title: "سند مرتجع مشتريات",
     subtitle: data.returnNumber,
@@ -211,6 +240,14 @@ export async function printPurchaseReturnVoucher(
     },
     footer: `سند رسمي صادر من قسم المشتريات والمخازن — ${CO.short}\nتوقيع المورد / المستلم: ____________________`,
   };
+}
 
-  return printDoc(doc, options);
+/**
+ * طباعة سند إرجاع مشتريات للمورد
+ */
+export async function printPurchaseReturnVoucher(
+  data: PrintPurchaseReturnData,
+  options?: PrintWindowOptions,
+) {
+  return printDoc(buildPurchaseReturnVoucherDoc(data), options);
 }

@@ -23,7 +23,7 @@ import {
 } from "../services/accounting/statutoryReports";
 import { companyBranchScope } from "../services/companyBranchScope";
 import { withTx } from "../services/tx";
-import { reportViewerProcedure, reportsAdminProcedure, requireAtomicPermission, router } from "../trpc";
+import { assertCostAuthorized, reportViewerProcedure, reportsAdminProcedure, requireAtomicPermission, router } from "../trpc";
 
 const ymd = z
   .string()
@@ -115,15 +115,17 @@ export const statutoryAccountingRouter = router({
   trialBalance: reportViewerProcedure
     .use(requireAtomicPermission("treasury.statutory_accounting.trial_balance"))
     .input(reportPeriod)
-    .query(({ input, ctx }) =>
-      getStatutoryTrialBalance({ ...input, branchId: companyBranchScope(ctx.user).branchId }),
-    ),
+    .query(({ input, ctx }) => {
+      assertCostAuthorized(ctx.user);
+      return getStatutoryTrialBalance({ ...input, branchId: companyBranchScope(ctx.user).branchId });
+    }),
   incomeStatement: reportViewerProcedure
     .use(requireAtomicPermission("treasury.statutory_accounting.income_statement"))
     .input(reportPeriod)
-    .query(({ input, ctx }) =>
-      getStatutoryIncomeStatement({ ...input, branchId: companyBranchScope(ctx.user).branchId }),
-    ),
+    .query(({ input, ctx }) => {
+      assertCostAuthorized(ctx.user);
+      return getStatutoryIncomeStatement({ ...input, branchId: companyBranchScope(ctx.user).branchId });
+    }),
   balanceSheet: reportViewerProcedure
     .use(requireAtomicPermission("treasury.statutory_accounting.balance_sheet"))
     .input(
@@ -136,9 +138,10 @@ export const statutoryAccountingRouter = router({
         message: "لا يمكن جمع profileId مع profileScope",
       }),
     )
-    .query(({ input, ctx }) =>
-      getStatutoryBalanceSheet({ ...input, branchId: companyBranchScope(ctx.user).branchId }),
-    ),
+    .query(({ input, ctx }) => {
+      assertCostAuthorized(ctx.user);
+      return getStatutoryBalanceSheet({ ...input, branchId: companyBranchScope(ctx.user).branchId });
+    }),
   accountLedger: reportViewerProcedure
     .use(requireAtomicPermission("treasury.statutory_accounting.view"))
     .input(
@@ -147,9 +150,10 @@ export const statutoryAccountingRouter = router({
         offset: z.number().int().min(0).optional(),
       })),
     )
-    .query(({ input, ctx }) =>
-      getStatutoryAccountLedger({ ...input, branchId: companyBranchScope(ctx.user).branchId }),
-    ),
+    .query(({ input, ctx }) => {
+      assertCostAuthorized(ctx.user);
+      return getStatutoryAccountLedger({ ...input, branchId: companyBranchScope(ctx.user).branchId });
+    }),
   accountLedgerExport: reportViewerProcedure
     .use(requireAtomicPermission("treasury.statutory_accounting.export"))
     .input(
@@ -161,6 +165,7 @@ export const statutoryAccountingRouter = router({
       ),
     )
     .query(async ({ input, ctx }) => {
+      assertCostAuthorized(ctx.user);
       const report = await getStatutoryAccountLedgerExport({
         ...input,
         branchId: companyBranchScope(ctx.user).branchId,
@@ -186,9 +191,10 @@ export const statutoryAccountingRouter = router({
         offset: z.number().int().min(0).optional(),
       })),
     )
-    .query(({ input, ctx }) =>
-      getStatutoryGeneralJournal({ ...input, branchId: companyBranchScope(ctx.user).branchId }),
-    ),
+    .query(({ input, ctx }) => {
+      assertCostAuthorized(ctx.user);
+      return getStatutoryGeneralJournal({ ...input, branchId: companyBranchScope(ctx.user).branchId });
+    }),
   accountantPack: reportViewerProcedure
     .use(requireAtomicPermission("treasury.statutory_accounting.export"))
     .input(
@@ -197,12 +203,13 @@ export const statutoryAccountingRouter = router({
         message: "تاريخ النهاية يجب ألا يسبق البداية",
       }),
     )
-    .query(({ input, ctx }) =>
-      getStatutoryAccountantPack({
+    .query(({ input, ctx }) => {
+      assertCostAuthorized(ctx.user);
+      return getStatutoryAccountantPack({
         ...input,
         branchId: companyBranchScope(ctx.user).branchId,
-      }),
-    ),
+      });
+    }),
 
   createProfile: reportsAdminProcedure
     .use(requireAtomicPermission("treasury.statutory_accounting.create_account"))

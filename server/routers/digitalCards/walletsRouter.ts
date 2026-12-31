@@ -4,7 +4,13 @@ import { z } from "zod";
 import { nonNegMoneyString, positiveMoneyString } from "../../lib/schemas";
 import { walletOpsService, walletService } from "../../services/digitalCards";
 import { withTx } from "../../services/tx";
-import { digitalCardsAdminReadProcedure, digitalCardsManagerProcedure, router } from "../../trpc";
+import {
+  assertCostAuthorized,
+  canSeeCostForUser,
+  digitalCardsAdminReadProcedure,
+  digitalCardsManagerProcedure,
+  router,
+} from "../../trpc";
 import { actorOf, idInput, requireDb, scopedBranchOf } from "./shared";
 
 export const walletsRouter = router({
@@ -21,10 +27,16 @@ export const walletsRouter = router({
     .query(async ({ input, ctx }) => {
       // عزل الفرع: غير المرتفعين يرون محافظ فرعهم فقط مهما أرسلوا.
       const scoped = scopedBranchOf(ctx);
-      return walletService.listWallets(requireDb(), {
+      const rows = await walletService.listWallets(requireDb(), {
         ...(input ?? {}),
         ...(scoped != null ? { branchId: scoped } : {}),
       });
+      if (canSeeCostForUser(ctx.user)) return rows;
+      return rows.map((r) => ({
+        ...r,
+        currentBalance: null as unknown as string,
+        reservedBalance: null as unknown as string,
+      }));
     }),
 
   get: digitalCardsAdminReadProcedure.input(idInput).query(async ({ input, ctx }) => {
@@ -33,7 +45,12 @@ export const walletsRouter = router({
     if (scoped != null && Number(wallet.branchId) !== scoped) {
       throw new TRPCError({ code: "FORBIDDEN", message: "المحفظة تخصّ فرعاً آخر" });
     }
-    return wallet;
+    if (canSeeCostForUser(ctx.user)) return wallet;
+    return {
+      ...wallet,
+      currentBalance: null as unknown as string,
+      reservedBalance: null as unknown as string,
+    };
   }),
 
   create: digitalCardsManagerProcedure
@@ -160,6 +177,7 @@ export const walletsRouter = router({
       }),
     )
     .query(async ({ input, ctx }) => {
+      assertCostAuthorized(ctx.user);
       const wallet = await walletService.getWallet(requireDb(), input.walletId);
       const scoped = scopedBranchOf(ctx);
       if (scoped != null && Number(wallet.branchId) !== scoped) {
@@ -236,7 +254,14 @@ export const walletsRouter = router({
       walletOpsService.dismissVarianceWithTx(input, actorOf(ctx)),
     ),
 
-  lowBalance: digitalCardsAdminReadProcedure.query(async ({ ctx }) =>
-    walletOpsService.lowBalanceWallets(requireDb(), scopedBranchOf(ctx)),
-  ),
+  lowBalance: digitalCardsAdminReadProcedure.query(async ({ ctx }) => {
+    const rows = await walletOpsService.lowBalanceWallets(requireDb(), scopedBranchOf(ctx));
+    if (canSeeCostForUser(ctx.user)) return rows;
+    return rows.map((r) => ({
+      ...r,
+      currentBalance: null as unknown as string,
+      reservedBalance: null as unknown as string,
+      threshold: null as unknown as string,
+    }));
+  }),
 });
