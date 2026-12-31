@@ -221,15 +221,15 @@ export default function PurchaseReturnDetail() {
             approvedBy: data.createdByName,
             postedAt: data.createdAt,
             method: data.settlement === "CASH" ? "CASH_IN" : "CREDIT_OFFSET",
-            totalAmount: data.totalAmount == null ? "مخفي" : String(data.totalAmount),
+            totalAmount: data.totalAmount == null ? null : String(data.totalAmount),
             items: data.items.map((item) => ({
               name: variantDisplayName({
                 productName: item.productNameSnapshot ?? "—",
                 variantName: item.variantNameSnapshot,
               }),
               quantity: Number(item.quantity),
-              unitCost: item.unitPrice == null ? "مخفي" : String(item.unitPrice),
-              lineTotal: item.lineTotal == null ? "مخفي" : String(item.lineTotal),
+              unitCost: item.unitPrice == null ? null : String(item.unitPrice),
+              lineTotal: item.lineTotal == null ? null : String(item.lineTotal),
             })),
           }),
       });

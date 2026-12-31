@@ -80,6 +80,84 @@ const SANDBOX_FORBIDDEN_PATTERNS = [
   ],
 ];
 
+const MAX_RAW_INSPECT_CHARS = 8192;
+
+const LEXER_ALTERING_SQL_MODES = new Set([
+  "NO_BACKSLASH_ESCAPES",
+  "ANSI_QUOTES",
+  "ANSI",
+  "POSTGRESQL",
+  "ORACLE",
+  "MSSQL",
+  "DB2",
+  "MAXDB",
+]);
+
+function splitTopLevel(str, sep) {
+  const parts = [];
+  let start = 0;
+  let q = null;
+  let depth = 0;
+  for (let i = 0; i < str.length; i += 1) {
+    const ch = str[i];
+    if (q !== null) {
+      if (ch === "\\" && q !== "`") {
+        i += 1;
+        continue;
+      }
+      if (ch === q) {
+        if (str[i + 1] === q) {
+          i += 1;
+          continue;
+        }
+        q = null;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      q = ch;
+    } else if (ch === "(") {
+      depth += 1;
+    } else if (ch === ")" && depth > 0) {
+      depth -= 1;
+    } else if (ch === sep && depth === 0) {
+      parts.push(str.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(str.slice(start));
+  return parts;
+}
+
+function splitAssignment(part) {
+  let q = null;
+  for (let i = 0; i < part.length; i += 1) {
+    const ch = part[i];
+    if (q !== null) {
+      if (ch === "\\" && q !== "`") {
+        i += 1;
+        continue;
+      }
+      if (ch === q) {
+        if (part[i + 1] === q) {
+          i += 1;
+          continue;
+        }
+        q = null;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      q = ch;
+    } else if (ch === ":" && part[i + 1] === "=") {
+      return [part.slice(0, i), part.slice(i + 2)];
+    } else if (ch === "=") {
+      return [part.slice(0, i), part.slice(i + 1)];
+    }
+  }
+  return null;
+}
+
 const CLIENT_META_LINE_RE =
   /^\s*(?:\\.|(?:charset|source|system|connect|ego|go|edit|exit|quit|nopager|notee|pager|print|prompt|rehash|status|tee|warnings)(?:\s|;|$))/i;
 
@@ -89,6 +167,18 @@ function createSandboxSqlScanner() {
   let quote = null;
   let currentDelimiter = ";";
   let statementBuffer = "";
+  let rawStatementBuffer = "";
+  let rawStatementTruncated = false;
+  const safeSqlModeVars = new Set();
+
+  const appendRaw = (chunk) => {
+    if (rawStatementTruncated) return;
+    if (rawStatementBuffer.length + chunk.length > MAX_RAW_INSPECT_CHARS) {
+      rawStatementTruncated = true;
+      return;
+    }
+    rawStatementBuffer += chunk;
+  };
 
   const reject = (reasons) => {
     throw new Error(
@@ -96,7 +186,62 @@ function createSandboxSqlScanner() {
     );
   };
 
-  const inspectStatement = (rawStmt) => {
+  const inspectSqlModeStatement = (stmt, rawUnstrippedStmt, isRawTruncated) => {
+    if (!/^SET\b/i.test(stmt)) {
+      for (const m of stmt.matchAll(/(@[A-Za-z0-9_.$]+)\s*:=/g)) {
+        safeSqlModeVars.delete(m[1].toLowerCase());
+      }
+      if (/(?:^|[\s,]|@@(?:(?:SESSION|LOCAL)\s*\.\s*)?|(?:SESSION|LOCAL)\s+)`?SQL_MODE`?\s*(?:=|:=)/i.test(stmt)) {
+        reject(["UNSAFE SQL_MODE"]);
+      }
+      return;
+    }
+    if (!/\bSQL_MODE\b/i.test(stmt) && safeSqlModeVars.size === 0) return;
+    if (isRawTruncated) reject(["UNSAFE SQL_MODE"]);
+
+    const body = rawUnstrippedStmt.trim().replace(/^SET\b/i, "").trim();
+    for (const part of splitTopLevel(body, ",")) {
+      const assigned = splitAssignment(part);
+      if (!assigned) {
+        if (/\bSQL_MODE\b/i.test(part)) reject(["UNSAFE SQL_MODE"]);
+        continue;
+      }
+      const lhsNorm = assigned[0].trim().replace(/`/g, "").replace(/\s+/g, " ");
+      const rhsVal = assigned[1].trim();
+      if (/^@[A-Za-z0-9_.$]+$/.test(lhsNorm)) {
+        const rhsNorm = rhsVal.replace(/`/g, "").replace(/\s+/g, "");
+        if (/^@@(?:(?:SESSION|LOCAL)\.)?SQL_MODE$/i.test(rhsNorm)) {
+          safeSqlModeVars.add(lhsNorm.toLowerCase());
+        } else {
+          safeSqlModeVars.delete(lhsNorm.toLowerCase());
+        }
+        continue;
+      }
+      if (/^(?:(?:SESSION|LOCAL)\s+|@@(?:(?:SESSION|LOCAL)\s*\.\s*)?)?SQL_MODE$/i.test(lhsNorm)) {
+        if (/^@[A-Za-z0-9_.$]+$/.test(rhsVal)) {
+          if (!safeSqlModeVars.has(rhsVal.toLowerCase())) {
+            reject(["UNSAFE SQL_MODE"]);
+          }
+          continue;
+        }
+        if (/^'[^'\\]*'$/.test(rhsVal) || /^"[^"\\]*"$/.test(rhsVal)) {
+          const inner = rhsVal.slice(1, -1).trim();
+          if (inner !== "") {
+            for (const mode of inner.split(",")) {
+              const tok = mode.trim().toUpperCase();
+              if (!/^[A-Z0-9_]+$/.test(tok) || LEXER_ALTERING_SQL_MODES.has(tok)) {
+                reject(["UNSAFE SQL_MODE"]);
+              }
+            }
+          }
+          continue;
+        }
+        reject(["UNSAFE SQL_MODE"]);
+      }
+    }
+  };
+
+  const inspectStatement = (rawStmt, rawUnstrippedStmt = "", isRawTruncated = false) => {
     const stmt = rawStmt.replace(/\s+/g, " ").trim();
     if (!stmt) return;
     if (/^(?:DELIMITER|SYSTEM|CHARSET|SOURCE)\b|\bDELIMITER\b|\\[A-Za-z!?.]/i.test(stmt)) {
@@ -107,16 +252,21 @@ function createSandboxSqlScanner() {
       if (pattern.test(stmt)) hits.push(label);
     }
     if (hits.length > 0) reject(hits);
+    inspectSqlModeStatement(stmt, rawUnstrippedStmt, isRawTruncated);
   };
 
   const flushStatement = () => {
-    inspectStatement(statementBuffer);
+    inspectStatement(statementBuffer, rawStatementBuffer, rawStatementTruncated);
     if (currentDelimiter !== ";") {
-      for (const subStmt of statementBuffer.split(";")) {
-        inspectStatement(subStmt);
+      const subStmts = statementBuffer.split(";");
+      const subRaws = splitTopLevel(rawStatementBuffer, ";");
+      for (let idx = 0; idx < subStmts.length; idx += 1) {
+        inspectStatement(subStmts[idx], subRaws[idx] ?? "", rawStatementTruncated);
       }
     }
     statementBuffer = "";
+    rawStatementBuffer = "";
+    rawStatementTruncated = false;
   };
 
   return {
@@ -143,6 +293,7 @@ function createSandboxSqlScanner() {
           if (ch === "*" && next === "/") {
             inRegularComment = false;
             statementBuffer += " ";
+            appendRaw(" ");
             i += 2;
           } else {
             i += 1;
@@ -151,21 +302,31 @@ function createSandboxSqlScanner() {
         }
 
         if (quote !== null) {
-          if (ch === "\\") {
-            i += 2;
+          // في MySQL لا يعمل المحرف `\` كهروب داخل معرّفات الباكتيك (`...`).
+          if (ch === "\\" && quote !== "`") {
+            if (i + 1 < len) {
+              appendRaw(ch + next);
+              i += 2;
+            } else {
+              appendRaw(ch);
+              i += 1;
+            }
             continue;
           }
           if (ch === quote) {
             if (next === quote) {
+              appendRaw(ch + next);
               i += 2;
               continue;
             }
             if (quote === "`") statementBuffer += "`";
+            appendRaw(ch);
             quote = null;
             i += 1;
             continue;
           }
           if (quote === "`") statementBuffer += ch;
+          appendRaw(ch);
           i += 1;
           continue;
         }
@@ -173,6 +334,7 @@ function createSandboxSqlScanner() {
         if (versionedCommentDepth > 0 && ch === "*" && next === "/") {
           versionedCommentDepth -= 1;
           statementBuffer += " ";
+          appendRaw(" ");
           i += 2;
           continue;
         }
@@ -186,10 +348,12 @@ function createSandboxSqlScanner() {
             i += isMariaConditional ? 4 : 3;
             while (i < len && /[0-9]/.test(line[i])) i += 1;
             statementBuffer += " ";
+            appendRaw(" ");
             continue;
           }
           inRegularComment = true;
           statementBuffer += " ";
+          appendRaw(" ");
           i += 2;
           continue;
         }
@@ -206,6 +370,7 @@ function createSandboxSqlScanner() {
         if (ch === "'" || ch === '"' || ch === "`") {
           quote = ch;
           statementBuffer += ch === "`" ? "`" : "''";
+          appendRaw(ch);
           i += 1;
           continue;
         }
@@ -224,8 +389,12 @@ function createSandboxSqlScanner() {
           if (statementBuffer.length > 0 && !statementBuffer.endsWith(" ")) {
             statementBuffer += " ";
           }
+          if (rawStatementBuffer.length > 0 && !rawStatementBuffer.endsWith(" ")) {
+            appendRaw(" ");
+          }
         } else {
           statementBuffer += ch;
+          appendRaw(ch);
         }
         i += 1;
       }
@@ -233,6 +402,9 @@ function createSandboxSqlScanner() {
       if (!inRegularComment && quote === null) {
         if (statementBuffer.length > 0 && !statementBuffer.endsWith(" ")) {
           statementBuffer += " ";
+        }
+        if (rawStatementBuffer.length > 0 && !rawStatementBuffer.endsWith(" ")) {
+          appendRaw(" ");
         }
         if (statementBuffer.length > MAX_STATEMENT_BUFFER_CHARS) {
           reject(["OVERSIZED STATEMENT"]);

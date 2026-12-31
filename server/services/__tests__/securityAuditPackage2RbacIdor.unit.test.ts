@@ -3,6 +3,7 @@ import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { shifts, users } from "../../../drizzle/schema";
 import type { DB, Tx } from "../../db";
+import type { CustomerInTransitCodExposure } from "../delivery/inTransitCodExposure";
 
 const state = vi.hoisted(() => ({
   db: null as unknown as DB | null,
@@ -14,6 +15,13 @@ const state = vi.hoisted(() => ({
   creditExposureResult: null as Record<string, unknown> | null,
   listSupplierPaymentCashSourcesSpy: null as
     | ((...args: unknown[]) => unknown)
+    | null,
+  codExposureSpy: null as
+    | ((
+        runner: unknown,
+        customerIds: number[],
+        branchId?: number | null,
+      ) => Promise<Map<number, CustomerInTransitCodExposure>>)
     | null,
 }));
 
@@ -66,6 +74,18 @@ vi.mock("../reportsCreditExposureService", () => ({
   getCreditExposure: vi.fn(async () => state.creditExposureResult),
 }));
 
+vi.mock("../delivery/inTransitCodExposure", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../delivery/inTransitCodExposure")>();
+  return {
+    ...actual,
+    getCustomerInTransitCodExposure: vi.fn(async (runner, customerIds, branchId) =>
+      state.codExposureSpy
+        ? state.codExposureSpy(runner, customerIds, branchId)
+        : actual.getCustomerInTransitCodExposure(runner, customerIds, branchId),
+    ),
+  };
+});
+
 import { customerRouter } from "../../routers/customerRouter";
 import { deliveryWorkflowRouter } from "../../routers/deliveryWorkflowRouter";
 import { dashboardRouter } from "../../routers/digitalCards/dashboardRouter";
@@ -79,6 +99,7 @@ import { reportsRouter } from "../../routers/reportsRouter";
 import { statutoryAccountingRouter } from "../../routers/statutoryAccountingRouter";
 import { supplierPaymentsRouter } from "../../routers/supplierPaymentsRouter";
 import { updateCustomerFeedbackStatus } from "../customerFeedbackService";
+import { getCustomerOperations } from "../customerOperationsService";
 import { listConsignmentCustodyReviewItems } from "../delivery/custody";
 import { expireStaleIntents } from "../digitalCards/intentService";
 import { reconcileExchange } from "../exchange/reconcile";
@@ -218,6 +239,7 @@ beforeEach(() => {
   state.stockStatusResult = { rows: [], totals: { outCount: 0, lowCount: 0 } };
   state.creditExposureResult = null;
   state.listSupplierPaymentCashSourcesSpy = null;
+  state.codExposureSpy = null;
 });
 
 describe("Package 2 — Fix 1: Cross-branch IDOR in customers.autoSettle & autoSettleAll", () => {
@@ -1082,5 +1104,73 @@ describe("Package 2 — Fix 10: Unbounded query caps in reports.{batchInvoicesDa
     expect(supRes.invoices).toHaveLength(500);
     expect(supRes.hasMore).toBe(true);
     expect(supRec.limits).toContain(501);
+  });
+
+  it("uses branch-scoped fresh COD for branch overdueAmount while keeping company-wide COD for realCreditBalance", async () => {
+    let execIdx = 0;
+    const { db } = createChainDb(
+      () => [],
+      () => {
+        const i = execIdx++;
+        if (i === 0) {
+          return [[
+            {
+              id: 77,
+              name: "عميل متعدد الفروع",
+              phone: null,
+              whatsapp: null,
+              city: null,
+              district: null,
+              customerType: "REGULAR",
+              defaultPriceTier: "RETAIL",
+              creditLimit: "500000.00",
+              currentBalance: "200000.00",
+              legacyCode: null,
+              isActive: 1,
+              createdAt: new Date("2026-08-01"),
+              overdueAmount: "100000.00",
+              oldestDueDate: "2026-07-01",
+              lastPurchaseDate: "2026-07-01",
+              lastContactAt: null,
+              promisedDate: null,
+              lastReminderAt: null,
+              openTasks: 0,
+            },
+          ]];
+        }
+        if (i === 1) return [[{ total: 1, receivable: "200000.00" }]];
+        return [[]];
+      },
+    );
+    state.db = db;
+
+    const observedBranchArgs: Array<number | null | undefined> = [];
+    state.codExposureSpy = async (_runner, _customerIds, branchId) => {
+      observedBranchArgs.push(branchId);
+      if (branchId == null) {
+        // Company-wide: 100,000 IQD fresh COD sitting in branch B
+        return new Map([
+          [
+            77,
+            {
+              totalInTransitCod: "100000.00",
+              freshInTransitCod: "100000.00",
+              overdueInTransitCod: "0.00",
+              overdueConsignmentCount: 0,
+            },
+          ],
+        ]);
+      }
+      // Branch A has NO fresh COD
+      return new Map();
+    };
+
+    const res = await getCustomerOperations({ branchId: 1 });
+    expect(observedBranchArgs).toEqual([undefined, 1]);
+    expect(res.rows).toHaveLength(1);
+    expect(res.rows[0]).toMatchObject({
+      realCreditBalance: "100000.00",
+      overdueAmount: "100000.00",
+    });
   });
 });

@@ -556,7 +556,7 @@ export default function DigitalOfferings() {
         offeringType: OFFERING_TYPE[o.offeringType] ?? o.offeringType,
         faceValue: o.faceValue ? fmtAr(o.faceValue) : "—",
         pricingMode: PRICING_MODE[o.pricingMode] ?? o.pricingMode,
-        minimumMargin: fmtAr(o.minimumMargin),
+        minimumMargin: o.minimumMargin == null ? "مخفي" : fmtAr(o.minimumMargin),
         requiresStudentData: o.requiresStudentData ? "نعم" : "لا",
         isActive: o.isActive ? "مفعّلة" : "معطّلة",
       })),
@@ -666,9 +666,14 @@ export default function DigitalOfferings() {
           {
             id: "minimumMargin",
             header: "أقل ربح مسموح",
-            accessorFn: (o) => fmtAr(o.minimumMargin),
+            accessorFn: (o) => (o.minimumMargin == null ? "مخفي" : fmtAr(o.minimumMargin)),
             meta: { kind: "money" },
-            cell: ({ row }) => fmtAr(row.original.minimumMargin),
+            cell: ({ row }) =>
+              row.original.minimumMargin == null ? (
+                <span className="text-xs text-muted-foreground">مخفي</span>
+              ) : (
+                fmtAr(row.original.minimumMargin)
+              ),
           },
         ] as ColumnDef<OfferingRow, unknown>[])
       : []),
@@ -817,7 +822,12 @@ export default function DigitalOfferings() {
                   header: "قاعدة التسعير",
                   map: (o) => PRICING_MODE[o.pricingMode] ?? o.pricingMode,
                 },
-                { key: "minimumMargin", header: "أقل هامش", money: true },
+                {
+                  key: "minimumMargin",
+                  header: "أقل هامش",
+                  money: true,
+                  map: (o) => (o.minimumMargin == null ? "مخفي" : o.minimumMargin),
+                },
                 {
                   key: "isActive",
                   header: "الحالة",
@@ -1146,7 +1156,13 @@ export default function DigitalOfferings() {
                         <option value="">— اختر حساب رصيد الجهاز لهذا الفرع —</option>
                         {(wallets.data ?? [])
                           .filter((w) => w.providerId === Number(fProviderId) && w.branchId === b.id && w.isActive)
-                          .map((w) => <option key={w.id} value={String(w.id)}>{w.name} — المتاح {fmtAr(String(Number(w.currentBalance) - Number(w.reservedBalance)))}</option>)}
+                          .map((w) => (
+                            <option key={w.id} value={String(w.id)}>
+                              {w.currentBalance == null || w.reservedBalance == null
+                                ? `${w.name} — الرصيد مخفي`
+                                : `${w.name} — المتاح ${fmtAr(String(Number(w.currentBalance) - Number(w.reservedBalance)))}`}
+                            </option>
+                          ))}
                       </AppSelect>
                     )}
                   </div>

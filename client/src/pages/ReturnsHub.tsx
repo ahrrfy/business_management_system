@@ -53,7 +53,7 @@ interface RecentOp {
   type: "SALES" | "PURCHASE";
   docNumber: string;
   partyName: string;
-  amount: string;
+  amount: string | null;
   method: string;
   date: string;
   itemsCount: number;
@@ -595,7 +595,9 @@ export default function ReturnsHub() {
                       </TableCell>
                       <TableCell className="p-2.5 font-semibold">{op.partyName}</TableCell>
                       <TableCell className="p-2.5">{op.method}</TableCell>
-                      <TableCell className="p-2.5 font-mono font-bold text-foreground">{fmt(op.amount)}</TableCell>
+                      <TableCell className="p-2.5 font-mono font-bold text-foreground">
+                        {op.amount == null ? "مخفي" : fmt(op.amount)}
+                      </TableCell>
                       <TableCell className="p-2.5 text-muted-foreground">{op.itemsCount} قطعة</TableCell>
                       <TableCell className="p-2.5 text-muted-foreground font-mono text-2xs">{op.date}</TableCell>
                       <TableCell className="p-2.5 text-center">

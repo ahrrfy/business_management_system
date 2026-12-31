@@ -378,20 +378,29 @@ export async function getCustomerOperations(input: CustomerOperationsInput = {})
   ]);
 
   const rawRows = dataRows(pageResult) as DbRow[];
-  // رصيد العميل (currentBalance) عالمي على مستوى الشركة؛ لذا يُحسب خصم COD على النطاق نفسه
-  // حتى لا تتحوّل مبالغ COD العابرة للفروع إلى مديونية حقيقية خاطئة في شاشة العملاء.
-  const codMap = await getCustomerInTransitCodExposure(
-    db,
-    rawRows.map((row) => Number(row.id)),
-  );
+  const customerIds = rawRows.map((row) => Number(row.id));
+  // رصيد العميل (currentBalance) عالمي على مستوى الشركة؛ لذا يُحسب خصم COD عالمياً لضبط
+  // realCreditBalance وسقف المتأخّر، بينما يُحسب على نطاق الفرع وحده عند ضبط overdueAmount
+  // المقيّد بالفرع حتى لا يُصفّر COD فرعٍ آخر متأخّرات هذا الفرع.
+  const [codMap, branchCodMap] = await Promise.all([
+    getCustomerInTransitCodExposure(db, customerIds),
+    input.branchId != null
+      ? getCustomerInTransitCodExposure(db, customerIds, input.branchId)
+      : Promise.resolve(null),
+  ]);
   const rows = rawRows.map((row) => {
     const cid = Number(row.id);
     const cod = codMap.get(cid);
+    const branchCod = branchCodMap ? branchCodMap.get(cid) : cod;
     const totalInTransit = money(cod?.totalInTransitCod ?? 0);
     const freshInTransit = money(cod?.freshInTransitCod ?? 0);
+    const overdueFreshInTransit = money(branchCod?.freshInTransitCod ?? 0);
     const curBal = money(row.currentBalance ?? 0);
     const realCredit = curBal.gt(0) ? Decimal.max(0, curBal.minus(totalInTransit)) : curBal;
-    const rawOverdueMinusFresh = Decimal.max(0, money(row.overdueAmount ?? 0).minus(freshInTransit));
+    const rawOverdueMinusFresh = Decimal.max(
+      0,
+      money(row.overdueAmount ?? 0).minus(overdueFreshInTransit),
+    );
     const maxOverdueCap = Decimal.max(0, curBal.minus(freshInTransit));
     const cappedOverdue = toDbMoney(Decimal.min(rawOverdueMinusFresh, maxOverdueCap));
     return {

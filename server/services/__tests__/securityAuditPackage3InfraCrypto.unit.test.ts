@@ -234,15 +234,31 @@ describe("Security Audit Package 3 — HR Bridge DoS, Crypto Sharp Edges, DR/Loc
       "LOAD DATA LOCAL INFILE '/etc/passwd' INTO TABLE t;\n",
       "\\! id\n",
       "source /tmp/evil.sql\n",
+      // Backtick identifier backslash bypass (MySQL never treats `\` as an escape inside backticks)
+      "SELECT `a\\`; USE erp; -- `;\n",
+      // Lexer-altering sql_mode bypasses (NO_BACKSLASH_ESCAPES, ANSI_QUOTES, composite modes, bitmasks, expressions, tainted vars)
+      "SET SESSION sql_mode = 'NO_BACKSLASH_ESCAPES'; SELECT '\\'; USE erp; -- ';\n",
+      "SET @@SESSION.sql_mode = 'ANSI_QUOTES'; SELECT \"a\\\"; USE erp; -- \";\n",
+      "SET sql_mode = 'ANSI';\n",
+      "SET sql_mode = 'ORACLE';\n",
+      "SET sql_mode = 524288;\n",
+      "SET sql_mode = CONCAT('NO_BACKSLASH', '_ESCAPES');\n",
+      "SET @OLD_SQL_MODE = 'NO_BACKSLASH_ESCAPES'; SET SQL_MODE = @OLD_SQL_MODE;\n",
+      "SET @OLD_SQL_MODE = @@SQL_MODE; SELECT @OLD_SQL_MODE := 'NO_BACKSLASH_ESCAPES'; SET SQL_MODE = @OLD_SQL_MODE;\n",
     ]) {
       expect(() => assertDumpStaysInSandbox(malicious)).toThrow(/DUMP_ESCAPES_SANDBOX/);
     }
 
-    // Benign comments & string literals must not trigger false positives
+    // Benign comments, string literals & standard mysqldump sql_mode save/restore must not trigger false positives
     expect(
       assertDumpStaysInSandbox(
         "-- Comment mentioning USE erp; GRANT ALL; SET GLOBAL\n" +
-          "INSERT INTO `notes` VALUES (1, 'USE erp; DROP DATABASE erp; INTO OUTFILE');\n",
+          "/*!40101 SET @OLD_SQL_MODE=@@SQL_MODE, SQL_MODE='NO_AUTO_VALUE_ON_ZERO' */;\n" +
+          "/*!50003 SET @saved_sql_mode = @@sql_mode */;\n" +
+          "/*!50003 SET sql_mode = 'STRICT_TRANS_TABLES,NO_ENGINE_SUBSTITUTION' */;\n" +
+          "INSERT INTO `notes` VALUES (1, 'USE erp; DROP DATABASE erp; INTO OUTFILE');\n" +
+          "/*!50003 SET sql_mode = @saved_sql_mode */;\n" +
+          "/*!40101 SET SQL_MODE=@OLD_SQL_MODE */;\n",
       ),
     ).toBe(true);
 
