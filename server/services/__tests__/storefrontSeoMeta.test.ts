@@ -119,6 +119,10 @@ describe("storefrontSeoMetaService", () => {
     expect(meta!.jsonLd).toHaveLength(3); // WebSite, Store, and FAQPage
     const storeObj = meta!.jsonLd[1] as Record<string, unknown>;
     expect(storeObj["telephone"]).toBe("+9647838666999");
+    expect(storeObj["legalName"]).toBe(
+      "الرؤية العربية للتجارة العامة وتجارة المواد والمستلزمات المكتبية والقرطاسية والطباعة والنشر محدودة المسؤولية شركة خاصة"
+    );
+    expect(storeObj["taxID"]).toBe("902278798");
     const faqObj = meta!.jsonLd[2] as Record<string, unknown>;
     expect(faqObj["@type"]).toBe("FAQPage");
   });
