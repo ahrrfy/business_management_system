@@ -63,7 +63,11 @@ export function CustomerDossierTimeline({
                     </div>
                   </div>
                   <div className="text-left font-bold tabular-nums">
-                    {fmt(inv.total)} د.ع
+                    {inv.total == null ? (
+                      <span className="font-normal text-muted-foreground">مخفي</span>
+                    ) : (
+                      `${fmt(inv.total)} د.ع`
+                    )}
                   </div>
                 </div>
               ))}

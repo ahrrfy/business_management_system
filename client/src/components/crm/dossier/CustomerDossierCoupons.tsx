@@ -60,7 +60,15 @@ export function CustomerDossierCoupons({
         </div>
       ) : (
         <div className="space-y-2">
-          {dossier.recentCoupons.map((coupon) => (
+          {dossier.recentCoupons.map((coupon) => {
+            const codeHidden = !coupon.code;
+            const actionDisabled = codeHidden || !canPrintFixedCoupon(coupon);
+            const actionTitle = codeHidden
+              ? "رمز القسيمة مخفي لعدم توفر صلاحية الحملات"
+              : !canPrintFixedCoupon(coupon)
+                ? "قسيمة نسبة: لا يدعم إيصال الهدية النقدي طباعتها أو مشاركتها"
+                : undefined;
+            return (
             <div
               key={coupon.id}
               className="p-3 rounded-md border bg-card flex flex-wrap items-center justify-between gap-2 text-xs"
@@ -68,7 +76,7 @@ export function CustomerDossierCoupons({
               <div className="space-y-0.5">
                 <div className="flex items-center gap-2">
                   <span className="font-mono font-bold text-sm tracking-wider text-primary">
-                    {coupon.code}
+                    {coupon.code ?? "رمز مخفي"}
                   </span>
                   <Badge
                     variant={
@@ -106,12 +114,8 @@ export function CustomerDossierCoupons({
                   size="sm"
                   variant="outline"
                   className="h-7 text-xs gap-1 px-2.5"
-                  disabled={!canPrintFixedCoupon(coupon)}
-                  title={
-                    !canPrintFixedCoupon(coupon)
-                      ? "قسيمة نسبة: لا يدعم إيصال الهدية النقدي طباعتها أو مشاركتها"
-                      : undefined
-                  }
+                  disabled={actionDisabled}
+                  title={actionTitle}
                   onClick={() => handleSendCouponWhatsApp(coupon)}
                 >
                   <MessageSquare
@@ -124,12 +128,8 @@ export function CustomerDossierCoupons({
                   size="sm"
                   variant="outline"
                   className="h-7 text-xs gap-1 px-2.5"
-                  disabled={!canPrintFixedCoupon(coupon)}
-                  title={
-                    !canPrintFixedCoupon(coupon)
-                      ? "قسيمة نسبة: لا يدعم إيصال الهدية النقدي طباعتها أو مشاركتها"
-                      : undefined
-                  }
+                  disabled={actionDisabled}
+                  title={actionTitle}
                   onClick={() => handlePrintCoupon(coupon)}
                 >
                   <Printer aria-hidden className="size-3.5" />
@@ -137,7 +137,8 @@ export function CustomerDossierCoupons({
                 </Button>
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </TabsContent>

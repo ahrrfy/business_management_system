@@ -206,4 +206,64 @@ describe("customer dossier guarded sessions and truthful actions", () => {
     act(() => earlierClose());
     expect(host.textContent).toContain("إلغاء تقييم عميل 1");
   });
+  it("renders redacted invoice totals and coupon codes distinctly from zero and disables hidden coupon actions", async () => {
+    const { CustomerDossierTimeline: RealTimeline } = await vi.importActual<
+      typeof import("../CustomerDossierTimeline")
+    >("../CustomerDossierTimeline");
+
+    act(() =>
+      root.render(
+        <RealTimeline
+          customerId={1}
+          onComplaint={vi.fn()}
+          dossier={{
+            recentInvoices: [
+              {
+                id: 501,
+                invoiceNumber: "INV-501",
+                status: "PAID",
+                invoiceDate: new Date("2026-10-20T00:00:00Z"),
+                total: null as unknown as string,
+                paidAmount: null as unknown as string,
+                remainingAmount: null as unknown as string,
+              } as never,
+            ],
+            recentWorkOrders: [],
+          }}
+        />,
+      ),
+    );
+    expect(host.textContent).toContain("#INV-501");
+    expect(host.textContent).toContain("مخفي");
+    expect(host.textContent).not.toContain("0 د.ع");
+
+    state.cache = {
+      ...state.cache,
+      recentCoupons: [
+        {
+          id: 91,
+          code: null,
+          status: "ACTIVE",
+          programName: "قسيمة ترضية",
+          discountType: "FIXED",
+          discountAmount: "5000",
+          discountPercent: null,
+          issuedAt: new Date("2026-10-20T00:00:00Z"),
+          validTo: null,
+        },
+      ],
+    };
+    render();
+    const buttons = Array.from(host.querySelectorAll("button"));
+    const whatsappBtn = buttons.find((b) =>
+      b.textContent?.includes("إرسال بالواتساب"),
+    );
+    const printBtn = buttons.find((b) =>
+      b.textContent?.includes("طباعة إيصال 80mm"),
+    );
+    expect(host.textContent).toContain("رمز مخفي");
+    expect(whatsappBtn?.disabled).toBe(true);
+    expect(printBtn?.disabled).toBe(true);
+    expect(whatsappBtn?.title).toContain("رمز القسيمة مخفي");
+  });
 });
