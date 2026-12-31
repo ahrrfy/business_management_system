@@ -345,8 +345,10 @@ export async function resolveStorefrontSeoMeta(
 
   // الصفحة الرئيسية للمتجر /store أو /
   if (pathname === "/store" || pathname === "/store/" || pathname === "/") {
+    const legalEntityName =
+      "الرؤية العربية للتجارة العامة وتجارة المواد والمستلزمات المكتبية والقرطاسية والطباعة والنشر محدودة المسؤولية شركة خاصة";
     const title = "متجر المكتبة العربية | قرطاسية وطباعة وتجهيزات في العراق";
-    const description = "متجر المكتبة العربية (متجر مكتبة العربية / متجر مكتبه العربية) في العراق — تسوّق القرطاسية المدرسية والمكتبية، خدمات الطباعة المتكاملة، الكتب والهدايا مع توصيل سريع لكافة المحافظات والدفع نقداً عند الاستلام بدون تسجيل حساب.";
+    const description = `متجر المكتبة العربية (متجر مكتبة العربية / متجر مكتبه العربية) التابع لشركة ${legalEntityName} في العراق — تسوّق القرطاسية المدرسية والمكتبية، خدمات الطباعة المتكاملة، الكتب والهدايا مع توصيل سريع لكافة المحافظات والدفع نقداً عند الاستلام بدون تسجيل حساب.`;
     const keywords = "متجر مكتبة العربية, متجر مكتبه العربية, متجر المكتبة العربية, مكتبة العربية, مكتبه العربية, قرطاسية العراق, قرطاسية بغداد, مطبعة المكتبة العربية";
     const canonicalUrl = `${baseOrigin}/store`;
     const imageUrl = `${baseOrigin}/icon-512.png`;
@@ -358,6 +360,7 @@ export async function resolveStorefrontSeoMeta(
       "مكتبة العربية",
       "مكتبه العربية",
       "المكتبة العربية للقرطاسية والطباعة",
+      legalEntityName,
     ];
 
     const websiteSchema: Record<string, unknown> = {
@@ -377,6 +380,8 @@ export async function resolveStorefrontSeoMeta(
       "@context": "https://schema.org",
       "@type": "Store",
       name: "المكتبة العربية للطباعة والقرطاسية",
+      legalName: legalEntityName,
+      taxID: "902278798",
       alternateName: storeAlternateNames,
       description,
       url: `${baseOrigin}/store`,
