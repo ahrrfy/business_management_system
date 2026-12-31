@@ -276,4 +276,22 @@ describe("عقد تصريح بيئة PM2 لعامل الويب", () => {
       expect(ecosystem, `${secKey} غير مُدرَج في ecosystem.config.cjs`).toContain(`"${secKey}"`);
     }
   });
+
+  it("يُفعّل wait_ready وإشارة process.send('ready') لمنع نافذة 502/503 أثناء pm2 reload", () => {
+    const legacyApps = evaluate({});
+    expect(legacyApps[0]).toMatchObject({
+      name: "erp-server",
+      wait_ready: true,
+      listen_timeout: 20000,
+    });
+    const splitApps = evaluate({ WEB_RUNTIME_MODE: "split", WEB_INSTANCES: "3" });
+    for (const app of splitApps.slice(0, 2)) {
+      expect(app).toMatchObject({
+        wait_ready: true,
+        listen_timeout: 20000,
+      });
+    }
+    const serverIndex = readFileSync(path.resolve(process.cwd(), "server/index.ts"), "utf8");
+    expect(serverIndex).toContain('process.send("ready")');
+  });
 });

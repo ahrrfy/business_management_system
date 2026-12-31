@@ -1021,6 +1021,68 @@ async function startServer() {
     }
     logger.warn(`Port ${preferredPort} busy, using ${port} instead`);
   }
+  const useDevVite =
+    process.env.NODE_ENV === "development" && process.env.SANDBOX_STATIC !== "1";
+
+  const attachErrorHandlers = () => {
+    // معالج أخطاء Sentry (بعد المسارات، فقط إن فُعِّل).
+    if (sentryEnabled) {
+      Sentry.setupExpressErrorHandler(app);
+    }
+
+    // معالج أخطاء عام — يلتقط أي استثناء وصل للـExpress بدل إغراق السجلّ أو تعطّل الخادم.
+    // على /api/trpc يرسل غلاف tRPC (وإلا رمى العميل «Unable to transform response from
+    // server» — نفس فئة علّة دخول اللوحي): أخطاء body-parser تمرّ من هنا، وأقربها للواقع
+    // جسم يتجاوز حدّ ١mb (صورة منتج base64) ⇒ 413 برسالة عربية بدل 500 غامض.
+    app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
+      logger.error({ err }, "unhandled express error");
+      if (res.headersSent) return;
+      const rawStatus = err as { status?: unknown; statusCode?: unknown } | null;
+      const status =
+        typeof rawStatus?.status === "number"
+          ? rawStatus.status
+          : typeof rawStatus?.statusCode === "number"
+            ? rawStatus.statusCode
+            : 500;
+      const mapped =
+        status === 413
+          ? {
+              httpStatus: 413,
+              code: "PAYLOAD_TOO_LARGE" as const,
+              message:
+                "حجم الطلب كبير جداً — صغّر المرفق/الصورة ثم أعد المحاولة.",
+            }
+          : status >= 400 && status < 500
+            ? {
+                httpStatus: status,
+                code: "BAD_REQUEST" as const,
+                message: "طلب غير صالح.",
+              }
+            : {
+                httpStatus: 500,
+                code: "INTERNAL_SERVER_ERROR" as const,
+                message: "خطأ داخلي في الخادم",
+              };
+      if (isTrpcSurface(req)) {
+        sendTrpcError(res, mapped);
+      } else {
+        res.status(mapped.httpStatus).json({ error: mapped.message });
+      }
+    });
+  };
+
+  const adminPublicHttpBoundary = createAdminPublicHttpBoundary();
+  app.use((req, res, next) => {
+    if (webRuntimeRole() !== "admin" || !isPublicHttpWork(req)) return next();
+    void withWorkDrain(req, res, () => adminPublicHttpBoundary(req, res, next));
+  });
+  app.use(sitemapRouter);
+  if (!useDevVite) {
+    // في الإنتاج نربط الملفات الثابتة ومعالج الأخطاء قبل فتح المنفذ كي لا تمرّ أي لحظة 404/502 عند الإقلاع.
+    serveStatic(app);
+    attachErrorHandlers();
+  }
+
   // A split runtime must establish its hub role before accepting HTTP.
   if (runtimeTopology.split) await initRealtimeBridge();
   // Listen BEFORE attaching Vite: the API binds immediately and a slow Vite
@@ -1303,64 +1365,17 @@ async function startServer() {
     logger.error({ err: reason }, "unhandled promise rejection captured");
   });
 
-  const adminPublicHttpBoundary = createAdminPublicHttpBoundary();
-  app.use((req, res, next) => {
-    if (webRuntimeRole() !== "admin" || !isPublicHttpWork(req)) return next();
-    void withWorkDrain(req, res, () => adminPublicHttpBoundary(req, res, next));
-  });
-  app.use(sitemapRouter);
-
-  if (process.env.NODE_ENV === "development" && process.env.SANDBOX_STATIC !== "1") {
+  if (useDevVite) {
     await setupVite(app, server);
     logger.info("Vite middleware attached (dev)");
-  } else {
-    serveStatic(app);
+    attachErrorHandlers();
   }
 
-  // معالج أخطاء Sentry (بعد المسارات، فقط إن فُعِّل).
-  if (sentryEnabled) {
-    Sentry.setupExpressErrorHandler(app);
+  // إبلاغ PM2 (`wait_ready: true`) بأن العامل جاهز فعلياً لقبول الترافيك بعد فتح المنفذ
+  // وتهيئة الجسر والملفات الثابتة، ليبدأ الإغلاق الرشيق للعامل القديم بلا نافذة 502/503.
+  if (typeof process.send === "function") {
+    process.send("ready");
   }
-
-  // معالج أخطاء عام — يلتقط أي استثناء وصل للـExpress بدل إغراق السجلّ أو تعطّل الخادم.
-  // على /api/trpc يرسل غلاف tRPC (وإلا رمى العميل «Unable to transform response from
-  // server» — نفس فئة علّة دخول اللوحي): أخطاء body-parser تمرّ من هنا، وأقربها للواقع
-  // جسم يتجاوز حدّ ١mb (صورة منتج base64) ⇒ 413 برسالة عربية بدل 500 غامض.
-  app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
-    logger.error({ err }, "unhandled express error");
-    if (res.headersSent) return;
-    const rawStatus = err as { status?: unknown; statusCode?: unknown } | null;
-    const status =
-      typeof rawStatus?.status === "number"
-        ? rawStatus.status
-        : typeof rawStatus?.statusCode === "number"
-          ? rawStatus.statusCode
-          : 500;
-    const mapped =
-      status === 413
-        ? {
-            httpStatus: 413,
-            code: "PAYLOAD_TOO_LARGE" as const,
-            message:
-              "حجم الطلب كبير جداً — صغّر المرفق/الصورة ثم أعد المحاولة.",
-          }
-        : status >= 400 && status < 500
-          ? {
-              httpStatus: status,
-              code: "BAD_REQUEST" as const,
-              message: "طلب غير صالح.",
-            }
-          : {
-              httpStatus: 500,
-              code: "INTERNAL_SERVER_ERROR" as const,
-              message: "خطأ داخلي في الخادم",
-            };
-    if (isTrpcSurface(req)) {
-      sendTrpcError(res, mapped);
-    } else {
-      res.status(mapped.httpStatus).json({ error: mapped.message });
-    }
-  });
 }
 
 startServer().catch((err) => {

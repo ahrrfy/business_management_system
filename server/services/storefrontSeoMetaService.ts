@@ -2,10 +2,23 @@ import type { Request } from "express";
 import { and, eq } from "drizzle-orm";
 import { categories } from "../../drizzle/schema";
 import { getDb } from "../db";
-import { storefrontProduct } from "./storefrontService";
+import { storefrontProductSeo } from "./storefrontService";
 import { listStorefrontProductReviews } from "./storefrontProductReviewService";
 import { isPublicStorefrontHost } from "../middleware/publicStorefrontHost";
 import { serializeJsonForHtml } from "../lib/jsonForHtml";
+import { createTtlCache } from "../lib/ttlCache";
+import { storefrontReadCacheEnabled } from "../lib/storefrontCachePolicy";
+
+const SEO_META_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const seoMetaCache = createTtlCache<string, SeoMetaData>({
+  ttlMs: SEO_META_CACHE_TTL_MS,
+  maxEntries: 2000,
+});
+const SEO_CACHE_MISS = Symbol("SEO_CACHE_MISS");
+
+export function invalidateStorefrontSeoMetaCache(): void {
+  seoMetaCache.clear();
+}
 
 function escapeHtml(str: string): string {
   return str
@@ -66,174 +79,184 @@ export async function resolveStorefrontSeoMeta(
 
   // إذا كان الطلب لمنتج معين
   if (productId && Number.isInteger(productId) && productId > 0) {
-    try {
-      const prod = await storefrontProduct(productId);
-      if (prod) {
-        const title = `${prod.productName} | المكتبة العربية`;
-        const rawDesc = prod.description ? stripHtml(prod.description) : "";
-        const desc = rawDesc.length > 10
-          ? rawDesc.slice(0, 200)
-          : `${prod.productName} من قسم ${prod.category || "القرطاسية والطباعة"}. متوفر الآن مع توصيل لكافة محافظات العراق والدفع عند الاستلام.`;
+    const loadProductMeta = async (): Promise<SeoMetaData> => {
+      const prod = await storefrontProductSeo(productId);
+      if (!prod) {
+        throw SEO_CACHE_MISS;
+      }
+      const title = `${prod.productName} | المكتبة العربية`;
+      const rawDesc = prod.description ? stripHtml(prod.description) : "";
+      const desc = rawDesc.length > 10
+        ? rawDesc.slice(0, 200)
+        : `${prod.productName} من قسم ${prod.category || "القرطاسية والطباعة"}. متوفر الآن مع توصيل لكافة محافظات العراق والدفع عند الاستلام.`;
 
-        const canonicalUrl = `${baseOrigin}/store/product/${prod.productId}`;
-        let fullImageUrl = `${baseOrigin}/icon-512.png`;
-        if (prod.imageUrl) {
-          fullImageUrl = prod.imageUrl.startsWith("http")
-            ? prod.imageUrl
-            : `${baseOrigin}${prod.imageUrl.startsWith("/") ? "" : "/"}${prod.imageUrl}`;
-        }
+      const canonicalUrl = `${baseOrigin}/store/product/${prod.productId}`;
+      let fullImageUrl = `${baseOrigin}/icon-512.png`;
+      if (prod.imageUrl) {
+        fullImageUrl = prod.imageUrl.startsWith("http")
+          ? prod.imageUrl
+          : `${baseOrigin}${prod.imageUrl.startsWith("/") ? "" : "/"}${prod.imageUrl}`;
+      }
 
-        const rawPrice = prod.salePrice ?? prod.price;
-        const hasValidPrice = rawPrice != null && Number(rawPrice) > 0;
-        const price = hasValidPrice ? String(rawPrice) : undefined;
+      const rawPrice = prod.salePrice ?? prod.price;
+      const hasValidPrice = rawPrice != null && Number(rawPrice) > 0;
+      const price = hasValidPrice ? String(rawPrice) : undefined;
 
-        const offerSchema: Record<string, unknown> = {
-          "@type": "Offer",
-          url: canonicalUrl,
-          priceCurrency: "IQD",
-          ...(price ? { price } : {}),
-          availability: prod.inStock ? "https://schema.org/InStock" : "https://schema.org/OutOfStock",
-          itemCondition: "https://schema.org/NewCondition",
-          seller: {
-            "@type": "Store",
-            name: "المكتبة العربية",
-            alternateName: ["متجر مكتبة العربية", "متجر مكتبه العربية", "متجر المكتبة العربية"],
-            telephone: "+9647838666999",
-            url: `${baseOrigin}/store`,
+      const offerSchema: Record<string, unknown> = {
+        "@type": "Offer",
+        url: canonicalUrl,
+        priceCurrency: "IQD",
+        ...(price ? { price } : {}),
+        availability: prod.inStock ? "https://schema.org/InStock" : "https://schema.org/OutOfStock",
+        itemCondition: "https://schema.org/NewCondition",
+        seller: {
+          "@type": "Store",
+          name: "المكتبة العربية",
+          alternateName: ["متجر مكتبة العربية", "متجر مكتبه العربية", "متجر المكتبة العربية"],
+          telephone: "+9647838666999",
+          url: `${baseOrigin}/store`,
+        },
+        shippingDetails: {
+          "@type": "OfferShippingDetails",
+          shippingRate: {
+            "@type": "MonetaryAmount",
+            minValue: "2000",
+            maxValue: "8000",
+            currency: "IQD",
           },
-          shippingDetails: {
-            "@type": "OfferShippingDetails",
-            shippingRate: {
-              "@type": "MonetaryAmount",
-              minValue: "2000",
-              maxValue: "8000",
-              currency: "IQD",
+          shippingDestination: {
+            "@type": "DefinedRegion",
+            addressCountry: "IQ",
+          },
+          deliveryTime: {
+            "@type": "ShippingDeliveryTime",
+            handlingTime: {
+              "@type": "QuantitativeValue",
+              minValue: 0,
+              maxValue: 1,
+              unitCode: "d",
             },
-            shippingDestination: {
-              "@type": "DefinedRegion",
-              addressCountry: "IQ",
-            },
-            deliveryTime: {
-              "@type": "ShippingDeliveryTime",
-              handlingTime: {
-                "@type": "QuantitativeValue",
-                minValue: 0,
-                maxValue: 1,
-                unitCode: "d",
-              },
-              transitTime: {
-                "@type": "QuantitativeValue",
-                minValue: 1,
-                maxValue: 3,
-                unitCode: "d",
-              },
+            transitTime: {
+              "@type": "QuantitativeValue",
+              minValue: 1,
+              maxValue: 3,
+              unitCode: "d",
             },
           },
-          hasMerchantReturnPolicy: {
-            "@type": "MerchantReturnPolicy",
-            applicableCountry: "IQ",
-            returnPolicyCategory: "https://schema.org/MerchantReturnFiniteReturnWindow",
-            merchantReturnDays: 3,
-            returnMethod: "https://schema.org/ReturnByMail",
-            returnFees: "https://schema.org/ReturnShippingFees",
-          },
-        };
+        },
+        hasMerchantReturnPolicy: {
+          "@type": "MerchantReturnPolicy",
+          applicableCountry: "IQ",
+          returnPolicyCategory: "https://schema.org/MerchantReturnFiniteReturnWindow",
+          merchantReturnDays: 3,
+          returnMethod: "https://schema.org/ReturnByMail",
+          returnFees: "https://schema.org/ReturnShippingFees",
+        },
+      };
 
-        const productSchema: Record<string, unknown> = {
-          "@context": "https://schema.org/",
-          "@type": "Product",
-          name: prod.productName,
-          image: [fullImageUrl],
-          description: desc,
-          sku: `PROD-${prod.productId}`,
-          offers: offerSchema,
-        };
+      const productSchema: Record<string, unknown> = {
+        "@context": "https://schema.org/",
+        "@type": "Product",
+        name: prod.productName,
+        image: [fullImageUrl],
+        description: desc,
+        sku: `PROD-${prod.productId}`,
+        offers: offerSchema,
+      };
 
-        if (prod.brand) {
-          productSchema.brand = {
-            "@type": "Brand",
-            name: prod.brand,
-          };
-        }
-
-        // إرفاق النجوم والتقييمات المعتمدة إلى سكيما المنتج (Google Product Rich Snippets - Star Ratings)
-        const reviewsData = await listStorefrontProductReviews(prod.productId).catch(() => null);
-        if (reviewsData && reviewsData.summary.count > 0) {
-          productSchema.aggregateRating = {
-            "@type": "AggregateRating",
-            ratingValue: Number(reviewsData.summary.average).toFixed(1),
-            reviewCount: reviewsData.summary.count,
-            bestRating: 5,
-            worstRating: 1,
-          };
-          if (reviewsData.items.length > 0) {
-            productSchema.review = reviewsData.items.slice(0, 5).map((item) => ({
-              "@type": "Review",
-              reviewRating: {
-                "@type": "Rating",
-                ratingValue: item.rating,
-                bestRating: 5,
-                worstRating: 1,
-              },
-              author: {
-                "@type": "Person",
-                name: item.isVerifiedPurchase ? "متسوق موثق" : "متسوق",
-              },
-              reviewBody: item.comment,
-              datePublished: item.createdAt ? new Date(item.createdAt).toISOString().split("T")[0] : undefined,
-            }));
-          }
-        }
-
-        const breadcrumbsSchema: Record<string, unknown> = {
-          "@context": "https://schema.org",
-          "@type": "BreadcrumbList",
-          itemListElement: [
-            {
-              "@type": "ListItem",
-              position: 1,
-              name: "متجر المكتبة العربية",
-              item: `${baseOrigin}/store`,
-            },
-            ...(prod.category && prod.categoryId != null
-              ? [
-                  {
-                    "@type": "ListItem",
-                    position: 2,
-                    name: prod.category,
-                    item: `${baseOrigin}/store/category/${prod.categoryId}`,
-                  },
-                  {
-                    "@type": "ListItem",
-                    position: 3,
-                    name: prod.productName,
-                    item: canonicalUrl,
-                  },
-                ]
-              : [
-                  {
-                    "@type": "ListItem",
-                    position: 2,
-                    name: prod.productName,
-                    item: canonicalUrl,
-                  },
-                ]),
-          ],
-        };
-
-        return {
-          title,
-          description: desc,
-          canonicalUrl,
-          imageUrl: fullImageUrl,
-          ogType: "product",
-          price,
-          currency: "IQD",
-          jsonLd: [productSchema, breadcrumbsSchema],
+      if (prod.brand) {
+        productSchema.brand = {
+          "@type": "Brand",
+          name: prod.brand,
         };
       }
+
+      // إرفاق النجوم والتقييمات المعتمدة إلى سكيما المنتج (Google Product Rich Snippets - Star Ratings)
+      // عندما يثبت العدّ المجمّع صفر مراجعات معتمدة نتخطى استعلامَي التفاصيل لتوفير زمن SQL أثناء الزحف.
+      const reviewsData =
+        prod.reviewsCount === 0
+          ? null
+          : await listStorefrontProductReviews(prod.productId).catch(() => null);
+      if (reviewsData && reviewsData.summary.count > 0) {
+        productSchema.aggregateRating = {
+          "@type": "AggregateRating",
+          ratingValue: Number(reviewsData.summary.average).toFixed(1),
+          reviewCount: reviewsData.summary.count,
+          bestRating: 5,
+          worstRating: 1,
+        };
+        if (reviewsData.items.length > 0) {
+          productSchema.review = reviewsData.items.slice(0, 5).map((item) => ({
+            "@type": "Review",
+            reviewRating: {
+              "@type": "Rating",
+              ratingValue: item.rating,
+              bestRating: 5,
+              worstRating: 1,
+            },
+            author: {
+              "@type": "Person",
+              name: item.isVerifiedPurchase ? "متسوق موثق" : "متسوق",
+            },
+            reviewBody: item.comment,
+            datePublished: item.createdAt ? new Date(item.createdAt).toISOString().split("T")[0] : undefined,
+          }));
+        }
+      }
+
+      const breadcrumbsSchema: Record<string, unknown> = {
+        "@context": "https://schema.org",
+        "@type": "BreadcrumbList",
+        itemListElement: [
+          {
+            "@type": "ListItem",
+            position: 1,
+            name: "متجر المكتبة العربية",
+            item: `${baseOrigin}/store`,
+          },
+          ...(prod.category && prod.categoryId != null
+            ? [
+                {
+                  "@type": "ListItem",
+                  position: 2,
+                  name: prod.category,
+                  item: `${baseOrigin}/store/category/${prod.categoryId}`,
+                },
+                {
+                  "@type": "ListItem",
+                  position: 3,
+                  name: prod.productName,
+                  item: canonicalUrl,
+                },
+              ]
+            : [
+                {
+                  "@type": "ListItem",
+                  position: 2,
+                  name: prod.productName,
+                  item: canonicalUrl,
+                },
+              ]),
+        ],
+      };
+
+      return {
+        title,
+        description: desc,
+        canonicalUrl,
+        imageUrl: fullImageUrl,
+        ogType: "product",
+        price,
+        currency: "IQD",
+        jsonLd: [productSchema, breadcrumbsSchema],
+      };
+    };
+    try {
+      return storefrontReadCacheEnabled()
+        ? await seoMetaCache.get(`${baseOrigin}:product:${productId}`, loadProductMeta)
+        : await loadProductMeta();
     } catch {
-      // السقوط للبيانات الافتراضية بأمان
+      // السقوط للبيانات الافتراضية بأمان؛ الأخطاء العابرة والمنتجات غير الموجودة لا تُكيَّش أبداً.
     }
   }
 
@@ -251,68 +274,72 @@ export async function resolveStorefrontSeoMeta(
   }
 
   if (categoryId && Number.isInteger(categoryId) && categoryId > 0) {
-    try {
+    const loadCategoryMeta = async (): Promise<SeoMetaData> => {
       const db = getDb();
-      if (db) {
-        const [cat] = await db
-          .select({
-            id: categories.id,
-            name: categories.name,
-          })
-          .from(categories)
-          .where(and(eq(categories.id, categoryId), eq(categories.isActive, true), eq(categories.showInStore, true)))
-          .limit(1);
+      if (!db) throw SEO_CACHE_MISS;
+      const [cat] = await db
+        .select({
+          id: categories.id,
+          name: categories.name,
+        })
+        .from(categories)
+        .where(and(eq(categories.id, categoryId), eq(categories.isActive, true), eq(categories.showInStore, true)))
+        .limit(1);
 
-        if (cat) {
-          const title = `${cat.name} | قرطاسية ومستلزمات - المكتبة العربية`;
-          const description = `تصفح واشترِ أفضل منتجات ${cat.name} من متجر المكتبة العربية في العراق. جودة أصلية وتوصيل سريع لكافة المحافظات مع خيار الدفع نقد عند الاستلام.`;
-          const canonicalUrl = `${baseOrigin}/store/category/${cat.id}`;
-          const imageUrl = `${baseOrigin}/icon-512.png`;
+      if (!cat) throw SEO_CACHE_MISS;
 
-          const breadcrumbsSchema: Record<string, unknown> = {
-            "@context": "https://schema.org",
-            "@type": "BreadcrumbList",
-            itemListElement: [
-              {
-                "@type": "ListItem",
-                position: 1,
-                name: "المتجر",
-                item: `${baseOrigin}/store`,
-              },
-              {
-                "@type": "ListItem",
-                position: 2,
-                name: cat.name,
-                item: canonicalUrl,
-              },
-            ],
-          };
+      const title = `${cat.name} | قرطاسية ومستلزمات - المكتبة العربية`;
+      const description = `تصفح واشترِ أفضل منتجات ${cat.name} من متجر المكتبة العربية في العراق. جودة أصلية وتوصيل سريع لكافة المحافظات مع خيار الدفع نقد عند الاستلام.`;
+      const canonicalUrl = `${baseOrigin}/store/category/${cat.id}`;
+      const imageUrl = `${baseOrigin}/icon-512.png`;
 
-          const collectionSchema: Record<string, unknown> = {
-            "@context": "https://schema.org",
-            "@type": "CollectionPage",
-            name: `${cat.name} - المكتبة العربية`,
-            description,
-            url: canonicalUrl,
-            isPartOf: {
-              "@type": "WebSite",
-              name: "المكتبة العربية",
-              url: `${baseOrigin}/store`,
-            },
-          };
+      const breadcrumbsSchema: Record<string, unknown> = {
+        "@context": "https://schema.org",
+        "@type": "BreadcrumbList",
+        itemListElement: [
+          {
+            "@type": "ListItem",
+            position: 1,
+            name: "المتجر",
+            item: `${baseOrigin}/store`,
+          },
+          {
+            "@type": "ListItem",
+            position: 2,
+            name: cat.name,
+            item: canonicalUrl,
+          },
+        ],
+      };
 
-          return {
-            title,
-            description,
-            canonicalUrl,
-            imageUrl,
-            ogType: "website",
-            jsonLd: [collectionSchema, breadcrumbsSchema],
-          };
-        }
-      }
+      const collectionSchema: Record<string, unknown> = {
+        "@context": "https://schema.org",
+        "@type": "CollectionPage",
+        name: `${cat.name} - المكتبة العربية`,
+        description,
+        url: canonicalUrl,
+        isPartOf: {
+          "@type": "WebSite",
+          name: "المكتبة العربية",
+          url: `${baseOrigin}/store`,
+        },
+      };
+
+      return {
+        title,
+        description,
+        canonicalUrl,
+        imageUrl,
+        ogType: "website",
+        jsonLd: [collectionSchema, breadcrumbsSchema],
+      };
+    };
+    try {
+      return storefrontReadCacheEnabled()
+        ? await seoMetaCache.get(`${baseOrigin}:category:${categoryId}`, loadCategoryMeta)
+        : await loadCategoryMeta();
     } catch {
-      // السقوط للبيانات الافتراضية بأمان
+      // السقوط للبيانات الافتراضية بأمان؛ الأخطاء العابرة والأقسام غير الموجودة لا تُكيَّش أبداً.
     }
   }
 

@@ -1438,6 +1438,39 @@ export async function storefrontProduct(productId: number, branchIdInput?: numbe
   return item;
 }
 
+/**
+ * قراءة SEO خفيفة لوسوم <head> وJSON-LD لصفحة منتج واحد:
+ * تتفادى استعلامات الواجهة الثقيلة غير المستخدمة في الـSEO (قوالب التخصيص، عدّاد المبيعات
+ * على invoiceItems، ألوان المتغيّرات وتوافرها الثاني، محتويات البكج، ومعرض 12 صورة لكل بديل)
+ * لتقليص زمن استجابة زحف Googlebot ومنع إشباع حارة public-read بأخطاء 503.
+ */
+export async function storefrontProductSeo(
+  productId: number,
+  branchIdInput?: number,
+): Promise<StorefrontProduct | null> {
+  const db = getDb();
+  if (!db) return null;
+  const branchId = await resolveStorefrontBranchId(branchIdInput);
+  const rawRows = await safeSelect(db)
+    .where(and(storefrontPublishableCondition(), eq(products.id, productId)))
+    .orderBy(asc(productUnits.conversionFactor));
+  if (!rawRows.length) return null;
+  const rows = (await attachAvailability(db, branchId, rawRows))
+    .sort((a, b) =>
+      Number(b.availableQty >= Number(b.conversionFactor)) - Number(a.availableQty >= Number(a.conversionFactor))
+      || Number(a.conversionFactor) - Number(b.conversionFactor)
+      || Number(a.variantId) - Number(b.variantId)
+      || Number(a.productUnitId) - Number(b.productUnitId));
+  const item = toStorefront(rows[0]!);
+  await applyStorefrontPromotions([item], branchId);
+  await attachProductGalleryImages(db, [item], 1, 1200);
+  if (item.isBundle && !item.imageUrl) {
+    await attachBundleComponentImages(db, [item]);
+  }
+  await attachReviewAggregates(db, [item]);
+  return item;
+}
+
 /** محتويات البكج (اسم المنتج المكوّن + الكمية) — لعرض «يحتوي على» في صفحة البكج. */
 async function getBundleItems(
   db: NonNullable<ReturnType<typeof getDb>>,
