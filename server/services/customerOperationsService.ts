@@ -378,10 +378,11 @@ export async function getCustomerOperations(input: CustomerOperationsInput = {})
   ]);
 
   const rawRows = dataRows(pageResult) as DbRow[];
+  // رصيد العميل (currentBalance) عالمي على مستوى الشركة؛ لذا يُحسب خصم COD على النطاق نفسه
+  // حتى لا تتحوّل مبالغ COD العابرة للفروع إلى مديونية حقيقية خاطئة في شاشة العملاء.
   const codMap = await getCustomerInTransitCodExposure(
     db,
     rawRows.map((row) => Number(row.id)),
-    input.branchId,
   );
   const rows = rawRows.map((row) => {
     const cid = Number(row.id);

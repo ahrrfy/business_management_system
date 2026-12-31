@@ -97,7 +97,13 @@ export default function PurchaseReturns({
   const total = list.data?.total ?? 0;
 
   // amount مخزَّن سالباً (اتفاقية RETURN) ⇒ القيمة المُرتجَعة = القيمة المطلقة، عبر decimal.js (لا parseFloat).
-  const returned = (amount: string) => D(amount).abs().toFixed(2);
+  const returned = (amount: string | null | undefined) =>
+    amount == null ? null : D(amount).abs().toFixed(2);
+  const fmtReturned = (amount: string | null | undefined, withUnit = true) => {
+    const val = returned(amount);
+    if (val == null) return "مخفي";
+    return withUnit ? `${fmt(val)} د.ع` : fmt(val);
+  };
   // notes قد يكون مفتاح idempotency تقنيّاً (purchaseReturn:...) لا ملاحظة مستخدم ⇒ يُخفى.
   const noteText = (n: string | null | undefined) =>
     n && !n.startsWith("purchaseReturn:") ? n : "—";
@@ -150,13 +156,13 @@ export default function PurchaseReturns({
       rows: [
         {
           desc: "قيمة البضاعة المُرتجَعة للمورد",
-          amount: `${fmt(returned(r.amount))} د.ع`,
+          amount: fmtReturned(r.amount),
         },
       ],
       summary: [
         {
           label: "إجمالي المرتجع",
-          value: `${fmt(returned(r.amount))} د.ع`,
+          value: fmtReturned(r.amount),
           large: true,
           bold: true,
         },
@@ -215,8 +221,16 @@ export default function PurchaseReturns({
       {
         id: "amount",
         header: "القيمة المرتجعة",
-        accessorFn: (r) => Number(returned(r.amount)),
-        cell: ({ row }) => fmt(returned(row.original.amount)),
+        accessorFn: (r) => {
+          const val = returned(r.amount);
+          return val == null ? null : Number(val);
+        },
+        cell: ({ row }) =>
+          row.original.amount == null ? (
+            <span className="text-muted-foreground">مخفي</span>
+          ) : (
+            fmtReturned(row.original.amount, false)
+          ),
         meta: { kind: "money" },
       },
       {
@@ -262,7 +276,7 @@ export default function PurchaseReturns({
                   entityLabel: "مرتجع شراء",
                   reference: String(r.id),
                   partyName: supplierName(r.supplierId),
-                  title: `قيمة المرتجع: ${fmt(returned(r.amount))} د.ع`,
+                  title: `قيمة المرتجع: ${fmtReturned(r.amount)}`,
                   dueAt: r.entryDate,
                   nextAction: "يرجى تأكيد استلام المرتجع وتسوية الحساب.",
                 }),
@@ -296,7 +310,7 @@ export default function PurchaseReturns({
                         ...(r.purchaseOrderId ? [`أمر الشراء: #${r.purchaseOrderId}`] : []),
                         ...(noteText(r.notes) !== "—" ? [`ملاحظات: ${noteText(r.notes)}`] : []),
                       ],
-                      totals: [{ label: "إجمالي المرتجع", value: `${fmt(returned(r.amount))} د.ع`, emphasize: true }],
+                      totals: [{ label: "إجمالي المرتجع", value: fmtReturned(r.amount), emphasize: true }],
                     }).then((res) => {
                       if (!res.ok) notify.err("تعذّر الطباعة الحرارية — تحقّق من الطابعة أو مانع النوافذ المنبثقة");
                     }).catch((e) => notify.err(e));
@@ -374,7 +388,7 @@ export default function PurchaseReturns({
                   supplier: supplierName(r.supplierId),
                   branch: branchName(r.branchId),
                   po: r.purchaseOrderId ? `#${r.purchaseOrderId}` : "—",
-                  amount: `${fmt(returned(r.amount))} د.ع`,
+                  amount: fmtReturned(r.amount),
                   notes: noteText(r.notes),
                 })),
                 emptyText: "لا مرتجعات شراء مطابقة.",
@@ -474,7 +488,10 @@ export default function PurchaseReturns({
                 {
                   key: "returned",
                   header: "القيمة المرتجعة",
-                  map: (r) => Number(returned(r.amount)),
+                  map: (r) => {
+                    const val = returned(r.amount);
+                    return val == null ? "مخفي" : Number(val);
+                  },
                 },
                 {
                   key: "createdByName",

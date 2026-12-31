@@ -66,18 +66,26 @@ const returnItemColumns: ColumnDef<ReturnItemRow, unknown>[] = [
   {
     id: "unitPrice",
     header: "السعر",
-    accessorFn: (r) => fmt(r.unitPrice),
+    accessorFn: (r) => (r.unitPrice == null ? "مخفي" : fmt(r.unitPrice)),
     meta: { kind: "money" },
-    cell: ({ row }) => fmt(row.original.unitPrice),
+    cell: ({ row }) =>
+      row.original.unitPrice == null ? (
+        <span className="text-muted-foreground">مخفي</span>
+      ) : (
+        fmt(row.original.unitPrice)
+      ),
   },
   {
     id: "total",
     header: "الإجمالي",
-    accessorFn: (r) => fmt(r.lineTotal),
+    accessorFn: (r) => (r.lineTotal == null ? "مخفي" : fmt(r.lineTotal)),
     meta: { kind: "money" },
-    cell: ({ row }) => (
-      <span className="font-semibold">{fmt(row.original.lineTotal)}</span>
-    ),
+    cell: ({ row }) =>
+      row.original.lineTotal == null ? (
+        <span className="text-muted-foreground">مخفي</span>
+      ) : (
+        <span className="font-semibold">{fmt(row.original.lineTotal)}</span>
+      ),
   },
 ];
 
@@ -159,23 +167,23 @@ export default function PurchaseReturnDetail() {
               }),
               unit: item.unitNameSnapshot || "—",
               quantity: item.quantity,
-              unitPrice: fmt(item.unitPrice),
-              total: fmt(item.lineTotal),
+              unitPrice: item.unitPrice == null ? "مخفي" : fmt(item.unitPrice),
+              total: item.lineTotal == null ? "مخفي" : fmt(item.lineTotal),
             })),
             summary: [
-              { label: "الصافي", value: `${fmt(data.netAmount)} د.ع` },
-              { label: "الضريبة", value: `${fmt(data.taxAmount)} د.ع` },
+              { label: "الصافي", value: data.netAmount == null ? "مخفي" : `${fmt(data.netAmount)} د.ع` },
+              { label: "الضريبة", value: data.taxAmount == null ? "مخفي" : `${fmt(data.taxAmount)} د.ع` },
               {
                 label: "المسترد نقداً",
-                value: `${fmt(data.cashRefundAmount)} د.ع`,
+                value: data.cashRefundAmount == null ? "مخفي" : `${fmt(data.cashRefundAmount)} د.ع`,
               },
               {
                 label: "المخصوم من الذمة",
-                value: `${fmt(data.creditOffsetAmount)} د.ع`,
+                value: data.creditOffsetAmount == null ? "مخفي" : `${fmt(data.creditOffsetAmount)} د.ع`,
               },
               {
                 label: "إجمالي المرتجع",
-                value: `${fmt(data.totalAmount)} د.ع`,
+                value: data.totalAmount == null ? "مخفي" : `${fmt(data.totalAmount)} د.ع`,
                 bold: true,
                 large: true,
               },
@@ -213,15 +221,15 @@ export default function PurchaseReturnDetail() {
             approvedBy: data.createdByName,
             postedAt: data.createdAt,
             method: data.settlement === "CASH" ? "CASH_IN" : "CREDIT_OFFSET",
-            totalAmount: String(data.totalAmount),
+            totalAmount: data.totalAmount == null ? "مخفي" : String(data.totalAmount),
             items: data.items.map((item) => ({
               name: variantDisplayName({
                 productName: item.productNameSnapshot ?? "—",
                 variantName: item.variantNameSnapshot,
               }),
               quantity: Number(item.quantity),
-              unitCost: String(item.unitPrice),
-              lineTotal: String(item.lineTotal),
+              unitCost: item.unitPrice == null ? "مخفي" : String(item.unitPrice),
+              lineTotal: item.lineTotal == null ? "مخفي" : String(item.lineTotal),
             })),
           }),
       });
@@ -341,13 +349,13 @@ export default function PurchaseReturnDetail() {
       </Card>
       <div className="grid gap-2 rounded-md border bg-card p-3 text-sm sm:grid-cols-3">
         <div>
-          المسترد نقداً: <b dir="ltr">{fmt(data.cashRefundAmount)} د.ع</b>
+          المسترد نقداً: <b dir="ltr">{data.cashRefundAmount == null ? "مخفي" : `${fmt(data.cashRefundAmount)} د.ع`}</b>
         </div>
         <div>
-          المخصوم من الذمة: <b dir="ltr">{fmt(data.creditOffsetAmount)} د.ع</b>
+          المخصوم من الذمة: <b dir="ltr">{data.creditOffsetAmount == null ? "مخفي" : `${fmt(data.creditOffsetAmount)} د.ع`}</b>
         </div>
         <div>
-          الإجمالي: <b dir="ltr">{fmt(data.totalAmount)} د.ع</b>
+          الإجمالي: <b dir="ltr">{data.totalAmount == null ? "مخفي" : `${fmt(data.totalAmount)} د.ع`}</b>
         </div>
       </div>
     </div>
