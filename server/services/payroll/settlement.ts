@@ -679,6 +679,7 @@ export async function payRun(
           paidItemIds: [] as number[],
           paidEmployeeIds: [] as number[],
           paidReceiptIds: [] as number[],
+          paidEventIds: [] as number[],
         };
       }
     }
@@ -723,6 +724,7 @@ export async function payRun(
           paidItemIds: [] as number[],
           paidEmployeeIds: [] as number[],
           paidReceiptIds: [] as number[],
+          paidEventIds: [] as number[],
         };
       }
       throw new TRPCError({
@@ -805,10 +807,13 @@ export async function payRun(
     > | null = null;
     const assertLockedPayingBranchActiveTx = async () => {
       if (explicitPayingBranchId == null) return;
+      // Locking current read under MySQL REPEATABLE READ so concurrent setBranchActive(false)
+      // after the initial preview snapshot cannot slip past the FOR UPDATE branch gate.
       const [payingBranchRow] = await tx
         .select({ id: branches.id, isActive: branches.isActive })
         .from(branches)
         .where(eq(branches.id, explicitPayingBranchId))
+        .for("update")
         .limit(1);
       if (!payingBranchRow || !payingBranchRow.isActive) {
         throw new TRPCError({
@@ -1144,6 +1149,7 @@ export async function payRun(
           paidItemIds: [] as number[],
           paidEmployeeIds: [] as number[],
           paidReceiptIds: [] as number[],
+          paidEventIds: [] as number[],
         };
       }
       throw new TRPCError({
@@ -1290,6 +1296,7 @@ export async function payRun(
     const occurredAt = new Date(`${paymentYmd}T12:00:00.000Z`);
     let batchActualCashTotal = money(0);
     const paidReceiptIds: number[] = [];
+    const paidEventIds: number[] = [];
     for (const row of payable) {
       const obligation = row.obligation;
       const rawAmount = money(obligation.remainingAmount);
@@ -1441,6 +1448,7 @@ export async function payRun(
           ? `صرف صافي راتب مركزي (عن فرع #${originBranchId}) — مسيّر ${run.period} — ${employeeName}`
           : `صرف صافي راتب — مسيّر ${run.period} — ${employeeName}`,
       });
+      paidEventIds.push(Number(event.eventId));
       await tx.insert(payrollObligationAllocations).values({
         obligationId: Number(obligation.id),
         accountingEventId: event.eventId,
@@ -1571,6 +1579,7 @@ export async function payRun(
       paidItemIds,
       paidEmployeeIds,
       paidReceiptIds,
+      paidEventIds,
     };
   });
   const run = await getRun(id);
@@ -1580,6 +1589,7 @@ export async function payRun(
     paidItemIds: outcome.paidItemIds,
     paidEmployeeIds: outcome.paidEmployeeIds,
     paidReceiptIds: outcome.paidReceiptIds,
+    paidEventIds: outcome.paidEventIds,
   };
 }
 

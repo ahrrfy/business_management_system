@@ -260,15 +260,19 @@ describe("multi-branch payroll UI readiness, centralized switch, fractional roun
       }),
     );
 
-    // Batch auto-print triggers printPayrollBatchDisbursement when > 1 receipt created
+    // Batch auto-print triggers printPayrollBatchDisbursement and includes zero-rounded (receiptId: null) settlements
     await act(async () => {
       await fixtures.payOnSuccess?.({
         revisionNo: 0,
         obligations: [],
         replayed: false,
         paidReceiptIds: [901, 902],
+        paidEventIds: [501, 502, 503],
+        paidEmployeeIds: [11, 12, 13],
         employeePaymentSnapshots: [
           {
+            eventId: 501,
+            active: true,
             employeeId: 11,
             receiptId: 901,
             amount: "851000.00",
@@ -277,6 +281,18 @@ describe("multi-branch payroll UI readiness, centralized switch, fractional roun
             payingBranchId: 1,
           },
           {
+            eventId: 502,
+            active: true,
+            employeeId: 12,
+            receiptId: null,
+            amount: "0.00",
+            entitlementSettled: "0.35",
+            employeeBranchId: 1,
+            payingBranchId: 1,
+          },
+          {
+            eventId: 503,
+            active: true,
             employeeId: 13,
             receiptId: 902,
             amount: "1500000.00",
@@ -289,6 +305,18 @@ describe("multi-branch payroll UI readiness, centralized switch, fractional roun
     });
 
     expect(fixtures.printBatch).toHaveBeenCalledOnce();
+    const batchArg = fixtures.printBatch.mock.calls[0]?.[0];
+    expect(batchArg?.rows).toHaveLength(3);
+    expect(batchArg?.rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          employeeName: "حسين علاء",
+          receiptId: null,
+          entitlementAmount: "0.35",
+          actualPayout: "0.00",
+        }),
+      ]),
+    );
     expect(fixtures.printVoucher).not.toHaveBeenCalled();
   });
 

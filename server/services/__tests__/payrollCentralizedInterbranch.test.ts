@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, like } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as s from "../../../drizzle/schema";
 import { getDb } from "../../db";
@@ -27,6 +27,7 @@ import {
   returnSalaryPayment,
   updateItem,
 } from "../payrollService";
+import { getFinancialPosition } from "../reportsFinancialService";
 import { withTx } from "../tx";
 import { truncateTables } from "./__testUtils__";
 
@@ -352,8 +353,10 @@ describe("multi-branch payroll centralized treasury disbursement & interbranch c
       });
       expect(paid.status).toBe("paid");
       expect(paid.replayed).toBe(false);
-      // 2 physical cash receipts (emp 101: 500k, emp 102: 1.5M); emp 103 (0.35 -> 0 cash) has no receipt
+      // 2 physical cash receipts (emp 101: 500k, emp 102: 1.5M); emp 103 (0.35 -> 0 cash) has no receipt,
+      // while paidEventIds tracks all 3 settled events for accurate batch printing.
       expect(paid.paidReceiptIds).toHaveLength(2);
+      expect(paid.paidEventIds).toHaveLength(3);
 
       // Both created cash receipts belong to Branch 1 (payingBranchId)
       const createdReceiptIds: number[] = paid.paidReceiptIds.map(Number);
@@ -367,19 +370,22 @@ describe("multi-branch payroll centralized treasury disbursement & interbranch c
       const ibEntries = await db()
         .select()
         .from(s.accountingEntries)
-        .where(
-          inArray(s.accountingEntries.postingProfile, [
-            "ADJUST_PAYROLL_SALARY_INTERBRANCH_OUT",
-            "ADJUST_PAYROLL_SALARY_INTERBRANCH_IN",
-          ]),
-        );
+        .where(like(s.accountingEntries.dedupeKey, "PAYROLL:IB-SAL-%"));
       expect(ibEntries).toHaveLength(2);
-      const outEntry = ibEntries.find((e) => e.postingProfile === "ADJUST_PAYROLL_SALARY_INTERBRANCH_OUT")!;
-      const inEntry = ibEntries.find((e) => e.postingProfile === "ADJUST_PAYROLL_SALARY_INTERBRANCH_IN")!;
+      const outEntry = ibEntries.find((e) => e.dedupeKey?.startsWith("PAYROLL:IB-SAL-OUT:"))!;
+      const inEntry = ibEntries.find((e) => e.dedupeKey?.startsWith("PAYROLL:IB-SAL-IN:"))!;
       expect(Number(outEntry.branchId)).toBe(BRANCH_SALES);
       expect(Number(inEntry.branchId)).toBe(BRANCH_MAIN);
       expect(money(outEntry.amount).toFixed(2)).toBe("1500000.00");
       expect(money(inEntry.amount).toFixed(2)).toBe("1500000.00");
+
+      // OFF-mode branch balance sheet must reflect interbranch dueFrom/dueTo symmetrically
+      const mainPosAfterPay = await getFinancialPosition({ branchId: BRANCH_MAIN });
+      const salesPosAfterPay = await getFinancialPosition({ branchId: BRANCH_SALES });
+      expect(money(mainPosAfterPay.dueFromBranches).toFixed(2)).toBe("1500000.00");
+      expect(money(mainPosAfterPay.dueToBranches).toFixed(2)).toBe("0.00");
+      expect(money(salesPosAfterPay.dueFromBranches).toFixed(2)).toBe("0.00");
+      expect(money(salesPosAfterPay.dueToBranches).toFixed(2)).toBe("1500000.00");
 
       // Employee payment snapshots expose employeeBranchId=2 and payingBranchId=1 for emp 102
       const runDetail = await getRun(runId);
@@ -424,13 +430,16 @@ describe("multi-branch payroll centralized treasury disbursement & interbranch c
       const allIbEntries = await db()
         .select()
         .from(s.accountingEntries)
-        .where(
-          inArray(s.accountingEntries.postingProfile, [
-            "ADJUST_PAYROLL_SALARY_INTERBRANCH_OUT",
-            "ADJUST_PAYROLL_SALARY_INTERBRANCH_IN",
-          ]),
-        );
+        .where(like(s.accountingEntries.dedupeKey, "PAYROLL:IB-SAL-%"));
       expect(allIbEntries).toHaveLength(4);
+
+      // OFF-mode branch balance sheet interbranch balances return to 0.00 after reversal
+      const mainPosAfterReturn = await getFinancialPosition({ branchId: BRANCH_MAIN });
+      const salesPosAfterReturn = await getFinancialPosition({ branchId: BRANCH_SALES });
+      expect(money(mainPosAfterReturn.dueFromBranches).toFixed(2)).toBe("0.00");
+      expect(money(mainPosAfterReturn.dueToBranches).toFixed(2)).toBe("0.00");
+      expect(money(salesPosAfterReturn.dueFromBranches).toFixed(2)).toBe("0.00");
+      expect(money(salesPosAfterReturn.dueToBranches).toFixed(2)).toBe("0.00");
 
       // Obligation on Branch 2 is restored to OPEN with 1,500,000.00 and run reopens to approved
       const reopenedRun = await getRun(runId);

@@ -89,6 +89,8 @@ function resolveEffectiveBranchId(input: {
 }
 
 interface BatchPaymentSnapshot {
+  eventId?: number | null;
+  active?: boolean;
   employeeId: number | null;
   receiptId: number | null;
   amount: string;
@@ -97,14 +99,40 @@ interface BatchPaymentSnapshot {
   employeeBranchId?: number | null;
 }
 
-function buildBatchPrintRows(input: {
+function matchBatchPaymentSnapshots(input: {
+  eventIds: readonly number[];
   receiptIds: readonly number[];
+  paidEmployeeIds: readonly number[];
+  snapshots: readonly BatchPaymentSnapshot[];
+}): BatchPaymentSnapshot[] {
+  if (input.eventIds.length > 0) {
+    const paidEventSet = new Set(input.eventIds.map(Number));
+    const byEvent = input.snapshots.filter(
+      (s) => s.eventId != null && paidEventSet.has(Number(s.eventId)),
+    );
+    if (byEvent.length > 0) return byEvent;
+  }
+  const paidReceiptSet = new Set(input.receiptIds.map(Number));
+  const paidEmployeeSet = new Set(input.paidEmployeeIds.map(Number));
+  return input.snapshots.filter(
+    (s) =>
+      (s.receiptId != null && paidReceiptSet.has(Number(s.receiptId))) ||
+      (s.receiptId == null &&
+        s.active !== false &&
+        s.employeeId != null &&
+        paidEmployeeSet.has(Number(s.employeeId))),
+  );
+}
+
+function buildBatchPrintRows(input: {
+  eventIds: readonly number[];
+  receiptIds: readonly number[];
+  paidEmployeeIds: readonly number[];
   snapshots: readonly BatchPaymentSnapshot[];
   selectedItems: readonly PayrollPayableItemRow[];
   branchMap: ReadonlyMap<number, string>;
   method: string;
 }): PayrollBatchPrintRow[] {
-  const paidReceiptSet = new Set(input.receiptIds.map(Number));
   const empNameById = new Map(input.selectedItems.map((it) => [it.employeeId, it.employeeName]));
   const empBranchById = new Map(
     input.selectedItems.map((it) => [
@@ -112,9 +140,12 @@ function buildBatchPrintRows(input: {
       it.branchName || (it.branchId ? (input.branchMap.get(it.branchId) ?? `فرع #${it.branchId}`) : "عام"),
     ]),
   );
-  const matched = input.snapshots.filter(
-    (s) => s.receiptId != null && paidReceiptSet.has(Number(s.receiptId)),
-  );
+  const matched = matchBatchPaymentSnapshots({
+    eventIds: input.eventIds,
+    receiptIds: input.receiptIds,
+    paidEmployeeIds: input.paidEmployeeIds,
+    snapshots: input.snapshots,
+  });
   if (matched.length > 0) {
     return matched.map((s) => {
       const eid = s.employeeId ?? 0;
@@ -405,6 +436,8 @@ export function PayrollPaymentDialog({
       const payRes = res as {
         replayed?: boolean;
         paidReceiptIds?: number[];
+        paidEventIds?: number[];
+        paidEmployeeIds?: number[];
         receiptId?: number | null;
         receiptIds?: number[];
         employeePaymentSnapshots?: BatchPaymentSnapshot[];
@@ -413,6 +446,8 @@ export function PayrollPaymentDialog({
         payRes?.paidReceiptIds ??
         payRes?.receiptIds ??
         (payRes?.receiptId ? [payRes.receiptId] : []);
+      const paidEventIds = payRes?.paidEventIds ?? [];
+      const paidEmployeeIds = payRes?.paidEmployeeIds ?? [];
       const snapshotPeriod = run?.period ?? "";
       const snapshotRunId = Number(run?.id ?? 0);
       const snapshotSelectedItems = selectedItems.slice();
@@ -428,14 +463,22 @@ export function PayrollPaymentDialog({
       onClose();
       await onPaid();
       if (!payRes?.replayed && printMode !== "none") {
-        if (receiptIds.length === 1) {
+        const snapshots = payRes?.employeePaymentSnapshots ?? [];
+        const matchedSnapshots = matchBatchPaymentSnapshots({
+          eventIds: paidEventIds,
+          receiptIds,
+          paidEmployeeIds,
+          snapshots,
+        });
+        const settlementCount = Math.max(
+          paidEventIds.length,
+          matchedSnapshots.length,
+          receiptIds.length,
+        );
+        if (receiptIds.length === 1 && settlementCount <= 1) {
           await printVoucher(receiptIds[0], undefined, printMode);
-        } else if (receiptIds.length > 1) {
-          const snapshots = payRes?.employeePaymentSnapshots ?? [];
-          const paidReceiptSet = new Set(receiptIds.map(Number));
-          const firstBatchSnap = snapshots.find(
-            (s) => s.receiptId != null && paidReceiptSet.has(Number(s.receiptId)),
-          );
+        } else if (settlementCount > 0) {
+          const firstBatchSnap = matchedSnapshots[0];
           const resolvedBatchDate =
             firstBatchSnap?.paymentDate != null
               ? new Date(firstBatchSnap.paymentDate).toISOString().slice(0, 10)
@@ -450,7 +493,9 @@ export function PayrollPaymentDialog({
               payingBranchName: snapshotPayingBranchName,
               actorName: snapshotActorName,
               rows: buildBatchPrintRows({
+                eventIds: paidEventIds,
                 receiptIds,
+                paidEmployeeIds,
                 snapshots,
                 selectedItems: snapshotSelectedItems,
                 branchMap,
