@@ -895,12 +895,11 @@ describe("employee advance earned-capacity contract", () => {
   });
 
   it("يرى العقوبة المعتمدة التي التزمت أثناء انتظار صرف السلفة لقفل الموظف", async () => {
-    // The approved penalty must remain legal on Friday as well as working days.
-    // Give this hourly fixture an explicit seven-day schedule and uniform rate.
-    await db().update(s.employees).set({
-      workSchedule: Object.fromEntries(Object.keys(ALL_DAY_RATES_ONE).map((day) => [day, { hours: 8 }])),
-      dayRates: Object.fromEntries(Object.keys(ALL_DAY_RATES_ONE).map((day) => [day, 125])),
-    }).where(eq(s.employees.id, EMPLOYEE_ID));
+    // Ensure TODAY (including Friday) is a scheduled working day so the hourly 10% penalty cap uses currentHourlyRate.
+    await db()
+      .update(s.employees)
+      .set({ workSchedule: ALL_DAYS_TEN })
+      .where(eq(s.employees.id, EMPLOYEE_ID));
     await seedAttendance({ date: TODAY, amount: "1000.00", currentHourlyRate: "125.00" });
     const loanId = await seedDisbursementCase("750.00", "penalty-after-preview");
     const [penalty] = await db().insert(s.employeePenalties).values({
@@ -925,7 +924,7 @@ describe("employee advance earned-capacity contract", () => {
       await waitForEmployeeLockWait();
       barrier.release();
       const [approved, disbursed] = await Promise.allSettled([approval, disbursement]);
-      expect(approved).toMatchObject({ status: "fulfilled" });
+      expect(approved.status).toBe("fulfilled");
       expect(disbursed).toMatchObject({
         status: "rejected",
         reason: { code: "PRECONDITION_FAILED" },

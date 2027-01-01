@@ -21,9 +21,8 @@ const actor = { userId: 1, branchId: 1, role: "cashier" };
 const mgr = { userId: 2, branchId: 1, role: "manager" };
 const owner = { userId: 3, branchId: 1, role: "admin", isOwner: true };
 const DATE = "2026-07-29";
-// Sales are finalized using the database clock, not the pricing business date.
-// Cover the actual fixture sales across UTC midnight, independent of the calendar year.
-const utcDayOffset = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+const FROM = "2026-01-01";
+const TO = `${Math.max(2028, new Date().getUTCFullYear() + 2)}-01-01`;
 
 const TABLES = [
   "digitalWalletReconciliations", "digitalSaleDetails", "digitalSaleExecutionClaims", "digitalSaleIntentItems",
@@ -37,7 +36,7 @@ const TABLES = [
 
 function db() { const d = getDb(); if (!d) throw new Error("DATABASE_URL not set for tests"); return d; }
 const scope = (over: Partial<dashboardService.Scope> = {}): dashboardService.Scope =>
-  ({ from: utcDayOffset(-1), to: utcDayOffset(2), branchId: 1, includeCost: true, ...over });
+  ({ from: FROM, to: TO, branchId: 1, includeCost: true, ...over });
 
 async function seedBase() {
   await db().insert(s.branches).values([
@@ -348,8 +347,7 @@ describe("ش١١ — الصحة والحالات المعلّقة", () => {
       walletId, businessDate: "2026-07-29", actualBalance: "96600",
     }, mgr));
 
-    // Reconciliation uses its explicit business date, unlike sales created by the database clock.
-    const rs = await dashboardService.reconciliationStatus(db(), scope({ from: DATE, to: "2026-07-30" }));
+    const rs = await dashboardService.reconciliationStatus(db(), scope());
     expect(rs.total).toBe(1);
     expect(rs.open).toBe(1);
     expect(Number(rs.openVarianceTotal)).toBe(-3400);

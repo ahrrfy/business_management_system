@@ -1,8 +1,9 @@
 import { eq } from "drizzle-orm";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as s from "../../../drizzle/schema";
 import { DECISION_REGISTRY } from "../../../shared/decisionRegistry";
 import { getDb, getPool } from "../../db";
+import { baghdadToday } from "../businessDay";
 import { withTx } from "../tx";
 import { cancelAdvance } from "../advances";
 import { recomputeMonthRates, recordAttendance } from "../attendanceService";
@@ -95,7 +96,17 @@ const STAFF_B2 = {
   isOwner: false,
 } as const;
 
+const CURRENT_PERIOD = baghdadToday().slice(0, 7);
+const [TEST_YEAR, TEST_MONTH] = CURRENT_PERIOD.split("-").map(Number);
+const TEST_MONTH_END = new Date(Date.UTC(TEST_YEAR, TEST_MONTH, 0, 12));
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(TEST_MONTH_END);
   await truncateTables([
     "auditLogs",
     "idempotencyKeys",
@@ -771,11 +782,10 @@ describe("Task 4 — Self-Dealing, Strict Owner Maker-Checker, Custody Waiver, V
         openGuard: "1:3:RETAIL",
       });
 
-      // Keep the governance fixture within earned-to-date capacity even on day one of a 31-day month.
       // طلب سلفة لمدير الفرع #103 (userId=3) اعتمده مدير زميل (#4)
       const mgrLoan = await requestEmployeeLoan(MANAGER_B1, {
         employeeId: 103,
-        amount: "10000.00",
+        amount: "100000.00",
         installmentsCount: 1,
         clientRequestId: "loan-self-disburse-test-1",
       });
@@ -795,7 +805,7 @@ describe("Task 4 — Self-Dealing, Strict Owner Maker-Checker, Custody Waiver, V
       // لا يجوز لنفس المعتمد (#3) صرفه بنفسه (Maker-Checker بين المراجعة والصرف لغير المالك)
       const staffLoan = await requestEmployeeLoan(MANAGER_B1_PEER, {
         employeeId: 105,
-        amount: "10000.00",
+        amount: "100000.00",
         installmentsCount: 1,
         clientRequestId: "loan-mc-disburse-test-2",
       });
@@ -976,7 +986,7 @@ describe("Task 4 — Self-Dealing, Strict Owner Maker-Checker, Custody Waiver, V
 
       const req = await requestEmployeeLoan(MANAGER_B1, {
         employeeId: 105,
-        amount: "10000.00",
+        amount: "100000.00",
         installmentsCount: 1,
         clientRequestId: "loan-cancel-voucher-sync-1",
       });
@@ -1338,7 +1348,7 @@ describe("Task 4 — Self-Dealing, Strict Owner Maker-Checker, Custody Waiver, V
 
       const loan = await requestEmployeeLoan(OWNER, {
         employeeId: 105,
-        amount: "10000.00",
+        amount: "110000.00",
         installmentsCount: 1,
         clientRequestId: "self-approval-report-loan-1",
       });
@@ -1530,7 +1540,7 @@ describe("Task 4 — Self-Dealing, Strict Owner Maker-Checker, Custody Waiver, V
       // طلب معلّق أنشأه مدير لمصلحة مدير آخر (MANAGER_B1 / employeeId=103)
       const pendingSelfLoan = await requestEmployeeLoan(MANAGER_B1_PEER, {
         employeeId: 103, // userId = 3 (MANAGER_B1)
-        amount: "10000.00",
+        amount: "100000.00",
         installmentsCount: 1,
         clientRequestId: "r1-pending-self-cancel-1",
       });
@@ -1565,7 +1575,7 @@ describe("Task 4 — Self-Dealing, Strict Owner Maker-Checker, Custody Waiver, V
 
       const loanWithPendingVoucher = await requestEmployeeLoan(OWNER, {
         employeeId: 105,
-        amount: "12000.00",
+        amount: "120000.00",
         installmentsCount: 1,
         clientRequestId: "r1-lock-order-loan-1",
       });
