@@ -985,7 +985,7 @@ describe("Task 1: HR Voucher, ProfitLoss, ActivationGate & Treasury/Shift/Day-Cl
       OWNER,
     );
 
-    // 1. Grant an employee advance + ADVREP-IN + ADVREP-OUT (within earned-to-date capacity)
+    // 1. Grant an employee advance + ADVREP-IN + ADVREP-OUT (within earned-to-date capacity even on day one).
     await openShift(
       { branchId: BRANCH_MAIN, openingBalance: "500000.00", shiftType: "RETAIL" },
       OWNER,
@@ -995,8 +995,8 @@ describe("Task 1: HR Voucher, ProfitLoss, ActivationGate & Treasury/Shift/Day-Cl
       {
         employeeId: 10,
         branchId: BRANCH_MAIN,
-        amount: "80000.00",
-        monthlyDeduction: "80000.00",
+        amount: "20000.00",
+        monthlyDeduction: "20000.00",
         paymentMethod: "CASH",
         cashBucket: "DRAWER",
         clientRequestId: "act-adv-001",
@@ -1008,7 +1008,7 @@ describe("Task 1: HR Voucher, ProfitLoss, ActivationGate & Treasury/Shift/Day-Cl
       {
         employeeId: 10,
         branchId: BRANCH_MAIN,
-        amount: "50000.00",
+        amount: "10000.00",
         paymentMethod: "CASH",
         cashBucket: "TREASURY",
         shiftId: null,
@@ -1220,8 +1220,8 @@ describe("Task 1: HR Voucher, ProfitLoss, ActivationGate & Treasury/Shift/Day-Cl
       {
         employeeId: 10,
         branchId: BRANCH_MAIN,
-        amount: "80000.00",
-        monthlyDeduction: "80000.00",
+        amount: "20000.00",
+        monthlyDeduction: "20000.00",
         paymentMethod: "CASH",
         cashBucket: "DRAWER",
         shiftId: ownerShiftId,
@@ -1235,7 +1235,7 @@ describe("Task 1: HR Voucher, ProfitLoss, ActivationGate & Treasury/Shift/Day-Cl
       {
         employeeId: 10,
         branchId: BRANCH_MAIN,
-        amount: "50000.00",
+        amount: "10000.00",
         paymentMethod: "CASH",
         cashBucket: "DRAWER",
         shiftId: cashierShiftId,

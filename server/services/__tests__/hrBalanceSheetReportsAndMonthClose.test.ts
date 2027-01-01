@@ -566,7 +566,7 @@ describe("Task 2: Historical Balance Sheet (asOf), Waiver/Custody/Rounding P&L, 
       {
         employeeId: 10,
         branchId: BRANCH_MAIN,
-        amount: "80000.00",
+        amount: "20000.00",
         paymentMethod: "CASH",
         cashBucket: "DRAWER",
         clientRequestId: "t2-adv-cancel-test-1",
@@ -594,7 +594,7 @@ describe("Task 2: Historical Balance Sheet (asOf), Waiver/Custody/Rounding P&L, 
       branchId: BRANCH_MAIN,
       shiftId: activeShiftId,
       direction: "IN",
-      amount: "80000.00",
+      amount: "20000.00",
       paymentMethod: "CASH",
       cashBucket: "DRAWER",
       status: "COMPLETED",
@@ -632,7 +632,7 @@ describe("Task 2: Historical Balance Sheet (asOf), Waiver/Custody/Rounding P&L, 
       asOf: "2026-07-15",
       verify: false,
     });
-    expect(beforeCancel.employeeAdvanceReceivable).toBe("80000.00");
+    expect(beforeCancel.employeeAdvanceReceivable).toBe("20000.00");
 
     const afterCancel = await getFinancialPosition({
       branchId: BRANCH_MAIN,
@@ -928,7 +928,7 @@ describe("Task 2: Historical Balance Sheet (asOf), Waiver/Custody/Rounding P&L, 
       {
         employeeId: 11,
         branchId: BRANCH_MAIN,
-        amount: "50000.00",
+        amount: "10000.00",
         paymentMethod: "CASH",
         cashBucket: "DRAWER",
         clientRequestId: "t2-adv-aug-emp11-1",
@@ -1099,8 +1099,8 @@ describe("Task 2: Historical Balance Sheet (asOf), Waiver/Custody/Rounding P&L, 
       calendarType: "HIJRI",
       goldPrice24kIqd: "100000.00",
     });
-    // Employee 11's 50,000 advance was restored when item 11 was reversed!
-    expect(zakatPreview.snapshot.supplierAndEmployeeAdvances).toBe("50000.00");
+    // Employee 11's 10,000 advance was restored when item 11 was reversed!
+    expect(zakatPreview.snapshot.supplierAndEmployeeAdvances).toBe("10000.00");
     // Employee 10's open Tax + SS (emp + empr) + unaccrued APPROVED spot bonus (75,000)
     const expectedHrZakatLiab = money(augItem10.incomeTax)
       .plus(money(augItem10.socialSecurityEmployee))
