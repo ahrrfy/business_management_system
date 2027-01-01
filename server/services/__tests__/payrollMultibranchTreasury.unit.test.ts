@@ -367,5 +367,14 @@ describe("multi-branch payroll treasury clarity, interbranch posting & settlemen
     );
     expect(reportsSrc).toContain("PAYROLL:IB-SAL-IN:%");
     expect(reportsSrc).toContain("PAYROLL:IB-SAL-OUT:%");
+
+    // Ensure retroactive termination CASH_RETURNED prelocks the actual paying branch (not only employee origin branch).
+    const hrRemSrc = readFileSync(
+      path.resolve(process.cwd(), "server/services/hr/hrRemediationService.ts"),
+      "utf8",
+    );
+    expect(hrRemSrc).toContain("receiptBranchId: receipts.branchId");
+    expect(hrRemSrc).toContain("activePay.receiptBranchId ??");
+    expect(hrRemSrc).toContain("sortedGateBranchIds");
   });
 });

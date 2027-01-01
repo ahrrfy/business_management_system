@@ -1359,10 +1359,12 @@ export async function remediateRetroactiveTerminationAndPayroll(
                 obligationId: payrollAccountingEvents.obligationId,
                 runId: payrollAccountingEvents.runId,
                 revisionNo: payrollAccountingEvents.revisionNo,
+                eventBranchId: payrollAccountingEvents.branchIdSnapshot,
                 paymentMethod: receipts.paymentMethod,
                 amount: receipts.amount,
                 cashBucket: receipts.cashBucket,
                 shiftId: receipts.shiftId,
+                receiptBranchId: receipts.branchId,
               })
               .from(payrollAccountingEvents)
               .leftJoin(
@@ -1393,6 +1395,15 @@ export async function remediateRetroactiveTerminationAndPayroll(
           : [];
       const retSet = new Set(retEvs.map((r) => Number(r.reversalOfId)));
       const uniqueSpecs = new Map<string, CashSourceLockSpec>();
+      const gateBranchIdSet = new Set<number>();
+      if (
+        previewSettlement.gt(0) &&
+        previewBranchId != null &&
+        Number.isInteger(previewBranchId) &&
+        previewBranchId > 0
+      ) {
+        gateBranchIdSet.add(previewBranchId);
+      }
 
       for (const item of itemsToReversePreview) {
         const ob = salaryObs.find(
@@ -1409,8 +1420,16 @@ export async function remediateRetroactiveTerminationAndPayroll(
             !retSet.has(Number(e.id)),
         );
         if (!activePay) continue;
+        const originBranchId = Number(ob.branchIdSnapshot);
+        const payBranchId = Number(
+          activePay.receiptBranchId ??
+            activePay.eventBranchId ??
+            originBranchId,
+        );
+        if (originBranchId > 0) gateBranchIdSet.add(originBranchId);
+        if (payBranchId > 0) gateBranchIdSet.add(payBranchId);
         const spec = await resolveCashReturnLockSpecTx(tx, {
-          branchId: Number(ob.branchIdSnapshot),
+          branchId: payBranchId,
           originalPaymentMethod: activePay.paymentMethod ?? null,
           originalAmount: activePay.amount ?? null,
           originalCashBucket: activePay.cashBucket ?? null,
@@ -1434,13 +1453,11 @@ export async function remediateRetroactiveTerminationAndPayroll(
           a.cashBucket.localeCompare(b.cashBucket) ||
           (a.shiftId ?? 0) - (b.shiftId ?? 0),
       );
-      if (
-        previewSettlement.gt(0) &&
-        previewBranchId != null &&
-        Number.isInteger(previewBranchId) &&
-        previewBranchId > 0
-      ) {
-        await lockBranchMonthCloseGate(tx, previewBranchId);
+      const sortedGateBranchIds = Array.from(gateBranchIdSet).sort(
+        (a, b) => a - b,
+      );
+      for (const b of sortedGateBranchIds) {
+        await lockBranchMonthCloseGate(tx, b);
       }
       for (const spec of sortedSpecs) {
         await lockMaterializedCashReceiptSourceForWrite(tx, {
