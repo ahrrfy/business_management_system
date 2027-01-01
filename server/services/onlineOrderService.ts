@@ -29,6 +29,7 @@ import {
 import Decimal from "decimal.js";
 import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { phoneSuffix10 } from "../lib/phone";
+import { notifyStoreOrderReceived } from "./whatsapp";
 import { alias } from "drizzle-orm/mysql-core";
 import {
   bundleComponents,
@@ -2085,6 +2086,7 @@ export async function createOnlineOrder(
     },
     { branchId: result.branchId },
   );
+  void notifyStoreOrderReceived(result.orderId);
   return result;
 }
 

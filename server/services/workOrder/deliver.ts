@@ -21,6 +21,7 @@ import { readOpeningWindowState } from "../openingModeService";
 import { appliedCollectionsForWorkOrder, linkSoleTargetCollectionsToInvoice } from "../deposits";
 import type { Tx } from "../../db";
 import { type Actor, withTx } from "../tx";
+import { schedulePostDeliveryFeedbackForWorkOrder } from "../whatsapp";
 import { assertNoLiveConsignment, assertWorkOrderBranch, loadWorkOrder, workOrderInvoiceSourceId, resolveDeliveryInvoiceNumber, stalePendingWorkOrderControlsTx } from "./helpers";
 import { isDeadInvoiceStatus } from "@shared/invoiceStatus";
 import { logAuditTx } from "../auditService";
@@ -2021,6 +2022,9 @@ export async function deliverWorkOrder(input: DeliverWorkOrderInput, actor: Acto
   validateDeliverPaymentLegs(rawLegs);
   const result = await withTx((tx) => deliverWorkOrderInTx(tx, input, actor));
   publishWorkOrderDeliveredRealtime(result, actor.userId);
+  if (!result.idempotentReplay) {
+    void schedulePostDeliveryFeedbackForWorkOrder(result.workOrderId);
+  }
 
   return {
     workOrderId: result.workOrderId,

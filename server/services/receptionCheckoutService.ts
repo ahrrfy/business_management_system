@@ -52,6 +52,7 @@ import {
 } from "./delivery/dispatchInvoice";
 import { normalizeExternalTrackingRef } from "./delivery/trackingRefPolicy";
 import { dispatchInvoiceShipmentInTx } from "./delivery/shipments";
+import { schedulePostDeliveryFeedbackForInvoice } from "./whatsapp";
 import { withTx, type Actor } from "./tx";
 import {
   checkIdempotency,
@@ -265,8 +266,22 @@ export async function checkoutReception(
   input: ReceptionCheckoutInput,
   actor: Actor,
 ) {
-  assertReceptionPaymentMethod(input,hasCheckoutCharges(input));
-  return withTx((tx) => checkoutReceptionInTx(tx, input, actor));
+  assertReceptionPaymentMethod(input, hasCheckoutCharges(input));
+  const result = await withTx((tx) => checkoutReceptionInTx(tx, input, actor));
+  // استبيان ما بعد الاستلام لعملاء كاشير الاستقبال المسجّلين فقط (يُستثنى العميل النقدي والتوصيل المؤجّل).
+  if (input.customerId != null && !input.delivery) {
+    const targetSale = result.regularSale ?? result.printSale;
+    if (targetSale?.invoiceId) {
+      void schedulePostDeliveryFeedbackForInvoice({
+        invoiceId: Number(targetSale.invoiceId),
+        branchId: input.branchId,
+        customerId: input.customerId,
+        invoiceNumber: targetSale.invoiceNumber,
+        deliveryMode: "POS_DIRECT",
+      });
+    }
+  }
+  return result;
 }
 
 /**

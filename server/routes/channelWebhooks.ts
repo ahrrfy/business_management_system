@@ -187,22 +187,6 @@ function verifyStoreSignature(rawBody: Buffer, sig: string, secret: string): boo
   return crypto.timingSafeEqual(actualBuf, expectedBuf);
 }
 
-/** يَجلب مُعرّف تَكامل واتساب لِفَرعٍ مُعطى (بَعد نَجاح HMAC) — لِتَسجيله في waWebhookEvents.integrationId
- *  (سِجلّ خام، تَشخيص/إعادة مُعالَجة — راجِع webhookProcessor.ts). خاصّ بِمَسار whatsapp POST فَقط.
- *  لا فِلتر status: uq_int_branch_channel يَضمن صفّاً واحِداً لِـ(branchId, WHATSAPP). */
-async function resolveHmacIntegrationId(branchId: number): Promise<number | null> {
-  const db = getDb();
-  if (!db) return null;
-  const row = (
-    await db
-      .select({ id: channelIntegrations.id })
-      .from(channelIntegrations)
-      .where(and(eq(channelIntegrations.branchId, branchId), eq(channelIntegrations.channel, "WHATSAPP")))
-      .limit(1)
-  )[0];
-  return row ? Number(row.id) : null;
-}
-
 /**
  * ⛔ حارِس تَعدّد الشركات: `channelWebhooksRouter()` يُستَعمَل بِطَريقَتين — مَسار مُطلَق
  * `/api/webhooks/*` (بَلا سِياق شَركة إطلاقاً؛ لا كوكي جَلسة يَصِل مِن مُزوّد خارِجي) وَمَسار
@@ -298,9 +282,7 @@ export function channelWebhooksRouter(): Router {
       resolvedBranchId = matchedCandidate?.branchId ?? null;
       let eventId: number;
       try {
-        const integrationId = matchedCandidate
-          ? (await resolveHmacIntegrationId(matchedCandidate.branchId)) ?? matchedCandidate.id
-          : null;
+        const integrationId = matchedCandidate ? matchedCandidate.id : null;
         if (!matchedCandidate) {
           log.warn(
             { candidateBranches: matches.map((m) => m.branchId) },

@@ -17,10 +17,16 @@
  *   7. outbox بـkind=TEMPLATE + dedupeKey ⇒ idempotent (استدعاء مكرَّر بنفس dedupeKey يعيد نفس
  *      الصفّ بلا ازدواج). الحدث المفرد dispatch فوري؛ الدفعة يمكن أن تؤجله للكنّاس المقنّن.
  */
-import { eq } from "drizzle-orm";
-import { customers, waHubSettings, type WaHubSettings } from "../../../drizzle/schema";
+import { and, desc, eq, gt, sql } from "drizzle-orm";
+import {
+  conversations,
+  customers,
+  waHubSettings,
+  type WaHubSettings,
+} from "../../../drizzle/schema";
 import type { Tx } from "../../db";
 import { logger } from "../../logger";
+import type { WaChannelSlot } from "../integrationService";
 import { requireDb, withTx } from "../tx";
 import {
   scheduleOutboxDispatch,
@@ -31,6 +37,7 @@ import {
   type ActiveWaIntegration,
   type EnqueueOutboxInput,
 } from "./outboxService";
+import { normalizeIraqiWhatsAppPhone } from "./phoneNormalize";
 import { getUsableTemplate } from "./templateService";
 
 /** مفاتيح تدفّقات الإشعار بقالب (§ب في المواصفة) — كلٌّ عمود Boolean مستقلّ في waHubSettings. */
@@ -39,7 +46,10 @@ export type AutomationFlowKey =
   | "flowOrderReady"
   | "flowPurchaseThanks"
   | "flowConsignmentWithdraw"
-  | "RESERVATION_NEAR_EXPIRY";
+  | "RESERVATION_NEAR_EXPIRY"
+  | "flowStoreOrderReceived"
+  | "flowStoreOrderConfirmed"
+  | "flowPostDeliveryFeedback";
 
 /** كل مفاتيح الأتمتة القابلة للبوّابة المشتركة (تدفّقات القوالب + الردّ الآلي + CSAT). */
 export type AutomationFlagKey =
@@ -49,6 +59,9 @@ export type AutomationFlagKey =
   | "flowConsignmentWithdraw"
   | "flowReservationNearExpiry"
   | "csatOnResolve"
+  | "flowStoreOrderReceived"
+  | "flowStoreOrderConfirmed"
+  | "flowPostDeliveryFeedback"
   | "autoReplyAfterHours"
   | "autoReplyWelcome";
 
@@ -59,11 +72,16 @@ const FLOW_FLAG_BY_KEY: Record<AutomationFlowKey, AutomationFlagKey> = {
   flowPurchaseThanks: "flowPurchaseThanks",
   flowConsignmentWithdraw: "flowConsignmentWithdraw",
   RESERVATION_NEAR_EXPIRY: "flowReservationNearExpiry",
+  flowStoreOrderReceived: "flowStoreOrderReceived",
+  flowStoreOrderConfirmed: "flowStoreOrderConfirmed",
+  flowPostDeliveryFeedback: "flowPostDeliveryFeedback",
 };
 
 export interface FlowNotifyInput {
   flowKey: AutomationFlowKey;
   branchId: number;
+  /** الدور المفضّل للرقم المرسِل (STORE_OPS / FEEDBACK_FINANCE / DEFAULT) مع تراجع تلقائي سلس. */
+  channelSlot?: WaChannelSlot;
   toPhoneE164: string | null | undefined;
   /** مُمرَّر ⇒ يُحترَم OPTED_OUT دائماً (§المبدأ الحاكم). التدفّقات الخدمية (Utility) لا تحتاج opt-in صريح. */
   customerId?: number | null;
@@ -72,16 +90,27 @@ export interface FlowNotifyInput {
   templateLang?: string;
   bodyParams: string[];
   dedupeKey: string;
+  /** نص اختياري يُرسل مجاناً ($0.00) كـ SESSION_TEXT إذا كانت نافذة الـ 24 ساعة مفتوحة مع العميل حالياً. */
+  freeWindowText?: string | null;
+  /** موعد إرسال مؤجّل اختياري (مثلاً بعد 24 ساعة للاستبيان). */
+  scheduledAt?: Date | null;
   /** ذاكرة دورة اختيارية تحفظ بيانات التكامل المفكوكة والقالب؛ حالة التكامل تُعاد قراءتها بخفة لكل صف. */
   cycleCache?: FlowNotifyCycleCache;
   /** الدفعات الكبيرة تبقى QUEUED ليلتقطها الكنّاس المقنّن؛ الأحداث المفردة ترسل فورياً افتراضياً. */
   dispatchMode?: "IMMEDIATE" | "DEFERRED";
   /** حارس يُحفَظ مع الصف ويُعاد فحصه لحظة التسليم بعد أي انتظار في outbox. */
-  deliveryGuard?: {
-    type: "RESERVATION_NEAR_EXPIRY";
-    reservationId: number;
-    expiresAt: string;
-  };
+  deliveryGuard?:
+    | {
+        type: "RESERVATION_NEAR_EXPIRY";
+        reservationId: number;
+        expiresAt: string;
+      }
+    | {
+        type: "POST_DELIVERY_FEEDBACK";
+        sourceType: "ONLINE_ORDER" | "WORK_ORDER" | "SALE_INVOICE";
+        sourceId: number;
+        followupId: number;
+      };
   /**
    * حارس نهائي اختياري يُنفَّذ داخل نفس المعاملة التي تدرج outbox. يستعمله مصدر أعمال متغيّر
    * (الحجز) لقفل صفه وإثبات بقاء الحدث صالحاً لحظة الجدولة، لا عند بداية فحوص الأتمتة فقط.
@@ -104,7 +133,7 @@ export type FlowNotifySkipReason =
 export type FlowNotifyResult = { queued: true; outboxId: number; isNew: boolean } | { skipped: FlowNotifySkipReason };
 
 export interface FlowNotifyCycleCache {
-  integrations: Map<number, ActiveWaIntegration | null>;
+  integrations: Map<string, ActiveWaIntegration | null>;
   /** عدد متغيرات BODY للقالب المعتمد، أو null إن لم يكن قابلاً للاستعمال في هذه الدورة. */
   usableTemplates: Map<string, number | null>;
 }
@@ -125,6 +154,9 @@ const FLAG_DEFAULTS: Record<AutomationFlagKey, false> = {
   flowConsignmentWithdraw: false,
   flowReservationNearExpiry: false,
   csatOnResolve: false,
+  flowStoreOrderReceived: false,
+  flowStoreOrderConfirmed: false,
+  flowPostDeliveryFeedback: false,
   autoReplyAfterHours: false,
   autoReplyWelcome: false,
 };
@@ -141,6 +173,13 @@ function defaultWaHubSettings(): WaHubSettings {
     optOutKeywords: null,
     campaignApprovalThreshold: 500,
     ...FLAG_DEFAULTS,
+    feedbackIncludeDirectPosSales: false,
+    feedbackDelayHours: 24,
+    feedbackCooldownDays: 14,
+    feedbackQuietHoursEnabled: true,
+    feedbackHappyThankYouReply: null,
+    googleReviewUrl: null,
+    feedbackIncludeStoreLink: true,
     killSwitch: false,
     updatedBy: null,
     createdAt: new Date(),
@@ -168,22 +207,52 @@ export async function checkAutomationGate(
   flagKey: AutomationFlagKey,
   branchId: number,
   cache?: FlowNotifyCycleCache,
+  preferredSlot: WaChannelSlot = "DEFAULT",
 ): Promise<AutomationGateResult> {
   // لا تُخبَّأ إعدادات killSwitch: حارس الطوارئ يجب أن يُعاد لكل صف حتى يوقف دورة طويلة فوراً.
   const settings = await getWaHubSettings();
   if (settings.killSwitch) return { ok: false, skipped: "kill_switch" };
   if (!settings[flagKey]) return { ok: false, skipped: "disabled" };
-  let integration = cache?.integrations.get(branchId);
+  const cacheKey = `${branchId}:${preferredSlot}`;
+  let integration = cache?.integrations.get(cacheKey);
   if (integration && !(await isActiveWaIntegrationId(branchId, integration.integrationId))) {
     integration = undefined;
-    cache?.integrations.delete(branchId);
+    cache?.integrations.delete(cacheKey);
   }
-  if (!cache?.integrations.has(branchId)) {
-    integration = await getActiveWaIntegration(branchId);
-    cache?.integrations.set(branchId, integration);
+  if (!cache?.integrations.has(cacheKey)) {
+    integration = await getActiveWaIntegration(branchId, preferredSlot);
+    cache?.integrations.set(cacheKey, integration);
   }
   if (!integration) return { ok: false, skipped: "no_integration" };
   return { ok: true, integration, settings };
+}
+
+/** يبحث عن محادثة واتساب مفتوحة حالياً (آخر رسالة واردة خلال 23.5 ساعة على نفس الرقم المحدّد) لاستثمار النافذة المجانية ($0.00). */
+async function findActiveFreeWindowConversationId(
+  branchId: number,
+  normalizedPhoneE164: string,
+  integrationId: number,
+): Promise<number | null> {
+  const db = requireDb();
+  const waId = normalizedPhoneE164.replace(/^\+/, "");
+  const cutoff = new Date(Date.now() - (23 * 60 + 30) * 60_000);
+  const row = (
+    await db
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(
+        and(
+          eq(conversations.branchId, branchId),
+          eq(conversations.channel, "WHATSAPP"),
+          eq(conversations.lastInboundIntegrationId, integrationId),
+          sql`${conversations.channelHandle} IN (${waId}, ${normalizedPhoneE164})`,
+          gt(conversations.lastInboundAt, cutoff),
+        ),
+      )
+      .orderBy(desc(conversations.lastInboundAt))
+      .limit(1)
+  )[0];
+  return row ? Number(row.id) : null;
 }
 
 async function isCustomerOptedOut(customerId: number): Promise<boolean> {
@@ -204,48 +273,86 @@ async function isCustomerOptedOut(customerId: number): Promise<boolean> {
  */
 export async function flowNotify(input: FlowNotifyInput): Promise<FlowNotifyResult> {
   try {
-    if (!input.toPhoneE164?.trim()) return { skipped: "no_phone" };
+    const rawPhone = input.toPhoneE164?.trim();
+    if (!rawPhone) return { skipped: "no_phone" };
+    const normalizedPhone = normalizeIraqiWhatsAppPhone(rawPhone) ?? rawPhone;
 
-    const gate = await checkAutomationGate(FLOW_FLAG_BY_KEY[input.flowKey], input.branchId, input.cycleCache);
+    const gate = await checkAutomationGate(
+      FLOW_FLAG_BY_KEY[input.flowKey],
+      input.branchId,
+      input.cycleCache,
+      input.channelSlot ?? "DEFAULT",
+    );
     if (!gate.ok) return { skipped: gate.skipped };
 
     if (input.customerId != null && (await isCustomerOptedOut(input.customerId))) {
       return { skipped: "opted_out" };
     }
 
-    const lang = input.templateLang ?? "ar";
-    const templateKey = `${input.templateName}:${lang}`;
-    let templateVariableCount = input.cycleCache?.usableTemplates.get(templateKey);
-    if (templateVariableCount != null) {
-      const template = await getUsableTemplate(input.templateName, lang);
-      templateVariableCount = template?.variableCount ?? null;
-      input.cycleCache?.usableTemplates.set(templateKey, templateVariableCount);
-    }
-    if (!input.cycleCache?.usableTemplates.has(templateKey)) {
-      const template = await getUsableTemplate(input.templateName, lang);
-      templateVariableCount = template?.variableCount ?? null;
-      input.cycleCache?.usableTemplates.set(templateKey, templateVariableCount);
-    }
-    if (templateVariableCount == null) return { skipped: "template_unavailable" };
-    if (templateVariableCount !== input.bodyParams.length) {
-      return { skipped: "template_contract_mismatch" };
+    // استثمار ذكي لنافذة الـ 24 ساعة المجانية ($0.00): لو كان العميل راسلنا خلال آخر 23.5 ساعة
+    // وتوفر freeWindowText لإشعار فوري، نُرسله كـ SESSION_TEXT مجاني تماماً بدون كلفة قالب!
+    let freeWindowConvId: number | null = null;
+    if (input.freeWindowText?.trim() && !input.scheduledAt) {
+      freeWindowConvId = await findActiveFreeWindowConversationId(
+        input.branchId,
+        normalizedPhone,
+        gate.integration.integrationId,
+      );
     }
 
-    const outboxInput: EnqueueOutboxInput = {
-      dedupeKey: input.dedupeKey,
-      branchId: input.branchId,
-      toPhoneE164: input.toPhoneE164,
-      customerId: input.customerId ?? null,
-      kind: "TEMPLATE",
-      payloadJson: {
-        bodyParams: input.bodyParams,
-        ...(input.deliveryGuard ? { deliveryGuard: input.deliveryGuard } : {}),
-      },
-      templateName: input.templateName,
-      templateLang: lang,
-      reviveTerminalDuplicate: input.deliveryGuard?.type === "RESERVATION_NEAR_EXPIRY",
-    };
-    const dispatchImmediately = input.dispatchMode !== "DEFERRED";
+    const lang = input.templateLang ?? "ar";
+    if (freeWindowConvId == null) {
+      const templateKey = `${input.templateName}:${lang}`;
+      let templateVariableCount = input.cycleCache?.usableTemplates.get(templateKey);
+      if (templateVariableCount != null) {
+        const template = await getUsableTemplate(input.templateName, lang);
+        templateVariableCount = template?.variableCount ?? null;
+        input.cycleCache?.usableTemplates.set(templateKey, templateVariableCount);
+      }
+      if (!input.cycleCache?.usableTemplates.has(templateKey)) {
+        const template = await getUsableTemplate(input.templateName, lang);
+        templateVariableCount = template?.variableCount ?? null;
+        input.cycleCache?.usableTemplates.set(templateKey, templateVariableCount);
+      }
+      if (templateVariableCount == null) return { skipped: "template_unavailable" };
+      if (templateVariableCount !== input.bodyParams.length) {
+        return { skipped: "template_contract_mismatch" };
+      }
+    }
+
+    const outboxInput: EnqueueOutboxInput =
+      freeWindowConvId != null && input.freeWindowText?.trim()
+        ? {
+            dedupeKey: input.dedupeKey,
+            branchId: input.branchId,
+            integrationId: gate.integration.integrationId,
+            conversationId: freeWindowConvId,
+            toPhoneE164: normalizedPhone,
+            customerId: input.customerId ?? null,
+            kind: "SESSION_TEXT",
+            payloadJson: {
+              text: input.freeWindowText.trim(),
+              ...(input.deliveryGuard ? { deliveryGuard: input.deliveryGuard } : {}),
+            },
+            reviveTerminalDuplicate: input.deliveryGuard?.type === "RESERVATION_NEAR_EXPIRY",
+          }
+        : {
+            dedupeKey: input.dedupeKey,
+            branchId: input.branchId,
+            integrationId: gate.integration.integrationId,
+            toPhoneE164: normalizedPhone,
+            customerId: input.customerId ?? null,
+            kind: "TEMPLATE",
+            payloadJson: {
+              bodyParams: input.bodyParams,
+              ...(input.deliveryGuard ? { deliveryGuard: input.deliveryGuard } : {}),
+            },
+            templateName: input.templateName,
+            templateLang: lang,
+            scheduledAt: input.scheduledAt ?? null,
+            reviveTerminalDuplicate: input.deliveryGuard?.type === "RESERVATION_NEAR_EXPIRY",
+          };
+    const dispatchImmediately = input.dispatchMode !== "DEFERRED" && !input.scheduledAt;
     const res = input.finalEligibilityCheck
       ? await withTx(async (tx) => {
         if (!(await input.finalEligibilityCheck!(tx))) return null;

@@ -39,7 +39,7 @@ import {
 import { money, round2 } from "../money";
 import { readOpeningWindowState } from "../openingModeService";
 import { type Actor, requireDb, withTx } from "../tx";
-import { flowNotify } from "../whatsapp";
+import { flowNotify, normalizeIraqiWhatsAppPhone } from "../whatsapp";
 import {
   assertNoLiveConsignment,
   assertOperatorOwns,
@@ -1052,14 +1052,17 @@ async function notifyOrderReady(params: {
       .where(eq(customers.id, params.customerId))
       .limit(1)
   )[0];
-  if (!cust?.phone) return;
+  const normalizedPhone = normalizeIraqiWhatsAppPhone(cust?.phone);
+  if (!normalizedPhone) return;
   await flowNotify({
     flowKey: "flowOrderReady",
     branchId: params.branchId,
-    toPhoneE164: cust.phone,
+    channelSlot: "STORE_OPS",
+    toPhoneE164: normalizedPhone,
     customerId: params.customerId,
     templateName: "order_ready",
     bodyParams: [cust.name, params.orderNumber],
+    freeWindowText: `مرحباً ${cust.name}، طلبك (أمر الشغل رقم ${params.orderNumber}) أصبح جاهزاً للتسليم في مكتبة العربية. نسعد بخدمتك!`,
     dedupeKey: `WO_READY:${params.workOrderId}`,
   });
 }

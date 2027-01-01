@@ -59,6 +59,12 @@ const STATUS_META: Record<IntegrationConnectionStatus, { label: string; cls: str
   DISABLED: { label: "معطّل", cls: "badge-status-cancelled" },
 };
 
+const WA_SLOT_LABEL: Record<string, string> = {
+  DEFAULT: "افتراضي عام",
+  STORE_OPS: "رقم 1 — المتجر وأوامر الشغل",
+  FEEDBACK_FINANCE: "رقم 2 — التقييمات والمالية",
+};
+
 type CenterSection = "connections" | "whatsapp" | "content";
 
 function CenterMetric({
@@ -161,6 +167,7 @@ function IntegrationCard({ integ, onChanged, wide = false }: { integ: Integratio
     upsert.mutate({
       branchId: integ.branchId,
       channel: integ.channel as IntegrationConnectionChannel,
+      channelSlot: integ.channelSlot,
       displayName: publicDirty.displayName ? (draft.displayName.trim() || null) : undefined,
       phoneNumberId: publicDirty.phoneNumberId ? (draft.phoneNumberId.trim() || null) : undefined,
       wabaId: publicDirty.wabaId ? (draft.wabaId.trim() || null) : undefined,
@@ -192,7 +199,14 @@ function IntegrationCard({ integ, onChanged, wide = false }: { integ: Integratio
               <ch.Icon aria-hidden className="size-5" />
             </div>
             <div className="min-w-0">
-              <CardTitle className="text-base"><h3>{ch.label}</h3></CardTitle>
+              <div className="flex items-center gap-2 flex-wrap">
+                <CardTitle className="text-base"><h3>{ch.label}</h3></CardTitle>
+                {integ.channel === "WHATSAPP" && (
+                  <Badge variant="outline" className="text-[11px] font-medium">
+                    {WA_SLOT_LABEL[integ.channelSlot] ?? integ.channelSlot}
+                  </Badge>
+                )}
+              </div>
               <div className="mt-0.5 text-xs text-muted-foreground">
                 {integ.branchName ?? `فرع #${integ.branchId}`}{integ.displayName ? ` — ${integ.displayName}` : ""}
               </div>
@@ -383,6 +397,16 @@ interface AutomationDraft {
   flowConsignmentWithdraw: boolean;
   flowReservationNearExpiry: boolean;
   csatOnResolve: boolean;
+  flowStoreOrderReceived: boolean;
+  flowStoreOrderConfirmed: boolean;
+  flowPostDeliveryFeedback: boolean;
+  feedbackIncludeDirectPosSales: boolean;
+  feedbackDelayHours: string;
+  feedbackCooldownDays: string;
+  feedbackQuietHoursEnabled: boolean;
+  feedbackHappyThankYouReply: string;
+  googleReviewUrl: string;
+  feedbackIncludeStoreLink: boolean;
   throttlePerMinute: string;
   campaignApprovalThreshold: string;
   optOutKeywords: string;
@@ -422,6 +446,16 @@ function draftFromServer(d: WaHubSettingsData): AutomationDraft {
     flowConsignmentWithdraw: d.flowConsignmentWithdraw,
     flowReservationNearExpiry: d.flowReservationNearExpiry,
     csatOnResolve: d.csatOnResolve,
+    flowStoreOrderReceived: d.flowStoreOrderReceived,
+    flowStoreOrderConfirmed: d.flowStoreOrderConfirmed,
+    flowPostDeliveryFeedback: d.flowPostDeliveryFeedback,
+    feedbackIncludeDirectPosSales: d.feedbackIncludeDirectPosSales,
+    feedbackDelayHours: String(d.feedbackDelayHours ?? 24),
+    feedbackCooldownDays: String(d.feedbackCooldownDays ?? 14),
+    feedbackQuietHoursEnabled: d.feedbackQuietHoursEnabled ?? true,
+    feedbackHappyThankYouReply: d.feedbackHappyThankYouReply ?? "",
+    googleReviewUrl: d.googleReviewUrl ?? "",
+    feedbackIncludeStoreLink: d.feedbackIncludeStoreLink ?? true,
     throttlePerMinute: String(d.throttlePerMinute),
     campaignApprovalThreshold: String(d.campaignApprovalThreshold),
     optOutKeywords: d.optOutKeywords ?? "",
@@ -485,9 +519,24 @@ function KillSwitchCard() {
   );
 }
 
-const FLOW_KEYS: { key: "flowArReminder" | "flowOrderReady" | "flowPurchaseThanks" | "flowConsignmentWithdraw" | "flowReservationNearExpiry" | "csatOnResolve"; label: string }[] = [
+const FLOW_KEYS: {
+  key:
+    | "flowStoreOrderReceived"
+    | "flowStoreOrderConfirmed"
+    | "flowOrderReady"
+    | "flowPostDeliveryFeedback"
+    | "flowArReminder"
+    | "flowPurchaseThanks"
+    | "flowConsignmentWithdraw"
+    | "flowReservationNearExpiry"
+    | "csatOnResolve";
+  label: string;
+}[] = [
+  { key: "flowStoreOrderReceived", label: "إشعار استلام طلب المتجر (تفاصيل + مبلغ)" },
+  { key: "flowStoreOrderConfirmed", label: "الرسالة المدموجة (تثبيت الطلب + بدء التجهيز)" },
+  { key: "flowOrderReady", label: "إشعار جاهزية أمر الشغل والتخصيص" },
+  { key: "flowPostDeliveryFeedback", label: "استبيان رضا العميل بعد الاستلام (24 ساعة)" },
   { key: "flowArReminder", label: "تذكير ذمم آجلة" },
-  { key: "flowOrderReady", label: "إشعار جاهزية الطلب" },
   { key: "flowPurchaseThanks", label: "شكر الشراء" },
   { key: "flowConsignmentWithdraw", label: "إشعار سحب بضاعة أمانة" },
   { key: "flowReservationNearExpiry", label: "تنبيه قرب انتهاء الحجز" },
@@ -534,12 +583,27 @@ function AutomationSettingsCard() {
     if (!draft) return;
     const throttle = Math.round(Number(draft.throttlePerMinute));
     const threshold = Math.round(Number(draft.campaignApprovalThreshold));
+    const delayHours = Math.round(Number(draft.feedbackDelayHours));
+    const cooldownDays = Math.round(Number(draft.feedbackCooldownDays));
     if (!Number.isFinite(throttle) || throttle < 1 || throttle > 1000) {
       notify.err("حدّ الإرسال بالدقيقة يجب أن يكون رقماً بين ١ و١٠٠٠");
       return;
     }
     if (!Number.isFinite(threshold) || threshold < 0) {
       notify.err("سقف اعتماد الحملة يجب أن يكون رقماً صحيحاً ≥ صفر");
+      return;
+    }
+    if (!Number.isFinite(delayHours) || delayHours < 1 || delayHours > 168) {
+      notify.err("ساعات تأخير الاستبيان يجب أن تكون بين 1 و 168 ساعة");
+      return;
+    }
+    if (!Number.isFinite(cooldownDays) || cooldownDays < 0 || cooldownDays > 90) {
+      notify.err("فترة التهدئة بين استبيانين يجب أن تكون بين 0 و 90 يوماً");
+      return;
+    }
+    const cleanGoogleUrl = draft.googleReviewUrl.trim();
+    if (cleanGoogleUrl && !/^https:\/\/[^\s]+$/i.test(cleanGoogleUrl)) {
+      notify.err("رابط تقييم Google يجب أن يبدأ بـ https:// (مثال: https://g.page/r/.../review)");
       return;
     }
     update.mutate({
@@ -559,6 +623,16 @@ function AutomationSettingsCard() {
       flowConsignmentWithdraw: draft.flowConsignmentWithdraw,
       flowReservationNearExpiry: draft.flowReservationNearExpiry,
       csatOnResolve: draft.csatOnResolve,
+      flowStoreOrderReceived: draft.flowStoreOrderReceived,
+      flowStoreOrderConfirmed: draft.flowStoreOrderConfirmed,
+      flowPostDeliveryFeedback: draft.flowPostDeliveryFeedback,
+      feedbackIncludeDirectPosSales: draft.feedbackIncludeDirectPosSales,
+      feedbackDelayHours: delayHours,
+      feedbackCooldownDays: cooldownDays,
+      feedbackQuietHoursEnabled: draft.feedbackQuietHoursEnabled,
+      feedbackHappyThankYouReply: draft.feedbackHappyThankYouReply.trim() || null,
+      googleReviewUrl: cleanGoogleUrl || null,
+      feedbackIncludeStoreLink: draft.feedbackIncludeStoreLink,
     });
   }
 
@@ -655,6 +729,89 @@ function AutomationSettingsCard() {
                 <Switch checked={draft[key]} onCheckedChange={(v) => setDraft({ ...draft, [key]: v })} aria-label={label} />
               </div>
             ))}
+          </div>
+        </div>
+
+        <div className="space-y-3 border-t pt-4">
+          <div className="text-xs font-medium">ضبط استبيان ما بعد التسليم الذكي (الرقم 2 — FEEDBACK_FINANCE)</div>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <div className="flex items-center justify-between rounded-md border px-3 h-9">
+              <span className="text-xs">شمول كاشير الاستقبال والتجزئة (العملاء المسجّلين فقط — دون النقدي)</span>
+              <Switch
+                checked={draft.feedbackIncludeDirectPosSales}
+                onCheckedChange={(v) => setDraft({ ...draft, feedbackIncludeDirectPosSales: v })}
+                aria-label="شمول كاشير الاستقبال والتجزئة للعملاء المسجلين"
+              />
+            </div>
+            <div className="flex items-center justify-between rounded-md border px-3 h-9">
+              <span className="text-xs">احترام الهدوء الليلي (10م–9ص بغداد ⇒ 9:30ص)</span>
+              <Switch
+                checked={draft.feedbackQuietHoursEnabled}
+                onCheckedChange={(v) => setDraft({ ...draft, feedbackQuietHoursEnabled: v })}
+                aria-label="احترام الهدوء الليلي للاستبيان"
+              />
+            </div>
+            <div className="flex items-center justify-between rounded-md border px-3 h-9 sm:col-span-2">
+              <span className="text-xs">تضمين رابط المتجر بوسم تتبّع الزيارات (UTM) في رسالة شكر العميل السعيد</span>
+              <Switch
+                checked={draft.feedbackIncludeStoreLink}
+                onCheckedChange={(v) => setDraft({ ...draft, feedbackIncludeStoreLink: v })}
+                aria-label="تضمين رابط المتجر بوسم UTM"
+              />
+            </div>
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="wa-google-review-url" className="text-xs font-medium">رابط تقييم Google Maps المباشر (من Google Business Profile ← Ask for reviews)</label>
+            <input
+              id="wa-google-review-url"
+              type="url"
+              value={draft.googleReviewUrl}
+              onChange={(e) => setDraft({ ...draft, googleReviewUrl: e.target.value })}
+              dir="ltr"
+              placeholder="https://g.page/r/YOUR_PLACE_ID/review"
+              className="w-full h-9 px-3 rounded-[var(--ui-radius-control)] border border-input bg-[var(--macos-well-bg,var(--card))] shadow-[var(--macos-well-shadow)] text-sm focus-visible:outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]"
+            />
+            <p className="text-xs text-muted-foreground">يُرسل مجاناً ($0.00) فقط للعملاء الراضين (4–5 نجوم) داخل نافذة الـ 24 ساعة ويُوثَّق تلقائياً في تقارير رضا العملاء.</p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <label htmlFor="wa-feedback-delay" className="text-xs font-medium">تأخير الإرسال بعد الاستلام (بالساعات)</label>
+              <input
+                id="wa-feedback-delay"
+                type="number"
+                min={1}
+                max={168}
+                value={draft.feedbackDelayHours}
+                onChange={(e) => setDraft({ ...draft, feedbackDelayHours: e.target.value })}
+                dir="ltr"
+                className="w-full h-9 px-3 rounded-[var(--ui-radius-control)] border border-input bg-[var(--macos-well-bg,var(--card))] shadow-[var(--macos-well-shadow)] text-sm tabular-nums focus-visible:outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]"
+              />
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="wa-feedback-cooldown" className="text-xs font-medium">فترة التهدئة بين استبيانين لنفس العميل (بالأيام)</label>
+              <input
+                id="wa-feedback-cooldown"
+                type="number"
+                min={0}
+                max={90}
+                value={draft.feedbackCooldownDays}
+                onChange={(e) => setDraft({ ...draft, feedbackCooldownDays: e.target.value })}
+                dir="ltr"
+                className="w-full h-9 px-3 rounded-[var(--ui-radius-control)] border border-input bg-[var(--macos-well-bg,var(--card))] shadow-[var(--macos-well-shadow)] text-sm tabular-nums focus-visible:outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]"
+              />
+            </div>
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="wa-feedback-happy-reply" className="text-xs font-medium">رسالة الشكر المجانية للعميل السعيد («ممتاز» — اختياري، يمكنك وضع رابط تقييم Google Maps)</label>
+            <textarea
+              id="wa-feedback-happy-reply"
+              value={draft.feedbackHappyThankYouReply}
+              onChange={(e) => setDraft({ ...draft, feedbackHappyThankYouReply: e.target.value })}
+              rows={2}
+              maxLength={2000}
+              placeholder="مثال: شكراً لتقييمك الرائع! يسعدنا دعمك لنا بتقييم مكتبة العربية على خرائط Google أو تصفّح عروضنا في alarabiya.online/store"
+              className="w-full rounded-[var(--ui-radius-control)] border border-input bg-[var(--macos-well-bg,var(--card))] shadow-[var(--macos-well-shadow)] px-3 py-2 text-sm focus-visible:outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]"
+            />
           </div>
         </div>
 
