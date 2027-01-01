@@ -22,7 +22,7 @@ const mgr = { userId: 2, branchId: 1, role: "manager" };
 const owner = { userId: 3, branchId: 1, role: "admin", isOwner: true };
 const DATE = "2026-07-29";
 const FROM = "2026-01-01";
-const TO = "2027-01-01";
+const TO = `${Math.max(2028, new Date().getUTCFullYear() + 2)}-01-01`;
 
 const TABLES = [
   "digitalWalletReconciliations", "digitalSaleDetails", "digitalSaleExecutionClaims", "digitalSaleIntentItems",

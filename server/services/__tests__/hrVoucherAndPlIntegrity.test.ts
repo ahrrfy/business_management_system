@@ -999,32 +999,30 @@ describe("Task 1: HR Voucher, ProfitLoss, ActivationGate & Treasury/Shift/Day-Cl
       OWNER,
     );
 
-    // 1. Grant an employee advance + ADVREP-IN + ADVREP-OUT (within earned-to-date capacity)
+    // 1. Grant an employee advance + ADVREP-IN + ADVREP-OUT (within day-1 earned-to-date capacity)
     await openShift(
       { branchId: BRANCH_MAIN, openingBalance: "500000.00", shiftType: "RETAIL" },
       OWNER,
     );
-    await withMonthEndClock(() =>
-      requestAndDisburseEmployeeLoan(
-        OWNER,
-        {
-          employeeId: 10,
-          branchId: BRANCH_MAIN,
-          amount: "80000.00",
-          monthlyDeduction: "80000.00",
-          paymentMethod: "CASH",
-          cashBucket: "DRAWER",
-          clientRequestId: "act-adv-001",
-        },
-        "payroll.advanceGrant",
-      ),
+    await requestAndDisburseEmployeeLoan(
+      OWNER,
+      {
+        employeeId: 10,
+        branchId: BRANCH_MAIN,
+        amount: "20000.00",
+        monthlyDeduction: "20000.00",
+        paymentMethod: "CASH",
+        cashBucket: "DRAWER",
+        clientRequestId: "act-adv-001",
+      },
+      "payroll.advanceGrant",
     );
 
     const advRepReq = await createAdvanceRepaymentRequest(
       {
         employeeId: 10,
         branchId: BRANCH_MAIN,
-        amount: "50000.00",
+        amount: "10000.00",
         paymentMethod: "CASH",
         cashBucket: "TREASURY",
         shiftId: null,
