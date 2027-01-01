@@ -80,6 +80,20 @@ const VALID_PNG_DATA_URL =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 let cashierShiftId = 0;
 
+const CURRENT_PERIOD = baghdadToday().slice(0, 7);
+const [TEST_YEAR, TEST_MONTH] = CURRENT_PERIOD.split("-").map(Number);
+const TEST_MONTH_END = new Date(Date.UTC(TEST_YEAR, TEST_MONTH, 0, 12));
+
+async function withMonthEndClock<T>(fn: () => Promise<T>): Promise<T> {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(TEST_MONTH_END);
+  try {
+    return await fn();
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
 function db() {
   const value = getDb();
   if (!value) throw new Error("DATABASE_URL not set for tests");
@@ -985,7 +999,7 @@ describe("Task 1: HR Voucher, ProfitLoss, ActivationGate & Treasury/Shift/Day-Cl
       OWNER,
     );
 
-    // 1. Grant an employee advance + ADVREP-IN + ADVREP-OUT (within earned-to-date capacity)
+    // 1. Grant an employee advance + ADVREP-IN + ADVREP-OUT (within day-1 earned-to-date capacity)
     await openShift(
       { branchId: BRANCH_MAIN, openingBalance: "500000.00", shiftType: "RETAIL" },
       OWNER,
@@ -995,8 +1009,8 @@ describe("Task 1: HR Voucher, ProfitLoss, ActivationGate & Treasury/Shift/Day-Cl
       {
         employeeId: 10,
         branchId: BRANCH_MAIN,
-        amount: "80000.00",
-        monthlyDeduction: "80000.00",
+        amount: "20000.00",
+        monthlyDeduction: "20000.00",
         paymentMethod: "CASH",
         cashBucket: "DRAWER",
         clientRequestId: "act-adv-001",
@@ -1008,7 +1022,7 @@ describe("Task 1: HR Voucher, ProfitLoss, ActivationGate & Treasury/Shift/Day-Cl
       {
         employeeId: 10,
         branchId: BRANCH_MAIN,
-        amount: "50000.00",
+        amount: "10000.00",
         paymentMethod: "CASH",
         cashBucket: "TREASURY",
         shiftId: null,
@@ -1215,19 +1229,21 @@ describe("Task 1: HR Voucher, ProfitLoss, ActivationGate & Treasury/Shift/Day-Cl
       OWNER,
     );
     const ownerShiftId = Number(ownerShift.shiftId);
-    await requestAndDisburseEmployeeLoan(
-      OWNER,
-      {
-        employeeId: 10,
-        branchId: BRANCH_MAIN,
-        amount: "80000.00",
-        monthlyDeduction: "80000.00",
-        paymentMethod: "CASH",
-        cashBucket: "DRAWER",
-        shiftId: ownerShiftId,
-        clientRequestId: "cls-adv-drawer-001",
-      },
-      "payroll.advanceGrant",
+    await withMonthEndClock(() =>
+      requestAndDisburseEmployeeLoan(
+        OWNER,
+        {
+          employeeId: 10,
+          branchId: BRANCH_MAIN,
+          amount: "80000.00",
+          monthlyDeduction: "80000.00",
+          paymentMethod: "CASH",
+          cashBucket: "DRAWER",
+          shiftId: ownerShiftId,
+          clientRequestId: "cls-adv-drawer-001",
+        },
+        "payroll.advanceGrant",
+      ),
     );
 
     // 2. Repay advance into DRAWER (cashierShiftId) — ADVREP-IN-*
