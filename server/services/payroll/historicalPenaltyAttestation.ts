@@ -146,11 +146,12 @@ async function readSource(tx: Tx, input: HistoricalPenaltySourceInput) {
     fail("حدث دفع الراتب لا يطابق المسير المعتمد.");
   const [receipt] = await tx.select().from(receipts).where(eq(receipts.id, Number(event.receiptId))).for("share");
   const [entry] = await tx.select().from(accountingEntries).where(eq(accountingEntries.id, Number(event.accountingEntryId))).for("share");
+  const evidence = readSalarySettlementEvidence(event.settlementEvidence, event.sourceHash);
+  const expectedPayingBranchId = evidence?.payingBranchId ?? Number(item.branchIdSnapshot);
   if (!receipt || !entry || entry.entryType !== "PAYMENT_OUT" || Number(entry.receiptId) !== Number(receipt.id) ||
-      Number(entry.branchId) !== Number(item.branchIdSnapshot) ||
+      Number(entry.branchId) !== Number(expectedPayingBranchId) ||
       (entry.postingProfile != null && entry.postingProfile !== "PAYMENT_OUT_PAYROLL_NET"))
     fail("سند وقيد دفع الراتب لا يطابقان المصدر.");
-  const evidence = readSalarySettlementEvidence(event.settlementEvidence, event.sourceHash);
   if (!evidence || evidence.kind !== "SALARY_PAYMENT" || evidence.method !== "CASH" ||
       evidence.approvalSnapshotHash !== run.approvalSnapshotHash ||
       !money(evidence.entitlementSettled).eq(money(item.net)))

@@ -3,9 +3,9 @@
   "branch": "session/macos-ui-system",
   "generatedAt": "2026-12-26",
   "totals": {
-    "totalFiles": 1104,
-    "pages": 265,
-    "components": 812,
+    "totalFiles": 1110,
+    "pages": 266,
+    "components": 817,
     "sharedTsx": 7,
     "styleTs": 2,
     "css": 12,
@@ -1958,9 +1958,9 @@
       "archetype": "FinderWorkspace",
       "titleAr": "الموارد البشرية والرواتب والعمولات والأصول الثابتة (الجزء 3/6)",
       "focusAr": "توحيد ملفات الموظفين والأصول (EmployeeDetail / AssetDetail) ونماذج الموظفين (SaveBar) والحضور والرواتب والإجازات والتوظيف وخطط العمولات والأصول.",
-      "fileCount": 16,
+      "fileCount": 17,
       "pageCount": 0,
-      "componentCount": 16,
+      "componentCount": 17,
       "otherCount": 0,
       "detectedGaps": [
         "micro_font_px",
@@ -1968,6 +1968,7 @@
         "raw_html_table"
       ],
       "files": [
+        "client/src/components/hr/BranchTreasuryReadinessTable.tsx",
         "client/src/components/hr/PayrollAccrualOperations.tsx",
         "client/src/components/hr/PayrollHistoricalResolutionBar.tsx",
         "client/src/components/hr/PayrollItemRemediationDialog.tsx",
@@ -4876,7 +4877,7 @@
     },
     {
       "group": "hr",
-      "fileCount": 50,
+      "fileCount": 51,
       "packageIds": [
         "PKG-46",
         "PKG-47",

@@ -257,6 +257,7 @@ export async function assertApprovedTreasuryOutAvailable(
       ...input,
       cashBucket: "TREASURY",
       shiftId: null,
+      redactAvailableInError: input.redactAvailableInError ?? false,
     },
     prelockedSource ? { prelockedSource } : undefined,
   );
@@ -426,6 +427,7 @@ export async function computeTreasuryCashBalance(
 export interface LockedCashSource {
   cashBucket: CashBucket;
   branchId: number;
+  branchName?: string | null;
   shiftId: number | null;
   openingBalance: string | null;
 }
@@ -508,7 +510,7 @@ export async function lockCashSourceForUpdate(
 
   const branch = (
     await tx
-      .select({ id: branches.id })
+      .select({ id: branches.id, name: branches.name })
       .from(branches)
       .where(eq(branches.id, input.branchId))
       .for("update")
@@ -519,6 +521,7 @@ export async function lockCashSourceForUpdate(
   const locked: LockedCashSource = {
     cashBucket: "TREASURY",
     branchId: input.branchId,
+    branchName: branch.name,
     shiftId: null,
     openingBalance: null,
   };
@@ -529,19 +532,32 @@ export async function lockCashSourceForUpdate(
   return locked;
 }
 
+function formatCashBranchTag(
+  cashBucket: CashBucket,
+  branchId: number,
+  branchName?: string | null,
+): string {
+  const trimmed = branchName?.trim();
+  if (trimmed) return ` فرع «${trimmed}» (#${branchId})`;
+  if (cashBucket === "TREASURY") return ` الفرع #${branchId}`;
+  return "";
+}
+
 function insufficientCash(
   input: CashOutAvailabilityInput,
   available: Decimal,
   requested: Decimal,
+  branchName?: string | null,
 ): never {
   const source = input.cashBucket === "DRAWER" ? "الدرج" : "الخزينة";
+  const branchTag = formatCashBranchTag(input.cashBucket, input.branchId, branchName);
   // حجب رصيد الدرج المتاح افتراضياً لمنع كشف النقد المتوقع قبل الإغلاق الأعمى ما لم يطلب المستدعي إظهاره صراحةً لدور مخوّل.
   const redacted = input.redactAvailableInError !== false;
   throw new TRPCError({
     code: "PRECONDITION_FAILED",
     message: redacted
-      ? `${input.operation} مرفوض: رصيد ${source} غير كافٍ لتغطية المبلغ المطلوب ${requested.toFixed(2)} د.ع. لا يجوز تسجيل صرف نقدي غير ممول.`
-      : `${input.operation} مرفوض: رصيد ${source} المتاح ` +
+      ? `${input.operation} مرفوض: رصيد ${source}${branchTag} غير كافٍ لتغطية المبلغ المطلوب ${requested.toFixed(2)} د.ع. لا يجوز تسجيل صرف نقدي غير ممول.`
+      : `${input.operation} مرفوض: رصيد ${source}${branchTag} المتاح ` +
         `${available.toFixed(2)} د.ع أقل من المطلوب ${requested.toFixed(2)} د.ع. ` +
         "لا يجوز تسجيل صرف نقدي غير ممول.",
     cause: {
@@ -549,6 +565,7 @@ function insufficientCash(
         cashBucket: input.cashBucket,
         shiftId: input.shiftId ?? null,
         branchId: input.branchId,
+        branchName: branchName?.trim() || null,
         available: redacted ? null : available.toFixed(2),
         requested: requested.toFixed(2),
       },
@@ -604,7 +621,7 @@ export async function assertCashOutAvailable(
   }
 
   if (requested.gt(available)) {
-    insufficientCash(input, available, requested);
+    insufficientCash(input, available, requested, source.branchName);
   }
 
   return {

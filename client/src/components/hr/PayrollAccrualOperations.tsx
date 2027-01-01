@@ -223,9 +223,23 @@ export function PayrollAccrualOperations({
                       ? me.data.name
                       : null) ||
                     (event?.createdBy != null ? `USER-${event.createdBy}` : "—");
+                  const payingBranchId =
+                    (payment as { payingBranchId?: number | null }).payingBranchId ??
+                    (event?.branchIdSnapshot != null ? Number(event.branchIdSnapshot) : null);
+                  const empBranchId =
+                    (payment as { employeeBranchId?: number | null }).employeeBranchId ?? null;
+                  const isCentralInterbranch =
+                    payingBranchId != null && empBranchId != null && payingBranchId !== empBranchId;
                   return <tr key={payment.eventId} className="border-t">
                     <td className="p-2"><div className="tabular-nums" dir="ltr">EV-{payment.eventId}</div><div className="text-muted-foreground tabular-nums" dir="ltr">{payment.receiptId != null ? `REC-${payment.receiptId}` : "—"}</div></td>
-                    <td className="p-2">{payment.employeeId ? (employeeName.get(Number(payment.employeeId)) ?? `موظف #${payment.employeeId}`) : "—"}</td>
+                    <td className="p-2">
+                      <div>{payment.employeeId ? (employeeName.get(Number(payment.employeeId)) ?? `موظف #${payment.employeeId}`) : "—"}</div>
+                      {isCentralInterbranch && (
+                        <span className="mt-0.5 inline-flex rounded bg-primary/10 px-1.5 py-0.5 text-2xs text-primary">
+                          صرف مركزي: {branchName.get(payingBranchId) ?? `فرع #${payingBranchId}`}
+                        </span>
+                      )}
+                    </td>
                     <td className="p-2 tabular-nums" dir="ltr">{iqd(payment.amount)} د.ع</td>
                     <td className="p-2"><div>{paymentMethodProse(payment.paymentMethod)}</div><div className="text-muted-foreground" dir="ltr">{payment.referenceNumber || "—"}</div></td>
                     <td className="p-2 tabular-nums" dir="ltr">{payment.paymentDate ? fmtDate(payment.paymentDate) : "—"}</td>
@@ -309,6 +323,16 @@ export function PayrollAccrualOperations({
                       <Button size="sm" variant="outline" className="text-destructive" disabled={!independent} onClick={() => setAction({ type: "REJECT", request })}><X className="size-3.5" /> رفض</Button>
                     </>}
                     {request.status === "APPROVED" && <Button size="sm" disabled={!independent} onClick={() => setAction({ type: "PAY", request })}><Wallet className="size-3.5" /> دفع</Button>}
+                    {request.status === "PAID" && request.receiptId != null && (
+                      <>
+                        <Button size="sm" variant="outline" type="button" onClick={() => void printVoucher(Number(request.receiptId), null, "thermal")}>
+                          <Printer className="size-3.5" /> 80مم
+                        </Button>
+                        <Button size="sm" variant="outline" type="button" onClick={() => void printVoucher(Number(request.receiptId), null, "a4")}>
+                          <Printer className="size-3.5" /> A4
+                        </Button>
+                      </>
+                    )}
                     {request.status === "PAID" && <Button size="sm" variant="outline" disabled={!canReturn} onClick={() => setAction({ type: "RETURN", request })}><RotateCcw className="size-3.5" /> إعادة</Button>}
                   </div></td>
                 </tr>;
@@ -379,7 +403,21 @@ export function PayrollRemittanceRequestPanel() {
             <td className="p-2">{branchName.get(Number(request.payingBranchId)) ?? `فرع #${request.payingBranchId}`}</td>
             <td className="p-2 tabular-nums" dir="ltr">{iqd(request.requestedAmount)} د.ع</td>
             <td className="p-2 text-center"><Badge status={request.status} remittance /></td>
-            <td className="p-2 text-center"><RemittanceDocumentLink value={request.supportingDocumentUrl} /></td>
+            <td className="p-2 text-center">
+              <div className="flex items-center justify-center gap-1">
+                <RemittanceDocumentLink value={request.supportingDocumentUrl} />
+                {request.status === "PAID" && request.receiptId != null && (
+                  <>
+                    <Button size="sm" variant="outline" type="button" onClick={() => void printVoucher(Number(request.receiptId), null, "thermal")}>
+                      <Printer className="size-3.5" /> 80مم
+                    </Button>
+                    <Button size="sm" variant="outline" type="button" onClick={() => void printVoucher(Number(request.receiptId), null, "a4")}>
+                      <Printer className="size-3.5" /> A4
+                    </Button>
+                  </>
+                )}
+              </div>
+            </td>
           </tr>)}
           {!remittancesQ.isLoading && (remittancesQ.data ?? []).length === 0 && <tr><td colSpan={6} className="p-5 text-center text-muted-foreground">لا طلبات تحويل لفرعك.</td></tr>}
         </tbody></table>

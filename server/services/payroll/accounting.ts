@@ -166,6 +166,75 @@ export function payrollInterbranchAdvancePosting(
   };
 }
 
+export async function postPayrollSalaryInterbranchTransferTx(
+  tx: Tx,
+  input: {
+    fromBranchId: number;
+    toBranchId: number;
+    amount: Decimal;
+    dedupeSuffix: string;
+    occurredAt: Date;
+    actorUserId: number;
+    notes: string;
+  },
+): Promise<void> {
+  const transferAmount = round2(input.amount);
+  if (!transferAmount.gt(0) || input.fromBranchId === input.toBranchId) {
+    return;
+  }
+  const outSource = sourceComponents(
+    { ACCRUED_SALARY: transferAmount },
+    { INTERBRANCH_CLEARING: transferAmount },
+  );
+  await postEntry(tx, {
+    entryType: "ADJUST",
+    branchId: input.fromBranchId,
+    receiptId: null,
+    amount: transferAmount,
+    revenue: money(0),
+    cost: money(0),
+    profit: money(0),
+    entryDate: input.occurredAt,
+    dedupeKey: `PAYROLL:IB-SAL-OUT:${input.dedupeSuffix}`,
+    notes: `${input.notes} (نقل التزام الراتب من الفرع #${input.fromBranchId} إلى فرع الصرف #${input.toBranchId})`,
+    createdBy: input.actorUserId,
+    paymentMethod: null,
+    postingIntent: createPostingIntent(
+      "ADJUST_PAYROLL_SALARY_INTERBRANCH_OUT",
+      "ADJUST",
+      signedPostingLines("ACCRUED_SALARY", "INTERBRANCH_CLEARING", transferAmount),
+      outSource,
+    ),
+    postingSourceComponents: outSource,
+  });
+
+  const inSource = sourceComponents(
+    { INTERBRANCH_CLEARING: transferAmount },
+    { ACCRUED_SALARY: transferAmount },
+  );
+  await postEntry(tx, {
+    entryType: "ADJUST",
+    branchId: input.toBranchId,
+    receiptId: null,
+    amount: transferAmount,
+    revenue: money(0),
+    cost: money(0),
+    profit: money(0),
+    entryDate: input.occurredAt,
+    dedupeKey: `PAYROLL:IB-SAL-IN:${input.dedupeSuffix}`,
+    notes: `${input.notes} (استلام التزام راتب الفرع #${input.fromBranchId} للتسديد من الفرع #${input.toBranchId})`,
+    createdBy: input.actorUserId,
+    paymentMethod: null,
+    postingIntent: createPostingIntent(
+      "ADJUST_PAYROLL_SALARY_INTERBRANCH_IN",
+      "ADJUST",
+      signedPostingLines("INTERBRANCH_CLEARING", "ACCRUED_SALARY", transferAmount),
+      inSource,
+    ),
+    postingSourceComponents: inSource,
+  });
+}
+
 export function payrollSettlementPosting(input: {
   kind: "SALARY" | "INCOME_TAX" | "SOCIAL_SECURITY";
   direction: "OUT" | "IN";

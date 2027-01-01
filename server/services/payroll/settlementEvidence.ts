@@ -24,6 +24,7 @@ const salaryEvidence = z
     runId: z.number().int().positive(),
     employeeId: z.number().int().positive(),
     branchId: z.number().int().positive(),
+    payingBranchId: z.number().int().positive().optional(),
     revisionNo: z.number().int().nonnegative(),
     approvalSnapshotHash: z.string(),
     entitlementSettled: amount,
@@ -72,13 +73,14 @@ export function assertSalaryReceiptEvidence(
       : evidence.method === "CARD"
         ? evidence.referenceNumber
         : null;
+  const expectedPayingBranchId = evidence.payingBranchId ?? evidence.branchId;
   if (
     evidence.sourceKey !== event.sourceKey ||
     evidence.kind !== event.eventKind ||
     evidence.runId !== event.runId ||
     evidence.obligationId !== event.obligationId ||
     evidence.revisionNo !== event.revisionNo ||
-    evidence.branchId !== event.branchIdSnapshot ||
+    expectedPayingBranchId !== event.branchIdSnapshot ||
     toDateStr(event.occurredAt) !== evidence.paymentYmd ||
     (obligation != null &&
       (evidence.obligationId !== obligation.id ||
@@ -86,11 +88,11 @@ export function assertSalaryReceiptEvidence(
         evidence.employeeId !== obligation.employeeId ||
         evidence.branchId !== obligation.branchIdSnapshot)) ||
     (actual.isZero()
-      ? event.receiptId != null || receipt != null
+      ? event.receiptId != null || receipt != null || evidence.payingBranchId != null
       : !receipt ||
         event.receiptId !== receipt.id ||
         !actual.eq(receipt.amount) ||
-        receipt.branchId !== evidence.branchId ||
+        receipt.branchId !== expectedPayingBranchId ||
         receipt.direction !==
           (evidence.kind === "SALARY_PAYMENT" ? "OUT" : "IN") ||
         receipt.paymentMethod !== evidence.method ||
@@ -164,7 +166,10 @@ export function readSalarySettlementEvidence(
       (evidence.method === "CASH" ? "IQD_250_HALF_UP_V1" : "EXACT_V1") ||
     (evidence.method !== "CASH" &&
       (evidence.cashBucket != null || evidence.shiftId != null)) ||
-    (evidence.cashBucket !== "DRAWER" && evidence.shiftId != null)
+    (evidence.cashBucket !== "DRAWER" && evidence.shiftId != null) ||
+    (evidence.payingBranchId != null &&
+      (evidence.payingBranchId === evidence.branchId ||
+        money(evidence.actualPayout).isZero()))
   )
     return fail();
   const posting = payrollSettlementPosting({

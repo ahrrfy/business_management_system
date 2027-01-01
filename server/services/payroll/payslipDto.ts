@@ -329,9 +329,7 @@ export async function buildPayslipDtosForRunTx(
       row.obligation.itemId == null ||
       row.obligation.kind !== "SALARY_NET" ||
       row.obligation.status !== "SETTLED" ||
-      !money(row.obligation.remainingAmount).isZero() ||
-      Number(row.obligation.branchIdSnapshot) !==
-        Number(row.event.branchIdSnapshot)
+      !money(row.obligation.remainingAmount).isZero()
     ) {
       continue;
     }
@@ -350,6 +348,12 @@ export async function buildPayslipDtosForRunTx(
         reversed: false,
       });
     } catch {
+      continue;
+    }
+
+    const expectedEventBranchId =
+      evidence?.payingBranchId ?? Number(row.obligation.branchIdSnapshot);
+    if (Number(row.event.branchIdSnapshot) !== Number(expectedEventBranchId)) {
       continue;
     }
 
