@@ -5,6 +5,7 @@ import { and, eq } from "drizzle-orm";
 import { branches, channelIntegrations } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { decryptSecret, encryptSecret, isCryptoReady, maskSecret } from "./cryptoService";
+import { GRAPH_VERSION } from "./whatsapp/graph";
 import { withTx } from "./tx";
 
 /**
@@ -23,10 +24,20 @@ import { withTx } from "./tx";
  */
 
 export type IntegrationChannel = "WHATSAPP" | "INSTAGRAM" | "STORE";
+export type WaChannelSlot = "DEFAULT" | "STORE_OPS" | "FEEDBACK_FINANCE";
+
+export function normalizeChannelSlot(
+  channel: IntegrationChannel,
+  slot?: WaChannelSlot | null,
+): WaChannelSlot {
+  if (channel !== "WHATSAPP") return "DEFAULT";
+  return slot ?? "DEFAULT";
+}
 
 export interface UpsertIntegrationInput {
   branchId: number;
   channel: IntegrationChannel;
+  channelSlot?: WaChannelSlot;
   displayName?: string | null;
   phoneNumberId?: string | null;
   /** مُعرّف حِساب واتساب الأَعمال (WABA ID) — لِـWhatsApp فَقط، مَعلومة لا secret. لازِم لِمَزامَنة
@@ -44,6 +55,7 @@ export interface IntegrationDisplay {
   branchId: number;
   branchName: string | null;
   channel: IntegrationChannel;
+  channelSlot: WaChannelSlot;
   displayName: string | null;
   phoneNumberId: string | null;
   /** مَعلومة لا secret ⇒ نَصّ عاديّ (بِخِلاف verifyToken/appSecret/accessToken أَدناه). */
@@ -92,6 +104,7 @@ export async function listIntegrations(branchId?: number): Promise<IntegrationDi
       branchId: channelIntegrations.branchId,
       branchName: branches.name,
       channel: channelIntegrations.channel,
+      channelSlot: channelIntegrations.channelSlot,
       displayName: channelIntegrations.displayName,
       phoneNumberId: channelIntegrations.phoneNumberId,
       wabaId: channelIntegrations.wabaId,
@@ -105,12 +118,13 @@ export async function listIntegrations(branchId?: number): Promise<IntegrationDi
     .from(channelIntegrations)
     .leftJoin(branches, eq(channelIntegrations.branchId, branches.id))
     .where(branchId != null ? eq(channelIntegrations.branchId, branchId) : undefined)
-    .orderBy(channelIntegrations.branchId, channelIntegrations.channel);
+    .orderBy(channelIntegrations.branchId, channelIntegrations.channel, channelIntegrations.channelSlot);
   return Promise.all(rows.map(async (r): Promise<IntegrationDisplay> => ({
     id: Number(r.id),
     branchId: Number(r.branchId),
     branchName: r.branchName,
     channel: r.channel as IntegrationChannel,
+    channelSlot: (r.channelSlot ?? "DEFAULT") as WaChannelSlot,
     displayName: r.displayName,
     phoneNumberId: r.phoneNumberId,
     wabaId: r.wabaId,
@@ -144,6 +158,7 @@ export async function upsertIntegration(input: UpsertIntegrationInput): Promise<
     });
   }
   return withTx(async (tx) => {
+    const slot = normalizeChannelSlot(input.channel, input.channelSlot);
     const existing = (
       await tx
         .select({ id: channelIntegrations.id })
@@ -151,6 +166,7 @@ export async function upsertIntegration(input: UpsertIntegrationInput): Promise<
         .where(and(
           eq(channelIntegrations.branchId, input.branchId),
           eq(channelIntegrations.channel, input.channel),
+          eq(channelIntegrations.channelSlot, slot),
         ))
         .limit(1)
     )[0];
@@ -178,6 +194,7 @@ export async function upsertIntegration(input: UpsertIntegrationInput): Promise<
     const res = await tx.insert(channelIntegrations).values({
       branchId: input.branchId,
       channel: input.channel,
+      channelSlot: slot,
       displayName: input.displayName ?? null,
       phoneNumberId: input.phoneNumberId ?? null,
       wabaId: input.wabaId ?? null,
@@ -345,8 +362,8 @@ export async function verifyIntegration(integrationId: number): Promise<VerifyRe
 async function verifyWhatsAppConnection(phoneNumberId: string | null, accessToken: string | null): Promise<VerifyResult> {
   if (!phoneNumberId) return { ok: false, message: "phoneNumberId مَطلوب" };
   if (!accessToken) return { ok: false, message: "accessToken مَطلوب" };
-  // Meta Graph API v18 — مَوارد phone number.
-  const url = `https://graph.facebook.com/v18.0/${encodeURIComponent(phoneNumberId)}?fields=display_phone_number,verified_name`;
+  // Meta Graph API v22.0 — مَوارد phone number.
+  const url = `https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(phoneNumberId)}?fields=display_phone_number,verified_name,quality_rating`;
   const res = await fetch(url, {
     method: "GET",
     headers: { Authorization: `Bearer ${accessToken}` },
@@ -372,7 +389,7 @@ async function verifyWhatsAppConnection(phoneNumberId: string | null, accessToke
 async function verifyInstagramConnection(accessToken: string | null): Promise<VerifyResult> {
   if (!accessToken) return { ok: false, message: "accessToken مَطلوب" };
   // تمرير التوكن في ترويسة Authorization بدل URL query string لمنع تسريبه في السجلات (EDGE-12).
-  const url = "https://graph.facebook.com/v18.0/me?fields=id,name";
+  const url = `https://graph.facebook.com/${GRAPH_VERSION}/me?fields=id,name`;
   const res = await fetch(url, {
     method: "GET",
     headers: { Authorization: `Bearer ${accessToken}` },
@@ -466,7 +483,7 @@ export async function sendInstagramDirectMessage(
       }),
     });
   }
-  const res = await fetch("https://graph.facebook.com/v18.0/me/messages", {
+  const res = await fetch(`https://graph.facebook.com/${GRAPH_VERSION}/me/messages`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${accessToken}`,

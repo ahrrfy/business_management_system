@@ -27,6 +27,11 @@ import {
 } from "./shipments";
 import { allocateProportionally } from "./remittance";
 import { verifyOrderDeliveryOtp } from "../onlineOrderService";
+import {
+  schedulePostDeliveryFeedbackForCourierInvoice,
+  schedulePostDeliveryFeedbackForOnlineOrder,
+  schedulePostDeliveryFeedbackForWorkOrder,
+} from "../whatsapp";
 import Decimal from "decimal.js";
 import {
   assignedGoodsCodDue,
@@ -998,6 +1003,7 @@ export async function confirmCourierDelivery(
       },
       { branchId: Number(inv.branchId) },
     );
+    void schedulePostDeliveryFeedbackForOnlineOrder(Number(order.id), "COURIER");
     return ret;
   });
 }
@@ -2642,6 +2648,16 @@ export async function confirmConsignmentDelivery(
         },
         { branchId: Number(cn.branchId) },
       );
+      if (cn.sourceType === "ONLINE_ORDER" && cn.sourceId != null) {
+        void schedulePostDeliveryFeedbackForOnlineOrder(Number(cn.sourceId), "COURIER");
+      } else if (cn.sourceType === "WORK_ORDER" && cn.sourceId != null) {
+        void schedulePostDeliveryFeedbackForWorkOrder(Number(cn.sourceId));
+      } else if (cn.invoiceId != null) {
+        void schedulePostDeliveryFeedbackForCourierInvoice(
+          Number(cn.invoiceId),
+          Number(cn.branchId),
+        );
+      }
     });
 
     return {

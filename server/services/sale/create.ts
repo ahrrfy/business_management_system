@@ -98,7 +98,11 @@ import {
 } from "../pricing";
 import { type Actor, requireDb, withTx } from "../tx";
 import type { Tx } from "../../db";
-import { flowNotify } from "../whatsapp";
+import {
+  flowNotify,
+  normalizeIraqiWhatsAppPhone,
+  schedulePostDeliveryFeedbackForInvoice,
+} from "../whatsapp";
 import { readOpeningWindowState } from "../openingModeService";
 import { classifyGiftPosting } from "./giftPosting";
 import { mixedAwarePaymentMethod } from "./payment";
@@ -3899,6 +3903,23 @@ export async function createSale(
     );
   }
 
+  // استبيان ما بعد الاستلام لعملاء كاشير الاستقبال والتجزئة المسجّلين فقط (يُستثنى العميل النقدي
+  // customerId === null وتُستثنى فواتير التوصيل المؤجّل حتى يُؤكَّد تسليم المندوب).
+  if (
+    input.customerId != null &&
+    input.sourceType === "POS" &&
+    !input.delivery &&
+    !input.externalDeliveryContext
+  ) {
+    void schedulePostDeliveryFeedbackForInvoice({
+      invoiceId: result.invoiceId,
+      branchId: input.branchId,
+      customerId: input.customerId,
+      invoiceNumber: result.invoiceNumber,
+      deliveryMode: "POS_DIRECT",
+    });
+  }
+
   return result;
 }
 
@@ -3917,11 +3938,13 @@ export async function notifySaleCustomerAfterCommit(
       .where(eq(customers.id, input.customerId))
       .limit(1)
   )[0];
-  if (!cust?.phone) return;
+  const normalizedPhone = normalizeIraqiWhatsAppPhone(cust?.phone);
+  if (!cust || !normalizedPhone) return;
   await flowNotify({
     flowKey: "flowPurchaseThanks",
     branchId: input.branchId,
-    toPhoneE164: cust.phone,
+    channelSlot: "STORE_OPS",
+    toPhoneE164: normalizedPhone,
     customerId: input.customerId,
     templateName: "purchase_thanks",
     bodyParams: [cust.name, result.invoiceNumber],

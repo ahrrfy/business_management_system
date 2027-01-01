@@ -40,6 +40,7 @@ import { syncBroadcastRecipientFromOutbox } from "./broadcastDispatch";
 import { resolveWaSender } from "./contactResolver";
 import { baghdadYmdCompact, checkAutomationGate, getWaHubSettings, isOutsideBusinessHours } from "./flowNotify";
 import { enqueueAndDispatch, enqueueOutbox } from "./outboxService";
+import { handlePostDeliveryFeedbackInbound } from "./postDeliveryFeedbackService";
 
 // ── أشكال حمولة Cloud API (تفكيك متسامح — أي حقل غائب لا يرمي) ──────────────────────────────
 
@@ -532,7 +533,17 @@ async function processInboundMessages(value: WaWebhookValue, branchId: number): 
       // بنك جهات الاتصال (S3، ٢٣/٧/٢٦): كلمة إلغاء اشتراك في الوارد ⇒ waConsent='OPTED_OUT' على
       // العميل المربوط. الدالة محميّة بذاتها (try/catch داخلي) — لا حاجة لغلافٍ هنا.
       await maybeCaptureOptOut(linkedCustomerId, desc.body);
-      await maybeCaptureCsatReply({ conversationId: conv.id, branchId, customerId: linkedCustomerId, messageBody: desc.body });
+      const feedbackHandled = await handlePostDeliveryFeedbackInbound({
+        conversationId: conv.id,
+        branchId,
+        fromPhoneRaw: from,
+        customerId: linkedCustomerId,
+        messageBody: desc.body,
+        buttonId: msg.interactive?.button_reply?.id ?? msg.interactive?.list_reply?.id ?? null,
+      });
+      if (!feedbackHandled) {
+        await maybeCaptureCsatReply({ conversationId: conv.id, branchId, customerId: linkedCustomerId, messageBody: desc.body });
+      }
       await maybeApplyInboundTriage({ conversationId: conv.id, branchId, messageBody: desc.body });
 
       // الأتمتة الخلفية (T4.2): الردّ الآلي (ترحيب/خارج الدوام) + التقاط تقييم CSAT — كلّها خلف

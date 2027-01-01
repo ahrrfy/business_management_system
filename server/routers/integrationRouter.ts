@@ -22,6 +22,7 @@ import {
 import { withTx } from "../services/tx";
 
 const channelEnum = z.enum(["WHATSAPP", "INSTAGRAM", "STORE"]);
+const channelSlotEnum = z.enum(["DEFAULT", "STORE_OPS", "FEEDBACK_FINANCE"]);
 const templateCategoryEnum = z.enum(["MARKETING", "UTILITY", "AUTHENTICATION"]);
 const templateStatusEnum = z.enum(["PENDING", "APPROVED", "REJECTED", "PAUSED", "DISABLED"]);
 
@@ -43,6 +44,14 @@ const waHubSettingsUpdateSchema = z.object({
   flowConsignmentWithdraw: z.boolean().optional(),
   flowReservationNearExpiry: z.boolean().optional(),
   csatOnResolve: z.boolean().optional(),
+  flowStoreOrderReceived: z.boolean().optional(),
+  flowStoreOrderConfirmed: z.boolean().optional(),
+  flowPostDeliveryFeedback: z.boolean().optional(),
+  feedbackIncludeDirectPosSales: z.boolean().optional(),
+  feedbackDelayHours: z.number().int().min(1).max(168).optional(),
+  feedbackCooldownDays: z.number().int().min(0).max(90).optional(),
+  feedbackQuietHoursEnabled: z.boolean().optional(),
+  feedbackHappyThankYouReply: z.string().max(2000).nullable().optional(),
   killSwitch: z.boolean().optional(),
 });
 
@@ -66,6 +75,14 @@ const WA_HUB_DEFAULTS = {
   flowConsignmentWithdraw: false,
   flowReservationNearExpiry: false,
   csatOnResolve: false,
+  flowStoreOrderReceived: false,
+  flowStoreOrderConfirmed: false,
+  flowPostDeliveryFeedback: false,
+  feedbackIncludeDirectPosSales: false,
+  feedbackDelayHours: 24,
+  feedbackCooldownDays: 14,
+  feedbackQuietHoursEnabled: true,
+  feedbackHappyThankYouReply: null as string | null,
   killSwitch: false,
   updatedBy: null as number | null,
   createdAt: null as Date | null,
@@ -100,6 +117,7 @@ export const integrationRouter = router({
     .input(z.object({
       branchId: z.number().int().positive(),
       channel: channelEnum,
+      channelSlot: channelSlotEnum.optional(),
       displayName: z.string().max(120).nullable().optional(),
       phoneNumberId: z.string().max(80).nullable().optional(),
       wabaId: z.string().max(80).nullable().optional(),
@@ -121,6 +139,7 @@ export const integrationRouter = router({
         newValue: {
           branchId: input.branchId,
           channel: input.channel,
+          channelSlot: input.channelSlot ?? "DEFAULT",
           changed: {
             displayName: input.displayName !== undefined,
             phoneNumberId: input.phoneNumberId !== undefined,

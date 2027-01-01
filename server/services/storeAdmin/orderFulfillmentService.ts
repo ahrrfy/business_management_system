@@ -47,6 +47,10 @@ import { getDb, type DB, type Tx } from "../../db";
 import { baghdadDayRangeUtc, baghdadToday, baghdadTodayUtcRange } from "../businessDay";
 import { money, round2 } from "../money";
 import { withTx, type MaybeScopedActor } from "../tx";
+import {
+  notifyStoreOrderConfirmedAndPreparing,
+  schedulePostDeliveryFeedbackForOnlineOrder,
+} from "../whatsapp";
 import { canCrossBranches } from "../../lib/branchAuthority";
 import { inventoryProductImageUrl, orderCustomizationAssetUrl } from "../../imageRoute";
 import { onlineOrderLabelToken } from "../barcodeService";
@@ -839,7 +843,7 @@ export async function setOnlineOrderStatus(
   input: { id: number; status: OnlineOrderStatus; scopedBranchId: number | null; cancelReason?: string | null },
   _actorUserId: number
 ): Promise<{ id: number; from: string; to: OnlineOrderStatus }> {
-  return withTx(async (tx) => {
+  const result = await withTx(async (tx) => {
     const order = (
       await tx.select().from(onlineOrders).where(eq(onlineOrders.id, input.id)).for("update").limit(1)
     )[0];
@@ -1015,6 +1019,14 @@ export async function setOnlineOrderStatus(
       cause: error,
     });
   });
+  if (result.from !== result.to) {
+    if (result.to === "CONFIRMED") {
+      void notifyStoreOrderConfirmedAndPreparing(result.id);
+    } else if (result.to === "DELIVERED") {
+      void schedulePostDeliveryFeedbackForOnlineOrder(result.id);
+    }
+  }
+  return result;
 }
 
 /** Canonical persisted frame, independent of query ordering and view-only timestamps. */

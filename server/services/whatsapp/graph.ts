@@ -4,9 +4,8 @@
  * (قابل لإعادة المحاولة/دائم) مسؤولية sendService.classifyGraphError.
  */
 
-/** إصدار Graph API المثبَّت — لا تُرفَع بلا قرار مالك صريح (مطابقة verifyWhatsAppConnection القائمة
- *  في integrationService.ts، v18.0 أيضاً). */
-export const GRAPH_VERSION = "v18.0";
+/** إصدار Graph API المثبَّت — مُرقّى إلى v22.0 (مطابق لتوثيق Meta Cloud API الرسمي وintegrationService). */
+export const GRAPH_VERSION = "v22.0";
 
 /** الحدّ الأدنى من بيانات التكامل اللازمة لضرب Graph API — حياديّة عن شكل channelIntegrations الكامل
  *  (فكّ التشفير مسؤولية المستدعي — outboxService.getActiveWaIntegration). */
