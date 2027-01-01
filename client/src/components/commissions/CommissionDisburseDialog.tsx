@@ -62,6 +62,7 @@ export function CommissionDisburseDialog({
   const [requestKey, setRequestKey] = useState(() => crypto.randomUUID());
   const [singleRailCashState, setSingleRailCashState] = useState<EmployeeLiveCashState>({
     insufficient: false,
+    isLoading: false,
     available: null,
     after: null,
     deficit: null,
@@ -96,6 +97,13 @@ export function CommissionDisburseDialog({
     const initialRail = createInitialEmployeePaymentRailValue(ctx.isOwner);
     setRail(initialRail);
     setNote("");
+    setSingleRailCashState({
+      insufficient: false,
+      isLoading: false,
+      available: null,
+      after: null,
+      deficit: null,
+    });
     setRequestKey(crypto.randomUUID());
     setSelectedLineIds(ctx.unpaidPositiveLines.map((l) => Number(l.id)));
     if (initialRail.paymentMethod === "CASH" && initialRail.cashBucket === "DRAWER") {
@@ -223,7 +231,8 @@ export function CommissionDisburseDialog({
     : true;
   const cashBlocked = isAutoSplitTreasury
     ? allTreasuryQ.isLoading || autoSplitReadiness.blocked
-    : rail.paymentMethod === "CASH" && singleRailCashState.insufficient;
+    : rail.paymentMethod === "CASH" &&
+      (singleRailCashState.insufficient || singleRailCashState.isLoading);
   const canSubmit =
     !disburse.isPending &&
     selectedLines.length > 0 &&

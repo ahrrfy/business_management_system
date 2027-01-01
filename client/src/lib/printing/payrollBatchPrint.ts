@@ -24,56 +24,77 @@ export interface PayrollBatchDisbursementPrintInput {
   rows: PayrollBatchPrintRow[];
 }
 
-export function buildPayrollBatchThermalDoc(
+function resolveFundingLabel(
   input: PayrollBatchDisbursementPrintInput,
-): PrintDoc {
+  includeClearingNote: boolean,
+): string {
+  if (input.payingBranchName) {
+    return includeClearingNote
+      ? `صرف مركزي من ${input.payingBranchName} (تسوية بين الفروع)`
+      : `صرف مركزي من ${input.payingBranchName}`;
+  }
+  if (input.cashBucket === "DRAWER") return "درج الوردية المفتوحة";
+  return "خزينة كل فرع على حدة";
+}
+
+function summarizePayrollBatch(input: PayrollBatchDisbursementPrintInput) {
   let entitlementSum = D(0);
   let payoutSum = D(0);
-  const receiptCount = input.rows.filter((r) => r.receiptId != null).length;
+  let receiptCount = 0;
 
-  const tableRows = input.rows.map((row) => {
+  const normalized = input.rows.map((row) => {
     const ent = round2(D(row.entitlementAmount));
     const paid = round2(D(row.actualPayout));
     entitlementSum = entitlementSum.plus(ent);
     payoutSum = payoutSum.plus(paid);
-    return [
-      `${row.employeeName} (${row.branchName})`,
-      row.receiptId != null ? `REC-${row.receiptId}` : "تقريب صفري",
-      `${fmt(paid.toFixed(2))}`,
-    ];
+    if (row.receiptId != null) receiptCount += 1;
+    return { row, ent, paid };
   });
 
-  const totalPayoutFixed = round2(payoutSum).toFixed(2);
   const totalEntFixed = round2(entitlementSum).toFixed(2);
+  const totalPayoutFixed = round2(payoutSum).toFixed(2);
   const diff = round2(payoutSum.minus(entitlementSum));
-  const methodLabel = paymentMethodProse(input.paymentMethod);
-  const fundingLabel = input.payingBranchName
-    ? `صرف مركزي من ${input.payingBranchName}`
-    : input.cashBucket === "DRAWER"
-      ? "درج الوردية المفتوحة"
-      : "خزينة كل فرع على حدة";
+  const diffLabel = `${diff.gt(0) ? "+" : ""}${fmt(diff.toFixed(2))} د.ع`;
+
+  return {
+    normalized,
+    receiptCount,
+    payoutSum,
+    totalEntFixed,
+    totalPayoutFixed,
+    diff,
+    diffLabel,
+  };
+}
+
+export function buildPayrollBatchThermalDoc(
+  input: PayrollBatchDisbursementPrintInput,
+): PrintDoc {
+  const s = summarizePayrollBatch(input);
+  const tableRows = s.normalized.map(({ row, paid }) => [
+    `${row.employeeName} (${row.branchName})`,
+    row.receiptId != null ? `REC-${row.receiptId}` : "تقريب صفري",
+    fmt(paid.toFixed(2)),
+  ]);
 
   const meta: string[] = [
     `المسيّر: PR-${input.runId} (${input.period})`,
     `تاريخ الصرف: ${input.paymentDate}`,
-    `طريقة الصرف: ${methodLabel}`,
-    `نمط التمويل: ${fundingLabel}`,
-    `عدد الموظفين: ${input.rows.length} (السندات: ${receiptCount})`,
+    `طريقة الصرف: ${paymentMethodProse(input.paymentMethod)}`,
+    `نمط التمويل: ${resolveFundingLabel(input, false)}`,
+    `عدد الموظفين: ${input.rows.length} (السندات: ${s.receiptCount})`,
   ];
   if (input.actorName) meta.push(`المنفّذ: ${input.actorName}`);
 
   const totals: Array<{ label: string; value: string; emphasize?: boolean }> = [
-    { label: "إجمالي الاستحقاق", value: `${fmt(totalEntFixed)} د.ع` },
-    { label: "المصروف الفعلي (د.ع)", value: `${fmt(totalPayoutFixed)} د.ع`, emphasize: true },
+    { label: "إجمالي الاستحقاق", value: `${fmt(s.totalEntFixed)} د.ع` },
+    { label: "المصروف الفعلي (د.ع)", value: `${fmt(s.totalPayoutFixed)} د.ع`, emphasize: true },
   ];
-  if (!diff.isZero()) {
-    totals.push({
-      label: "صافي فرق التقريب",
-      value: `${diff.gt(0) ? "+" : ""}${fmt(diff.toFixed(2))} د.ع`,
-    });
+  if (!s.diff.isZero()) {
+    totals.push({ label: "صافي فرق التقريب", value: s.diffLabel });
   }
-  if (payoutSum.gt(0)) {
-    totals.push({ label: "تفقيط المصروف", value: formatArabicMoneyWords(totalPayoutFixed) });
+  if (s.payoutSum.gt(0)) {
+    totals.push({ label: "تفقيط المصروف", value: formatArabicMoneyWords(s.totalPayoutFixed) });
   }
 
   return {
@@ -85,11 +106,11 @@ export function buildPayrollBatchThermalDoc(
     rows: tableRows,
     totals,
     barcodeSet: {
-      qrPayload: `PR-BATCH:${input.runId}|P:${input.period}|N:${input.rows.length}|T:${totalPayoutFixed}`,
+      qrPayload: `PR-BATCH:${input.runId}|P:${input.period}|N:${input.rows.length}|T:${s.totalPayoutFixed}`,
       barcode128: `PR-${input.runId}`,
       displayLabel: `دفعة رواتب PR-${input.runId}`,
     },
-    footer: "سند صرف دفعة رواتب معتمد — تتوفر السندات الفردية في سجل دفعات المسيّر.",
+    footer: "سند صرف دفعة رواتب معتمد. تتوفر السندات الفردية في سجل دفعات المسيّر.",
   };
 }
 
@@ -102,43 +123,25 @@ export async function printPayrollBatchDisbursement(
     return printDoc(buildPayrollBatchThermalDoc(input));
   }
 
-  let entitlementSum = D(0);
-  let payoutSum = D(0);
-  const receiptCount = input.rows.filter((r) => r.receiptId != null).length;
-
-  const rows = input.rows.map((row) => {
-    const ent = round2(D(row.entitlementAmount));
-    const paid = round2(D(row.actualPayout));
-    entitlementSum = entitlementSum.plus(ent);
-    payoutSum = payoutSum.plus(paid);
-    return {
-      employee: row.employeeName,
-      branch: row.branchName,
-      receipt: row.receiptId != null ? `REC-${row.receiptId}` : "تسوية تقريب (0 نقد)",
-      entitlement: fmt(ent.toFixed(2)),
-      paid: fmt(paid.toFixed(2)),
-    };
-  });
-
-  const totalPayoutFixed = round2(payoutSum).toFixed(2);
-  const totalEntFixed = round2(entitlementSum).toFixed(2);
-  const diff = round2(payoutSum.minus(entitlementSum));
-  const fundingLabel = input.payingBranchName
-    ? `صرف مركزي من ${input.payingBranchName} (تسوية بين الفروع)`
-    : input.cashBucket === "DRAWER"
-      ? "درج الوردية المفتوحة"
-      : "خزينة كل فرع على حدة";
+  const s = summarizePayrollBatch(input);
+  const rows = s.normalized.map(({ row, ent, paid }) => ({
+    employee: row.employeeName,
+    branch: row.branchName,
+    receipt: row.receiptId != null ? `REC-${row.receiptId}` : "تسوية تقريب (0 نقد)",
+    entitlement: fmt(ent.toFixed(2)),
+    paid: fmt(paid.toFixed(2)),
+  }));
 
   return printReportDoc({
-    title: `سند صرف دفعة رواتب جماعي — ${input.period}`,
+    title: `سند صرف دفعة رواتب جماعي (${input.period})`,
     docNum: `PR-${input.runId}`,
     barcode: `PR-${input.runId}`,
     docDate: input.paymentDate,
     headerExtra: [
       { label: "شهر المسيّر", value: input.period },
       { label: "طريقة الصرف", value: paymentMethodProse(input.paymentMethod) },
-      { label: "نمط التمويل", value: fundingLabel },
-      { label: "عدد الموظفين / السندات", value: `${input.rows.length} موظف / ${receiptCount} سند` },
+      { label: "نمط التمويل", value: resolveFundingLabel(input, true) },
+      { label: "عدد الموظفين / السندات", value: `${input.rows.length} موظف / ${s.receiptCount} سند` },
       ...(input.actorName ? [{ label: "المنفّذ", value: input.actorName }] : []),
     ],
     columns: [
@@ -150,13 +153,13 @@ export async function printPayrollBatchDisbursement(
     ],
     rows,
     summary: [
-      { label: "إجمالي الاستحقاق المحدد", value: `${fmt(totalEntFixed)} د.ع` },
-      ...(!diff.isZero()
-        ? [{ label: "صافي فرق تقريب النقد", value: `${diff.gt(0) ? "+" : ""}${fmt(diff.toFixed(2))} د.ع` }]
+      { label: "إجمالي الاستحقاق المحدد", value: `${fmt(s.totalEntFixed)} د.ع` },
+      ...(!s.diff.isZero()
+        ? [{ label: "صافي فرق تقريب النقد", value: s.diffLabel }]
         : []),
-      { label: "إجمالي المصروف الفعلي للدفعة", value: `${fmt(totalPayoutFixed)} د.ع`, bold: true, large: true },
+      { label: "إجمالي المصروف الفعلي للدفعة", value: `${fmt(s.totalPayoutFixed)} د.ع`, bold: true, large: true },
     ],
-    tafqit: payoutSum.gt(0) ? formatArabicMoneyWords(totalPayoutFixed) : null,
+    tafqit: s.payoutSum.gt(0) ? formatArabicMoneyWords(s.totalPayoutFixed) : null,
     tafqitLabel: "تفقيط إجمالي المصروف:",
     note: "يُثبت هذا الكشف تنفيذ دفعة الرواتب الجماعية وسنداتها الفردية المرتبطة في النظام المحاسبي.",
     signatures: [

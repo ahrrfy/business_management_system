@@ -28,6 +28,25 @@ export interface PayrollFinancialActionTarget {
   payment?: PaymentSnapshot;
 }
 
+const EMPTY_LIVE_CASH_STATE: EmployeeLiveCashState = {
+  insufficient: false,
+  isLoading: false,
+  available: null,
+  after: null,
+  deficit: null,
+};
+
+function resolveActionBranchId(
+  action: PayrollFinancialActionTarget | null,
+  fallbackUserBranchId: number | null | undefined,
+): number {
+  if (action?.request?.payingBranchId != null) return Number(action.request.payingBranchId);
+  const snapBranch = (action?.payment as { payingBranchId?: number | null } | undefined)?.payingBranchId;
+  if (snapBranch != null) return Number(snapBranch);
+  if (action?.event?.branchIdSnapshot != null) return Number(action.event.branchIdSnapshot);
+  return Number(fallbackUserBranchId ?? 1);
+}
+
 export function PayrollFinancialActionDialog({
   action,
   onClose,
@@ -45,12 +64,7 @@ export function PayrollFinancialActionDialog({
   const [rail, setRail] = useState<EmployeePaymentRailValue>(() =>
     createInitialEmployeePaymentRailValue(true),
   );
-  const [liveCashState, setLiveCashState] = useState<EmployeeLiveCashState>({
-    insufficient: false,
-    available: null,
-    after: null,
-    deficit: null,
-  });
+  const [liveCashState, setLiveCashState] = useState<EmployeeLiveCashState>(EMPTY_LIVE_CASH_STATE);
   const branchesQ = trpc.branches?.list?.useQuery
     ? trpc.branches.list.useQuery(undefined, { enabled: !!action })
     : { data: [] as Array<{ id: number; name: string }> };
@@ -59,6 +73,7 @@ export function PayrollFinancialActionDialog({
     if (!action) return;
     setReason("");
     setDate("");
+    setLiveCashState(EMPTY_LIVE_CASH_STATE);
     const defaultMethod = (action.payment?.paymentMethod ?? "CASH") as EmployeePaymentMethod;
     if (
       action.type === "RETURN_SALARY" &&
@@ -109,17 +124,14 @@ export function PayrollFinancialActionDialog({
   const usesRail = action != null && action.type !== "REJECT";
   const railValid = !usesRail || isEmployeePaymentRailValid(rail);
 
-  const branchId =
-    action?.request?.payingBranchId != null
-      ? Number(action.request.payingBranchId)
-      : (action?.payment as { payingBranchId?: number | null } | undefined)?.payingBranchId != null
-        ? Number((action?.payment as { payingBranchId?: number | null }).payingBranchId)
-        : action?.event?.branchIdSnapshot != null
-          ? Number(action.event.branchIdSnapshot)
-          : Number((me.data as { branchId?: number | null } | undefined)?.branchId ?? 1);
+  const branchId = resolveActionBranchId(
+    action,
+    (me.data as { branchId?: number | null } | undefined)?.branchId,
+  );
   const targetBranchName =
     (branchesQ.data ?? []).find((b) => Number(b.id) === branchId)?.name ?? `فرع #${branchId}`;
-  const outCashBlocked = action?.type === "PAY" && liveCashState.insufficient;
+  const outCashBlocked =
+    action?.type === "PAY" && (liveCashState.insufficient || liveCashState.isLoading);
 
   const amountStr =
     action?.request?.requestedAmount != null

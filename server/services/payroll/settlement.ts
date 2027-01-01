@@ -775,9 +775,18 @@ export async function payRun(
           .map(Number),
       ),
     ).sort((x, y) => x - y);
+    const allPositiveObligationBranchIds = Array.from(
+      new Set(
+        targetPreviewObligations
+          .filter((row) => money(row.remainingAmount).gt(0))
+          .map((row) => row.branchId)
+          .filter((branchId): branchId is number => branchId != null)
+          .map(Number),
+      ),
+    ).sort((x, y) => x - y);
     const allMonthCloseBranchIds = Array.from(
       new Set([
-        ...sortedBranchIds,
+        ...allPositiveObligationBranchIds,
         ...(explicitPayingBranchId != null ? [explicitPayingBranchId] : []),
       ]),
     ).sort((x, y) => x - y);
@@ -794,7 +803,8 @@ export async function payRun(
     let approval: Awaited<
       ReturnType<typeof authorizeExternalTreasuryDisbursement>
     > | null = null;
-    if (explicitPayingBranchId != null) {
+    const assertLockedPayingBranchActiveTx = async () => {
+      if (explicitPayingBranchId == null) return;
       const [payingBranchRow] = await tx
         .select({ id: branches.id, isActive: branches.isActive })
         .from(branches)
@@ -810,7 +820,7 @@ export async function payRun(
           }),
         });
       }
-    }
+    };
     if (sortedBranchIds.length > 0 && method === "CASH") {
       if (cashBucket === "DRAWER") {
         if (payment.shiftId == null) {
@@ -838,6 +848,7 @@ export async function payRun(
         for (const b of allMonthCloseBranchIds) {
           await lockBranchMonthCloseGate(tx, b);
         }
+        await assertLockedPayingBranchActiveTx();
         // Step 2: shifts FOR UPDATE -> cashDailyReconciliations FOR UPDATE via lockCashSourceForUpdate
         prelockedDrawerSource = await lockCashSourceForUpdate(tx, {
           branchId: cashSourceBranchIds[0]!,
@@ -862,6 +873,7 @@ export async function payRun(
         for (const b of allMonthCloseBranchIds) {
           await lockBranchMonthCloseGate(tx, b);
         }
+        await assertLockedPayingBranchActiveTx();
         // Step 2: branches FOR UPDATE -> cashDailyReconciliations FOR UPDATE
         const prelockedTreasurySources: LockedCashSource[] = [];
         for (const b of cashSourceBranchIds) {
@@ -883,10 +895,11 @@ export async function payRun(
         });
       }
     } else {
-      if (explicitPayingBranchId != null) {
+      if (allMonthCloseBranchIds.length > 0) {
         for (const b of allMonthCloseBranchIds) {
           await lockBranchMonthCloseGate(tx, b);
         }
+        await assertLockedPayingBranchActiveTx();
       }
       // صافي صفر أو طريقة غير نقدية: لا قفل خزينة نقدية، لكن لا نتجاوز المالك النشط.
       await assertPayrollActiveOwnerChecker(

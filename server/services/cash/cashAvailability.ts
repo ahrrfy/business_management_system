@@ -532,6 +532,17 @@ export async function lockCashSourceForUpdate(
   return locked;
 }
 
+function formatCashBranchTag(
+  cashBucket: CashBucket,
+  branchId: number,
+  branchName?: string | null,
+): string {
+  const trimmed = branchName?.trim();
+  if (trimmed) return ` فرع «${trimmed}» (#${branchId})`;
+  if (cashBucket === "TREASURY") return ` الفرع #${branchId}`;
+  return "";
+}
+
 function insufficientCash(
   input: CashOutAvailabilityInput,
   available: Decimal,
@@ -539,12 +550,7 @@ function insufficientCash(
   branchName?: string | null,
 ): never {
   const source = input.cashBucket === "DRAWER" ? "الدرج" : "الخزينة";
-  const branchTag =
-    branchName && branchName.trim().length > 0
-      ? ` فرع «${branchName.trim()}» (#${input.branchId})`
-      : input.cashBucket === "TREASURY"
-        ? ` الفرع #${input.branchId}`
-        : "";
+  const branchTag = formatCashBranchTag(input.cashBucket, input.branchId, branchName);
   // حجب رصيد الدرج المتاح افتراضياً لمنع كشف النقد المتوقع قبل الإغلاق الأعمى ما لم يطلب المستدعي إظهاره صراحةً لدور مخوّل.
   const redacted = input.redactAvailableInError !== false;
   throw new TRPCError({

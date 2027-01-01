@@ -39,6 +39,7 @@ export function createInitialEmployeePaymentRailValue(
 
 export interface EmployeeLiveCashState {
   insufficient: boolean;
+  isLoading: boolean;
   available: string | null;
   after: string | null;
   deficit: string | null;
@@ -119,7 +120,14 @@ export function EmployeePaymentRailFields({
   const dashboardQ = trpc.treasury?.getDashboard?.useQuery
     ? trpc.treasury.getDashboard.useQuery(
         { branchId: effectiveBranchId },
-        { enabled: can("treasury.getDashboard") && isCash && effectiveBucket === "TREASURY" && effectiveBranchId > 0 },
+        {
+          enabled:
+            !hideSingleBranchPreview &&
+            can("treasury.getDashboard") &&
+            isCash &&
+            effectiveBucket === "TREASURY" &&
+            effectiveBranchId > 0,
+        },
       )
     : { data: undefined, isLoading: false };
 
@@ -226,11 +234,18 @@ export function EmployeePaymentRailFields({
       ? round2(parsedAmount.minus(liveBefore)).toFixed(2)
       : null;
 
+  const liveCashLoading =
+    isCash &&
+    !hideSingleBranchPreview &&
+    ((effectiveBucket === "TREASURY" && Boolean(dashboardQ.isLoading)) ||
+      (effectiveBucket === "DRAWER" && Boolean(openShiftsQ.isLoading)));
+
   const cashStateCallbackRef = useRef(onLiveCashStateChange);
   cashStateCallbackRef.current = onLiveCashStateChange;
   useEffect(() => {
     cashStateCallbackRef.current?.({
       insufficient: !hideSingleBranchPreview && insufficientLiveCash,
+      isLoading: liveCashLoading,
       available: hideSingleBranchPreview ? null : liveAvailableFixed,
       after: hideSingleBranchPreview ? null : liveAfterFixed,
       deficit: hideSingleBranchPreview ? null : liveDeficitFixed,
@@ -238,6 +253,7 @@ export function EmployeePaymentRailFields({
   }, [
     hideSingleBranchPreview,
     insufficientLiveCash,
+    liveCashLoading,
     liveAvailableFixed,
     liveAfterFixed,
     liveDeficitFixed,

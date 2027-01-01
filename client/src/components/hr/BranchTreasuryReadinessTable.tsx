@@ -119,6 +119,61 @@ export interface BranchTreasuryReadinessTableProps {
   showTransfersLink?: boolean;
 }
 
+function formatAvailableCell(row: EvaluatedBranchTreasuryRow): string {
+  if (row.available != null) return `${iqd(row.available)} د.ع`;
+  if (row.isInactive) return "فرع معطّل";
+  return "—";
+}
+
+function formatExpectedCell(row: EvaluatedBranchTreasuryRow): string {
+  if (row.isInactive) return "غير نشط";
+  if (row.isShort && row.deficit != null) return `عجز ${iqd(row.deficit)} د.ع`;
+  if (row.after != null) return `${iqd(row.after)} د.ع`;
+  return "—";
+}
+
+function renderStatusBadge(row: EvaluatedBranchTreasuryRow) {
+  if (row.isInactive) {
+    return (
+      <span className="inline-flex rounded-full bg-destructive/10 px-2 py-0.5 text-2xs font-medium text-destructive">
+        غير نشط
+      </span>
+    );
+  }
+  if (row.isShort) {
+    return (
+      <span className="inline-flex rounded-full bg-destructive/10 px-2 py-0.5 text-2xs font-medium text-destructive">
+        عجز نقدي
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex rounded-full badge-status-active px-2 py-0.5 text-2xs font-medium">
+      كافٍ
+    </span>
+  );
+}
+
+function renderReadinessHeaderBadge(isLoading: boolean, blocked: boolean) {
+  if (isLoading) {
+    return <span className="text-muted-foreground">جارٍ فحص أرصدة الخزائن…</span>;
+  }
+  if (blocked) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-destructive/10 px-2 py-0.5 text-2xs font-medium text-destructive">
+        <AlertTriangle className="size-3" aria-hidden />
+        يوجد عجز أو فرع غير نشط
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full badge-status-active px-2 py-0.5 text-2xs font-medium">
+      <CheckCircle2 className="size-3" aria-hidden />
+      جميع الخزائن جاهزة
+    </span>
+  );
+}
+
 export function BranchTreasuryReadinessTable({
   summary,
   isLoading = false,
@@ -140,19 +195,7 @@ export function BranchTreasuryReadinessTable({
         <span className="font-semibold text-foreground">
           جاهزية خزائن الفروع للصرف ({summary.rows.length} {summary.rows.length > 1 ? "فروع" : "فرع"})
         </span>
-        {isLoading ? (
-          <span className="text-muted-foreground">جارٍ فحص أرصدة الخزائن…</span>
-        ) : summary.blocked ? (
-          <span className="inline-flex items-center gap-1 rounded-full bg-destructive/10 px-2 py-0.5 text-2xs font-medium text-destructive">
-            <AlertTriangle className="size-3" aria-hidden />
-            يوجد عجز أو فرع غير نشط
-          </span>
-        ) : (
-          <span className="inline-flex items-center gap-1 rounded-full badge-status-active px-2 py-0.5 text-2xs font-medium">
-            <CheckCircle2 className="size-3" aria-hidden />
-            جميع الخزائن جاهزة
-          </span>
-        )}
+        {renderReadinessHeaderBadge(isLoading, summary.blocked)}
       </div>
 
       <div className="overflow-x-auto rounded border bg-card">
@@ -181,11 +224,7 @@ export function BranchTreasuryReadinessTable({
                   {iqd(row.required)} د.ع
                 </td>
                 <td className="p-2 text-left tabular-nums" dir="ltr">
-                  {row.available != null
-                    ? `${iqd(row.available)} د.ع`
-                    : row.isInactive
-                      ? "فرع معطّل"
-                      : "—"}
+                  {formatAvailableCell(row)}
                 </td>
                 <td
                   className={`p-2 text-left tabular-nums font-semibold ${
@@ -193,29 +232,9 @@ export function BranchTreasuryReadinessTable({
                   }`}
                   dir="ltr"
                 >
-                  {row.isInactive
-                    ? "غير نشط"
-                    : row.isShort && row.deficit != null
-                      ? `عجز ${iqd(row.deficit)} د.ع`
-                      : row.after != null
-                        ? `${iqd(row.after)} د.ع`
-                        : "—"}
+                  {formatExpectedCell(row)}
                 </td>
-                <td className="p-2 text-center">
-                  {row.isInactive ? (
-                    <span className="inline-flex rounded-full bg-destructive/10 px-2 py-0.5 text-2xs font-medium text-destructive">
-                      غير نشط
-                    </span>
-                  ) : row.isShort ? (
-                    <span className="inline-flex rounded-full bg-destructive/10 px-2 py-0.5 text-2xs font-medium text-destructive">
-                      عجز نقدي
-                    </span>
-                  ) : (
-                    <span className="inline-flex rounded-full badge-status-active px-2 py-0.5 text-2xs font-medium">
-                      كافٍ
-                    </span>
-                  )}
-                </td>
+                <td className="p-2 text-center">{renderStatusBadge(row)}</td>
               </tr>
             ))}
           </tbody>
@@ -229,8 +248,8 @@ export function BranchTreasuryReadinessTable({
         >
           <p className="font-medium leading-5">
             {summary.hasInactive
-              ? "أحد الفروع المشمولة غير نشط ولا يظهر في الخزائن الفعالة. اختر الصرف المركزي من فرع نشط أو استبعد هذا الفرع مؤقتاً."
-              : "لا يمكن تنفيذ الصرف بوضع «خزينة كل فرع على حدة» بسبب عجز رصيد في فرع واحد أو أكثر. اختر أحد الحلول المباشرة التالية:"}
+              ? "يوجد فرع غير نشط ضمن الدفعة. اختر الصرف المركزي من فرع نشط أو استبعد هذا الفرع."
+              : "يوجد عجز في خزينة فرع واحد أو أكثر. اختر طريقة المتابعة:"}
           </p>
           <div className="flex flex-wrap items-center gap-1.5">
             {onSwitchCentralized && summary.bestCentralBranch && (

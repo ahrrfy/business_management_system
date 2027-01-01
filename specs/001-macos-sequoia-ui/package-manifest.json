@@ -3,9 +3,9 @@
   "branch": "session/macos-ui-system",
   "generatedAt": "2026-12-26",
   "totals": {
-    "totalFiles": 1105,
-    "pages": 265,
-    "components": 813,
+    "totalFiles": 1110,
+    "pages": 266,
+    "components": 817,
     "sharedTsx": 7,
     "styleTs": 2,
     "css": 12,

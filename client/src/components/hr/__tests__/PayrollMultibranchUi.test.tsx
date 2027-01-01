@@ -18,6 +18,8 @@ const fixtures = vi.hoisted(() => ({
   printVoucher: vi.fn(),
   printBatch: vi.fn(),
   confirmResult: true,
+  dashboardLoading: false,
+  dashboardCalls: [] as Array<{ input?: { branchId?: number }; enabled?: boolean }>,
   treasuryBalances: [
     { branchId: 1, branchName: "الفرع الرئيسي", balance: "239979230.00" },
     { branchId: 2, branchName: "فرع المبيعات", balance: "0.00" },
@@ -77,7 +79,14 @@ vi.mock("@/lib/trpc", () => ({
         useQuery: () => ({ data: [], isLoading: false }),
       },
       getDashboard: {
-        useQuery: (input?: { branchId?: number }) => {
+        useQuery: (input?: { branchId?: number }, opts?: { enabled?: boolean }) => {
+          fixtures.dashboardCalls.push({ input, enabled: opts?.enabled });
+          if (opts?.enabled === false) {
+            return { data: undefined, isLoading: false };
+          }
+          if (fixtures.dashboardLoading) {
+            return { data: undefined, isLoading: true };
+          }
           const rows =
             input?.branchId != null
               ? fixtures.treasuryBalances.filter((b) => b.branchId === input.branchId)
@@ -116,6 +125,8 @@ describe("multi-branch payroll UI readiness, centralized switch, fractional roun
     fixtures.printBatch.mockReset();
     fixtures.payOnSuccess = null;
     fixtures.confirmResult = true;
+    fixtures.dashboardLoading = false;
+    fixtures.dashboardCalls = [];
     fixtures.treasuryBalances = [
       { branchId: 1, branchName: "الفرع الرئيسي", balance: "239979230.00" },
       { branchId: 2, branchName: "فرع المبيعات", balance: "0.00" },
@@ -393,5 +404,50 @@ describe("multi-branch payroll UI readiness, centralized switch, fractional roun
     });
     expect(host.textContent).toContain("جميع الخزائن جاهزة");
     expect(host.textContent).toContain("15,000,000 د.ع");
+  });
+
+  it("disables submit while treasury dashboard is loading and skips duplicate single-branch query in PER_BRANCH mode", () => {
+    fixtures.dashboardLoading = true;
+    const mockRun = {
+      id: 23,
+      period: "2026-12",
+      branchId: 1,
+      totalNet: "851078.00",
+      originalTotalNet: "851078.00",
+      employeeCount: 1,
+      createdBy: 1,
+      items: [
+        {
+          itemId: 301,
+          employeeId: 31,
+          employeeName: "ناجي ثامر",
+          branchId: 1,
+          branchName: "الفرع الرئيسي",
+          remainingAmount: "851078.00",
+          preferredPayoutMethod: "CASH" as const,
+        },
+      ],
+    };
+
+    act(() => {
+      root.render(
+        <PayrollPaymentDialog open={true} run={mockRun} onClose={vi.fn()} onPaid={vi.fn()} />,
+      );
+    });
+
+    const submitBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("تنفيذ الصرف"),
+    );
+    expect(submitBtn?.disabled).toBe(true);
+
+    // EmployeePaymentRailFields receives hideSingleBranchPreview=true in PER_BRANCH TREASURY mode,
+    // so every enabled query must be PayrollPaymentDialog's aggregate query (no branchId filter),
+    // while the child's single-branch query stays explicitly disabled.
+    const enabledCalls = fixtures.dashboardCalls.filter((c) => c.enabled !== false);
+    expect(enabledCalls.length).toBeGreaterThan(0);
+    expect(enabledCalls.every((c) => c.input?.branchId == null)).toBe(true);
+    expect(
+      fixtures.dashboardCalls.some((c) => c.input?.branchId === 1 && c.enabled === false),
+    ).toBe(true);
   });
 });

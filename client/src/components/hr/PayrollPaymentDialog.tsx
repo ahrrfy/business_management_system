@@ -24,7 +24,10 @@ import { newClientRequestId } from "@/lib/countQueue";
 import { iqd } from "@/lib/hr/ui";
 import { D, round2 } from "@/lib/money";
 import { notify } from "@/lib/notify";
-import { printPayrollBatchDisbursement } from "@/lib/printing/payrollBatchPrint";
+import {
+  printPayrollBatchDisbursement,
+  type PayrollBatchPrintRow,
+} from "@/lib/printing/payrollBatchPrint";
 import { useSafeHrVoucherPrinter } from "@/lib/printing/triggerHrVoucherPrint";
 import { trpc } from "@/lib/trpc";
 
@@ -59,6 +62,85 @@ function formatRemainingCell(amount: string): string {
     return `${val.toFixed(2)} د.ع`;
   }
   return `${iqd(val.toFixed(2))} د.ع`;
+}
+
+const EMPTY_LIVE_CASH_STATE: EmployeeLiveCashState = {
+  insufficient: false,
+  isLoading: false,
+  available: null,
+  after: null,
+  deficit: null,
+};
+
+function resolveEffectiveBranchId(input: {
+  fundingMode: "PER_BRANCH" | "CENTRALIZED";
+  centralBranchId: number | null;
+  selectedCashBranches: readonly number[];
+  runBranchId: number | null | undefined;
+  userBranchId: number | null | undefined;
+}): number {
+  if (input.fundingMode === "CENTRALIZED") {
+    return input.centralBranchId ?? input.runBranchId ?? 1;
+  }
+  if (input.selectedCashBranches.length === 1) {
+    return input.selectedCashBranches[0]!;
+  }
+  return input.runBranchId ?? input.userBranchId ?? 1;
+}
+
+interface BatchPaymentSnapshot {
+  employeeId: number | null;
+  receiptId: number | null;
+  amount: string;
+  entitlementSettled: string | null;
+  paymentDate?: string | Date | null;
+  employeeBranchId?: number | null;
+}
+
+function buildBatchPrintRows(input: {
+  receiptIds: readonly number[];
+  snapshots: readonly BatchPaymentSnapshot[];
+  selectedItems: readonly PayrollPayableItemRow[];
+  branchMap: ReadonlyMap<number, string>;
+  method: string;
+}): PayrollBatchPrintRow[] {
+  const paidReceiptSet = new Set(input.receiptIds.map(Number));
+  const empNameById = new Map(input.selectedItems.map((it) => [it.employeeId, it.employeeName]));
+  const empBranchById = new Map(
+    input.selectedItems.map((it) => [
+      it.employeeId,
+      it.branchName || (it.branchId ? (input.branchMap.get(it.branchId) ?? `فرع #${it.branchId}`) : "عام"),
+    ]),
+  );
+  const matched = input.snapshots.filter(
+    (s) => s.receiptId != null && paidReceiptSet.has(Number(s.receiptId)),
+  );
+  if (matched.length > 0) {
+    return matched.map((s) => {
+      const eid = s.employeeId ?? 0;
+      const bId = s.employeeBranchId ?? null;
+      return {
+        employeeName: empNameById.get(eid) ?? `موظف #${eid}`,
+        branchName:
+          empBranchById.get(eid) ??
+          (bId != null ? (input.branchMap.get(bId) ?? `فرع #${bId}`) : "عام"),
+        receiptId: s.receiptId,
+        entitlementAmount: s.entitlementSettled ?? s.amount,
+        actualPayout: s.amount,
+      };
+    });
+  }
+  return input.selectedItems.map((it, idx) => ({
+    employeeName: it.employeeName,
+    branchName:
+      it.branchName || (it.branchId ? (input.branchMap.get(it.branchId) ?? `فرع #${it.branchId}`) : "عام"),
+    receiptId: input.receiptIds[idx] ?? null,
+    entitlementAmount: it.remainingAmount,
+    actualPayout:
+      input.method === "CASH"
+        ? roundCash250(it.remainingAmount).toFixed(2)
+        : round2(D(it.remainingAmount)).toFixed(2),
+  }));
 }
 
 export function PayrollPaymentDialog({
@@ -103,12 +185,9 @@ export function PayrollPaymentDialog({
   const [paymentDate, setPaymentDate] = useState("");
   const [printMode, setPrintMode] = useState<"none" | "thermal" | "a4">("thermal");
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
-  const [singleRailCashState, setSingleRailCashState] = useState<EmployeeLiveCashState>({
-    insufficient: false,
-    available: null,
-    after: null,
-    deficit: null,
-  });
+  const [singleRailCashState, setSingleRailCashState] = useState<EmployeeLiveCashState>(
+    EMPTY_LIVE_CASH_STATE,
+  );
   const clientRequestIdRef = useRef<string>(newClientRequestId());
 
   const payableItems = useMemo(
@@ -140,7 +219,7 @@ export function PayrollPaymentDialog({
     const defaultCentral = ctx.defaultBranchId ?? ctx.userBranchId ?? ctx.firstActiveBranchId ?? null;
     setCentralBranchId(defaultCentral != null ? String(defaultCentral) : "");
     setPaymentDate("");
-    setSingleRailCashState({ insufficient: false, available: null, after: null, deficit: null });
+    setSingleRailCashState(EMPTY_LIVE_CASH_STATE);
     clientRequestIdRef.current = newClientRequestId();
   }, [open, runId]);
 
@@ -277,23 +356,24 @@ export function PayrollPaymentDialog({
     run?.branchId,
   ]);
 
-  const showPerBranchReadinessTable =
+  const usesPerBranchTreasuryReadiness =
     !isZeroNetRun &&
     isTreasuryCash &&
     fundingMode === "PER_BRANCH" &&
-    hasItemSelection &&
-    perBranchRequirements.length > 0 &&
-    (perBranchRequirements.length > 1 || perBranchReadiness.blocked);
+    hasItemSelection;
+  const showPerBranchReadinessTable =
+    usesPerBranchTreasuryReadiness && perBranchRequirements.length > 0;
 
   const multiBranchDrawerBlocked =
     isDrawerCash && fundingMode === "PER_BRANCH" && selectedCashBranches.length > 1;
 
-  const effectiveBranchId =
-    fundingMode === "CENTRALIZED"
-      ? (resolvedCentralBranchId ?? run?.branchId ?? 1)
-      : selectedCashBranches.length === 1
-        ? selectedCashBranches[0]!
-        : (run?.branchId ?? (me.data as { branchId?: number | null } | undefined)?.branchId ?? 1);
+  const effectiveBranchId = resolveEffectiveBranchId({
+    fundingMode,
+    centralBranchId: resolvedCentralBranchId,
+    selectedCashBranches,
+    runBranchId: run?.branchId,
+    userBranchId: (me.data as { branchId?: number | null } | undefined)?.branchId,
+  });
 
   const centralBranchMissing = fundingMode === "CENTRALIZED" && resolvedCentralBranchId == null;
   const perBranchTreasuryBlocked =
@@ -301,7 +381,9 @@ export function PayrollPaymentDialog({
     fundingMode === "PER_BRANCH" &&
     (perBranchReadiness.blocked || (showPerBranchReadinessTable && allTreasuryQ.isLoading));
   const singleSourceCashBlocked =
-    isCash && !showPerBranchReadinessTable && singleRailCashState.insufficient;
+    isCash &&
+    !usesPerBranchTreasuryReadiness &&
+    (singleRailCashState.insufficient || singleRailCashState.isLoading);
 
   const pay = trpc.payroll.pay.useMutation({
     onSuccess: async (res) => {
@@ -323,18 +405,9 @@ export function PayrollPaymentDialog({
       const payRes = res as {
         replayed?: boolean;
         paidReceiptIds?: number[];
-        paidEmployeeIds?: number[];
         receiptId?: number | null;
         receiptIds?: number[];
-        employeePaymentSnapshots?: Array<{
-          employeeId: number | null;
-          receiptId: number | null;
-          amount: string;
-          entitlementSettled: string | null;
-          paymentDate?: string | Date | null;
-          employeeBranchId?: number | null;
-          payingBranchId?: number | null;
-        }>;
+        employeePaymentSnapshots?: BatchPaymentSnapshot[];
       } | undefined;
       const receiptIds =
         payRes?.paidReceiptIds ??
@@ -358,50 +431,15 @@ export function PayrollPaymentDialog({
         if (receiptIds.length === 1) {
           await printVoucher(receiptIds[0], undefined, printMode);
         } else if (receiptIds.length > 1) {
+          const snapshots = payRes?.employeePaymentSnapshots ?? [];
           const paidReceiptSet = new Set(receiptIds.map(Number));
-          const empNameById = new Map(
-            snapshotSelectedItems.map((it) => [it.employeeId, it.employeeName]),
-          );
-          const empBranchById = new Map(
-            snapshotSelectedItems.map((it) => [
-              it.employeeId,
-              it.branchName || (it.branchId ? (branchMap.get(it.branchId) ?? `فرع #${it.branchId}`) : "عام"),
-            ]),
-          );
-          const batchSnapshots = (payRes?.employeePaymentSnapshots ?? []).filter(
+          const firstBatchSnap = snapshots.find(
             (s) => s.receiptId != null && paidReceiptSet.has(Number(s.receiptId)),
           );
           const resolvedBatchDate =
-            batchSnapshots[0]?.paymentDate != null
-              ? new Date(batchSnapshots[0].paymentDate).toISOString().slice(0, 10)
+            firstBatchSnap?.paymentDate != null
+              ? new Date(firstBatchSnap.paymentDate).toISOString().slice(0, 10)
               : snapshotDate;
-          const printRows =
-            batchSnapshots.length > 0
-              ? batchSnapshots.map((s) => {
-                  const eid = s.employeeId ?? 0;
-                  const bId = s.employeeBranchId ?? null;
-                  return {
-                    employeeName: empNameById.get(eid) ?? `موظف #${eid}`,
-                    branchName:
-                      empBranchById.get(eid) ??
-                      (bId != null ? (branchMap.get(bId) ?? `فرع #${bId}`) : "عام"),
-                    receiptId: s.receiptId,
-                    entitlementAmount: s.entitlementSettled ?? s.amount,
-                    actualPayout: s.amount,
-                  };
-                })
-              : snapshotSelectedItems.map((it, idx) => ({
-                  employeeName: it.employeeName,
-                  branchName:
-                    it.branchName ||
-                    (it.branchId ? (branchMap.get(it.branchId) ?? `فرع #${it.branchId}`) : "عام"),
-                  receiptId: receiptIds[idx] ?? null,
-                  entitlementAmount: it.remainingAmount,
-                  actualPayout:
-                    snapshotMethod === "CASH"
-                      ? roundCash250(it.remainingAmount).toFixed(2)
-                      : round2(D(it.remainingAmount)).toFixed(2),
-                }));
           await printPayrollBatchDisbursement(
             {
               runId: snapshotRunId,
@@ -411,7 +449,13 @@ export function PayrollPaymentDialog({
               cashBucket: snapshotBucket,
               payingBranchName: snapshotPayingBranchName,
               actorName: snapshotActorName,
-              rows: printRows,
+              rows: buildBatchPrintRows({
+                receiptIds,
+                snapshots,
+                selectedItems: snapshotSelectedItems,
+                branchMap,
+                method: snapshotMethod,
+              }),
             },
             printMode,
           );
@@ -715,7 +759,7 @@ export function PayrollPaymentDialog({
               </div>
               {fundingMode === "CENTRALIZED" && centralBranchLabel && (
                 <p className="text-2xs text-muted-foreground">
-                  سيُصرف كامل الدفعة من {centralBranchLabel} مع ترحيل قيد تسوية بين الفروع تلقائياً لرواتب الموظفين التابعين للفروع الأخرى.
+                  تُصرف كامل الدفعة من {centralBranchLabel} مع ترحيل قيد تسوية بين الفروع لرواتب الفروع الأخرى.
                 </p>
               )}
             </div>
@@ -733,7 +777,7 @@ export function PayrollPaymentDialog({
                 clientRequestIdRef.current = newClientRequestId();
                 setRail(next);
               }}
-              hideSingleBranchPreview={showPerBranchReadinessTable}
+              hideSingleBranchPreview={usesPerBranchTreasuryReadiness}
               onLiveCashStateChange={setSingleRailCashState}
               disabled={pay.isPending}
             />

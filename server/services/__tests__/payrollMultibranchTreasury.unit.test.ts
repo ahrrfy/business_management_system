@@ -349,5 +349,12 @@ describe("multi-branch payroll treasury clarity, interbranch posting & settlemen
     );
     expect(settlementSrc).not.toContain("أنشئ مسيّراً منفصلاً لكل فرع");
     expect(settlementSrc).toContain("فعّل خيار الصرف المركزي من فرع الوردية");
+    // Ensure month-close lock covers all positive remaining obligations (including zero-rounded <125 IQD items)
+    // and that payingBranch.isActive is validated AFTER acquiring the branch FOR UPDATE lock.
+    expect(settlementSrc).toContain("const allPositiveObligationBranchIds");
+    expect(settlementSrc).toContain("await assertLockedPayingBranchActiveTx();");
+    expect(settlementSrc.indexOf("await lockBranchMonthCloseGate(tx, b);")).toBeLessThan(
+      settlementSrc.indexOf("await assertLockedPayingBranchActiveTx();"),
+    );
   });
 });
