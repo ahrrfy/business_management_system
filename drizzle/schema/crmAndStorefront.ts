@@ -1414,6 +1414,8 @@ export const conversations = mysqlTable(
     assignedTo: int("assignedTo").references(() => users.id),
     // آخِر رِسالة IN وَاردة مِن العَميل — مِرساة حِساب نافِذة الرَدّ الحُرّ ٢٤ ساعة (WhatsApp Cloud API).
     lastInboundAt: timestamp("lastInboundAt"),
+    // معرّف تكامل واتساب الذي استقبل آخر رسالة IN (يضمن توجيه ردود صندوق الوارد والنافذة المجانية على نفس الرقم).
+    lastInboundIntegrationId: bigint("lastInboundIntegrationId", { mode: "number" }),
     // رَبط اِختياري بِمورّد (مُحادثات B2B مع مورّدين عبر نَفس صَندوق الوارِد).
     supplierId: bigint("supplierId", { mode: "number" }).references(
       () => suppliers.id,
@@ -1783,6 +1785,7 @@ export const waFeedbackFollowups = mysqlTable(
   {
     id: bigint("id", { mode: "number" }).autoincrement().primaryKey(),
     branchId: bigint("branchId", { mode: "number" }).notNull(),
+    integrationId: bigint("integrationId", { mode: "number" }),
     customerId: bigint("customerId", { mode: "number" }),
     conversationId: bigint("conversationId", { mode: "number" }),
     outboxId: bigint("outboxId", { mode: "number" }),

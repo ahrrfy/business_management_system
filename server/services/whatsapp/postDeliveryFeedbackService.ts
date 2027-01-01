@@ -13,7 +13,7 @@
  *
  * القاعدة الذهبية: لا يرمي أبداً ولا يُفشِل أي عملية تسليم أو بيع أو استقبال webhook.
  */
-import { and, asc, desc, eq, gt, inArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
 import {
   customerFeedback,
   customers,
@@ -28,14 +28,17 @@ import { extractInsertId } from "../../lib/insertId";
 import { logger } from "../../logger";
 import { createAppNotification } from "../appNotificationService";
 import { analyzeFeedbackSentimentAndGuidance } from "../customerFeedbackService";
-import { requireDb } from "../tx";
+import { requireDb, withTx } from "../tx";
 import { getWaHubSettings } from "./flowNotify";
 import {
   enqueueAndDispatch,
   enqueueOutbox,
   getActiveWaIntegration,
 } from "./outboxService";
-import { normalizeIraqiWhatsAppPhone } from "./phoneNormalize";
+import {
+  normalizeInboundWhatsAppId,
+  normalizeIraqiWhatsAppPhone,
+} from "./phoneNormalize";
 import { getUsableTemplate } from "./templateService";
 
 export type FeedbackSourceType = "ONLINE_ORDER" | "WORK_ORDER" | "SALE_INVOICE";
@@ -289,58 +292,72 @@ export async function schedulePostDeliveryFeedback(
       Number(settings.feedbackDelayHours ?? 24),
       Boolean(settings.feedbackQuietHoursEnabled ?? true),
     );
+    const customerName = (input.customerName || "عميلنا العزيز").trim().slice(0, 60);
 
-    let followupId: number;
+    // إدراج صف التتبّع وصف waOutbox ذرّياً في معاملة واحدة (منع أي صف يتيم عند فشل enqueueOutbox).
+    let atomicResult: { followupId: number; outboxId: number } | null = null;
     try {
-      const ins = await db.insert(waFeedbackFollowups).values({
-        branchId: input.branchId,
-        customerId: input.customerId,
-        sourceType: input.sourceType,
-        sourceId: input.sourceId,
-        sourceReference: input.sourceReference.slice(0, 64),
-        deliveryMode: input.deliveryMode,
-        toPhoneE164: phoneE164,
-        status: "SCHEDULED",
-        scheduledAt,
+      atomicResult = await withTx(async (tx) => {
+        const ins = await tx.insert(waFeedbackFollowups).values({
+          branchId: input.branchId,
+          integrationId: integration.integrationId,
+          customerId: input.customerId,
+          sourceType: input.sourceType,
+          sourceId: input.sourceId,
+          sourceReference: input.sourceReference.slice(0, 64),
+          deliveryMode: input.deliveryMode,
+          toPhoneE164: phoneE164,
+          status: "SCHEDULED",
+          scheduledAt,
+        });
+        const followupId = extractInsertId(ins);
+
+        const outboxRes = await enqueueOutbox(
+          {
+            dedupeKey: `FB24:${input.sourceType}:${input.sourceId}`,
+            branchId: input.branchId,
+            integrationId: integration.integrationId,
+            toPhoneE164: phoneE164,
+            customerId: input.customerId,
+            kind: "TEMPLATE",
+            templateName: "post_delivery_feedback",
+            templateLang: "ar",
+            scheduledAt,
+            payloadJson: {
+              bodyParams: [
+                customerName,
+                input.sourceReference,
+                DELIVERY_MODE_AR[input.deliveryMode],
+              ],
+              deliveryGuard: {
+                type: "POST_DELIVERY_FEEDBACK",
+                sourceType: input.sourceType,
+                sourceId: input.sourceId,
+                followupId,
+              },
+            },
+          },
+          tx,
+        );
+
+        await tx
+          .update(waFeedbackFollowups)
+          .set({ outboxId: outboxRes.id })
+          .where(eq(waFeedbackFollowups.id, followupId));
+
+        return { followupId, outboxId: outboxRes.id };
       });
-      followupId = extractInsertId(ins);
     } catch (e) {
       if (isDupEntry(e)) return { skipped: "already_scheduled" };
       throw e;
     }
 
-    const customerName = (input.customerName || "عميلنا العزيز").trim().slice(0, 60);
-    const outboxRes = await enqueueOutbox({
-      dedupeKey: `FB24:${input.sourceType}:${input.sourceId}`,
-      branchId: input.branchId,
-      integrationId: integration.integrationId,
-      toPhoneE164: phoneE164,
-      customerId: input.customerId,
-      kind: "TEMPLATE",
-      templateName: "post_delivery_feedback",
-      templateLang: "ar",
+    return {
+      scheduled: true,
+      followupId: atomicResult.followupId,
+      outboxId: atomicResult.outboxId,
       scheduledAt,
-      payloadJson: {
-        bodyParams: [
-          customerName,
-          input.sourceReference,
-          DELIVERY_MODE_AR[input.deliveryMode],
-        ],
-        deliveryGuard: {
-          type: "POST_DELIVERY_FEEDBACK",
-          sourceType: input.sourceType,
-          sourceId: input.sourceId,
-          followupId,
-        },
-      },
-    });
-
-    await db
-      .update(waFeedbackFollowups)
-      .set({ outboxId: outboxRes.id })
-      .where(eq(waFeedbackFollowups.id, followupId));
-
-    return { scheduled: true, followupId, outboxId: outboxRes.id, scheduledAt };
+    };
   } catch (e) {
     logger.warn(
       {
@@ -421,41 +438,59 @@ async function triggerNegativeFeedbackAlert(params: {
  *   - المرحلة 2 (RATED -> COMPLETED): التقاط الملاحظة النصية الحرة + تحليل Gemini AI للمشاعر
  *     والإرشاد الذكي + شكر ختامي مجاني.
  */
+function affectedRowsOf(res: unknown): number {
+  const raw =
+    (res as [{ affectedRows?: number }])?.[0]?.affectedRows ??
+    (res as { affectedRows?: number })?.affectedRows;
+  return typeof raw === "number" ? raw : 0;
+}
+
 export async function handlePostDeliveryFeedbackInbound(params: {
   conversationId: number;
   branchId: number;
+  receivingIntegrationId?: number | null;
   fromPhoneRaw: string;
   customerId: number | null;
   messageBody: string;
   buttonId?: string | null;
 }): Promise<boolean> {
   try {
-    const phoneE164 = normalizeIraqiWhatsAppPhone(params.fromPhoneRaw);
+    const phoneE164 = normalizeInboundWhatsAppId(params.fromPhoneRaw);
     if (!phoneE164) return false;
 
     const db = requireDb();
     const recentCutoff = new Date(Date.now() - 48 * 3600 * 1000);
+    const lookupConds = [
+      eq(waFeedbackFollowups.branchId, params.branchId),
+      eq(waFeedbackFollowups.toPhoneE164, phoneE164),
+      inArray(waFeedbackFollowups.status, ["SENT", "RATED"]),
+      gt(waFeedbackFollowups.updatedAt, recentCutoff),
+    ];
+    if (params.receivingIntegrationId != null) {
+      lookupConds.push(
+        or(
+          isNull(waFeedbackFollowups.integrationId),
+          eq(waFeedbackFollowups.integrationId, params.receivingIntegrationId),
+        )!,
+      );
+    }
     const followup = (
       await db
         .select()
         .from(waFeedbackFollowups)
-        .where(
-          and(
-            eq(waFeedbackFollowups.toPhoneE164, phoneE164),
-            inArray(waFeedbackFollowups.status, ["SENT", "RATED"]),
-            gt(waFeedbackFollowups.updatedAt, recentCutoff),
-          ),
-        )
+        .where(and(...lookupConds))
         .orderBy(desc(waFeedbackFollowups.updatedAt))
         .limit(1)
     )[0];
     if (!followup) return false;
 
     const settings = await getWaHubSettings();
-    const integration = await getActiveWaIntegration(
-      Number(followup.branchId),
-      "FEEDBACK_FINANCE",
-    );
+    const replyIntegrationId =
+      params.receivingIntegrationId ??
+      (followup.integrationId != null ? Number(followup.integrationId) : null) ??
+      (await getActiveWaIntegration(Number(followup.branchId), "FEEDBACK_FINANCE"))
+        ?.integrationId ??
+      null;
 
     const effectiveCustomerId = followup.customerId ?? params.customerId;
     const customerRow =
@@ -470,10 +505,26 @@ export async function handlePostDeliveryFeedbackInbound(params: {
         : null;
     const customerName = customerRow?.name?.trim() || "عميلنا العزيز";
 
-    // المرحلة 1: التقاط التقييم (زر أو رقم 1-5)
+    // المرحلة 1: حجز ذرّي مشروط SENT -> RATED أولاً لمنع ازدواج التقييم عند نقرتين متزامنتين
     if (followup.status === "SENT") {
       const parsed = parseFeedbackRatingReply(params.messageBody, params.buttonId);
       if (!parsed) return false;
+
+      const claimRes = await db
+        .update(waFeedbackFollowups)
+        .set({
+          status: "RATED",
+          rating: parsed.rating,
+          conversationId: params.conversationId,
+          ratedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(waFeedbackFollowups.id, Number(followup.id)),
+            eq(waFeedbackFollowups.status, "SENT"),
+          ),
+        );
+      if (affectedRowsOf(claimRes) === 0) return false;
 
       const happyPayload =
         parsed.rating >= 4
@@ -485,7 +536,6 @@ export async function handlePostDeliveryFeedbackInbound(params: {
             })
           : null;
 
-      let feedbackId: number | null = null;
       if (effectiveCustomerId != null) {
         const [actorUser] = await db
           .select({ id: users.id })
@@ -517,20 +567,13 @@ export async function handlePostDeliveryFeedbackInbound(params: {
             issueStatus: parsed.rating <= 2 ? "NEW" : parsed.rating === 3 ? "IN_PROGRESS" : "RESOLVED",
             createdBy: Number(actorUser.id),
           });
-          feedbackId = extractInsertId(ins);
+          const feedbackId = extractInsertId(ins);
+          await db
+            .update(waFeedbackFollowups)
+            .set({ feedbackId })
+            .where(eq(waFeedbackFollowups.id, Number(followup.id)));
         }
       }
-
-      await db
-        .update(waFeedbackFollowups)
-        .set({
-          status: "RATED",
-          rating: parsed.rating,
-          feedbackId,
-          conversationId: params.conversationId,
-          ratedAt: new Date(),
-        })
-        .where(eq(waFeedbackFollowups.id, Number(followup.id)));
 
       if (parsed.rating <= 2 && !followup.alertSent) {
         await triggerNegativeFeedbackAlert({
@@ -545,7 +588,7 @@ export async function handlePostDeliveryFeedbackInbound(params: {
       }
 
       // ردّ متابعة مجاني 100% ($0.00) داخل نافذة الـ 24 ساعة التي فتحها العميل بضغطة الزر
-      if (!settings.killSwitch && integration) {
+      if (!settings.killSwitch && replyIntegrationId != null) {
         const replyText =
           happyPayload != null
             ? happyPayload.text
@@ -554,7 +597,7 @@ export async function handlePostDeliveryFeedbackInbound(params: {
         await enqueueAndDispatch({
           dedupeKey: `FB24_ASK:${followup.id}`,
           branchId: Number(followup.branchId),
-          integrationId: integration.integrationId,
+          integrationId: replyIntegrationId,
           conversationId: params.conversationId,
           toPhoneE164: phoneE164,
           customerId: effectiveCustomerId != null ? Number(effectiveCustomerId) : null,
@@ -565,10 +608,21 @@ export async function handlePostDeliveryFeedbackInbound(params: {
       return true;
     }
 
-    // المرحلة 2: التقاط الملاحظة النصية الحرة وتحليلها بـ Gemini AI
+    // المرحلة 2: حجز ذرّي مشروط RATED -> COMPLETED أولاً ثم التقاط الملاحظة النصية الحرة وتحليلها بـ Gemini AI
     if (followup.status === "RATED") {
       const note = params.messageBody.trim();
       if (!note || note.length < 2) return false;
+
+      const claimNoteRes = await db
+        .update(waFeedbackFollowups)
+        .set({ status: "COMPLETED" })
+        .where(
+          and(
+            eq(waFeedbackFollowups.id, Number(followup.id)),
+            eq(waFeedbackFollowups.status, "RATED"),
+          ),
+        );
+      if (affectedRowsOf(claimNoteRes) === 0) return false;
 
       const rating = Number(followup.rating ?? 3);
       const analysis = await analyzeFeedbackSentimentAndGuidance({
@@ -578,7 +632,16 @@ export async function handlePostDeliveryFeedbackInbound(params: {
         customerName,
       });
 
-      if (followup.feedbackId != null) {
+      const currentFollowup = (
+        await db
+          .select({ feedbackId: waFeedbackFollowups.feedbackId, alertSent: waFeedbackFollowups.alertSent })
+          .from(waFeedbackFollowups)
+          .where(eq(waFeedbackFollowups.id, Number(followup.id)))
+          .limit(1)
+      )[0];
+      const feedbackId = currentFollowup?.feedbackId ?? followup.feedbackId;
+
+      if (feedbackId != null) {
         await db
           .update(customerFeedback)
           .set({
@@ -592,15 +655,10 @@ export async function handlePostDeliveryFeedbackInbound(params: {
                   ? "IN_PROGRESS"
                   : "RESOLVED",
           })
-          .where(eq(customerFeedback.id, Number(followup.feedbackId)));
+          .where(eq(customerFeedback.id, Number(feedbackId)));
       }
 
-      await db
-        .update(waFeedbackFollowups)
-        .set({ status: "COMPLETED" })
-        .where(eq(waFeedbackFollowups.id, Number(followup.id)));
-
-      if (analysis.sentiment === "NEGATIVE" && !followup.alertSent) {
+      if (analysis.sentiment === "NEGATIVE" && !(currentFollowup?.alertSent ?? followup.alertSent)) {
         await triggerNegativeFeedbackAlert({
           followupId: Number(followup.id),
           branchId: Number(followup.branchId),
@@ -613,11 +671,11 @@ export async function handlePostDeliveryFeedbackInbound(params: {
         });
       }
 
-      if (!settings.killSwitch && integration) {
+      if (!settings.killSwitch && replyIntegrationId != null) {
         await enqueueAndDispatch({
           dedupeKey: `FB24_DONE:${followup.id}`,
           branchId: Number(followup.branchId),
-          integrationId: integration.integrationId,
+          integrationId: replyIntegrationId,
           conversationId: params.conversationId,
           toPhoneE164: phoneE164,
           customerId: effectiveCustomerId != null ? Number(effectiveCustomerId) : null,

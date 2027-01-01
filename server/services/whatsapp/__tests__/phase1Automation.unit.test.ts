@@ -5,6 +5,7 @@ import {
   GRAPH_VERSION,
   buildHappyCustomerThankYouMessage,
   computeSurveyScheduleTime,
+  normalizeInboundWhatsAppId,
   normalizeIraqiWhatsAppPhone,
   parseFeedbackRatingReply,
 } from "../index";
@@ -29,6 +30,11 @@ describe("WhatsApp Cloud API Phase 1 — v22.0, Iraqi phone normalization, quiet
     expect(normalizeIraqiWhatsAppPhone("0783")).toBeNull();
     expect(normalizeIraqiWhatsAppPhone("0123456789")).toBeNull();
     expect(normalizeIraqiWhatsAppPhone("abc")).toBeNull();
+
+    // Inbound WhatsApp webhook IDs arrive without leading '+' (including non-Iraqi numbers)
+    expect(normalizeInboundWhatsAppId("9647838666999")).toBe("+9647838666999");
+    expect(normalizeInboundWhatsAppId("971501234567")).toBe("+971501234567");
+    expect(normalizeInboundWhatsAppId("15556353824")).toBe("+15556353824");
   });
 
   it("enforces Baghdad (UTC+3) quiet hours (22:00-09:00 -> 09:30) for post-delivery surveys", () => {

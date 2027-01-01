@@ -64,7 +64,7 @@ EXECUTE stmt_0455;
 DEALLOCATE PREPARE stmt_0455;
 --> statement-breakpoint
 
--- 2) waOutbox.integrationId — تثبيت الرقم المختار وقت الإدراج في الطابور
+-- 2) waOutbox.integrationId + conversations.lastInboundIntegrationId — تثبيت الرقم المختار والرقم المستقبِل
 SET @ddl_0455 = IF(
   EXISTS(
     SELECT 1 FROM information_schema.COLUMNS
@@ -74,6 +74,21 @@ SET @ddl_0455 = IF(
   ),
   'SELECT 1',
   'ALTER TABLE `waOutbox` ADD COLUMN `integrationId` bigint NULL AFTER `branchId`'
+);
+PREPARE stmt_0455 FROM @ddl_0455;
+EXECUTE stmt_0455;
+DEALLOCATE PREPARE stmt_0455;
+--> statement-breakpoint
+
+SET @ddl_0455 = IF(
+  EXISTS(
+    SELECT 1 FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME = 'conversations'
+      AND COLUMN_NAME = 'lastInboundIntegrationId'
+  ),
+  'SELECT 1',
+  'ALTER TABLE `conversations` ADD COLUMN `lastInboundIntegrationId` bigint NULL AFTER `lastInboundAt`'
 );
 PREPARE stmt_0455 FROM @ddl_0455;
 EXECUTE stmt_0455;
@@ -281,6 +296,7 @@ DEALLOCATE PREPARE stmt_0455;
 CREATE TABLE IF NOT EXISTS `waFeedbackFollowups` (
   `id` bigint AUTO_INCREMENT NOT NULL,
   `branchId` bigint NOT NULL,
+  `integrationId` bigint NULL,
   `customerId` bigint NULL,
   `conversationId` bigint NULL,
   `outboxId` bigint NULL,

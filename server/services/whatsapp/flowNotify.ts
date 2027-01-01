@@ -227,10 +227,11 @@ export async function checkAutomationGate(
   return { ok: true, integration, settings };
 }
 
-/** يبحث عن محادثة واتساب مفتوحة حالياً (آخر رسالة واردة خلال 23.5 ساعة) لاستثمار النافذة المجانية ($0.00). */
+/** يبحث عن محادثة واتساب مفتوحة حالياً (آخر رسالة واردة خلال 23.5 ساعة على نفس الرقم المحدّد) لاستثمار النافذة المجانية ($0.00). */
 async function findActiveFreeWindowConversationId(
   branchId: number,
   normalizedPhoneE164: string,
+  integrationId: number,
 ): Promise<number | null> {
   const db = requireDb();
   const waId = normalizedPhoneE164.replace(/^\+/, "");
@@ -243,6 +244,7 @@ async function findActiveFreeWindowConversationId(
         and(
           eq(conversations.branchId, branchId),
           eq(conversations.channel, "WHATSAPP"),
+          eq(conversations.lastInboundIntegrationId, integrationId),
           sql`${conversations.channelHandle} IN (${waId}, ${normalizedPhoneE164})`,
           gt(conversations.lastInboundAt, cutoff),
         ),
@@ -294,6 +296,7 @@ export async function flowNotify(input: FlowNotifyInput): Promise<FlowNotifyResu
       freeWindowConvId = await findActiveFreeWindowConversationId(
         input.branchId,
         normalizedPhone,
+        gate.integration.integrationId,
       );
     }
 

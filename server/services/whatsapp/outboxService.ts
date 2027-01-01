@@ -1161,8 +1161,8 @@ async function processClaimedRow(
           .where(eq(onlineOrders.id, sourceId))
           .limit(1)
       )[0];
-      if (!ord || ord.status === "CANCELLED") {
-        cancelReason = "أُلغي الاستبيان لأن طلب المتجر أُلغي.";
+      if (!ord || ord.status !== "DELIVERED") {
+        cancelReason = "أُلغي الاستبيان لأن طلب المتجر لم يعد بحالة مُسلّم.";
       } else if (ord.invoiceId != null) {
         const inv = (
           await requireDb()
@@ -1187,8 +1187,8 @@ async function processClaimedRow(
           .where(eq(workOrders.id, sourceId))
           .limit(1)
       )[0];
-      if (!wo || wo.status === "CANCELLED") {
-        cancelReason = "أُلغي الاستبيان لأن أمر الشغل أُلغي.";
+      if (!wo || wo.status !== "DELIVERED") {
+        cancelReason = "أُلغي الاستبيان لأن أمر الشغل لم يعد بحالة مُسلّم (قد يكون أُلغي أو أُعيد فتحه).";
       } else if (wo.invoiceId != null) {
         const inv = (
           await requireDb()
@@ -1307,9 +1307,23 @@ async function processClaimedRow(
     const eligibility = await beginProviderAttempt(row, false);
     if (eligibility !== "READY") return eligibility;
   }
+  let preferredIntegrationId =
+    row.integrationId != null ? Number(row.integrationId) : null;
+  if (preferredIntegrationId == null && row.conversationId != null) {
+    const convRow = (
+      await requireDb()
+        .select({ lastInboundIntegrationId: conversations.lastInboundIntegrationId })
+        .from(conversations)
+        .where(eq(conversations.id, Number(row.conversationId)))
+        .limit(1)
+    )[0];
+    if (convRow?.lastInboundIntegrationId != null) {
+      preferredIntegrationId = Number(convRow.lastInboundIntegrationId);
+    }
+  }
   const integration =
-    row.integrationId != null
-      ? (await getActiveWaIntegrationById(Number(row.integrationId), row.branchId)) ??
+    preferredIntegrationId != null
+      ? (await getActiveWaIntegrationById(preferredIntegrationId, row.branchId)) ??
         (await getActiveWaIntegration(row.branchId))
       : await getActiveWaIntegration(row.branchId);
   if (!integration) {

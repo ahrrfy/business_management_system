@@ -109,7 +109,10 @@ export type {
 export { dripRunningBroadcasts, syncBroadcastRecipientFromOutbox } from "./broadcastDispatch";
 export type { BroadcastDeliveryStatus, DripBroadcastsResult } from "./broadcastDispatch";
 
-export { normalizeIraqiWhatsAppPhone } from "./phoneNormalize";
+export {
+  normalizeInboundWhatsAppId,
+  normalizeIraqiWhatsAppPhone,
+} from "./phoneNormalize";
 export {
   notifyStoreOrderConfirmedAndPreparing,
   notifyStoreOrderReceived,

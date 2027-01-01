@@ -143,13 +143,16 @@ function describeInboundMessage(msg: WaInboundMessage): DescribedMessage {
 
 // ── التوجيه: أي فرعٍ يحكم هذا الـvalue؟ ──────────────────────────────────────────────────────
 
-/** phone_number_id يحسم الفرع حصرا؛ لا يسقط الى fallbackIntegrationId عند تعارض الرقم او اشتراك اكثر من فرع. */
-async function resolveGoverningBranch(value: WaWebhookValue, fallbackIntegrationId: number | null): Promise<number | null> {
+/** phone_number_id يحسم الفرع ومعرّف التكامل المستقبِل حصراً؛ لا يسقط الى fallbackIntegrationId عند تعارض الرقم او اشتراك اكثر من فرع. */
+async function resolveGoverningBranchAndIntegration(
+  value: WaWebhookValue,
+  fallbackIntegrationId: number | null,
+): Promise<{ branchId: number; integrationId: number } | null> {
   const db = requireDb();
   const phoneNumberId = value.metadata?.phone_number_id?.trim();
   if (phoneNumberId) {
     const rows = await db
-      .select({ branchId: channelIntegrations.branchId })
+      .select({ id: channelIntegrations.id, branchId: channelIntegrations.branchId })
       .from(channelIntegrations)
       .where(
         and(
@@ -159,7 +162,9 @@ async function resolveGoverningBranch(value: WaWebhookValue, fallbackIntegration
         ),
       )
       .limit(2);
-    return rows.length === 1 ? Number(rows[0].branchId) : null;
+    return rows.length === 1
+      ? { branchId: Number(rows[0].branchId), integrationId: Number(rows[0].id) }
+      : null;
   }
   if (fallbackIntegrationId != null) {
     const nonDisabled = await db
@@ -183,7 +188,10 @@ async function resolveGoverningBranch(value: WaWebhookValue, fallbackIntegration
       nonDisabled[0].status === "ACTIVE" &&
       !nonDisabled[0].phoneNumberId?.trim()
     ) {
-      return Number(nonDisabled[0].branchId);
+      return {
+        branchId: Number(nonDisabled[0].branchId),
+        integrationId: Number(nonDisabled[0].id),
+      };
     }
   }
   return null;
@@ -285,6 +293,7 @@ async function isCustomerOptedOut(customerId: number): Promise<boolean> {
 async function maybeSendAfterHoursReply(params: {
   conversationId: number;
   branchId: number;
+  receivingIntegrationId: number | null;
   toPhoneE164: string;
   customerId: number | null;
 }): Promise<void> {
@@ -298,6 +307,7 @@ async function maybeSendAfterHoursReply(params: {
     await enqueueAndDispatch({
       dedupeKey: `AH:${params.conversationId}:${baghdadYmdCompact()}`,
       branchId: params.branchId,
+      integrationId: params.receivingIntegrationId ?? gate.integration.integrationId,
       conversationId: params.conversationId,
       toPhoneE164: params.toPhoneE164,
       kind: "SESSION_TEXT",
@@ -317,6 +327,7 @@ async function maybeSendWelcomeReply(params: {
   conversationId: number;
   isNew: boolean;
   branchId: number;
+  receivingIntegrationId: number | null;
   toPhoneE164: string;
   customerId: number | null;
 }): Promise<void> {
@@ -330,6 +341,7 @@ async function maybeSendWelcomeReply(params: {
     await enqueueAndDispatch({
       dedupeKey: `WELCOME:${params.conversationId}`,
       branchId: params.branchId,
+      integrationId: params.receivingIntegrationId ?? gate.integration.integrationId,
       conversationId: params.conversationId,
       toPhoneE164: params.toPhoneE164,
       kind: "SESSION_TEXT",
@@ -482,7 +494,11 @@ async function maybeCaptureCsatReply(params: {
 
 // ── الرسائل الواردة (messages[]) ──────────────────────────────────────────────────────────────
 
-async function processInboundMessages(value: WaWebhookValue, branchId: number): Promise<void> {
+async function processInboundMessages(
+  value: WaWebhookValue,
+  branchId: number,
+  receivingIntegrationId: number | null,
+): Promise<void> {
   const db = requireDb();
   const businessSuffix = phoneMatchSuffix(value.metadata?.display_phone_number ?? null);
   const displayName = value.contacts?.[0]?.profile?.name ?? null;
@@ -517,7 +533,15 @@ async function processInboundMessages(value: WaWebhookValue, branchId: number): 
     // فإن retryFailedWaEvents كان سيُعيد معالجة رسالةٍ مُكرَّرة (deduped=true) فيتخطّى جدولة الوسائط
     // للأبد — لا فرصة ثانية لجلبها.
     if (!deduped) {
-      await db.update(conversations).set({ lastInboundAt: sql`NOW()` }).where(eq(conversations.id, conv.id));
+      await db
+        .update(conversations)
+        .set({
+          lastInboundAt: sql`NOW()`,
+          ...(receivingIntegrationId != null
+            ? { lastInboundIntegrationId: receivingIntegrationId }
+            : {}),
+        })
+        .where(eq(conversations.id, conv.id));
 
       // نظام المهام (S2، ٢٣/٧/٢٦): كل رسالة IN أولى (غير مُكرَّرة) قد تُنشئ مهمة تلقائياً حسب وضع
       // فرز waHubSettings. نقطة الاستدعاء هنا لا في addMessage (الأقلّ تدخلاً — addMessage عامّة
@@ -536,6 +560,7 @@ async function processInboundMessages(value: WaWebhookValue, branchId: number): 
       const feedbackHandled = await handlePostDeliveryFeedbackInbound({
         conversationId: conv.id,
         branchId,
+        receivingIntegrationId,
         fromPhoneRaw: from,
         customerId: linkedCustomerId,
         messageBody: desc.body,
@@ -548,8 +573,21 @@ async function processInboundMessages(value: WaWebhookValue, branchId: number): 
 
       // الأتمتة الخلفية (T4.2): الردّ الآلي (ترحيب/خارج الدوام) + التقاط تقييم CSAT — كلّها خلف
       // مفاتيح OFF افتراضياً ومحميّة بذاتها (try/catch داخلي في كل دالة) — لا تُفشِل الاستقبال أبداً.
-      await maybeSendWelcomeReply({ conversationId: conv.id, isNew: conv.isNew, branchId, toPhoneE164: from, customerId: linkedCustomerId });
-      await maybeSendAfterHoursReply({ conversationId: conv.id, branchId, toPhoneE164: from, customerId: linkedCustomerId });
+      await maybeSendWelcomeReply({
+        conversationId: conv.id,
+        isNew: conv.isNew,
+        branchId,
+        receivingIntegrationId,
+        toPhoneE164: from,
+        customerId: linkedCustomerId,
+      });
+      await maybeSendAfterHoursReply({
+        conversationId: conv.id,
+        branchId,
+        receivingIntegrationId,
+        toPhoneE164: from,
+        customerId: linkedCustomerId,
+      });
     }
 
     if (desc.mediaId) {
@@ -558,6 +596,7 @@ async function processInboundMessages(value: WaWebhookValue, branchId: number): 
       await enqueueOutbox({
         dedupeKey: `MF:${externalId}`,
         branchId,
+        integrationId: receivingIntegrationId,
         kind: "MEDIA_FETCH",
         payloadJson: { mediaId: desc.mediaId, messageId, mimeTypeHint: desc.mimeTypeHint },
       });
@@ -765,16 +804,19 @@ async function claimAndProcessWaEvent(eventId: number): Promise<boolean> {
 
         const hasInbound = (value.messages?.length ?? 0) > 0 || (value.message_echoes?.length ?? 0) > 0;
         let branchId: number | null = null;
+        let receivingIntegrationId: number | null = null;
         if (hasInbound) {
-          branchId = await resolveGoverningBranch(value, fallbackIntegrationId);
-          if (branchId == null) {
+          const resolved = await resolveGoverningBranchAndIntegration(value, fallbackIntegrationId);
+          if (!resolved) {
             throw new Error(
               "wa-webhook: تعذّر تحديد الفرع الحاكم لهذا الحدث (phone_number_id لا يطابق تكاملاً نشطاً، ولا تكامل احتياطي مرّر HMAC).",
             );
           }
+          branchId = resolved.branchId;
+          receivingIntegrationId = resolved.integrationId;
         }
 
-        if (value.messages?.length) await processInboundMessages(value, branchId!);
+        if (value.messages?.length) await processInboundMessages(value, branchId!, receivingIntegrationId);
         if (value.message_echoes?.length) await processEchoArray(branchId!, value.message_echoes);
         if (value.statuses?.length) await processStatuses(value.statuses);
       }

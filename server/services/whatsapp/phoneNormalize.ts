@@ -78,3 +78,20 @@ export function normalizeIraqiWhatsAppPhone(
 
   return null;
 }
+
+/**
+ * يطبّع معرّف المرسِل القادم من WhatsApp Cloud API webhook (`msg.from`) إلى E.164 (`+...`).
+ * Meta ترسل `from` دائماً كأرقام دولية بدون علامة `+` (مثل `964783...` أو `97150...` أو `1555...`).
+ */
+export function normalizeInboundWhatsAppId(
+  raw: string | null | undefined,
+): string | null {
+  if (!raw) return null;
+  const direct = normalizeIraqiWhatsAppPhone(raw);
+  if (direct) return direct;
+  const digits = toAsciiDigits(String(raw)).replace(/\D/g, "");
+  if (/^[1-9]\d{9,14}$/.test(digits)) {
+    return `+${digits}`;
+  }
+  return null;
+}
