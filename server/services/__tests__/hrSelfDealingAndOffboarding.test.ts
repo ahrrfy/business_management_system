@@ -1,8 +1,9 @@
 import { eq } from "drizzle-orm";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as s from "../../../drizzle/schema";
 import { DECISION_REGISTRY } from "../../../shared/decisionRegistry";
 import { getDb, getPool } from "../../db";
+import { baghdadToday } from "../businessDay";
 import { withTx } from "../tx";
 import { cancelAdvance } from "../advances";
 import { recomputeMonthRates, recordAttendance } from "../attendanceService";
@@ -95,7 +96,17 @@ const STAFF_B2 = {
   isOwner: false,
 } as const;
 
+const CURRENT_PERIOD = baghdadToday().slice(0, 7);
+const [TEST_YEAR, TEST_MONTH] = CURRENT_PERIOD.split("-").map(Number);
+const TEST_MONTH_END = new Date(Date.UTC(TEST_YEAR, TEST_MONTH, 0, 12));
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(TEST_MONTH_END);
   await truncateTables([
     "auditLogs",
     "idempotencyKeys",

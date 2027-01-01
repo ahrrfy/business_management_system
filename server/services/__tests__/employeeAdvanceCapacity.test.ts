@@ -895,6 +895,11 @@ describe("employee advance earned-capacity contract", () => {
   });
 
   it("يرى العقوبة المعتمدة التي التزمت أثناء انتظار صرف السلفة لقفل الموظف", async () => {
+    // Ensure TODAY (including Friday) is a scheduled working day so the hourly 10% penalty cap uses currentHourlyRate.
+    await db()
+      .update(s.employees)
+      .set({ workSchedule: ALL_DAYS_TEN })
+      .where(eq(s.employees.id, EMPLOYEE_ID));
     await seedAttendance({ date: TODAY, amount: "1000.00", currentHourlyRate: "125.00" });
     const loanId = await seedDisbursementCase("750.00", "penalty-after-preview");
     const [penalty] = await db().insert(s.employeePenalties).values({

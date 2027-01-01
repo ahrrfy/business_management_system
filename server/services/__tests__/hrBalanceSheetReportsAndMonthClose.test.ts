@@ -80,6 +80,20 @@ const SALES_MANAGER = {
   isOwner: false,
 };
 
+const CURRENT_PERIOD = baghdadToday().slice(0, 7);
+const [TEST_YEAR, TEST_MONTH] = CURRENT_PERIOD.split("-").map(Number);
+const TEST_MONTH_END = new Date(Date.UTC(TEST_YEAR, TEST_MONTH, 0, 12));
+
+async function withMonthEndClock<T>(fn: () => Promise<T>): Promise<T> {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(TEST_MONTH_END);
+  try {
+    return await fn();
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
 function db() {
   const value = getDb();
   if (!value) throw new Error("DATABASE_URL not set for tests");
@@ -561,17 +575,19 @@ describe("Task 2: Historical Balance Sheet (asOf), Waiver/Custody/Rounding P&L, 
       OWNER as never,
     );
     // 1. Grant an advance on 2026-07-05, reverse its voucher, and cancel it on 2026-07-20
-    const disbursed = await requestAndDisburseEmployeeLoan(
-      OWNER as never,
-      {
-        employeeId: 10,
-        branchId: BRANCH_MAIN,
-        amount: "80000.00",
-        paymentMethod: "CASH",
-        cashBucket: "DRAWER",
-        clientRequestId: "t2-adv-cancel-test-1",
-      },
-      "payroll.advanceGrant",
+    const disbursed = await withMonthEndClock(() =>
+      requestAndDisburseEmployeeLoan(
+        OWNER as never,
+        {
+          employeeId: 10,
+          branchId: BRANCH_MAIN,
+          amount: "80000.00",
+          paymentMethod: "CASH",
+          cashBucket: "DRAWER",
+          clientRequestId: "t2-adv-cancel-test-1",
+        },
+        "payroll.advanceGrant",
+      ),
     );
     const adv = {
       id: Number(disbursed.advanceId),
@@ -923,17 +939,19 @@ describe("Task 2: Historical Balance Sheet (asOf), Waiver/Custody/Rounding P&L, 
       OWNER as never,
     );
     // 1. Create August 2026 payroll run, approve, pay in September 2026, and reverse employee 11
-    await requestAndDisburseEmployeeLoan(
-      OWNER as never,
-      {
-        employeeId: 11,
-        branchId: BRANCH_MAIN,
-        amount: "50000.00",
-        paymentMethod: "CASH",
-        cashBucket: "DRAWER",
-        clientRequestId: "t2-adv-aug-emp11-1",
-      },
-      "payroll.advanceGrant",
+    await withMonthEndClock(() =>
+      requestAndDisburseEmployeeLoan(
+        OWNER as never,
+        {
+          employeeId: 11,
+          branchId: BRANCH_MAIN,
+          amount: "50000.00",
+          paymentMethod: "CASH",
+          cashBucket: "DRAWER",
+          clientRequestId: "t2-adv-aug-emp11-1",
+        },
+        "payroll.advanceGrant",
+      ),
     );
     await db()
       .update(s.employeeAdvances)
