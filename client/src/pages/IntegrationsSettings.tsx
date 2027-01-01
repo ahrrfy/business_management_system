@@ -405,6 +405,8 @@ interface AutomationDraft {
   feedbackCooldownDays: string;
   feedbackQuietHoursEnabled: boolean;
   feedbackHappyThankYouReply: string;
+  googleReviewUrl: string;
+  feedbackIncludeStoreLink: boolean;
   throttlePerMinute: string;
   campaignApprovalThreshold: string;
   optOutKeywords: string;
@@ -452,6 +454,8 @@ function draftFromServer(d: WaHubSettingsData): AutomationDraft {
     feedbackCooldownDays: String(d.feedbackCooldownDays ?? 14),
     feedbackQuietHoursEnabled: d.feedbackQuietHoursEnabled ?? true,
     feedbackHappyThankYouReply: d.feedbackHappyThankYouReply ?? "",
+    googleReviewUrl: d.googleReviewUrl ?? "",
+    feedbackIncludeStoreLink: d.feedbackIncludeStoreLink ?? true,
     throttlePerMinute: String(d.throttlePerMinute),
     campaignApprovalThreshold: String(d.campaignApprovalThreshold),
     optOutKeywords: d.optOutKeywords ?? "",
@@ -597,6 +601,11 @@ function AutomationSettingsCard() {
       notify.err("فترة التهدئة بين استبيانين يجب أن تكون بين 0 و 90 يوماً");
       return;
     }
+    const cleanGoogleUrl = draft.googleReviewUrl.trim();
+    if (cleanGoogleUrl && !/^https:\/\/[^\s]+$/i.test(cleanGoogleUrl)) {
+      notify.err("رابط تقييم Google يجب أن يبدأ بـ https:// (مثال: https://g.page/r/.../review)");
+      return;
+    }
     update.mutate({
       triageMode: draft.triageMode,
       autoTaskEnabled: draft.autoTaskEnabled,
@@ -622,6 +631,8 @@ function AutomationSettingsCard() {
       feedbackCooldownDays: cooldownDays,
       feedbackQuietHoursEnabled: draft.feedbackQuietHoursEnabled,
       feedbackHappyThankYouReply: draft.feedbackHappyThankYouReply.trim() || null,
+      googleReviewUrl: cleanGoogleUrl || null,
+      feedbackIncludeStoreLink: draft.feedbackIncludeStoreLink,
     });
   }
 
@@ -740,6 +751,27 @@ function AutomationSettingsCard() {
                 aria-label="احترام الهدوء الليلي للاستبيان"
               />
             </div>
+            <div className="flex items-center justify-between rounded-md border px-3 h-9 sm:col-span-2">
+              <span className="text-xs">تضمين رابط المتجر بوسم تتبّع الزيارات (UTM) في رسالة شكر العميل السعيد</span>
+              <Switch
+                checked={draft.feedbackIncludeStoreLink}
+                onCheckedChange={(v) => setDraft({ ...draft, feedbackIncludeStoreLink: v })}
+                aria-label="تضمين رابط المتجر بوسم UTM"
+              />
+            </div>
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="wa-google-review-url" className="text-xs font-medium">رابط تقييم Google Maps المباشر (من Google Business Profile ← Ask for reviews)</label>
+            <input
+              id="wa-google-review-url"
+              type="url"
+              value={draft.googleReviewUrl}
+              onChange={(e) => setDraft({ ...draft, googleReviewUrl: e.target.value })}
+              dir="ltr"
+              placeholder="https://g.page/r/YOUR_PLACE_ID/review"
+              className="w-full h-9 px-3 rounded-[var(--ui-radius-control)] border border-input bg-[var(--macos-well-bg,var(--card))] shadow-[var(--macos-well-shadow)] text-sm focus-visible:outline-none focus-visible:border-[var(--macos-focus,#007aff)] focus-visible:ring-[3px] focus-visible:ring-[var(--macos-focus-ring,rgba(0,122,255,0.24))]"
+            />
+            <p className="text-xs text-muted-foreground">يُرسل مجاناً ($0.00) فقط للعملاء الراضين (4–5 نجوم) داخل نافذة الـ 24 ساعة ويُوثَّق تلقائياً في تقارير رضا العملاء.</p>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1">

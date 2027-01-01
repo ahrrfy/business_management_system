@@ -52,6 +52,16 @@ const waHubSettingsUpdateSchema = z.object({
   feedbackCooldownDays: z.number().int().min(0).max(90).optional(),
   feedbackQuietHoursEnabled: z.boolean().optional(),
   feedbackHappyThankYouReply: z.string().max(2000).nullable().optional(),
+  googleReviewUrl: z
+    .string()
+    .max(500)
+    .refine(
+      (v) => v === "" || /^https:\/\/[^\s]+$/i.test(v.trim()),
+      "يجب أن يبدأ رابط تقييم Google بـ https://",
+    )
+    .nullable()
+    .optional(),
+  feedbackIncludeStoreLink: z.boolean().optional(),
   killSwitch: z.boolean().optional(),
 });
 
@@ -83,6 +93,8 @@ const WA_HUB_DEFAULTS = {
   feedbackCooldownDays: 14,
   feedbackQuietHoursEnabled: true,
   feedbackHappyThankYouReply: null as string | null,
+  googleReviewUrl: null as string | null,
+  feedbackIncludeStoreLink: true,
   killSwitch: false,
   updatedBy: null as number | null,
   createdAt: null as Date | null,

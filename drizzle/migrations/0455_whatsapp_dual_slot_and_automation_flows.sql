@@ -201,6 +201,36 @@ EXECUTE stmt_0455;
 DEALLOCATE PREPARE stmt_0455;
 --> statement-breakpoint
 
+SET @ddl_0455 = IF(
+  EXISTS(
+    SELECT 1 FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME = 'waHubSettings'
+      AND COLUMN_NAME = 'googleReviewUrl'
+  ),
+  'SELECT 1',
+  'ALTER TABLE `waHubSettings` ADD COLUMN `googleReviewUrl` varchar(500) NULL AFTER `feedbackHappyThankYouReply`'
+);
+PREPARE stmt_0455 FROM @ddl_0455;
+EXECUTE stmt_0455;
+DEALLOCATE PREPARE stmt_0455;
+--> statement-breakpoint
+
+SET @ddl_0455 = IF(
+  EXISTS(
+    SELECT 1 FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME = 'waHubSettings'
+      AND COLUMN_NAME = 'feedbackIncludeStoreLink'
+  ),
+  'SELECT 1',
+  'ALTER TABLE `waHubSettings` ADD COLUMN `feedbackIncludeStoreLink` tinyint(1) NOT NULL DEFAULT 1 AFTER `googleReviewUrl`'
+);
+PREPARE stmt_0455 FROM @ddl_0455;
+EXECUTE stmt_0455;
+DEALLOCATE PREPARE stmt_0455;
+--> statement-breakpoint
+
 -- 4) customerFeedback — ربط طلبات المتجر + مصدر التقييم + نمط التسليم
 SET @ddl_0455 = IF(
   EXISTS(

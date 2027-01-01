@@ -1765,6 +1765,8 @@ export const waHubSettings = mysqlTable("waHubSettings", {
   feedbackCooldownDays: int("feedbackCooldownDays").default(14).notNull(),
   feedbackQuietHoursEnabled: boolean("feedbackQuietHoursEnabled").default(true).notNull(),
   feedbackHappyThankYouReply: text("feedbackHappyThankYouReply"),
+  googleReviewUrl: varchar("googleReviewUrl", { length: 500 }),
+  feedbackIncludeStoreLink: boolean("feedbackIncludeStoreLink").default(true).notNull(),
   killSwitch: boolean("killSwitch").default(false).notNull(),
   updatedBy: int("updatedBy").references(() => users.id),
   createdAt: timestamp("createdAt").defaultNow().notNull(),

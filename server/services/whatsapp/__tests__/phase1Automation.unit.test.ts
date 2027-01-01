@@ -3,6 +3,7 @@ import { normalizeChannelSlot } from "../../integrationService";
 import {
   GRAPH_ERROR_AR,
   GRAPH_VERSION,
+  buildHappyCustomerThankYouMessage,
   computeSurveyScheduleTime,
   normalizeIraqiWhatsAppPhone,
   parseFeedbackRatingReply,
@@ -74,5 +75,33 @@ describe("WhatsApp Cloud API Phase 1 — v22.0, Iraqi phone normalization, quiet
     expect(normalizeChannelSlot("WHATSAPP", undefined)).toBe("DEFAULT");
     expect(normalizeChannelSlot("INSTAGRAM", "STORE_OPS")).toBe("DEFAULT");
     expect(normalizeChannelSlot("STORE", "FEEDBACK_FINANCE")).toBe("DEFAULT");
+  });
+
+  it("builds zero-cost happy-customer reply with 1-click Google Review URL and UTM storefront link without duplication", () => {
+    const withBoth = buildHappyCustomerThankYouMessage({
+      customerName: "علي",
+      googleReviewUrl: "https://g.page/r/TestLibrary/review",
+      includeStoreLink: true,
+    });
+    expect(withBoth.hasGoogleReviewInvite).toBe(true);
+    expect(withBoth.text).toContain("https://g.page/r/TestLibrary/review");
+    expect(withBoth.text).toContain("utm_source=whatsapp&utm_medium=feedback");
+
+    const customWithGoogle = buildHappyCustomerThankYouMessage({
+      customerName: "علي",
+      customReply: "شكراً لك! قيّمنا هنا: https://g.page/r/TestLibrary/review",
+      googleReviewUrl: "https://g.page/r/TestLibrary/review",
+      includeStoreLink: false,
+    });
+    expect(customWithGoogle.hasGoogleReviewInvite).toBe(true);
+    expect(customWithGoogle.text.split("g.page/r/TestLibrary/review").length - 1).toBe(1);
+    expect(customWithGoogle.text).not.toContain("alarabiya.online/store");
+
+    const noGoogle = buildHappyCustomerThankYouMessage({
+      customerName: "علي",
+      googleReviewUrl: null,
+      includeStoreLink: false,
+    });
+    expect(noGoogle.hasGoogleReviewInvite).toBe(false);
   });
 });

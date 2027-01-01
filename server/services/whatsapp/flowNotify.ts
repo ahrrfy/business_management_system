@@ -178,6 +178,8 @@ function defaultWaHubSettings(): WaHubSettings {
     feedbackCooldownDays: 14,
     feedbackQuietHoursEnabled: true,
     feedbackHappyThankYouReply: null,
+    googleReviewUrl: null,
+    feedbackIncludeStoreLink: true,
     killSwitch: false,
     updatedBy: null,
     createdAt: new Date(),

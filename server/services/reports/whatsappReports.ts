@@ -39,6 +39,7 @@ import {
   users,
   waBroadcastRecipients,
   waBroadcasts,
+  waFeedbackFollowups,
   waOutbox,
 } from "../../../drizzle/schema";
 import { getDb } from "../../db";
@@ -444,6 +445,20 @@ export interface CsatDistributionEntry {
   count: number;
 }
 
+export interface PostDeliveryModeSummary {
+  deliveryMode: "COURIER" | "DIRECT_PICKUP" | "POS_DIRECT";
+  count: number;
+  average: string | null;
+}
+
+export interface PostDeliveryFeedbackReportSummary {
+  sent: number;
+  answered: number;
+  responseRatePct: string;
+  googleReviewInvitesSent: number;
+  byDeliveryMode: PostDeliveryModeSummary[];
+}
+
 export interface CsatReportResult {
   from: string;
   to: string;
@@ -456,11 +471,20 @@ export interface CsatReportResult {
   average: string | null;
   /** توزيع الدرجات ١..٥ — كل درجة تظهر دائماً ولو بعدّاد صفر. */
   distribution: CsatDistributionEntry[];
+  /** مؤشرات استبيانات ما بعد التسليم (24 ساعة) + دعوات تقييم Google Maps + مقارنة قنوات الاستلام. */
+  postDelivery: PostDeliveryFeedbackReportSummary;
   truncated?: boolean;
 }
 
 export async function csatReport(input: WhatsappReportInput): Promise<CsatReportResult> {
   const emptyDist: CsatDistributionEntry[] = [1, 2, 3, 4, 5].map((score) => ({ score, count: 0 }));
+  const emptyPostDelivery: PostDeliveryFeedbackReportSummary = {
+    sent: 0,
+    answered: 0,
+    responseRatePct: "0.00",
+    googleReviewInvitesSent: 0,
+    byDeliveryMode: [],
+  };
   const db = getDb();
   if (!db) {
     return {
@@ -471,11 +495,71 @@ export async function csatReport(input: WhatsappReportInput): Promise<CsatReport
       responseRatePct: "0.00",
       average: null,
       distribution: emptyDist,
+      postDelivery: emptyPostDelivery,
     };
   }
 
   const start = localDayStart(input.from);
   const endExclusive = localNextDayStart(input.to);
+
+  // مؤشرات استبيان ما بعد التسليم (24 ساعة) ودعوات تقييم Google Maps
+  const pdFollowupConds = [
+    inArray(waFeedbackFollowups.status, ["SENT", "RATED", "COMPLETED"]),
+    sql`${waFeedbackFollowups.createdAt} >= ${start}`,
+    sql`${waFeedbackFollowups.createdAt} < ${endExclusive}`,
+  ];
+  if (input.branchId) pdFollowupConds.push(eq(waFeedbackFollowups.branchId, input.branchId));
+
+  const [pdFollowupAgg] = await db
+    .select({
+      sent: sql<number>`COUNT(*)`,
+      answered: sql<number>`SUM(CASE WHEN ${waFeedbackFollowups.status} IN ('RATED','COMPLETED') THEN 1 ELSE 0 END)`,
+    })
+    .from(waFeedbackFollowups)
+    .where(and(...pdFollowupConds));
+
+  const pdFeedbackConds = [
+    eq(customerFeedback.sourceChannel, "WHATSAPP_SURVEY"),
+    sql`${customerFeedback.createdAt} >= ${start}`,
+    sql`${customerFeedback.createdAt} < ${endExclusive}`,
+  ];
+  if (input.branchId) pdFeedbackConds.push(eq(customerFeedback.branchId, input.branchId));
+
+  const [googleAgg] = await db
+    .select({
+      invites: sql<number>`SUM(CASE WHEN ${customerFeedback.googleReviewInviteSent} = 1 THEN 1 ELSE 0 END)`,
+    })
+    .from(customerFeedback)
+    .where(and(...pdFeedbackConds));
+
+  const modeRows = await db
+    .select({
+      deliveryMode: customerFeedback.deliveryMode,
+      cnt: sql<number>`COUNT(*)`,
+      avgRating: sql<string | null>`AVG(${customerFeedback.rating})`,
+    })
+    .from(customerFeedback)
+    .where(and(...pdFeedbackConds, isNotNull(customerFeedback.deliveryMode)))
+    .groupBy(customerFeedback.deliveryMode);
+
+  const pdSent = Number(pdFollowupAgg?.sent ?? 0);
+  const pdAnswered = Number(pdFollowupAgg?.answered ?? 0);
+  const postDelivery: PostDeliveryFeedbackReportSummary = {
+    sent: pdSent,
+    answered: pdAnswered,
+    responseRatePct: pct(pdAnswered, pdSent),
+    googleReviewInvitesSent: Number(googleAgg?.invites ?? 0),
+    byDeliveryMode: modeRows
+      .filter((r) => r.deliveryMode != null)
+      .map((r) => ({
+        deliveryMode: r.deliveryMode as "COURIER" | "DIRECT_PICKUP" | "POS_DIRECT",
+        count: Number(r.cnt ?? 0),
+        average:
+          r.avgRating != null
+            ? new Decimal(r.avgRating).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2)
+            : null,
+      })),
+  };
 
   const outboxConds = [
     like(waOutbox.dedupeKey, "CSAT:%"),
@@ -531,6 +615,7 @@ export async function csatReport(input: WhatsappReportInput): Promise<CsatReport
       responseRatePct: "0.00",
       average: null,
       distribution: emptyDist,
+      postDelivery,
     };
   }
   return {
@@ -544,6 +629,7 @@ export async function csatReport(input: WhatsappReportInput): Promise<CsatReport
         ? new Decimal(sum).div(answered).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2)
         : null,
     distribution: [1, 2, 3, 4, 5].map((score) => ({ score, count: counts[score] ?? 0 })),
+    postDelivery,
     truncated: fbRows.length >= MAX_SCAN,
   };
 }

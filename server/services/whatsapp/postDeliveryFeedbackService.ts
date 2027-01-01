@@ -100,6 +100,51 @@ export function computeSurveyScheduleTime(
   return new Date(targetMs);
 }
 
+const STOREFRONT_UTM_FEEDBACK_URL =
+  "https://alarabiya.online/store?utm_source=whatsapp&utm_medium=feedback&utm_campaign=post_delivery";
+
+/**
+ * يبني رسالة الشكر المجانية ($0.00) للعميل السعيد (تقييم 4–5) مع إرفاق رابط تقييم Google Maps
+ * المباشر (1-Click) ورابط المتجر بوسم تتبّع الزيارات UTM عند تفعيلهما دون تكرار.
+ */
+export function buildHappyCustomerThankYouMessage(params: {
+  customerName: string;
+  customReply?: string | null;
+  googleReviewUrl?: string | null;
+  includeStoreLink?: boolean;
+}): { text: string; hasGoogleReviewInvite: boolean } {
+  const base =
+    params.customReply?.trim() ||
+    `شكراً جزيلاً لتقييمك الرائع يا ${params.customerName}! يسعدنا دائماً سماع أي ملاحظة حول سرعة الخدمة أو تعامل فريقنا.`;
+
+  const parts: string[] = [base];
+  const cleanGoogleUrl = params.googleReviewUrl?.trim() || "";
+  const isSafeGoogleUrl = /^https:\/\/[^\s]+$/i.test(cleanGoogleUrl);
+  const alreadyHasGoogleLink =
+    /g\.page|google\.com\/maps|maps\.app\.goo\.gl/i.test(base) ||
+    (isSafeGoogleUrl && base.includes(cleanGoogleUrl));
+
+  if (isSafeGoogleUrl && !alreadyHasGoogleLink) {
+    parts.push(
+      `يسعدنا دعمك بتقييم مكتبة العربية على خرائط Google بضغطة واحدة:\n${cleanGoogleUrl}`,
+    );
+  }
+
+  if (
+    params.includeStoreLink !== false &&
+    !/alarabiya\.online/i.test(base)
+  ) {
+    parts.push(
+      `تصفّح أحدث العروض والمنتجات في متجرنا:\n${STOREFRONT_UTM_FEEDBACK_URL}`,
+    );
+  }
+
+  return {
+    text: parts.join("\n\n"),
+    hasGoogleReviewInvite: isSafeGoogleUrl || alreadyHasGoogleLink,
+  };
+}
+
 /**
  * يفكّ ردّ العميل على أزرار أو أرقام استبيان الرضا (عربي/إنجليزي/أرقام عربية).
  * يعيد التقييم من 1 إلى 5 أو null إذا لم يكن الردّ تقييماً.
@@ -430,6 +475,16 @@ export async function handlePostDeliveryFeedbackInbound(params: {
       const parsed = parseFeedbackRatingReply(params.messageBody, params.buttonId);
       if (!parsed) return false;
 
+      const happyPayload =
+        parsed.rating >= 4
+          ? buildHappyCustomerThankYouMessage({
+              customerName,
+              customReply: settings.feedbackHappyThankYouReply,
+              googleReviewUrl: settings.googleReviewUrl,
+              includeStoreLink: settings.feedbackIncludeStoreLink ?? true,
+            })
+          : null;
+
       let feedbackId: number | null = null;
       if (effectiveCustomerId != null) {
         const [actorUser] = await db
@@ -445,8 +500,6 @@ export async function handlePostDeliveryFeedbackInbound(params: {
             comment: `تقييم استبيان واتساب (${parsed.label}) للمرجع ${followup.sourceReference}`,
             customerName,
           });
-          const happyReplyText = settings.feedbackHappyThankYouReply?.trim() || "";
-          const hasReviewLink = parsed.rating >= 4 && /https?:\/\//i.test(happyReplyText);
           const ins = await db.insert(customerFeedback).values({
             customerId: Number(effectiveCustomerId),
             branchId: Number(followup.branchId),
@@ -459,7 +512,7 @@ export async function handlePostDeliveryFeedbackInbound(params: {
             category: followup.deliveryMode === "COURIER" ? "DELIVERY" : "SERVICE_QUALITY",
             sentiment: analysis.sentiment,
             smartGuidance: analysis.smartGuidance,
-            googleReviewInviteSent: hasReviewLink,
+            googleReviewInviteSent: happyPayload?.hasGoogleReviewInvite ?? false,
             comment: `تقييم استبيان واتساب (${parsed.label} — ${parsed.rating}/5) للمرجع ${followup.sourceReference}`,
             issueStatus: parsed.rating <= 2 ? "NEW" : parsed.rating === 3 ? "IN_PROGRESS" : "RESOLVED",
             createdBy: Number(actorUser.id),
@@ -494,9 +547,8 @@ export async function handlePostDeliveryFeedbackInbound(params: {
       // ردّ متابعة مجاني 100% ($0.00) داخل نافذة الـ 24 ساعة التي فتحها العميل بضغطة الزر
       if (!settings.killSwitch && integration) {
         const replyText =
-          parsed.rating >= 4
-            ? settings.feedbackHappyThankYouReply?.trim() ||
-              `شكراً جزيلاً لتقييمك الرائع يا ${customerName}! يسعدنا دائماً سماع أي ملاحظة حول سرعة الخدمة أو تعامل فريقنا.`
+          happyPayload != null
+            ? happyPayload.text
             : `شكراً لصراحتك يا ${customerName} — رأيك يهمّنا جداً للتحسين. هل يمكنك كتابة ملاحظة سريعة حول سرعة الخدمة أو أسلوب الموظفين أو جودة الطلب؟`;
 
         await enqueueAndDispatch({
