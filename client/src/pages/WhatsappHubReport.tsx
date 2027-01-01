@@ -659,42 +659,91 @@ function AgentVolumeSection({ data, isLoading, isError, errorMessage, onRetry }:
   );
 }
 
+const DELIVERY_MODE_LABELS: Record<"COURIER" | "DIRECT_PICKUP" | "POS_DIRECT", string> = {
+  COURIER: "توصيل عبر المندوب / الشركة",
+  DIRECT_PICKUP: "استلام مباشر من المكتبة",
+  POS_DIRECT: "كاشير الاستقبال والتجزئة (عملاء مسجّلون)",
+};
+
 function CsatSection({ data, isLoading, isError, errorMessage, onRetry }: SectionProps<CsatData>) {
   const maxCount = data ? Math.max(1, ...data.distribution.map((d) => d.count)) : 1;
+  const pd = data?.postDelivery;
+  const hasAny = Boolean(data && (data.requested > 0 || (pd && (pd.sent > 0 || pd.googleReviewInvitesSent > 0))));
   return (
     <Card>
-      <CardContent className="space-y-3 p-4">
+      <CardContent className="space-y-4 p-4">
         {isLoading ? (
           <LoadingState />
         ) : isError ? (
           <ErrorState message={errorMessage} onRetry={onRetry} />
-        ) : !data || data.requested === 0 ? (
+        ) : !hasAny || !data ? (
           <p className="p-6 text-center text-sm text-muted-foreground">لا استطلاعات رضا مطلوبة في هذا النطاق.</p>
         ) : (
           <>
-            <p className="text-xs text-muted-foreground">
-              {fmtAr(data.answered)} من {fmtAr(data.requested)} طلب تقييم أُجيب ({fmtPctStr(data.responseRatePct)})
-              {data.average && <> — متوسط الدرجة {data.average} / 5</>}
-            </p>
-            <div className="space-y-2">
-              {data.distribution.map((d) => {
-                const widthPct = Math.max(2, Math.round((d.count / maxCount) * 100));
-                return (
-                  <div key={d.score} className="flex items-center gap-2">
-                    <span className="flex w-12 shrink-0 items-center gap-0.5 text-xs tabular-nums" dir="ltr">
-                      {d.score} <Star aria-hidden className="size-3 fill-current" />
-                    </span>
-                    <div className="h-4 flex-1 overflow-hidden rounded bg-muted">
-                      <div
-                        className="h-full rounded bg-primary/70"
-                        style={{ width: `${d.count > 0 ? widthPct : 0}%` }}
-                      />
-                    </div>
-                    <span className="w-10 shrink-0 text-end text-xs tabular-nums" dir="ltr">{fmtAr(d.count)}</span>
+            {data.requested > 0 && (
+              <>
+                <p className="text-xs text-muted-foreground">
+                  {fmtAr(data.answered)} من {fmtAr(data.requested)} طلب تقييم محادثة أُجيب ({fmtPctStr(data.responseRatePct)})
+                  {data.average && <> — متوسط الدرجة {data.average} / 5</>}
+                </p>
+                <div className="space-y-2">
+                  {data.distribution.map((d) => {
+                    const widthPct = Math.max(2, Math.round((d.count / maxCount) * 100));
+                    return (
+                      <div key={d.score} className="flex items-center gap-2">
+                        <span className="flex w-12 shrink-0 items-center gap-0.5 text-xs tabular-nums" dir="ltr">
+                          {d.score} <Star aria-hidden className="size-3 fill-current" />
+                        </span>
+                        <div className="h-4 flex-1 overflow-hidden rounded bg-muted">
+                          <div
+                            className="h-full rounded bg-primary/70"
+                            style={{ width: `${d.count > 0 ? widthPct : 0}%` }}
+                          />
+                        </div>
+                        <span className="w-10 shrink-0 text-end text-xs tabular-nums" dir="ltr">{fmtAr(d.count)}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+
+            {pd && (pd.sent > 0 || pd.googleReviewInvitesSent > 0 || pd.byDeliveryMode.length > 0) && (
+              <div className="space-y-3 border-t pt-4">
+                <div className="text-xs font-medium">استبيان ما بعد التسليم (24 ساعة) ودعوات تقييم Google Maps</div>
+                <div className="grid gap-2 sm:grid-cols-3">
+                  <div className="rounded-md border p-3">
+                    <div className="text-xs text-muted-foreground">استبيانات مُرسلة</div>
+                    <div className="mt-1 text-lg font-bold tabular-nums">{fmtAr(pd.sent)}</div>
                   </div>
-                );
-              })}
-            </div>
+                  <div className="rounded-md border p-3">
+                    <div className="text-xs text-muted-foreground">نسبة الاستجابة</div>
+                    <div className="mt-1 text-lg font-bold tabular-nums">
+                      {fmtAr(pd.answered)} ({fmtPctStr(pd.responseRatePct)})
+                    </div>
+                  </div>
+                  <div className="rounded-md border p-3">
+                    <div className="text-xs text-muted-foreground">دعوات تقييم Google Maps ($0.00)</div>
+                    <div className="mt-1 text-lg font-bold tabular-nums">{fmtAr(pd.googleReviewInvitesSent)}</div>
+                  </div>
+                </div>
+                {pd.byDeliveryMode.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-xs text-muted-foreground">مقارنة رضا العملاء حسب قناة الاستلام</div>
+                    <div className="grid gap-2 sm:grid-cols-3">
+                      {pd.byDeliveryMode.map((row) => (
+                        <div key={row.deliveryMode} className="flex items-center justify-between rounded-md border px-3 py-2 text-xs">
+                          <span>{DELIVERY_MODE_LABELS[row.deliveryMode]}</span>
+                          <span className="font-semibold tabular-nums" dir="ltr">
+                            {row.average ? `${row.average} / 5` : "—"} ({fmtAr(row.count)})
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </>
         )}
       </CardContent>

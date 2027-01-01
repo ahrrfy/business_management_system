@@ -26,6 +26,7 @@ export function NewIntegrationDialog({
 }) {
   const [branchId, setBranchId] = useState<number>(branches[0]?.id ?? 0);
   const [channel, setChannel] = useState<IntegrationConnectionChannel>("WHATSAPP");
+  const [channelSlot, setChannelSlot] = useState<"DEFAULT" | "STORE_OPS" | "FEEDBACK_FINANCE">("STORE_OPS");
   const upsert = trpc.integrations.upsert.useMutation({
     onSuccess: () => { onCreated(); onClose(); },
     onError: (e) => notify.err(e),
@@ -67,14 +68,34 @@ export function NewIntegrationDialog({
               </AppSelect>
             </div>
           </div>
+          {channel === "WHATSAPP" && (
+            <div>
+              <label htmlFor="new-integ-slot" className="text-xs text-muted-foreground">دور رقم واتساب</label>
+              <AppSelect
+                id="new-integ-slot"
+                value={channelSlot}
+                onValueChange={(value) => setChannelSlot(value as "DEFAULT" | "STORE_OPS" | "FEEDBACK_FINANCE")}
+                className="mt-1"
+                aria-label="دور رقم واتساب"
+              >
+                <option value="STORE_OPS">الرقم 1 — المتجر وأوامر الشغل (STORE_OPS)</option>
+                <option value="FEEDBACK_FINANCE">الرقم 2 — التقييمات والمالية (FEEDBACK_FINANCE)</option>
+                <option value="DEFAULT">الرقم الافتراضي العام (DEFAULT)</option>
+              </AppSelect>
+            </div>
+          )}
           <div className="text-xs text-muted-foreground rounded-md bg-muted/30 border p-2.5">
-            بعد الإنشاء افتح «إدارة الاتصال» لإدخال الاعتمادات وإجراء التحقق. قناة المتجر الحالية تستقبل webhook موقّعاً فقط ولا تزامن المنتجات أو المخزون.
+            بعد الإنشاء افتح «إدارة الاتصال» لإدخال الاعتمادات وإجراء التحقق. يمكن إضافة رقمين منفصلين لواتساب على نفس الفرع لحماية تقييم الجودة.
           </div>
         </div>
         <DialogFooter className="sm:justify-stretch">
           <Button variant="outline" onClick={onClose} className="flex-1">إلغاء</Button>
           <Button
-            onClick={() => upsert.mutate({ branchId, channel })}
+            onClick={() => upsert.mutate({
+              branchId,
+              channel,
+              channelSlot: channel === "WHATSAPP" ? channelSlot : "DEFAULT",
+            })}
             disabled={upsert.isPending || !branchId}
             className="flex-1"
           >

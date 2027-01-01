@@ -468,6 +468,15 @@ export const customerFeedback = mysqlTable(
       () => invoices.id,
       { onDelete: "set null" },
     ),
+    onlineOrderId: bigint("onlineOrderId", { mode: "number" }),
+    sourceChannel: mysqlEnum("sourceChannel", ["MANUAL", "WHATSAPP_SURVEY"])
+      .default("MANUAL")
+      .notNull(),
+    deliveryMode: mysqlEnum("deliveryMode", [
+      "COURIER",
+      "DIRECT_PICKUP",
+      "POS_DIRECT",
+    ]),
     rating: int("rating").notNull(),
     category: varchar("category", { length: 64 }).notNull(),
     sentiment: mysqlEnum("sentiment", ["POSITIVE", "NEUTRAL", "NEGATIVE"])
@@ -1405,6 +1414,8 @@ export const conversations = mysqlTable(
     assignedTo: int("assignedTo").references(() => users.id),
     // آخِر رِسالة IN وَاردة مِن العَميل — مِرساة حِساب نافِذة الرَدّ الحُرّ ٢٤ ساعة (WhatsApp Cloud API).
     lastInboundAt: timestamp("lastInboundAt"),
+    // معرّف تكامل واتساب الذي استقبل آخر رسالة IN (يضمن توجيه ردود صندوق الوارد والنافذة المجانية على نفس الرقم).
+    lastInboundIntegrationId: bigint("lastInboundIntegrationId", { mode: "number" }),
     // رَبط اِختياري بِمورّد (مُحادثات B2B مع مورّدين عبر نَفس صَندوق الوارِد).
     supplierId: bigint("supplierId", { mode: "number" }).references(
       () => suppliers.id,
@@ -1507,6 +1518,14 @@ export const channelIntegrations = mysqlTable(
       "INSTAGRAM",
       "STORE",
     ]).notNull(),
+    // دور الرقم على الفرع — يدعم رقمين مستقلين لواتساب (STORE_OPS + FEEDBACK_FINANCE) مع توافق DEFAULT.
+    channelSlot: mysqlEnum("channelSlot", [
+      "DEFAULT",
+      "STORE_OPS",
+      "FEEDBACK_FINANCE",
+    ])
+      .default("DEFAULT")
+      .notNull(),
     // مَعلومات عامة (بَلا تَشفير، آمنة لِلعَرض).
     displayName: varchar("displayName", { length: 120 }),
     // phoneNumberId لِـWhatsApp (مَعلومة، ليست secret).
@@ -1533,8 +1552,13 @@ export const channelIntegrations = mysqlTable(
     updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
   },
   (t) => ({
-    // قَناة واحدة لكل فَرع — لا تَكرار. تَغيير tokens = تَحديث نَفس السجلّ.
-    branchChannelUq: unique("uq_int_branch_channel").on(t.branchId, t.channel),
+    // دور قناة واحد لكل (فرع × قناة × دور) — يسمح برقَمَي واتساب مستقلين على نفس الفرع.
+    branchChannelSlotUq: unique("uq_int_branch_channel_slot").on(
+      t.branchId,
+      t.channel,
+      t.channelSlot,
+    ),
+    phoneNumberIdx: index("idx_int_phone_number").on(t.phoneNumberId),
     statusIdx: index("idx_int_status").on(t.status),
   }),
 );
@@ -1558,6 +1582,8 @@ export const waOutbox = mysqlTable(
   {
     id: bigint("id", { mode: "number" }).autoincrement().primaryKey(),
     branchId: bigint("branchId", { mode: "number" }).notNull(),
+    // معرّف التكامل المثبّت وقت الإدراج (يدعم تعدد الأرقام للفرع الواحد؛ NULL = اختيار افتراضي).
+    integrationId: bigint("integrationId", { mode: "number" }),
     // مُعَرّف idempotency — يَمنع إرسالاً مُزدَوجاً لِنَفس الحَدث (إعادة مُحاولة/طَلب مُكَرَّر).
     dedupeKey: varchar("dedupeKey", { length: 190 }).notNull(),
     conversationId: bigint("conversationId", { mode: "number" }),
@@ -1733,6 +1759,16 @@ export const waHubSettings = mysqlTable("waHubSettings", {
     .default(false)
     .notNull(),
   csatOnResolve: boolean("csatOnResolve").default(false).notNull(),
+  flowStoreOrderReceived: boolean("flowStoreOrderReceived").default(false).notNull(),
+  flowStoreOrderConfirmed: boolean("flowStoreOrderConfirmed").default(false).notNull(),
+  flowPostDeliveryFeedback: boolean("flowPostDeliveryFeedback").default(false).notNull(),
+  feedbackIncludeDirectPosSales: boolean("feedbackIncludeDirectPosSales").default(false).notNull(),
+  feedbackDelayHours: int("feedbackDelayHours").default(24).notNull(),
+  feedbackCooldownDays: int("feedbackCooldownDays").default(14).notNull(),
+  feedbackQuietHoursEnabled: boolean("feedbackQuietHoursEnabled").default(true).notNull(),
+  feedbackHappyThankYouReply: text("feedbackHappyThankYouReply"),
+  googleReviewUrl: varchar("googleReviewUrl", { length: 500 }),
+  feedbackIncludeStoreLink: boolean("feedbackIncludeStoreLink").default(true).notNull(),
   killSwitch: boolean("killSwitch").default(false).notNull(),
   updatedBy: int("updatedBy").references(() => users.id),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
@@ -1742,6 +1778,66 @@ export const waHubSettings = mysqlTable("waHubSettings", {
 export type WaHubSettings = typeof waHubSettings.$inferSelect;
 
 export type InsertWaHubSettings = typeof waHubSettings.$inferInsert;
+
+/** تتبّع استبيان رضا العميل بعد الاستلام (24 ساعة) — يمنع التكرار ويربط التقييم السريع بالملاحظة الحرة. */
+export const waFeedbackFollowups = mysqlTable(
+  "waFeedbackFollowups",
+  {
+    id: bigint("id", { mode: "number" }).autoincrement().primaryKey(),
+    branchId: bigint("branchId", { mode: "number" }).notNull(),
+    integrationId: bigint("integrationId", { mode: "number" }),
+    customerId: bigint("customerId", { mode: "number" }),
+    conversationId: bigint("conversationId", { mode: "number" }),
+    outboxId: bigint("outboxId", { mode: "number" }),
+    sourceType: mysqlEnum("sourceType", [
+      "ONLINE_ORDER",
+      "WORK_ORDER",
+      "SALE_INVOICE",
+    ]).notNull(),
+    sourceId: bigint("sourceId", { mode: "number" }).notNull(),
+    sourceReference: varchar("sourceReference", { length: 64 }).notNull(),
+    deliveryMode: mysqlEnum("deliveryMode", [
+      "COURIER",
+      "DIRECT_PICKUP",
+      "POS_DIRECT",
+    ]).notNull(),
+    toPhoneE164: varchar("toPhoneE164", { length: 20 }).notNull(),
+    status: mysqlEnum("status", [
+      "SCHEDULED",
+      "SENT",
+      "RATED",
+      "COMPLETED",
+      "CANCELLED",
+      "EXPIRED",
+    ])
+      .default("SCHEDULED")
+      .notNull(),
+    rating: int("rating"),
+    feedbackId: bigint("feedbackId", { mode: "number" }),
+    alertSent: boolean("alertSent").default(false).notNull(),
+    scheduledAt: timestamp("scheduledAt").notNull(),
+    ratedAt: timestamp("ratedAt"),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  },
+  (t) => ({
+    sourceUq: unique("uq_wa_fb_source").on(t.sourceType, t.sourceId),
+    phoneStatusIdx: index("idx_wa_fb_phone_status").on(
+      t.toPhoneE164,
+      t.status,
+      t.updatedAt,
+    ),
+    customerCreatedIdx: index("idx_wa_fb_customer_created").on(
+      t.customerId,
+      t.createdAt,
+    ),
+    outboxIdx: index("idx_wa_fb_outbox").on(t.outboxId),
+  }),
+);
+
+export type WaFeedbackFollowup = typeof waFeedbackFollowups.$inferSelect;
+
+export type InsertWaFeedbackFollowup = typeof waFeedbackFollowups.$inferInsert;
 
 /* ============================ قوالب Meta — مركز واتساب الأعمال (S4، هجرة 0109) ============================
  *

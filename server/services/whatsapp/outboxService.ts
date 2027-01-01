@@ -42,13 +42,18 @@ import {
   conversationMessages,
   conversations,
   customers,
+  invoices,
+  onlineOrders,
   reservations,
   waBroadcastRecipients,
   waBroadcasts,
+  waFeedbackFollowups,
   waHubSettings,
   waOutbox,
+  workOrders,
   type WaOutbox,
 } from "../../../drizzle/schema";
+import type { WaChannelSlot } from "../integrationService";
 import { getDb, type DB, type Tx } from "../../db";
 import { extractInsertId } from "../../lib/insertId";
 import { logger } from "../../logger";
@@ -86,6 +91,7 @@ interface OutgoingPdfPayload {
 export interface EnqueueOutboxInput {
   dedupeKey: string;
   branchId: number;
+  integrationId?: number | null;
   conversationId?: number | null;
   toPhoneE164?: string | null;
   customerId?: number | null;
@@ -125,6 +131,7 @@ export async function enqueueOutbox(input: EnqueueOutboxInput, tx?: Tx): Promise
   const run = async (t: Tx): Promise<EnqueueOutboxResult> => {
     const values = {
       branchId: input.branchId,
+      integrationId: input.integrationId ?? null,
       dedupeKey: input.dedupeKey,
       conversationId: input.conversationId ?? null,
       toPhoneE164: input.toPhoneE164 ?? null,
@@ -212,10 +219,17 @@ export async function drainPendingOutboxDispatches(): Promise<void> {
 export interface ActiveWaIntegration {
   branchId: number;
   integrationId: number;
+  channelSlot: WaChannelSlot;
   accessToken: string;
   phoneNumberId: string;
   apiBaseUrl: string | null;
 }
+
+const SLOT_PREFERENCE_ORDER: Record<WaChannelSlot, readonly WaChannelSlot[]> = {
+  DEFAULT: ["DEFAULT", "STORE_OPS", "FEEDBACK_FINANCE"],
+  STORE_OPS: ["STORE_OPS", "DEFAULT", "FEEDBACK_FINANCE"],
+  FEEDBACK_FINANCE: ["FEEDBACK_FINANCE", "DEFAULT", "STORE_OPS"],
+};
 
 function safeDecryptToken(ciphertext: string | null): string | null {
   if (!ciphertext) return null;
@@ -226,22 +240,70 @@ function safeDecryptToken(ciphertext: string | null): string | null {
   }
 }
 
-/** التكامل النشط لواتساب على فرع مُعطى (فوق getDecryptedIntegration في integrationService — تلك
- *  لا تفلتر ACTIVE تحديداً ولا تُعيد apiBaseUrl). null لو لا تكامل ACTIVE أو accessToken/phoneNumberId
- *  مفقودان بعد الفكّ. */
-export async function getActiveWaIntegration(branchId: number): Promise<ActiveWaIntegration | null> {
+/** التكامل النشط لواتساب على فرع مُعطى مع أولوية اختيار الدور (STORE_OPS / FEEDBACK_FINANCE / DEFAULT)
+ *  وتراجع سلس تلقائي إذا كان أحد الرقمين غير مربوط بعد. */
+export async function getActiveWaIntegration(
+  branchId: number,
+  preferredSlot: WaChannelSlot = "DEFAULT",
+): Promise<ActiveWaIntegration | null> {
+  const db = getDb();
+  if (!db) return null;
+  const rows = await db
+    .select({
+      id: channelIntegrations.id,
+      channelSlot: channelIntegrations.channelSlot,
+      encAccess: channelIntegrations.encryptedAccessToken,
+      phoneNumberId: channelIntegrations.phoneNumberId,
+      apiBaseUrl: channelIntegrations.apiBaseUrl,
+    })
+    .from(channelIntegrations)
+    .where(and(
+      eq(channelIntegrations.branchId, branchId),
+      eq(channelIntegrations.channel, "WHATSAPP"),
+      eq(channelIntegrations.status, "ACTIVE"),
+    ));
+  if (rows.length === 0) return null;
+  const order = SLOT_PREFERENCE_ORDER[preferredSlot] ?? SLOT_PREFERENCE_ORDER.DEFAULT;
+  const sorted = [...rows].sort((a, b) => {
+    const ia = order.indexOf((a.channelSlot ?? "DEFAULT") as WaChannelSlot);
+    const ib = order.indexOf((b.channelSlot ?? "DEFAULT") as WaChannelSlot);
+    return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+  });
+  for (const row of sorted) {
+    const accessToken = safeDecryptToken(row.encAccess);
+    if (accessToken && row.phoneNumberId) {
+      return {
+        branchId,
+        integrationId: Number(row.id),
+        channelSlot: (row.channelSlot ?? "DEFAULT") as WaChannelSlot,
+        accessToken,
+        phoneNumberId: row.phoneNumberId,
+        apiBaseUrl: row.apiBaseUrl,
+      };
+    }
+  }
+  return null;
+}
+
+/** يجلب تكامل واتساب نشطاً محدداً بمعرّفه المثبّت على صف outbox (مع التأكد أنه ما زال ACTIVE). */
+export async function getActiveWaIntegrationById(
+  integrationId: number,
+  branchId: number,
+): Promise<ActiveWaIntegration | null> {
   const db = getDb();
   if (!db) return null;
   const row = (
     await db
       .select({
         id: channelIntegrations.id,
+        channelSlot: channelIntegrations.channelSlot,
         encAccess: channelIntegrations.encryptedAccessToken,
         phoneNumberId: channelIntegrations.phoneNumberId,
         apiBaseUrl: channelIntegrations.apiBaseUrl,
       })
       .from(channelIntegrations)
       .where(and(
+        eq(channelIntegrations.id, integrationId),
         eq(channelIntegrations.branchId, branchId),
         eq(channelIntegrations.channel, "WHATSAPP"),
         eq(channelIntegrations.status, "ACTIVE"),
@@ -254,6 +316,7 @@ export async function getActiveWaIntegration(branchId: number): Promise<ActiveWa
   return {
     branchId,
     integrationId: Number(row.id),
+    channelSlot: (row.channelSlot ?? "DEFAULT") as WaChannelSlot,
     accessToken,
     phoneNumberId: row.phoneNumberId,
     apiBaseUrl: row.apiBaseUrl,
@@ -467,6 +530,26 @@ async function finalizeAcceptedInTx(
       .where(eq(conversations.id, row.conversationId));
   }
   await syncCampaignRecipientIfAny(tx, row, "SENT", wamid, null);
+  const fbGuard = (
+    row.payloadJson as {
+      deliveryGuard?: { type?: unknown; followupId?: unknown };
+    } | null
+  )?.deliveryGuard;
+  if (
+    fbGuard?.type === "POST_DELIVERY_FEEDBACK" &&
+    Number.isSafeInteger(Number(fbGuard.followupId)) &&
+    Number(fbGuard.followupId) > 0
+  ) {
+    await tx
+      .update(waFeedbackFollowups)
+      .set({ status: "SENT", outboxId: Number(row.id) })
+      .where(
+        and(
+          eq(waFeedbackFollowups.id, Number(fbGuard.followupId)),
+          eq(waFeedbackFollowups.status, "SCHEDULED"),
+        ),
+      );
+  }
 }
 
 const CLAIM_LEASE_MS = 5 * 60_000;
@@ -1046,9 +1129,110 @@ async function processClaimedRow(
         type?: unknown;
         reservationId?: unknown;
         expiresAt?: unknown;
+        sourceType?: unknown;
+        sourceId?: unknown;
+        followupId?: unknown;
       };
     } | null
   )?.deliveryGuard;
+  if (deliveryGuard?.type === "POST_DELIVERY_FEEDBACK") {
+    const followupId = Number(deliveryGuard.followupId);
+    const sourceType = String(deliveryGuard.sourceType ?? "");
+    const sourceId = Number(deliveryGuard.sourceId);
+    const settings = (
+      await requireDb()
+        .select({ enabled: waHubSettings.flowPostDeliveryFeedback })
+        .from(waHubSettings)
+        .where(eq(waHubSettings.id, 1))
+        .limit(1)
+    )[0];
+    let cancelReason: string | null = null;
+    if (!settings?.enabled) {
+      cancelReason = "أُلغي الاستبيان لأن تدفق استبيان ما بعد التسليم معطّل.";
+    } else if (
+      sourceType === "ONLINE_ORDER" &&
+      Number.isSafeInteger(sourceId) &&
+      sourceId > 0
+    ) {
+      const ord = (
+        await requireDb()
+          .select({ status: onlineOrders.status, invoiceId: onlineOrders.invoiceId })
+          .from(onlineOrders)
+          .where(eq(onlineOrders.id, sourceId))
+          .limit(1)
+      )[0];
+      if (!ord || ord.status !== "DELIVERED") {
+        cancelReason = "أُلغي الاستبيان لأن طلب المتجر لم يعد بحالة مُسلّم.";
+      } else if (ord.invoiceId != null) {
+        const inv = (
+          await requireDb()
+            .select({ status: invoices.status })
+            .from(invoices)
+            .where(eq(invoices.id, Number(ord.invoiceId)))
+            .limit(1)
+        )[0];
+        if (inv && ["CANCELLED", "RETURNED", "SUPERSEDED"].includes(inv.status)) {
+          cancelReason = "أُلغي الاستبيان لأن فاتورة الطلب المرتبطة أُرجعت أو أُلغيت.";
+        }
+      }
+    } else if (
+      sourceType === "WORK_ORDER" &&
+      Number.isSafeInteger(sourceId) &&
+      sourceId > 0
+    ) {
+      const wo = (
+        await requireDb()
+          .select({ status: workOrders.status, invoiceId: workOrders.invoiceId })
+          .from(workOrders)
+          .where(eq(workOrders.id, sourceId))
+          .limit(1)
+      )[0];
+      if (!wo || wo.status !== "DELIVERED") {
+        cancelReason = "أُلغي الاستبيان لأن أمر الشغل لم يعد بحالة مُسلّم (قد يكون أُلغي أو أُعيد فتحه).";
+      } else if (wo.invoiceId != null) {
+        const inv = (
+          await requireDb()
+            .select({ status: invoices.status })
+            .from(invoices)
+            .where(eq(invoices.id, Number(wo.invoiceId)))
+            .limit(1)
+        )[0];
+        if (inv && ["CANCELLED", "RETURNED", "SUPERSEDED"].includes(inv.status)) {
+          cancelReason = "أُلغي الاستبيان لأن فاتورة أمر الشغل أُرجعت أو أُلغيت.";
+        }
+      }
+    } else if (
+      sourceType === "SALE_INVOICE" &&
+      Number.isSafeInteger(sourceId) &&
+      sourceId > 0
+    ) {
+      const inv = (
+        await requireDb()
+          .select({ status: invoices.status })
+          .from(invoices)
+          .where(eq(invoices.id, sourceId))
+          .limit(1)
+      )[0];
+      if (!inv || ["CANCELLED", "RETURNED", "SUPERSEDED"].includes(inv.status)) {
+        cancelReason = "أُلغي الاستبيان لأن الفاتورة أُرجعت أو أُلغيت.";
+      }
+    }
+    if (cancelReason) {
+      await cancelClaimedRow(row, cancelReason);
+      if (Number.isSafeInteger(followupId) && followupId > 0) {
+        await requireDb()
+          .update(waFeedbackFollowups)
+          .set({ status: "CANCELLED" })
+          .where(
+            and(
+              eq(waFeedbackFollowups.id, followupId),
+              eq(waFeedbackFollowups.status, "SCHEDULED"),
+            ),
+          );
+      }
+      return "CANCELLED";
+    }
+  }
   if (deliveryGuard?.type === "RESERVATION_NEAR_EXPIRY") {
     const reservationId = Number(deliveryGuard.reservationId);
     const expiresAt = new Date(String(deliveryGuard.expiresAt ?? ""));
@@ -1123,7 +1307,25 @@ async function processClaimedRow(
     const eligibility = await beginProviderAttempt(row, false);
     if (eligibility !== "READY") return eligibility;
   }
-  const integration = await getActiveWaIntegration(row.branchId);
+  let preferredIntegrationId =
+    row.integrationId != null ? Number(row.integrationId) : null;
+  if (preferredIntegrationId == null && row.conversationId != null) {
+    const convRow = (
+      await requireDb()
+        .select({ lastInboundIntegrationId: conversations.lastInboundIntegrationId })
+        .from(conversations)
+        .where(eq(conversations.id, Number(row.conversationId)))
+        .limit(1)
+    )[0];
+    if (convRow?.lastInboundIntegrationId != null) {
+      preferredIntegrationId = Number(convRow.lastInboundIntegrationId);
+    }
+  }
+  const integration =
+    preferredIntegrationId != null
+      ? (await getActiveWaIntegrationById(preferredIntegrationId, row.branchId)) ??
+        (await getActiveWaIntegration(row.branchId))
+      : await getActiveWaIntegration(row.branchId);
   if (!integration) {
     await applyFailure(row, "permanent", "لا تكامل واتساب نشطاً لهذا الفرع.");
     return "PROCESSED";

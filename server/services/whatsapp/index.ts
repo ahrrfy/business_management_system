@@ -108,3 +108,29 @@ export type {
 // + ربط حالات التسليم بالمستلمين (تُستهلك من webhookProcessor.ts).
 export { dripRunningBroadcasts, syncBroadcastRecipientFromOutbox } from "./broadcastDispatch";
 export type { BroadcastDeliveryStatus, DripBroadcastsResult } from "./broadcastDispatch";
+
+export {
+  normalizeInboundWhatsAppId,
+  normalizeIraqiWhatsAppPhone,
+} from "./phoneNormalize";
+export {
+  notifyStoreOrderConfirmedAndPreparing,
+  notifyStoreOrderReceived,
+} from "./storeOrderNotifier";
+export {
+  buildHappyCustomerThankYouMessage,
+  computeSurveyScheduleTime,
+  handlePostDeliveryFeedbackInbound,
+  parseFeedbackRatingReply,
+  schedulePostDeliveryFeedback,
+  schedulePostDeliveryFeedbackForCourierInvoice,
+  schedulePostDeliveryFeedbackForInvoice,
+  schedulePostDeliveryFeedbackForOnlineOrder,
+  schedulePostDeliveryFeedbackForWorkOrder,
+} from "./postDeliveryFeedbackService";
+export type {
+  FeedbackDeliveryMode,
+  FeedbackSourceType,
+  ScheduleFeedbackResult,
+  SchedulePostDeliveryFeedbackInput,
+} from "./postDeliveryFeedbackService";

@@ -26,6 +26,7 @@ import {
   type JwtKeyDomain,
 } from "../../auth/jwtKeys";
 import { RealtimeBridgeManager } from "../../realtime/bridge";
+import { GRAPH_VERSION } from "../whatsapp/graph";
 import {
   maskCustomerPhone,
   MASKED_COST_PLACEHOLDER,
@@ -313,7 +314,7 @@ describe("S-06(2): WhatsApp mediaService Bearer isolation & manual redirect DNS-
       const u = String(input);
       const headers = (init?.headers ?? {}) as Record<string, string>;
       seenAuthHeaders.push({ url: u, auth: headers.Authorization ?? null });
-      if (u.includes("/v18.0/m-sub")) {
+      if (u.includes(`/${GRAPH_VERSION}/m-sub`)) {
         return new Response(
           JSON.stringify({
             url: "https://cdn.api.mybsp.io/blob.jpg",
@@ -345,7 +346,7 @@ describe("S-06(2): WhatsApp mediaService Bearer isolation & manual redirect DNS-
       const u = String(input);
       const headers = (init?.headers ?? {}) as Record<string, string>;
       hopAuth.push({ url: u, auth: headers.Authorization ?? null });
-      if (u.includes("/v18.0/m-redir")) {
+      if (u.includes(`/${GRAPH_VERSION}/m-redir`)) {
         return new Response(
           JSON.stringify({
             url: "https://lookaside.fbsbx.com/whatsapp_business/attachments?mid=1",
