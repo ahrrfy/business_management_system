@@ -1293,7 +1293,7 @@ describe("Task 3: Spot Bonus Return, Delivery Shortfall-to-Advance Bridge & Work
     expect(
       (
         await reconcileDoubleEntry({
-          month: baghdadToday().slice(0, 7),
+          month: todayUtcDate().slice(0, 7),
           branchId: BRANCH_MAIN,
         })
       ).ok,
@@ -1316,7 +1316,8 @@ describe("Task 3: Spot Bonus Return, Delivery Shortfall-to-Advance Bridge & Work
     expect(redelivered.invoiceId).not.toBe(dispatched.invoiceId);
 
     // 5. Verify commission base attributes 100% net sales (50,000) and workOrderCount = 1 to RECEPTIONIST (original creator), NOT CASHIER or CHECKER!
-    const period = baghdadToday().slice(0, 7);
+    // Commission ranges use UTC ledger entryDate, not the Baghdad civil month.
+    const period = todayUtcDate().slice(0, 7);
     const commMap = await computeNetSalesByUser(runner, period, BRANCH_MAIN);
 
     const recComm = commMap.get(RECEPTIONIST.userId);
