@@ -15,6 +15,8 @@ export interface PayrollPaymentInput {
   cardLastFour?: string | null;
   shiftId?: number | null;
   cashBucket?: "TREASURY" | "DRAWER" | null;
+  /** اختيار المالك لفرع صرف مركزي واحد (يُرحّل قيد تسوية INTERBRANCH_CLEARING للموظفين من فروع أخرى). */
+  payingBranchId?: number | null;
   itemIds?: number[] | null;
   clientRequestId?: string | null;
 }

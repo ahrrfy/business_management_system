@@ -14,11 +14,18 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
+  BranchTreasuryReadinessTable,
+  evaluateBranchTreasuryReadiness,
+  type BranchTreasuryRequirement,
+} from "@/components/hr/BranchTreasuryReadinessTable";
+import {
   createInitialEmployeePaymentRailValue,
   EmployeePaymentRailFields,
   isEmployeePaymentRailValid,
+  type EmployeeLiveCashState,
   type EmployeePaymentRailValue,
 } from "@/components/hr/EmployeePaymentRailFields";
+import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAccess";
 import { iqd } from "@/lib/hr/ui";
 import { D, round2 } from "@/lib/money";
 import { notify } from "@/lib/notify";
@@ -43,6 +50,7 @@ export function CommissionDisburseDialog({
   defaultBranchId,
   onDisbursed,
 }: CommissionDisburseDialogProps) {
+  const { can } = useCatalogPeopleOperationAccess();
   const branchesQ = trpc.branches.list.useQuery(undefined, { enabled: open });
   // الافتراضي للخزينة: "" (null) = «حسب فرع كل موظف» بدل إجبار كل الفروع على فرع واحد
   const [branchId, setBranchId] = useState<string>("");
@@ -52,6 +60,12 @@ export function CommissionDisburseDialog({
   const [selectedLineIds, setSelectedLineIds] = useState<number[]>([]);
   const [note, setNote] = useState("");
   const [requestKey, setRequestKey] = useState(() => crypto.randomUUID());
+  const [singleRailCashState, setSingleRailCashState] = useState<EmployeeLiveCashState>({
+    insufficient: false,
+    available: null,
+    after: null,
+    deficit: null,
+  });
 
   const unpaidPositiveLines = useMemo(
     () =>
@@ -157,15 +171,65 @@ export function CommissionDisburseDialog({
   });
 
   const numericBranchId = branchId ? Number(branchId) : null;
+  const isAutoSplitTreasury =
+    rail.paymentMethod === "CASH" &&
+    (rail.cashBucket ?? "TREASURY") === "TREASURY" &&
+    numericBranchId == null;
+
+  const allTreasuryQ = trpc.treasury?.getDashboard?.useQuery
+    ? trpc.treasury.getDashboard.useQuery(
+        {},
+        { enabled: open && isAutoSplitTreasury && can("treasury.getDashboard") },
+      )
+    : { data: undefined, isLoading: false };
+
+  const branchRequirements = useMemo<BranchTreasuryRequirement[]>(() => {
+    const grouped = new Map<number, { branchId: number; branchName: string; count: number; total: ReturnType<typeof D> }>();
+    for (const l of selectedLines) {
+      if (l.branchId == null) continue;
+      const bid = Number(l.branchId);
+      if (bid <= 0) continue;
+      const cur = grouped.get(bid) ?? {
+        branchId: bid,
+        branchName: l.branchName || `فرع #${bid}`,
+        count: 0,
+        total: D(0),
+      };
+      cur.count += 1;
+      cur.total = round2(cur.total.plus(D(l.commissionAmount)));
+      grouped.set(bid, cur);
+    }
+    return Array.from(grouped.values()).map((g) => ({
+      branchId: g.branchId,
+      branchName: g.branchName,
+      count: g.count,
+      requiredAmount: g.total.toFixed(2),
+    }));
+  }, [selectedLines]);
+
+  const autoSplitReadiness = useMemo(
+    () =>
+      evaluateBranchTreasuryReadiness(
+        branchRequirements,
+        allTreasuryQ.data?.hideTreasury ? undefined : allTreasuryQ.data?.treasuryBalances,
+        { totalRequiredOverride: totalSelected },
+      ),
+    [branchRequirements, allTreasuryQ.data, totalSelected],
+  );
+
   const railValid = isEmployeePaymentRailValid(rail);
   const branchValid = isDrawerMode
     ? numericBranchId != null && numericBranchId > 0
     : true;
+  const cashBlocked = isAutoSplitTreasury
+    ? allTreasuryQ.isLoading || autoSplitReadiness.blocked
+    : rail.paymentMethod === "CASH" && singleRailCashState.insufficient;
   const canSubmit =
     !disburse.isPending &&
     selectedLines.length > 0 &&
     railValid &&
-    branchValid;
+    branchValid &&
+    !cashBlocked;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -270,8 +334,27 @@ export function CommissionDisburseDialog({
             isOwner={isOwner}
             value={rail}
             onChange={setRail}
+            hideSingleBranchPreview={isAutoSplitTreasury}
+            onLiveCashStateChange={setSingleRailCashState}
             disabled={disburse.isPending}
           />
+
+          {isAutoSplitTreasury && branchRequirements.length > 0 && (
+            <BranchTreasuryReadinessTable
+              summary={autoSplitReadiness}
+              isLoading={allTreasuryQ.isLoading}
+              hideTreasury={allTreasuryQ.data?.hideTreasury}
+              onSwitchCentralized={(targetBranchId) => setBranchId(String(targetBranchId))}
+              onSelectFundedBranches={(fundedIds) => {
+                const allowed = new Set(fundedIds);
+                setSelectedLineIds(
+                  unpaidPositiveLines
+                    .filter((l) => l.branchId != null && allowed.has(Number(l.branchId)))
+                    .map((l) => Number(l.id)),
+                );
+              }}
+            />
+          )}
 
           <div className="space-y-1">
             <Label htmlFor="comm-disburse-note">ملاحظة السند (اختياري)</Label>

@@ -1474,10 +1474,12 @@ export async function reverseOrAdjustPaidPayrollItem(
           .select({
             id: payrollAccountingEvents.id,
             receiptId: payrollAccountingEvents.receiptId,
+            eventBranchId: payrollAccountingEvents.branchIdSnapshot,
             paymentMethod: receipts.paymentMethod,
             amount: receipts.amount,
             cashBucket: receipts.cashBucket,
             shiftId: receipts.shiftId,
+            receiptBranchId: receipts.branchId,
           })
           .from(payrollAccountingEvents)
           .leftJoin(receipts, eq(payrollAccountingEvents.receiptId, receipts.id))
@@ -1504,8 +1506,17 @@ export async function reverseOrAdjustPaidPayrollItem(
         );
         const activePay = payEvents.find((e) => !returnedSet.has(Number(e.id)));
         if (activePay) {
+          const originBranchId = Number(salaryOb.branchIdSnapshot);
+          const payBranchId = Number(
+            activePay.receiptBranchId ??
+              activePay.eventBranchId ??
+              originBranchId,
+          );
+          const gateBranchIds = Array.from(
+            new Set([originBranchId, payBranchId]),
+          ).sort((a, b) => a - b);
           prelockedCashSource = await resolveCashReturnLockSpecTx(tx, {
-            branchId: Number(salaryOb.branchIdSnapshot),
+            branchId: payBranchId,
             originalPaymentMethod: activePay.paymentMethod ?? null,
             originalAmount: activePay.amount ?? null,
             originalCashBucket: activePay.cashBucket ?? null,
@@ -1515,7 +1526,9 @@ export async function reverseOrAdjustPaidPayrollItem(
             requestedShiftId: input.shiftId,
           });
           if (prelockedCashSource) {
-            await lockBranchMonthCloseGate(tx, prelockedCashSource.branchId);
+            for (const b of gateBranchIds) {
+              await lockBranchMonthCloseGate(tx, b);
+            }
             await lockMaterializedCashReceiptSourceForWrite(tx, {
               branchId: prelockedCashSource.branchId,
               shiftId: prelockedCashSource.shiftId,
@@ -1524,6 +1537,10 @@ export async function reverseOrAdjustPaidPayrollItem(
               status: "COMPLETED",
               approvalStatus: "APPROVED",
             });
+          } else if (payBranchId !== originBranchId) {
+            for (const b of gateBranchIds) {
+              await lockBranchMonthCloseGate(tx, b);
+            }
           }
         }
       }

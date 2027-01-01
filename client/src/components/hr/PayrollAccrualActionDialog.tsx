@@ -3,6 +3,7 @@ import {
   EmployeePaymentRailFields,
   createInitialEmployeePaymentRailValue,
   isEmployeePaymentRailValid,
+  type EmployeeLiveCashState,
   type EmployeePaymentMethod,
   type EmployeePaymentRailValue,
 } from "@/components/hr/EmployeePaymentRailFields";
@@ -44,6 +45,15 @@ export function PayrollFinancialActionDialog({
   const [rail, setRail] = useState<EmployeePaymentRailValue>(() =>
     createInitialEmployeePaymentRailValue(true),
   );
+  const [liveCashState, setLiveCashState] = useState<EmployeeLiveCashState>({
+    insufficient: false,
+    available: null,
+    after: null,
+    deficit: null,
+  });
+  const branchesQ = trpc.branches?.list?.useQuery
+    ? trpc.branches.list.useQuery(undefined, { enabled: !!action })
+    : { data: [] as Array<{ id: number; name: string }> };
 
   useEffect(() => {
     if (!action) return;
@@ -102,9 +112,14 @@ export function PayrollFinancialActionDialog({
   const branchId =
     action?.request?.payingBranchId != null
       ? Number(action.request.payingBranchId)
-      : action?.event?.branchIdSnapshot != null
-        ? Number(action.event.branchIdSnapshot)
-        : Number((me.data as { branchId?: number | null } | undefined)?.branchId ?? 1);
+      : (action?.payment as { payingBranchId?: number | null } | undefined)?.payingBranchId != null
+        ? Number((action?.payment as { payingBranchId?: number | null }).payingBranchId)
+        : action?.event?.branchIdSnapshot != null
+          ? Number(action.event.branchIdSnapshot)
+          : Number((me.data as { branchId?: number | null } | undefined)?.branchId ?? 1);
+  const targetBranchName =
+    (branchesQ.data ?? []).find((b) => Number(b.id) === branchId)?.name ?? `فرع #${branchId}`;
+  const outCashBlocked = action?.type === "PAY" && liveCashState.insufficient;
 
   const amountStr =
     action?.request?.requestedAmount != null
@@ -142,16 +157,23 @@ export function PayrollFinancialActionDialog({
             </div>
           )}
           {usesRail && (
-            <EmployeePaymentRailFields
-              idPrefix="payroll-fin-action"
-              direction={action?.type === "PAY" ? "OUT" : "IN"}
-              branchId={branchId}
-              amount={amountStr}
-              isOwner={isOwner}
-              value={rail}
-              onChange={setRail}
-              disabled={busy}
-            />
+            <>
+              <div className="rounded-md border bg-muted/20 px-2.5 py-1.5 text-xs text-muted-foreground flex justify-between gap-2">
+                <span>{action?.type === "PAY" ? "فرع الصرف:" : "فرع استلام المرتجع:"}</span>
+                <strong className="text-foreground">{targetBranchName}</strong>
+              </div>
+              <EmployeePaymentRailFields
+                idPrefix="payroll-fin-action"
+                direction={action?.type === "PAY" ? "OUT" : "IN"}
+                branchId={branchId}
+                amount={amountStr}
+                isOwner={isOwner}
+                value={rail}
+                onChange={setRail}
+                onLiveCashStateChange={setLiveCashState}
+                disabled={busy}
+              />
+            </>
           )}
           {action?.type !== "REJECT" && (
             <div>
@@ -167,7 +189,7 @@ export function PayrollFinancialActionDialog({
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>إلغاء</Button>
           <Button
-            disabled={!reasonValid || !railValid || busy}
+            disabled={!reasonValid || !railValid || outCashBlocked || busy}
             onClick={() => {
               if (!action) return;
               if (action.type === "REJECT" && action.request) {

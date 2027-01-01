@@ -37,6 +37,13 @@ export function createInitialEmployeePaymentRailValue(
   };
 }
 
+export interface EmployeeLiveCashState {
+  insufficient: boolean;
+  available: string | null;
+  after: string | null;
+  deficit: string | null;
+}
+
 export interface EmployeePaymentRailFieldsProps {
   idPrefix?: string;
   direction: "IN" | "OUT";
@@ -47,6 +54,10 @@ export interface EmployeePaymentRailFieldsProps {
   onChange: (next: EmployeePaymentRailValue) => void;
   /** Some flows (e.g. employee advance repayment) require a reference on CARD too. */
   requireReferenceForCard?: boolean;
+  /** Hide single-branch live balance preview when parent renders a multi-branch readiness table. */
+  hideSingleBranchPreview?: boolean;
+  /** Reports live cash sufficiency so parent dialogs can block submit pre-flight. */
+  onLiveCashStateChange?: (state: EmployeeLiveCashState) => void;
   disabled?: boolean;
 }
 
@@ -83,6 +94,8 @@ export function EmployeePaymentRailFields({
   value,
   onChange,
   requireReferenceForCard = false,
+  hideSingleBranchPreview = false,
+  onLiveCashStateChange,
   disabled = false,
 }: EmployeePaymentRailFieldsProps) {
   const { can } = useCatalogPeopleOperationAccess();
@@ -206,6 +219,29 @@ export function EmployeePaymentRailFields({
     liveBefore != null &&
     parsedAmount.gt(0) &&
     parsedAmount.gt(liveBefore);
+  const liveAvailableFixed = liveBefore != null ? liveBefore.toFixed(2) : null;
+  const liveAfterFixed = liveAfter != null ? liveAfter.toFixed(2) : null;
+  const liveDeficitFixed =
+    insufficientLiveCash && liveBefore != null
+      ? round2(parsedAmount.minus(liveBefore)).toFixed(2)
+      : null;
+
+  const cashStateCallbackRef = useRef(onLiveCashStateChange);
+  cashStateCallbackRef.current = onLiveCashStateChange;
+  useEffect(() => {
+    cashStateCallbackRef.current?.({
+      insufficient: !hideSingleBranchPreview && insufficientLiveCash,
+      available: hideSingleBranchPreview ? null : liveAvailableFixed,
+      after: hideSingleBranchPreview ? null : liveAfterFixed,
+      deficit: hideSingleBranchPreview ? null : liveDeficitFixed,
+    });
+  }, [
+    hideSingleBranchPreview,
+    insufficientLiveCash,
+    liveAvailableFixed,
+    liveAfterFixed,
+    liveDeficitFixed,
+  ]);
 
   return (
     <div className="space-y-2.5">
@@ -314,7 +350,7 @@ export function EmployeePaymentRailFields({
         </div>
       )}
 
-      {isCash && liveBefore != null && liveAfter != null && (
+      {isCash && !hideSingleBranchPreview && liveBefore != null && liveAfter != null && (
         <div
           className={`rounded border p-2 text-xs ${
             insufficientLiveCash
@@ -333,6 +369,14 @@ export function EmployeePaymentRailFields({
               <span>الرصيد المتوقع بعد الحركة:</span>
               <strong dir="ltr" className="tabular-nums">
                 {iqd(liveAfter.toFixed(2))} د.ع
+              </strong>
+            </div>
+          )}
+          {insufficientLiveCash && liveDeficitFixed != null && (
+            <div className="mt-1 flex flex-wrap justify-between gap-2 border-t border-destructive/20 pt-1 font-semibold">
+              <span>العجز المطلوب تغطيته قبل الصرف:</span>
+              <strong dir="ltr" className="tabular-nums">
+                {iqd(liveDeficitFixed)} د.ع
               </strong>
             </div>
           )}

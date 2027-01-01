@@ -442,6 +442,7 @@ export const payrollRouter = router({
       cardLastFour: z.string().trim().max(4).nullish(),
       shiftId: z.number().int().positive().nullish(),
       cashBucket: z.enum(["TREASURY", "DRAWER"]).nullish(),
+      payingBranchId: z.number().int().positive().nullish(),
       itemIds: z.array(z.number().int().positive()).min(1).max(500).optional(),
       clientRequestId: z.string().trim().min(1).max(80).nullish(),
     }))
@@ -458,6 +459,7 @@ export const payrollRouter = router({
         cardLastFour: input.cardLastFour,
         shiftId: input.shiftId,
         cashBucket: input.cashBucket,
+        payingBranchId: input.payingBranchId,
         itemIds: input.itemIds,
         clientRequestId: input.clientRequestId,
       });
@@ -472,7 +474,9 @@ export const payrollRouter = router({
             paymentMethod: input.paymentMethod ?? "CASH",
             cashBucket: input.cashBucket,
             shiftId: input.shiftId,
+            payingBranchId: input.payingBranchId ?? null,
             itemIds: input.itemIds ?? null,
+            paidReceiptIds: run.paidReceiptIds ?? [],
           },
         });
       } else {

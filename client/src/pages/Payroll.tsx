@@ -582,6 +582,40 @@ export default function Payroll() {
     };
   }, [run, items.length, activeItems]);
   const activeEmployeeCount = run?.activeTotals?.employeeCount ?? run?.employeeCount ?? 0;
+  const paymentDialogRun = useMemo(() => {
+    if (!run) return null;
+    const hasSalaryObligations = (run.obligations ?? []).some(
+      (o) => o.kind === "SALARY_NET" && Number(o.revisionNo) === Number(run.revisionNo),
+    );
+    const itemById = new Map(run.items.map((it) => [Number(it.id), it]));
+    const payableItems = openSalaryObligations
+      .filter((o) => o.itemId != null)
+      .map((o) => {
+        const it = itemById.get(Number(o.itemId));
+        const bid = o.branchIdSnapshot != null ? Number(o.branchIdSnapshot) : null;
+        return {
+          itemId: Number(o.itemId),
+          employeeId: Number(o.employeeId ?? it?.employeeId ?? 0),
+          employeeName: it?.employeeName ?? `موظف #${o.employeeId ?? "—"}`,
+          branchId: bid,
+          branchName: bid != null ? (branchName.get(bid) ?? `فرع #${bid}`) : null,
+          remainingAmount: String(o.remainingAmount),
+          preferredPayoutMethod:
+            (it as { preferredPayoutMethod?: "CASH" | "CARD" | "TRANSFER" | "WALLET" | null } | undefined)
+              ?.preferredPayoutMethod ?? "CASH",
+        };
+      });
+    return {
+      id: Number(run.id),
+      period: run.period,
+      branchId: run.branchId ?? null,
+      totalNet: hasSalaryObligations ? openSalaryAmount : (run.activeTotals?.totalNet ?? run.totalNet),
+      originalTotalNet: run.activeTotals?.totalNet ?? run.totalNet,
+      employeeCount: hasSalaryObligations ? openSalaryObligations.length : activeEmployeeCount,
+      createdBy: run.createdBy,
+      items: payableItems,
+    };
+  }, [run, openSalaryObligations, openSalaryAmount, activeEmployeeCount, branchName]);
 
   const showItemTotals = !itemsFiltered;
   const itemColumns: ColumnDef<RunItem, unknown>[] = [
@@ -1099,37 +1133,7 @@ export default function Payroll() {
 
       <PayrollPaymentDialog
         open={payOpen}
-        run={run ? (() => {
-          const hasSalaryObligations = (run.obligations ?? []).some(
-            (o) => o.kind === "SALARY_NET" && Number(o.revisionNo) === Number(run.revisionNo),
-          );
-          const itemById = new Map(run.items.map((it) => [Number(it.id), it]));
-          const payableItems = openSalaryObligations
-            .filter((o) => o.itemId != null)
-            .map((o) => {
-              const it = itemById.get(Number(o.itemId));
-              return {
-                itemId: Number(o.itemId),
-                employeeId: Number(o.employeeId ?? it?.employeeId ?? 0),
-                employeeName: it?.employeeName ?? `موظف #${o.employeeId ?? "—"}`,
-                branchId: o.branchIdSnapshot != null ? Number(o.branchIdSnapshot) : null,
-                remainingAmount: String(o.remainingAmount),
-                preferredPayoutMethod:
-                  (it as { preferredPayoutMethod?: "CASH" | "CARD" | "TRANSFER" | "WALLET" | null } | undefined)
-                    ?.preferredPayoutMethod ?? "CASH",
-              };
-            });
-          return {
-            id: Number(run.id),
-            period: run.period,
-            branchId: run.branchId ?? null,
-            totalNet: hasSalaryObligations ? openSalaryAmount : (run.activeTotals?.totalNet ?? run.totalNet),
-            originalTotalNet: run.activeTotals?.totalNet ?? run.totalNet,
-            employeeCount: hasSalaryObligations ? openSalaryObligations.length : activeEmployeeCount,
-            createdBy: run.createdBy,
-            items: payableItems,
-          };
-        })() : null}
+        run={paymentDialogRun}
         onClose={() => setPayOpen(false)}
         onPaid={refresh}
       />

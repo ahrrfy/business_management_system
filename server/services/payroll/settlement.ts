@@ -4,6 +4,7 @@ import Decimal from "decimal.js";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { fullEmployeeName } from "@shared/hr";
 import {
+  branches,
   employeeSpotBonuses,
   payrollAccountingEvents,
   payrollItems,
@@ -37,6 +38,7 @@ import { type Actor, withTx } from "../tx";
 import {
   payrollSettlementPosting,
   postPayrollAccountingEvent,
+  postPayrollSalaryInterbranchTransferTx,
 } from "./accounting";
 import { getRun } from "./queries";
 import { assertRunPenaltyAllocationsTx, assertZeroNetEvidenceIfPaymentExistsTx, assertZeroNetPenaltySettlementTx, recordZeroNetPenaltySettlementTx, refreshPenaltyStatesTx } from "./penaltyAllocations";
@@ -522,6 +524,12 @@ async function assertSalaryRetry(
           (evidence?.referenceNumber && /^\d{4}$/.test(evidence.referenceNumber)
             ? evidence.referenceNumber
             : null));
+    const savedPayingBranchId =
+      evidence?.payingBranchId ?? evidence?.branchId ?? row.receipt?.branchId ?? null;
+    const requestedPayingBranchId =
+      payment.payingBranchId != null
+        ? Number(payment.payingBranchId)
+        : (evidence?.branchId ?? row.receipt?.branchId ?? null);
     if (
       (row.receipt && row.receipt.status !== "COMPLETED") ||
       (evidence?.method ?? row.receipt?.paymentMethod) !== method ||
@@ -537,7 +545,11 @@ async function assertSalaryRetry(
       (evidence?.shiftId ?? row.receipt?.shiftId ?? null) !==
         (method === "CASH" && payment.cashBucket === "DRAWER"
           ? (payment.shiftId ?? null)
-          : null)
+          : null) ||
+      (row.receipt != null &&
+        savedPayingBranchId != null &&
+        requestedPayingBranchId != null &&
+        Number(savedPayingBranchId) !== Number(requestedPayingBranchId))
     ) {
       throw new TRPCError({
         code: "CONFLICT",
@@ -590,6 +602,22 @@ export async function payRun(
     selectedItemIds = deduped;
   }
 
+  const explicitPayingBranchId =
+    payment.payingBranchId != null ? Number(payment.payingBranchId) : null;
+  if (
+    explicitPayingBranchId != null &&
+    (!Number.isInteger(explicitPayingBranchId) || explicitPayingBranchId <= 0)
+  ) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "معرّف فرع الصرف المركزي غير صالح",
+        why: "يجب اختيار فرع نشط صالح للصرف المركزي أو تركه فارغاً للصرف من خزينة كل فرع",
+        doThis: "اختر فرعاً نشطاً من القائمة ثم أعد المحاولة",
+      }),
+    });
+  }
+
   const clientRequestId = payment.clientRequestId?.trim() || null;
   if (
     clientRequestId != null &&
@@ -614,6 +642,7 @@ export async function payRun(
           method === "CASH" && payment.cashBucket === "DRAWER"
             ? (payment.shiftId ?? null)
             : null,
+        payingBranchId: explicitPayingBranchId,
         referenceNumber,
         cardLastFour,
         itemIds: selectedItemIds,
@@ -649,6 +678,7 @@ export async function payRun(
           replayed: true,
           paidItemIds: [] as number[],
           paidEmployeeIds: [] as number[],
+          paidReceiptIds: [] as number[],
         };
       }
     }
@@ -692,6 +722,7 @@ export async function payRun(
           replayed: true,
           paidItemIds: [] as number[],
           paidEmployeeIds: [] as number[],
+          paidReceiptIds: [] as number[],
         };
       }
       throw new TRPCError({
@@ -744,6 +775,18 @@ export async function payRun(
           .map(Number),
       ),
     ).sort((x, y) => x - y);
+    const allMonthCloseBranchIds = Array.from(
+      new Set([
+        ...sortedBranchIds,
+        ...(explicitPayingBranchId != null ? [explicitPayingBranchId] : []),
+      ]),
+    ).sort((x, y) => x - y);
+    const cashSourceBranchIds =
+      sortedBranchIds.length > 0 && method === "CASH"
+        ? explicitPayingBranchId != null
+          ? [explicitPayingBranchId]
+          : sortedBranchIds
+        : [];
     const cashBucket =
       method === "CASH" ? (payment.cashBucket ?? "TREASURY") : null;
     let shiftRow: typeof shifts.$inferSelect | null = null;
@@ -751,6 +794,23 @@ export async function payRun(
     let approval: Awaited<
       ReturnType<typeof authorizeExternalTreasuryDisbursement>
     > | null = null;
+    if (explicitPayingBranchId != null) {
+      const [payingBranchRow] = await tx
+        .select({ id: branches.id, isActive: branches.isActive })
+        .from(branches)
+        .where(eq(branches.id, explicitPayingBranchId))
+        .limit(1);
+      if (!payingBranchRow || !payingBranchRow.isActive) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "فرع الصرف المركزي غير نشط أو غير موجود",
+            why: `لا يمكن صرف الرواتب مركزياً من الفرع #${explicitPayingBranchId} لأنه غير موجود أو معطّل`,
+            doThis: "اختر فرعاً نشطاً ومفعّلاً للصرف المركزي ثم أعد المحاولة",
+          }),
+        });
+      }
+    }
     if (sortedBranchIds.length > 0 && method === "CASH") {
       if (cashBucket === "DRAWER") {
         if (payment.shiftId == null) {
@@ -763,27 +823,27 @@ export async function payRun(
             }),
           });
         }
-        // Step 1: monthCloseSequence + branches FOR UPDATE sorted by branchId ASC
-        for (const b of sortedBranchIds) {
-          await lockBranchMonthCloseGate(tx, b);
-        }
-        // Step 2: shifts FOR UPDATE -> cashDailyReconciliations FOR UPDATE via lockCashSourceForUpdate
-        prelockedDrawerSource = await lockCashSourceForUpdate(tx, {
-          branchId: sortedBranchIds[0]!,
-          cashBucket: "DRAWER",
-          shiftId: Number(payment.shiftId),
-        });
-        if (sortedBranchIds.some((b) => b !== prelockedDrawerSource!.branchId)) {
+        if (explicitPayingBranchId == null && sortedBranchIds.length > 1) {
           throw new TRPCError({
             code: "BAD_REQUEST",
             message: appErrorMessage({
               what: "تعذّر صرف الرواتب من درج الوردية",
-              why: "المسيّر يضم موظفين من فروع مختلفة عن فرع هذه الوردية",
+              why: "الموظفون المحددون يتبعون أكثر من فرع، ودرج الوردية يخص فرعاً واحداً فقط",
               doThis:
-                "اصرف من الخزينة الرئيسية أو أنشئ مسيّراً منفصلاً لكل فرع",
+                "فعّل خيار الصرف المركزي من فرع الوردية، أو حدّد موظفي فرع هذه الوردية فقط، أو اصرف من خزينة كل فرع",
             }),
           });
         }
+        // Step 1: monthCloseSequence + branches FOR UPDATE sorted by branchId ASC
+        for (const b of allMonthCloseBranchIds) {
+          await lockBranchMonthCloseGate(tx, b);
+        }
+        // Step 2: shifts FOR UPDATE -> cashDailyReconciliations FOR UPDATE via lockCashSourceForUpdate
+        prelockedDrawerSource = await lockCashSourceForUpdate(tx, {
+          branchId: cashSourceBranchIds[0]!,
+          cashBucket: "DRAWER",
+          shiftId: Number(payment.shiftId),
+        });
         const [foundShift] = await tx
           .select()
           .from(shifts)
@@ -799,12 +859,12 @@ export async function payRun(
         );
       } else {
         // Step 1: monthCloseSequence + branches FOR UPDATE sorted by branchId ASC
-        for (const b of sortedBranchIds) {
+        for (const b of allMonthCloseBranchIds) {
           await lockBranchMonthCloseGate(tx, b);
         }
         // Step 2: branches FOR UPDATE -> cashDailyReconciliations FOR UPDATE
         const prelockedTreasurySources: LockedCashSource[] = [];
-        for (const b of sortedBranchIds) {
+        for (const b of cashSourceBranchIds) {
           prelockedTreasurySources.push(
             await lockCashSourceForUpdate(tx, {
               branchId: b,
@@ -817,12 +877,17 @@ export async function payRun(
         approval = await authorizeExternalTreasuryDisbursement(tx, {
           actor,
           makerUserIds: [preview.createdBy],
-          branchIds: sortedBranchIds,
+          branchIds: cashSourceBranchIds,
           operation: "صرف صافي مسيّر الرواتب",
           prelockedTreasurySources,
         });
       }
     } else {
+      if (explicitPayingBranchId != null) {
+        for (const b of allMonthCloseBranchIds) {
+          await lockBranchMonthCloseGate(tx, b);
+        }
+      }
       // صافي صفر أو طريقة غير نقدية: لا قفل خزينة نقدية، لكن لا نتجاوز المالك النشط.
       await assertPayrollActiveOwnerChecker(
         tx,
@@ -1065,6 +1130,7 @@ export async function payRun(
           replayed: true,
           paidItemIds: [] as number[],
           paidEmployeeIds: [] as number[],
+          paidReceiptIds: [] as number[],
         };
       }
       throw new TRPCError({
@@ -1095,6 +1161,7 @@ export async function payRun(
       "صرف مسيّر الرواتب",
     );
     const byBranch = new Map<number, Decimal>();
+    const prelockedMonthBranchSet = new Set(allMonthCloseBranchIds);
     for (const { obligation } of payable) {
       if (obligation.branchIdSnapshot == null) {
         throw new TRPCError({
@@ -1102,7 +1169,7 @@ export async function payRun(
           message: "التزام راتب بلا لقطة فرع.",
         });
       }
-      const branchId = Number(obligation.branchIdSnapshot);
+      const originBranchId = Number(obligation.branchIdSnapshot);
       const rawAmount = money(obligation.remainingAmount);
       const payableAmount =
         method === "CASH"
@@ -1112,13 +1179,28 @@ export async function payRun(
               .mul(250)
           : rawAmount;
       if (payableAmount.isZero()) continue;
+      if (
+        explicitPayingBranchId != null &&
+        originBranchId !== explicitPayingBranchId &&
+        !prelockedMonthBranchSet.has(originBranchId)
+      ) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "تغيّرت فروع التزامات الصرف أثناء القفل",
+            why: `الفرع #${originBranchId} ظهر في التزامات الصرف بعد معاينة أقفال الإقفال الشهري`,
+            doThis: "حدّث شاشة المسيّر ثم أعد تنفيذ عملية الصرف من جديد",
+          }),
+        });
+      }
+      const effectivePayBranchId = explicitPayingBranchId ?? originBranchId;
       byBranch.set(
-        branchId,
-        (byBranch.get(branchId) ?? money(0)).plus(payableAmount),
+        effectivePayBranchId,
+        (byBranch.get(effectivePayBranchId) ?? money(0)).plus(payableAmount),
       );
     }
     if (method === "CASH") {
-      const prelockedBranchSet = new Set(sortedBranchIds);
+      const prelockedBranchSet = new Set(cashSourceBranchIds);
       for (const branchId of Array.from(byBranch.keys())) {
         if (!prelockedBranchSet.has(branchId)) {
           throw new TRPCError({
@@ -1194,6 +1276,7 @@ export async function payRun(
     });
     const occurredAt = new Date(`${paymentYmd}T12:00:00.000Z`);
     let batchActualCashTotal = money(0);
+    const paidReceiptIds: number[] = [];
     for (const row of payable) {
       const obligation = row.obligation;
       const rawAmount = money(obligation.remainingAmount);
@@ -1203,20 +1286,33 @@ export async function payRun(
         : rawAmount;
       batchActualCashTotal = batchActualCashTotal.plus(amount);
       const variance = amount.minus(rawAmount);
-      const branchId = Number(obligation.branchIdSnapshot);
+      const originBranchId = Number(obligation.branchIdSnapshot);
+      const effectivePayingBranchId =
+        explicitPayingBranchId != null && amount.gt(0)
+          ? explicitPayingBranchId
+          : originBranchId;
+      const isInterbranch = effectivePayingBranchId !== originBranchId;
       const employeeName =
         fullEmployeeName(row as never) || `موظف #${obligation.employeeId}`;
       const descVariance =
         isCash && !variance.isZero()
           ? ` (تقريب نقد 250 د.ع: الفرق ${variance.gt(0) ? "+" : ""}${variance.toString()} د.ع عن المستحق ${rawAmount.toString()})`
           : "";
-      const noteVariance =
-        isCash && !variance.isZero()
-          ? `تقريب نقد لأقرب 250 د.ع: المستحق=${rawAmount.toString()}، المدفوع=${amount.toString()}، الفارق=${variance.toString()}`
-          : null;
+      const noteParts: string[] = [];
+      if (isCash && !variance.isZero()) {
+        noteParts.push(
+          `تقريب نقد لأقرب 250 د.ع: المستحق=${rawAmount.toString()}، المدفوع=${amount.toString()}، الفارق=${variance.toString()}`,
+        );
+      }
+      if (isInterbranch) {
+        noteParts.push(
+          `صرف مركزي من الفرع #${effectivePayingBranchId} بالنيابة عن فرع الموظف #${originBranchId} (تسوية بين الفروع)`,
+        );
+      }
+      const noteVariance = noteParts.length > 0 ? noteParts.join(" | ") : null;
       const receiptResult = amount.gt(0)
         ? await tx.insert(receipts).values({
-            branchId,
+            branchId: effectivePayingBranchId,
             shiftId: cashBucket === "DRAWER" ? shiftRow!.id : null,
             cashBucket,
             direction: "OUT",
@@ -1238,6 +1334,9 @@ export async function payRun(
           })
         : null;
       const receiptId = receiptResult ? extractInsertId(receiptResult) : null;
+      if (receiptId != null) {
+        paidReceiptIds.push(receiptId);
+      }
       const attempt = await tx
         .select({ id: payrollAccountingEvents.id })
         .from(payrollAccountingEvents)
@@ -1259,6 +1358,17 @@ export async function payRun(
         Number(obligation.employeeId),
         attempt.length,
       );
+      if (isInterbranch) {
+        await postPayrollSalaryInterbranchTransferTx(tx, {
+          fromBranchId: originBranchId,
+          toBranchId: effectivePayingBranchId,
+          amount: rawAmount,
+          dedupeSuffix: sourceKey,
+          occurredAt,
+          actorUserId: actor.userId,
+          notes: `تسوية صرف مركزي لصافي راتب — مسيّر ${run.period} — ${employeeName}`,
+        });
+      }
       const posting = payrollSettlementPosting({
         kind: "SALARY",
         direction: "OUT",
@@ -1276,7 +1386,8 @@ export async function payRun(
         obligationSourceKey: obligation.sourceKey,
         runId: id,
         employeeId: Number(obligation.employeeId),
-        branchId,
+        branchId: originBranchId,
+        ...(isInterbranch ? { payingBranchId: effectivePayingBranchId } : {}),
         revisionNo: Number(run.revisionNo),
         approvalSnapshotHash: run.approvalSnapshotHash!,
         entitlementSettled: rawAmount.toFixed(2),
@@ -1299,7 +1410,7 @@ export async function payRun(
       const event = await postPayrollAccountingEvent(tx, {
         runId: id,
         obligationId: Number(obligation.id),
-        branchId,
+        branchId: effectivePayingBranchId,
         revisionNo: Number(run.revisionNo),
         eventKind: "SALARY_PAYMENT",
         receiptId,
@@ -1313,7 +1424,9 @@ export async function payRun(
         paymentMethod: method,
         postingIntent: posting.intent,
         postingSourceComponents: posting.source,
-        notes: `صرف صافي راتب — مسيّر ${run.period} — ${employeeName}`,
+        notes: isInterbranch
+          ? `صرف صافي راتب مركزي (عن فرع #${originBranchId}) — مسيّر ${run.period} — ${employeeName}`
+          : `صرف صافي راتب — مسيّر ${run.period} — ${employeeName}`,
       });
       await tx.insert(payrollObligationAllocations).values({
         obligationId: Number(obligation.id),
@@ -1444,6 +1557,7 @@ export async function payRun(
       replayed: false,
       paidItemIds,
       paidEmployeeIds,
+      paidReceiptIds,
     };
   });
   const run = await getRun(id);
@@ -1452,6 +1566,7 @@ export async function payRun(
     replayed: outcome.replayed,
     paidItemIds: outcome.paidItemIds,
     paidEmployeeIds: outcome.paidEmployeeIds,
+    paidReceiptIds: outcome.paidReceiptIds,
   };
 }
 
@@ -1769,11 +1884,18 @@ export async function returnSalaryPaymentTx(
     )
     .for("update")
     .limit(1);
+  const originBranchId = Number(original.obligation.branchIdSnapshot);
+  const effectivePayingBranchId = Number(
+    savedEvidence?.payingBranchId ??
+      original.receipt?.branchId ??
+      original.event.branchIdSnapshot ??
+      originBranchId,
+  );
   if (
     !existingReturn &&
     method === "CASH" &&
     money(actualPayout).gt(0) &&
-    prelockedCashBranchId !== Number(original.obligation.branchIdSnapshot)
+    prelockedCashBranchId !== effectivePayingBranchId
   ) {
     throw new TRPCError({
       code: "CONFLICT",
@@ -1864,7 +1986,9 @@ export async function returnSalaryPaymentTx(
     });
   }
   const receiptAmount = money(actualPayout);
-  const branchId = Number(original.obligation.branchIdSnapshot);
+  const branchId = effectivePayingBranchId;
+  const isInterbranchReturn =
+    effectivePayingBranchId !== originBranchId && receiptAmount.gt(0);
   const receiptResult = receiptAmount.gt(0)
     ? await tx.insert(receipts).values({
         branchId,
@@ -1886,6 +2010,11 @@ export async function returnSalaryPaymentTx(
           `موظف #${original.obligation.employeeId}`,
         voucherDate: new Date(`${returnedYmd}T00:00:00.000Z`),
         description: `إعادة راتب مدفوع — مسيّر ${original.run.period}`,
+        ...(isInterbranchReturn
+          ? {
+              internalNote: `استرداد راتب مركزي للفرع #${effectivePayingBranchId} وعكس التسوية لفرع الموظف #${originBranchId}`,
+            }
+          : {}),
         createdBy: actor.userId,
       })
     : null;
@@ -1909,9 +2038,22 @@ export async function returnSalaryPaymentTx(
     paymentMethod: method,
     postingIntent: posting.intent,
     postingSourceComponents: posting.source,
-    notes: `إعادة راتب مدفوع — مسيّر ${original.run.period} — السبب: ${reason}`,
+    notes: isInterbranchReturn
+      ? `إعادة راتب مدفوع مركزي (فرع #${originBranchId}) — مسيّر ${original.run.period} — السبب: ${reason}`
+      : `إعادة راتب مدفوع — مسيّر ${original.run.period} — السبب: ${reason}`,
   });
   const obligationRestoredAmount = money(allocation.amount);
+  if (isInterbranchReturn) {
+    await postPayrollSalaryInterbranchTransferTx(tx, {
+      fromBranchId: effectivePayingBranchId,
+      toBranchId: originBranchId,
+      amount: obligationRestoredAmount,
+      dedupeSuffix: `RET:${sourceKey}`,
+      occurredAt,
+      actorUserId: actor.userId,
+      notes: `عكس تسوية صرف مركزي عند إعادة راتب — مسيّر ${original.run.period}`,
+    });
+  }
   await tx.insert(payrollObligationAllocations).values({
     obligationId: Number(original.obligation.id),
     accountingEventId: event.eventId,
@@ -2056,6 +2198,7 @@ export async function returnSalaryPayment(
     const [cashPreview] = await tx
       .select({
         eventKind: payrollAccountingEvents.eventKind,
+        eventBranchId: payrollAccountingEvents.branchIdSnapshot,
         createdBy: payrollAccountingEvents.createdBy,
         settlementEvidence: payrollAccountingEvents.settlementEvidence,
         sourceHash: payrollAccountingEvents.sourceHash,
@@ -2063,6 +2206,7 @@ export async function returnSalaryPayment(
         amount: receipts.amount,
         cashBucket: receipts.cashBucket,
         shiftId: receipts.shiftId,
+        receiptBranchId: receipts.branchId,
         branchId: payrollObligations.branchIdSnapshot,
       })
       .from(payrollAccountingEvents)
@@ -2113,12 +2257,22 @@ export async function returnSalaryPayment(
     const previewPayoutAmt = money(
       previewSavedEv?.actualPayout ?? cashPreview.amount ?? 0,
     );
+    const previewOriginBranchId = Number(cashPreview.branchId);
+    const previewPayingBranchId = Number(
+      previewSavedEv?.payingBranchId ??
+        cashPreview.receiptBranchId ??
+        cashPreview.eventBranchId ??
+        cashPreview.branchId,
+    );
+    const returnLockBranchIds = Array.from(
+      new Set([previewOriginBranchId, previewPayingBranchId]),
+    ).sort((a, b) => a - b);
     if (
       !returnPreview &&
       effectiveReturnMethod === "CASH" &&
       previewPayoutAmt.gt(0)
     ) {
-      const prelockedCashBranchId = Number(cashPreview.branchId);
+      const prelockedCashBranchId = previewPayingBranchId;
       let prelockedCashBucket: "TREASURY" | "DRAWER";
       let prelockedShiftId: number | null;
       const origBucket =
@@ -2157,8 +2311,10 @@ export async function returnSalaryPayment(
         prelockedCashBucket = "TREASURY";
         prelockedShiftId = null;
       }
-      // Step 1: monthCloseSequence + branches FOR UPDATE
-      await lockBranchMonthCloseGate(tx, prelockedCashBranchId);
+      // Step 1: monthCloseSequence + branches FOR UPDATE (sorted ASC across paying & origin branches)
+      for (const b of returnLockBranchIds) {
+        await lockBranchMonthCloseGate(tx, b);
+      }
       // Step 2: Cash Source (shifts/branches FOR UPDATE -> cashDailyReconciliations FOR UPDATE)
       await lockMaterializedCashReceiptSourceForWrite(tx, {
         branchId: prelockedCashBranchId,
@@ -2173,6 +2329,14 @@ export async function returnSalaryPayment(
         cashBucket: prelockedCashBucket,
         shiftId: prelockedShiftId,
       };
+    } else if (
+      !returnPreview &&
+      previewPayingBranchId !== previewOriginBranchId &&
+      previewPayoutAmt.gt(0)
+    ) {
+      for (const b of returnLockBranchIds) {
+        await lockBranchMonthCloseGate(tx, b);
+      }
     }
     // Step 3: users FOR SHARE BEFORE domain rows FOR UPDATE
     await assertPayrollActiveOwnerChecker(

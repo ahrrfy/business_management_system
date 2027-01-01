@@ -44,29 +44,47 @@ export function activeEmployeeSalaryPaidAtSql() {
       ON obligation.\`id\` = payment.\`obligationId\`
     INNER JOIN \`accountingEntries\` paymentEntry
       ON paymentEntry.\`id\` = payment.\`accountingEntryId\`
-    INNER JOIN \`receipts\` paymentReceipt
+    LEFT JOIN \`receipts\` paymentReceipt
       ON paymentReceipt.\`id\` = payment.\`receiptId\`
     WHERE payment.\`runId\` = ${payrollRuns.id}
       AND payment.\`revisionNo\` = ${payrollRuns.revisionNo}
       AND payment.\`payrollAccountingEventKind\` = 'SALARY_PAYMENT'
       AND obligation.\`itemId\` = ${payrollItems.id}
       AND obligation.\`employeeId\` = ${payrollItems.employeeId}
-      AND obligation.\`branchIdSnapshot\` = payment.\`branchIdSnapshot\`
+      AND (
+        obligation.\`branchIdSnapshot\` = payment.\`branchIdSnapshot\`
+        OR (
+          CAST(JSON_UNQUOTE(JSON_EXTRACT(payment.\`settlementEvidence\`, '$.branchId')) AS UNSIGNED) = obligation.\`branchIdSnapshot\`
+          AND CAST(JSON_UNQUOTE(JSON_EXTRACT(payment.\`settlementEvidence\`, '$.payingBranchId')) AS UNSIGNED) = payment.\`branchIdSnapshot\`
+        )
+      )
       AND obligation.\`payrollObligationKind\` = 'SALARY_NET'
       AND obligation.\`payrollObligationStatus\` = 'SETTLED'
       AND obligation.\`remainingAmount\` = 0
-      AND paymentReceipt.\`receiptStatus\` = 'COMPLETED'
-      AND paymentReceipt.\`receiptApprovalStatus\` = 'APPROVED'
-      AND paymentReceipt.\`direction\` = 'OUT'
-      AND paymentReceipt.\`amount\` > 0
-      AND paymentReceipt.\`branchId\` = payment.\`branchIdSnapshot\`
       AND paymentEntry.\`entryType\` = 'PAYMENT_OUT'
-      AND paymentEntry.\`receiptId\` = paymentReceipt.\`id\`
-      AND paymentEntry.\`amount\` = paymentReceipt.\`amount\`
       AND paymentEntry.\`branchId\` = payment.\`branchIdSnapshot\`
       AND (
         paymentEntry.\`postingProfile\` IS NULL
         OR paymentEntry.\`postingProfile\` = 'PAYMENT_OUT_PAYROLL_NET'
+      )
+      AND (
+        (
+          payment.\`receiptId\` IS NOT NULL
+          AND paymentReceipt.\`id\` IS NOT NULL
+          AND paymentReceipt.\`receiptStatus\` = 'COMPLETED'
+          AND paymentReceipt.\`receiptApprovalStatus\` = 'APPROVED'
+          AND paymentReceipt.\`direction\` = 'OUT'
+          AND paymentReceipt.\`amount\` > 0
+          AND paymentReceipt.\`branchId\` = payment.\`branchIdSnapshot\`
+          AND paymentEntry.\`receiptId\` = paymentReceipt.\`id\`
+          AND paymentEntry.\`amount\` = paymentReceipt.\`amount\`
+        )
+        OR (
+          payment.\`receiptId\` IS NULL
+          AND paymentEntry.\`receiptId\` IS NULL
+          AND paymentEntry.\`amount\` = 0
+          AND JSON_UNQUOTE(JSON_EXTRACT(payment.\`settlementEvidence\`, '$.actualPayout')) = '0.00'
+        )
       )
       AND NOT EXISTS (
         SELECT 1
@@ -575,6 +593,15 @@ export async function getRun(id: number) {
             ? evidence.referenceNumber
             : payment.referenceNumber,
           receiptId: payment.receiptId == null ? null : Number(payment.receiptId),
+          employeeBranchId:
+            payment.obligation.branchIdSnapshot == null
+              ? null
+              : Number(payment.obligation.branchIdSnapshot),
+          payingBranchId:
+            evidence?.payingBranchId ??
+            (payment.event.branchIdSnapshot == null
+              ? null
+              : Number(payment.event.branchIdSnapshot)),
           createdByName: payment.createdByName ?? null,
         };
       }),
