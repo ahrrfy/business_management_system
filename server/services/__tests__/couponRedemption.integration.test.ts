@@ -32,11 +32,11 @@ async function seed() {
 async function couponFixture(code = "CRM-ATOMIC-1") {
   const promotionId = await withTx((tx) => createPromotion(tx, {
     name: "كوبون 10%", type: "PERCENT", discountPercent: "10", scope: "ALL",
-    effectiveFrom: "2026-01-01", effectiveTo: "2027-01-01", branchId: 1, applicationMode: "COUPON",
+    effectiveFrom: "2026-01-01", effectiveTo: "2099-12-31", branchId: 1, applicationMode: "COUPON",
   }, 1));
   const result = await db().insert(s.couponPrograms).values({
     promotionId, name: "برنامج اختباري", status: "ACTIVE", branchId: 1,
-    validFrom: new Date("2026-01-01"), validTo: new Date("2027-01-01"), perCouponLimit: 1, perCustomerLimit: 1,
+    validFrom: new Date("2026-01-01"), validTo: new Date("2099-12-31"), perCouponLimit: 1, perCustomerLimit: 1,
     codePrefix: "CRM", createdBy: 1,
   });
   const programId = Number((result as any)[0]?.insertId ?? (result as any).insertId);
