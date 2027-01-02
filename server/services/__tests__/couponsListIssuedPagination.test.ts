@@ -47,11 +47,11 @@ beforeEach(async () => {
   await d.insert(s.users).values({ id: 1, openId: "t", name: "admin", role: "admin", loginMethod: "local" });
   const promotionId = await withTx((tx) => createPromotion(tx, {
     name: "كوبون 10%", type: "PERCENT", discountPercent: "10", scope: "ALL",
-    effectiveFrom: "2026-01-01", effectiveTo: "2027-01-01", branchId: 1, applicationMode: "COUPON",
+    effectiveFrom: "2026-01-01", effectiveTo: "2099-12-31", branchId: 1, applicationMode: "COUPON",
   }, 1));
   const res = await d.insert(s.couponPrograms).values({
     promotionId, name: "برنامج اختباري", status: "ACTIVE", branchId: 1,
-    validFrom: new Date("2026-01-01"), validTo: new Date("2027-01-01"),
+    validFrom: new Date("2026-01-01"), validTo: new Date("2099-12-31"),
     perCouponLimit: 1, perCustomerLimit: 1, codePrefix: "CRM", createdBy: 1,
   });
   programId = Number((res as any)[0]?.insertId ?? (res as any).insertId);
