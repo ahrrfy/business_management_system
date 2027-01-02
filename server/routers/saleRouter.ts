@@ -1636,7 +1636,7 @@ export const saleRouter = router({
         ...actor,
         canWaiveShipping: canUserWaiveDeliveryFee(ctx.user) || approvedBy != null,
       };
-      for (let attempt = 0; attempt < 3; attempt++) {
+      for (let attempt = 0; attempt < 8; attempt++) {
         try {
           const res = await createConfirmedPosSale(effectiveInput, effectiveActor);
           // AUDIT-REPLAY (تدقيق ٢/٧): إعادة التشغيل الـidempotent لا تُنشئ بيعاً جديداً ⇒ لا نكتب سطر
@@ -1707,7 +1707,7 @@ export const saleRouter = router({
           }
           return res;
         } catch (e: any) {
-          if (attempt < 2 && (await pauseIfRetryableDbError(e, attempt)))
+          if (attempt < 7 && (await pauseIfRetryableDbError(e, attempt)))
             continue;
           if (e instanceof TRPCError) throw e;
           // لا نبتلع السبب الجذري: نُسجّله كاملاً (رسالة + كود SQL + الاستعلام) قبل

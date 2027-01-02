@@ -134,6 +134,7 @@ import {
 import type { CreateSaleInput, CreateSaleResult } from "./types";
 import { titleForChannel } from "@shared/productChannelTitles";
 import { appErrorMessage } from "@shared/errors";
+import { isDupEntry } from "@shared/errorMap.ar";
 import { loadCurrentOperationalAuthorityTx } from "../authorization/currentOperationalAuthority";
 import {
   isCreditSaleWithinCap,
@@ -537,143 +538,136 @@ async function createSaleInTxInner(
   //    على بيع مختلف فيستلم فاتورة بيعٍ سابق ولا يُسجَّل البيع الجديد ⇒ منفذ سرقة نقد. الحلّ على
   //    نمط processPayment/voucherService: نتحقّق من (branch, customer, payment.method, عدد الأسطر)
   //    قبل إرجاع الفاتورة القديمة، وإلا CONFLICT صريح يُظهر للمستخدم أن المفتاح يخصّ بيعاً مغايراً.
-  if (input.clientRequestId) {
-    await checkIdempotency(
-      tx,
-      "sale.create",
-      input.clientRequestId,
-      requestFingerprint,
-      { forUpdate: true },
-    );
-    await checkIdempotency(
-      tx,
-      "sale.create.semhash",
-      input.clientRequestId,
-      semanticSaleSha256,
-      { forUpdate: true },
-    );
-    const baseExistingQuery = tx
-      .select()
-      .from(invoices)
-      .where(eq(invoices.sourceId, input.clientRequestId));
-    const existing =
-      typeof (baseExistingQuery as unknown as { for?: unknown }).for === "function"
-        ? await (baseExistingQuery as unknown as { for: (m: string) => typeof baseExistingQuery })
-            .for("share")
-            .limit(1)
-        : await baseExistingQuery.limit(1);
-    if (existing[0]) {
-      const ex = existing[0];
-      if (Number(ex.branchId) !== input.branchId) {
-        throw new TRPCError({
-          code: "CONFLICT",
-          message: "مفتاح idempotency مستعمَل لبيع فرع آخر",
-        });
-      }
-      if (Number(ex.createdBy) !== Number(effectiveSellerUserId)) {
-        throw new TRPCError({
-          code: "CONFLICT",
-          message: appErrorMessage({
-            what: "معرّف الطلب مستعمَل لبيع موظف آخر",
-            why: "تعارض idempotency: المفتاح مستعمَل لبيع موظف آخر ولا يجوز إعادة إسناده",
-            doThis: "أنشئ سلة جديدة بمعرّف طلب جديد أو اطلب من الموظف الأصلي متابعة الفاتورة",
-          }),
-        });
-      }
-      const requestedCustomerId = input.customerId ?? null;
-      const storedCustomerId =
-        ex.customerId != null ? Number(ex.customerId) : null;
-      if (storedCustomerId !== requestedCustomerId) {
-        throw new TRPCError({
-          code: "CONFLICT",
-          message: "تعارض idempotency: المفتاح مستعمَل لبيع عميل مختلف",
-        });
-      }
-      const requestedMethod = effectiveInvoicePaymentMethod;
-      if ((ex.paymentMethod ?? null) !== requestedMethod) {
-        throw new TRPCError({
-          code: "CONFLICT",
-          message: "تعارض idempotency: المفتاح مستعمَل لبيع بطريقة دفع مختلفة",
-        });
-      }
-      // SALES-04b (تدقيق ٢/٧): البصمة كانت تقارن «عدد» الأسطر فقط ⇒ بيع مختلف بنفس عدد الأصناف
-      // يُصادَر بفاتورة قديمة بصمت (منفذ سرقة نقد: النقد يُقبض ولا يُسجَّل). الآن نقارن **محتوى**
-      // الأسطر (الصنف + الوحدة + الكمية) كمجموعة مرتّبة. لا نقارن السعر/الخصم عمداً كي لا نُطلق
-      // تعارضاً زائفاً عند إعادة محاولة نفس البيع بعد تغيّر تسعيرة — الصنف+الوحدة+الكمية بصمة كافية.
-      const existingItems = await tx
+  //    DEFECT-03: فحص الـreplay الأولي قراءةُ MVCC غير قافلة (بلا FOR UPDATE / FOR SHARE على مفاتيح
+  //    غائبة كانت تصنع أقفال فجوات Gap Locks متبادلة وتُسبّب ER_LOCK_DEADLOCK تحت موجات البيع المتزامنة)،
+  //    ويليها الحجز الذرّي عبر INSERT المباشر مع حسم السباق المتزامن بقراءة حالية عند ER_DUP_ENTRY فقط.
+  const withOptionalForShare = <T>(query: T, currentRead: boolean): T =>
+    currentRead && typeof (query as unknown as { for?: unknown }).for === "function"
+      ? (query as unknown as { for: (mode: "share") => T }).for("share")
+      : query;
+
+  const replayExistingInvoiceTx = async (
+    ex: typeof invoices.$inferSelect,
+    currentRead = false,
+  ): Promise<CreateSaleResult> => {
+    if (Number(ex.branchId) !== input.branchId) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "مفتاح idempotency مستعمَل لبيع فرع آخر",
+      });
+    }
+    if (Number(ex.createdBy) !== Number(effectiveSellerUserId)) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "معرّف الطلب مستعمَل لبيع موظف آخر",
+          why: "تعارض idempotency: المفتاح مستعمَل لبيع موظف آخر ولا يجوز إعادة إسناده",
+          doThis: "أنشئ سلة جديدة بمعرّف طلب جديد أو اطلب من الموظف الأصلي متابعة الفاتورة",
+        }),
+      });
+    }
+    const requestedCustomerId = input.customerId ?? null;
+    const storedCustomerId =
+      ex.customerId != null ? Number(ex.customerId) : null;
+    if (storedCustomerId !== requestedCustomerId) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "تعارض idempotency: المفتاح مستعمَل لبيع عميل مختلف",
+      });
+    }
+    const requestedMethod = effectiveInvoicePaymentMethod;
+    if ((ex.paymentMethod ?? null) !== requestedMethod) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "تعارض idempotency: المفتاح مستعمَل لبيع بطريقة دفع مختلفة",
+      });
+    }
+    // SALES-04b (تدقيق ٢/٧): البصمة كانت تقارن «عدد» الأسطر فقط ⇒ بيع مختلف بنفس عدد الأصناف
+    // يُصادَر بفاتورة قديمة بصمت (منفذ سرقة نقد: النقد يُقبض ولا يُسجَّل). الآن نقارن **محتوى**
+    // الأسطر (الصنف + الوحدة + الكمية) كمجموعة مرتّبة. لا نقارن السعر/الخصم عمداً كي لا نُطلق
+    // تعارضاً زائفاً عند إعادة محاولة نفس البيع بعد تغيّر تسعيرة — الصنف+الوحدة+الكمية بصمة كافية.
+    const existingItems = await withOptionalForShare(
+      tx
         .select({
           variantId: invoiceItems.variantId,
           productUnitId: invoiceItems.productUnitId,
           quantity: invoiceItems.quantity,
         })
         .from(invoiceItems)
-        .where(eq(invoiceItems.invoiceId, ex.id));
-      const lineKey = (
-        variantId: number | null,
-        unitId: number | null,
-        quantity: string,
-      ) =>
-        `${Number(variantId)}:${unitId == null ? "" : Number(unitId)}:${money(quantity).toFixed(3)}`;
-      const existingKeys = existingItems
-        .map((i) =>
-          lineKey(
-            Number(i.variantId),
-            i.productUnitId == null ? null : Number(i.productUnitId),
-            i.quantity,
-          ),
-        )
-        .sort();
-      const requestedKeys = input.lines
-        .map((l) => lineKey(l.variantId, l.productUnitId, l.quantity))
-        .sort();
-      if (existingKeys.length !== requestedKeys.length) {
-        throw new TRPCError({
-          code: "CONFLICT",
-          message: "تعارض idempotency: المفتاح مستعمَل لبيع بعدد أصناف مختلف",
-        });
-      }
-      if (existingKeys.some((k, i) => k !== requestedKeys[i])) {
-        throw new TRPCError({
-          code: "CONFLICT",
-          message:
-            "تعارض idempotency: المفتاح مستعمَل لبيع بأصناف أو كميات مختلفة",
-        });
-      }
-      // الكوبون جزء من بصمة البيع: لا يجوز لمفتاح إعادة المحاولة نفسه تبديل الكوبون أو إسقاطه.
-      const redemption = (
-        await tx
+        .where(eq(invoiceItems.invoiceId, ex.id)),
+      currentRead,
+    );
+    const lineKey = (
+      variantId: number | null,
+      unitId: number | null,
+      quantity: string,
+    ) =>
+      `${Number(variantId)}:${unitId == null ? "" : Number(unitId)}:${money(quantity).toFixed(3)}`;
+    const existingKeys = existingItems
+      .map((i) =>
+        lineKey(
+          Number(i.variantId),
+          i.productUnitId == null ? null : Number(i.productUnitId),
+          i.quantity,
+        ),
+      )
+      .sort();
+    const requestedKeys = input.lines
+      .map((l) => lineKey(l.variantId, l.productUnitId, l.quantity))
+      .sort();
+    if (existingKeys.length !== requestedKeys.length) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "تعارض idempotency: المفتاح مستعمَل لبيع بعدد أصناف مختلف",
+      });
+    }
+    if (existingKeys.some((k, i) => k !== requestedKeys[i])) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message:
+          "تعارض idempotency: المفتاح مستعمَل لبيع بأصناف أو كميات مختلفة",
+      });
+    }
+    // الكوبون جزء من بصمة البيع: لا يجوز لمفتاح إعادة المحاولة نفسه تبديل الكوبون أو إسقاطه.
+    const redemption = (
+      await withOptionalForShare(
+        tx
           .select({ codeHash: coupons.codeHash })
           .from(couponRedemptions)
           .innerJoin(coupons, eq(couponRedemptions.couponId, coupons.id))
-          .where(eq(couponRedemptions.invoiceId, ex.id))
-          .limit(1)
-      )[0];
-      const requestedCouponHash = input.couponCode
-        ? hashCouponCode(input.couponCode)
-        : null;
-      if ((redemption?.codeHash ?? null) !== requestedCouponHash) {
-        throw new TRPCError({
-          code: "CONFLICT",
-          message: "تعارض idempotency: الكوبون مختلف عن البيع الأصلي",
-        });
-      }
-      // م١ (PR-1): الإرسالية أُنشئت مع الفاتورة في المحاولة الفائزة — تعود مع الإعادة كي يحمل
-      // الإيصال المطبوع رقمَها (لا يُعاد الإسناد؛ الفاتورة الواحدة إرساليةٌ واحدة بقيدٍ فريد).
-      const replayConsignment = input.delivery
-        ? (
-            await tx
+          .where(eq(couponRedemptions.invoiceId, ex.id)),
+        currentRead,
+      ).limit(1)
+    )[0];
+    const requestedCouponHash = input.couponCode
+      ? hashCouponCode(input.couponCode)
+      : null;
+    if ((redemption?.codeHash ?? null) !== requestedCouponHash) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "تعارض idempotency: الكوبون مختلف عن البيع الأصلي",
+      });
+    }
+    // م١ (PR-1): الإرسالية أُنشئت مع الفاتورة في المحاولة الفائزة — تعود مع الإعادة كي يحمل
+    // الإيصال المطبوع رقمَها (لا يُعاد الإسناد؛ الفاتورة الواحدة إرساليةٌ واحدة بقيدٍ فريد).
+    const replayConsignment = input.delivery
+      ? (
+          await withOptionalForShare(
+            tx
               .select({
                 id: deliveryConsignments.id,
                 consignmentNumber: deliveryConsignments.consignmentNumber,
               })
               .from(deliveryConsignments)
-              .where(eq(deliveryConsignments.invoiceId, Number(ex.id)))
-              .limit(1)
-          )[0]
-        : undefined;
-      const preIds = new Set(input.preCollected?.receiptIds ?? []);
-      const replayReceipts = (
-        await tx
+              .where(eq(deliveryConsignments.invoiceId, Number(ex.id))),
+            currentRead,
+          ).limit(1)
+        )[0]
+      : undefined;
+    const preIds = new Set(input.preCollected?.receiptIds ?? []);
+    const replayReceipts = (
+      await withOptionalForShare(
+        tx
           .select({ id: receipts.id })
           .from(receipts)
           .where(
@@ -682,39 +676,84 @@ async function createSaleInTxInner(
               eq(receipts.direction, "IN"),
             ),
           )
-          .orderBy(receipts.id)
+          .orderBy(receipts.id),
+        currentRead,
       )
-        .map((r) => Number(r.id))
-        .filter((id) => !preIds.has(id));
-      return {
-        invoiceId: Number(ex.id),
+    )
+      .map((r) => Number(r.id))
+      .filter((id) => !preIds.has(id));
+    return {
+      invoiceId: Number(ex.id),
+      invoiceNumber: ex.invoiceNumber,
+      // G3 (١١/٨): shiftId المُثبَّت على الفاتورة الأصليّة — لا shiftId الحاليّ للفاعل. الإعادة
+      // الـidempotent بعد إغلاق وردية وفتح أخرى تحتاج هذا لكي يطبع الإيصال الوردية الحقيقيّة
+      // للمعاملة (Codex P2 على PR #553).
+      shiftId: ex.shiftId ?? null,
+      total: ex.total,
+      status: ex.status as CreateSaleResult["status"],
+      createdReceiptId: replayReceipts[0] ?? null,
+      createdReceiptIds: replayReceipts,
+      idempotentReplay: true,
+      qrPayload: invoiceBarcodeSet({
         invoiceNumber: ex.invoiceNumber,
-        // G3 (١١/٨): shiftId المُثبَّت على الفاتورة الأصليّة — لا shiftId الحاليّ للفاعل. الإعادة
-        // الـidempotent بعد إغلاق وردية وفتح أخرى تحتاج هذا لكي يطبع الإيصال الوردية الحقيقيّة
-        // للمعاملة (Codex P2 على PR #553).
-        shiftId: ex.shiftId ?? null,
+        invoiceDate: (
+          ex.invoiceDate instanceof Date
+            ? ex.invoiceDate.toISOString()
+            : String(ex.invoiceDate ?? new Date().toISOString())
+        ).slice(0, 10),
         total: ex.total,
-        status: ex.status as CreateSaleResult["status"],
-        createdReceiptId: replayReceipts[0] ?? null,
-        createdReceiptIds: replayReceipts,
-        idempotentReplay: true,
-        qrPayload: invoiceBarcodeSet({
-          invoiceNumber: ex.invoiceNumber,
-          invoiceDate: (
-            ex.invoiceDate instanceof Date
-              ? ex.invoiceDate.toISOString()
-              : String(ex.invoiceDate ?? new Date().toISOString())
-          ).slice(0, 10),
-          total: ex.total,
-          branchId: Number(ex.branchId),
-        }).qrPayload,
-        ...(replayConsignment
-          ? {
-              consignmentId: Number(replayConsignment.id),
-              consignmentNumber: replayConsignment.consignmentNumber,
-            }
-          : {}),
-      };
+        branchId: Number(ex.branchId),
+      }).qrPayload,
+      ...(replayConsignment
+        ? {
+            consignmentId: Number(replayConsignment.id),
+            consignmentNumber: replayConsignment.consignmentNumber,
+          }
+        : {}),
+    };
+  };
+
+  if (input.clientRequestId) {
+    const existingIdempRefId = await checkIdempotency(
+      tx,
+      "sale.create",
+      input.clientRequestId,
+      requestFingerprint,
+    );
+    await checkIdempotency(
+      tx,
+      "sale.create.semhash",
+      input.clientRequestId,
+      semanticSaleSha256,
+    );
+    const existingById =
+      existingIdempRefId != null && existingIdempRefId > 0
+        ? await tx
+            .select()
+            .from(invoices)
+            .where(eq(invoices.id, existingIdempRefId))
+            .limit(1)
+        : [];
+    const existing =
+      existingById.length > 0
+        ? existingById
+        : await tx
+            .select()
+            .from(invoices)
+            .where(
+              and(
+                inArray(invoices.sourceType, [
+                  "POS",
+                  "ONLINE",
+                  "ORDER",
+                  "WORKORDER",
+                ]),
+                eq(invoices.sourceId, input.clientRequestId),
+              ),
+            )
+            .limit(1);
+    if (existing[0]) {
+      return replayExistingInvoiceTx(existing[0], false);
     }
   }
 
@@ -726,12 +765,43 @@ async function createSaleInTxInner(
   }
 
   if (input.clientRequestId && requestFingerprint && semanticSaleSha256) {
-    await reserveSaleIdempotencyInTx(
-      tx,
-      input.clientRequestId,
-      requestFingerprint,
-      semanticSaleSha256,
-    );
+    try {
+      await reserveSaleIdempotencyInTx(
+        tx,
+        input.clientRequestId,
+        requestFingerprint,
+        semanticSaleSha256,
+      );
+    } catch (reserveErr) {
+      if (!isDupEntry(reserveErr)) throw reserveErr;
+      const committedRefId = await checkIdempotency(
+        tx,
+        "sale.create",
+        input.clientRequestId,
+        requestFingerprint,
+        { forUpdate: true },
+      );
+      await checkIdempotency(
+        tx,
+        "sale.create.semhash",
+        input.clientRequestId,
+        semanticSaleSha256,
+        { forUpdate: true },
+      );
+      if (committedRefId != null && committedRefId > 0) {
+        const committedRows = await withOptionalForShare(
+          tx
+            .select()
+            .from(invoices)
+            .where(eq(invoices.id, committedRefId)),
+          true,
+        ).limit(1);
+        if (committedRows[0]) {
+          return replayExistingInvoiceTx(committedRows[0], true);
+        }
+      }
+      throw reserveErr;
+    }
   }
 
   // 2. Shift must be OPEN and belong to the branch (when provided — POS).

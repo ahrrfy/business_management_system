@@ -1048,6 +1048,25 @@ export async function updateSupplierInvoiceDraft(
       })
       .where(eq(supplierInvoices.id, Number(invoice.id)));
 
+    const existingLineIds = (
+      await tx
+        .select({ id: supplierInvoiceLines.id })
+        .from(supplierInvoiceLines)
+        .where(eq(supplierInvoiceLines.supplierInvoiceId, Number(invoice.id)))
+        .orderBy(asc(supplierInvoiceLines.id))
+        .for("update")
+    ).map((row) => Number(row.id));
+    if (existingLineIds.length > 0) {
+      await tx
+        .delete(supplierInvoiceMatchAllocations)
+        .where(
+          inArray(
+            supplierInvoiceMatchAllocations.supplierInvoiceLineId,
+            existingLineIds,
+          ),
+        );
+    }
+
     await tx
       .delete(supplierInvoiceLines)
       .where(eq(supplierInvoiceLines.supplierInvoiceId, Number(invoice.id)));
