@@ -9,6 +9,11 @@
 //    وليست مصروف فترة. كما لا تشمل سداد ذمم الموردين (PAYMENT_OUT بـsupplierId)
 //    لأنه تسويةُ التزامٍ لا مصروفُ فترة (تكلفته اعتُرف بها وقت البيع) ⇒ لا ازدواج.
 import { effectiveDeliveryLedgerEntrySql } from "./delivery/legacyLedger";
+import {
+  dedupeKeySecondSegmentIdSql,
+  settledConsignmentsByDedupeKeySubquerySql,
+  settledOnlineCodInvoicesSubquerySql,
+} from "./delivery/consignmentCreditKeys";
 import { sql } from "drizzle-orm";
 import { getDb, type DB, type Tx } from "../db";
 import { money, toDbMoney } from "./money";
@@ -2070,22 +2075,15 @@ export async function getFinancialPosition(
         ) fcpByConsignment
           ON fcpByConsignment.consignmentId = dc.id
           AND fcpByConsignment.branchId = dc.branchId
+        LEFT JOIN (${settledConsignmentsByDedupeKeySubquerySql(asOf)}) settledByConsignment
+          ON settledByConsignment.consignmentId = dc.id
+        LEFT JOIN (${settledOnlineCodInvoicesSubquerySql(asOf)}) settledOnlineCod
+          ON dc.invoiceId IS NOT NULL
+          AND settledOnlineCod.invoiceId = dc.invoiceId
       WHERE i.customerId IS NOT NULL
         AND dc.fulfillmentRequestId IS NULL
-        AND NOT EXISTS (
-          SELECT 1 FROM accountingEntries ae
-          WHERE (
-            ae.dedupeKey = CONCAT('PAYMENT_IN:COURIER_DELIVERY:', dc.id)
-            OR ae.dedupeKey LIKE CONCAT('PAYMENT_IN:COURIER_DELIVERY:', dc.id, ':R%')
-            OR ae.dedupeKey LIKE CONCAT('PAYMENT_IN:COURIER_DELIVERY_SUPP:', dc.id, ':%')
-            OR ae.dedupeKey LIKE CONCAT('PAYMENT_IN:REMIT:', dc.id, ':%')
-            OR ae.dedupeKey = CONCAT('PAYMENT_IN:WRITEOFF:CN:', dc.id)
-            OR ae.dedupeKey = CONCAT('PAYMENT_IN:DELIVERY_RECONCILE:', dc.id)
-            OR ae.dedupeKey LIKE CONCAT('PAYMENT_IN:DELIVERY_RECONCILE:', dc.id, ':%')
-            OR (dc.invoiceId IS NOT NULL AND ae.dedupeKey = CONCAT('ONLINE_COD_PAY:', dc.invoiceId))
-          )
-            ${asOf ? sql`AND ae.entryDate <= ${asOf}` : sql``}
-        )
+        AND settledByConsignment.consignmentId IS NULL
+        AND settledOnlineCod.invoiceId IS NULL
         ${bId ? sql`AND dle.branchId = ${bId}` : sql``}
         ${asOf ? sql`AND DATE(dle.occurredAt) <= ${asOf}` : sql``}
       GROUP BY dc.id
@@ -2182,23 +2180,35 @@ export async function getFinancialPosition(
       UNION ALL
       SELECT ae.branchId, ae.entryDate, 'PASS_THROUGH', ae.amount
       FROM accountingEntries ae
-      JOIN fulfillmentCharges fc ON ae.dedupeKey LIKE CONCAT('FULFILLMENT_CHARGE_PARTIAL_RETURN:', fc.id, ':%')
-      WHERE fc.category = 'PASS_THROUGH' AND ae.entryType = 'ADJUST'
+      JOIN fulfillmentCharges fc
+        ON fc.id = ${dedupeKeySecondSegmentIdSql("ae")}
+        AND ae.dedupeKey LIKE CONCAT('FULFILLMENT_CHARGE_PARTIAL_RETURN:', fc.id, ':%')
+      WHERE ae.dedupeKey LIKE 'FULFILLMENT!_CHARGE!_PARTIAL!_RETURN:%' ESCAPE '!'
+        AND fc.category = 'PASS_THROUGH' AND ae.entryType = 'ADJUST'
       UNION ALL
       SELECT ae.branchId, ae.entryDate, 'PASS_THROUGH', ae.amount
       FROM accountingEntries ae
-      JOIN fulfillmentCharges fc ON ae.dedupeKey LIKE CONCAT('FULFILLMENT_CHARGE_COURIER_CANCEL:', fc.id, ':%')
-      WHERE fc.category = 'PASS_THROUGH' AND ae.entryType = 'ADJUST'
+      JOIN fulfillmentCharges fc
+        ON fc.id = ${dedupeKeySecondSegmentIdSql("ae")}
+        AND ae.dedupeKey LIKE CONCAT('FULFILLMENT_CHARGE_COURIER_CANCEL:', fc.id, ':%')
+      WHERE ae.dedupeKey LIKE 'FULFILLMENT!_CHARGE!_COURIER!_CANCEL:%' ESCAPE '!'
+        AND fc.category = 'PASS_THROUGH' AND ae.entryType = 'ADJUST'
       UNION ALL
       SELECT ae.branchId, ae.entryDate, 'PASS_THROUGH', ae.amount
       FROM accountingEntries ae
-      JOIN fulfillmentCharges fc ON ae.dedupeKey LIKE CONCAT('FULFILLMENT_CHARGE_SHORTFALL_CANCEL:', fc.id, ':%')
-      WHERE fc.category = 'PASS_THROUGH' AND ae.entryType = 'ADJUST'
+      JOIN fulfillmentCharges fc
+        ON fc.id = ${dedupeKeySecondSegmentIdSql("ae")}
+        AND ae.dedupeKey LIKE CONCAT('FULFILLMENT_CHARGE_SHORTFALL_CANCEL:', fc.id, ':%')
+      WHERE ae.dedupeKey LIKE 'FULFILLMENT!_CHARGE!_SHORTFALL!_CANCEL:%' ESCAPE '!'
+        AND fc.category = 'PASS_THROUGH' AND ae.entryType = 'ADJUST'
       UNION ALL
       SELECT ae.branchId, ae.entryDate, 'PASS_THROUGH', ae.amount
       FROM accountingEntries ae
-      JOIN fulfillmentCharges fc ON ae.dedupeKey LIKE CONCAT('FULFILLMENT_CHARGE_STORE_CREDIT:', fc.id, ':%')
-      WHERE fc.category = 'PASS_THROUGH' AND ae.entryType = 'ADJUST'
+      JOIN fulfillmentCharges fc
+        ON fc.id = ${dedupeKeySecondSegmentIdSql("ae")}
+        AND ae.dedupeKey LIKE CONCAT('FULFILLMENT_CHARGE_STORE_CREDIT:', fc.id, ':%')
+      WHERE ae.dedupeKey LIKE 'FULFILLMENT!_CHARGE!_STORE!_CREDIT:%' ESCAPE '!'
+        AND fc.category = 'PASS_THROUGH' AND ae.entryType = 'ADJUST'
       UNION ALL
       SELECT ae.branchId, ae.entryDate,
         CASE WHEN fc.category = 'PASS_THROUGH' THEN 'PASS_THROUGH' ELSE 'PAYEE' END,
