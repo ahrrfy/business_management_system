@@ -216,6 +216,27 @@ export function buildDbPoolOptions(
   };
 }
 
+export function applyConnectionUtcTimezone(conn: unknown): void {
+  try {
+    const rawConn = conn as {
+      query?: (sql: string, cb?: (err: unknown) => void) => unknown;
+    };
+    if (typeof rawConn?.query !== "function") return;
+    // mysql2's `timezone: "Z"` option only controls client-side Date parsing/serialization;
+    // it never sets MySQL's session time_zone. Pin every pooled connection to UTC via the
+    // callback API (rawConn.query returns a non-Promise mysql2 Query object) so server-side
+    // NOW() / CURRENT_TIMESTAMP / DEFAULT (now()) match TZ=UTC Node clocks even when
+    // MySQL @@global.time_zone is SYSTEM (e.g. +03:00).
+    rawConn.query("SET time_zone = '+00:00'", (err: unknown) => {
+      if (err) {
+        logger.warn({ err }, "db.set_utc_time_zone_failed");
+      }
+    });
+  } catch (err) {
+    logger.warn({ err }, "db.set_utc_time_zone_failed");
+  }
+}
+
 export function applyConnectionStatementTimeout(
   conn: unknown,
   statementTimeoutMs: number,
@@ -250,11 +271,10 @@ function createDb(url: string) {
   const { connectionLimit } = dbPoolPolicy();
   const statementTimeoutMs = resolveDbStatementTimeoutMs();
   const pool = mysql.createPool(buildDbPoolOptions(url, connectionLimit));
-  if (statementTimeoutMs > 0) {
-    pool.on("connection", (conn) => {
-      applyConnectionStatementTimeout(conn, statementTimeoutMs);
-    });
-  }
+  pool.on("connection", (conn) => {
+    applyConnectionUtcTimezone(conn);
+    applyConnectionStatementTimeout(conn, statementTimeoutMs);
+  });
   return { pool, db: drizzle(pool, { schema, mode: "default" }) };
 }
 

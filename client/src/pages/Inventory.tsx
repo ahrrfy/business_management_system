@@ -48,6 +48,10 @@ function variantLabel(r: { variantName: string | null; color: string | null; siz
   return variantDescriptor({ productName: "", ...r }) || r.sku;
 }
 
+function isSkuRedundantLabel(label: string, sku: string): boolean {
+  return !label.trim() || label.trim().toLowerCase() === sku.trim().toLowerCase();
+}
+
 /** جداولُ هذه الشاشة كلٌّ داخل بطاقةٍ تحمل عنوانَه وعدَّه — بلا شريطِ حالةٍ لكلّ جدول. */
 const PANEL_TABLE = { embedded: true, searchable: false, bounded: false, pageSize: Infinity } as const;
 
@@ -419,7 +423,8 @@ export default function Inventory() {
       header: "المتغيّر / رمز الصنف",
       map: (r: OnHandRow) => {
         const lbl = variantLabel(r);
-        return lbl === r.sku ? r.sku : `${lbl} (${r.sku})`;
+        const sku = r.sku.trim();
+        return isSkuRedundantLabel(lbl, sku) ? sku : `${lbl} (${sku})`;
       },
     },
     { key: "quantity" as const, header: "الرصيد", map: (r: OnHandRow) => r.quantity },
@@ -449,16 +454,18 @@ export default function Inventory() {
       header: "المتغيّر / رمز الصنف",
       accessorFn: (r) => {
         const lbl = variantLabel(r);
-        return lbl === r.sku ? r.sku : `${lbl} (${r.sku})`;
+        const sku = r.sku.trim();
+        return isSkuRedundantLabel(lbl, sku) ? sku : `${lbl} (${sku})`;
       },
       cell: ({ row }) => {
         const lbl = variantLabel(row.original);
-        if (lbl === row.original.sku) {
-          return <span className="text-xs font-mono text-muted-foreground" dir="ltr">{row.original.sku}</span>;
+        const sku = row.original.sku.trim();
+        if (isSkuRedundantLabel(lbl, sku)) {
+          return <span className="text-xs font-mono text-muted-foreground" dir="ltr">{sku}</span>;
         }
         return (
           <span className="text-xs">
-            {lbl} <span className="text-muted-foreground font-mono" dir="ltr">({row.original.sku})</span>
+            {lbl} <span className="text-muted-foreground font-mono" dir="ltr">({sku})</span>
           </span>
         );
       },
@@ -763,7 +770,11 @@ export default function Inventory() {
         <div ref={scanIdentityRef}>
           <ProductScanIdentityCard
             productName={scannedRow.productName}
-            variantName={variantLabel(scannedRow)}
+            variantName={
+              isSkuRedundantLabel(variantLabel(scannedRow), scannedRow.sku)
+                ? null
+                : variantLabel(scannedRow)
+            }
             sku={scannedRow.sku}
             barcode={lastScannedBarcode}
             imageUrl={scannedRow.imageUrl}

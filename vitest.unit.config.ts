@@ -39,6 +39,7 @@ export const UNIT_TEST_FILES: string[] = [
   "client/src/components/reception/__tests__/receptionCashierCodPayload.test.ts",
   "shared/imageStudio/__tests__/bannerStudioContract.unit.test.ts",
   "server/__tests__/dbPoolPolicy.test.ts",
+  "server/__tests__/dbPoolTimezone.unit.test.ts",
   "server/lib/imageStore/__tests__/tenantNamespace.test.ts",
   "server/services/__tests__/automaticAuditContract.test.ts",
   "shared/__tests__/studioEmployeePermissions.test.ts",
