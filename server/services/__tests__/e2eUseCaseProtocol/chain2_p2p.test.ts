@@ -4,8 +4,8 @@ import * as s from "../../../../drizzle/schema";
 import {
   ACTORS,
   createCallerForUser,
-  currentBaghdadDate,
-  currentBaghdadMonth,
+  currentReportingDate,
+  currentReportingMonth,
   EvidenceCollector,
   requireDb,
   seedProtocolFoundation,
@@ -26,8 +26,8 @@ describe("بروتوكول اختبار سيناريوهات الاستخدام 
   it("2A. المسار الرئيسي (Happy Path): طلب شراء ← أمر شراء ← استلام مخزني ← فاتورة مورّد ومطابقة ثلاثية ← دفع للمورّد ← مطابقة بنكية وتسوية خزينة", async () => {
     const world = await seedProtocolFoundation();
     const db = requireDb();
-    const today = await currentBaghdadDate();
-    const month = await currentBaghdadMonth();
+    const today = await currentReportingDate();
+    const month = await currentReportingMonth();
 
     // تجهيز رصيد بنكي/بطاقة حقيقي (500,000 د.ع) عبر بيع بطاقة موثق لتمويل سداد المورد والمطابقة البنكية
     await stockWarehouseAuthentically(
@@ -414,7 +414,7 @@ describe("بروتوكول اختبار سيناريوهات الاستخدام 
   it("2B. المسارات البديلة (Alternative Paths): رفض وإلغاء أمر شراء، توريد جزئي وإغلاق المتبقي من طلب الشراء، ومرتجع مشتريات محكوم", async () => {
     const world = await seedProtocolFoundation();
     const db = requireDb();
-    const month = await currentBaghdadMonth();
+    const month = await currentReportingMonth();
 
     const purchasingCaller = await createCallerForUser(ACTORS.PURCHASING);
     const managerCaller = await createCallerForUser(ACTORS.MANAGER_MAIN);
@@ -647,8 +647,8 @@ describe("بروتوكول اختبار سيناريوهات الاستخدام 
 
   it("2C. مسارات الاستثناء (Exception Paths): تعليق المطابقة الثلاثية عند تضارب السعر أو الكمية (HOLD)، خرق فصل المهام Maker===Checker، وحجب صرف الخزينة غير المصرح", async () => {
     const world = await seedProtocolFoundation();
-    const today = await currentBaghdadDate();
-    const month = await currentBaghdadMonth();
+    const today = await currentReportingDate();
+    const month = await currentReportingMonth();
 
     const purchasingCaller = await createCallerForUser(ACTORS.PURCHASING);
     const managerCaller = await createCallerForUser(ACTORS.MANAGER_MAIN);

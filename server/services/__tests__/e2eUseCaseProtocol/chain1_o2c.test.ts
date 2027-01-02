@@ -4,8 +4,8 @@ import * as s from "../../../../drizzle/schema";
 import {
   ACTORS,
   createCallerForUser,
-  currentBaghdadDate,
-  currentBaghdadMonth,
+  currentReportingDate,
+  currentReportingMonth,
   EvidenceCollector,
   requireDb,
   seedProtocolFoundation,
@@ -26,8 +26,8 @@ describe("بروتوكول اختبار سيناريوهات الاستخدام 
   it("1A. المسار الرئيسي (Happy Path): عرض سعر ← أمر بيع وفاتورة ← تسليم طرد وتحصيل مندوب ← سند قبض آجل ← قيد محاسبي وميزان وأعمار ذمم", async () => {
     const world = await seedProtocolFoundation();
     const db = requireDb();
-    const today = await currentBaghdadDate();
-    const month = await currentBaghdadMonth();
+    const today = await currentReportingDate();
+    const month = await currentReportingMonth();
 
     // الشرط المسبق: توريد 100 رزمة ورق A4 بتكلفة 4,000 د.ع مع تصفير ذمة المورد لبدء السلسلة بمخزون حقيقي متوازن
     await stockWarehouseAuthentically(
@@ -461,8 +461,8 @@ describe("بروتوكول اختبار سيناريوهات الاستخدام 
   it("1B. المسارات البديلة (Alternative Paths): رفض عرض السعر، إرجاع طرد غير مستلم، ومرتجع بضاعة جزئي مع تحصيل جزئي", async () => {
     const world = await seedProtocolFoundation();
     const db = requireDb();
-    const today = await currentBaghdadDate();
-    const month = await currentBaghdadMonth();
+    const today = await currentReportingDate();
+    const month = await currentReportingMonth();
 
     await stockWarehouseAuthentically(
       world,
@@ -683,7 +683,7 @@ describe("بروتوكول اختبار سيناريوهات الاستخدام 
   it("1C. مسارات الاستثناء (Exception Paths): تجاوز حد الائتمان، نفاد المخزون، فشل دفع البطاقة، وحجب اختراق الصلاحيات دون ترك بيانات يتيمة", async () => {
     const world = await seedProtocolFoundation();
     const db = requireDb();
-    const month = await currentBaghdadMonth();
+    const month = await currentReportingMonth();
 
     await stockWarehouseAuthentically(
       world,

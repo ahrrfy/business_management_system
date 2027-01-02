@@ -4,8 +4,8 @@ import * as s from "../../../../drizzle/schema";
 import {
   ACTORS,
   createCallerForUser,
-  currentBaghdadDate,
-  currentBaghdadMonth,
+  currentReportingDate,
+  currentReportingMonth,
   EvidenceCollector,
   OWNER_PLAIN_PASSWORD,
   requireDb,
@@ -29,8 +29,8 @@ describe("بروتوكول اختبار سيناريوهات الاستخدام 
 
   it("3A/3B/3C. سلسلة من السجل إلى التقرير (R2R): قيود يومية ← إقفال شهري محكوم ← تقارير ضريبية ومالية وميزان مراجعة ومطابقة أستاذ + المسارات البديلة والاستثناء", async () => {
     const world = await seedProtocolFoundation();
-    const today = await currentBaghdadDate();
-    const currentMonth = await currentBaghdadMonth();
+    const today = await currentReportingDate();
+    const currentMonth = await currentReportingMonth();
     // شهر منتهٍ فعلياً قابل للإقفال الشهري الكامل (تاريخ النظام الحالي 2027-01-02، فنختبر إقفال شهر 2026-11)
     const targetCloseMonth = "2026-11";
 
@@ -368,7 +368,7 @@ describe("بروتوكول اختبار سيناريوهات الاستخدام 
   it("4A/4B/4C + خطوة 4. إدارة المخزون والتكامل التلقائي: استلام وتقييم WAVG ← تحويل بين الفروع ← تسوية مخزنية ← جرد أعمى ← نفاد المخزون وتوقع الطلب ينشئ أمر شراء", async () => {
     const world = await seedProtocolFoundation();
     const db = requireDb();
-    const month = await currentBaghdadMonth();
+    const month = await currentReportingMonth();
 
     const warehouseMain = await createCallerForUser(ACTORS.WAREHOUSE_MAIN);
     const warehouseSales = await createCallerForUser(ACTORS.WAREHOUSE_SALES);

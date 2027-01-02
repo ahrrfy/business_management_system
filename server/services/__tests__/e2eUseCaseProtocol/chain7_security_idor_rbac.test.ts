@@ -7,6 +7,8 @@ import {
   createCallerForUser,
   currentBaghdadDate,
   currentBaghdadMonth,
+  currentReportingDate,
+  currentReportingMonth,
   EvidenceCollector,
   OWNER_PLAIN_PASSWORD,
   requireDb,
@@ -57,8 +59,8 @@ describe("بروتوكول اختبار سيناريوهات الاستخدام 
   it("7A (الخطوة 1). عزل الفروع ومقاومة اختراق المعرّفات المباشرة (Cross-Branch IDOR: MAIN مقابل SALES)", async () => {
     const world = await seedProtocolFoundation();
     const db = requireDb();
-    const today = await currentBaghdadDate();
-    const month = await currentBaghdadMonth();
+    const today = await currentReportingDate();
+    const month = await currentReportingMonth();
 
     // تأسيس مخزون حقيقي متوازن: 100 رزمة ورق A4 في MAIN بتكلفة 4,000 د.ع (400,000.00 د.ع)، ثم تحويل 30 رزمة إلى SALES
     // النتيجة المرجعية: MAIN = 70 رزمة (280,000.00 د.ع) | SALES = 30 رزمة (120,000.00 د.ع)
@@ -527,8 +529,8 @@ describe("بروتوكول اختبار سيناريوهات الاستخدام 
 
   it("7B (الخطوة 2). تجريد وحجب البيانات المالية والتكاليف الحساسة ومنع التعدي الوظيفي (Cashier / Warehouse / Courier)", async () => {
     const world = await seedProtocolFoundation();
-    const today = await currentBaghdadDate();
-    const month = await currentBaghdadMonth();
+    const today = await currentReportingDate();
+    const month = await currentReportingMonth();
 
     // تأسيس مخزون وذمة مدينة حقيقية (65,000.00 د.ع على شركة النهرين) وذمة دائنة حقيقية (150,000.00 د.ع لشركة دجلة)
     // حتى نثبت أن الحجب يجرد أرصدة فعلية غير صفرية من استجابات الخادم!
@@ -876,6 +878,7 @@ describe("بروتوكول اختبار سيناريوهات الاستخدام 
     const world = await seedProtocolFoundation();
     const today = await currentBaghdadDate();
     const currentMonth = await currentBaghdadMonth();
+    const reportingMonth = await currentReportingMonth();
     const targetCloseMonth = "2026-11";
 
     await stockWarehouseAuthentically(
@@ -1403,7 +1406,7 @@ describe("بروتوكول اختبار سيناريوهات الاستخدام 
     });
     expect(completedTerm.settlementVoucher).not.toBeNull();
 
-    const integrity3 = await verifySystemIntegrityAndZeroOrphans(currentMonth);
+    const integrity3 = await verifySystemIntegrityAndZeroOrphans(reportingMonth);
     expect(integrity3.imbalancedJournals).toBe(0);
     expect(integrity3.reconcileSummary.employeeAdvancesDriftCount).toBe(0);
     expect(integrity3.reconcileSummary.inventoryDriftCount).toBe(0);
@@ -1434,8 +1437,9 @@ describe("بروتوكول اختبار سيناريوهات الاستخدام 
 
   it("7D (الخطوة 4). حصانة دور المدقق الداخلي للقراءة فقط (Read-Only Auditor) عبر السلاسل الخمس، قراءة التقارير القانونية وحزمة المدقق، وثبات توازن الأستاذ العام وصفر الأيتام", async () => {
     const world = await seedProtocolFoundation();
-    const today = await currentBaghdadDate();
-    const currentMonth = await currentBaghdadMonth();
+    const today = await currentReportingDate();
+    const currentMonth = await currentReportingMonth();
+    const baghdadToday = await currentBaghdadDate();
     const closedMonth = "2026-11";
 
     // تنفيذ دورة مالية ومخزنية حقيقية وإقفال شهر 2026-11 حتى تتوافر بيانات حقيقية وقفل مالي لاختبار اختراق الكتابة وقراءة حزمة المدقق!
@@ -1730,7 +1734,7 @@ describe("بروتوكول اختبار سيناريوهات الاستخدام 
         auditorCaller.promotions.createTermination({
           employeeId: empForH2rAttack.id,
           terminationType: "استقالة",
-          lastDay: today,
+          lastDay: baghdadToday,
           breakdown: {
             earnedGrossWages: "0.00",
             eosBenefit: "100000.00",

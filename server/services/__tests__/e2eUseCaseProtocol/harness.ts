@@ -813,8 +813,7 @@ export async function verifySystemIntegrityAndZeroOrphans(
     );
 
     const ownerCaller = await createCallerForUser(ACTORS.OWNER);
-    const currentMonth =
-      month ?? new Date().toISOString().slice(0, 7);
+    const currentMonth = month ?? (await currentReportingMonth());
     const rec = await ownerCaller.reports.reconcile({ month: currentMonth });
 
     return {
@@ -842,8 +841,17 @@ export async function verifySystemIntegrityAndZeroOrphans(
   }
 }
 
+export async function currentReportingMonth(): Promise<string> {
+  // Derive YYYY-MM in UTC to match reporting queries (monthlyClosePack, plSnapshot, statutoryReports)
+  return new Date().toISOString().slice(0, 7);
+}
+
+export async function currentReportingDate(): Promise<string> {
+  return new Date().toISOString().slice(0, 10);
+}
+
 export async function currentBaghdadMonth(): Promise<string> {
-  // Derive YYYY-MM in Asia/Baghdad (+03:00)
+  // Derive YYYY-MM in Asia/Baghdad (+03:00) for Baghdad-calendar HR operations
   const baghdadMs = Date.now() + 3 * 60 * 60 * 1000;
   return new Date(baghdadMs).toISOString().slice(0, 7);
 }

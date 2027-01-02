@@ -5,8 +5,8 @@ import * as s from "../../../../drizzle/schema";
 import {
   ACTORS,
   createCallerForUser,
-  currentBaghdadDate,
-  currentBaghdadMonth,
+  currentReportingDate,
+  currentReportingMonth,
   EvidenceCollector,
   requireDb,
   seedProtocolFoundation,
@@ -41,8 +41,8 @@ describe("بروتوكول اختبار سيناريوهات الاستخدام 
     async () => {
       const world = await seedProtocolFoundation();
       const db = requireDb();
-      const month = await currentBaghdadMonth();
-      const today = await currentBaghdadDate();
+      const month = await currentReportingMonth();
+      const today = await currentReportingDate();
 
       const purchasingCaller = await createCallerForUser(ACTORS.PURCHASING);
       const managerCaller = await createCallerForUser(ACTORS.MANAGER_MAIN);

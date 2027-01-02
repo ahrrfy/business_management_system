@@ -6,6 +6,7 @@ import {
   createCallerForUser,
   currentBaghdadDate,
   currentBaghdadMonth,
+  currentReportingMonth,
   EvidenceCollector,
   requireDb,
   seedProtocolFoundation,
@@ -441,7 +442,9 @@ describe("بروتوكول اختبار سيناريوهات الاستخدام 
     const finPos = await accountantCaller.reports.financialPosition({
       asOf: today,
     });
-    const integrity = await verifySystemIntegrityAndZeroOrphans(currentMonth);
+    const integrity = await verifySystemIntegrityAndZeroOrphans(
+      await currentReportingMonth(),
+    );
 
     expect(empAfterTerm.employmentStatus).toBe("terminated");
     expect(empAfterTerm.isActive).toBe(false);
