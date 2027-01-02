@@ -1,4 +1,8 @@
 import { effectiveDeliveryLedgerEntrySql } from "../delivery/legacyLedger";
+import {
+  courierDeliveredNetConsignmentsSubquerySql,
+  dedupeKeySecondSegmentIdSql,
+} from "../delivery/consignmentCreditKeys";
 import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { and, eq, sql } from "drizzle-orm";
@@ -18,7 +22,6 @@ import {
   exchangeHouses,
   exchangeTransactions,
   fixedAssets,
-  invoices,
   installmentLines,
   journalEntries,
   journalLines,
@@ -638,44 +641,40 @@ export async function readOperationalBalanceSnapshot(
         sql`${shifts.status} = 'OPEN'
               AND ${shifts.openedAt} < ${asOfExclusiveUtc}`,
       ),
+    // Indexed uq_entry_dedupe scan for PAYMENT_IN:COURIER_DELIVERY: / PAYMENT_IN:COURIER_DELIVERY_UNDO:
     db
-      .select({
-        branchId: deliveryLedgerEntries.branchId,
-        gross: sql<string>`CAST(COALESCE(SUM(CASE
-          WHEN ${deliveryLedgerEntries.entryType} IN ('COD_COLLECTED', 'SHORTFALL_ASSIGNED') THEN ${deliveryLedgerEntries.amount}
-          WHEN ${deliveryLedgerEntries.entryType} IN ('COD_REMITTED', 'COD_RETURNED', 'COD_WRITTEN_OFF', 'SHORTFALL_SETTLED') THEN -${deliveryLedgerEntries.amount}
-          ELSE 0 END), 0) AS CHAR)`,
-        customerBacked: sql<string>`CAST(COALESCE(SUM(CASE
-          WHEN ${invoices.customerId} IS NOT NULL
-            AND NOT EXISTS (
-              SELECT 1 FROM accountingEntries ae
-              WHERE (
-                ae.dedupeKey = CONCAT('PAYMENT_IN:COURIER_DELIVERY:', ${deliveryConsignments.id})
-                OR ae.dedupeKey LIKE CONCAT('PAYMENT_IN:COURIER_DELIVERY:', ${deliveryConsignments.id}, ':R%')
-              )
-              AND (
-                SELECT COALESCE(SUM(ae_net.amount), 0) FROM accountingEntries ae_net
-                WHERE ae_net.dedupeKey = CONCAT('PAYMENT_IN:COURIER_DELIVERY:', ${deliveryConsignments.id})
-                  OR ae_net.dedupeKey LIKE CONCAT('PAYMENT_IN:COURIER_DELIVERY:', ${deliveryConsignments.id}, ':R%')
-                  OR ae_net.dedupeKey LIKE CONCAT('PAYMENT_IN:COURIER_DELIVERY_UNDO:', ${deliveryConsignments.id}, ':U%')
-              ) > 0
-            )
-          THEN CASE
-            WHEN ${deliveryLedgerEntries.entryType} IN ('COD_COLLECTED', 'SHORTFALL_ASSIGNED') THEN ${deliveryLedgerEntries.amount}
-            WHEN ${deliveryLedgerEntries.entryType} IN ('COD_REMITTED', 'COD_RETURNED', 'COD_WRITTEN_OFF', 'SHORTFALL_SETTLED') THEN -${deliveryLedgerEntries.amount}
-            ELSE 0 END
-          ELSE 0 END), 0) AS CHAR)`,
-      })
-      .from(deliveryLedgerEntries)
-      .leftJoin(
-        deliveryConsignments,
-        eq(deliveryConsignments.id, deliveryLedgerEntries.consignmentId),
-      )
-      .leftJoin(invoices, eq(invoices.id, deliveryConsignments.invoiceId))
-      .where(
-        and(sql`${deliveryLedgerEntries.occurredAt} < ${asOfExclusiveUtc}`, effectiveDeliveryLedgerEntrySql()),
-      )
-      .groupBy(deliveryLedgerEntries.branchId),
+      .execute(sql`
+        SELECT
+          dle.branchId AS branchId,
+          CAST(COALESCE(SUM(CASE
+            WHEN dle.entryType IN ('COD_COLLECTED', 'SHORTFALL_ASSIGNED') THEN dle.amount
+            WHEN dle.entryType IN ('COD_REMITTED', 'COD_RETURNED', 'COD_WRITTEN_OFF', 'SHORTFALL_SETTLED') THEN -dle.amount
+            ELSE 0 END), 0) AS CHAR) AS gross,
+          CAST(COALESCE(SUM(CASE
+            WHEN i.customerId IS NOT NULL
+              AND courierDeliveredNet.consignmentId IS NULL
+            THEN CASE
+              WHEN dle.entryType IN ('COD_COLLECTED', 'SHORTFALL_ASSIGNED') THEN dle.amount
+              WHEN dle.entryType IN ('COD_REMITTED', 'COD_RETURNED', 'COD_WRITTEN_OFF', 'SHORTFALL_SETTLED') THEN -dle.amount
+              ELSE 0 END
+            ELSE 0 END), 0) AS CHAR) AS customerBacked
+        FROM deliveryLedgerEntries dle
+        LEFT JOIN deliveryConsignments dc ON dc.id = dle.consignmentId
+        LEFT JOIN invoices i ON i.id = dc.invoiceId
+        LEFT JOIN (${courierDeliveredNetConsignmentsSubquerySql()}) courierDeliveredNet
+          ON courierDeliveredNet.consignmentId = dc.id
+        WHERE dle.occurredAt < ${asOfExclusiveUtc}
+          AND ${effectiveDeliveryLedgerEntrySql("dle")}
+        GROUP BY dle.branchId
+      `)
+      .then(
+        (res) =>
+          (
+            res as unknown as [
+              Array<{ branchId: number | null; gross: string; customerBacked: string }>,
+            ]
+          )[0] ?? [],
+      ),
     db
       .select({
         branchId: accountingEntries.branchId,
@@ -1171,23 +1170,35 @@ export async function readOperationalBalanceSnapshot(
       UNION ALL
       SELECT 'OTHER_LIABILITY' AS role, ae.branchId AS branchId, -ae.amount AS netDebit
       FROM accountingEntries ae
-      INNER JOIN fulfillmentCharges fc ON ae.dedupeKey LIKE CONCAT('FULFILLMENT_CHARGE_PARTIAL_RETURN:', fc.id, ':%')
-      WHERE fc.category = 'PASS_THROUGH' AND ae.entryType = 'ADJUST' AND ae.entryDate <= ${asOf}
+      INNER JOIN fulfillmentCharges fc
+        ON fc.id = ${dedupeKeySecondSegmentIdSql("ae")}
+        AND ae.dedupeKey LIKE CONCAT('FULFILLMENT_CHARGE_PARTIAL_RETURN:', fc.id, ':%')
+      WHERE ae.dedupeKey LIKE 'FULFILLMENT!_CHARGE!_PARTIAL!_RETURN:%' ESCAPE '!'
+        AND fc.category = 'PASS_THROUGH' AND ae.entryType = 'ADJUST' AND ae.entryDate <= ${asOf}
       UNION ALL
       SELECT 'OTHER_LIABILITY' AS role, ae.branchId AS branchId, -ae.amount AS netDebit
       FROM accountingEntries ae
-      INNER JOIN fulfillmentCharges fc ON ae.dedupeKey LIKE CONCAT('FULFILLMENT_CHARGE_COURIER_CANCEL:', fc.id, ':%')
-      WHERE fc.category = 'PASS_THROUGH' AND ae.entryType = 'ADJUST' AND ae.entryDate <= ${asOf}
+      INNER JOIN fulfillmentCharges fc
+        ON fc.id = ${dedupeKeySecondSegmentIdSql("ae")}
+        AND ae.dedupeKey LIKE CONCAT('FULFILLMENT_CHARGE_COURIER_CANCEL:', fc.id, ':%')
+      WHERE ae.dedupeKey LIKE 'FULFILLMENT!_CHARGE!_COURIER!_CANCEL:%' ESCAPE '!'
+        AND fc.category = 'PASS_THROUGH' AND ae.entryType = 'ADJUST' AND ae.entryDate <= ${asOf}
       UNION ALL
       SELECT 'OTHER_LIABILITY' AS role, ae.branchId AS branchId, -ae.amount AS netDebit
       FROM accountingEntries ae
-      INNER JOIN fulfillmentCharges fc ON ae.dedupeKey LIKE CONCAT('FULFILLMENT_CHARGE_SHORTFALL_CANCEL:', fc.id, ':%')
-      WHERE fc.category = 'PASS_THROUGH' AND ae.entryType = 'ADJUST' AND ae.entryDate <= ${asOf}
+      INNER JOIN fulfillmentCharges fc
+        ON fc.id = ${dedupeKeySecondSegmentIdSql("ae")}
+        AND ae.dedupeKey LIKE CONCAT('FULFILLMENT_CHARGE_SHORTFALL_CANCEL:', fc.id, ':%')
+      WHERE ae.dedupeKey LIKE 'FULFILLMENT!_CHARGE!_SHORTFALL!_CANCEL:%' ESCAPE '!'
+        AND fc.category = 'PASS_THROUGH' AND ae.entryType = 'ADJUST' AND ae.entryDate <= ${asOf}
       UNION ALL
       SELECT 'OTHER_LIABILITY' AS role, ae.branchId AS branchId, -ae.amount AS netDebit
       FROM accountingEntries ae
-      INNER JOIN fulfillmentCharges fc ON ae.dedupeKey LIKE CONCAT('FULFILLMENT_CHARGE_STORE_CREDIT:', fc.id, ':%')
-      WHERE fc.category = 'PASS_THROUGH' AND ae.entryType = 'ADJUST' AND ae.entryDate <= ${asOf}
+      INNER JOIN fulfillmentCharges fc
+        ON fc.id = ${dedupeKeySecondSegmentIdSql("ae")}
+        AND ae.dedupeKey LIKE CONCAT('FULFILLMENT_CHARGE_STORE_CREDIT:', fc.id, ':%')
+      WHERE ae.dedupeKey LIKE 'FULFILLMENT!_CHARGE!_STORE!_CREDIT:%' ESCAPE '!'
+        AND fc.category = 'PASS_THROUGH' AND ae.entryType = 'ADJUST' AND ae.entryDate <= ${asOf}
       UNION ALL
       SELECT 'OTHER_LIABILITY' AS role, ae.branchId AS branchId, fcp.amount AS netDebit
       FROM accountingEntries ae

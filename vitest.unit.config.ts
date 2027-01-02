@@ -976,6 +976,7 @@ export const UNIT_TEST_FILES: string[] = [
   "server/services/__tests__/securityAuditPackage1Auth.unit.test.ts",
   "server/services/__tests__/securityAuditPackage2RbacIdor.unit.test.ts",
   "server/services/__tests__/securityAuditPackage3InfraCrypto.unit.test.ts",
+  "server/services/reports/__tests__/financialPositionDedupeIndex.unit.test.ts",
 ];
 
 export default defineConfig({
